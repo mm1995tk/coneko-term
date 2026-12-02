@@ -322,18 +322,39 @@ export function prepareTextForTerminal(text: string): string {
 /**
  * bracketed paste（2004）が有効なら、`ESC [200~` と `ESC [201~` で囲む（xterm.js の `bracketTextForPaste`）。
  * 中身に囲みの印が入っていると囲みが途中で終わるので、中身からは印を除く（kitty・VTE と同じ）。
- * 除いたあとに印ができることもあるので、無くなるまで繰り返す。
  */
 export function bracketTextForPaste(
   text: string,
   bracketedPasteMode: boolean,
 ): string {
   if (!bracketedPasteMode) return text;
-  let body = text;
-  for (;;) {
-    const next = body.replace(/\x1b\[20[01]~/g, "");
-    if (next === body) break;
-    body = next;
+  return `\x1b[200~${removePasteMarkers(text)}\x1b[201~`;
+}
+
+/**
+ * `ESC [200~` と `ESC [201~`（8 ビットの CSI で始まる形も）を除く。除いたあとにできた印も残らないよう、
+ * 1 字ずつ積み、積んだ末尾が印になったらその字を取り除く（1 回の走査で終わる）。
+ */
+function removePasteMarkers(text: string): string {
+  if (!text.includes("\x1b") && !text.includes("\x9b")) return text;
+  const out: string[] = [];
+  for (const ch of text) {
+    out.push(ch);
+    if (ch !== "~") continue;
+    const n = out.length;
+    if (
+      n < 5 ||
+      out[n - 4] !== "2" ||
+      out[n - 3] !== "0" ||
+      (out[n - 2] !== "0" && out[n - 2] !== "1")
+    ) {
+      continue;
+    }
+    if (out[n - 5] === "\x9b") {
+      out.length = n - 5;
+    } else if (n >= 6 && out[n - 6] === "\x1b" && out[n - 5] === "[") {
+      out.length = n - 6;
+    }
   }
-  return `\x1b[200~${body}\x1b[201~`;
+  return out.join("");
 }
