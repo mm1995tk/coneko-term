@@ -458,6 +458,28 @@ fn rep_with_huge_count_is_bounded() {
     assert_eq!(text(&t, 0).len(), 10);
 }
 
+#[test]
+fn rep_does_not_repeat_a_combining_char() {
+    let mut t = term(2, 10);
+    w(&mut t, "a\u{301}\x1b[65535b\x1b[65535b");
+    assert_eq!(text(&t, 0), "a\u{301}");
+}
+
+// ---- 結合文字 ----
+
+#[test]
+fn combining_chars_in_one_cell_are_bounded() {
+    let mut t = term(2, 10);
+    let s = format!("a{}b", "\u{301}".repeat(10_000));
+    w(&mut t, &s);
+    let cell = &t.screen().row(0).cells()[0];
+    assert_eq!(
+        cell.text().chars().count(),
+        crate::screen::cell::MAX_CLUSTER_CHARS
+    );
+    assert_eq!(text(&t, 0).chars().last(), Some('b'));
+}
+
 // ---- カーソルの保存 ----
 
 #[test]

@@ -391,7 +391,9 @@ impl Buffer {
             return;
         }
         let line = self.line_mut(y);
-        line.cells[tx].push_char(c);
+        if !line.cells[tx].push_char(c) {
+            return;
+        }
         // 絵文字の異体字選択子などで、字が 2 セルぶんになるときは右へ広げる
         let cell = &line.cells[tx];
         if cell.width == 1 && tx + 1 < cols && UnicodeWidthStr::width(cell.text().as_str()) == 2 {

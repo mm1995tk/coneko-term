@@ -2,6 +2,10 @@
 
 use std::sync::Arc;
 
+/// 1 つのセルに入れる字（符号位置）の数の上限。結合文字や異体字選択子は直前の字に
+/// 足していくので、上限が無いとセルが際限なく大きくなる。
+pub(crate) const MAX_CLUSTER_CHARS: usize = 32;
+
 /// 色。`Palette(0..=15)` が 16 色、`Palette(16..=255)` が 256 色の残り。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -240,19 +244,24 @@ impl Cell {
         }
     }
 
-    pub(crate) fn push_char(&mut self, c: char) {
+    /// 字を足す。セルの字が [`MAX_CLUSTER_CHARS`] 個に達していたら足さず、false を返す。
+    pub(crate) fn push_char(&mut self, c: char) -> bool {
+        let mut pushed = false;
         self.content = match std::mem::take(&mut self.content) {
             Content::Char(first) => {
                 let mut s = String::from(first);
                 s.push(c);
+                pushed = true;
                 Content::Cluster(s.into_boxed_str())
             }
-            Content::Cluster(s) => {
+            Content::Cluster(s) if s.chars().count() < MAX_CLUSTER_CHARS => {
                 let mut s = s.into_string();
                 s.push(c);
+                pushed = true;
                 Content::Cluster(s.into_boxed_str())
             }
             other => other,
         };
+        pushed
     }
 }
