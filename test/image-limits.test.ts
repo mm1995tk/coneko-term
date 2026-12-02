@@ -161,7 +161,8 @@ test("image limits: over the total, the image used longest ago is dropped, but n
   };
   await draw(1);
   await draw(2);
-  await draw(1, 3); // 2 はこの描画で使っていないので、捨てて 3 を読み解く
+  await draw(1);
+  await draw(1, 3); // 2 はこの描画でも 1 つ前の描画でも使っていないので、捨てて 3 を読み解く
   assert.equal(cache.usedBytes(), 800);
   assert.deepEqual(
     bitmaps.map((b) => b.closed),
@@ -175,7 +176,8 @@ test("image limits: over the total, the image used longest ago is dropped, but n
     assert.equal(two, undefined);
   }
   assert.equal(calls.fromRgba, 3);
-  // 2 だけを描くなら、使っていない 1 を捨てて、2 を読み解き直す
+  // 2 だけを描き続けるなら、使わなくなった 1 を捨てて、2 を読み解き直す
+  await draw(2);
   await draw(2);
   const [two] = await draw(2);
   assert.ok(two);
@@ -273,4 +275,84 @@ test("image limits: an animation whose frames go over the limit keeps only its b
   assert.ok(image);
   assert.equal(image.width, 2);
   assert.equal(cache.usedBytes(), 16);
+});
+
+test("image limits: two animations shown together that do not fit are not dropped and decoded again over and over", async () => {
+  const { images, source } = fakeSource();
+  const { decoder, calls } = fakeDecoder();
+  let ready = 0;
+  // 2x2 のコマ 2 つと絵（48 バイト）のアニメーションが 1 つだけ収まる
+  const cache = new ImageCache(source, decoder, () => ready++, { maxBytes: 80 });
+  const op = { op: [0, 2, 2, 0, 0, 0, 2, 2, 1, 1, 0], data: new Uint8Array(16) };
+  for (const id of [1, 2]) {
+    images.set(id, { ...rgba(1, 2, 2), anim: { info: [2, 1, 1, 40, 1], ops: [op] } });
+  }
+  const draw = async () => {
+    cache.sync();
+    const out = [cache.get(1), cache.get(2)];
+    await settle();
+    return out;
+  };
+  for (let i = 0; i < 10; i++) await draw();
+  const decoded = calls.fromRgba;
+  const before = ready;
+  for (let i = 0; i < 30; i++) await draw();
+  // 落ち着いたら、もう読み解かず、描き直しも頼まない
+  assert.equal(calls.fromRgba, decoded);
+  assert.equal(ready, before);
+  const [one, two] = await draw();
+  assert.ok(one || two, "one of them is drawn");
+  assert.ok(cache.usedBytes() <= 80);
+});
+
+test("image limits: when a decode fails, its share is given back and a redraw is asked for", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  let ready = 0;
+  const cache = new ImageCache(source, decoder, () => ready++, { maxBytes: 16 });
+  images.set(1, { ...rgba(1, 2, 2), data: new Uint8Array(3) }); // 長さが合わず、読み解けない
+  images.set(2, rgba(1, 2, 2));
+  cache.sync();
+  cache.get(1);
+  cache.get(2); // 場所が無いので、まだ読み解かない
+  await settle();
+  assert.ok(ready > 0);
+  assert.equal(cache.usedBytes(), 0);
+  cache.sync();
+  cache.get(1);
+  cache.get(2);
+  await settle();
+  assert.ok(cache.get(2));
+});
+
+test("image limits: a decode still running counts toward the total even after its image is dropped", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  // 読み解きが終わるのを、こちらで決める
+  const waiting: (() => void)[] = [];
+  let running = 0;
+  let most = 0;
+  const slow: ImageDecoder = {
+    ...decoder,
+    async fromRgba(rgba, width, height) {
+      running++;
+      most = Math.max(most, running);
+      await new Promise<void>((resolve) => waiting.push(resolve));
+      running--;
+      return decoder.fromRgba(rgba, width, height);
+    },
+  };
+  const cache = new ImageCache(source, slow, () => {}, { maxBytes: 16 });
+  for (let id = 1; id <= 20; id++) images.set(id, rgba(1, 2, 2));
+  // 描画ごとに別の画像を頼む
+  for (let id = 1; id <= 20; id++) {
+    cache.sync();
+    cache.sync();
+    cache.get(id);
+    await settle();
+  }
+  assert.equal(most, 1);
+  assert.ok(cache.usedBytes() <= 16);
+  for (const resolve of waiting.splice(0)) resolve();
+  await settle();
 });
