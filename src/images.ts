@@ -285,6 +285,8 @@ export class ImageCache {
   private inflight = 0;
   /** 描画の番号。`sync`（描画ごとに 1 回）のたびに増える。 */
   private generation = 0;
+  /** 次の描画で試すために描き直しを頼んだ描画の番号（同じ描画で何度も頼まない）。 */
+  private retryAsked = -1;
 
   constructor(
     private source: ImageSource,
@@ -328,9 +330,27 @@ export class ImageCache {
       victims.push([other, e]);
       over -= e.bytes;
     }
-    if (over > 0) return false;
+    if (over > 0) {
+      this.retryIfNextDrawCan(id);
+      return false;
+    }
     for (const [other, e] of victims) this.evict(other, e);
     return true;
+  }
+
+  /**
+   * 場所を空けられなかったのが、1 つ前の描画で使った画像を守ったためなら（スクロールで見えなくなった
+   * 画像など）、次の描画ではそれを捨てられるので、描き直しを 1 回頼む。
+   */
+  private retryIfNextDrawCan(id: number): void {
+    if (this.retryAsked === this.generation) return;
+    for (const [other, e] of this.entries) {
+      if (other !== id && e.bytes > 0 && e.usedIn === this.generation - 1) {
+        this.retryAsked = this.generation;
+        this.onReady();
+        return;
+      }
+    }
   }
 
   /**

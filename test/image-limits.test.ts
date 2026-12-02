@@ -356,3 +356,28 @@ test("image limits: a decode still running counts toward the total even after it
   for (const resolve of waiting.splice(0)) resolve();
   await settle();
 });
+
+test("image limits: when only images shown in the previous draw are in the way, a redraw is asked for", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  let ready = 0;
+  const cache = new ImageCache(source, decoder, () => ready++, { maxBytes: 16 });
+  images.set(1, rgba(1, 2, 2));
+  images.set(2, rgba(1, 2, 2));
+  cache.sync();
+  cache.get(1);
+  await settle();
+  assert.ok(cache.get(1));
+  // スクロールで 1 が見えなくなり、2 だけを描く。1 は 1 つ前の描画で使ったので、まだ捨てない
+  ready = 0;
+  cache.sync();
+  assert.equal(cache.get(2), undefined);
+  assert.equal(ready, 1, "a redraw is asked for once");
+  cache.get(2);
+  assert.equal(ready, 1);
+  // 頼まれた次の描画で、1 を捨てて 2 を読み解く
+  cache.sync();
+  cache.get(2);
+  await settle();
+  assert.ok(cache.get(2));
+});
