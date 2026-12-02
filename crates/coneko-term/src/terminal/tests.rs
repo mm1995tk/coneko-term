@@ -480,6 +480,14 @@ fn combining_chars_in_one_cell_are_bounded() {
     assert_eq!(text(&t, 0).chars().last(), Some('b'));
 }
 
+#[test]
+fn a_char_after_a_full_cell_ending_with_zwj_is_written() {
+    let mut t = term(2, 40);
+    let s = format!("a{}\u{200D}hello", "\u{301}".repeat(30));
+    w(&mut t, &s);
+    assert!(text(&t, 0).ends_with("hello"), "{:?}", text(&t, 0));
+}
+
 // ---- カーソルの保存 ----
 
 #[test]

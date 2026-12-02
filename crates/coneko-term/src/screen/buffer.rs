@@ -382,17 +382,18 @@ impl Buffer {
         (!line.cells[x].is_empty()).then_some(x)
     }
 
-    fn append_to_previous(&mut self, c: char) {
+    /// 直前のセルに字を足す。足せなかったら（直前のセルが無い・上限に達している）false。
+    fn append_to_previous(&mut self, c: char) -> bool {
         let Some(tx) = self.combine_target() else {
-            return;
+            return false;
         };
         let (y, cols) = (self.cursor.y, self.cols);
         if self.line(y).cells[tx].is_sized() {
-            return;
+            return false;
         }
         let line = self.line_mut(y);
         if !line.cells[tx].push_char(c) {
-            return;
+            return false;
         }
         // 絵文字の異体字選択子などで、字が 2 セルぶんになるときは右へ広げる
         let cell = &line.cells[tx];
@@ -410,6 +411,7 @@ impl Buffer {
                 }
             }
         }
+        true
     }
 
     fn previous_ends_with_zwj(&self) -> bool {
@@ -422,8 +424,12 @@ impl Buffer {
 
     /// 字を 1 つ書く。`width` は字の幅（0 は結合文字）。
     pub fn print(&mut self, c: char, width: usize, pen: &Attrs, wraparound: bool) {
-        if width == 0 || self.previous_ends_with_zwj() {
+        if width == 0 {
             self.append_to_previous(c);
+            return;
+        }
+        // ZWJ のあとの幅のある字は前の字につなぐ。つなげないときは、普通の字として書く。
+        if self.previous_ends_with_zwj() && self.append_to_previous(c) {
             return;
         }
         if self.cursor.pending_wrap {

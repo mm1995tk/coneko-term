@@ -246,22 +246,13 @@ impl Cell {
 
     /// 字を足す。セルの字が [`MAX_CLUSTER_CHARS`] 個に達していたら足さず、false を返す。
     pub(crate) fn push_char(&mut self, c: char) -> bool {
-        let mut pushed = false;
-        self.content = match std::mem::take(&mut self.content) {
-            Content::Char(first) => {
-                let mut s = String::from(first);
-                s.push(c);
-                pushed = true;
-                Content::Cluster(s.into_boxed_str())
-            }
-            Content::Cluster(s) if s.chars().count() < MAX_CLUSTER_CHARS => {
-                let mut s = s.into_string();
-                s.push(c);
-                pushed = true;
-                Content::Cluster(s.into_boxed_str())
-            }
-            other => other,
+        let mut s = match &self.content {
+            Content::Char(first) => String::from(*first),
+            Content::Cluster(s) if s.chars().count() < MAX_CLUSTER_CHARS => s.to_string(),
+            _ => return false,
         };
-        pushed
+        s.push(c);
+        self.content = Content::Cluster(s.into_boxed_str());
+        true
     }
 }
