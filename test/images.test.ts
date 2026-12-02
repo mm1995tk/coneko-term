@@ -83,7 +83,7 @@ function fakeDecoder(opts: { failPng?: boolean } = {}) {
     return b;
   };
   const decoder: ImageDecoder = {
-    inflate: (bytes) => browserImageDecoder.inflate(bytes),
+    inflate: (bytes, limit) => browserImageDecoder.inflate(bytes, limit),
     async fromPng(bytes) {
       log.push({ kind: "png", bytes: Array.from(bytes) });
       if (opts.failPng) throw new Error("bad png");
@@ -335,8 +335,13 @@ test("images: the core is told the cell size in pixels", async () => {
 });
 
 test("images: the browser inflate reads zlib data", async () => {
-  const out = await browserImageDecoder.inflate(deflateSync(Buffer.from("hello")));
+  const out = await browserImageDecoder.inflate(deflateSync(Buffer.from("hello")), 5);
   assert.equal(Buffer.from(out).toString(), "hello");
+});
+
+test("images: the browser inflate stops at the limit", async () => {
+  const big = deflateSync(Buffer.alloc(4 * 1024 * 1024));
+  await assert.rejects(browserImageDecoder.inflate(big, 1024 * 1024));
 });
 
 test("images: Unicode placeholders draw the part of the image under each row, and not the placeholder glyph", async () => {

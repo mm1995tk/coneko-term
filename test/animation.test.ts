@@ -35,7 +35,7 @@ interface Bitmap extends DrawableImage {
 /** 読み解いた画素を持つ `Bitmap` を返す `ImageDecoder`。`inflate` は本物。PNG は 1x1 の赤。 */
 function fakeDecoder(): ImageDecoder {
   return {
-    inflate: (bytes) => browserImageDecoder.inflate(bytes),
+    inflate: (bytes, limit) => browserImageDecoder.inflate(bytes, limit),
     async fromPng() {
       throw new Error("no png here");
     },
