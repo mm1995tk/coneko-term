@@ -228,8 +228,13 @@ interface Entry {
   /** 根を通常の画像として読み解き始めたか。 */
   started?: boolean;
   anim?: AnimState;
-  /** 読み解いた画素に使っているバイト数（`ImageCache.recount`）。 */
+  /**
+   * 読み解いた画素に使っているバイト数（`ImageCache.recount`）。読み解いている間は、読み解いた後の
+   * 見込みのバイト数を先に数えておく（`ImageCache.reserve`）。
+   */
   bytes: number;
+  /** 最後に使った描画の番号（`ImageCache.generation`）。 */
+  usedIn?: number;
   /**
    * 合計の上限のために捨てた画像なら、捨てたときのバイト数。上限に収まるようになるまで、
    * 読み解き直さない（読み解くたびにほかを捨てて、描くたびに読み解き直すのを防ぐ）。
@@ -240,6 +245,13 @@ interface Entry {
 /** 画素の数から、読み解いた画素のバイト数。 */
 function bytesOf(image: { width: number; height: number } | undefined): number {
   return image ? image.width * image.height * 4 : 0;
+}
+
+/** アニメーションのコマの画素のバイト数。 */
+function frameBytes(a: AnimState): number {
+  let bytes = 0;
+  for (const f of a.frames) bytes += f.rgba.length;
+  return bytes;
 }
 
 /** 絵を覚えておくコマの数。これを超えたら古いものから閉じる。 */
@@ -266,6 +278,8 @@ export class ImageCache {
   private limits: ImageLimits;
   /** `entries` の `bytes` の合計。 */
   private used = 0;
+  /** 描画の番号。`sync`（描画ごとに 1 回）のたびに増える。 */
+  private generation = 0;
 
   constructor(
     private source: ImageSource,
@@ -281,12 +295,15 @@ export class ImageCache {
     return this.used;
   }
 
-  /** 画像 `entry` が使うバイト数を数え直し、合計が上限を超えたら、ほかの画像を古いものから捨てる。 */
+  /**
+   * 画像 `entry` が使うバイト数を数え直す。合計が上限を超えたら、ほかの画像を古いものから捨てる。
+   * それでも収まらない（1 つだけで上限を超える）なら、その画像も捨てる。
+   */
   private recount(id: number, entry: Entry): void {
     let bytes = bytesOf(entry.image);
     const a = entry.anim;
     if (a) {
-      for (const f of a.frames) bytes += f.rgba.length;
+      bytes += frameBytes(a);
       for (const b of new Set([...a.bitmaps.values(), a.shown])) bytes += bytesOf(b);
     }
     this.used += bytes - entry.bytes;
@@ -294,21 +311,67 @@ export class ImageCache {
     if (this.used <= this.limits.maxBytes) return;
     for (const [other, e] of this.entries) {
       if (this.used <= this.limits.maxBytes) break;
-      if (other === id || e.bytes === 0) continue;
-      const freed = e.bytes;
-      this.drop(other, e);
-      this.entries.set(other, { serial: e.serial, bytes: 0, evicted: freed });
+      if (other !== id && e.bytes > 0) this.evict(other, e);
     }
+    if (this.used > this.limits.maxBytes) this.evict(id, entry);
+  }
+
+  /** 合計の上限のために、画像を捨てる。上限に収まるようになるまで、読み解き直さない（`get`）。 */
+  private evict(id: number, entry: Entry): void {
+    const freed = entry.bytes;
+    this.drop(id, entry);
+    this.entries.set(id, { serial: entry.serial, bytes: 0, evicted: freed, usedIn: entry.usedIn });
+  }
+
+  /**
+   * 画像 `id` のために `bytes` の場所を空ける。いまの描画で使っていない画像だけを、古いものから捨てる
+   * （同じ描画で見えている画像どうしは捨て合わない。捨て合うと、描くたびに読み解き直し続ける）。
+   * 空けられなければ何も捨てずに `false`。
+   */
+  private makeRoom(id: number, bytes: number): boolean {
+    let over = this.used + bytes - this.limits.maxBytes;
+    if (over <= 0) return true;
+    const victims: [number, Entry][] = [];
+    for (const [other, e] of this.entries) {
+      if (over <= 0) break;
+      if (other === id || e.bytes === 0 || e.usedIn === this.generation) continue;
+      victims.push([other, e]);
+      over -= e.bytes;
+    }
+    if (over > 0) return false;
+    for (const [other, e] of victims) this.evict(other, e);
+    return true;
+  }
+
+  /**
+   * 画像を読み解く前に、読み解いた後の見込みのバイト数を数えておく（読み解いている間の画素も、
+   * 合計の上限に入れるため）。場所が空けられなければ `false`（読み解きを始めない。次の描画で試す）。
+   * 終わったら `recount` で実際の大きさに数え直す。
+   */
+  private reserve(id: number, entry: Entry, info: ArrayLike<number>): boolean {
+    const [, format, compressed, width, height] = Array.from(info);
+    // 圧縮した PNG は、戻すまで大きさが分からない。圧縮していなければ、幅と高さは IHDR のもの
+    const pixels =
+      format === 2 && compressed
+        ? this.limits.maxPixels
+        : Math.min(Math.max(width * height, 0) || 0, this.limits.maxPixels);
+    const bytes = Math.min(pixels * 4, this.limits.maxBytes);
+    if (!this.makeRoom(id, bytes)) return false;
+    this.used += bytes - entry.bytes;
+    entry.bytes = bytes;
+    return true;
   }
 
   /** 使った画像を、使った順の最後へ動かす。 */
   private touch(id: number, entry: Entry): void {
     this.entries.delete(id);
     this.entries.set(id, entry);
+    entry.usedIn = this.generation;
   }
 
-  /** 持っている画像に合わせて、いらなくなったものを捨てる。 */
+  /** 持っている画像に合わせて、いらなくなったものを捨てる。描画ごとに 1 回呼ぶ。 */
   sync(): void {
+    this.generation++;
     if (this.entries.size === 0) return;
     const alive = new Map<number, number>();
     const flat = this.source.imageSerials();
@@ -361,8 +424,9 @@ export class ImageCache {
   get(id: number): DrawableImage | undefined {
     let entry = this.entries.get(id);
     if (entry?.evicted !== undefined) {
-      // 捨てた画像は、読み解き直しても上限に収まるときだけ読み解き直す
-      if (this.used + entry.evicted > this.limits.maxBytes) return undefined;
+      // 捨てた画像は、いまの描画で使っていない画像を捨てて場所を空けられるときだけ読み解き直す
+      entry.usedIn = this.generation;
+      if (!this.makeRoom(id, entry.evicted)) return undefined;
       this.entries.delete(id);
       entry = undefined;
     }
@@ -372,7 +436,7 @@ export class ImageCache {
       if (!entry) {
         const info = this.source.imageInfo(id);
         if (info.length < 5) return undefined;
-        entry = { serial: info[0], bytes: 0 };
+        entry = { serial: info[0], bytes: 0, usedIn: this.generation };
         this.entries.set(id, entry);
       }
       return this.getAnimated(id, entry, anim);
@@ -384,29 +448,35 @@ export class ImageCache {
     }
     const info = this.source.imageInfo(id);
     if (info.length < 5) return undefined;
-    const fresh: Entry = { serial: info[0], bytes: 0 };
+    const fresh: Entry = { serial: info[0], bytes: 0, usedIn: this.generation };
+    if (!this.reserve(id, fresh, info)) return undefined;
     this.entries.set(id, fresh);
     this.startDecode(id, fresh);
     return undefined;
   }
 
-  /** 画像そのもの（根）を読み解き始める。 */
+  /** 画像そのもの（根）を読み解き始める。場所を空けられなければ、始めない（次に頼まれたときに試す）。 */
   private startDecode(id: number, fresh: Entry): void {
     const info = this.source.imageInfo(id);
     if (info.length < 5) return;
+    if (fresh.bytes === 0 && !this.reserve(id, fresh, info)) return;
     fresh.started = true;
     const data = this.source.imageData(id);
+    const alive = () => this.entries.get(id) === fresh;
     void this.decode(info, data).then(
       (image) => {
-        if (image && this.entries.get(id) === fresh) {
-          fresh.image = image;
-          this.recount(id, fresh);
-          this.onReady();
-        } else {
+        if (!alive()) {
           image?.close?.();
+          return;
         }
+        fresh.image = image;
+        this.recount(id, fresh); // 見込みから実際の大きさへ（読み解けなければ 0）
+        if (image) this.onReady();
       },
-      () => {}, // 読み解けない画像は描かない
+      () => {
+        // 読み解けない画像は描かない
+        if (alive()) this.recount(id, fresh);
+      },
     );
   }
 
@@ -472,9 +542,7 @@ export class ImageCache {
    * 数え直すだけ。続けてよいなら `true`。
    */
   private checkAnimation(id: number, entry: Entry, a: AnimState): boolean {
-    let frames = 0;
-    for (const f of a.frames) frames += f.rgba.length;
-    if (frames > this.limits.maxAnimationBytes) {
+    if (frameBytes(a) > this.limits.maxAnimationBytes) {
       a.dead = true;
       this.dropFrames(a);
       this.recount(id, entry);
@@ -504,8 +572,13 @@ export class ImageCache {
     const bitmap = a.bitmaps.get(frame);
     if (bitmap) {
       if (a.shown !== bitmap) {
+        const old = a.shown;
         a.shown = bitmap;
         a.version++;
+        // 前に見せていた絵が、もうどのコマの絵でもなければ（操作で作り直された）、閉じる
+        if (old && ![...a.bitmaps.values()].includes(old)) old.close?.();
+        this.recount(id, entry);
+        if (this.entries.get(id) !== entry) return undefined;
       }
       return bitmap;
     }
@@ -553,6 +626,8 @@ export class ImageCache {
       if (a.frames.length === 0) {
         const info = this.source.imageInfo(id);
         if (info.length < 5) return;
+        // 場所を空けられなければ、次に頼まれたときに試す
+        if (!this.reserve(id, entry, info)) return;
         const [, format, compressed, width, height] = Array.from(info);
         const root = await this.toPixels(
           format,
@@ -564,6 +639,7 @@ export class ImageCache {
         if (!alive()) return;
         if (!root) {
           a.dead = true;
+          this.recount(id, entry); // 見込みで数えた分を返す
           return;
         }
         a.frames.push(root);
@@ -585,7 +661,10 @@ export class ImageCache {
       }
     } catch {
       // 根が読めなければ、コマは使わない。操作が当てられないだけなら、飛ばして次へ
-      if (a.frames.length === 0) a.dead = true;
+      if (a.frames.length === 0) {
+        a.dead = true;
+        if (alive()) this.recount(id, entry); // 見込みで数えた分を返す
+      }
     } finally {
       a.busy = false;
     }

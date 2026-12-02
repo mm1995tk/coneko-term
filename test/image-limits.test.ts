@@ -146,40 +146,106 @@ test("image limits: a PNG is checked by the size in its header before it is deco
   assert.equal(calls.fromPng, 1);
 });
 
-test("image limits: over the total, the image used longest ago is dropped and not decoded again until it fits", async () => {
+test("image limits: over the total, the image used longest ago is dropped, but not one used in the same draw", async () => {
   const { images, source } = fakeSource();
   const { decoder, calls, bitmaps } = fakeDecoder();
   // 10x10 の RGBA（400 バイト）が 2 つまで
   const cache = new ImageCache(source, decoder, () => {}, { maxBytes: 800 });
   for (const id of [1, 2, 3]) images.set(id, rgba(1, 10, 10));
-  cache.get(1);
-  await settle();
-  cache.get(2);
-  await settle();
-  cache.get(1); // 1 を使ったので、いちばん長く使っていないのは 2
-  cache.get(3);
-  await settle();
+  /** 1 回の描画で、`ids` の画像を頼む。 */
+  const draw = async (...ids: number[]) => {
+    cache.sync();
+    const out = ids.map((id) => cache.get(id));
+    await settle();
+    return out;
+  };
+  await draw(1);
+  await draw(2);
+  await draw(1, 3); // 2 はこの描画で使っていないので、捨てて 3 を読み解く
   assert.equal(cache.usedBytes(), 800);
   assert.deepEqual(
     bitmaps.map((b) => b.closed),
     [false, true, false],
     "2 is dropped",
   );
-  // 2 を読み解き直すと上限を超えるので、読み解き直さない（描くたびにほかを捨て合わない）
-  assert.equal(cache.get(2), undefined);
-  await settle();
+  // 同じ描画で使った 1 と 3 は捨てない（捨て合って、描くたびに読み解き直し続けない）
+  for (let i = 0; i < 5; i++) {
+    const [one, three, two] = await draw(1, 3, 2);
+    assert.ok(one && three);
+    assert.equal(two, undefined);
+  }
   assert.equal(calls.fromRgba, 3);
-  // 3 が消えれば、2 は収まるので読み解き直す
-  images.delete(3);
-  cache.sync();
-  assert.equal(cache.usedBytes(), 400);
-  cache.get(2);
-  await settle();
-  assert.ok(cache.get(2));
+  // 2 だけを描くなら、使っていない 1 を捨てて、2 を読み解き直す
+  await draw(2);
+  const [two] = await draw(2);
+  assert.ok(two);
   assert.equal(calls.fromRgba, 4);
+  assert.equal(bitmaps[0].closed, true);
   assert.equal(cache.usedBytes(), 800);
   cache.dispose();
   assert.equal(cache.usedBytes(), 0);
+});
+
+test("image limits: images being decoded count toward the total, so no more than fits are decoded at once", async () => {
+  const { images, source } = fakeSource();
+  const { decoder, calls } = fakeDecoder();
+  const cache = new ImageCache(source, decoder, () => {}, { maxBytes: 800 });
+  for (let id = 1; id <= 100; id++) images.set(id, rgba(1, 10, 10));
+  cache.sync();
+  for (let id = 1; id <= 100; id++) cache.get(id);
+  // 読み解きを始めた時点で、見込みの大きさを数えている
+  assert.equal(cache.usedBytes(), 800);
+  await settle();
+  assert.equal(calls.fromRgba, 2);
+  assert.equal(cache.usedBytes(), 800);
+});
+
+test("image limits: an image larger than the total by itself is not drawn", async () => {
+  const { images, source } = fakeSource();
+  const { decoder, bitmaps } = fakeDecoder();
+  const cache = new ImageCache(source, decoder, () => {}, { maxBytes: 100 });
+  images.set(1, rgba(1, 10, 10));
+  cache.sync();
+  cache.get(1);
+  await settle();
+  assert.equal(cache.get(1), undefined);
+  assert.equal(cache.usedBytes(), 0);
+  assert.ok(bitmaps.every((b) => b.closed));
+});
+
+test("image limits: when the frame being shown is made again, the old picture is closed and not counted", async () => {
+  const { images, source } = fakeSource();
+  const { decoder, bitmaps } = fakeDecoder();
+  const cache = new ImageCache(source, decoder, () => {});
+  // 操作: [種類 0, 作るコマ, 下地の種類 2（1 色）, 色, x, y, 幅, 高さ, 置き換え, 形式, 圧縮]
+  const op = (target: number) => ({
+    op: [0, target, 2, 0, 0, 0, 2, 2, 1, 1, 0],
+    data: new Uint8Array(16),
+  });
+  const anim = { info: [2, 1, 1, 40, 1], ops: [op(2)] };
+  images.set(1, { ...rgba(1, 2, 2), anim });
+  const draw = async () => {
+    cache.sync();
+    cache.get(1);
+    await settle();
+    cache.get(1);
+    await settle();
+  };
+  await draw();
+  // 見せているコマ 1 を、操作で作り直し続ける
+  for (let i = 0; i < 5; i++) {
+    anim.ops.push(op(1));
+    anim.info[4] = anim.ops.length;
+    await draw();
+  }
+  // 新しい絵ができたあと、もう一度描くと、新しい絵に差し替わる
+  await draw();
+  const open = bitmaps.filter((b) => !b.closed);
+  assert.equal(open.length, 1, "only the picture being shown is open");
+  // コマ 2 つ（16 バイトずつ）と、見せている絵（16 バイト）
+  assert.equal(cache.usedBytes(), 48);
+  cache.dispose();
+  assert.ok(bitmaps.every((b) => b.closed));
 });
 
 test("image limits: an animation whose frames go over the limit keeps only its base image", async () => {
