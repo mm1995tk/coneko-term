@@ -102,6 +102,7 @@ use crate::graphics::{DeleteSpec, DeleteTarget, Effect, Graphics, Image, PlacedI
 use crate::mouse::{self, MouseAction, MouseButton, MouseEvent};
 use crate::parser::{Params, Parser, Perform};
 use crate::screen::{CursorShape, Screen};
+use unicode_width::UnicodeWidthChar;
 
 /// REP の繰り返しの上限。
 const MAX_REPEAT: usize = 65535;
@@ -1855,7 +1856,8 @@ impl Perform for State {
                 }
             }
             b'b' => {
-                if let Some(ch) = self.last_char {
+                // 幅 0 の字（結合文字など）は前の字に足されるだけなので、繰り返さない
+                if let Some(ch) = self.last_char.filter(|c| c.width() != Some(0)) {
                     for _ in 0..n.min(MAX_REPEAT) {
                         self.screen.print(ch);
                     }
