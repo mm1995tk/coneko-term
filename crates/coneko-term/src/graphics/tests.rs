@@ -1203,3 +1203,20 @@ fn the_number_of_virtual_placements_is_limited_and_the_oldest_go_first() {
     g.add_virtual(virt(n));
     assert_eq!(g.virtuals().len(), MAX_VIRTUALS);
 }
+
+#[test]
+fn the_placement_just_added_is_kept_when_placements_are_dropped() {
+    let mut t = Terminal::new(5, 20);
+    apc(&mut t, &format!("a=t,f=24,s=1,v=2,i=1,q=2;{RGB_1X2}"));
+    // 下の行に上限まで置いてから、上の行に 1 つ置く
+    t.write(b"\x1b[5;1H");
+    for p in 1..=crate::screen::MAX_PLACEMENTS as u32 {
+        apc(&mut t, &format!("a=p,i=1,p={p},C=1,q=2"));
+    }
+    t.write(b"\x1b[H");
+    let last = crate::screen::MAX_PLACEMENTS as u32 + 1;
+    apc(&mut t, &format!("a=p,i=1,p={last},C=1,q=2"));
+    let placed = t.placements();
+    assert!(placed.len() <= crate::screen::MAX_PLACEMENTS);
+    assert!(placed.iter().any(|p| p.placement.placement_id == last));
+}

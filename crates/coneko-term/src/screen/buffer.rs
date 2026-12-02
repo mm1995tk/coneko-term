@@ -221,24 +221,27 @@ impl Buffer {
         self.line_mut(y).placements.push(p);
         self.placements_bound += 1;
         if self.placements_bound > MAX_PLACEMENTS {
-            self.trim_placements();
+            let keep = self.idx(y);
+            self.trim_placements(keep);
         }
     }
 
     /// 配置を数え直し、上限を超えていたら、上の行（同じ行では先に足したもの）から上限の 3/4 まで捨てる。
-    /// 少し多めに捨てて、足すたびに数え直さないようにする。
-    fn trim_placements(&mut self) {
+    /// 少し多めに捨てて、足すたびに数え直さないようにする。いま足した配置（`keep` 番目の行の最後）は
+    /// 捨てない。
+    fn trim_placements(&mut self, keep: usize) {
         let mut count: usize = self.lines.iter().map(|l| l.placements.len()).sum();
         if count > MAX_PLACEMENTS {
             let target = MAX_PLACEMENTS * 3 / 4;
-            for line in self.lines.iter_mut() {
+            for (i, line) in self.lines.iter_mut().enumerate() {
                 if count <= target {
                     break;
                 }
-                if line.placements.is_empty() {
+                let len = line.placements.len() - usize::from(i == keep);
+                if len == 0 {
                     continue;
                 }
-                let n = line.placements.len().min(count - target);
+                let n = len.min(count - target);
                 line.placements.drain(..n);
                 line.dirty = true;
                 count -= n;

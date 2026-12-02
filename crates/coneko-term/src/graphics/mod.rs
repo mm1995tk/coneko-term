@@ -318,11 +318,17 @@ impl Graphics {
     }
 
     fn evict_to(&mut self, limit: usize) {
-        while self.bytes > limit {
-            match self.order.pop_front() {
-                Some(id) => self.forget(id),
-                None => break,
+        while self.bytes > limit && self.forget_oldest() {}
+    }
+
+    /// いちばん古い画像を捨てる。無ければ `false`。
+    fn forget_oldest(&mut self) -> bool {
+        match self.order.pop_front() {
+            Some(id) => {
+                self.forget(id);
+                true
             }
+            None => false,
         }
     }
 
@@ -363,12 +369,7 @@ impl Graphics {
         }
         self.remove(image.id);
         self.evict_to(self.quota - image.stored_bytes());
-        while self.order.len() >= MAX_IMAGES {
-            match self.order.pop_front() {
-                Some(id) => self.forget(id),
-                None => break,
-            }
-        }
+        while self.order.len() >= MAX_IMAGES && self.forget_oldest() {}
         self.bytes += image.stored_bytes();
         // ターミナルが決める ID の範囲の ID を名指しで入れたとき（書き出した画面を書き戻したとき）は、
         // 次に決める ID をその先へ進める。書き出した側と、あとで決める ID がなるべく揃う。
