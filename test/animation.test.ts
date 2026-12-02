@@ -32,10 +32,16 @@ interface Bitmap extends DrawableImage {
   rgba: number[];
 }
 
+/** `fakeDecoder` の `inflate` が受け取った上限（バイト）。 */
+const inflateLimits: number[] = [];
+
 /** 読み解いた画素を持つ `Bitmap` を返す `ImageDecoder`。`inflate` は本物。PNG は 1x1 の赤。 */
 function fakeDecoder(): ImageDecoder {
   return {
-    inflate: (bytes) => browserImageDecoder.inflate(bytes),
+    inflate: (bytes, limit) => {
+      inflateLimits.push(limit);
+      return browserImageDecoder.inflate(bytes, limit);
+    },
     async fromPng() {
       throw new Error("no png here");
     },
@@ -258,6 +264,7 @@ test("animation: zlib frame data is inflated, and a frame that cannot be read le
   const t = new Terminal({ cols: 10, rows: 4 });
   const { showing, advance } = setup(t);
   await sendRoot(t);
+  inflateLimits.length = 0;
   const z = deflateSync(Buffer.from(rep(GREEN, 4)));
   await write(t, apc("a=f,f=32,s=2,v=2,i=1,o=z,c=1,z=10", z));
   // 長さが合わない圧縮データ: 読めないので、コマは下地のまま
@@ -271,6 +278,8 @@ test("animation: zlib frame data is inflated, and a frame that cannot be read le
   await showing(rep(GREEN, 4));
   await advance(10);
   await showing(rep(RED, 4));
+  // コマの幅×高さ（2x2、RGBA）の分だけ戻す
+  assert.deepEqual(inflateLimits, [16, 16]);
   t.dispose();
 });
 

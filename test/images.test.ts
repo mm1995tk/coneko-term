@@ -68,6 +68,7 @@ interface Bitmap extends DrawableImage {
 /** 読み解いた結果を記録し、`Bitmap` を返す `ImageDecoder`。`inflate` は本物。 */
 function fakeDecoder(opts: { failPng?: boolean } = {}) {
   const log: { kind: string; bytes: number[]; width?: number; height?: number }[] = [];
+  const limits: number[] = [];
   const bitmaps: Bitmap[] = [];
   const make = (kind: string, width: number, height: number): Bitmap => {
     const b = {
@@ -83,7 +84,10 @@ function fakeDecoder(opts: { failPng?: boolean } = {}) {
     return b;
   };
   const decoder: ImageDecoder = {
-    inflate: (bytes) => browserImageDecoder.inflate(bytes),
+    inflate: (bytes, limit) => {
+      limits.push(limit);
+      return browserImageDecoder.inflate(bytes, limit);
+    },
     async fromPng(bytes) {
       log.push({ kind: "png", bytes: Array.from(bytes) });
       if (opts.failPng) throw new Error("bad png");
@@ -94,7 +98,7 @@ function fakeDecoder(opts: { failPng?: boolean } = {}) {
       return make("rgba", width, height);
     },
   };
-  return { decoder, log, bitmaps };
+  return { decoder, log, bitmaps, limits };
 }
 
 /** 1 つの文字が 9x16 画素のセルで描く。 */
@@ -335,8 +339,30 @@ test("images: the core is told the cell size in pixels", async () => {
 });
 
 test("images: the browser inflate reads zlib data", async () => {
-  const out = await browserImageDecoder.inflate(deflateSync(Buffer.from("hello")));
+  const out = await browserImageDecoder.inflate(deflateSync(Buffer.from("hello")), 5);
   assert.equal(Buffer.from(out).toString(), "hello");
+});
+
+test("images: o=z data is inflated only up to the size of the image", async () => {
+  const t = new Terminal({ cols: 10, rows: 4 });
+  const { decoder, limits } = fakeDecoder();
+  const { settle } = setup(t, decoder);
+  await write(t, apc("a=T,f=24,o=z,s=2,v=2,i=1", [...deflateSync(Buffer.alloc(12))]));
+  await write(t, apc("a=T,f=32,o=z,s=2,v=2,i=2", [...deflateSync(Buffer.alloc(16))]));
+  await write(t, apc("a=T,f=100,o=z,i=3", [...deflateSync(Buffer.from(PNG))]));
+  await settle();
+  assert.deepEqual(
+    [...limits].sort((a, b) => a - b),
+    [12, 16, 64 * 1024 * 1024],
+  );
+  t.dispose();
+});
+
+test("images: the browser inflate stops at the limit", async () => {
+  const big = deflateSync(Buffer.alloc(4 * 1024 * 1024));
+  await assert.rejects(browserImageDecoder.inflate(big, 1024 * 1024));
+  // a limit that is not a number fails too
+  await assert.rejects(browserImageDecoder.inflate(deflateSync(Buffer.from("x")), NaN));
 });
 
 test("images: Unicode placeholders draw the part of the image under each row, and not the placeholder glyph", async () => {

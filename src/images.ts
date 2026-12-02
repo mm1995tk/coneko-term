@@ -69,10 +69,26 @@ export interface DrawableImage {
   close?(): void;
 }
 
+/** 圧縮した PNG（`o=z` の `f=100`）を戻すときの大きさの上限（バイト）。 */
+const MAX_INFLATED_PNG = 64 * 1024 * 1024;
+
+/**
+ * 形式 `format`（0 RGB、1 RGBA、2 PNG）の圧縮したデータを戻すときの上限（バイト）。RGB と RGBA は、
+ * 幅×高さの画素の分だけあれば足りる（それより大きいものは、どのみち読み解かない）。
+ */
+function inflateLimit(format: number, width: number, height: number): number {
+  if (format === 2) return MAX_INFLATED_PNG;
+  if (!(width > 0) || !(height > 0)) return 0;
+  return width * height * (format === 0 ? 3 : 4);
+}
+
 /** 画像を読み解く道具。既定はブラウザーの機能で、テストでは入れ替える。 */
 export interface ImageDecoder {
-  /** zlib（`o=z`）を戻す。 */
-  inflate(bytes: Uint8Array): Promise<Uint8Array>;
+  /**
+   * zlib（`o=z`）を戻す。実装は必ず `limit`（バイト）を守り、戻した大きさがそれを超えたら、そこで止めて失敗する
+   * （送られたデータは信じられないので、上限が無いとメモリを使い切りうる）。
+   */
+  inflate(bytes: Uint8Array, limit: number): Promise<Uint8Array>;
   /** PNG を読み解く。 */
   fromPng(bytes: Uint8Array): Promise<DrawableImage>;
   /** RGBA（1 画素 4 バイト）の画素から作る。 */
@@ -83,11 +99,30 @@ export interface ImageDecoder {
 
 /** `DecompressionStream`、`createImageBitmap`、`ImageData` を使う、既定の `ImageDecoder`。 */
 export const browserImageDecoder: ImageDecoder = {
-  async inflate(bytes) {
-    const stream = new Blob([bytes as BlobPart])
+  async inflate(bytes, limit) {
+    const reader = new Blob([bytes as BlobPart])
       .stream()
-      .pipeThrough(new DecompressionStream("deflate"));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+      .pipeThrough(new DecompressionStream("deflate"))
+      .getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (!(total <= limit)) {
+        await reader.cancel();
+        throw new Error("the inflated image is too large");
+      }
+      chunks.push(value);
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const c of chunks) {
+      out.set(c, at);
+      at += c.length;
+    }
+    return out;
   },
   fromPng(bytes) {
     return createImageBitmap(new Blob([bytes as BlobPart], { type: "image/png" }));
@@ -295,7 +330,7 @@ export class ImageCache {
   ): Promise<DrawableImage | undefined> {
     const [, format, compressed, width, height] = Array.from(info);
     let bytes = data;
-    if (compressed) bytes = await this.decoder.inflate(bytes);
+    if (compressed) bytes = await this.decoder.inflate(bytes, inflateLimit(format, width, height));
     if (format === 2) return this.decoder.fromPng(bytes);
     const pixels = fromRaw(bytes, format === 0 ? 3 : 4, width, height);
     if (!pixels) return undefined;
@@ -310,7 +345,9 @@ export class ImageCache {
     width: number,
     height: number,
   ): Promise<Pixels | undefined> {
-    const bytes = compressed ? await this.decoder.inflate(data) : data;
+    const bytes = compressed
+      ? await this.decoder.inflate(data, inflateLimit(format, width, height))
+      : data;
     if (format === 2) return this.decoder.toRgba?.(bytes);
     return fromRaw(bytes, format === 0 ? 3 : 4, width, height);
   }
