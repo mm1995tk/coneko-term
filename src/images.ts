@@ -84,7 +84,10 @@ function inflateLimit(format: number, width: number, height: number): number {
 
 /** 画像を読み解く道具。既定はブラウザーの機能で、テストでは入れ替える。 */
 export interface ImageDecoder {
-  /** zlib（`o=z`）を戻す。戻した大きさが `limit` バイトを超えたら、そこで止めて失敗する。 */
+  /**
+   * zlib（`o=z`）を戻す。実装は必ず `limit`（バイト）を守り、戻した大きさがそれを超えたら、そこで止めて失敗する
+   * （送られたデータは信じられないので、上限が無いとメモリを使い切りうる）。
+   */
   inflate(bytes: Uint8Array, limit: number): Promise<Uint8Array>;
   /** PNG を読み解く。 */
   fromPng(bytes: Uint8Array): Promise<DrawableImage>;
@@ -107,7 +110,7 @@ export const browserImageDecoder: ImageDecoder = {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.length;
-      if (total > limit) {
+      if (!(total <= limit)) {
         await reader.cancel();
         throw new Error("the inflated image is too large");
       }
