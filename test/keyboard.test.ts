@@ -177,6 +177,27 @@ test("paste: newlines become CR, and bracketed paste wraps the text", () => {
   assert.equal(prepareTextForTerminal("a\nb\r\nc\rd"), "a\rb\rc\rd");
   assert.equal(bracketTextForPaste("x", false), "x");
   assert.equal(bracketTextForPaste("x", true), `${ESC}[200~x${ESC}[201~`);
+  // 中身の囲みの印は除く
+  assert.equal(
+    bracketTextForPaste(`a${ESC}[201~b${ESC}[200~c`, true),
+    `${ESC}[200~abc${ESC}[201~`,
+  );
+  assert.equal(
+    bracketTextForPaste(`a${ESC}[20${ESC}[201~1~b`, true),
+    `${ESC}[200~ab${ESC}[201~`,
+  );
+  // 囲まないときは変えない
+  assert.equal(bracketTextForPaste(`a${ESC}[201~b`, false), `a${ESC}[201~b`);
+  // 8 ビットの CSI で始まる印も除く
+  assert.equal(
+    bracketTextForPaste("a\u009b201~b", true),
+    `${ESC}[200~ab${ESC}[201~`,
+  );
+  // 長い中身でも 1 回の走査で終わる
+  const nested = `${ESC}[20`.repeat(50_000) + "1~".repeat(50_000);
+  const started = performance.now();
+  assert.equal(bracketTextForPaste(nested, true), `${ESC}[200~${ESC}[201~`);
+  assert.ok(performance.now() - started < 1000);
 });
 
 const dec = new TextDecoder();
