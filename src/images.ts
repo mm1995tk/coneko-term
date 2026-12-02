@@ -331,7 +331,7 @@ export class ImageCache {
       over -= e.bytes;
     }
     if (over > 0) {
-      this.retryIfNextDrawCan(id);
+      this.retryIfNextDrawCan();
       return false;
     }
     for (const [other, e] of victims) this.evict(other, e);
@@ -339,18 +339,22 @@ export class ImageCache {
   }
 
   /**
-   * 場所を空けられなかったのが、1 つ前の描画で使った画像を守ったためなら（スクロールで見えなくなった
-   * 画像など）、次の描画ではそれを捨てられるので、描き直しを 1 回頼む。
+   * 場所を空けられなかったとき、この描画が終わってから、1 つ前の描画で使い、この描画では使わなかった
+   * 画像（スクロールで見えなくなった画像など）が場所をふさいでいるかを見る。あれば、次の描画では
+   * それを捨てられるので、描き直しを 1 回頼む。この描画で使った画像だけなら頼まない（描き直し続ける）。
    */
-  private retryIfNextDrawCan(id: number): void {
+  private retryIfNextDrawCan(): void {
     if (this.retryAsked === this.generation) return;
-    for (const [other, e] of this.entries) {
-      if (other !== id && e.bytes > 0 && e.usedIn === this.generation - 1) {
-        this.retryAsked = this.generation;
-        this.onReady();
-        return;
+    const generation = (this.retryAsked = this.generation);
+    queueMicrotask(() => {
+      if (this.generation !== generation) return;
+      for (const e of this.entries.values()) {
+        if (e.bytes > 0 && e.usedIn === generation - 1) {
+          this.onReady();
+          return;
+        }
       }
-    }
+    });
   }
 
   /**
@@ -369,11 +373,13 @@ export class ImageCache {
     if (!this.makeRoom(id, 0)) this.evict(id, entry);
   }
 
-  /** 合計の上限のために、画像を捨てる。場所を空けられるようになるまで、読み解き直さない（`get`）。 */
-  private evict(id: number, entry: Entry): void {
-    const freed = entry.bytes;
+  /**
+   * 合計の上限のために、画像を捨てる。`needs`（バイト）の場所を空けられるようになるまで、読み解き直さない
+   * （`get`）。
+   */
+  private evict(id: number, entry: Entry, needs = entry.bytes): void {
     this.drop(id, entry);
-    this.entries.set(id, { serial: entry.serial, bytes: 0, evicted: freed, usedIn: entry.usedIn });
+    this.entries.set(id, { serial: entry.serial, bytes: 0, evicted: needs, usedIn: entry.usedIn });
   }
 
   /**
@@ -627,17 +633,22 @@ export class ImageCache {
       return bitmap;
     }
     const pixels = a.frames[frame - 1];
+    // 絵を作る間は、画素の写しと作る絵のぶんを数える。場所を空けられなければ、次の描画で試す
+    const reserved = pixels ? pixels.rgba.length * 2 : 0;
+    if (pixels && !a.pending.has(frame) && !this.reserve(id, reserved)) {
+      // まだ何も見せられないなら、コマを持っていても描けないので、自分を捨てて場所を譲る。
+      // 絵を作れるだけの場所が空くまで、読み解き直さない
+      if (!a.shown && !entry.image) this.evict(id, entry, entry.bytes + reserved);
+      return a.shown ?? entry.image;
+    }
     if (pixels && !a.pending.has(frame)) {
       a.pending.add(frame);
       void this.decoder.fromRgba(pixels.rgba.slice(), pixels.width, pixels.height).then(
         (image) => {
           a.pending.delete(frame);
-          if (this.entries.get(id) !== entry) {
-            image.close?.();
-            return;
-          }
-          // 操作でこのコマが変わっていたら、古い絵なので使わない
-          if (a.frames[frame - 1] !== pixels) {
+          this.inflight -= reserved;
+          if (this.entries.get(id) !== entry || a.frames[frame - 1] !== pixels) {
+            // 捨てられたか、操作でこのコマが変わった（古い絵なので使わない）
             image.close?.();
           } else {
             a.bitmaps.set(frame, image);
@@ -646,7 +657,10 @@ export class ImageCache {
           }
           this.onReady();
         },
-        () => a.pending.delete(frame), // 作れない絵は描かない
+        () => {
+          a.pending.delete(frame); // 作れない絵は描かない
+          this.release(reserved);
+        },
       );
     }
     return a.shown ?? entry.image;

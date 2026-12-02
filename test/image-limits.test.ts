@@ -372,12 +372,50 @@ test("image limits: when only images shown in the previous draw are in the way, 
   ready = 0;
   cache.sync();
   assert.equal(cache.get(2), undefined);
-  assert.equal(ready, 1, "a redraw is asked for once");
   cache.get(2);
-  assert.equal(ready, 1);
+  await Promise.resolve(); // 描画が終わってから決める
+  assert.equal(ready, 1, "a redraw is asked for once");
   // 頼まれた次の描画で、1 を捨てて 2 を読み解く
   cache.sync();
   cache.get(2);
   await settle();
   assert.ok(cache.get(2));
+});
+
+test("image limits: making the picture of an animation frame counts toward the total until it is done", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  const waiting: (() => void)[] = [];
+  let running = 0;
+  let most = 0;
+  let slowFrames = false;
+  const slow: ImageDecoder = {
+    ...decoder,
+    async fromRgba(rgba, width, height) {
+      if (slowFrames) {
+        running++;
+        most = Math.max(most, running);
+        await new Promise<void>((resolve) => waiting.push(resolve));
+        running--;
+      }
+      return decoder.fromRgba(rgba, width, height);
+    },
+  };
+  // 2x2 のコマ 2 つ（32 バイト）と、絵を作る間の 32 バイト
+  const cache = new ImageCache(source, slow, () => {}, { maxBytes: 64 });
+  const op = { op: [0, 2, 2, 0, 0, 0, 2, 2, 1, 1, 0], data: new Uint8Array(16) };
+  slowFrames = true;
+  for (let id = 1; id <= 10; id++) {
+    images.set(id, { ...rgba(1, 2, 2), anim: { info: [2, 1, 1, 40, 1], ops: [op] } });
+    cache.sync();
+    cache.get(id);
+    await settle();
+    cache.get(id);
+    await settle();
+    images.delete(id); // 前のアニメーションを消す
+  }
+  assert.ok(most <= 1, `at most one picture is made at once (${most})`);
+  assert.ok(cache.usedBytes() <= 64);
+  for (const resolve of waiting.splice(0)) resolve();
+  await settle();
 });
