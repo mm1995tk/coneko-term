@@ -680,6 +680,8 @@ export class ImageCache {
   private async pump(id: number, entry: Entry, a: AnimState): Promise<void> {
     a.busy = true;
     const alive = () => this.entries.get(id) === entry;
+    // 何も進まなかった（場所が無くて待っている）なら、描き直しを頼まない（頼み続けてしまう）
+    let progressed = false;
     try {
       if (a.frames.length === 0) {
         const info = this.source.imageInfo(id);
@@ -706,6 +708,7 @@ export class ImageCache {
           return;
         }
         a.frames.push(root);
+        progressed = true;
         if (!this.checkAnimation(id, entry, a)) return;
       }
       for (;;) {
@@ -713,9 +716,11 @@ export class ImageCache {
         if (a.applied >= total || !alive()) break;
         const op = this.source.frameOp?.(id, a.applied);
         if (!op || op.length === 0) break;
-        // データを置く操作は、読み解く画素の見込みを数える。場所を空けられなければ、次に頼まれたときに試す
+        // 操作は新しいコマ（根と同じ大きさ）を作る。データを置く操作は、読み解く画素の見込みも数える。
+        // 場所を空けられなければ、次に頼まれたときに試す
         const reserved =
-          op[0] === 1 ? 0 : this.estimate(op[9], op[10] !== 0, op[6], op[7]);
+          a.frames[0].rgba.length +
+          (op[0] === 1 ? 0 : this.estimate(op[9], op[10] !== 0, op[6], op[7]));
         if (!this.reserve(id, reserved)) break;
         let touched: number;
         try {
@@ -725,6 +730,7 @@ export class ImageCache {
         }
         if (!alive()) return;
         a.applied++;
+        progressed = true;
         // 変わったコマの絵は作り直す
         const old = a.bitmaps.get(touched);
         a.bitmaps.delete(touched);
@@ -734,10 +740,11 @@ export class ImageCache {
     } catch {
       // 根が読めなければ、コマは使わない。操作が当てられないだけなら、飛ばして次へ
       if (a.frames.length === 0) a.dead = true;
+      progressed = true;
     } finally {
       a.busy = false;
     }
-    if (alive()) this.onReady();
+    if (alive() && progressed) this.onReady();
   }
 
   /** 操作 1 つを当てる。変わったコマの番号（1 始まり）を返す。 */

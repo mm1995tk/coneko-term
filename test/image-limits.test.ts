@@ -419,3 +419,61 @@ test("image limits: making the picture of an animation frame counts toward the t
   for (const resolve of waiting.splice(0)) resolve();
   await settle();
 });
+
+test("image limits: an animation waiting for room does not ask for redraws over and over", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  let ready = 0;
+  // 2x2 のコマ 2 つと絵 1 つ（48 バイト）に、絵にする間の見込み（16 バイト）を足した大きさ
+  const cache = new ImageCache(source, decoder, () => ready++, { maxBytes: 64 });
+  const op = (target: number) => ({
+    op: [0, target, 2, 0, 0, 0, 2, 2, 1, 1, 0],
+    data: new Uint8Array(16),
+  });
+  const anim = { info: [2, 1, 1, 40, 1], ops: [op(2)] };
+  images.set(1, { ...rgba(1, 2, 2), anim });
+  const draw = async () => {
+    cache.sync();
+    cache.get(1);
+    await settle();
+  };
+  for (let i = 0; i < 5; i++) await draw();
+  assert.ok(cache.get(1));
+  // コマを編集する操作を足しても、場所が無いので当てられない。描き直しを頼み続けない
+  anim.ops.push(op(1));
+  anim.info[4] = anim.ops.length;
+  await draw();
+  await draw();
+  const before = ready;
+  for (let i = 0; i < 10; i++) await draw();
+  assert.equal(ready, before);
+  assert.ok(cache.usedBytes() <= 64);
+});
+
+test("image limits: an animation frame op counts the new frame it makes while it runs", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  const waiting: (() => void)[] = [];
+  let hold = false;
+  const slow: ImageDecoder = {
+    ...decoder,
+    async toRgba(bitmap) {
+      if (hold) await new Promise<void>((resolve) => waiting.push(resolve));
+      return decoder.toRgba!(bitmap);
+    },
+  };
+  const cache = new ImageCache(source, slow, () => {}, { maxBytes: 1024 });
+  // 2x2 の PNG を置いて、2 つ目のコマを作る操作
+  const op = { op: [0, 2, 2, 0, 0, 0, 2, 2, 1, 2, 0], data: png(2, 2) };
+  images.set(1, { ...rgba(1, 2, 2), anim: { info: [2, 1, 1, 40, 1], ops: [op] } });
+  hold = true;
+  cache.sync();
+  cache.get(1);
+  await settle();
+  // 根（16）と、作るコマ（16）と、読み解く PNG（16）
+  assert.equal(waiting.length, 1);
+  assert.equal(cache.usedBytes(), 48);
+  hold = false;
+  for (const resolve of waiting.splice(0)) resolve();
+  await settle();
+});
