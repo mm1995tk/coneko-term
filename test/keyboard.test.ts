@@ -177,6 +177,17 @@ test("paste: newlines become CR, and bracketed paste wraps the text", () => {
   assert.equal(prepareTextForTerminal("a\nb\r\nc\rd"), "a\rb\rc\rd");
   assert.equal(bracketTextForPaste("x", false), "x");
   assert.equal(bracketTextForPaste("x", true), `${ESC}[200~x${ESC}[201~`);
+  // 中身の囲みの印は除く
+  assert.equal(
+    bracketTextForPaste(`a${ESC}[201~b${ESC}[200~c`, true),
+    `${ESC}[200~abc${ESC}[201~`,
+  );
+  assert.equal(
+    bracketTextForPaste(`a${ESC}[20${ESC}[201~1~b`, true),
+    `${ESC}[200~ab${ESC}[201~`,
+  );
+  // 囲まないときは変えない
+  assert.equal(bracketTextForPaste(`a${ESC}[201~b`, false), `a${ESC}[201~b`);
 });
 
 const dec = new TextDecoder();

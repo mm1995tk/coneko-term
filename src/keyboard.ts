@@ -319,10 +319,21 @@ export function prepareTextForTerminal(text: string): string {
   return text.replace(/\r?\n/g, "\r");
 }
 
-/** bracketed paste（2004）が有効なら、`ESC [200~` と `ESC [201~` で囲む（xterm.js の `bracketTextForPaste`）。 */
+/**
+ * bracketed paste（2004）が有効なら、`ESC [200~` と `ESC [201~` で囲む（xterm.js の `bracketTextForPaste`）。
+ * 中身に囲みの印が入っていると囲みが途中で終わるので、中身からは印を除く（kitty・VTE と同じ）。
+ * 除いたあとに印ができることもあるので、無くなるまで繰り返す。
+ */
 export function bracketTextForPaste(
   text: string,
   bracketedPasteMode: boolean,
 ): string {
-  return bracketedPasteMode ? `\x1b[200~${text}\x1b[201~` : text;
+  if (!bracketedPasteMode) return text;
+  let body = text;
+  for (;;) {
+    const next = body.replace(/\x1b\[20[01]~/g, "");
+    if (next === body) break;
+    body = next;
+  }
+  return `\x1b[200~${body}\x1b[201~`;
 }
