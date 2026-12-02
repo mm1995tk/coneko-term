@@ -153,7 +153,12 @@ pub(crate) struct Buffer {
     /// スクロールバックの上から捨てた行の数の合計。行の「通し番号」（位置 + この値）が
     /// 変わらないので、選択の位置を覚えておくのに使う。
     pub trimmed: u64,
+    /// 画像の配置の数の見積もり。足すたびに増やし、数え直すまで減らさないので、本当の数以上。
+    placements_bound: usize,
 }
+
+/// 1 つの画面（主画面か代替画面）が持つ画像の配置の数の上限。超えたら古いもの（上の行から）を捨てる。
+pub const MAX_PLACEMENTS: usize = 4096;
 
 fn default_tabs(cols: usize) -> Vec<bool> {
     (0..cols).map(|x| x % 8 == 0 && x != 0).collect()
@@ -175,6 +180,7 @@ impl Buffer {
             tabs: default_tabs(cols),
             reflow_enabled: true,
             trimmed: 0,
+            placements_bound: 0,
         }
     }
 
@@ -213,6 +219,32 @@ impl Buffer {
             });
         }
         self.line_mut(y).placements.push(p);
+        self.placements_bound += 1;
+        if self.placements_bound > MAX_PLACEMENTS {
+            self.trim_placements();
+        }
+    }
+
+    /// 配置を数え直し、上限を超えていたら、上の行（同じ行では先に足したもの）から上限の 3/4 まで捨てる。
+    /// 少し多めに捨てて、足すたびに数え直さないようにする。
+    fn trim_placements(&mut self) {
+        let mut count: usize = self.lines.iter().map(|l| l.placements.len()).sum();
+        if count > MAX_PLACEMENTS {
+            let target = MAX_PLACEMENTS * 3 / 4;
+            for line in self.lines.iter_mut() {
+                if count <= target {
+                    break;
+                }
+                if line.placements.is_empty() {
+                    continue;
+                }
+                let n = line.placements.len().min(count - target);
+                line.placements.drain(..n);
+                line.dirty = true;
+                count -= n;
+            }
+        }
+        self.placements_bound = count;
     }
 
     /// `keep` が偽を返した配置を捨てる。`keep` には、見えている画面の一番上を 0 とした行と配置を渡す。

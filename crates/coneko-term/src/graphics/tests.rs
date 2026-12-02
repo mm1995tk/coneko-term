@@ -1134,3 +1134,72 @@ fn transmit_and_place_with_only_number_keeps_earlier_images() {
         1
     );
 }
+
+#[test]
+fn the_number_of_images_is_limited_and_the_oldest_go_first() {
+    let mut t = Terminal::new(5, 20);
+    let n = MAX_IMAGES as u32 + 10;
+    for id in 1..=n {
+        apc(&mut t, &format!("a=t,f=24,s=1,v=2,i={id},q=2;{RGB_1X2}"));
+    }
+    assert_eq!(t.images().count(), MAX_IMAGES);
+    assert!(t.image(1).is_none());
+    assert!(t.image(10).is_none());
+    assert!(t.image(11).is_some());
+    assert!(t.image(n).is_some());
+    // 古い順のまま
+    let ids: Vec<u32> = t.images().map(|i| i.id).take(2).collect();
+    assert_eq!(ids, vec![11, 12]);
+}
+
+#[test]
+fn the_number_of_placements_is_limited_and_the_oldest_go_first() {
+    let mut t = Terminal::new(5, 20);
+    apc(&mut t, &format!("a=t,f=24,s=1,v=2,i=1,q=2;{RGB_1X2}"));
+    for p in 1..=crate::screen::MAX_PLACEMENTS as u32 + 1 {
+        apc(&mut t, &format!("a=p,i=1,p={p},C=1,q=2"));
+    }
+    let placed = t.placements();
+    // 上限を超えたので、上限の 3/4 まで古いものから捨てた
+    assert_eq!(placed.len(), crate::screen::MAX_PLACEMENTS * 3 / 4);
+    let last = crate::screen::MAX_PLACEMENTS as u32 + 1;
+    assert!(placed.iter().any(|p| p.placement.placement_id == last));
+    assert!(!placed.iter().any(|p| p.placement.placement_id == 1));
+    // 足し続けても上限を超えない
+    for p in 0..crate::screen::MAX_PLACEMENTS as u32 {
+        apc(&mut t, &format!("a=p,i=1,C=1,q=2,p={}", last + 1 + p));
+    }
+    assert!(t.placements().len() <= crate::screen::MAX_PLACEMENTS);
+}
+
+#[test]
+fn the_number_of_virtual_placements_is_limited_and_the_oldest_go_first() {
+    let mut g = Graphics::default();
+    let virt = |placement_id: u32| Placement {
+        image_id: 1,
+        placement_id,
+        col: 0,
+        src_x: 0,
+        src_y: 0,
+        src_w: 0,
+        src_h: 0,
+        offset_x: 0,
+        offset_y: 0,
+        cols: 1,
+        rows: 1,
+        z: 0,
+        native_size: false,
+        dest_size: None,
+    };
+    let n = MAX_VIRTUALS as u32 + 5;
+    for p in 1..=n {
+        g.add_virtual(virt(p));
+    }
+    assert_eq!(g.virtuals().len(), MAX_VIRTUALS);
+    assert!(g.virtual_placement(1, 5).is_none());
+    assert!(g.virtual_placement(1, 6).is_some());
+    assert!(g.virtual_placement(1, n).is_some());
+    // 同じ番号を足し直すと置き換えで、数は増えない
+    g.add_virtual(virt(n));
+    assert_eq!(g.virtuals().len(), MAX_VIRTUALS);
+}

@@ -233,7 +233,7 @@ impl Graphics {
     }
 
     fn image_mut(&mut self, id: u32) -> Option<&mut Image> {
-        self.images.iter_mut().find(|i| i.id == id)
+        self.images.get_mut(&id)
     }
 
     /// `a=f` の本体。`data` は検査済みの、コマのデータ（`id` と番号は使わない）。
