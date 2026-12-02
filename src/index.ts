@@ -83,11 +83,13 @@ export {
 export {
   PLACEMENT_STRIDE,
   Z_UNDER_BACKGROUND,
+  DEFAULT_IMAGE_LIMITS,
   ImageCache,
   browserImageDecoder,
   parsePlacements,
   type DrawableImage,
   type ImageDecoder,
+  type ImageLimits,
   type ImagePlacement,
   type ImageSource,
 } from "./images.js";
