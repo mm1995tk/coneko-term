@@ -17,7 +17,7 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::graphics::Placement;
 pub(crate) use buffer::Buffer;
-pub use buffer::{Line, SavedCursor};
+pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
 pub use cell::{Align, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle};
 pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors};
 

@@ -84,10 +84,16 @@ pub(crate) use place::{DeleteSpec, DeleteTarget, Effect};
 pub(crate) use placeholder::derive as derive_placeholders;
 pub use placeholder::PLACEHOLDER;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 /// 持つ画像の合計の大きさの既定の上限（バイト）。kitty の既定と同じ 320 MiB。
 pub const DEFAULT_QUOTA: usize = 320 * 1024 * 1024;
+
+/// 持つ画像の数の上限。超えたら古いものから捨てる。
+pub const MAX_IMAGES: usize = 4096;
+
+/// 仮の配置（`U=1`）の数の上限。超えたら古いものから捨てる。
+pub const MAX_VIRTUALS: usize = 4096;
 
 /// 画像のデータの形式（`f=`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,8 +140,10 @@ impl Image {
 /// 持っている画像。
 #[derive(Debug)]
 pub(crate) struct Graphics {
-    /// 古い順。
-    images: VecDeque<Image>,
+    /// 画像。ID で引く。
+    images: HashMap<u32, Image>,
+    /// 画像の ID。古い順。
+    order: VecDeque<u32>,
     bytes: usize,
     quota: usize,
     /// 分割送信の途中。
@@ -207,7 +215,8 @@ pub const AUTO_ID_BASE: u32 = 0x8000_0000;
 impl Default for Graphics {
     fn default() -> Graphics {
         Graphics {
-            images: VecDeque::new(),
+            images: HashMap::new(),
+            order: VecDeque::new(),
             bytes: 0,
             quota: DEFAULT_QUOTA,
             pending: None,
@@ -223,16 +232,21 @@ impl Default for Graphics {
 
 impl Graphics {
     pub(crate) fn get(&self, id: u32) -> Option<&Image> {
-        self.images.iter().find(|i| i.id == id)
+        self.images.get(&id)
     }
 
     /// 同じ番号の画像のうち、いちばん新しいもの。
     pub(crate) fn get_by_number(&self, number: u32) -> Option<&Image> {
-        self.images.iter().rev().find(|i| i.number == Some(number))
+        self.order
+            .iter()
+            .rev()
+            .filter_map(|id| self.images.get(id))
+            .find(|i| i.number == Some(number))
     }
 
+    /// 画像。古い順。
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Image> {
-        self.images.iter()
+        self.order.iter().filter_map(|id| self.images.get(id))
     }
 
     pub(crate) fn bytes(&self) -> usize {
@@ -253,10 +267,14 @@ impl Graphics {
         }
     }
 
-    /// 仮の配置を足す。同じ画像の同じ番号のものは置き換える。
+    /// 仮の配置を足す。同じ画像の同じ番号のものは置き換える。数が上限を超えたら古いものから捨てる。
     pub(crate) fn add_virtual(&mut self, p: Placement) {
         self.virtuals
             .retain(|v| !(v.image_id == p.image_id && v.placement_id == p.placement_id));
+        if self.virtuals.len() >= MAX_VIRTUALS {
+            let over = self.virtuals.len() + 1 - MAX_VIRTUALS;
+            self.virtuals.drain(..over);
+        }
         self.virtuals.push(p);
     }
 
@@ -293,46 +311,53 @@ impl Graphics {
     /// 全部捨てる。分割送信の途中も捨てる。
     pub(crate) fn clear(&mut self) {
         self.images.clear();
+        self.order.clear();
         self.bytes = 0;
         self.pending = None;
         self.virtuals.clear();
     }
 
     fn evict_to(&mut self, limit: usize) {
-        while self.bytes > limit {
-            match self.images.pop_front() {
-                Some(img) => {
-                    self.bytes -= img.stored_bytes();
-                    self.removed.push(img.id);
-                    self.virtuals.retain(|v| v.image_id != img.id);
-                }
-                None => break,
+        while self.bytes > limit && self.forget_oldest() {}
+    }
+
+    /// いちばん古い画像を捨てる。無ければ `false`。
+    fn forget_oldest(&mut self) -> bool {
+        match self.order.pop_front() {
+            Some(id) => {
+                self.forget(id);
+                true
             }
+            None => false,
         }
     }
 
     /// `keep` 以外の画像を古い順に、合計が `limit` 以下になるまで捨てる。
     fn evict_keeping(&mut self, limit: usize, keep: u32) {
         while self.bytes > limit {
-            let Some(pos) = self.images.iter().position(|i| i.id != keep) else {
+            let Some(pos) = self.order.iter().position(|&i| i != keep) else {
                 break;
             };
-            if let Some(img) = self.images.remove(pos) {
-                self.bytes -= img.stored_bytes();
-                self.removed.push(img.id);
-                self.virtuals.retain(|v| v.image_id != img.id);
+            if let Some(id) = self.order.remove(pos) {
+                self.forget(id);
             }
+        }
+    }
+
+    /// `order` から外した画像 `id` を捨てる。
+    fn forget(&mut self, id: u32) {
+        if let Some(img) = self.images.remove(&id) {
+            self.bytes -= img.stored_bytes();
+            self.removed.push(id);
+            self.virtuals.retain(|v| v.image_id != id);
         }
     }
 
     /// `id` の画像があれば捨てる。
     pub(crate) fn remove(&mut self, id: u32) {
-        if let Some(pos) = self.images.iter().position(|i| i.id == id) {
-            if let Some(img) = self.images.remove(pos) {
-                self.bytes -= img.stored_bytes();
-                self.removed.push(id);
-                self.virtuals.retain(|v| v.image_id != id);
-            }
+        if self.images.contains_key(&id) {
+            self.order.retain(|&i| i != id);
+            self.forget(id);
         }
     }
 
@@ -344,6 +369,7 @@ impl Graphics {
         }
         self.remove(image.id);
         self.evict_to(self.quota - image.stored_bytes());
+        while self.order.len() >= MAX_IMAGES && self.forget_oldest() {}
         self.bytes += image.stored_bytes();
         // ターミナルが決める ID の範囲の ID を名指しで入れたとき（書き出した画面を書き戻したとき）は、
         // 次に決める ID をその先へ進める。書き出した側と、あとで決める ID がなるべく揃う。
@@ -352,7 +378,8 @@ impl Graphics {
         }
         image.serial = self.next_serial;
         self.next_serial += 1;
-        self.images.push_back(image);
+        self.order.push_back(image.id);
+        self.images.insert(image.id, image);
         true
     }
 
