@@ -303,3 +303,30 @@ test("urls: the command line is not underlined, not opened, and its output is", 
   assert.equal(clicks.length, 1);
   t.dispose();
 });
+
+test("urls: unmatched closing brackets are trimmed, matched ones are kept", async () => {
+  const t = new Terminal({ cols: 80, rows: 10 });
+  await write(
+    t,
+    "https://example.com/a(b)c))\r\nhttps://example.com/[x]]).\r\n(https://example.com/w_(1))\r\n",
+  );
+  assert.deepEqual(
+    t.getVisibleUrls().map((u) => u.url),
+    ["https://example.com/a(b)c", "https://example.com/[x]", "https://example.com/w_(1)"],
+  );
+  t.dispose();
+});
+
+test("urls: a long tail of brackets and punctuation is trimmed quickly", async () => {
+  const t = new Terminal({ cols: 1000, rows: 40 });
+  await write(t, "https://example.com/" + ").".repeat(15000));
+  const started = performance.now();
+  const urls = t.getVisibleUrls();
+  const took = performance.now() - started;
+  assert.deepEqual(
+    urls.map((u) => u.url),
+    ["https://example.com/"],
+  );
+  assert.ok(took < 1000, `took ${took} ms`);
+  t.dispose();
+});
