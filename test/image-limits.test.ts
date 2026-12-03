@@ -245,8 +245,8 @@ test("image limits: when the frame being shown is made again, the old picture is
   await draw();
   const open = bitmaps.filter((b) => !b.closed);
   assert.equal(open.length, 1, "only the picture being shown is open");
-  // アニメーションのコマと絵は、合計に数えない（アニメーション 1 つの上限で抑える）
-  assert.equal(cache.usedBytes(), 0);
+  // アニメーションは、コマと絵に使いうる大きさ（根 16 バイト x (コマ 1000 + 絵 10)）を予約して数える
+  assert.equal(cache.usedBytes(), 16 * 1010);
   cache.dispose();
   assert.ok(bitmaps.every((b) => b.closed));
 });
@@ -255,8 +255,8 @@ test("image limits: an animation whose frames go over the limit keeps only its b
   const { images, source } = fakeSource();
   const { decoder } = fakeDecoder();
   let ready = 0;
-  // 2x2 の RGBA のコマ（16 バイト）が 2 つまで
-  const cache = new ImageCache(source, decoder, () => ready++, { maxAnimationBytes: 32 });
+  // 2x2 の RGBA のコマ（16 バイト）が 2 つまで（絵 10 枚の分の 160 バイトを先に取る）
+  const cache = new ImageCache(source, decoder, () => ready++, { maxAnimationBytes: 192 });
   // 操作: [種類 0, 作るコマ, 下地の種類 2（1 色）, 色, x, y, 幅, 高さ, 置き換え, 形式, 圧縮]
   const op = (target: number) => ({
     op: [0, target, 2, 0, 0, 0, 2, 2, 1, 1, 0],
@@ -409,4 +409,81 @@ test("image limits: a PNG being decoded counts by the size in its header", async
   assert.equal(cache.usedBytes(), 16);
   for (const resolve of waiting.splice(0)) resolve();
   await settle();
+});
+
+/** 2x2 の RGBA の根に、1 色のコマを `frames - 1` 個足したアニメーション。 */
+function animated(serial: number, frames: number): FakeImage {
+  // 操作: [種類 0, 作るコマ, 下地の種類 2（1 色）, 色, x, y, 幅, 高さ, 置き換え, 形式, 圧縮]
+  const ops = [];
+  for (let t = 2; t <= frames; t++) {
+    ops.push({ op: [0, t, 2, 0, 0, 0, 2, 2, 1, 1, 0], data: new Uint8Array(16) });
+  }
+  return { ...rgba(serial, 2, 2), anim: { info: [frames, 1, 3, 40, ops.length], ops } };
+}
+
+test("image limits: animations count toward the total, so many of them do not go over it", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  // アニメーション 1 つの予約は 16 x 1010 = 16160 バイト。合計は 2 つ分に少し足りない
+  const cache = new ImageCache(source, decoder, () => {}, { maxBytes: 30000 });
+  for (let id = 1; id <= 10; id++) images.set(id, animated(1, 3));
+  cache.sync();
+  for (let id = 1; id <= 10; id++) cache.get(id);
+  await settle();
+  cache.sync();
+  for (let id = 1; id <= 10; id++) cache.get(id);
+  await settle();
+  assert.ok(cache.usedBytes() <= 30000, `used ${cache.usedBytes()}`);
+  assert.ok(cache.get(1), "the first animation is drawn");
+  assert.equal(cache.get(2), undefined, "the second one waits for room");
+  // 1 つ目を 2 回の描画で使わなければ、2 つ目のために捨てられる
+  cache.sync();
+  cache.sync();
+  cache.get(2);
+  await settle();
+  cache.sync();
+  cache.get(2);
+  await settle();
+  assert.ok(cache.get(2));
+  assert.ok(cache.usedBytes() <= 30000);
+});
+
+test("image limits: an animation with no room for frames besides its pictures draws only its base image", async () => {
+  const { images, source } = fakeSource();
+  const { decoder, calls } = fakeDecoder();
+  // 絵 10 枚の分（160 バイト）を取ると、コマ 1 つ（16 バイト）の分も残らない
+  const cache = new ImageCache(source, decoder, () => {}, { maxAnimationBytes: 170 });
+  images.set(1, animated(1, 2));
+  cache.sync();
+  cache.get(1);
+  await settle();
+  cache.sync();
+  cache.get(1);
+  await settle();
+  const image = cache.get(1);
+  assert.ok(image);
+  assert.equal(image.width, 2);
+  assert.equal(cache.usedBytes(), 16);
+  assert.equal(calls.toRgba, 0);
+});
+
+test("image limits: a compressed PNG animation holds the largest share until its base image is read, then the real one", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  const cache = new ImageCache(source, decoder, () => {});
+  // fakeDecoder の toRgba は 1x1（4 バイト）を返す
+  images.set(1, {
+    serial: 1,
+    format: 2,
+    compressed: true,
+    width: 0,
+    height: 0,
+    data: new Uint8Array(deflateSync(png(1, 1))),
+    anim: { info: [1, 1, 1, 40, 1], ops: [{ op: [1, 1, 1, 0, 0, 0, 0, 1, 1, 0], data: new Uint8Array() }] },
+  });
+  cache.sync();
+  cache.get(1);
+  assert.equal(cache.usedBytes(), DEFAULT_IMAGE_LIMITS.maxAnimationBytes);
+  await settle();
+  assert.equal(cache.usedBytes(), 4 * 1010);
 });
