@@ -922,7 +922,7 @@ impl State {
     fn row_from_param(&self, n: usize) -> usize {
         if self.modes.origin {
             let (top, bottom) = self.screen.scroll_region();
-            (top + n - 1).min(bottom)
+            top.saturating_add(n - 1).min(bottom)
         } else {
             n - 1
         }

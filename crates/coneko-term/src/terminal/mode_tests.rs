@@ -58,6 +58,18 @@ fn several_modes_in_one_sequence() {
     assert_eq!(t.modes(), &Modes::default());
 }
 
+/// 原点モードで、どれだけ大きな行の指定も範囲の下端に収まる（足し算があふれない）。
+#[test]
+fn origin_mode_huge_row_stays_in_region() {
+    let mut t = term(10, 10);
+    w(&mut t, "\x1b[3;6r\x1b[?6h");
+    assert_eq!(t.state.row_from_param(usize::MAX), 5);
+    w(&mut t, "\x1b[4294967295;1H");
+    assert_eq!(pos(&t), (0, 5));
+    w(&mut t, "\x1b[4294967295d");
+    assert_eq!(pos(&t), (0, 5));
+}
+
 #[test]
 fn origin_mode_positions_inside_scroll_region() {
     let mut t = term(10, 10);
