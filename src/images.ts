@@ -77,18 +77,23 @@ const MAX_INFLATED_PNG = 64 * 1024 * 1024;
  * 後の大きさで数える（小さな PNG でも、読み解くと大きくなる）。
  */
 export interface ImageLimits {
-  /** 画像 1 つ（アニメーションのコマ 1 つ、コマに置くデータ 1 つ）の画素の数。超える画像は描かない。 */
+  /**
+   * 画像 1 つ（アニメーションのコマ 1 つ、コマに置くデータ 1 つ）の画素の数。超える画像は描かない。
+   * `maxBytes` に収まらない数（`maxBytes / 4` より多い）を渡しても、`maxBytes / 4` までにする。
+   */
   maxPixels: number;
-  /** 読み解いた画素の合計（バイト。1 画素 4 バイト）。超えたら、長く使っていない画像から捨てる。 */
+  /**
+   * アニメーションでない画像の、読み解いた画素の合計（バイト。1 画素 4 バイト）。超えたら、長く使って
+   * いない画像から捨てる。アニメーションのコマは数えない（`maxAnimationBytes` で 1 つずつ抑える）。
+   */
   maxBytes: number;
   /** アニメーション 1 つのコマの画素の合計（バイト）。超えたら、コマを捨てて根だけを描く。 */
   maxAnimationBytes: number;
 }
 
 /**
- * 既定の `ImageLimits`。画像 1 つは 4096 x 4096 画素（64 MiB）まで、合計は 256 MiB まで。アニメーションの
- * コマは 64 MiB まで（覚えておく絵は、コマの画素と同じ大きさで、コマの数より多くはならないので、絵と
- * 合わせても合計の上限に収まる）。
+ * 既定の `ImageLimits`。画像 1 つは 4096 x 4096 画素（64 MiB）まで、アニメーションでない画像の合計は
+ * 256 MiB まで、アニメーション 1 つのコマは 64 MiB まで。
  */
 export const DEFAULT_IMAGE_LIMITS: ImageLimits = {
   maxPixels: 4096 * 4096,
@@ -229,15 +234,15 @@ interface Entry {
   started?: boolean;
   anim?: AnimState;
   /**
-   * 読み解いた画素に使っているバイト数（`ImageCache.recount`）。読み解いている間は、読み解いた後の
-   * 見込みのバイト数を先に数えておく（`ImageCache.reserve`）。
+   * 読み解いた画素に使っているバイト数（`ImageCache.recount`）。アニメーションのコマは数えない。
+   * 読み解いている間の見込みは、ここではなく `ImageCache.inflight` に数える。
    */
   bytes: number;
   /** 最後に使った描画の番号（`ImageCache.generation`）。 */
   usedIn?: number;
   /**
-   * 合計の上限のために捨てた画像なら、捨てたときのバイト数。上限に収まるようになるまで、
-   * 読み解き直さない（読み解くたびにほかを捨てて、描くたびに読み解き直すのを防ぐ）。
+   * 合計の上限のために捨てた画像なら、読み解き直すのに要るバイト数。その場所を空けられるように
+   * なるまで、読み解き直さない（読み解くたびにほかを捨てて、描くたびに読み解き直すのを防ぐ）。
    */
   evicted?: number;
 }
@@ -294,7 +299,10 @@ export class ImageCache {
     private onReady: () => void,
     limits: Partial<ImageLimits> = {},
   ) {
-    this.limits = { ...DEFAULT_IMAGE_LIMITS, ...limits };
+    const merged = { ...DEFAULT_IMAGE_LIMITS, ...limits };
+    // 画像 1 つの見込みが合計の上限を超えないようにする（超える画像は、どのみち描けない）
+    merged.maxPixels = Math.min(merged.maxPixels, Math.floor(merged.maxBytes / 4));
+    this.limits = merged;
   }
 
   /** 読み解いた画素と、読み解いている最中の画素の見込みに使っているバイト数の合計。 */
@@ -304,7 +312,8 @@ export class ImageCache {
 
   /*
    * 合計の上限の決まり（ここにまとめる）:
-   * - 数えるもの: 読み解いた画素（`entries` の `bytes`）と、読み解いている最中の見込み（`inflight`）。
+   * - 数えるもの: アニメーションでない画像の、読み解いた画素（`entries` の `bytes`）と、読み解いている
+   *   最中の見込み（`inflight`）。アニメーションのコマは数えない（`checkAnimation` が 1 つずつ抑える）。
    * - 場所を空けるときに捨ててよいのは、いまの描画でも 1 つ前の描画でも使っていない画像だけ
    *   （`evictable`）。見えている画像どうしは捨て合わない（捨て合うと、描くたびに読み解き直し続ける）。
    * - 空けられなければ、読み解きを始めない（次の描画で試す）。育って上限を超えた画像は、自分を捨てる。
@@ -362,12 +371,7 @@ export class ImageCache {
    * 空けられなければその画像を捨てる。
    */
   private recount(id: number, entry: Entry): void {
-    let bytes = bytesOf(entry.image);
-    const a = entry.anim;
-    if (a) {
-      bytes += frameBytes(a);
-      for (const b of new Set([...a.bitmaps.values(), a.shown])) bytes += bytesOf(b);
-    }
+    const bytes = bytesOf(entry.image);
     this.used += bytes - entry.bytes;
     entry.bytes = bytes;
     if (!this.makeRoom(id, 0)) this.evict(id, entry);
@@ -384,14 +388,15 @@ export class ImageCache {
 
   /**
    * 形式 `format` で幅 `width`・高さ `height` のデータを読み解いた後の、見込みのバイト数。圧縮した
-   * PNG は、戻すまで大きさが分からないので、画素の数の上限で見込む。
+   * PNG は、戻すまで大きさが分からないので、画素の数の上限で見込む。画素の数の上限を超える画像は
+   * 読み解かないので、見込みは `maxBytes` を超えない。
    */
   private estimate(format: number, compressed: boolean, width: number, height: number): number {
     const pixels =
       format === 2 && compressed
         ? this.limits.maxPixels
         : Math.min(Math.max(width * height, 0) || 0, this.limits.maxPixels);
-    return Math.min(pixels * 4, this.limits.maxBytes);
+    return pixels * 4;
   }
 
   /** 読み解きを始める前に、見込みのバイト数を `inflight` に数える。場所が空けられなければ `false`。 */
@@ -470,7 +475,7 @@ export class ImageCache {
   get(id: number): DrawableImage | undefined {
     let entry = this.entries.get(id);
     if (entry?.evicted !== undefined) {
-      // 捨てた画像は、いまの描画で使っていない画像を捨てて場所を空けられるときだけ読み解き直す
+      // 捨てた画像は、いまの描画と 1 つ前の描画で使っていない画像を捨てて場所を空けられるときだけ読み解き直す
       entry.usedIn = this.generation;
       if (!this.makeRoom(id, entry.evicted)) return undefined;
       this.entries.delete(id);
@@ -588,19 +593,15 @@ export class ImageCache {
   }
 
   /**
-   * アニメーション `a` のコマが上限を超えたら、コマを捨てて根だけを描くようにする。超えていなければ
-   * 数え直すだけ。続けてよいなら `true`。
+   * アニメーション `a` のコマが上限を超えたら、コマを捨てて根だけを（通常の画像として）描くようにする。
+   * 続けてよいなら `true`。
    */
-  private checkAnimation(id: number, entry: Entry, a: AnimState): boolean {
-    if (frameBytes(a) > this.limits.maxAnimationBytes) {
-      a.dead = true;
-      this.dropFrames(a);
-      this.recount(id, entry);
-      this.onReady(); // 根を通常の画像として描き直す
-      return false;
-    }
-    this.recount(id, entry);
-    return this.entries.get(id) === entry;
+  private checkAnimation(a: AnimState): boolean {
+    if (frameBytes(a) <= this.limits.maxAnimationBytes) return true;
+    a.dead = true;
+    this.dropFrames(a);
+    this.onReady(); // 根を通常の画像として描き直す
+    return false;
   }
 
   private getAnimated(
@@ -627,40 +628,25 @@ export class ImageCache {
         a.version++;
         // 前に見せていた絵が、もうどのコマの絵でもなければ（操作で作り直された）、閉じる
         if (old && ![...a.bitmaps.values()].includes(old)) old.close?.();
-        this.recount(id, entry);
-        if (this.entries.get(id) !== entry) return undefined;
       }
       return bitmap;
     }
     const pixels = a.frames[frame - 1];
-    // 絵を作る間は、画素の写しと作る絵のぶんを数える。場所を空けられなければ、次の描画で試す
-    const reserved = pixels ? pixels.rgba.length * 2 : 0;
-    if (pixels && !a.pending.has(frame) && !this.reserve(id, reserved)) {
-      // まだ何も見せられないなら、コマを持っていても描けないので、自分を捨てて場所を譲る。
-      // 絵を作れるだけの場所が空くまで、読み解き直さない
-      if (!a.shown && !entry.image) this.evict(id, entry, entry.bytes + reserved);
-      return a.shown ?? entry.image;
-    }
     if (pixels && !a.pending.has(frame)) {
       a.pending.add(frame);
       void this.decoder.fromRgba(pixels.rgba.slice(), pixels.width, pixels.height).then(
         (image) => {
           a.pending.delete(frame);
-          this.inflight -= reserved;
           if (this.entries.get(id) !== entry || a.frames[frame - 1] !== pixels) {
             // 捨てられたか、操作でこのコマが変わった（古い絵なので使わない）
             image.close?.();
           } else {
             a.bitmaps.set(frame, image);
             this.trim(a);
-            this.recount(id, entry);
           }
           this.onReady();
         },
-        () => {
-          a.pending.delete(frame); // 作れない絵は描かない
-          this.release(reserved);
-        },
+        () => a.pending.delete(frame), // 作れない絵は描かない
       );
     }
     return a.shown ?? entry.image;
@@ -680,71 +666,47 @@ export class ImageCache {
   private async pump(id: number, entry: Entry, a: AnimState): Promise<void> {
     a.busy = true;
     const alive = () => this.entries.get(id) === entry;
-    // 何も進まなかった（場所が無くて待っている）なら、描き直しを頼まない（頼み続けてしまう）
-    let progressed = false;
     try {
       if (a.frames.length === 0) {
         const info = this.source.imageInfo(id);
         if (info.length < 5) return;
         const [, format, compressed, width, height] = Array.from(info);
-        // 場所を空けられなければ、次に頼まれたときに試す
-        const reserved = this.estimate(format, compressed !== 0, width, height);
-        if (!this.reserve(id, reserved)) return;
-        let root: Pixels | undefined;
-        try {
-          root = await this.toPixels(
-            format,
-            compressed !== 0,
-            this.source.imageData(id),
-            width,
-            height,
-          );
-        } finally {
-          this.release(reserved);
-        }
+        const root = await this.toPixels(
+          format,
+          compressed !== 0,
+          this.source.imageData(id),
+          width,
+          height,
+        );
         if (!alive()) return;
         if (!root) {
           a.dead = true;
           return;
         }
         a.frames.push(root);
-        progressed = true;
-        if (!this.checkAnimation(id, entry, a)) return;
+        if (!this.checkAnimation(a)) return;
       }
       for (;;) {
         const total = this.animation(id)?.[4] ?? 0;
         if (a.applied >= total || !alive()) break;
         const op = this.source.frameOp?.(id, a.applied);
         if (!op || op.length === 0) break;
-        // 操作は新しいコマ（根と同じ大きさ）を作る。データを置く操作は、読み解く画素の見込みも数える。
-        // 場所を空けられなければ、次に頼まれたときに試す
-        const reserved =
-          a.frames[0].rgba.length +
-          (op[0] === 1 ? 0 : this.estimate(op[9], op[10] !== 0, op[6], op[7]));
-        if (!this.reserve(id, reserved)) break;
-        let touched: number;
-        try {
-          touched = await this.apply(id, a, op, a.applied);
-        } finally {
-          this.release(reserved);
-        }
+        const touched = await this.apply(id, a, op, a.applied);
         if (!alive()) return;
         a.applied++;
-        progressed = true;
         // 変わったコマの絵は作り直す
         const old = a.bitmaps.get(touched);
         a.bitmaps.delete(touched);
         if (old && old !== a.shown) old.close?.();
-        if (!this.checkAnimation(id, entry, a)) return;
+        if (!this.checkAnimation(a)) return;
       }
     } catch {
       // 根が読めなければ、コマは使わない。操作が当てられないだけなら、飛ばして次へ
       if (a.frames.length === 0) a.dead = true;
-      progressed = true;
     } finally {
       a.busy = false;
     }
-    if (alive() && progressed) this.onReady();
+    if (alive()) this.onReady();
   }
 
   /** 操作 1 つを当てる。変わったコマの番号（1 始まり）を返す。 */

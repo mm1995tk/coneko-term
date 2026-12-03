@@ -202,9 +202,9 @@ test("image limits: images being decoded count toward the total, so no more than
   assert.equal(cache.usedBytes(), 800);
 });
 
-test("image limits: an image larger than the total by itself is not drawn", async () => {
+test("image limits: an image larger than the total by itself is not drawn, and not decoded", async () => {
   const { images, source } = fakeSource();
-  const { decoder, bitmaps } = fakeDecoder();
+  const { decoder, bitmaps, calls } = fakeDecoder();
   const cache = new ImageCache(source, decoder, () => {}, { maxBytes: 100 });
   images.set(1, rgba(1, 10, 10));
   cache.sync();
@@ -212,10 +212,11 @@ test("image limits: an image larger than the total by itself is not drawn", asyn
   await settle();
   assert.equal(cache.get(1), undefined);
   assert.equal(cache.usedBytes(), 0);
+  assert.equal(calls.fromRgba, 0);
   assert.ok(bitmaps.every((b) => b.closed));
 });
 
-test("image limits: when the frame being shown is made again, the old picture is closed and not counted", async () => {
+test("image limits: when the frame being shown is made again, the old picture is closed", async () => {
   const { images, source } = fakeSource();
   const { decoder, bitmaps } = fakeDecoder();
   const cache = new ImageCache(source, decoder, () => {});
@@ -244,8 +245,8 @@ test("image limits: when the frame being shown is made again, the old picture is
   await draw();
   const open = bitmaps.filter((b) => !b.closed);
   assert.equal(open.length, 1, "only the picture being shown is open");
-  // コマ 2 つ（16 バイトずつ）と、見せている絵（16 バイト）
-  assert.equal(cache.usedBytes(), 48);
+  // アニメーションのコマと絵は、合計に数えない（アニメーション 1 つの上限で抑える）
+  assert.equal(cache.usedBytes(), 0);
   cache.dispose();
   assert.ok(bitmaps.every((b) => b.closed));
 });
@@ -275,34 +276,6 @@ test("image limits: an animation whose frames go over the limit keeps only its b
   assert.ok(image);
   assert.equal(image.width, 2);
   assert.equal(cache.usedBytes(), 16);
-});
-
-test("image limits: two animations shown together that do not fit are not dropped and decoded again over and over", async () => {
-  const { images, source } = fakeSource();
-  const { decoder, calls } = fakeDecoder();
-  let ready = 0;
-  // 2x2 のコマ 2 つと絵（48 バイト）のアニメーションが 1 つだけ収まる
-  const cache = new ImageCache(source, decoder, () => ready++, { maxBytes: 80 });
-  const op = { op: [0, 2, 2, 0, 0, 0, 2, 2, 1, 1, 0], data: new Uint8Array(16) };
-  for (const id of [1, 2]) {
-    images.set(id, { ...rgba(1, 2, 2), anim: { info: [2, 1, 1, 40, 1], ops: [op] } });
-  }
-  const draw = async () => {
-    cache.sync();
-    const out = [cache.get(1), cache.get(2)];
-    await settle();
-    return out;
-  };
-  for (let i = 0; i < 10; i++) await draw();
-  const decoded = calls.fromRgba;
-  const before = ready;
-  for (let i = 0; i < 30; i++) await draw();
-  // 落ち着いたら、もう読み解かず、描き直しも頼まない
-  assert.equal(calls.fromRgba, decoded);
-  assert.equal(ready, before);
-  const [one, two] = await draw();
-  assert.ok(one || two, "one of them is drawn");
-  assert.ok(cache.usedBytes() <= 80);
 });
 
 test("image limits: when a decode fails, its share is given back and a redraw is asked for", async () => {
@@ -380,100 +353,4 @@ test("image limits: when only images shown in the previous draw are in the way, 
   cache.get(2);
   await settle();
   assert.ok(cache.get(2));
-});
-
-test("image limits: making the picture of an animation frame counts toward the total until it is done", async () => {
-  const { images, source } = fakeSource();
-  const { decoder } = fakeDecoder();
-  const waiting: (() => void)[] = [];
-  let running = 0;
-  let most = 0;
-  let slowFrames = false;
-  const slow: ImageDecoder = {
-    ...decoder,
-    async fromRgba(rgba, width, height) {
-      if (slowFrames) {
-        running++;
-        most = Math.max(most, running);
-        await new Promise<void>((resolve) => waiting.push(resolve));
-        running--;
-      }
-      return decoder.fromRgba(rgba, width, height);
-    },
-  };
-  // 2x2 のコマ 2 つ（32 バイト）と、絵を作る間の 32 バイト
-  const cache = new ImageCache(source, slow, () => {}, { maxBytes: 64 });
-  const op = { op: [0, 2, 2, 0, 0, 0, 2, 2, 1, 1, 0], data: new Uint8Array(16) };
-  slowFrames = true;
-  for (let id = 1; id <= 10; id++) {
-    images.set(id, { ...rgba(1, 2, 2), anim: { info: [2, 1, 1, 40, 1], ops: [op] } });
-    cache.sync();
-    cache.get(id);
-    await settle();
-    cache.get(id);
-    await settle();
-    images.delete(id); // 前のアニメーションを消す
-  }
-  assert.ok(most <= 1, `at most one picture is made at once (${most})`);
-  assert.ok(cache.usedBytes() <= 64);
-  for (const resolve of waiting.splice(0)) resolve();
-  await settle();
-});
-
-test("image limits: an animation waiting for room does not ask for redraws over and over", async () => {
-  const { images, source } = fakeSource();
-  const { decoder } = fakeDecoder();
-  let ready = 0;
-  // 2x2 のコマ 2 つと絵 1 つ（48 バイト）に、絵にする間の見込み（16 バイト）を足した大きさ
-  const cache = new ImageCache(source, decoder, () => ready++, { maxBytes: 64 });
-  const op = (target: number) => ({
-    op: [0, target, 2, 0, 0, 0, 2, 2, 1, 1, 0],
-    data: new Uint8Array(16),
-  });
-  const anim = { info: [2, 1, 1, 40, 1], ops: [op(2)] };
-  images.set(1, { ...rgba(1, 2, 2), anim });
-  const draw = async () => {
-    cache.sync();
-    cache.get(1);
-    await settle();
-  };
-  for (let i = 0; i < 5; i++) await draw();
-  assert.ok(cache.get(1));
-  // コマを編集する操作を足しても、場所が無いので当てられない。描き直しを頼み続けない
-  anim.ops.push(op(1));
-  anim.info[4] = anim.ops.length;
-  await draw();
-  await draw();
-  const before = ready;
-  for (let i = 0; i < 10; i++) await draw();
-  assert.equal(ready, before);
-  assert.ok(cache.usedBytes() <= 64);
-});
-
-test("image limits: an animation frame op counts the new frame it makes while it runs", async () => {
-  const { images, source } = fakeSource();
-  const { decoder } = fakeDecoder();
-  const waiting: (() => void)[] = [];
-  let hold = false;
-  const slow: ImageDecoder = {
-    ...decoder,
-    async toRgba(bitmap) {
-      if (hold) await new Promise<void>((resolve) => waiting.push(resolve));
-      return decoder.toRgba!(bitmap);
-    },
-  };
-  const cache = new ImageCache(source, slow, () => {}, { maxBytes: 1024 });
-  // 2x2 の PNG を置いて、2 つ目のコマを作る操作
-  const op = { op: [0, 2, 2, 0, 0, 0, 2, 2, 1, 2, 0], data: png(2, 2) };
-  images.set(1, { ...rgba(1, 2, 2), anim: { info: [2, 1, 1, 40, 1], ops: [op] } });
-  hold = true;
-  cache.sync();
-  cache.get(1);
-  await settle();
-  // 根（16）と、作るコマ（16）と、読み解く PNG（16）
-  assert.equal(waiting.length, 1);
-  assert.equal(cache.usedBytes(), 48);
-  hold = false;
-  for (const resolve of waiting.splice(0)) resolve();
-  await settle();
 });
