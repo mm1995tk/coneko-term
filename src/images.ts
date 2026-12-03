@@ -232,6 +232,11 @@ interface AnimState {
   frameBudget: number;
   /** 合計に予約したバイト数（`Entry.bytes` に含む）。コマを捨てたら 0 に戻す。 */
   reserved: number;
+  /**
+   * 読み解きや絵づくりの途中で捨てたときに、終わるまで `ImageCache.inflight` に残しておく予約のバイト数。
+   * 途中の処理はまだ画素を持っているので、終わるまでほかに使わせない。
+   */
+  held: number;
 }
 
 interface Entry {
@@ -576,12 +581,26 @@ export class ImageCache {
     entry.image?.close?.();
     entry.image = undefined;
     if (entry.anim) {
-      this.dropFrames(entry.anim);
+      const a = entry.anim;
+      this.dropFrames(a);
+      // 読み解きや絵づくりが途中なら、予約は終わるまで inflight に残す（releaseHeld）
+      if (a.busy || a.pending.size > 0) {
+        a.held = a.reserved;
+        this.inflight += a.held;
+      }
       // 予約は entry.bytes と一緒にここで返す（後で読み解きが終わっても、もう返さない）
-      entry.anim.reserved = 0;
+      a.reserved = 0;
     }
     this.used -= entry.bytes;
     entry.bytes = 0;
+  }
+
+  /** 捨てたアニメーションの途中の処理が全部終わったら、残しておいた予約を返す。 */
+  private releaseHeld(a: AnimState): void {
+    if (a.held > 0 && !a.busy && a.pending.size === 0) {
+      this.inflight -= a.held;
+      a.held = 0;
+    }
   }
 
   /** アニメーションのコマの画素と絵を捨てる。 */
@@ -703,6 +722,7 @@ export class ImageCache {
       version: 0,
       frameBudget: share?.frames ?? 0,
       reserved: 0,
+      held: 0,
     };
     if (!a.dead && share) {
       if (!this.makeRoom(id, share.total)) return undefined;
@@ -766,9 +786,15 @@ export class ImageCache {
             a.bitmaps.set(frame, image);
             this.trim(a);
           }
+          this.releaseHeld(a);
           this.onReady();
         },
-        () => a.pending.delete(frame), // 作れない絵は描かない
+        () => {
+          // 作れない絵は描かない。待っていたほかのコマの絵を作れるよう、描き直しを頼む
+          a.pending.delete(frame);
+          this.releaseHeld(a);
+          this.onReady();
+        },
       );
     }
     return a.shown ?? entry.image;
@@ -793,12 +819,14 @@ export class ImageCache {
         const info = this.source.imageInfo(id);
         if (info.length < 5) return;
         const [, format, compressed, width, height] = Array.from(info);
+        // 根は予約に収まる大きさまでしか読み解かない（圧縮した PNG は、読み解くまで大きさが分からない）
         const root = await this.toPixels(
           format,
           compressed !== 0,
           this.source.imageData(id),
           width,
           height,
+          Math.min(this.limits.maxPixels, Math.floor(a.reserved / 4)),
         );
         if (!alive()) return;
         if (!root) {
@@ -835,6 +863,7 @@ export class ImageCache {
       }
     } finally {
       a.busy = false;
+      this.releaseHeld(a);
       // 途中で終わったとき（根が読めずに予約を返したときなど）も、描き直しを頼む。場所が空いて、ほかの画像が
       // 描けるようになっていることがある
       if (alive()) this.onReady();

@@ -504,7 +504,8 @@ test("image limits: an animation dropped while its base image is read gives its 
   assert.equal(cache.usedBytes(), 16 * 1010);
   images.delete(1);
   cache.sync();
-  assert.equal(cache.usedBytes(), 0);
+  // 読み解きが終わるまでは数えたまま
+  assert.equal(cache.usedBytes(), 16 * 1010);
   fail(new Error("broken"));
   await settle();
   assert.equal(cache.usedBytes(), 0);
@@ -601,4 +602,89 @@ test("image limits: a frame's PNG larger than the base image is not decoded", as
     await settle();
   }
   assert.equal(calls.toRgba, 0);
+});
+
+test("image limits: an animation dropped while its base image is decoded keeps its share counted until the decode ends", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  let finish: () => void = () => {};
+  const slow: ImageDecoder = {
+    ...decoder,
+    toRgba: (bytes) =>
+      new Promise((resolve) => (finish = () => resolve(decoder.toRgba!(bytes)))),
+  };
+  const cache = new ImageCache(source, slow, () => {});
+  images.set(1, {
+    serial: 1,
+    format: 2,
+    compressed: true,
+    width: 0,
+    height: 0,
+    data: new Uint8Array(deflateSync(png(1, 1))),
+    anim: { info: [2, 1, 1, 40, 1], ops: [{ op: [1, 1, 2, 0, 0, 0, 0, 1, 1, 0], data: new Uint8Array() }] },
+  });
+  cache.sync();
+  cache.get(1);
+  await settle(); // toRgba を待っている
+  const share = cache.usedBytes();
+  images.delete(1);
+  cache.sync();
+  assert.equal(cache.usedBytes(), share, "still counted while the decode runs");
+  finish();
+  await settle();
+  assert.equal(cache.usedBytes(), 0);
+});
+
+test("image limits: a compressed PNG base image larger than the animation's share is not decoded as pixels", async () => {
+  const { images, source } = fakeSource();
+  const { decoder, calls } = fakeDecoder();
+  const cache = new ImageCache(source, decoder, () => {}, { maxBytes: 8000, maxAnimationBytes: 16 });
+  images.set(1, {
+    serial: 1,
+    format: 2,
+    compressed: true,
+    width: 0,
+    height: 0,
+    data: new Uint8Array(deflateSync(png(40, 50))),
+    anim: { info: [2, 1, 1, 40, 1], ops: [{ op: [1, 1, 2, 0, 0, 0, 0, 1, 1, 0], data: new Uint8Array() }] },
+  });
+  for (let i = 0; i < 3; i++) {
+    cache.sync();
+    cache.get(1);
+    await settle();
+  }
+  assert.equal(calls.toRgba, 0);
+});
+
+test("image limits: when a frame's picture cannot be made, a redraw is asked for so another frame can be made", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  let fail: () => void = () => {};
+  let first = true;
+  const flaky: ImageDecoder = {
+    ...decoder,
+    fromRgba(px, width, height) {
+      if (first) {
+        first = false;
+        return new Promise((_, reject) => (fail = () => reject(new Error("broken"))));
+      }
+      return decoder.fromRgba(px, width, height);
+    },
+  };
+  let redraws = 0;
+  const cache = new ImageCache(source, flaky, () => redraws++);
+  const anim = animated(1, 2);
+  images.set(1, anim);
+  cache.sync();
+  cache.get(1);
+  await settle();
+  anim.anim!.info[1] = 2; // 1 つ目の絵を作っている間に、見せるコマを変える
+  cache.get(1);
+  const before = redraws;
+  fail();
+  await settle();
+  assert.ok(redraws > before, "a redraw is asked for");
+  cache.get(1);
+  await settle();
+  assert.ok(cache.get(1), "the other frame is drawn");
 });
