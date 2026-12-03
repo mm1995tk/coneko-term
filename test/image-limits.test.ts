@@ -487,3 +487,75 @@ test("image limits: a compressed PNG animation holds the largest share until its
   await settle();
   assert.equal(cache.usedBytes(), 4 * 1010);
 });
+
+test("image limits: an animation dropped while its base image is read gives its share back once", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  let fail: (e: Error) => void = () => {};
+  const failing: ImageDecoder = {
+    ...decoder,
+    inflate: () => new Promise((_, reject) => (fail = reject)),
+  };
+  const cache = new ImageCache(source, failing, () => {});
+  const anim = animated(1, 2);
+  images.set(1, { ...anim, compressed: true, data: new Uint8Array(deflateSync(anim.data)) });
+  cache.sync();
+  cache.get(1);
+  assert.equal(cache.usedBytes(), 16 * 1010);
+  images.delete(1);
+  cache.sync();
+  assert.equal(cache.usedBytes(), 0);
+  fail(new Error("broken"));
+  await settle();
+  assert.equal(cache.usedBytes(), 0);
+});
+
+test("image limits: an animation that cannot have frames draws its base image without reserving room first", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  // 絵 10 枚の分（160 バイト）を取ると、コマ 1 つ分も残らない。合計は 180 バイト
+  const cache = new ImageCache(source, decoder, () => {}, { maxBytes: 180, maxAnimationBytes: 170 });
+  images.set(1, rgba(1, 2, 2));
+  images.set(2, animated(1, 2));
+  for (let i = 0; i < 3; i++) {
+    cache.sync();
+    cache.get(1);
+    cache.get(2);
+    await settle();
+  }
+  assert.ok(cache.get(1));
+  assert.ok(cache.get(2), "the base image of the animation is drawn");
+  assert.equal(cache.usedBytes(), 32);
+});
+
+test("image limits: an animation makes one picture at a time", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  let running = 0;
+  let most = 0;
+  const waiting: (() => void)[] = [];
+  const slow: ImageDecoder = {
+    ...decoder,
+    async fromRgba(px, width, height) {
+      running++;
+      most = Math.max(most, running);
+      await new Promise<void>((resolve) => waiting.push(resolve));
+      running--;
+      return decoder.fromRgba(px, width, height);
+    },
+  };
+  const cache = new ImageCache(source, slow, () => {});
+  const anim = animated(1, 12);
+  images.set(1, anim);
+  cache.sync();
+  cache.get(1);
+  await settle();
+  // 絵ができる前に、見せるコマを進めていく
+  for (let frame = 1; frame <= 12; frame++) {
+    anim.anim!.info[1] = frame;
+    cache.get(1);
+    await settle();
+  }
+  assert.equal(most, 1);
+  for (const resolve of waiting) resolve();
+});

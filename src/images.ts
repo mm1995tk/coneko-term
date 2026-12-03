@@ -575,7 +575,11 @@ export class ImageCache {
     this.entries.delete(id);
     entry.image?.close?.();
     entry.image = undefined;
-    if (entry.anim) this.dropFrames(entry.anim);
+    if (entry.anim) {
+      this.dropFrames(entry.anim);
+      // 予約は entry.bytes と一緒にここで返す（後で読み解きが終わっても、もう返さない）
+      entry.anim.reserved = 0;
+    }
     this.used -= entry.bytes;
     entry.bytes = 0;
   }
@@ -646,7 +650,9 @@ export class ImageCache {
    * 読み解く前に分からない（圧縮した PNG）ときは `maxAnimationBytes` を取り、根を読み解いたら実際の
    * 大きさに縮める（縮めるだけで、増やさない）。根が画素の数の上限を超えるなら `undefined`。
    */
-  private animationShare(id: number): { frames: number; total: number } | undefined {
+  private animationShare(
+    id: number,
+  ): { frames: number; total: number; root?: number } | undefined {
     const info = this.source.imageInfo(id);
     if (info.length < 5) return undefined;
     const [, format, compressed, width, height] = Array.from(info);
@@ -655,7 +661,8 @@ export class ImageCache {
     }
     const size = format === 2 ? pngSize(this.source.imageData(id)) : { width, height };
     if (!size || !fits(size.width, size.height, this.limits.maxPixels)) return undefined;
-    return this.shareOf(size.width * size.height * 4);
+    const root = size.width * size.height * 4;
+    return { ...this.shareOf(root), root };
   }
 
   /**
@@ -680,7 +687,11 @@ export class ImageCache {
       frames: [],
       applied: 0,
       busy: false,
-      dead: share === undefined || share.total > this.limits.maxBytes,
+      // コマを使えないと分かっていれば、予約を取りに行かずに根だけを描く
+      dead:
+        share === undefined ||
+        share.total > this.limits.maxBytes ||
+        (share.root !== undefined && share.frames < share.root),
       bitmaps: new Map(),
       pending: new Set(),
       version: 0,
@@ -736,7 +747,8 @@ export class ImageCache {
       return bitmap;
     }
     const pixels = a.frames[frame - 1];
-    if (pixels && !a.pending.has(frame)) {
+    // 作っている最中の絵は 1 つまで（予約は、その 1 つ分を数えている）
+    if (pixels && a.pending.size === 0) {
       a.pending.add(frame);
       void this.decoder.fromRgba(pixels.rgba.slice(), pixels.width, pixels.height).then(
         (image) => {
