@@ -460,6 +460,36 @@ test("kitty flag 1: macOS Option without macOptionIsMeta stays a text key", () =
   assert.equal(kkey(ev(65, { altKey: true }), 1, true, true), `${ESC}[97;3u`);
 });
 
+test("kitty flag 1: macOptionIsMeta sends the pressed key's US-layout letter with Alt, not the Option character", () => {
+  // Ctrl+Option+D（ev.key は ∂）
+  assert.equal(kkey(ev(68, { ctrlKey: true, altKey: true, key: "∂", code: "KeyD" }), 1, true, true), `${ESC}[100;7u`);
+  // Option+B（ev.key は ∫）
+  assert.equal(kkey(ev(66, { altKey: true, key: "∫", code: "KeyB" }), 1, true, true), `${ESC}[98;3u`);
+  // Option+Shift+B（ev.key は ı）。Shift は修飾に残る
+  assert.equal(kkey(ev(66, { altKey: true, shiftKey: true, key: "ı", code: "KeyB" }), 1, true, true), `${ESC}[98;4u`);
+  // dead key（Option+E）
+  assert.equal(kkey(ev(229, { altKey: true, key: "Dead", code: "KeyE" }), 1, true, true), `${ESC}[101;3u`);
+  // 数字
+  assert.equal(kkey(ev(49, { altKey: true, key: "¡", code: "Digit1" }), 1, true, true), `${ESC}[49;3u`);
+  // macOptionIsMeta が false のとき: Option だけは字を打つキー。Ctrl つきは今までどおり ev.key の字
+  assert.equal(kkey(ev(66, { altKey: true, key: "∫", code: "KeyB" }), 1, true, false), undefined);
+  assert.equal(kkey(ev(68, { ctrlKey: true, altKey: true, key: "∂", code: "KeyD" }), 1, true, false), `${ESC}[8706;7u`);
+  // macOS 以外の Alt は今までどおり
+  assert.equal(kkey(ev(66, { altKey: true, key: "b", code: "KeyB" }), 1, false, true), `${ESC}[98;3u`);
+});
+
+test("kitty flag 4/8: macOptionIsMeta Option letter keeps the alternate keys of the US layout", () => {
+  assert.equal(kkey(ev(66, { altKey: true, key: "∫", code: "KeyB" }), 1 | 4 | 8, true, true), `${ESC}[98;3u`);
+  assert.equal(kkey(ev(66, { altKey: true, shiftKey: true, key: "ı", code: "KeyB" }), 1 | 4 | 8, true, true), `${ESC}[98:66;4u`);
+});
+
+test("kitty flag 1/4: macOptionIsMeta letters follow the layout (Dvorak), the US letter is the base layout key", () => {
+  // Dvorak で `e` のキー（code は KeyD、keyCode は 69）
+  const dv = { altKey: true, key: "´", code: "KeyD" };
+  assert.equal(kkey(ev(69, dv), 1, true, true), `${ESC}[101;3u`);
+  assert.equal(kkey(ev(69, dv), 1 | 4, true, true), `${ESC}[101::100;3u`);
+});
+
 test("flag 0 leaves the legacy bytes unchanged", () => {
   assert.equal(kkey(ev(27), 0), ESC);
   assert.equal(kkey(ev(65, { ctrlKey: true }), 0), "\x01");

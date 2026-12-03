@@ -149,14 +149,22 @@ interface TextKey {
  * 番号は、いまの配列でそのキーが Shift なしで出す字。ブラウザーは Shift をかけた字を `key` に
  * 入れるので、英字は小文字にし、それ以外は US 配列の対応（`code` から決める）で戻す。US 配列と
  * 違う配列の記号は戻せないので、`key` そのままになる。
+ *
+ * `optionAsAlt`（macOS で `macOptionIsMeta` が true のときの Option）は、`key` が Option で変わった
+ * 字（`∂`・`∫`）や dead key になっているので使わず、押したキーの字にする。英字は `keyCode`
+ * （いまの配列に従う。従来の送り方と同じ）、それ以外は US 配列の字（`code` から決める）。
  */
-function textKey(ev: KeyEventLike): TextKey | undefined {
+function textKey(ev: KeyEventLike, optionAsAlt: boolean): TextKey | undefined {
   if (ev.code.startsWith("Numpad")) return undefined;
   const shift = ev.shiftKey;
   const us = baseLayoutOf(ev);
   // dead key の途中は、合成を止めないように従来の送り方に任せる
-  if (ev.key === "Dead") return undefined;
-  const k = singleChar(ev.key) ?? us?.[shift ? 1 : 0];
+  if (ev.key === "Dead" && !optionAsAlt) return undefined;
+  const letter =
+    optionAsAlt && ev.keyCode >= 65 && ev.keyCode <= 90
+      ? String.fromCharCode(ev.keyCode + (shift ? 0 : 32))
+      : undefined;
+  const k = letter ?? (optionAsAlt ? undefined : singleChar(ev.key)) ?? us?.[shift ? 1 : 0];
   if (k === undefined) return undefined;
   const lower = lowerSingle(k);
   const unshifted = unshiftedOf(k, lower, shift, us);
@@ -337,7 +345,7 @@ export function kittyKeyOf(
   if (!all && !(disambiguate && modifiers & (MOD_ALT | MOD_CTRL | MOD_SUPER))) return undefined;
   // macOS の Option（macOptionIsMeta が false）は字を打つキー。Windows の AltGr は呼ぶ側が除く
   if (isMac && !macOptionIsMeta && ev.altKey && !ev.ctrlKey && !ev.metaKey) return undefined;
-  const tk = textKey(ev);
+  const tk = textKey(ev, isMac && macOptionIsMeta && ev.altKey);
   if (!tk) return undefined;
   // どのキーか分からない字だけのイベント（keyCode 0 で code が空）は、仕様どおり番号 0
   const k = pressKey(ev.code === "" && ev.keyCode === 0 ? 0 : tk.code);
