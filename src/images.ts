@@ -610,26 +610,32 @@ export class ImageCache {
     return this.decoder.fromRgba(pixels.rgba, width, height);
   }
 
-  /** 形式 `format`（0 RGB、1 RGBA、2 PNG）のデータを、画素の並びに読み解く。 */
+  /**
+   * 形式 `format`（0 RGB、1 RGBA、2 PNG）のデータを、画素の並びに読み解く。画素の数が `maxPixels`
+   * （既定は画素の数の上限）を超えるものは読み解かない。
+   */
   private async toPixels(
     format: number,
     compressed: boolean,
     data: Uint8Array,
     width: number,
     height: number,
+    maxPixels = this.limits.maxPixels,
   ): Promise<Pixels | undefined> {
-    if (format !== 2 && !fits(width, height, this.limits.maxPixels)) return undefined;
+    if (format !== 2 && !fits(width, height, maxPixels)) return undefined;
     const bytes = compressed
       ? await this.decoder.inflate(data, inflateLimit(format, width, height))
       : data;
-    if (format === 2) return this.pngFits(bytes) ? this.decoder.toRgba?.(bytes) : undefined;
+    if (format === 2) {
+      return this.pngFits(bytes, maxPixels) ? this.decoder.toRgba?.(bytes) : undefined;
+    }
     return fromRaw(bytes, format === 0 ? 3 : 4, width, height);
   }
 
-  /** PNG の幅と高さ（IHDR）が読めて、画素の数の上限に収まるか。読み解く前に確かめる。 */
-  private pngFits(bytes: Uint8Array): boolean {
+  /** PNG の幅と高さ（IHDR）が読めて、画素の数 `maxPixels` に収まるか。読み解く前に確かめる。 */
+  private pngFits(bytes: Uint8Array, maxPixels = this.limits.maxPixels): boolean {
     const size = pngSize(bytes);
-    return size !== undefined && fits(size.width, size.height, this.limits.maxPixels);
+    return size !== undefined && fits(size.width, size.height, maxPixels);
   }
 
   /**
@@ -829,8 +835,10 @@ export class ImageCache {
       }
     } finally {
       a.busy = false;
+      // 途中で終わったとき（根が読めずに予約を返したときなど）も、描き直しを頼む。場所が空いて、ほかの画像が
+      // 描けるようになっていることがある
+      if (alive()) this.onReady();
     }
-    if (alive()) this.onReady();
   }
 
   /** 操作 1 つを当てる。変わったコマの番号（1 始まり）を返す。 */
@@ -868,7 +876,15 @@ export class ImageCache {
     // 読み解けないデータでも、コマは作る（下地のまま）
     const data = this.source.frameOpData?.(id, index) ?? new Uint8Array();
     try {
-      const pixels = await this.toPixels(format, compressed !== 0, data, width, height);
+      // コマは根と同じ大きさなので、根より大きな差分は読み解かない（予約は根の大きさで数えている）
+      const pixels = await this.toPixels(
+        format,
+        compressed !== 0,
+        data,
+        width,
+        height,
+        root.width * root.height,
+      );
       if (pixels) compose(canvas, pixels, 0, 0, x, y, pixels.width, pixels.height, overwrite !== 0);
     } catch {
       // 下地のまま

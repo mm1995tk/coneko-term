@@ -559,3 +559,46 @@ test("image limits: an animation makes one picture at a time", async () => {
   assert.equal(most, 1);
   for (const resolve of waiting) resolve();
 });
+
+test("image limits: an animation whose base image cannot be read gives its share back and asks for a redraw", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  // toRgba が無いと、PNG の根は画素に読み解けない
+  const noPixels: ImageDecoder = { ...decoder, toRgba: undefined };
+  let redraws = 0;
+  const cache = new ImageCache(source, noPixels, () => redraws++);
+  images.set(1, {
+    serial: 1,
+    format: 2,
+    compressed: true,
+    width: 0,
+    height: 0,
+    data: new Uint8Array(deflateSync(png(2, 2))),
+    anim: { info: [2, 1, 1, 40, 1], ops: [{ op: [1, 1, 2, 0, 0, 0, 0, 1, 1, 0], data: new Uint8Array() }] },
+  });
+  cache.sync();
+  cache.get(1);
+  assert.equal(cache.usedBytes(), DEFAULT_IMAGE_LIMITS.maxAnimationBytes);
+  const before = redraws;
+  await settle();
+  assert.ok(cache.usedBytes() < DEFAULT_IMAGE_LIMITS.maxAnimationBytes, `used ${cache.usedBytes()}`);
+  assert.ok(redraws > before, "a redraw is asked for");
+});
+
+test("image limits: a frame's PNG larger than the base image is not decoded", async () => {
+  const { images, source } = fakeSource();
+  const { decoder, calls } = fakeDecoder();
+  const cache = new ImageCache(source, decoder, () => {});
+  // 根は 2 x 2。コマ 2 を、大きさを書かない 40 x 50 の PNG で作る
+  const op = [0, 2, 2, 0, 0, 0, 0, 0, 1, 2, 1];
+  images.set(1, {
+    ...rgba(1, 2, 2),
+    anim: { info: [2, 1, 3, 40, 1], ops: [{ op, data: new Uint8Array(deflateSync(png(40, 50))) }] },
+  });
+  for (let i = 0; i < 3; i++) {
+    cache.sync();
+    cache.get(1);
+    await settle();
+  }
+  assert.equal(calls.toRgba, 0);
+});
