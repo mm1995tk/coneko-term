@@ -522,7 +522,14 @@ export class ImageCache {
         ? compressed === 0 && !this.pngFits(data)
         : !fits(width, height, this.limits.maxPixels);
     if (tooLarge) return true;
-    const reserved = this.estimate(format, compressed !== 0, width, height);
+    // 圧縮していない PNG は、IHDR の幅と高さで見込む（`imageInfo` の幅と高さは 0 のことがある）
+    const size = format === 2 && compressed === 0 ? pngSize(data) : undefined;
+    const reserved = this.estimate(
+      format,
+      compressed !== 0,
+      size?.width ?? width,
+      size?.height ?? height,
+    );
     if (!this.reserve(id, reserved)) {
       fresh.started = false;
       return false;

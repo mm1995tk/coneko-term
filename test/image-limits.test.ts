@@ -375,3 +375,35 @@ test("image limits: an image known to be too large is refused before it makes ro
   assert.ok(cache.get(1), "the image that fits is kept");
   assert.equal(calls.fromRgba, 1);
 });
+
+test("image limits: a PNG being decoded counts by the size in its header", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  const waiting: (() => void)[] = [];
+  const slow: ImageDecoder = {
+    ...decoder,
+    async fromPng(bytes) {
+      await new Promise<void>((resolve) => waiting.push(resolve));
+      return decoder.fromPng(bytes);
+    },
+  };
+  // 2x2 の PNG 1 つ（16 バイト）でいっぱい。`imageInfo` の幅と高さは 0
+  const cache = new ImageCache(source, slow, () => {}, { maxBytes: 16 });
+  for (const id of [1, 2, 3]) {
+    images.set(id, {
+      serial: id,
+      format: 2,
+      compressed: false,
+      width: 0,
+      height: 0,
+      data: png(2, 2),
+    });
+  }
+  cache.sync();
+  for (const id of [1, 2, 3]) cache.get(id);
+  await settle();
+  assert.equal(waiting.length, 1);
+  assert.equal(cache.usedBytes(), 16);
+  for (const resolve of waiting.splice(0)) resolve();
+  await settle();
+});
