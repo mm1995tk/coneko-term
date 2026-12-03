@@ -11,6 +11,7 @@ import {
   parsePlacements,
   type DrawableImage,
   type ImageDecoder,
+  type ImageLimits,
   type ImagePlacement,
   type ImageSource,
 } from "./images.js";
@@ -211,6 +212,8 @@ export interface RenderEnv {
   cancelFrame(id: number): void;
   /** 画像を読み解く道具。省くとブラウザーの機能を使う。 */
   imageDecoder?: ImageDecoder;
+  /** 読み解いた画像の画素に使うメモリの上限。省いたものは `DEFAULT_IMAGE_LIMITS` の値。 */
+  imageLimits?: Partial<ImageLimits>;
   /** いまの時刻（ミリ秒）。アニメーションのコマを進めるのに使う。省くと `performance.now()`。 */
   now?(): number;
 }
@@ -491,6 +494,7 @@ export class CanvasRenderer {
         src as ImageSource,
         this.env.imageDecoder ?? browserImageDecoder,
         () => this.invalidate(),
+        this.env.imageLimits,
       ));
       cache.sync();
       const placed = parsePlacements(flat)

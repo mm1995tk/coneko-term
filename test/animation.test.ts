@@ -32,11 +32,11 @@ interface Bitmap extends DrawableImage {
   rgba: number[];
 }
 
-/** `fakeDecoder` の `inflate` が受け取った上限（バイト）。 */
-const inflateLimits: number[] = [];
-
-/** 読み解いた画素を持つ `Bitmap` を返す `ImageDecoder`。`inflate` は本物。PNG は 1x1 の赤。 */
-function fakeDecoder(): ImageDecoder {
+/**
+ * 読み解いた画素を持つ `Bitmap` を返す `ImageDecoder`。`inflate` は本物で、受け取った上限（バイト）を
+ * `inflateLimits` に足す。PNG は 1x1 の赤。
+ */
+function fakeDecoder(inflateLimits: number[]): ImageDecoder {
   return {
     inflate: (bytes, limit) => {
       inflateLimits.push(limit);
@@ -82,11 +82,12 @@ function setup(t: Terminal) {
   const canvas = { width: 0, height: 0, style: {}, getContext: () => ctx };
   const frames: (() => void)[] = [];
   const clock = { now: 0 };
+  const inflateLimits: number[] = [];
   const env = {
     devicePixelRatio: () => 1,
     requestFrame: (cb: () => void) => frames.push(cb),
     cancelFrame: () => {},
-    imageDecoder: fakeDecoder(),
+    imageDecoder: fakeDecoder(inflateLimits),
     now: () => clock.now,
   };
   const palette = new Palette(
@@ -122,7 +123,7 @@ function setup(t: Terminal) {
     await new Promise((resolve) => setTimeout(resolve, 10));
     flush();
   };
-  return { r, frames, clock, flush, showing, advance };
+  return { r, frames, clock, flush, showing, advance, inflateLimits };
 }
 
 const RED = [255, 0, 0, 255];
@@ -262,9 +263,8 @@ test("animation: a=c composes a rectangle of one frame onto another", async () =
 
 test("animation: zlib frame data is inflated, and a frame that cannot be read leaves the base as it is", async () => {
   const t = new Terminal({ cols: 10, rows: 4 });
-  const { showing, advance } = setup(t);
+  const { showing, advance, inflateLimits } = setup(t);
   await sendRoot(t);
-  inflateLimits.length = 0;
   const z = deflateSync(Buffer.from(rep(GREEN, 4)));
   await write(t, apc("a=f,f=32,s=2,v=2,i=1,o=z,c=1,z=10", z));
   // 長さが合わない圧縮データ: 読めないので、コマは下地のまま
