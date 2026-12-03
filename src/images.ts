@@ -513,10 +513,20 @@ export class ImageCache {
     const info = this.source.imageInfo(id);
     if (info.length < 5) return false;
     const [, format, compressed, width, height] = Array.from(info);
-    const reserved = this.estimate(format, compressed !== 0, width, height);
-    if (!this.reserve(id, reserved)) return false;
-    fresh.started = true;
     const data = this.source.imageData(id);
+    fresh.started = true;
+    // 読み解く前に大きさが分かって上限を超える画像は、描けないので、場所を予約せずに断る
+    // （描けない画像のために、ほかの画像を捨てない）
+    const tooLarge =
+      format === 2
+        ? compressed === 0 && !this.pngFits(data)
+        : !fits(width, height, this.limits.maxPixels);
+    if (tooLarge) return true;
+    const reserved = this.estimate(format, compressed !== 0, width, height);
+    if (!this.reserve(id, reserved)) {
+      fresh.started = false;
+      return false;
+    }
     const alive = () => this.entries.get(id) === fresh;
     void this.decode(info, data).then(
       (image) => {

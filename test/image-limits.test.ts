@@ -354,3 +354,24 @@ test("image limits: when only images shown in the previous draw are in the way, 
   await settle();
   assert.ok(cache.get(2));
 });
+
+test("image limits: an image known to be too large is refused before it makes room, so no other image is dropped for it", async () => {
+  const { images, source } = fakeSource();
+  const { decoder, calls } = fakeDecoder();
+  // 2x2 の画像 1 つ（16 バイト）でいっぱい。画像 1 つは 4 画素まで
+  const cache = new ImageCache(source, decoder, () => {}, { maxBytes: 16 });
+  images.set(1, rgba(1, 2, 2));
+  images.set(2, rgba(2, 3, 3));
+  cache.sync();
+  cache.get(1);
+  await settle();
+  // 画像 1 を使わない描画を 2 回はさむ（捨ててよい画像になる）
+  cache.sync();
+  cache.sync();
+  cache.get(2);
+  await settle();
+  assert.equal(cache.get(2), undefined);
+  assert.equal(cache.usedBytes(), 16);
+  assert.ok(cache.get(1), "the image that fits is kept");
+  assert.equal(calls.fromRgba, 1);
+});
