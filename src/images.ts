@@ -446,6 +446,8 @@ export class ImageCache {
    * 回し続けている（また呼ぶ必要がある）なら `true`。
    */
   tick(id: number, now: number): boolean {
+    // コマを使わなくなった画像（根だけを描く）は、回さない
+    if (this.entries.get(id)?.anim?.dead) return false;
     const info = this.animation(id);
     if (!info) return false;
     const [frames, current, state, gap] = Array.from(info);

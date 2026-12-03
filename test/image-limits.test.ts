@@ -276,6 +276,9 @@ test("image limits: an animation whose frames go over the limit keeps only its b
   assert.ok(image);
   assert.equal(image.width, 2);
   assert.equal(cache.usedBytes(), 16);
+  // 絵はもう変わらないので、回し続けない（info の再生の状態は 3 のまま）
+  assert.equal(cache.tick(1, 0), false);
+  assert.equal(cache.tick(1, 1000), false);
 });
 
 test("image limits: when a decode fails, its share is given back and a redraw is asked for", async () => {
