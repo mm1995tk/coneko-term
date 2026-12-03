@@ -797,3 +797,43 @@ test("image limits: a frame whose picture cannot be made is not tried again whil
   }
   assert.equal(tries, 1);
 });
+
+test("image limits: an animation that falls back to its base image keeps a picture being made counted until it is made", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  const waiting: (() => void)[] = [];
+  const slow: ImageDecoder = {
+    ...decoder,
+    async fromRgba(px, width, height) {
+      if (width === 2 && height === 2 && waiting.length === 0) {
+        await new Promise<void>((resolve) => waiting.push(resolve));
+      }
+      return decoder.fromRgba(px, width, height);
+    },
+  };
+  const cache = new ImageCache(source, slow, () => {}, { maxBytes: 192, maxAnimationBytes: 192 });
+  const anim = animated(1, 2);
+  images.set(1, anim);
+  cache.sync();
+  cache.get(1);
+  await settle();
+  anim.anim!.info[1] = 2; // コマ 2 の絵を作り始める
+  cache.get(1);
+  await settle();
+  assert.equal(waiting.length, 1);
+  const used = cache.usedBytes();
+  // コマを足して上限を超えさせ、根だけにする
+  anim.anim!.ops.push({ op: [0, 3, 2, 0, 0, 0, 2, 2, 1, 1, 0], data: new Uint8Array(16) });
+  anim.anim!.info[0] = 3;
+  anim.anim!.info[4] = anim.anim!.ops.length;
+  cache.get(1);
+  await settle();
+  assert.ok(cache.usedBytes() >= used, `used ${cache.usedBytes()} < ${used}`);
+  // 捨てても、絵ができるまでは数えたまま
+  images.delete(1);
+  cache.sync();
+  assert.ok(cache.usedBytes() >= used, `used ${cache.usedBytes()} < ${used}`);
+  for (const resolve of waiting.splice(0)) resolve();
+  await settle();
+  assert.equal(cache.usedBytes(), 0);
+});

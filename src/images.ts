@@ -599,8 +599,8 @@ export class ImageCache {
       this.dropFrames(a);
       // 読み解きや絵づくりが途中なら、予約は終わるまで inflight に残す（releaseHeld）
       if (a.busy || a.pending.size > 0) {
-        a.held = a.reserved;
-        this.inflight += a.held;
+        a.held += a.reserved;
+        this.inflight += a.reserved;
       }
       // 予約は entry.bytes と一緒にここで返す（後で読み解きが終わっても、もう返さない）
       a.reserved = 0;
@@ -681,6 +681,11 @@ export class ImageCache {
     if (frameBytes(a) <= a.frameBudget) return true;
     a.dead = true;
     this.dropFrames(a);
+    // 作っている途中の絵は、まだ画素を持っている。予約は終わるまで inflight に残す（releaseHeld）
+    if (a.pending.size > 0) {
+      a.held += a.reserved;
+      this.inflight += a.reserved;
+    }
     this.shrinkReservation(entry, a, 0);
     this.onReady(); // 根を通常の画像として描き直す
     return false;
