@@ -151,7 +151,8 @@ interface TextKey {
  * 違う配列の記号は戻せないので、`key` そのままになる。
  *
  * `optionAsAlt`（macOS で `macOptionIsMeta` が true のときの Option）は、`key` が Option で変わった
- * 字（`∂`・`∫`）や dead key になっているので使わず、押したキーの US 配列の字（`d`・`b`）にする。
+ * 字（`∂`・`∫`）や dead key になっているので使わず、押したキーの字にする。英字は `keyCode`
+ * （いまの配列に従う。従来の送り方と同じ）、それ以外は US 配列の字（`code` から決める）。
  */
 function textKey(ev: KeyEventLike, optionAsAlt: boolean): TextKey | undefined {
   if (ev.code.startsWith("Numpad")) return undefined;
@@ -159,7 +160,11 @@ function textKey(ev: KeyEventLike, optionAsAlt: boolean): TextKey | undefined {
   const us = baseLayoutOf(ev);
   // dead key の途中は、合成を止めないように従来の送り方に任せる
   if (ev.key === "Dead" && !optionAsAlt) return undefined;
-  const k = (optionAsAlt ? undefined : singleChar(ev.key)) ?? us?.[shift ? 1 : 0];
+  const letter =
+    optionAsAlt && ev.keyCode >= 65 && ev.keyCode <= 90
+      ? String.fromCharCode(ev.keyCode + (shift ? 0 : 32))
+      : undefined;
+  const k = letter ?? (optionAsAlt ? undefined : singleChar(ev.key)) ?? us?.[shift ? 1 : 0];
   if (k === undefined) return undefined;
   const lower = lowerSingle(k);
   const unshifted = unshiftedOf(k, lower, shift, us);

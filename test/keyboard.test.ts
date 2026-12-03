@@ -483,6 +483,13 @@ test("kitty flag 4/8: macOptionIsMeta Option letter keeps the alternate keys of 
   assert.equal(kkey(ev(66, { altKey: true, shiftKey: true, key: "ı", code: "KeyB" }), 1 | 4 | 8, true, true), `${ESC}[98:66;4u`);
 });
 
+test("kitty flag 1/4: macOptionIsMeta letters follow the layout (Dvorak), the US letter is the base layout key", () => {
+  // Dvorak で `e` のキー（code は KeyD、keyCode は 69）
+  const dv = { altKey: true, key: "´", code: "KeyD" };
+  assert.equal(kkey(ev(69, dv), 1, true, true), `${ESC}[101;3u`);
+  assert.equal(kkey(ev(69, dv), 1 | 4, true, true), `${ESC}[101::100;3u`);
+});
+
 test("flag 0 leaves the legacy bytes unchanged", () => {
   assert.equal(kkey(ev(27), 0), ESC);
   assert.equal(kkey(ev(65, { ctrlKey: true }), 0), "\x01");
