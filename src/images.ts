@@ -233,6 +233,11 @@ interface AnimState {
   /** 合計に予約したバイト数（`Entry.bytes` に含む）。コマを捨てたら 0 に戻す。 */
   reserved: number;
   /**
+   * 絵を作れなかった画素と、そのコマ。同じコマの同じ画素の絵は作り直さない（描き直すたびに試し続けないため）。
+   * 画素は弱く持つので、コマが作り直されたら、ここからも消える。
+   */
+  failed: WeakMap<Pixels, Set<number>>;
+  /**
    * 読み解きや絵づくりの途中で捨てたときに、終わるまで `ImageCache.inflight` に残しておく予約のバイト数。
    * 途中の処理はまだ画素を持っているので、終わるまでほかに使わせない。
    */
@@ -360,7 +365,7 @@ export class ImageCache {
       if (over <= 0) break;
       if (!this.evictable(id, other, e)) continue;
       victims.push([other, e]);
-      over -= e.bytes;
+      over -= this.freeable(e);
     }
     if (over > 0) {
       this.retryIfNextDrawCan();
@@ -368,6 +373,15 @@ export class ImageCache {
     }
     for (const [other, e] of victims) this.evict(other, e);
     return true;
+  }
+
+  /**
+   * 画像 `e` を捨てたときに、すぐ空く バイト数。読み解きや絵づくりが途中のアニメーションの予約は、
+   * 捨てても終わるまで数えたまま（`AnimState.held`）なので、空かない。
+   */
+  private freeable(e: Entry): number {
+    const a = e.anim;
+    return a && (a.busy || a.pending.size > 0) ? e.bytes - a.reserved : e.bytes;
   }
 
   /**
@@ -600,6 +614,8 @@ export class ImageCache {
     if (a.held > 0 && !a.busy && a.pending.size === 0) {
       this.inflight -= a.held;
       a.held = 0;
+      // 場所が空いたので、入れなかった画像を描けるよう、描き直しを頼む
+      this.onReady();
     }
   }
 
@@ -723,6 +739,7 @@ export class ImageCache {
       frameBudget: share?.frames ?? 0,
       reserved: 0,
       held: 0,
+      failed: new WeakMap(),
     };
     if (!a.dead && share) {
       if (!this.makeRoom(id, share.total)) return undefined;
@@ -774,7 +791,7 @@ export class ImageCache {
     }
     const pixels = a.frames[frame - 1];
     // 作っている最中の絵は 1 つまで（予約は、その 1 つ分を数えている）
-    if (pixels && a.pending.size === 0) {
+    if (pixels && a.pending.size === 0 && !a.failed.get(pixels)?.has(frame)) {
       a.pending.add(frame);
       void this.decoder.fromRgba(pixels.rgba.slice(), pixels.width, pixels.height).then(
         (image) => {
@@ -790,8 +807,9 @@ export class ImageCache {
           this.onReady();
         },
         () => {
-          // 作れない絵は描かない。待っていたほかのコマの絵を作れるよう、描き直しを頼む
+          // 作れない絵は描かない（同じ画素では作り直さない）。待っていたほかのコマの絵を作れるよう、描き直しを頼む
           a.pending.delete(frame);
+          a.failed.set(pixels, (a.failed.get(pixels) ?? new Set()).add(frame));
           this.releaseHeld(a);
           this.onReady();
         },
