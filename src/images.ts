@@ -513,27 +513,26 @@ export class ImageCache {
     const info = this.source.imageInfo(id);
     if (info.length < 5) return false;
     const [, format, compressed, width, height] = Array.from(info);
-    const data = this.source.imageData(id);
     fresh.started = true;
     // 読み解く前に大きさが分かって上限を超える画像は、描けないので、場所を予約せずに断る
-    // （描けない画像のために、ほかの画像を捨てない）
-    const tooLarge =
-      format === 2
-        ? compressed === 0 && !this.pngFits(data)
-        : !fits(width, height, this.limits.maxPixels);
-    if (tooLarge) return true;
-    // 圧縮していない PNG は、IHDR の幅と高さで見込む（`imageInfo` の幅と高さは 0 のことがある）
-    const size = format === 2 && compressed === 0 ? pngSize(data) : undefined;
-    const reserved = this.estimate(
-      format,
-      compressed !== 0,
-      size?.width ?? width,
-      size?.height ?? height,
-    );
+    // （描けない画像のために、ほかの画像を捨てない）。圧縮していない PNG は IHDR の幅と高さで
+    // 確かめて見込む（`imageInfo` の幅と高さは 0 のことがある）。バイト列はそのときだけ先に読む
+    let data: Uint8Array | undefined;
+    let size = { width, height };
+    if (format === 2 && compressed === 0) {
+      data = this.source.imageData(id);
+      const header = pngSize(data);
+      if (!header) return true;
+      size = header;
+    }
+    const knownSize = format !== 2 || compressed === 0;
+    if (knownSize && !fits(size.width, size.height, this.limits.maxPixels)) return true;
+    const reserved = this.estimate(format, compressed !== 0, size.width, size.height);
     if (!this.reserve(id, reserved)) {
       fresh.started = false;
       return false;
     }
+    data ??= this.source.imageData(id);
     const alive = () => this.entries.get(id) === fresh;
     void this.decode(info, data).then(
       (image) => {
