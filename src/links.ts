@@ -27,37 +27,41 @@ const URL_RE = /\bhttps?:\/\/[^\s\x00-\x20\x7f-\uffff<>"'`\\^{}|]+/gi;
 
 const CLOSERS: Record<string, string> = { ")": "(", "]": "[" };
 
-/** 文の区切りや、対応する開きの無い閉じ括弧が URL の末尾に付いていたら外す。 */
+const HEX = /^[0-9a-fA-F]$/;
+
+/**
+ * 文の区切りや、対応する開きの無い閉じ括弧が URL の末尾に付いていたら外す。
+ * 末尾の位置を 1 つずつ戻すだけで、括弧の数は最初に 1 度だけ数える（URL の長さに比例する時間で終わる）。
+ */
 function trimTail(s: string): string {
-  for (;;) {
-    const last = s[s.length - 1];
-    if (last === undefined) return s;
+  const count: Record<string, number> = { "(": 0, ")": 0, "[": 0, "]": 0 };
+  for (const c of s) if (c in count) count[c]++;
+  let end = s.length;
+  while (end > 0) {
+    const last = s[end - 1];
     if (".,;:!?*".includes(last)) {
-      s = s.slice(0, -1);
+      end--;
       continue;
     }
     // 末尾の不完全なパーセントエンコード（`%`、`%` と 16 進数 1 桁）。
     // zsh が改行で終わらない出力のあとに付ける行末の印 `%` を URL に含めない。
-    const bad = /%[0-9a-fA-F]?$/.exec(s);
-    if (bad) {
-      s = s.slice(0, bad.index);
+    if (last === "%") {
+      end--;
+      continue;
+    }
+    if (end >= 2 && s[end - 2] === "%" && HEX.test(last)) {
+      end -= 2;
       continue;
     }
     const open = CLOSERS[last];
-    if (open !== undefined) {
-      let opens = 0;
-      let closes = 0;
-      for (const c of s) {
-        if (c === open) opens++;
-        else if (c === last) closes++;
-      }
-      if (closes > opens) {
-        s = s.slice(0, -1);
-        continue;
-      }
+    if (open !== undefined && count[last] > count[open]) {
+      count[last]--;
+      end--;
+      continue;
     }
-    return s;
+    break;
   }
+  return s.slice(0, end);
 }
 
 /**
