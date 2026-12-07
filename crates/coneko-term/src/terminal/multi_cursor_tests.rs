@@ -271,3 +271,46 @@ fn resize_drops_cursors_outside_the_new_screen() {
     t.resize(8, 20);
     assert_eq!(cursors(&t), vec![(0, 0, Block)]);
 }
+
+#[test]
+fn cursor_count_is_capped() {
+    use crate::screen::MAX_EXTRA_CURSORS;
+    let mut t = term(50, 200);
+    w(&mut t, "\x1b[>1;4 q");
+    assert_eq!(t.screen().extra_cursors.len(), MAX_EXTRA_CURSORS);
+    // 上限でも、置いてある位置の形は変わる
+    w(&mut t, "\x1b[>2;4 q");
+    assert_eq!(t.screen().extra_cursors.len(), MAX_EXTRA_CURSORS);
+    assert!(cursors(&t).iter().all(|&(_, _, s)| s == Bar));
+    // 消せば、また置ける
+    w(&mut t, "\x1b[>0;4:1:1:1:200 q");
+    assert_eq!(t.screen().extra_cursors.len(), MAX_EXTRA_CURSORS - 200);
+    w(&mut t, "\x1b[>3;2:50:200 q");
+    assert!(cursors(&t).contains(&(199, 49, Underline)));
+}
+
+#[test]
+fn removing_a_rectangle_keeps_cursors_outside() {
+    let mut t = term(5, 10);
+    w(&mut t, "\x1b[>1;2:1:1;2:2:2;2:3:3;2:5:10 q");
+    w(&mut t, "\x1b[>0;4:2:2:3:3 q");
+    assert_eq!(cursors(&t), vec![(0, 0, Block), (9, 4, Block)]);
+    // 画面と重ならない四角は何もしない
+    w(&mut t, "\x1b[>0;4:4:4:2:2 q");
+    assert_eq!(cursors(&t), vec![(0, 0, Block), (9, 4, Block)]);
+}
+
+#[test]
+fn pending_replies_are_capped() {
+    let mut t = term(50, 200);
+    w(&mut t, "\x1b[>1;4 q");
+    let query = "\x1b[>100 q".repeat(4096);
+    w(&mut t, &query);
+    let o = t.take_output();
+    assert!(o.len() <= MAX_PENDING_REPLY, "{}", o.len());
+    // 返事は丸ごと入るか、入らないか
+    assert!(o.ends_with(b" q"));
+    // 取り出せば、また返事が入る
+    w(&mut t, "\x1b[>101 q");
+    assert_eq!(out(&mut t), "\x1b[>101;30:0;40:0 q");
+}
