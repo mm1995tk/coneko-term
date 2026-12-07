@@ -837,3 +837,55 @@ test("image limits: an animation that falls back to its base image keeps a pictu
   await settle();
   assert.equal(cache.usedBytes(), 0);
 });
+
+test("image limits: an animation whose operations handle more pixels than the limit keeps only its base image", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  // 2x2 の根で、操作 1 つが 4 画素。2 つまで当てられる
+  const cache = new ImageCache(source, decoder, () => {}, { maxAnimationWork: 8 });
+  const op = (target: number) => ({
+    op: [0, target, 2, 0, 0, 0, 2, 2, 1, 1, 0],
+    data: new Uint8Array(16),
+  });
+  images.set(1, {
+    ...rgba(1, 2, 2),
+    anim: { info: [2, 1, 2, 40, 3], ops: [op(2), op(2), op(2)] },
+  });
+  cache.get(1);
+  await settle();
+  cache.get(1);
+  await settle();
+  const image = cache.get(1);
+  assert.ok(image);
+  // コマを捨てたので、根だけ（16 バイト）を持つ
+  assert.equal(cache.usedBytes(), 16);
+  assert.equal(cache.tick(1, 1000), false);
+});
+
+test("image limits: an animation with many operations lets timers run while they are applied", async () => {
+  const { images, source } = fakeSource();
+  const { decoder } = fakeDecoder();
+  const cache = new ImageCache(source, decoder, () => {});
+  const size = 256;
+  const ops = [{ op: [0, 2, 2, 0, 0, 0, 1, 1, 1, 1, 0], data: new Uint8Array(4) }];
+  // 全面の合成（コマ 2 をコマ 1 の上に）を繰り返す
+  for (let i = 0; i < 400; i++) {
+    ops.push({ op: [1, 2, 1, 0, 0, 0, 0, size, size, 0], data: new Uint8Array() });
+  }
+  images.set(1, { ...rgba(1, size, size), anim: { info: [2, 1, 2, 40, ops.length], ops } });
+  const internal = cache as unknown as { entries: Map<number, { anim?: { busy: boolean } }> };
+  const busy = () => internal.entries.get(1)?.anim?.busy ?? false;
+  // 操作を当てている最中に回ったタイマーの数
+  let ticks = 0;
+  const timer = setInterval(() => {
+    if (busy()) ticks++;
+  }, 0);
+  try {
+    cache.get(1);
+    // 操作を当て終えるまで待つ
+    for (let i = 0; i < 500 && busy(); i++) await settle();
+  } finally {
+    clearInterval(timer);
+  }
+  assert.ok(ticks > 0);
+});

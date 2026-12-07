@@ -92,17 +92,29 @@ export interface ImageLimits {
    * 先に取り、残りをコマの画素に使う。コマが残りを超えたら、コマを捨てて根だけを描く。
    */
   maxAnimationBytes: number;
+  /**
+   * アニメーション 1 つの操作（コマを作る・合成する）が扱う画素の合計。操作 1 つは根の大きさの画素を
+   * 扱うとして数える。超えたら、残りの操作は当てず、コマを捨てて根だけを描く。
+   */
+  maxAnimationWork: number;
 }
 
 /**
  * 既定の `ImageLimits`。画像 1 つは 4096 x 4096 画素（64 MiB）まで、アニメーションでない画像の合計は
- * 256 MiB まで、アニメーション 1 つのコマは 64 MiB まで。
+ * 256 MiB まで、アニメーション 1 つのコマは 64 MiB まで、操作が扱う画素は 256 Mi 画素まで。
  */
 export const DEFAULT_IMAGE_LIMITS: ImageLimits = {
   maxPixels: 4096 * 4096,
   maxBytes: 256 * 1024 * 1024,
   maxAnimationBytes: 64 * 1024 * 1024,
+  maxAnimationWork: 256 * 1024 * 1024,
 };
+
+/** 操作を続けて当てる時間（ミリ秒）。超えたら、ほかの仕事（描画・入力）に一度ゆずる。 */
+const ANIMATION_SLICE_MS = 8;
+
+/** ほかの仕事に一度ゆずる（マクロタスクまで待つ）。 */
+const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /** 幅 `width`、高さ `height` が、画素の数の上限 `maxPixels` に収まるか。 */
 function fits(width: number, height: number, maxPixels: number): boolean {
@@ -220,6 +232,8 @@ interface AnimState {
   busy: boolean;
   /** 根の画像が読み解けなかった。もう試さない。 */
   dead: boolean;
+  /** 当てた操作が扱った画素の合計（`maxAnimationWork` と比べる）。 */
+  work: number;
   /** コマごとの絵（描ける形）。作り終えたもの。 */
   bitmaps: Map<number, DrawableImage>;
   /** 絵を作っている最中のコマ。 */
@@ -678,7 +692,7 @@ export class ImageCache {
    * 続けてよいなら `true`。
    */
   private checkAnimation(entry: Entry, a: AnimState): boolean {
-    if (frameBytes(a) <= a.frameBudget) return true;
+    if (frameBytes(a) <= a.frameBudget && a.work <= this.limits.maxAnimationWork) return true;
     a.dead = true;
     this.dropFrames(a);
     // 作っている途中の絵は、まだ画素を持っている。予約は終わるまで inflight に残す（releaseHeld）
@@ -742,6 +756,7 @@ export class ImageCache {
       pending: new Set(),
       version: 0,
       frameBudget: share?.frames ?? 0,
+      work: 0,
       reserved: 0,
       held: 0,
       failed: new WeakMap(),
@@ -864,11 +879,21 @@ export class ImageCache {
         a.frames.push(root);
         if (!this.checkAnimation(entry, a)) return;
       }
+      let sliceStart = performance.now();
       for (;;) {
         const total = this.animation(id)?.[4] ?? 0;
         if (a.applied >= total || !alive()) break;
         const op = this.source.frameOp?.(id, a.applied);
         if (!op || op.length === 0) break;
+        // 操作は await しても待たずに続くことがあるので、時間で区切ってほかの仕事にゆずる
+        if (performance.now() - sliceStart >= ANIMATION_SLICE_MS) {
+          await yieldToEventLoop();
+          if (!alive() || a.dead) return;
+          sliceStart = performance.now();
+          continue;
+        }
+        a.work += a.frames[0].width * a.frames[0].height;
+        if (!this.checkAnimation(entry, a)) return;
         const touched = await this.apply(id, a, op, a.applied);
         if (!alive()) return;
         a.applied++;
