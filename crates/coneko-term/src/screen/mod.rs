@@ -294,6 +294,12 @@ impl Screen {
         self.buf_mut().index(&pen);
     }
 
+    /// IND を `n` 回したのと同じ（スクロールはまとめてする）。
+    pub fn index_n(&mut self, n: usize) {
+        let pen = self.pen;
+        self.buf_mut().index_n(n, &pen);
+    }
+
     /// RI。範囲の上端ならスクロールする。
     pub fn reverse_index(&mut self) {
         let pen = self.pen;
