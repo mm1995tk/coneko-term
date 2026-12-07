@@ -16,6 +16,10 @@
 
 /// 1 つの通知の中身の大きさの上限（バイト）。超えた通知は捨てる。
 const MAX_PAYLOAD: usize = 256 * 1024;
+/// 1 つの通知の種類（`t`）とアイコンの名前（`n`）の、数の合計の上限。超えた通知は捨てる。
+const MAX_META_ITEMS: usize = 64;
+/// 1 つの通知の種類とアイコンの名前の、大きさの合計の上限（バイト）。超えた通知は捨てる。
+const MAX_META_BYTES: usize = 4096;
 /// 同時に組み立て中にできる通知の数。超えたら古いものから捨てる。
 const MAX_PENDING: usize = 16;
 /// ボタンの区切り（U+2028）。
@@ -387,6 +391,13 @@ impl Pending {
         for t in &meta.icon_names {
             n.icon_names.push(String::from_utf8_lossy(t).into_owned());
         }
+        let items = n.types.len() + n.icon_names.len();
+        let bytes: usize = n.types.iter().chain(&n.icon_names).map(String::len).sum();
+        if items > MAX_META_ITEMS || bytes > MAX_META_BYTES {
+            self.too_big = true;
+            self.n.types.clear();
+            self.n.icon_names.clear();
+        }
     }
 
     fn finish(self) -> Option<Output> {
@@ -696,6 +707,27 @@ mod tests {
     #[test]
     fn icon_payload_is_ignored() {
         assert!(events("\x1b]99;p=icon:i=1;AAAA\x1b\\").1.is_empty());
+    }
+
+    #[test]
+    fn too_many_types_and_icon_names_are_dropped() {
+        // d=0 の塊で、種類とアイコンの名前が足され続ける
+        let mut input = String::new();
+        for _ in 0..MAX_META_ITEMS {
+            input.push_str("\x1b]99;i=a:d=0:t=eHl6:n=eHl6;\x1b\\");
+        }
+        input.push_str("\x1b]99;i=a;hi\x1b\\");
+        assert!(events(&input).1.is_empty());
+        // 上限までなら通知になる
+        assert_eq!(
+            events("\x1b]99;i=b:d=0:t=eHl6;\x1b\\\x1b]99;i=b:t=eHl6:n=eHl6;hi\x1b\\")
+                .1
+                .len(),
+            1
+        );
+        // base64 で 4 文字が 3 バイト
+        let long = "cXFx".repeat(MAX_META_BYTES / 3 + 1);
+        assert!(events(&format!("\x1b]99;t={long};hi\x1b\\")).1.is_empty());
     }
 
     #[test]
