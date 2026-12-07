@@ -423,3 +423,47 @@ fn resize_rows() {
     assert_eq!(s.rows(), 3);
     assert_eq!(s.scroll_region(), (0, 2));
 }
+
+/// 画面とスクロールバックの字と、カーソル。
+fn snapshot(s: &Screen) -> (Vec<String>, Vec<String>, usize, usize) {
+    let rows = (0..s.rows()).map(|y| row_text(s, y)).collect();
+    let back = (0..s.scrollback_len())
+        .map(|i| scrollback_text(s, i))
+        .collect();
+    let c = s.cursor();
+    (rows, back, c.x, c.y)
+}
+
+#[test]
+fn index_n_is_index_repeated() {
+    for (top, bottom, scrollback) in [
+        (0, 5, 0),
+        (0, 5, 100),
+        (0, 5, 4),
+        (1, 3, 100),
+        (0, 2, 100),
+        (2, 5, 100),
+    ] {
+        for y in 0..6 {
+            for n in [0, 1, 2, 3, 5, 7, 13] {
+                let mut a = Screen::with_scrollback(6, 8, scrollback);
+                for i in 0..6 {
+                    a.set_cursor(0, i);
+                    a.print_str(&format!("r{i}"));
+                }
+                a.set_scroll_region(top, bottom);
+                a.set_cursor(1, y);
+                let mut b = a.clone();
+                a.index_n(n);
+                for _ in 0..n {
+                    b.index();
+                }
+                assert_eq!(
+                    snapshot(&a),
+                    snapshot(&b),
+                    "region {top}..={bottom}, scrollback {scrollback}, y {y}, n {n}"
+                );
+            }
+        }
+    }
+}

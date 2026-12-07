@@ -858,6 +858,13 @@ function parseColor(value: string): [number, number, number] {
 
 /** 1 回に処理する最大のバイト数。 */
 const SLICE_BYTES = 64 * 1024;
+/**
+ * 1 回に処理するバイト数の、初めの値と最小の値。1 回の処理が `SLICE_MS` を超えたら小さくし、
+ * 速ければ `SLICE_BYTES` まで大きくする。短いシーケンスで長くかかる入力（REP など）でも、
+ * ブラウザーに制御を返せるようにするため。
+ */
+const FIRST_SLICE_BYTES = 4 * 1024;
+const MIN_SLICE_BYTES = 64;
 /** 1 回の処理で使う時間（ミリ秒）。これを超えたらブラウザーに制御を返す。 */
 const SLICE_MS = 8;
 
@@ -925,6 +932,8 @@ export class Terminal {
   }
   private queue: WriteJob[] = [];
   private pumping = false;
+  /** 次に 1 回で処理するバイト数（`FIRST_SLICE_BYTES` から、かかった時間で増減する）。 */
+  private sliceBytes = FIRST_SLICE_BYTES;
   private disposed = false;
   private dataListeners = new Set<(data: Uint8Array) => void>();
   private titleListeners = new Set<(title: string) => void>();
@@ -1112,8 +1121,18 @@ export class Terminal {
       let sliceStart = performance.now();
       while (!this.disposed && this.queue.length > 0) {
         const job = this.queue[0];
-        const end = Math.min(job.offset + SLICE_BYTES, job.bytes.length);
+        const end = Math.min(job.offset + this.sliceBytes, job.bytes.length);
+        const writeStart = performance.now();
         this.core.write(job.bytes.subarray(job.offset, end));
+        const took = performance.now() - writeStart;
+        if (took > SLICE_MS) {
+          this.sliceBytes = Math.max(
+            MIN_SLICE_BYTES,
+            Math.floor((this.sliceBytes * SLICE_MS) / took),
+          );
+        } else if (took < SLICE_MS / 2 && end - job.offset >= this.sliceBytes) {
+          this.sliceBytes = Math.min(SLICE_BYTES, this.sliceBytes * 2);
+        }
         job.offset = end;
         this.syncViewport();
         this.syncSelection();

@@ -372,6 +372,29 @@ impl Buffer {
         }
     }
 
+    /// `index` を `n` 回したのと同じ。スクロールは範囲の行数ずつまとめてする。
+    pub fn index_n(&mut self, n: usize, pen: &Attrs) {
+        if n == 0 {
+            return;
+        }
+        self.cursor.pending_wrap = false;
+        let mut n = n;
+        while n > 0 && self.cursor.y != self.scroll_bottom {
+            if self.cursor.y + 1 >= self.rows {
+                // 範囲より下の最後の行: これ以上は動かない
+                return;
+            }
+            self.cursor.y += 1;
+            n -= 1;
+        }
+        let height = self.scroll_bottom - self.scroll_top + 1;
+        while n > 0 {
+            let k = n.min(height);
+            self.scroll_up(self.scroll_top, self.scroll_bottom, k, pen);
+            n -= k;
+        }
+    }
+
     /// 1 行上へ（RI）。範囲の上端ならスクロールする。
     pub fn reverse_index(&mut self, pen: &Attrs) {
         self.cursor.pending_wrap = false;

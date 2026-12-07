@@ -142,10 +142,23 @@ impl State {
         let (rows, cols) = (self.screen.rows(), self.screen.cols());
         let (top, left) = (top.max(1), left.max(1));
         let (bottom, right) = (bottom.min(rows), right.min(cols));
-        for y in top..=bottom {
+        if top > bottom || left > right {
+            return;
+        }
+        let cursors = &mut self.screen.extra_cursors;
+        let Some(shape) = shape else {
+            cursors.remove_rect(top - 1, left - 1, bottom - 1, right - 1);
+            return;
+        };
+        // 上限に達したら、残りのセルを回らずに、置いてあるカーソルの形だけ変える。
+        'fill: for y in top..=bottom {
             for x in left..=right {
-                self.screen.extra_cursors.set(x - 1, y - 1, shape);
+                if cursors.is_full() {
+                    break 'fill;
+                }
+                cursors.set(x - 1, y - 1, Some(shape));
             }
         }
+        cursors.reshape_rect(top - 1, left - 1, bottom - 1, right - 1, shape);
     }
 }

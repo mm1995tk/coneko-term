@@ -87,6 +87,28 @@ test("a large write is split so other tasks can run", async () => {
   t.dispose();
 });
 
+test("a short write that takes long to process is split too", async () => {
+  const t = new Terminal({ cols: 80, rows: 24, scrollback: 100 });
+  // 1 文字を 4000 回繰り返す（REP）。短いが処理に時間がかかる
+  const data = "a\x1b[4000b".repeat(1800); // 約 16 KB
+  let finished = false;
+  let ticks = 0;
+  const done = new Promise<void>((r) =>
+    t.write(data, () => {
+      finished = true;
+      r();
+    }),
+  );
+  const timer = setInterval(() => {
+    if (!finished) ticks++;
+  }, 0);
+  await done;
+  clearInterval(timer);
+  assert.ok(ticks > 0, "timers should run while the write is being processed");
+  assert.equal(t.getRowText(23).trimEnd().replace(/a/g, ""), "");
+  t.dispose();
+});
+
 test("DSR 6 is answered through onData", async () => {
   const t = new Terminal({ cols: 10, rows: 5 });
   const out: string[] = [];
