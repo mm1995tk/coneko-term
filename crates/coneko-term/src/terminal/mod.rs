@@ -1093,9 +1093,7 @@ impl State {
                     placement.col = c.x;
                     self.screen.add_placement(placement);
                     if move_cursor {
-                        for _ in 1..rows {
-                            self.screen.index();
-                        }
+                        self.screen.index_n(rows.saturating_sub(1));
                         let y = self.screen.cursor().y;
                         self.screen.set_cursor(c.x.saturating_add(cols), y);
                     }
