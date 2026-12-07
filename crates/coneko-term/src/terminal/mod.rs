@@ -904,6 +904,9 @@ fn raw(params: &Params, index: usize) -> Option<u32> {
     params.get(index).and_then(|p| p.first().copied())
 }
 
+/// 出口（[`Terminal::take_output`]）に、入力への返事として溜めてよいバイト数。
+const MAX_PENDING_REPLY: usize = 1 << 20;
+
 /// `index` 番目のパラメーター。無いか 0 のときは `default`。
 fn arg(params: &Params, index: usize, default: usize) -> usize {
     match raw(params, index) {
@@ -913,8 +916,12 @@ fn arg(params: &Params, index: usize, default: usize) -> usize {
 }
 
 impl State {
-    /// 返事を出口に入れる。
+    /// 返事を出口に入れる。出口に溜まった量が [`MAX_PENDING_REPLY`] を超えるなら、その返事は捨てる
+    /// （途中で切ると壊れたシーケンスになるので、丸ごと捨てる）。
     fn reply(&mut self, s: &str) {
+        if self.output.len().saturating_add(s.len()) > MAX_PENDING_REPLY {
+            return;
+        }
         self.output.extend_from_slice(s.as_bytes());
     }
 

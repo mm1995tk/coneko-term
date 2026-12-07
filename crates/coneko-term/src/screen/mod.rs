@@ -19,7 +19,7 @@ use crate::graphics::Placement;
 pub(crate) use buffer::Buffer;
 pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
 pub use cell::{Align, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle};
-pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors};
+pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, MAX_EXTRA_CURSORS};
 
 /// スクロールバックの既定の行数。
 pub const DEFAULT_SCROLLBACK: usize = 5000;

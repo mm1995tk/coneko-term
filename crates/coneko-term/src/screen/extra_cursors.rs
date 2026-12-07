@@ -7,6 +7,9 @@
 
 use std::collections::BTreeMap;
 
+/// 追加のカーソルの数の上限。超える分は置かない。
+pub const MAX_EXTRA_CURSORS: usize = 1024;
+
 /// 追加のカーソルの形。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -64,13 +67,45 @@ impl ExtraCursors {
     }
 
     /// `(x, y)` に形 `shape` のカーソルを置く。`None` なら消す。
+    /// 数が [`MAX_EXTRA_CURSORS`] に達していれば、新しい位置には置かない（置いてある位置の形は変える）。
     pub fn set(&mut self, x: usize, y: usize, shape: Option<ExtraCursorShape>) {
         match shape {
             Some(s) => {
-                self.cells.insert((y, x), s);
+                if let Some(old) = self.cells.get_mut(&(y, x)) {
+                    *old = s;
+                } else if self.cells.len() < MAX_EXTRA_CURSORS {
+                    self.cells.insert((y, x), s);
+                }
             }
             None => {
                 self.cells.remove(&(y, x));
+            }
+        }
+    }
+
+    /// 数が [`MAX_EXTRA_CURSORS`] に達しているか。
+    pub fn is_full(&self) -> bool {
+        self.cells.len() >= MAX_EXTRA_CURSORS
+    }
+
+    /// 0 始まりの四角（端を含む）の中のカーソルを消す。
+    pub(crate) fn remove_rect(&mut self, top: usize, left: usize, bottom: usize, right: usize) {
+        self.cells
+            .retain(|&(y, x), _| !(top <= y && y <= bottom && left <= x && x <= right));
+    }
+
+    /// 0 始まりの四角（端を含む）の中に置いてあるカーソルの形を変える。
+    pub(crate) fn reshape_rect(
+        &mut self,
+        top: usize,
+        left: usize,
+        bottom: usize,
+        right: usize,
+        shape: ExtraCursorShape,
+    ) {
+        for (&(y, x), s) in self.cells.iter_mut() {
+            if top <= y && y <= bottom && left <= x && x <= right {
+                *s = shape;
             }
         }
     }
