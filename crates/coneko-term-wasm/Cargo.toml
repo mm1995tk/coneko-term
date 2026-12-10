@@ -13,4 +13,4 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 coneko-term = { path = "../coneko-term" }
 # 版は devShell の wasm-bindgen-cli（nixpkgs）と同じにそろえる。ずれると wasm-bindgen が止まる
-wasm-bindgen = "=0.2.129"
+wasm-bindgen = "=0.2.130"
