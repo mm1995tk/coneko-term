@@ -96,6 +96,25 @@ export function cellWidthFor(measured: number, fontSize: number): number {
   return Math.max(1, w);
 }
 
+/**
+ * 2 セル以上を使う字（日本語など）を描く倍率の上限。等幅フォントのセル 2 つは字の大きさの
+ * 約 1.2 倍の幅になるが、日本語の字は字の大きさと同じ幅しかなく、そのまま置くと隙間が目立つ。
+ * 1.2 倍まで大きくすると英数字より字が大きく見え、行の上下も詰まるので、1.08 倍にとどめる（#131）。
+ */
+export const WIDE_GLYPH_SCALE = 1.08;
+
+/**
+ * 2 セル以上を使う字の倍率。`natural` は字の大きさのままの幅、`span` は使うセルの幅。
+ * {@link WIDE_GLYPH_SCALE} 倍にするが、セルの幅を超えるなら収まる倍率まで下げる（1 倍より小さくはしない）。
+ */
+export function wideGlyphScale(natural: number, span: number): number {
+  if (!(natural > 0)) return 1;
+  return Math.max(1, Math.min(WIDE_GLYPH_SCALE, span / natural));
+}
+
+/** 字の中ほどの高さ（ベースラインからの、字の大きさに対する比）。大きくした字は、ここが動かないよう下げる。 */
+const GLYPH_MIDDLE = 0.38;
+
 /** 256 色のうち、16 から 255 の色（6x6x6 の立方体と 24 段階の灰色）。 */
 function extendedPaletteColor(index: number): string {
   let r: number, g: number, b: number;
@@ -260,6 +279,8 @@ export class CanvasRenderer {
   private cellH = 1;
   /** セルの上端から、ベースラインまでの距離（デバイスピクセル）。 */
   private baseline = 1;
+  /** 2 セル以上の字の、字の大きさのままの幅（キーは font と字）。`measure` で空にする。 */
+  private advances = new Map<string, number>();
   private descent = 0;
   private frame: number | undefined;
   private needsFull = true;
@@ -332,6 +353,7 @@ export class CanvasRenderer {
    */
   measure(): void {
     const ctx = this.ctx;
+    this.advances.clear();
     const previousDpr = this.dpr;
     this.dpr = this.env.devicePixelRatio();
     const size = this.options.fontSize * this.dpr;
@@ -783,6 +805,18 @@ export class CanvasRenderer {
     ctx.fillRect(c0 * this.cellW, top, (end - c0) * this.cellW, this.cellH);
   }
 
+  /** `font` で描いた `text` の幅。`ctx.font` が `font` のときに呼ぶ。 */
+  private advanceOf(font: string, text: string): number {
+    const key = `${font}\n${text}`;
+    let w = this.advances.get(key);
+    if (w === undefined) {
+      w = this.ctx.measureText(text).width;
+      if (this.advances.size > 4096) this.advances.clear();
+      this.advances.set(key, w);
+    }
+    return w;
+  }
+
   /** 字と、下線・取り消し線を描く。 */
   private drawGlyphsAndLines(
     row: RowView,
@@ -827,7 +861,24 @@ export class CanvasRenderer {
             ? row.cluster(cp & ~CLUSTER_FLAG)
             : String.fromCodePoint(cp);
         // Unicode placeholder の字は描かない（画像が代わりに描かれる）
-        if (text.codePointAt(0) !== 0x10eeee) {
+        if (text.codePointAt(0) === 0x10eeee) {
+          // 描かない
+        } else if (width >= 2) {
+          // 2 セル以上の字は、少し大きくして、使うセルの中央に置く（#131）
+          const span = width * this.cellW;
+          const natural = this.advanceOf(font, text);
+          const k = wideGlyphScale(natural, span);
+          if (k !== 1) {
+            lastFont = this.font((flags & 1) !== 0, (flags & 4) !== 0, k);
+            ctx.font = lastFont;
+          }
+          const dy = (k - 1) * GLYPH_MIDDLE * this.options.fontSize * this.dpr;
+          ctx.fillText(
+            text,
+            left + (span - natural * k) / 2,
+            top + this.baseline + dy,
+          );
+        } else {
           ctx.fillText(text, left, top + this.baseline);
         }
       }

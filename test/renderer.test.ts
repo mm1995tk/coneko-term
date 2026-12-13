@@ -14,6 +14,8 @@ import {
 import {
   cellWidthFor,
   Scrollbar,
+  WIDE_GLYPH_SCALE,
+  wideGlyphScale,
   widestAsciiAdvance,
 } from "../dist/renderer.js";
 
@@ -539,6 +541,52 @@ test("renderer: wide characters and clusters are drawn once, at the head cell", 
   const drawn = flush();
   assert.equal(drawn[0], "あ");
   assert.equal(drawn.length, 3);
+  t.dispose();
+});
+
+test("wide glyph scale: grows by WIDE_GLYPH_SCALE, but never past the cells nor below 1", () => {
+  assert.equal(WIDE_GLYPH_SCALE, 1.08);
+  // 2 セル 14px に 11px の字: 1.08 倍
+  assert.equal(wideGlyphScale(11, 14), 1.08);
+  // 1.08 倍ではみ出す字は、収まる倍率まで
+  assert.equal(wideGlyphScale(13.5, 14), 14 / 13.5);
+  // もともとはみ出す字・幅の測れない字は 1 倍
+  assert.equal(wideGlyphScale(16, 14), 1);
+  assert.equal(wideGlyphScale(0, 14), 1);
+  assert.equal(wideGlyphScale(Number.NaN, 14), 1);
+});
+
+test("renderer: a wide character is scaled up and centered in its cells (#131)", async () => {
+  const t = new Terminal({ cols: 10, rows: 2 });
+  // セル幅 9（2 セル 18）、「あ」の幅は字の大きさと同じ 16
+  const { fake, flush } = setup(t, 1, false, (ch) => (ch === "あ" ? 16 : 9));
+  flush();
+  await write(t, "あa");
+  flush();
+  const texts = fake.calls.filter((c) => c[0] === "fillText");
+  const [, text, x, y] = texts[0] as [string, string, number, number];
+  assert.equal(text, "あ");
+  // 幅 16 * 1.08 = 17.28 を 18 の中央に: (18 - 17.28) / 2
+  assert.ok(Math.abs(x - 0.36) < 1e-9, `x = ${x}`);
+  // ベースライン 12 から、0.08 * 0.38 * 16 下げる
+  assert.ok(Math.abs(y - (12 + 0.08 * 0.38 * 16)) < 1e-9, `y = ${y}`);
+  const fonts = fake.calls.filter((c) => c[0] === "set font").map((c) => String(c[1]));
+  assert.ok(fonts.some((f) => f.startsWith(`${16 * 1.08}px `)));
+  // 1 セルの字は今のまま、左端・元の大きさ
+  assert.deepEqual(texts[1], ["fillText", "a", 18, 12]);
+  assert.equal(fonts.at(-1), "16px mono");
+  t.dispose();
+});
+
+test("renderer: a wide character that already fills its cells is only centered", async () => {
+  const t = new Terminal({ cols: 10, rows: 2 });
+  const { fake, flush } = setup(t, 1, false, (ch) => (ch === "あ" ? 20 : 9));
+  flush();
+  await write(t, "あ");
+  flush();
+  const texts = fake.calls.filter((c) => c[0] === "fillText");
+  // 1 倍のまま、はみ出しを左右に半分ずつ
+  assert.deepEqual(texts[0], ["fillText", "あ", -1, 12]);
   t.dispose();
 });
 
