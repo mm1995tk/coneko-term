@@ -1,8 +1,10 @@
 name: リリース
 
-# Actions の画面（または gh workflow run release.yml -f bump=<桁>）で main から起動する。
+# Actions の画面（または gh workflow run release.yml -f bump=<桁> [-f ref=<sha>]）で main から起動する。
 # 版を上げてコミットし、タグ vX.Y.Z を打って main と release ブランチと一緒に push し、
 # crate を crates.io に、npm パッケージを npm に公開する。
+# ref を渡すと、main の今の先頭ではなくその commit（main の祖先）を出す。リリースの前の診断（skill release-gate）が
+# 診断を終えた位置を出すのに使う。
 # 長く使えるトークンは置かない。どちらも trusted publishing（GitHub Actions の OIDC）で認証する。
 # 手順と、最初の 1 回だけ手で要ること（初回公開と trusted publisher の登録）は RELEASING.md を見よ。
 
@@ -17,6 +19,10 @@ on:
           - minor
           - major
         default: patch
+      ref:
+        description: "出す commit の sha（main の祖先。空なら main の今の先頭）"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -42,10 +48,19 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           # release ブランチを早送りで進めるとき、git が今の release が新しいコミットの祖先だと確かめられるよう、
           # 履歴を全部取る（1 コミット分だけだと push が拒否される）。
           fetch-depth: 0
       - uses: cachix/install-nix-action@v31.11.3
+
+      - name: ref が main の祖先であること
+        if: inputs.ref != ''
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::ref は main の祖先にしてください（ref: $(git rev-parse HEAD)）"
+            exit 1
+          fi
 
       - name: バージョンを上げる
         id: ver
@@ -72,10 +87,16 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "v$NEXT"
           git tag "v$NEXT"
+          released=$(git rev-parse HEAD)
+          # 版のコミットを main に入れる。ref が main の先頭なら早送りになる。ref の後に main が進んでいれば
+          # マージのコミットを作る（次の版は main の Cargo.toml の版から上げるので、main に入れないと同じ版になる）。
+          # 版の行がぶつかったらここで落ち、何も push しない。
+          git switch --detach origin/main
+          git merge --no-edit -m "v$NEXT を main に取り込む" "v$NEXT"
           # コミット・タグ・release ブランチを同時に push する（どれかが失敗したら全部失敗する）。
           # release ブランチは最新のリリースを指し、Nix の利用者は github:mm1995tk/coneko-term/release で
           # main の未リリースの変更を取らずに済む。
-          git push --atomic origin HEAD:main HEAD:refs/heads/release "v$NEXT"
+          git push --atomic origin HEAD:main "$released:refs/heads/release" "v$NEXT"
 
       - name: GitHub Release を作る
         env:

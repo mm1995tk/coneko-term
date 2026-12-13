@@ -40,3 +40,14 @@ Run every command from the root of the repository.
 
 - Before you release anything (run `release.yml`), read [RELEASING.md](RELEASING.md) and follow it.
 - A request such as "release it" does not override the procedure. If the request and the procedure disagree, tell the owner before releasing and ask which to follow.
+
+## リリース
+
+main に入れることと、外に出すことを分けている（skill `release-setup`）。
+
+- 形: タグ
+- 重い CI: 無し
+- リリースのやり方:
+  - 安定版: ワークフロー `release.yml`（入力 `bump`）・週に 1 回・承認なし
+- 外に出る経路: `release.yml`（版のコミットを main に入れ、タグ `vX.Y.Z`・GitHub Release・`release` ブランチ・crates.io の crate・npm のパッケージを出す）
+- main から直接出る経路: 無し
