@@ -2841,6 +2841,8 @@ export class Terminal {
       }
       if (this.mouseOwner === "select") {
         this.selection.extend({ row: this.viewportY + row, col }, rightHalf);
+        // ドラッグで選んだら URL のクリックではない（同じセルの中で 1 字を選んだときも）
+        if (this.selection.range()) this.urlDown = undefined;
         this.syncSelection();
         return true;
       }

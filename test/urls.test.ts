@@ -94,6 +94,31 @@ test("urls: click reports the URL and modifiers; drag does not", async () => {
   t.dispose();
 });
 
+test("urls: selecting one character of a URL by dragging inside its cell is not a click", async () => {
+  const t = new Terminal({ cols: 40, rows: 3 });
+  await write(t, "go https://example.com now");
+  let n = 0;
+  t.onUrlClick(() => n++);
+  const ev = (type: "down" | "move" | "up", rightHalf: boolean) => ({
+    type,
+    button: 0,
+    col: 5,
+    row: 0,
+    rightHalf,
+  });
+  t.handleMouse(ev("down", false));
+  t.handleMouse(ev("move", true));
+  t.handleMouse(ev("up", true));
+  assert.equal(t.getSelection(), "t");
+  assert.equal(n, 0);
+  // 同じ半分の中で動いただけなら、クリック
+  t.handleMouse(ev("down", false));
+  t.handleMouse(ev("move", false));
+  t.handleMouse(ev("up", false));
+  assert.equal(n, 1);
+  t.dispose();
+});
+
 test("urls: a URL deep in a logical line longer than 64 rows is found", async () => {
   const t = new Terminal({ cols: 10, rows: 80, scrollback: 0 });
   await write(t, "x".repeat(700) + " https://a.b/c");
