@@ -83,6 +83,16 @@ function fakeDecoder() {
 /** 読み解きが終わるのを待つ。 */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 
+/**
+ * `done` が true になるまで（長くても 2 秒）待つ。圧縮した画像の読み解きは本物の zlib で
+ * 戻すので、CI のように混んでいると `settle` の 10 ミリ秒では終わらないことがある。
+ */
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 400 && !done(); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
+
 /** 幅 `width`、高さ `height` の RGBA の画像。 */
 function rgba(serial: number, width: number, height: number): FakeImage {
   return {
@@ -484,7 +494,7 @@ test("image limits: a compressed PNG animation holds the largest share until its
   cache.sync();
   cache.get(1);
   assert.equal(cache.usedBytes(), DEFAULT_IMAGE_LIMITS.maxAnimationBytes);
-  await settle();
+  await until(() => cache.usedBytes() === 4 * 1010);
   assert.equal(cache.usedBytes(), 4 * 1010);
 });
 
@@ -581,7 +591,7 @@ test("image limits: an animation whose base image cannot be read gives its share
   cache.get(1);
   assert.equal(cache.usedBytes(), DEFAULT_IMAGE_LIMITS.maxAnimationBytes);
   const before = redraws;
-  await settle();
+  await until(() => cache.usedBytes() < DEFAULT_IMAGE_LIMITS.maxAnimationBytes && redraws > before);
   assert.ok(cache.usedBytes() < DEFAULT_IMAGE_LIMITS.maxAnimationBytes, `used ${cache.usedBytes()}`);
   assert.ok(redraws > before, "a redraw is asked for");
 });
@@ -607,7 +617,7 @@ test("image limits: a frame's PNG larger than the base image is not decoded", as
 test("image limits: an animation dropped while its base image is decoded keeps its share counted until the decode ends", async () => {
   const { images, source } = fakeSource();
   const { decoder } = fakeDecoder();
-  let finish: () => void = () => {};
+  let finish: (() => void) | undefined;
   const slow: ImageDecoder = {
     ...decoder,
     toRgba: (bytes) =>
@@ -625,13 +635,14 @@ test("image limits: an animation dropped while its base image is decoded keeps i
   });
   cache.sync();
   cache.get(1);
-  await settle(); // toRgba を待っている
+  await until(() => finish !== undefined); // toRgba を待っている
+  assert.ok(finish, "toRgba is called");
   const share = cache.usedBytes();
   images.delete(1);
   cache.sync();
   assert.equal(cache.usedBytes(), share, "still counted while the decode runs");
   finish();
-  await settle();
+  await until(() => cache.usedBytes() === 0);
   assert.equal(cache.usedBytes(), 0);
 });
 
@@ -742,7 +753,7 @@ test("image limits: an animation making a picture is not counted as freed room u
 test("image limits: an animation dropped while its base image is decoded asks for a redraw when its share is freed", async () => {
   const { images, source } = fakeSource();
   const { decoder } = fakeDecoder();
-  let finish: () => void = () => {};
+  let finish: (() => void) | undefined;
   const slow: ImageDecoder = {
     ...decoder,
     toRgba: (bytes) =>
@@ -761,12 +772,13 @@ test("image limits: an animation dropped while its base image is decoded asks fo
   });
   cache.sync();
   cache.get(1);
-  await settle();
+  await until(() => finish !== undefined); // toRgba を待っている
+  assert.ok(finish, "toRgba is called");
   images.delete(1);
   cache.sync();
   const before = redraws;
   finish();
-  await settle();
+  await until(() => cache.usedBytes() === 0 && redraws > before);
   assert.equal(cache.usedBytes(), 0);
   assert.ok(redraws > before, "a redraw is asked for");
 });
