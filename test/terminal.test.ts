@@ -838,3 +838,50 @@ test("file transfer (OSC 5113): cancel, and without a listener sessions are refu
   );
   t.dispose();
 });
+
+test("answers without a listener stay within 16 times the asking sequence", async () => {
+  const enc = new TextEncoder();
+  const loc = { x: 0, y: 0, pixelX: 0, pixelY: 0 };
+  const none = async () => {};
+  const cases: [string, (t: Terminal) => Promise<void>, string][] = [
+    ["clipboard read", none, `\x1b]5522;type=read;${b64("text/plain")}\x1b\\`],
+    [
+      "clipboard write",
+      (t) => write(t, "\x1b]5522;type=write\x1b\\"),
+      "\x1b]5522;type=wdata\x1b\\",
+    ],
+    [
+      "drop data request",
+      async (t) => {
+        await write(t, osc72("t=a"));
+        t.dropMove(loc, ["text/plain"]);
+        t.dropDrop(loc, ["text/plain"]);
+      },
+      osc72("t=r:x=1"),
+    ],
+    [
+      "drag start",
+      async (t) => {
+        await write(t, osc72("t=o:x=1"));
+        t.dragGesture(loc);
+        await write(t, osc72("t=o:o=1", "text/plain"));
+      },
+      osc72("t=P:x=-1"),
+    ],
+    ["file send", none, osc5113("ac=send;id=a")],
+    ["file receive", none, osc5113("ac=receive;id=b")],
+    ["file cancel", none, osc5113("ac=cancel;id=c")],
+  ];
+  for (const [name, setup, trigger] of cases) {
+    const t = new Terminal();
+    let out = 0;
+    t.onData((d) => (out += d.length));
+    await setup(t);
+    out = 0;
+    await write(t, trigger);
+    const input = enc.encode(trigger).length;
+    assert.ok(out > 0, name);
+    assert.ok(out <= 16 * input, `${name}: ${out} > 16 * ${input}`);
+    t.dispose();
+  }
+});
