@@ -137,6 +137,12 @@ pub(super) fn text_cases(d: Dims) -> Vec<Case> {
             4 << 10,
         ),
         case("text, insert mode", b"\x1b[4h", b"abcdefgh\r", 16 << 10),
+        case(
+            "image placement that scrolls",
+            &image(1),
+            b"\x1b_Ga=p,i=1,c=1,r=10000,q=2\x1b\\",
+            1 << 10,
+        ),
     ]
 }
 
