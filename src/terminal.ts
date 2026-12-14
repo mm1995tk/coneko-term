@@ -856,16 +856,15 @@ function parseColor(value: string): [number, number, number] {
   ];
 }
 
-/** 1 回に処理する最大のバイト数。 */
-const SLICE_BYTES = 64 * 1024;
 /**
- * 1 回に処理するバイト数の、初めの値と最小の値。1 回の処理が `SLICE_MS` を超えたら小さくし、
- * 速ければ `SLICE_BYTES` まで大きくする。短いシーケンスで長くかかる入力（REP など）でも、
- * ブラウザーに制御を返せるようにするため。
+ * コアを 1 回呼ぶときの仕事量の予算（`write_budgeted`）。仕事量は、読んだバイト数ではなく、動かした
+ * セルや行の数などで数えるので、短いシーケンスで長くかかる入力でも、1 回の呼び出しは短い時間で戻る。
+ * 1 回に渡すバイト数もこの値まで（1 バイトは仕事量 1 以上）。値は、`scripts/measure-write.mjs` で
+ * 測って決めた: 1 回の呼び出しが、ふつうの入力で 1 ミリ秒より短い。`crates/coneko-term` の
+ * `budget_bench` の `BUDGET` と同じ値にしておく。
  */
-const FIRST_SLICE_BYTES = 4 * 1024;
-const MIN_SLICE_BYTES = 64;
-/** 1 回の処理で使う時間（ミリ秒）。これを超えたらブラウザーに制御を返す。 */
+const WORK_BUDGET = 16 * 1024;
+/** 続けて処理する時間（ミリ秒）。これを超えたらブラウザーに制御を返す。 */
 const SLICE_MS = 8;
 
 interface WriteJob {
@@ -932,8 +931,6 @@ export class Terminal {
   }
   private queue: WriteJob[] = [];
   private pumping = false;
-  /** 次に 1 回で処理するバイト数（`FIRST_SLICE_BYTES` から、かかった時間で増減する）。 */
-  private sliceBytes = FIRST_SLICE_BYTES;
   private disposed = false;
   private dataListeners = new Set<(data: Uint8Array) => void>();
   private titleListeners = new Set<(title: string) => void>();
@@ -1100,7 +1097,7 @@ export class Terminal {
   }
 
   /**
-   * データを書く。文字列は UTF-8 にする。大きなデータは小分けにして処理し、間でブラウザーに
+   * データを書く。文字列は UTF-8 にする。データは仕事量で小分けにして処理し、間でブラウザーに
    * 制御を返す。処理は呼んだ順に行い、このデータを処理し終えたら `done` を呼ぶ。
    * `write` から戻った時点では、まだ画面に反映されていない。
    */
@@ -1121,26 +1118,25 @@ export class Terminal {
       let sliceStart = performance.now();
       while (!this.disposed && this.queue.length > 0) {
         const job = this.queue[0];
-        const end = Math.min(job.offset + this.sliceBytes, job.bytes.length);
-        const writeStart = performance.now();
-        this.core.write(job.bytes.subarray(job.offset, end));
-        const took = performance.now() - writeStart;
-        if (took > SLICE_MS) {
-          this.sliceBytes = Math.max(
-            MIN_SLICE_BYTES,
-            Math.floor((this.sliceBytes * SLICE_MS) / took),
+        // コアを、仕事量の予算ごとに区切って呼ぶ。データを書き終えるか、時間を使い切るまで続ける。
+        // 読み終えたシーケンスが書く字が残っている間（`write_pending`）は、データを渡し終えていても
+        // 書き終えていない
+        let finished: boolean;
+        do {
+          const end = Math.min(job.offset + WORK_BUDGET, job.bytes.length);
+          job.offset += this.core.write_budgeted(
+            job.bytes.subarray(job.offset, end),
+            WORK_BUDGET,
           );
-        } else if (took < SLICE_MS / 2 && end - job.offset >= this.sliceBytes) {
-          this.sliceBytes = Math.min(SLICE_BYTES, this.sliceBytes * 2);
-        }
-        job.offset = end;
+          finished = job.offset >= job.bytes.length && !this.core.write_pending();
+        } while (!finished && performance.now() - sliceStart < SLICE_MS);
         this.syncViewport();
         this.syncSelection();
         this.afterChange();
         // 聞き手や done の例外で残りの処理を止めない。投げ直して報告する
         this.guard(() => this.flush());
         if (this.disposed) break;
-        if (job.offset >= job.bytes.length) {
+        if (finished) {
           this.queue.shift();
           if (job.done) this.guard(job.done);
         }

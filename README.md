@@ -27,7 +27,24 @@ term.registerOscHandler(133, (data) => console.log("OSC 133", data));
 term.write("hello\r\n", () => console.log("processed"));
 ```
 
-`Terminal` has no DOM dependency until you call `open(host)`. Large `write`s are processed in small slices, and `done` is called when that data has been processed. `takeDirtyRows()` and `readRow(y)` give the changed rows as cells in WASM memory.
+`Terminal` has no DOM dependency until you call `open(host)`. A `write` is processed in small slices, and `done` is called when that data has been processed. The slices are cut by the amount of work (cells and lines moved, and so on), not by the number of bytes, so drawing and input keep running even for data that is short but slow to process (such as REP repeating a character tens of thousands of times). `takeDirtyRows()` and `readRow(y)` give the changed rows as cells in WASM memory.
+
+## Writing with a work budget (Rust crate)
+
+`Terminal::write(bytes)` in the crate returns after it has processed all the bytes. To process output a little at a time on a thread that has other things to do, use `Terminal::write_budgeted(bytes, budget)`, which limits the work of one call. Work counts the bytes read (1 each) and the cells and lines moved, and so on. The call returns when the work reaches `budget`, and gives the number of bytes it processed. Call it again with the rest.
+
+```rust
+let mut rest: &[u8] = &bytes;
+while !rest.is_empty() || term.write_pending() {
+    let read = term.write_budgeted(rest, 16 * 1024);
+    rest = &rest[read..];
+    // do other work here
+}
+```
+
+One call takes at least one step (one byte, or one character) even when `budget` is 0. The work goes over `budget` by at most one step, and the size of a step is set by the size of the screen and the number of scrollback rows (the byte that ends a collected string costs in proportion to the length of that string).
+
+REP and OSC 66 write their characters one at a time after the sequence has been read. While characters are left to write, `write_pending()` is `true` and no more bytes are read (a call with an empty slice writes more of them). `write` finishes them first, `reset` and RIS drop them, and `resize` keeps them. `serialize` does not include them. However the calls are cut, the screen is the same as after one `write`.
 
 ## Saving the screen state (Rust crate)
 

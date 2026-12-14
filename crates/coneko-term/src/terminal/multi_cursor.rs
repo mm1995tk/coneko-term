@@ -79,6 +79,7 @@ impl State {
                 }
             }
             100 => {
+                self.charge(self.screen.extra_cursors.len());
                 let mut out = String::from("\x1b[>100");
                 for (x, y, shape) in self.screen.extra_cursors.iter() {
                     out.push_str(&format!(";{}:2:{}:{}", shape_number(shape), y + 1, x + 1));
@@ -145,6 +146,11 @@ impl State {
         if top > bottom || left > right {
             return;
         }
+        // 四角の中のセルを回るのは、カーソルの数が上限に達するまで。そのあと、置いてあるカーソルを全部見る。
+        let area = (bottom - top + 1).saturating_mul(right - left + 1);
+        let len = self.screen.extra_cursors.len();
+        let room = crate::screen::MAX_EXTRA_CURSORS.saturating_sub(len);
+        self.charge(2 * area.min(room + len + 1) + len);
         let cursors = &mut self.screen.extra_cursors;
         let Some(shape) = shape else {
             cursors.remove_rect(top - 1, left - 1, bottom - 1, right - 1);

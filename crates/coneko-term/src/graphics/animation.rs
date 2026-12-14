@@ -232,6 +232,13 @@ impl Graphics {
         image.map(|i| i.id).ok_or(ENOENT)
     }
 
+    /// [`Graphics::target_image`] が画像を番号で探すなら、その分の仕事量を足す。
+    fn charge_target_lookup(&mut self, reply: &Reply) {
+        if reply.id == 0 && reply.number != 0 {
+            self.charge_number_lookup();
+        }
+    }
+
     fn image_mut(&mut self, id: u32) -> Option<&mut Image> {
         self.images.get_mut(&id)
     }
@@ -243,6 +250,7 @@ impl Graphics {
         k: FrameKeys,
         data: Image,
     ) -> Result<u32, (u32, Fail)> {
+        self.charge_target_lookup(reply);
         let id = self.target_image(reply).map_err(|f| (0, f))?;
         let img = self.get(id).ok_or((0, ENOENT))?;
         let count = img.animation.frame_count() as u32;
@@ -300,6 +308,8 @@ impl Graphics {
     /// 操作を足す。上限を超えるなら、ほかの画像を古いものから捨てる。足せなければ `EFBIG`。
     fn push_op(&mut self, id: u32, op: FrameOp) -> Result<(), Fail> {
         let cost = op.cost();
+        // 上限に数えるバイト数は、画像のコマの操作を全部なめて出す
+        self.charge(self.get(id).map_or(0, |i| i.animation.ops.len()));
         let own = self.get(id).map_or(0, Image::stored_bytes);
         if own + cost > self.quota {
             return Err(("EFBIG", "image is larger than the storage quota"));
@@ -322,6 +332,7 @@ impl Graphics {
     }
 
     fn animate(&mut self, keys: &[(u8, &[u8])], reply: &Reply) -> Result<u32, (u32, Fail)> {
+        self.charge_target_lookup(reply);
         let id = self.target_image(reply).map_err(|f| (0, f))?;
         let n = |key| num_key(keys, key).map_err(|_| (id, (EINVAL, "invalid animation key")));
         let state = n(b's')?;
@@ -372,6 +383,7 @@ impl Graphics {
     }
 
     fn compose(&mut self, keys: &[(u8, &[u8])], reply: &Reply) -> Result<u32, (u32, Fail)> {
+        self.charge_target_lookup(reply);
         let id = self.target_image(reply).map_err(|f| (0, f))?;
         let n = |key| {
             num_key(keys, key)

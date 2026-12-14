@@ -46,6 +46,8 @@ impl State {
         }
         let list: Vec<&[u32]> = params.iter().skip(4).collect();
         for y in top..=bottom {
+            // セル 1 つごとに、属性の指定を全部当てる（セルの数は画面の側が足す）
+            self.charge(crate::work::cells(cols.saturating_mul(list.len())));
             let (x0, x1) = if rect || top == bottom {
                 (left, right + 1)
             } else {

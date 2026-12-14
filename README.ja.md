@@ -27,7 +27,24 @@ term.registerOscHandler(133, (data) => console.log("OSC 133", data));
 term.write("hello\r\n", () => console.log("処理し終えた"));
 ```
 
-`Terminal` は `open(host)` を呼ぶまで DOM に依存しません。大きな `write` は小分けにして処理し、そのデータを処理し終えたら `done` を呼びます。`takeDirtyRows()` と `readRow(y)` で、変わった行を WASM のメモリ上のセルとして読めます。
+`Terminal` は `open(host)` を呼ぶまで DOM に依存しません。`write` は小分けにして処理し、そのデータを処理し終えたら `done` を呼びます。区切りは、バイト数ではなく仕事量（動かしたセルや行の数など）で決めるので、短いシーケンスで長くかかるデータ（1 字を何万回も繰り返す REP など）でも、間に描画と入力が動きます。`takeDirtyRows()` と `readRow(y)` で、変わった行を WASM のメモリ上のセルとして読めます。
+
+## 仕事量を区切って書く（Rust の crate）
+
+crate の `Terminal::write(bytes)` は、渡したバイト列を全部処理してから戻ります。出力を、ほかの仕事と同じスレッドで少しずつ処理したいときは、`Terminal::write_budgeted(bytes, budget)` を使うと、1 回の呼び出しの仕事量を区切れます。仕事量は、読んだバイト（1 つで 1）と、動かしたセルや行の数などで数えます。`budget` に届いたら戻り、処理したバイト数を返します。残りは、続きから渡して呼び直します。
+
+```rust
+let mut rest: &[u8] = &bytes;
+while !rest.is_empty() || term.write_pending() {
+    let read = term.write_budgeted(rest, 16 * 1024);
+    rest = &rest[read..];
+    // ここでほかの仕事をする
+}
+```
+
+1 回の呼び出しは、`budget` が 0 でも 1 歩（1 バイト、または字 1 つ）は進みます。仕事量が `budget` を超える分は 1 歩ぶんまでで、1 歩の重さは画面の大きさとスクロールバックの行数で決まります（溜めた文字列を終えるバイトは、その文字列の長さに比例します）。
+
+REP と OSC 66 は、シーケンスを読み終えたあとに字を 1 つずつ書きます。書く字が残っている間は `write_pending()` が `true` で、次のバイトを読みません（空のバイト列を渡しても続きを書きます）。この残りは、`write` が先に書き切り、`reset` と RIS が捨て、`resize` は残します。`serialize` には入りません。区切り方を変えても、`write` で 1 度に書いたのと同じ画面になります。
 
 ## 画面の状態の書き出し（Rust の crate）
 

@@ -13,6 +13,8 @@ pub mod graphics;
 
 pub mod terminal;
 
+mod work;
+
 pub use terminal::{Event, Terminal};
 
 /// このライブラリの版を返す。
