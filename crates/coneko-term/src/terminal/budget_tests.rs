@@ -262,6 +262,12 @@ fn mixed_inputs() -> Vec<Vec<u8>> {
         // スクロール範囲の中での REP と、大きさを変えた字のスクロール
         b"\x1b[2;4r\x1b[4;1Hm\x1b[35b\x1b]66;s=2;ABCDEFGHIJKL\x1b\\\x1b[r".to_vec(),
     ];
+    // 行を送る画像の配置と、そのすぐ後ろの字・返事（範囲の中と、画面全体）
+    v.push(
+        b"\x1b_Ga=t,f=32,s=1,v=1,i=1,q=2;AAAAAA==\x1b\\x\x1b_Ga=p,i=1,c=2,r=30,q=2\x1b\\y\x1b[6n\r\n\
+          \x1b[2;4r\x1b[3;2Hz\x1b_Ga=p,i=1,c=1,r=9,q=2\x1b\\w\x1b[r"
+            .to_vec(),
+    );
     // 途中で切れたシーケンス（次の書き込みに続く）で終わる入力
     v.push(b"a\x1b[12b\x1b]66;s=2;xy".to_vec());
     v

@@ -17,7 +17,7 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::graphics::Placement;
 use crate::work;
-pub(crate) use buffer::Buffer;
+pub(crate) use buffer::{Buffer, Feed};
 pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
 pub use cell::{Align, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle};
 pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, MAX_EXTRA_CURSORS};
@@ -337,10 +337,31 @@ impl Screen {
         self.buf_mut().index(&pen);
     }
 
-    /// IND を `n` 回したのと同じ（スクロールはまとめてする）。
+    /// IND を `n` 回したのと同じ（[`Screen::feed_start`] から [`Screen::feed_step`] を終わるまで）。
     pub fn index_n(&mut self, n: usize) {
+        let mut feed = self.feed_start(n);
+        while !feed.is_done() {
+            self.feed_step(&mut feed);
+        }
+    }
+
+    /// IND を `n` 回する手続きを始める。カーソルを下げる所（スクロールしない所）だけをして、残りを返す。
+    pub(crate) fn feed_start(&mut self, n: usize) -> Feed {
+        let alt = self.alt_active;
+        let mut feed = self.buf_mut().feed_start(n);
+        feed.alt = alt;
+        feed
+    }
+
+    /// [`Screen::feed_start`] の残りを 1 歩進める（カーソルを下げるか、範囲の高さまで送る）。
+    /// 何で区切っても、結果は IND を同じ回数したのと同じ。
+    pub(crate) fn feed_step(&mut self, feed: &mut Feed) {
+        if feed.alt != self.alt_active {
+            feed.alt = self.alt_active;
+            feed.restart();
+        }
         let pen = self.pen;
-        self.buf_mut().index_n(n, &pen);
+        self.buf_mut().feed_step(feed, &pen);
     }
 
     /// RI。範囲の上端ならスクロールする。
