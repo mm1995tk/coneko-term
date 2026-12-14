@@ -72,6 +72,8 @@ mod program_status_tests;
 mod rect;
 #[cfg(test)]
 mod rect_tests;
+#[cfg(test)]
+mod reply_budget_tests;
 mod serialize;
 #[cfg(test)]
 mod serialize_tests;
@@ -319,6 +321,10 @@ struct State {
     /// 今の書き込み（[`Terminal::write_budgeted`] か [`Terminal::write`] の 1 回）で使った仕事量
     /// （[`crate::work`]）。書き込みの初めに 0 にする。画面を作り直しても消えない。
     spent: u64,
+    /// ターミナルが自分で返す答え（問い合わせへの返事）に、いま使ってよいバイト数。入力 1 バイトで
+    /// [`REPLY_BUDGET_PER_BYTE`] 増え、[`MAX_REPLY_BUDGET`] で止まる。初めは満杯。RIS と
+    /// [`Terminal::reset`] では変えない。
+    reply_budget: usize,
     /// 書く字の残り。RIS と [`Terminal::reset`] で空にする。
     pending: Option<PendingText>,
 }
@@ -361,6 +367,7 @@ impl Terminal {
                 program_status: Default::default(),
                 saved_modes: Default::default(),
                 spent: 0,
+                reply_budget: MAX_REPLY_BUDGET,
                 pending: None,
             },
         }
@@ -400,7 +407,8 @@ impl Terminal {
         self.state.pending.is_some()
     }
 
-    /// 書き込みの繰り返し。入力のバイトを数える所と、予算に届いたかを見る所は、ここだけ。
+    /// 書き込みの繰り返し。入力のバイトを数える所（仕事量と返事の予算）と、予算に届いたかを見る所は、
+    /// ここだけ。
     /// `budget` が `None` なら、全部を処理し終えるまで戻らない。
     fn run(&mut self, bytes: &[u8], budget: Option<u64>) -> usize {
         self.state.spent = 0;
@@ -412,6 +420,7 @@ impl Terminal {
                 self.state.write_pending_step();
             } else if let Some(&b) = rest.next() {
                 self.state.charge(1);
+                self.state.earn_reply_budget(1);
                 self.parser.advance_byte(&mut self.state, b);
                 read += 1;
             } else {
@@ -431,6 +440,18 @@ impl Terminal {
     #[cfg(test)]
     pub(crate) fn work_spent(&self) -> u64 {
         self.state.spent
+    }
+
+    /// 返事の予算の残り。
+    #[cfg(test)]
+    pub(crate) fn reply_budget(&self) -> usize {
+        self.state.reply_budget
+    }
+
+    /// 返事の予算を 0 にする。
+    #[cfg(test)]
+    pub(crate) fn exhaust_reply_budget(&mut self) {
+        self.state.reply_budget = 0;
     }
 
     /// 画面。
@@ -491,6 +512,14 @@ impl Terminal {
 
     /// PTY へ送るバイト列を取り出す。問い合わせへの返事など、ターミナルが出したものが
     /// 出た順に入っている。
+    ///
+    /// ターミナルが自分で返す答え（問い合わせへの返事）の量は、入力の量で決まる。入力 1 バイトに
+    /// つき 16 バイトまでで、使わなかった分は 64 KiB まで持ち越す。それを超える答えは、丸ごと
+    /// 送らない。キー入力・貼り付け（[`Terminal::queue_output`]）、マウスとフォーカスの報告、
+    /// アプリケーションが答えるデータ（クリップボード・drag and drop・ファイル転送・通知）は、
+    /// この量に含まない。
+    ///
+    /// 出口に上限は無い。書き込みのたびに取り出すこと。取り出さない分は、入力の量に比例して溜まる。
     pub fn take_output(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.state.output)
     }
@@ -933,7 +962,7 @@ impl Terminal {
             return false;
         }
         self.last_mouse_move = None;
-        self.state.reply("\x1b[<163;0;0M");
+        self.queue_output(b"\x1b[<163;0;0M");
         true
     }
 
@@ -984,7 +1013,7 @@ impl Terminal {
             self.state.drop_finished_program_status();
         }
         if self.state.modes.send_focus {
-            self.state.reply(if focused { "\x1b[I" } else { "\x1b[O" });
+            self.queue_output(if focused { b"\x1b[I" } else { b"\x1b[O" });
         }
     }
 }
@@ -994,8 +1023,11 @@ fn raw(params: &Params, index: usize) -> Option<u32> {
     params.get(index).and_then(|p| p.first().copied())
 }
 
-/// 出口（[`Terminal::take_output`]）に、入力への返事として溜めてよいバイト数。
-const MAX_PENDING_REPLY: usize = 1 << 20;
+/// 入力 1 バイトで増える、返事の予算（[`State::reply_bytes`]）のバイト数。
+const REPLY_BUDGET_PER_BYTE: usize = 16;
+
+/// 返事の予算の上限（使わなかった分を持ち越せる量）。初めの予算もこの値。
+const MAX_REPLY_BUDGET: usize = 64 * 1024;
 
 /// `index` 番目のパラメーター。無いか 0 のときは `default`。
 fn arg(params: &Params, index: usize, default: usize) -> usize {
@@ -1058,15 +1090,31 @@ impl State {
         self.screen.extra_cursors.clear();
     }
 
-    /// 返事を出口に入れる。出口に溜まった量が [`MAX_PENDING_REPLY`] を超えるなら、その返事は捨てる
-    /// （途中で切ると壊れたシーケンスになるので、丸ごと捨てる）。
+    /// 入力 `n` バイトぶん、返事の予算を増やす。[`MAX_REPLY_BUDGET`] で止まる。
+    fn earn_reply_budget(&mut self, n: usize) {
+        self.reply_budget = self
+            .reply_budget
+            .saturating_add(n.saturating_mul(REPLY_BUDGET_PER_BYTE))
+            .min(MAX_REPLY_BUDGET);
+    }
+
+    /// 返事を出口に入れる（[`State::reply_bytes`]）。
     fn reply(&mut self, s: &str) {
+        self.reply_bytes(s.as_bytes());
+    }
+
+    /// 入力への返事を出口に入れる。ターミナルが自分で返す答えは、すべてここを通す。返事の予算に
+    /// 足りなければ、その返事は捨てる（途中で切ると壊れたシーケンスになるので、丸ごと捨てる）。
+    /// 呼ぶ側が起こした出力（キー・マウス・フォーカス・アプリケーションが答えるデータ）は、ここを
+    /// 通さず出口へそのまま入れる。
+    fn reply_bytes(&mut self, bytes: &[u8]) {
         // 捨てる返事も、組み立ての手間はかかっているので、先に仕事量へ足す
-        self.charge(s.len());
-        if self.output.len().saturating_add(s.len()) > MAX_PENDING_REPLY {
+        self.charge(bytes.len());
+        if bytes.len() > self.reply_budget {
             return;
         }
-        self.output.extend_from_slice(s.as_bytes());
+        self.reply_budget -= bytes.len();
+        self.output.extend_from_slice(bytes);
     }
 
     /// 1 から数えた行の指定を、画面の行（0 始まり）にする。原点モードでは範囲の中に収める。
@@ -1356,16 +1404,32 @@ impl State {
         self.push_program_status(gone);
         self.color_stack.clear();
         self.set_colors(Colors::from_theme(&self.theme));
+        // 作り直した OSC 72 の状態は、出口へ出すものを持たない（イベントだけ）
         self.flush_dnd();
     }
 
-    /// OSC 72 の状態が溜めたイベントと返事を、出口へ移す。
+    /// OSC 72 の状態が溜めたイベントと出力を、出口へ移す。呼ぶ側が起こした分（公開のメソッド）に
+    /// 使う。出力は、返事の予算を通さずにそのまま入れる。
     fn flush_dnd(&mut self) {
+        let out = self.take_dnd();
+        self.output.extend_from_slice(&out);
+    }
+
+    /// OSC 72 の入力を処理したあとに、溜めたイベントと返事を出口へ移す。返事は返事の予算を通す。
+    /// 1 回の入力で出た返事（パケットの並び）は、まとめて 1 つの返事として扱う。
+    fn flush_dnd_reply(&mut self) {
+        let out = self.take_dnd();
+        if !out.is_empty() {
+            self.reply_bytes(&out);
+        }
+    }
+
+    /// OSC 72 の状態が溜めたイベントをイベントの列へ移し、出力を取り出す。
+    fn take_dnd(&mut self) -> Vec<u8> {
         for ev in self.dnd.take_events() {
             self.events.push(Event::Dnd(Box::new(ev)));
         }
-        let out = self.dnd.take_out();
-        self.output.extend_from_slice(&out);
+        self.dnd.take_out()
     }
 
     fn push_program_status(&mut self, changes: Vec<ProgramStatusChange>) {
@@ -1808,12 +1872,12 @@ impl State {
                     }
                     self.events.push(ev)
                 }
-                Some(clipboard::Output::Reply(bytes)) => self.output.extend_from_slice(&bytes),
+                Some(clipboard::Output::Reply(bytes)) => self.reply_bytes(&bytes),
                 None => {}
             },
             b"52" => match self.clipboard.osc52(&data[sep + 1..], bell) {
                 Some(clipboard::Output::Event(ev)) => self.events.push(ev),
-                Some(clipboard::Output::Reply(bytes)) => self.output.extend_from_slice(&bytes),
+                Some(clipboard::Output::Reply(bytes)) => self.reply_bytes(&bytes),
                 None => {}
             },
             b"5113" => {
@@ -1844,7 +1908,7 @@ impl State {
             }
             b"72" => {
                 self.dnd.osc(&data[sep + 1..]);
-                self.flush_dnd();
+                self.flush_dnd_reply();
             }
             cmd @ (b"4" | b"10" | b"11" | b"12") => {
                 let rest = text();
@@ -2056,7 +2120,11 @@ impl Perform for State {
 
     fn apc_dispatch(&mut self, data: &[u8]) {
         self.charge(work::DISPATCH + work::cells(data.len()));
-        self.graphics.apc(data, &mut self.output);
+        let mut out = Vec::new();
+        self.graphics.apc(data, &mut out);
+        if !out.is_empty() {
+            self.reply_bytes(&out);
+        }
         self.apply_graphics();
     }
 }

@@ -301,16 +301,22 @@ fn removing_a_rectangle_keeps_cursors_outside() {
 }
 
 #[test]
-fn pending_replies_are_capped() {
+fn list_replies_follow_the_reply_budget() {
     let mut t = term(50, 200);
-    w(&mut t, "\x1b[>1;4 q");
+    let fill = "\x1b[>1;4 q";
+    w(&mut t, fill);
     let query = "\x1b[>100 q".repeat(4096);
     w(&mut t, &query);
     let o = t.take_output();
-    assert!(o.len() <= MAX_PENDING_REPLY, "{}", o.len());
+    let input = fill.len() + query.len();
+    assert!(
+        o.len() <= REPLY_BUDGET_PER_BYTE * input + MAX_REPLY_BUDGET,
+        "{}",
+        o.len()
+    );
     // 返事は丸ごと入るか、入らないか
     assert!(o.ends_with(b" q"));
-    // 取り出せば、また返事が入る
+    // 短い返事は、それでも入る
     w(&mut t, "\x1b[>101 q");
     assert_eq!(out(&mut t), "\x1b[>101;30:0;40:0 q");
 }

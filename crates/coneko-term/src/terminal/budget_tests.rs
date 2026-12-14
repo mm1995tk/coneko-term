@@ -470,12 +470,13 @@ fn write_finishes_in_one_call_even_when_the_work_counter_is_full() {
 /// 返事は、捨てるときも仕事量に数える（組み立ての手間はかかっているため）。
 #[test]
 fn replies_are_counted_as_work() {
+    // 同じ長さで、答えを出さないシーケンス（DSR の知らない番号）との差が、答えの長さ
     let mut term = Terminal::new(3, 10);
-    term.write_budgeted(b"\x1b[5", u64::MAX);
-    let before = term.work_spent();
-    assert_eq!(term.write_budgeted(b"n", u64::MAX), 1);
+    assert_eq!(term.write_budgeted(b"\x1b[9n", u64::MAX), 4);
+    assert!(term.take_output().is_empty());
+    let silent = term.work_spent();
+    assert_eq!(term.write_budgeted(b"\x1b[5n", u64::MAX), 4);
     let reply = term.take_output();
     assert_eq!(reply, b"\x1b[0n");
-    assert!(term.work_spent() >= reply.len() as u64);
-    let _ = before;
+    assert_eq!(term.work_spent(), silent + reply.len() as u64);
 }
