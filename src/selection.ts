@@ -24,6 +24,11 @@ export interface SelectionHost {
   wordRange(row: number, col: number): number[];
   /** 折り返しでつながった行全体。並びは `wordRange` と同じ。 */
   lineRange(row: number): number[];
+  /**
+   * `row` 行 `col` 列のセルを含む字が占める列 `[開始の列, 終わりの列)`（全角の字なら 2 列）。
+   * 無ければ、どのセルも 1 字として扱う。
+   */
+  charSpan?(row: number, col: number): number[];
 }
 
 /** 選択のしかた。 */
@@ -40,6 +45,11 @@ function pos(row: number, col: number): BufferPosition {
 /**
  * 選択の状態。ドラッグで範囲、ダブルクリックで単語、トリプルクリックで行を選ぶ。
  *
+ * ドラッグの範囲の端は、押した場所・今の場所が字の左右どちらの半分か（`right`）が分かれば、
+ * 字の切れ目で決める（xterm や Terminal.app と同じ）。字の左半分から右半分へ動かせば、その
+ * 1 字を選ぶ。分からなければ、押したセルから今のセルまでを、両端を含めて選ぶ（同じセルなら
+ * 選ばない）。
+ *
  * 位置は、スクロールバックから行が捨てられても同じ行を指すように、`trimmed()` を足した
  * 通し番号の行で覚える。範囲を返すときに、いまの行の番号に直す。
  */
@@ -51,6 +61,8 @@ export class SelectionModel {
   /** ドラッグしている場所。単語・行のときは、その場所の単語・行の `[ca, cb)`。 */
   private cur?: BufferPosition;
   private curEnd?: BufferPosition;
+  /** ドラッグの範囲で、`a`・`cur` がセルではなく字の切れ目（列は 0 から列の数まで）か。 */
+  private edges = false;
 
   constructor(private host: SelectionHost) {}
 
@@ -70,12 +82,26 @@ export class SelectionModel {
     return [pos(r0, c0), pos(r1, c1)];
   }
 
-  /** 押した場所から選び始める。`kind` が `word` か `line` なら、その単語・行をすぐ選ぶ。 */
-  start(kind: SelectionKind, at: BufferPosition): void {
+  /**
+   * `p` のセルを、セルの右半分なら `right` として、近いほうの字の切れ目。全角の字なら、左の
+   * セルは字の左端、右のセルは字の右端。
+   */
+  private edge(p: BufferPosition, right: boolean): BufferPosition {
+    const [s, e] = this.host.charSpan?.(p.row, p.col) ?? [p.col, p.col + 1];
+    const at = (p.col - s + (right ? 0.75 : 0.25)) / Math.max(1, e - s);
+    return pos(p.row, at >= 0.5 ? e : s);
+  }
+
+  /**
+   * 押した場所から選び始める。`kind` が `word` か `line` なら、その単語・行をすぐ選ぶ。
+   * `right` は、押した場所がセルの右半分か（`cell` のときだけ使う）。
+   */
+  start(kind: SelectionKind, at: BufferPosition, right?: boolean): void {
     const p = this.clamp(at);
     this.kind = kind;
+    this.edges = kind === "cell" && right !== undefined;
     if (kind === "cell") {
-      this.a = this.stable(p);
+      this.a = this.stable(right === undefined ? p : this.edge(p, right));
       this.b = undefined;
       this.cur = this.a;
       this.curEnd = undefined;
@@ -88,12 +114,15 @@ export class SelectionModel {
     }
   }
 
-  /** ドラッグして `at` まで広げる（広げ始めていなければ何もしない）。 */
-  extend(at: BufferPosition): void {
+  /**
+   * ドラッグして `at` まで広げる（広げ始めていなければ何もしない）。`right` は、`at` がセルの
+   * 右半分か。
+   */
+  extend(at: BufferPosition, right?: boolean): void {
     if (!this.a) return;
     const p = this.clamp(at);
     if (this.kind === "cell") {
-      this.cur = this.stable(p);
+      this.cur = this.stable(this.edges ? this.edge(p, right ?? false) : p);
     } else {
       const [s, e] = this.unit(this.kind, p);
       this.cur = this.stable(s);
@@ -103,18 +132,26 @@ export class SelectionModel {
 
   /**
    * Shift を押してクリックしたとき、いまの選択を `at` まで広げる。選択が無ければ、`at` から
-   * 選び始める。
+   * 選び始める。`right` は、`at` がセルの右半分か。
    */
-  extendSelection(at: BufferPosition): void {
+  extendSelection(at: BufferPosition, right?: boolean): void {
     const r = this.range();
     if (!r) {
-      this.start("cell", at);
+      this.start("cell", at, right);
       return;
     }
     const p = this.clamp(at);
     this.kind = "cell";
     this.b = undefined;
     this.curEnd = undefined;
+    this.edges = right !== undefined;
+    if (right !== undefined) {
+      // 動かさない側を、押した場所から遠いほうの端にする
+      const e = this.edge(p, right);
+      this.a = this.stable(cmp(e, r.start) < 0 ? r.end : r.start);
+      this.cur = this.stable(e);
+      return;
+    }
     // 動かさない側を、最初に押した場所にする
     const last = pos(r.end.row, r.end.col - 1);
     const anchor = cmp(p, r.start) < 0 ? last : r.start;
@@ -127,6 +164,7 @@ export class SelectionModel {
     const total = this.host.totalRows();
     if (total === 0) return;
     this.kind = "cell";
+    this.edges = false;
     this.a = this.stable(pos(0, 0));
     this.b = undefined;
     this.cur = this.stable(pos(total - 1, this.host.cols - 1));
@@ -158,7 +196,13 @@ export class SelectionModel {
     if (!this.a || !this.cur) return undefined;
     let start: BufferPosition;
     let end: BufferPosition;
-    if (this.kind === "cell") {
+    if (this.kind === "cell" && this.edges) {
+      // 字の切れ目どうしの範囲
+      const a = this.current(this.a);
+      const c = this.current(this.cur);
+      if (cmp(a, c) === 0) return undefined;
+      [start, end] = cmp(a, c) < 0 ? [a, c] : [c, a];
+    } else if (this.kind === "cell") {
       const a = this.current(this.a);
       const c = this.current(this.cur);
       if (cmp(a, c) === 0) return undefined;

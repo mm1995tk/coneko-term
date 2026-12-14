@@ -108,6 +108,12 @@ export interface MouseInput {
   row: number;
   /** 画面の左端からの CSS ピクセル（`CSI ? 1016 h` のときだけ使う）。 */
   x?: number;
+  /**
+   * `col` のセルの右半分にいるか。あれば、ドラッグで選ぶ範囲の端をセルの境目で決める
+   * （左半分から右半分へ動かせば、その 1 字を選ぶ）。無ければ、押したセルから今のセルまでを
+   * 両端を含めて選ぶ（同じセルの中では選ばない）。
+   */
+  rightHalf?: boolean;
   /** 画面の上端からの CSS ピクセル（`CSI ? 1016 h` のときだけ使う）。 */
   y?: number;
   /** Shift を押している。 */
@@ -985,6 +991,7 @@ export class Terminal {
       wordRange: (row, col) =>
         Array.from(t.core.word_range(row, col, t.wordSeparator)),
       lineRange: (row) => Array.from(t.core.line_range(row)),
+      charSpan: (row, col) => Array.from(t.core.char_span(row, col)),
     };
   }
 
@@ -2756,6 +2763,15 @@ export class Terminal {
   private dispatchMouse(ev: MouseInput): boolean {
     const col = clamp(Math.trunc(ev.col), 0, this.cols - 1);
     const row = clamp(Math.trunc(ev.row), 0, this.rows - 1);
+    // 列を端に寄せたときは、左の外は左半分、右の外は右半分
+    const rightHalf =
+      ev.rightHalf === undefined
+        ? undefined
+        : ev.col < 0
+          ? false
+          : ev.col > this.cols - 1
+            ? true
+            : ev.rightHalf;
     const shift = ev.shiftKey === true;
     const report = (button: number, action: number): boolean =>
       this.core.report_mouse(
@@ -2799,10 +2815,14 @@ export class Terminal {
       }
       const at = { row: this.viewportY + row, col };
       if (shift && this.selection.range()) {
-        this.selection.extendSelection(at);
+        this.selection.extendSelection(at, rightHalf);
       } else {
         const n = ((Math.max(1, ev.clickCount ?? 1) - 1) % 3) + 1;
-        this.selection.start(n === 1 ? "cell" : n === 2 ? "word" : "line", at);
+        this.selection.start(
+          n === 1 ? "cell" : n === 2 ? "word" : "line",
+          at,
+          rightHalf,
+        );
       }
       this.syncSelection();
       return true;
@@ -2820,7 +2840,7 @@ export class Terminal {
         return true;
       }
       if (this.mouseOwner === "select") {
-        this.selection.extend({ row: this.viewportY + row, col });
+        this.selection.extend({ row: this.viewportY + row, col }, rightHalf);
         this.syncSelection();
         return true;
       }
@@ -2988,13 +3008,15 @@ export class Terminal {
     const cell = this.renderer?.cellSize ?? { width: 1, height: 1 };
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+    const col = Math.floor(x / cell.width);
     return {
       type,
       button: e.button,
-      col: Math.floor(x / cell.width),
+      col,
       row: Math.floor(y / cell.height),
       x,
       y,
+      rightHalf: x - col * cell.width >= cell.width / 2,
       shiftKey: e.shiftKey,
       altKey: e.altKey,
       ctrlKey: e.ctrlKey,

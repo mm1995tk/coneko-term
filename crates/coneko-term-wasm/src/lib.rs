@@ -1311,6 +1311,12 @@ impl WasmTerminal {
         vec![a.row as u32, a.col as u32, b.row as u32, b.col as u32]
     }
 
+    /// 行の並びの `row` 行 `col` 列のセルを含む字が占める列 `[開始の列, 終わりの列)`（全角の字なら 2 列）。
+    pub fn char_span(&self, row: usize, col: usize) -> Vec<u32> {
+        let (a, b) = selection::char_span(self.term.screen(), row, col);
+        vec![a as u32, b as u32]
+    }
+
     /// 範囲 `[開始, 終わり)` の字。折り返した行は改行を入れずにつなぐ。
     pub fn selection_text(&self, row0: usize, col0: usize, row1: usize, col1: usize) -> String {
         selection::text(
