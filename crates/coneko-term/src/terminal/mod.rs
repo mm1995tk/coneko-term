@@ -39,6 +39,12 @@
 //! 矩形の領域への属性（DECCARA・DECRARA）の範囲の選び方（DECSACE）、
 //! 文字集合（G0〜G3 と GL）、直前に書いた字（REP 用）、DECSC で保存した文字集合。
 
+#[cfg(test)]
+mod budget_bench;
+#[cfg(test)]
+mod budget_inputs;
+#[cfg(test)]
+mod budget_tests;
 mod clipboard;
 mod color_control;
 #[cfg(test)]
@@ -101,7 +107,9 @@ pub use theme::{Rgb, Theme};
 use crate::graphics::{DeleteSpec, DeleteTarget, Effect, Graphics, Image, PlacedImage, Placement};
 use crate::mouse::{self, MouseAction, MouseButton, MouseEvent};
 use crate::parser::{Params, Parser, Perform};
-use crate::screen::{CursorShape, Screen};
+use crate::screen::{CursorShape, Screen, SizedBlock};
+use crate::work;
+use std::collections::VecDeque;
 use unicode_width::UnicodeWidthChar;
 
 /// REP の繰り返しの上限。
@@ -239,6 +247,19 @@ struct MouseMoveKey {
     mods: (bool, bool, bool),
 }
 
+/// 1 つのシーケンスが書く字のうち、まだ書いていない分。字をたくさん書くシーケンス（REP・OSC 66）は、
+/// その場では書かずにここへ置き、書き込みの繰り返しが 1 歩に 1 つずつ書く。残りがある間は、
+/// 新しいバイトを読まない（だから、どこで区切っても最後の画面は同じになる）。
+#[derive(Debug)]
+enum PendingText {
+    /// REP。`ch` をあと `left` 回書く。
+    Repeat { ch: char, left: usize },
+    /// OSC 66 のふつうの字。`text` の `at` バイト目から先を書く。
+    Plain { text: String, at: usize },
+    /// OSC 66 の大きさを変えた字。左から順に書く。
+    Blocks(VecDeque<SizedBlock>),
+}
+
 /// ターミナル。`write` にバイト列を渡すと、画面が変わる。
 #[derive(Debug)]
 pub struct Terminal {
@@ -295,6 +316,11 @@ struct State {
     program_status: program_status::Records,
     /// `CSI ? s` で保存したモード（番号と、設定中か）。
     saved_modes: std::collections::BTreeMap<u32, bool>,
+    /// 今の書き込み（[`Terminal::write_budgeted`] か [`Terminal::write`] の 1 回）で使った仕事量
+    /// （[`crate::work`]）。書き込みの初めに 0 にする。画面を作り直しても消えない。
+    spent: u64,
+    /// 書く字の残り。RIS と [`Terminal::reset`] で空にする。
+    pending: Option<PendingText>,
 }
 
 impl Terminal {
@@ -334,13 +360,77 @@ impl Terminal {
                 pointer_shapes: Default::default(),
                 program_status: Default::default(),
                 saved_modes: Default::default(),
+                spent: 0,
+                pending: None,
             },
         }
     }
 
     /// バイト列を書く。途中で切れた字やシーケンスは、次の `write` に続く。
+    ///
+    /// 渡した分を全部処理してから戻る。[`Terminal::write_budgeted`] が残した書きかけ
+    /// （[`Terminal::write_pending`]）があれば、先にそれを書き切る。
     pub fn write(&mut self, bytes: &[u8]) {
-        self.parser.advance(&mut self.state, bytes);
+        self.run(bytes, None);
+    }
+
+    /// バイト列を、仕事量が `budget` に届くまで書き、処理したバイト数を返す。描く側が、1 回の
+    /// 書き込みにかける時間を押さえるために使う（重い入力でも、少しずつ処理して間に描ける）。
+    ///
+    /// 仕事量の単位は「セル 1 つぶんの処理」で、入力の 1 バイトと、字を 1 つ書くことが 1。消す・
+    /// 送る・挿すなどは、触ったセルと行の数から数える。時計は見ないので、同じ入力はいつも同じ所で
+    /// 区切れる。`budget` を超えるのは、最後の 1 歩（1 バイトの処理）の分だけ。`budget` が 0 でも
+    /// 1 歩は進む。
+    ///
+    /// 返った数が `bytes.len()` より小さければ、残りを次の呼び出しに渡す。字をたくさん書く
+    /// シーケンス（REP・OSC 66）は、シーケンスの途中でも戻る。そのときは、シーケンスの最後の
+    /// バイトまでを処理済みと数え、まだ書いていない字はターミナルが持つ（[`Terminal::write_pending`]
+    /// が真）。次の `write_budgeted`（空のバイト列でもよい）か `write` が、新しいバイトを読む前に
+    /// 続きを書く。「返った数が `bytes.len()` で、`write_pending` が偽」が、渡した分の終わり。
+    ///
+    /// どう区切っても、結果は [`Terminal::write`] で 1 回で書いたときと同じ。
+    pub fn write_budgeted(&mut self, bytes: &[u8], budget: u64) -> usize {
+        self.run(bytes, Some(budget))
+    }
+
+    /// [`Terminal::write_budgeted`] が、シーケンスの途中で戻って、書きかけの字を残しているか。
+    /// 書きかけは [`Terminal::reset`] で捨てる。[`Terminal::resize`] では残り、続きは新しい大きさの
+    /// 画面に書く。[`Terminal::serialize`] には入らない。
+    pub fn write_pending(&self) -> bool {
+        self.state.pending.is_some()
+    }
+
+    /// 書き込みの繰り返し。入力のバイトを数える所と、予算に届いたかを見る所は、ここだけ。
+    /// `budget` が `None` なら、全部を処理し終えるまで戻らない。
+    fn run(&mut self, bytes: &[u8], budget: Option<u64>) -> usize {
+        self.state.spent = 0;
+        let mut read = 0;
+        let mut rest = bytes.iter();
+        loop {
+            // 1 歩。書く字の残りがあれば 1 つ書き、無ければ次の 1 バイトを数えてからパーサーに渡す。
+            if self.state.pending.is_some() {
+                self.state.write_pending_step();
+            } else if let Some(&b) = rest.next() {
+                self.state.charge(1);
+                self.parser.advance_byte(&mut self.state, b);
+                read += 1;
+            } else {
+                break;
+            }
+            self.state.collect_work();
+            if let Some(budget) = budget {
+                if self.state.spent >= budget {
+                    break;
+                }
+            }
+        }
+        read
+    }
+
+    /// 今の（直前の）書き込みで使った仕事量。
+    #[cfg(test)]
+    pub(crate) fn work_spent(&self) -> u64 {
+        self.state.spent
     }
 
     /// 画面。
@@ -916,9 +1006,63 @@ fn arg(params: &Params, index: usize, default: usize) -> usize {
 }
 
 impl State {
+    /// 仕事量を足す。あふれず、上限で止まる。
+    fn charge(&mut self, n: usize) {
+        self.spent = self.spent.saturating_add(n as u64);
+    }
+
+    /// 画面と画像の側が溜めた仕事量を回収して、今の書き込みで使った量に足す。
+    fn collect_work(&mut self) {
+        self.spent = self
+            .spent
+            .saturating_add(self.screen.take_work())
+            .saturating_add(self.graphics.take_work());
+    }
+
+    /// 書く字の残りを 1 つぶん書く（REP とふつうの字は 1 字、大きさを変えた字は四角 1 つ）。
+    fn write_pending_step(&mut self) {
+        match self.pending.take() {
+            Some(PendingText::Repeat { ch, left }) => {
+                self.screen.print(ch);
+                if left > 1 {
+                    self.pending = Some(PendingText::Repeat { ch, left: left - 1 });
+                }
+            }
+            Some(PendingText::Plain { text, at }) => {
+                let Some(c) = text[at..].chars().next() else {
+                    return;
+                };
+                self.put(c);
+                let at = at + c.len_utf8();
+                if at < text.len() {
+                    self.pending = Some(PendingText::Plain { text, at });
+                }
+            }
+            Some(PendingText::Blocks(mut blocks)) => {
+                if let Some(block) = blocks.pop_front() {
+                    self.screen.print_sized(block);
+                }
+                if blocks.is_empty() {
+                    self.last_char = None;
+                } else {
+                    self.pending = Some(PendingText::Blocks(blocks));
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// 追加のカーソルをすべて消す。
+    fn clear_extra_cursors(&mut self) {
+        self.charge(work::cells(self.screen.extra_cursors.len()));
+        self.screen.extra_cursors.clear();
+    }
+
     /// 返事を出口に入れる。出口に溜まった量が [`MAX_PENDING_REPLY`] を超えるなら、その返事は捨てる
     /// （途中で切ると壊れたシーケンスになるので、丸ごと捨てる）。
     fn reply(&mut self, s: &str) {
+        // 捨てる返事も、組み立ての手間はかかっているので、先に仕事量へ足す
+        self.charge(s.len());
         if self.output.len().saturating_add(s.len()) > MAX_PENDING_REPLY {
             return;
         }
@@ -1018,13 +1162,13 @@ impl State {
                     self.screen.move_to_scrollback();
                 }
                 self.screen.clear_visible_placements();
-                self.screen.extra_cursors.clear();
+                self.clear_extra_cursors();
                 for y in 0..rows {
                     self.screen.erase_cells(y, 0, cols);
                 }
             }
             3 => {
-                self.screen.extra_cursors.clear();
+                self.clear_extra_cursors();
                 self.screen.clear_scrollback();
             }
             _ => {}
@@ -1156,6 +1300,7 @@ impl State {
             ids.push(id);
         }
         if spec.free {
+            self.charge(ids.len());
             ids.sort_unstable();
             ids.dedup();
             for id in ids {
@@ -1189,6 +1334,7 @@ impl State {
     }
 
     fn full_reset(&mut self) {
+        self.pending = None;
         self.screen.reset();
         self.charsets = [Charset::Ascii; 4];
         self.gl = 0;
@@ -1654,7 +1800,14 @@ impl State {
                 self.drop_running_program_status();
             }
             b"5522" => match self.clipboard.osc(&data[sep + 1..]) {
-                Some(clipboard::Output::Event(ev)) => self.events.push(ev),
+                Some(clipboard::Output::Event(ev)) => {
+                    // 分けて送られた書き込みは、最後のパケットで全部をまとめて戻す
+                    if let Event::ClipboardWrite(w) = &ev {
+                        let bytes: usize = w.items.iter().map(|i| i.data.len()).sum();
+                        self.charge(work::cells(bytes));
+                    }
+                    self.events.push(ev)
+                }
                 Some(clipboard::Output::Reply(bytes)) => self.output.extend_from_slice(&bytes),
                 None => {}
             },
@@ -1669,16 +1822,16 @@ impl State {
                 }
             }
             b"66" => match text_sizing::parse(&data[sep + 1..]) {
-                Some(text_sizing::Parsed::Plain(s)) => {
-                    for c in s.chars() {
-                        self.put(c);
-                    }
+                // 字はここでは書かず、残りとして置く（書き込みの繰り返しが 1 つずつ書く）
+                Some(text_sizing::Parsed::Plain(text)) => {
+                    self.pending = Some(PendingText::Plain { text, at: 0 });
                 }
                 Some(text_sizing::Parsed::Blocks(blocks)) => {
-                    for block in blocks {
-                        self.screen.print_sized(block);
+                    if blocks.is_empty() {
+                        self.last_char = None;
+                    } else {
+                        self.pending = Some(PendingText::Blocks(blocks.into()));
                     }
-                    self.last_char = None;
                 }
                 None => {}
             },
@@ -1721,6 +1874,7 @@ impl Perform for State {
     }
 
     fn execute(&mut self, byte: u8) {
+        self.charge(work::DISPATCH);
         match byte {
             0x07 => self.events.push(Event::Bell),
             0x08 => self.backspace(),
@@ -1739,6 +1893,7 @@ impl Perform for State {
     }
 
     fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8) {
+        self.charge(work::DISPATCH);
         match (intermediates, byte) {
             ([], b'7') => self.save_cursor(),
             ([], b'8') => self.restore_cursor(),
@@ -1775,6 +1930,7 @@ impl Perform for State {
         marker: Option<u8>,
         action: u8,
     ) {
+        self.charge(work::DISPATCH);
         if self.mode_or_query(params, intermediates, marker, action) {
             return;
         }
@@ -1862,10 +2018,12 @@ impl Perform for State {
             }
             b'b' => {
                 // 幅 0 の字（結合文字など）は前の字に足されるだけなので、繰り返さない
+                // 字はここでは書かず、残りとして置く（書き込みの繰り返しが 1 つずつ書く）
                 if let Some(ch) = self.last_char.filter(|c| c.width() != Some(0)) {
-                    for _ in 0..n.min(MAX_REPEAT) {
-                        self.screen.print(ch);
-                    }
+                    self.pending = Some(PendingText::Repeat {
+                        ch,
+                        left: n.min(MAX_REPEAT),
+                    });
                 }
             }
             b'm' => {
@@ -1879,11 +2037,25 @@ impl Perform for State {
         }
     }
 
+    // 文字列を終えるバイト 1 つで、溜めた文字列の全部を読み解く。その分を、長さから足す。
     fn osc_dispatch(&mut self, data: &[u8], bell_terminated: bool) {
+        self.charge(work::DISPATCH + work::cells(data.len()));
         self.osc(data, bell_terminated);
     }
 
+    fn dcs_dispatch(
+        &mut self,
+        _params: &Params,
+        _intermediates: &[u8],
+        _marker: Option<u8>,
+        _action: u8,
+        data: &[u8],
+    ) {
+        self.charge(work::DISPATCH + work::cells(data.len()));
+    }
+
     fn apc_dispatch(&mut self, data: &[u8]) {
+        self.charge(work::DISPATCH + work::cells(data.len()));
         self.graphics.apc(data, &mut self.output);
         self.apply_graphics();
     }

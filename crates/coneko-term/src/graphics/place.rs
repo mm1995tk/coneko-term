@@ -197,6 +197,9 @@ impl Graphics {
         if reply.id != 0 && reply.number != 0 {
             return Err((0, (EINVAL, "cannot specify both i and I")));
         }
+        if reply.id == 0 && reply.number != 0 {
+            self.charge_number_lookup();
+        }
         let image = if reply.id != 0 {
             self.get(reply.id)
         } else if reply.number != 0 {
@@ -246,6 +249,7 @@ impl Graphics {
                 placement: key(b'p'),
             },
             b'n' => {
+                self.charge_number_lookup();
                 let Some(img) = self.get_by_number(key(b'I')) else {
                     return;
                 };
@@ -272,6 +276,7 @@ impl Graphics {
         };
         // 仮の配置（U=1）は、ID か番号で消すときだけ消える（ほかの d= は触らない）。
         if let DeleteTarget::Image { id, placement } = target {
+            self.charge(self.virtuals.len());
             self.virtuals
                 .retain(|v| !(v.image_id == id && (placement == 0 || v.placement_id == placement)));
         }

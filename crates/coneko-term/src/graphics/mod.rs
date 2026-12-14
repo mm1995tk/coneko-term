@@ -160,6 +160,8 @@ pub(crate) struct Graphics {
     effects: Vec<Effect>,
     /// 仮の配置（`U=1`）。画面には置かず、Unicode placeholder が引く。
     virtuals: Vec<Placement>,
+    /// まだ回収していない仕事量（[`crate::work`]）。
+    work: u64,
 }
 
 /// セルの大きさの既定（画素。幅, 高さ）。
@@ -226,11 +228,27 @@ impl Default for Graphics {
             removed: Vec::new(),
             effects: Vec::new(),
             virtuals: Vec::new(),
+            work: 0,
         }
     }
 }
 
 impl Graphics {
+    /// まだ回収していない仕事量を取り出して 0 に戻す。
+    pub(crate) fn take_work(&mut self) -> u64 {
+        std::mem::take(&mut self.work)
+    }
+
+    /// 一覧をなめた分の仕事量を足す（`n` は、なめた要素の数）。
+    pub(super) fn charge(&mut self, n: usize) {
+        self.work = self.work.saturating_add(crate::work::cells(n) as u64);
+    }
+
+    /// 画像の一覧を番号で探す（[`Graphics::get_by_number`]）分の仕事量を足す。画像 1 つごとに表を引く。
+    pub(super) fn charge_number_lookup(&mut self) {
+        self.work = self.work.saturating_add(self.order.len() as u64);
+    }
+
     pub(crate) fn get(&self, id: u32) -> Option<&Image> {
         self.images.get(&id)
     }
@@ -269,6 +287,7 @@ impl Graphics {
 
     /// 仮の配置を足す。同じ画像の同じ番号のものは置き換える。数が上限を超えたら古いものから捨てる。
     pub(crate) fn add_virtual(&mut self, p: Placement) {
+        self.charge(self.virtuals.len());
         self.virtuals
             .retain(|v| !(v.image_id == p.image_id && v.placement_id == p.placement_id));
         if self.virtuals.len() >= MAX_VIRTUALS {
@@ -338,6 +357,7 @@ impl Graphics {
             let Some(pos) = self.order.iter().position(|&i| i != keep) else {
                 break;
             };
+            self.charge(pos);
             if let Some(id) = self.order.remove(pos) {
                 self.forget(id);
             }
@@ -347,6 +367,8 @@ impl Graphics {
     /// `order` から外した画像 `id` を捨てる。
     fn forget(&mut self, id: u32) {
         if let Some(img) = self.images.remove(&id) {
+            // 仮の配置の一覧と、画像のコマの操作の一覧をなめる
+            self.charge(self.virtuals.len() + img.animation.ops.len());
             self.bytes -= img.stored_bytes();
             self.removed.push(id);
             self.virtuals.retain(|v| v.image_id != id);
@@ -356,6 +378,7 @@ impl Graphics {
     /// `id` の画像があれば捨てる。
     pub(crate) fn remove(&mut self, id: u32) {
         if self.images.contains_key(&id) {
+            self.charge(self.order.len());
             self.order.retain(|&i| i != id);
             self.forget(id);
         }
@@ -385,6 +408,7 @@ impl Graphics {
 
     fn fresh_id(&mut self) -> u32 {
         loop {
+            self.charge(1);
             let id = self.next_auto_id;
             self.next_auto_id = self.next_auto_id.checked_add(1).unwrap_or(AUTO_ID_BASE);
             if self.get(id).is_none() {

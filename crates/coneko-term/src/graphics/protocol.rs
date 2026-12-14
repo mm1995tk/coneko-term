@@ -12,8 +12,8 @@ const MAX_DIMENSION: u32 = 10000;
 pub(crate) struct Pending {
     /// 最初の塊の命令。`None` は、読み捨てている（最初の塊でもう返事をした）。
     cmd: Option<Command>,
-    /// base64 のまま溜める。
-    b64: Vec<u8>,
+    /// 届いた塊を、届くたびに base64 から戻して溜める。
+    data: Base64,
 }
 
 #[derive(Debug)]
@@ -212,34 +212,67 @@ impl Reply {
     }
 }
 
-fn decode_base64(src: &[u8]) -> Option<Vec<u8>> {
-    let mut src = src;
-    while let Some(rest) = src.strip_suffix(b"=") {
-        src = rest;
-    }
-    if src.len() % 4 == 1 {
-        return None;
-    }
-    let mut out = Vec::with_capacity(src.len() / 4 * 3 + 3);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for &c in src {
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        } as u32;
-        acc = (acc << 6) | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
+/// base64 を、届いた順に少しずつ戻す。塊を分けて渡しても、全部をつなげて 1 度に戻したのと同じ結果に
+/// なる（4 文字に満たない端数は、次の塊に持ち越す）。終わりの `=` は無視する。途中の `=` と、base64 に
+/// 無い字と、`=` を除いた長さを 4 で割って 1 余るものは誤り。
+#[derive(Debug, Default)]
+struct Base64 {
+    out: Vec<u8>,
+    acc: u32,
+    bits: u32,
+    /// 渡された base64 の長さ（`=` を含む）。
+    len: usize,
+    /// `=` を除いた字の数。
+    symbols: usize,
+    /// `=` が来た（このあと別の字が来たら誤り）。
+    padded: bool,
+    invalid: bool,
+}
+
+impl Base64 {
+    fn push(&mut self, src: &[u8]) {
+        self.len += src.len();
+        if self.invalid {
+            return;
+        }
+        self.out.reserve(src.len() / 4 * 3 + 3);
+        for &c in src {
+            let v = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                b'=' => {
+                    self.padded = true;
+                    continue;
+                }
+                _ => return self.fail(),
+            } as u32;
+            if self.padded {
+                return self.fail();
+            }
+            self.symbols += 1;
+            self.acc = (self.acc << 6) | v;
+            self.bits += 6;
+            if self.bits >= 8 {
+                self.bits -= 8;
+                self.out.push((self.acc >> self.bits) as u8);
+                self.acc &= (1 << self.bits) - 1;
+            }
         }
     }
-    Some(out)
+
+    /// 誤りと決まったら、戻した分はもう要らない。
+    fn fail(&mut self) {
+        self.invalid = true;
+        self.out = Vec::new();
+    }
+
+    /// 戻したバイト列。誤りがあれば `None`。
+    fn finish(self) -> Option<Vec<u8>> {
+        (!self.invalid && self.symbols % 4 != 1).then_some(self.out)
+    }
 }
 
 /// PNG の IHDR から幅と高さを読む。
@@ -270,7 +303,7 @@ impl Graphics {
             if more {
                 self.pending = Some(p);
             } else if let Some(cmd) = p.cmd {
-                self.finish(cmd, &p.b64, out);
+                self.finish(cmd, p.data, out);
             }
             return;
         }
@@ -301,7 +334,7 @@ impl Graphics {
                 if more {
                     self.pending = Some(Pending {
                         cmd: None,
-                        b64: Vec::new(),
+                        data: Base64::default(),
                     });
                 }
                 return;
@@ -311,7 +344,7 @@ impl Graphics {
                 if more {
                     self.pending = Some(Pending {
                         cmd: None,
-                        b64: Vec::new(),
+                        data: Base64::default(),
                     });
                 }
                 return;
@@ -320,27 +353,29 @@ impl Graphics {
         if more {
             let mut p = Pending {
                 cmd: Some(cmd),
-                b64: Vec::new(),
+                data: Base64::default(),
             };
             self.push_chunk(&mut p, payload, out);
             self.pending = Some(p);
         } else {
-            self.finish(cmd, payload, out);
+            let mut data = Base64::default();
+            data.push(payload);
+            self.finish(cmd, data, out);
         }
     }
 
     /// 塊を足す。溜まった大きさが上限を超えたら、エラーを返して、続きは読み捨てる。
     fn push_chunk(&self, p: &mut Pending, payload: &[u8], out: &mut Vec<u8>) {
         let Some(cmd) = &p.cmd else { return };
-        p.b64.extend_from_slice(payload);
-        if p.b64.len() / 4 * 3 > self.quota {
+        p.data.push(payload);
+        if p.data.len / 4 * 3 > self.quota {
             cmd.reply().send(0, Err(too_big()), out);
             p.cmd = None;
-            p.b64 = Vec::new();
+            p.data = Base64::default();
         }
     }
 
-    fn finish(&mut self, cmd: Command, b64: &[u8], out: &mut Vec<u8>) {
+    fn finish(&mut self, cmd: Command, b64: Base64, out: &mut Vec<u8>) {
         let reply = cmd.reply();
         if cmd.action == Action::Frame {
             let frame = cmd.frame;
@@ -400,14 +435,14 @@ impl Graphics {
     }
 
     /// 検査して画像にする。問い合わせなら `Ok(None)`。
-    fn build(&self, cmd: Command, id: u32, b64: &[u8]) -> Result<Option<Image>, Fail> {
-        if b64.is_empty() {
+    fn build(&self, cmd: Command, id: u32, b64: Base64) -> Result<Option<Image>, Fail> {
+        if b64.len == 0 {
             return Err(("ENODATA", "no image data"));
         }
-        if b64.len() / 4 * 3 > self.quota {
+        if b64.len / 4 * 3 > self.quota {
             return Err(too_big());
         }
-        let data = decode_base64(b64).ok_or((EINVAL, "invalid base64 data"))?;
+        let data = b64.finish().ok_or((EINVAL, "invalid base64 data"))?;
         let (mut width, mut height) = (cmd.width, cmd.height);
         match cmd.format {
             ImageFormat::Png => {
@@ -471,4 +506,81 @@ impl Command {
 
 fn too_big() -> Fail {
     ("EFBIG", "image is larger than the storage quota")
+}
+
+#[cfg(test)]
+mod base64_tests {
+    use super::Base64;
+
+    /// 全部をつなげて 1 度に戻す（比べる相手）。
+    fn decode_whole(src: &[u8]) -> Option<Vec<u8>> {
+        let mut src = src;
+        while let Some(rest) = src.strip_suffix(b"=") {
+            src = rest;
+        }
+        if src.len() % 4 == 1 {
+            return None;
+        }
+        let mut out = Vec::new();
+        let (mut acc, mut bits) = (0u32, 0u32);
+        for &c in src {
+            let v = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => return None,
+            } as u32;
+            acc = (acc << 6) | v;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push((acc >> bits) as u8);
+                acc &= (1 << bits) - 1;
+            }
+        }
+        Some(out)
+    }
+
+    #[test]
+    fn any_split_decodes_to_the_same_bytes_as_the_whole() {
+        let inputs: [&[u8]; 14] = [
+            b"",
+            b"=",
+            b"QQ==",
+            b"QUI=",
+            b"QUJD",
+            b"QUJDRA",
+            b"QUJDREVGRw==",
+            b"+/+/AAECAwQFBgc=",
+            // 長さを 4 で割って 1 余る
+            b"QUJDR",
+            b"Q",
+            // 途中の `=`
+            b"QQ==QUJD",
+            b"QUI=Q",
+            // base64 に無い字
+            b"QUJD!A==",
+            b"QU JD",
+        ];
+        for input in inputs {
+            let expected = decode_whole(input);
+            for a in 0..=input.len() {
+                for b in a..=input.len() {
+                    let mut d = Base64::default();
+                    d.push(&input[..a]);
+                    d.push(&input[a..b]);
+                    d.push(&input[b..]);
+                    assert_eq!(d.len, input.len());
+                    assert_eq!(
+                        d.finish(),
+                        expected,
+                        "{:?} split at {a} and {b}",
+                        String::from_utf8_lossy(input)
+                    );
+                }
+            }
+        }
+    }
 }

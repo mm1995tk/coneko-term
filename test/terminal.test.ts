@@ -109,6 +109,100 @@ test("a short write that takes long to process is split too", async () => {
   t.dispose();
 });
 
+/** コアの呼び出しを記録する。1 回ごとの、渡したバイト数と処理したバイト数。 */
+function recordCoreWrites(t: Terminal): { given: number; read: number }[] {
+  const core = (
+    t as unknown as {
+      wasm: { write_budgeted(bytes: Uint8Array, budget: number): number };
+    }
+  ).wasm;
+  const original = core.write_budgeted.bind(core);
+  const calls: { given: number; read: number }[] = [];
+  core.write_budgeted = (bytes, budget) => {
+    const read = original(bytes, budget);
+    calls.push({ given: bytes.length, read });
+    return read;
+  };
+  return calls;
+}
+
+/** 1 字を 65535 回繰り返す（REP）。10 バイトで、画面の 819 行ぶんを書く。 */
+const HEAVY = "a\x1b[65535b";
+
+test("heavy sequences at the start of a write are processed in many small steps", async () => {
+  const t = new Terminal({ cols: 80, rows: 24, scrollback: 100 });
+  const calls = recordCoreWrites(t);
+  // 6 KB で、約 4000 万字を書く
+  await write(t, HEAVY.repeat(600));
+  // コアの 1 回の呼び出しが書く字の数は限られるので、呼び出しは多くなる
+  assert.ok(calls.length >= 500, `only ${calls.length} calls`);
+  // 1 回が読むバイト数は、入力の全体より十分に小さい（1 回で何個ものシーケンスを処理しない）
+  assert.ok(Math.max(...calls.map((c) => c.read)) <= HEAVY.length);
+  assert.equal(t.getRowText(23).trimEnd().replace(/a/g, ""), "");
+  t.dispose();
+});
+
+test("heavy sequences after a lot of light output are processed in many small steps too", async () => {
+  const t = new Terminal({ cols: 80, rows: 24, scrollback: 100 });
+  const calls = recordCoreWrites(t);
+  const light = ("x".repeat(79) + "\r\n").repeat(20_000); // 約 1.6 MB
+  await write(t, light);
+  const before = calls.length;
+  let finished = false;
+  let ticks = 0;
+  const timer = setInterval(() => {
+    if (!finished) ticks++;
+  }, 0);
+  await write(t, HEAVY.repeat(600));
+  finished = true;
+  clearInterval(timer);
+  assert.ok(
+    calls.length - before >= 500,
+    `only ${calls.length - before} calls`,
+  );
+  assert.ok(ticks > 0, "timers should run while the write is being processed");
+  t.dispose();
+});
+
+test("write: done is called after everything the data writes is on the screen", async () => {
+  const t = new Terminal({ cols: 80, rows: 24, scrollback: 100 });
+  const calls = recordCoreWrites(t);
+  const seen: string[] = [];
+  // 65536 字は 819 行と 16 字。最後のシーケンスを読み終えても、字を書き終えるまで done を呼ばない
+  const p1 = new Promise<void>((r) =>
+    t.write(HEAVY, () => {
+      seen.push(`1:${t.getRowText(23).trimEnd()}`);
+      r();
+    }),
+  );
+  const p2 = new Promise<void>((r) =>
+    t.write("Z", () => {
+      seen.push(`2:${t.getRowText(23).trimEnd()}`);
+      r();
+    }),
+  );
+  await Promise.all([p1, p2]);
+  assert.deepEqual(seen, [`1:${"a".repeat(16)}`, `2:${"a".repeat(16)}Z`]);
+  // データを渡し終えたあとも、残りの字を書くためにコアを呼んでいる
+  assert.ok(calls.filter((c) => c.given === 0).length > 0);
+  t.dispose();
+});
+
+test("write: a core call is never given more bytes than it can process in one step budget", async () => {
+  const t = new Terminal({ cols: 80, rows: 24, scrollback: 100 });
+  const calls = recordCoreWrites(t);
+  const data = ("x".repeat(79) + "\r\n").repeat(5_000);
+  await write(t, data);
+  const most = Math.max(...calls.map((c) => c.given));
+  // 1 バイトは仕事量 1 以上なので、予算より多くのバイトは 1 回で処理できない
+  assert.ok(most <= 64 * 1024, `a call was given ${most} bytes`);
+  assert.equal(
+    calls.reduce((sum, c) => sum + c.read, 0),
+    data.length,
+  );
+  t.dispose();
+});
+
 test("DSR 6 is answered through onData", async () => {
   const t = new Terminal({ cols: 10, rows: 5 });
   const out: string[] = [];

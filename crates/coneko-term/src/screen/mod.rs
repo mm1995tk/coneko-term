@@ -16,6 +16,7 @@ mod tests;
 use unicode_width::UnicodeWidthChar;
 
 use crate::graphics::Placement;
+use crate::work;
 pub(crate) use buffer::Buffer;
 pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
 pub use cell::{Align, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle};
@@ -75,6 +76,8 @@ pub struct Screen {
     /// 追加のカーソル（kitty の multiple cursors protocol）。主画面と代替画面で共有し、
     /// 画面の切り替えと RIS で空になる。
     pub extra_cursors: ExtraCursors,
+    /// まだ回収していない仕事量のうち、どちらのバッファのものでもない分（[`crate::work`]）。
+    work: u64,
 }
 
 impl Screen {
@@ -97,7 +100,46 @@ impl Screen {
             cursor_visible: true,
             insert_mode: false,
             extra_cursors: ExtraCursors::default(),
+            work: 0,
         }
+    }
+
+    /// まだ回収していない仕事量を取り出して 0 に戻す。主画面と代替画面の両方のバッファの分を含む
+    /// （使っていない方のバッファにも、切り替えの直後は量が残っている）。
+    pub(crate) fn take_work(&mut self) -> u64 {
+        let w = self
+            .work
+            .saturating_add(self.primary.work)
+            .saturating_add(self.alt.work);
+        // 1 バイトごとに呼ぶので、溜まっていないとき（シーケンスの途中のバイトなど）は書き込まない
+        if w != 0 {
+            self.work = 0;
+            self.primary.work = 0;
+            self.alt.work = 0;
+        }
+        w
+    }
+
+    /// まだ回収していない仕事量（テスト用。取り出さない）。
+    #[cfg(test)]
+    pub(crate) fn pending_work(&self) -> u64 {
+        self.work
+            .saturating_add(self.primary.work)
+            .saturating_add(self.alt.work)
+    }
+
+    fn charge(&mut self, n: usize) {
+        self.work = self.work.saturating_add(n as u64);
+    }
+
+    /// 代替画面のバッファを空に作り直す。まだ回収していない仕事量は引き継ぎ、作り直す分を足す。
+    fn renew_alt(&mut self) {
+        let (rows, cols) = (self.primary.rows, self.primary.cols);
+        let carried = self.alt.work;
+        self.alt = Buffer::new_alt(rows, cols);
+        self.alt.work = carried;
+        // 古いバッファを捨て、新しいバッファを作る
+        self.charge(work::cells(rows.saturating_mul(cols).saturating_mul(2)));
     }
 
     /// 主画面と代替画面のバッファ（書き出し用）。
@@ -257,6 +299,7 @@ impl Screen {
         if x0 >= x1 {
             return;
         }
+        self.charge(work::cells(x1 - x0));
         let line = self.buf_mut().line_mut(y);
         for cell in &mut line.cells[x0..x1] {
             f(&mut cell.attrs);
@@ -443,6 +486,9 @@ impl Screen {
     /// 画面の下にそういう行が続いていれば移さずに消す。代替画面にはスクロールバックが無いので、消すだけ。
     pub fn move_to_scrollback(&mut self) {
         let rows = self.rows();
+        // 空の行を探して画面の全部のセルを見て、配置を探して全部の行を見る
+        let lines = self.buf().lines.len();
+        self.charge(work::cells(rows.saturating_mul(self.cols())) + work::cells(lines));
         let mut n = (0..rows)
             .rev()
             .find(|&y| !self.row(y).is_blank())
@@ -471,7 +517,15 @@ impl Screen {
             self.primary.cols,
             self.primary.max_scrollback,
         );
+        // 作り直しても、まだ回収していない仕事量は引き継ぐ。捨てる分（両方の画面とスクロールバックの
+        // セル）と、作り直す分（両方の画面のセル）を足す。
+        let carried = self.take_work();
+        let dropped = (self.primary.lines.len() + self.alt.lines.len()).saturating_mul(cols);
+        let made = rows.saturating_mul(cols).saturating_mul(2);
+        let cursors = self.extra_cursors.len();
         *self = Screen::with_scrollback(rows, cols, max);
+        self.work = carried;
+        self.charge(work::cells(dropped.saturating_add(made)) + cursors);
     }
 
     // ---- タブ ----
@@ -490,7 +544,9 @@ impl Screen {
 
     /// タブ位置をすべて消す。
     pub fn clear_all_tab_stops(&mut self) {
-        self.buf_mut().tabs.fill(false);
+        let b = self.buf_mut();
+        b.charge_cells(b.cols);
+        b.tabs.fill(false);
     }
 
     /// 次のタブ位置へ（HT）。無ければ右端。
@@ -499,6 +555,7 @@ impl Screen {
         let x = (b.cursor.x + 1..b.cols)
             .find(|&x| b.tabs[x])
             .unwrap_or(b.cols - 1);
+        b.charge_cells(x - b.cursor.x);
         b.cursor.x = x;
         b.cursor.pending_wrap = false;
     }
@@ -507,6 +564,7 @@ impl Screen {
     pub fn back_tab(&mut self) {
         let b = self.buf_mut();
         let x = (0..b.cursor.x).rev().find(|&x| b.tabs[x]).unwrap_or(0);
+        b.charge_cells(b.cursor.x - x);
         b.cursor.x = x;
         b.cursor.pending_wrap = false;
     }
@@ -553,14 +611,24 @@ impl Screen {
 
     /// 画像が捨てられたので、その配置を主画面と代替画面の両方から消す。
     pub(crate) fn drop_image_placements(&mut self, ids: &[u32]) {
-        self.primary
-            .retain_placements(|_, p| !ids.contains(&p.image_id));
-        self.alt
-            .retain_placements(|_, p| !ids.contains(&p.image_id));
+        // 配置 1 つごとに `ids` を探す
+        let mut seen = 0usize;
+        let mut keep = |_: i64, p: &Placement| {
+            seen += 1;
+            !ids.contains(&p.image_id)
+        };
+        self.primary.retain_placements(&mut keep);
+        self.alt.retain_placements(&mut keep);
+        self.charge(work::cells(seen.saturating_mul(ids.len())));
     }
 
     /// この画像の配置が主画面か代替画面にあるか。
-    pub(crate) fn image_is_placed(&self, id: u32) -> bool {
+    pub(crate) fn image_is_placed(&mut self, id: u32) -> bool {
+        // 両方の画面の全部の行と配置を見る
+        for b in [&mut self.primary, &mut self.alt] {
+            b.charge_cells(b.lines.len());
+            b.charge_cells(b.placements_bound());
+        }
         let has = |b: &Buffer| {
             b.lines
                 .iter()
@@ -583,9 +651,9 @@ impl Screen {
         if self.alt_active {
             return;
         }
-        let (rows, cols) = (self.primary.rows, self.primary.cols);
-        self.alt = Buffer::new_alt(rows, cols);
+        self.renew_alt();
         self.alt_active = true;
+        self.charge(self.extra_cursors.len());
         self.extra_cursors.clear();
     }
 
@@ -595,10 +663,10 @@ impl Screen {
             return;
         }
         self.alt_active = false;
+        self.charge(self.extra_cursors.len());
         self.extra_cursors.clear();
         // 代替画面の配置は捨てる
-        let (rows, cols) = (self.primary.rows, self.primary.cols);
-        self.alt = Buffer::new_alt(rows, cols);
+        self.renew_alt();
         self.primary.mark_all_dirty();
     }
 

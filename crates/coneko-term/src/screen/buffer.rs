@@ -7,6 +7,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::cell::{Attrs, Cell, Content, SizedBlock, MAX_SCALE};
 use crate::graphics::Placement;
+use crate::work;
 
 mod reflow;
 
@@ -155,6 +156,8 @@ pub(crate) struct Buffer {
     pub trimmed: u64,
     /// 画像の配置の数の見積もり。足すたびに増やし、数え直すまで減らさないので、本当の数以上。
     placements_bound: usize,
+    /// まだ回収していない仕事量（[`crate::work`]）。操作が足し、書き込みの繰り返しが取り出す。
+    pub work: u64,
 }
 
 /// 1 つの画面（主画面か代替画面）が持つ画像の配置の数の上限。超えたら古いもの（上の行から）を捨てる。
@@ -181,6 +184,7 @@ impl Buffer {
             reflow_enabled: true,
             trimmed: 0,
             placements_bound: 0,
+            work: 0,
         }
     }
 
@@ -194,6 +198,16 @@ impl Buffer {
 
     pub fn scrollback_len(&self) -> usize {
         self.lines.len() - self.rows
+    }
+
+    /// 仕事量を足す（セル 1 つぶんの処理を 1 とする）。
+    pub fn charge(&mut self, n: usize) {
+        self.work = self.work.saturating_add(n as u64);
+    }
+
+    /// まとめて触ったセル（消す・埋める・ずらす・作る・捨てる・調べる）の分の仕事量を足す。
+    pub fn charge_cells(&mut self, cells: usize) {
+        self.charge(work::cells(cells));
     }
 
     fn idx(&self, y: usize) -> usize {
@@ -230,6 +244,7 @@ impl Buffer {
     /// 少し多めに捨てて、足すたびに数え直さないようにする。いま足した配置（`keep` 番目の行の最後）は
     /// 捨てない。
     fn trim_placements(&mut self, keep: usize) {
+        self.charge_cells(self.lines.len());
         let mut count: usize = self.lines.iter().map(|l| l.placements.len()).sum();
         if count > MAX_PLACEMENTS {
             let target = MAX_PLACEMENTS * 3 / 4;
@@ -255,12 +270,14 @@ impl Buffer {
     pub fn retain_placements(&mut self, mut keep: impl FnMut(i64, &Placement) -> bool) -> Vec<u32> {
         let base = self.scrollback_len() as i64;
         let mut removed = Vec::new();
+        let mut seen = 0;
         for (i, line) in self.lines.iter_mut().enumerate() {
             if line.placements.is_empty() {
                 continue;
             }
             let row = i as i64 - base;
             let before = line.placements.len();
+            seen += before;
             line.placements.retain(|p| {
                 let k = keep(row, p);
                 if !k {
@@ -272,10 +289,18 @@ impl Buffer {
                 line.dirty = true;
             }
         }
+        self.charge_cells(self.lines.len());
+        self.charge(seen);
         removed
     }
 
+    /// 画像の配置の数の見積もり（本当の数以上）。
+    pub fn placements_bound(&self) -> usize {
+        self.placements_bound
+    }
+
     pub fn mark_all_dirty(&mut self) {
+        self.charge_cells(self.lines.len());
         for line in &mut self.lines {
             line.dirty = true;
         }
@@ -286,6 +311,15 @@ impl Buffer {
             bg: pen.bg,
             ..Attrs::default()
         }
+    }
+
+    /// 範囲 `top..=bottom` を `n` 行ぶん送る仕事量を足す。送る 1 行ごとに、空の行を 1 つ作り（桁数）、
+    /// 行の並びを範囲の下までずらす。終わりに範囲の全部の行に「変わった」の印を付ける。
+    /// 切れた四角を調べる分は [`Buffer::repair_sized_abs`] が足す。
+    fn charge_scroll(&mut self, top: usize, bottom: usize, n: usize) {
+        let per_line = work::cells(self.cols) + work::cells(self.rows - top);
+        self.charge(n.saturating_mul(per_line));
+        self.charge_cells(bottom - top + 1);
     }
 
     /// 範囲 `top..=bottom` を `n` 行ぶん上へ送る。`top == 0` なら、押し出された行は
@@ -302,6 +336,7 @@ impl Buffer {
     fn scroll_up_impl(&mut self, top: usize, bottom: usize, n: usize, pen: &Attrs, history: bool) {
         let n = n.min(bottom - top + 1);
         let erase = Self::erase_attrs(pen);
+        self.charge_scroll(top, bottom, n);
         for _ in 0..n {
             if history && self.max_scrollback > 0 {
                 let at = self.idx(bottom) + 1;
@@ -327,6 +362,7 @@ impl Buffer {
     pub fn scroll_down(&mut self, top: usize, bottom: usize, n: usize, pen: &Attrs) {
         let n = n.min(bottom - top + 1);
         let erase = Self::erase_attrs(pen);
+        self.charge_scroll(top, bottom, n);
         for _ in 0..n {
             let (t, b) = (self.idx(top), self.idx(bottom));
             self.lines.remove(b);
@@ -343,6 +379,7 @@ impl Buffer {
     pub fn unscroll(&mut self, top: usize, bottom: usize, n: usize, pen: &Attrs) {
         let n = n.min(bottom - top + 1);
         let erase = Self::erase_attrs(pen);
+        self.charge_scroll(top, bottom, n);
         for _ in 0..n {
             let sb = self.scrollback_len();
             let (t, b) = (self.idx(top), self.idx(bottom));
@@ -482,6 +519,7 @@ impl Buffer {
 
     /// 字を 1 つ書く。`width` は字の幅（0 は結合文字）。
     pub fn print(&mut self, c: char, width: usize, pen: &Attrs, wraparound: bool) {
+        self.charge(1);
         if width == 0 {
             self.append_to_previous(c);
             return;
@@ -548,6 +586,7 @@ impl Buffer {
     /// 行 `y` の `x` 列から右に、複数のセルにまたがる字があれば全体を消す。
     fn clear_sized_from(&mut self, y: usize, x: usize) {
         if self.line(y).sized {
+            self.charge_cells(self.cols - x);
             for x in x..self.cols {
                 let tall = matches!(&self.line(y).cells[x].content,
                     Content::Sized { block, .. } if block.scale > 1);
@@ -572,6 +611,9 @@ impl Buffer {
         let block = Arc::clone(block);
         let oi = i as isize - isize::from(*dy);
         let ox = x as isize - isize::from(*dx);
+        self.work = self
+            .work
+            .saturating_add(u64::from(block.scale) * u64::from(block.cols));
         for r in 0..isize::from(block.scale) {
             for c in 0..isize::from(block.cols) {
                 let (li, cx) = (oi + r, ox + c);
@@ -600,6 +642,7 @@ impl Buffer {
             if self.cursor.pending_wrap || !self.line(y).sized {
                 return;
             }
+            self.charge(1);
             let Content::Sized { block, dx, dy } = &self.line(y).cells[x].content else {
                 return;
             };
@@ -620,6 +663,7 @@ impl Buffer {
     /// 複数のセルにまたがる字を、カーソルの位置に書く。入りきらない字は捨てる。
     /// 書いたあと、カーソルは同じ行の右へ動く。
     pub fn print_sized(&mut self, block: SizedBlock, pen: &Attrs, wraparound: bool) {
+        self.charge(1);
         let (cols, rows) = (usize::from(block.cols), usize::from(block.scale));
         if cols == 0 || cols > self.cols || rows > self.rows {
             return;
@@ -656,6 +700,7 @@ impl Buffer {
         }
         let (x0, y0) = (self.cursor.x, self.cursor.y);
         let block = Arc::new(block);
+        self.charge(rows * cols);
         for r in 0..rows {
             for c in 0..cols {
                 self.prepare_overwrite(y0 + r, x0 + c);
@@ -703,13 +748,16 @@ impl Buffer {
     }
 
     fn repair_sized_abs(&mut self, lo: usize, hi: usize) {
+        self.charge_cells(hi + 1 - lo);
         for i in lo..=hi {
             if !self.lines[i].sized {
                 continue;
             }
+            let mut checked = self.cols;
             let mut any = false;
             for x in 0..self.cols.min(self.lines[i].cells.len()) {
                 if self.lines[i].cells[x].is_sized() {
+                    checked += self.sized_check_cost(i, x);
                     if self.sized_intact(i, x) {
                         any = true;
                     } else {
@@ -719,6 +767,19 @@ impl Buffer {
                 }
             }
             self.lines[i].sized = any;
+            self.charge_cells(checked);
+        }
+    }
+
+    /// [`Buffer::sized_intact`] が調べるセルの数。四角の左上のセルは四角の全部、ほかは左上の 1 つ。
+    fn sized_check_cost(&self, i: usize, x: usize) -> usize {
+        match &self.lines[i].cells[x].content {
+            Content::Sized {
+                block,
+                dx: 0,
+                dy: 0,
+            } => usize::from(block.scale) * usize::from(block.cols),
+            _ => 1,
         }
     }
 
@@ -795,6 +856,7 @@ impl Buffer {
             return;
         }
         let erase = Self::erase_attrs(pen);
+        self.charge_cells(x1 - x0);
         if self.line(y).sized {
             for x in x0..x1 {
                 self.clear_sized_at(y, x);
@@ -820,6 +882,8 @@ impl Buffer {
         let erase = Self::erase_attrs(pen);
         self.cursor.pending_wrap = false;
         self.clear_sized_from(y, x);
+        // 入れる 1 つごとに右のセルをずらす。終わりに行の全部を調べる（`fix_wide`）
+        self.charge_cells(n.saturating_mul(cols - x).saturating_add(cols));
         let line = self.line_mut(y);
         line.split_wide_at(x);
         line.cells.truncate(cols - n);
@@ -837,6 +901,7 @@ impl Buffer {
         let erase = Self::erase_attrs(pen);
         self.cursor.pending_wrap = false;
         self.clear_sized_from(y, x);
+        self.charge_cells(2 * cols);
         let line = self.line_mut(y);
         line.split_wide_at(x);
         line.cells.drain(x..x + n);
@@ -847,6 +912,7 @@ impl Buffer {
 
     /// 全部のセルを `c` で埋める（DECALN）。
     pub fn fill(&mut self, c: char) {
+        self.charge_cells(self.rows.saturating_mul(self.cols));
         for y in 0..self.rows {
             let line = self.line_mut(y);
             for cell in &mut line.cells {
@@ -866,6 +932,7 @@ impl Buffer {
     /// スクロールバックを捨てる。
     pub fn clear_scrollback(&mut self) {
         let n = self.scrollback_len();
+        self.charge_cells(n.saturating_mul(self.cols));
         self.lines.drain(..n);
         self.trimmed += n as u64;
         self.repair_sized_top();

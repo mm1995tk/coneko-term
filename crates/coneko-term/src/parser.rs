@@ -244,6 +244,13 @@ impl Parser {
         }
     }
 
+    /// 1 バイトを読み、結果を `performer` に渡す（[`Parser::advance`] の 1 バイトぶん）。
+    #[inline]
+    pub(crate) fn advance_byte<P: Perform>(&mut self, performer: &mut P, b: u8) {
+        self.step(performer, b);
+    }
+
+    #[inline]
     fn step<P: Perform>(&mut self, p: &mut P, b: u8) {
         match self.state {
             State::Ground => self.ground(p, b),
