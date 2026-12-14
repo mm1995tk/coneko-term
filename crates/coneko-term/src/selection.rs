@@ -121,6 +121,29 @@ pub fn word_at(screen: &Screen, row: usize, col: usize, separators: &str) -> (Po
     (start_pos, end_pos)
 }
 
+/// `(row, col)` のセルを含む字が占める列 `[start, end)`。全角の字なら 2 列、複数のセルに
+/// またがる字ならその幅。ドラッグで選ぶ範囲の端を、字の切れ目にそろえるために使う。
+///
+/// 行の並びの外なら `(col, col + 1)`。
+pub fn char_span(screen: &Screen, row: usize, col: usize) -> (usize, usize) {
+    let cols = screen.cols();
+    if row >= total_rows(screen) || col >= cols {
+        return (col, col + 1);
+    }
+    let cells = line(screen, row).cells();
+    // 同じ行で横に続く字の一部か（縦に続く部分は、その行では字の頭として扱う）
+    let tail = |c: usize| cells[c].is_wide_tail() || cells[c].is_sized_tail_right();
+    let mut start = col;
+    while start > 0 && tail(start) {
+        start -= 1;
+    }
+    let mut end = col + 1;
+    while end < cols && tail(end) {
+        end += 1;
+    }
+    (start, end)
+}
+
 /// 範囲 `[start, end)` の字。
 ///
 /// - 折り返しでつながった行は、改行を入れずにつなげる。それ以外は `\n` で区切る。
@@ -318,5 +341,18 @@ mod tests {
         assert_eq!(line_range(&s, 2), (p(0, 0), p(2, 5)));
         assert_eq!(line_range(&s, 3), (p(3, 0), p(3, 5)));
         assert_eq!(text(&s, p(0, 0), p(2, 5)), "abcdefghijk");
+    }
+
+    #[test]
+    fn char_span_covers_the_whole_character() {
+        let s = screen(2, 10, "aあいb");
+        assert_eq!(char_span(&s, 0, 0), (0, 1));
+        assert_eq!(char_span(&s, 0, 1), (1, 3));
+        assert_eq!(char_span(&s, 0, 2), (1, 3));
+        assert_eq!(char_span(&s, 0, 4), (3, 5));
+        assert_eq!(char_span(&s, 0, 5), (5, 6));
+        // 空のセルと、行の並びの外
+        assert_eq!(char_span(&s, 0, 8), (8, 9));
+        assert_eq!(char_span(&s, 5, 2), (2, 3));
     }
 }

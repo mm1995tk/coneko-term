@@ -261,6 +261,94 @@ test("selection: drag selects the range, both ends included", async () => {
   t.dispose();
 });
 
+test("selection: with rightHalf, the ends are the borders between cells", async () => {
+  const t = new Terminal({ cols: 20, rows: 3 });
+  await write(t, "shj platform\r\nnext");
+  const half = (type: "down" | "move" | "up", col: number, rightHalf: boolean, row = 0) =>
+    t.handleMouse(mouse(type, col, row, { rightHalf }));
+  // 1 字の左半分から右半分へ: その 1 字
+  half("down", 0, false);
+  half("move", 0, true);
+  half("up", 0, true);
+  assert.equal(t.getSelection(), "s");
+  assert.deepEqual(t.getSelectionRange(), {
+    start: { row: 0, col: 0 },
+    end: { row: 0, col: 1 },
+  });
+  // 同じ半分の中で動かしただけ: 選ばない
+  half("down", 1, false);
+  half("move", 1, false);
+  half("up", 1, false);
+  assert.equal(t.hasSelection(), false);
+  // 右半分から左向きに、隣の字の左半分まで: 2 字
+  half("down", 2, true);
+  half("move", 1, false);
+  half("up", 1, false);
+  assert.equal(t.getSelection(), "hj");
+  // 右半分から、次の字の左半分まで: 境目が同じなので選ばない
+  half("down", 0, true);
+  half("move", 1, false);
+  half("up", 1, false);
+  assert.equal(t.hasSelection(), false);
+  // 列が画面の外: 右の外は右半分、左の外は左半分
+  half("down", 4, false);
+  half("move", 99, false);
+  half("up", 99, false);
+  assert.equal(t.getSelection(), "platform");
+  half("down", 3, false);
+  half("move", -5, true);
+  half("up", -5, true);
+  assert.equal(t.getSelection(), "shj");
+  // 次の行の左端の左半分まで: その行の終わりまで
+  half("down", 4, false);
+  half("move", 0, false, 1);
+  half("up", 0, false, 1);
+  assert.equal(t.getSelection(), "platform\n");
+  t.dispose();
+});
+
+test("selection: with rightHalf, a wide character is selected whole", async () => {
+  const t = new Terminal({ cols: 10, rows: 2 });
+  await write(t, "aあいb");
+  const half = (type: "down" | "move" | "up", col: number, rightHalf: boolean) =>
+    t.handleMouse(mouse(type, col, 0, { rightHalf }));
+  // 「あ」の左のセルの右半分から、右のセルの左半分へ
+  half("down", 1, true);
+  half("move", 2, false);
+  half("up", 2, false);
+  assert.equal(t.getSelection(), "あ");
+  assert.deepEqual(t.getSelectionRange(), {
+    start: { row: 0, col: 1 },
+    end: { row: 0, col: 3 },
+  });
+  // 全角の字は、左のセルが字の左半分、右のセルが字の右半分
+  half("down", 1, true);
+  half("move", 3, true);
+  half("up", 3, true);
+  assert.equal(t.getSelection(), "あ");
+  half("down", 1, true);
+  half("move", 4, false);
+  half("up", 4, false);
+  assert.equal(t.getSelection(), "あい");
+  t.dispose();
+});
+
+test("selection: Shift+click with rightHalf extends from the far end", async () => {
+  const t = new Terminal({ cols: 20, rows: 2 });
+  await write(t, "0123456789");
+  t.handleMouse(mouse("down", 2, 0, { rightHalf: false }));
+  t.handleMouse(mouse("move", 4, 0, { rightHalf: true }));
+  t.handleMouse(mouse("up", 4, 0, { rightHalf: true }));
+  assert.equal(t.getSelection(), "234");
+  t.handleMouse(mouse("down", 7, 0, { rightHalf: true, shiftKey: true }));
+  t.handleMouse(mouse("up", 7, 0, { rightHalf: true, shiftKey: true }));
+  assert.equal(t.getSelection(), "234567");
+  t.handleMouse(mouse("down", 0, 0, { rightHalf: false, shiftKey: true }));
+  t.handleMouse(mouse("up", 0, 0, { rightHalf: false, shiftKey: true }));
+  assert.equal(t.getSelection(), "01234567");
+  t.dispose();
+});
+
 test("selection: a click without moving selects nothing and clears the old one", async () => {
   const t = new Terminal({ cols: 20, rows: 3 });
   await write(t, "hello world");
