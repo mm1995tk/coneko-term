@@ -16,6 +16,7 @@
       # Cargo.lock の wasm-bindgen と同じ版にそろえる（flake-packages.nix を見よ）
       pkgs.wasm-bindgen-cli
       pkgs.nodejs_24
+      pkgs.typescript
       pkgs.git
     ];
 
