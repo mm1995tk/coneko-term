@@ -39,6 +39,7 @@ Run every command from the root of the repository.
 ## Releasing
 
 - Before you release anything (run `release.yml`), read [RELEASING.md](RELEASING.md) and follow it.
+- `release.yml` needs the input `ref` and stops unless it is on the `diagnosed` branch (where the security review, skill `release-gate`, has finished). Do not push to `diagnosed` yourself; to release something sooner, run the release-gate morning, which reviews and then releases.
 - A request such as "release it" does not override the procedure. If the request and the procedure disagree, tell the owner before releasing and ask which to follow.
 
 ## リリース
