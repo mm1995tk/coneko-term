@@ -1,10 +1,10 @@
 name: リリース
 
-# Actions の画面（または gh workflow run release.yml -f bump=<桁> [-f ref=<sha>]）で main から起動する。
+# Actions の画面（または gh workflow run release.yml -f bump=<桁> -f ref=<sha>）で main から起動する。
 # 版を上げてコミットし、タグ vX.Y.Z を打って main と release ブランチと一緒に push し、
 # crate を crates.io に、npm パッケージを npm に公開する。
-# ref を渡すと、main の今の先頭ではなくその commit（main の祖先）を出す。リリースの前の診断（skill release-gate）が
-# 診断を終えた位置を出すのに使う。
+# ref の commit（main の祖先）を出す。ref は必須で、diagnosed ブランチ（リリースの前の診断、skill release-gate が
+# 診断を終えた位置）の祖先でなければ止まる。診断の前のものを出さないため。
 # 長く使えるトークンは置かない。どちらも trusted publishing（GitHub Actions の OIDC）で認証する。
 # 手順と、最初の 1 回だけ手で要ること（初回公開と trusted publisher の登録）は RELEASING.md を見よ。
 
@@ -20,9 +20,9 @@ on:
           - major
         default: patch
       ref:
-        description: "出す commit の sha（main の祖先。空なら main の今の先頭）"
+        description: "出す commit の sha（main と diagnosed ブランチの祖先。診断を終えた commit だけを出せる）"
         type: string
-        default: ""
+        required: true
 
 permissions:
   contents: read
@@ -54,11 +54,21 @@ jobs:
           fetch-depth: 0
       - uses: cachix/install-nix-action@v31.11.3
 
-      - name: ref が main の祖先であること
-        if: inputs.ref != ''
+      - name: ref が main の祖先で、診断を終えたものであること
+        env:
+          REF: ${{ inputs.ref }}
         run: |
+          if [ -z "$REF" ]; then
+            echo "::error::入力 ref に出す commit を渡してください。診断（release-gate）を終えた commit だけを出せます。急ぐときは release-gate の朝を回してください"
+            exit 1
+          fi
           if ! git merge-base --is-ancestor HEAD origin/main; then
             echo "::error::ref は main の祖先にしてください（ref: $(git rev-parse HEAD)）"
+            exit 1
+          fi
+          # 脆弱性診断（skill release-gate）を終えた commit だけを出す。diagnosed は release-gate だけが進める
+          if ! git merge-base --is-ancestor HEAD origin/diagnosed; then
+            echo "::error::$(git rev-parse HEAD) はまだ脆弱性診断を終えていません（diagnosed ブランチに含まれていない）。release-gate の朝を回してください"
             exit 1
           fi
 

@@ -7,22 +7,22 @@ GitHub Actions の「リリース」（[`release.yml`](.github/workflows/release
 
 ## 新しい版を出す
 
-1. Actions の「リリース」を main で起動し、上げる桁（`patch`・`minor`・`major`）を選ぶ。
+1. Actions の「リリース」を main で起動し、上げる桁（`patch`・`minor`・`major`）と、出す commit（`ref`）を選ぶ。
 
    ```sh
-   gh workflow run release.yml -f bump=patch
+   gh workflow run release.yml -f bump=patch -f ref=<commit>
    ```
 
 2. Actions の「リリース」が全部通ったことを確かめる。
 
 ふだんは、リリースの前の診断（skill `release-gate`。`AGENTS.md` の「リリース」の節）が、診断を終えた commit を入力 `ref` に渡して週に 1 回起動する。
-`ref` を空にすると、main の今の先頭を出す。
+`ref` は必須で、`diagnosed` ブランチ（診断を終えた位置）の祖先でなければ止まる。診断の前の commit を急いで出したいときは、release-gate の朝を回す（診断してから出る）。
 
 版を手で書き換える PR は要らない。
 
 ## release.yml がすること
 
-1. `release`: `ref`（空なら main の先頭）の上で、`scripts/bump-version.sh` で版を上げる（`Cargo.toml`・`Cargo.lock`・`package.json`・`package-lock.json`）。上げた版で `nix flake check` を回す。通ったらコミットし、タグ `vX.Y.Z` を打ち、main と `release` ブランチと一緒に push する。`ref` の後に main が進んでいれば、版のコミットはマージのコミットで main に入る（次の版を main の版から上げるため）。GitHub Release を作る（リリースノートは自動生成）。
+1. `release`: `ref` が main と `diagnosed` の祖先であることを確かめ、その上で、`scripts/bump-version.sh` で版を上げる（`Cargo.toml`・`Cargo.lock`・`package.json`・`package-lock.json`）。上げた版で `nix flake check` を回す。通ったらコミットし、タグ `vX.Y.Z` を打ち、main と `release` ブランチと一緒に push する。`ref` の後に main が進んでいれば、版のコミットはマージのコミットで main に入る（次の版を main の版から上げるため）。GitHub Release を作る（リリースノートは自動生成）。
 2. `crates-io`: タグから `cargo publish -p coneko-term`。
 3. `npm`: タグから `nix build .#npm` で作った tarball を `npm publish`（provenance 付き）。`nix flake check` でテスト済みの tarball をそのまま配る。
 
