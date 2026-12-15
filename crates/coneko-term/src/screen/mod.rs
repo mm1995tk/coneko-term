@@ -195,7 +195,7 @@ impl Screen {
     /// スクロールバックの `i` 行目。0 が一番古い行。
     pub fn scrollback_row(&self, i: usize) -> &Line {
         assert!(i < self.scrollback_len());
-        &self.buf().lines[i]
+        self.buf().nth_line(i)
     }
 
     /// カーソルの状態。
@@ -242,9 +242,7 @@ impl Screen {
     /// 変わった行を返し、「変わった」の印を消す。スクロールバックの行の印も消す。
     pub fn take_dirty_rows(&mut self) -> Vec<usize> {
         let rows = self.dirty_rows();
-        for line in &mut self.buf_mut().lines {
-            line.dirty = false;
-        }
+        self.buf_mut().clear_dirty();
         rows
     }
 
@@ -597,10 +595,15 @@ impl Screen {
     pub fn placements(&self) -> Vec<(i64, &Placement)> {
         let b = self.buf();
         let base = b.scrollback_len() as i64;
+        let mut blanks = b.blank_counter();
         let mut out = Vec::new();
         for (i, line) in b.lines.iter().enumerate() {
+            if line.placements.is_empty() {
+                continue;
+            }
+            let row = (i + blanks.before(i)) as i64 - base;
             for p in &line.placements {
-                out.push((i as i64 - base, p));
+                out.push((row, p));
             }
         }
         out
@@ -610,10 +613,12 @@ impl Screen {
     pub(crate) fn rows_with_index(&self) -> impl Iterator<Item = (i64, &[Cell])> {
         let b = self.buf();
         let base = b.scrollback_len() as i64;
+        // 空の行の並びには、画像の場所を示す字が無いので飛ばす
+        let mut blanks = b.blank_counter();
         b.lines
             .iter()
             .enumerate()
-            .map(move |(i, l)| (i as i64 - base, l.cells()))
+            .map(move |(i, l)| ((i + blanks.before(i)) as i64 - base, l.cells()))
     }
 
     /// カーソルの行に配置を足す。位置の列は `p.col`。
