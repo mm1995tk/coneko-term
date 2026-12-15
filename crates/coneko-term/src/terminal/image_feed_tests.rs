@@ -213,7 +213,7 @@ fn operations_after_a_placement_feed_match_index() {
     // 範囲の下端の行が折り返している
     let wrapped_bottom = "\x1b[2J\x1b[1;1Hwrapping text that goes on\x1b[1;2r\x1b[2;1H";
     let setups = ["", full.as_str(), wrapped_bottom];
-    let follow_ups: [&[u8]; 12] = [
+    let follow_ups: [&[u8]; 13] = [
         b"",
         b"more\r\nlines\r\n",
         b"\x1b[3+T",
@@ -226,6 +226,8 @@ fn operations_after_a_placement_feed_match_index() {
         b"\x1b[5S\x1b[5T",
         b"\x1b]66;s=2;Z\x07\r\n\r\n",
         b"\x1b#8",
+        // 画面の一番上の行にプロンプトを描く（組み直しで、プロンプトから下を描き直しに残す）
+        b"\x1b]133;C\x07\x1b[1;1H\x1b]133;A\x07$ \x1b]133;B\x07",
     ];
     let sizes = [(8, 12), (8, 30), (8, 5), (14, 12), (3, 12), (3, 6)];
     let mut gaps_seen = 0;

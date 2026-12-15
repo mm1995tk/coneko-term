@@ -131,6 +131,10 @@ impl Buffer {
             rewrap_group(&mut old[i..=j], i, cols, &mut out, &mut tracked);
             i = j + 1;
         }
+        // 描き直しに残すプロンプトの行のすぐ前（画面の一番上の前）にある並びも、ここで置く。
+        while let Some((_, count, line)) = gaps.next_if(|g| g.0 == i) {
+            reflow_gap(line, count, cols, &mut out, &mut out_gaps);
+        }
         // 並びはスクロールバックの中にだけあるので、ここまでで全部置いた。
         debug_assert!(gaps.next().is_none());
 
