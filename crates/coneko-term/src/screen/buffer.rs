@@ -9,6 +9,7 @@ use super::cell::{Attrs, Cell, Content, SizedBlock, MAX_SCALE};
 use crate::graphics::Placement;
 use crate::work;
 
+mod gaps;
 mod reflow;
 #[cfg(test)]
 mod scroll_tests;
@@ -160,6 +161,14 @@ pub(crate) struct Buffer {
     placements_bound: usize,
     /// まだ回収していない仕事量（[`crate::work`]）。操作が足し、書き込みの繰り返しが取り出す。
     pub work: u64,
+    /// スクロールバックの中の、同じ空の行の並び（[`gaps`]）。前から順に。
+    gaps: VecDeque<gaps::Gap>,
+    /// 並びの行の数の合計。
+    blank_lines: usize,
+    /// `lines` の先頭から捨てた本物の行の数の合計。
+    real_popped: u64,
+    /// 並びから先頭で捨てた行の数の合計。
+    gap_base: u64,
 }
 
 /// 1 つの画面（主画面か代替画面）が持つ画像の配置の数の上限。超えたら古いもの（上の行から）を捨てる。
@@ -220,6 +229,10 @@ impl Buffer {
             trimmed: 0,
             placements_bound: 0,
             work: 0,
+            gaps: VecDeque::new(),
+            blank_lines: 0,
+            real_popped: 0,
+            gap_base: 0,
         }
     }
 
@@ -232,7 +245,7 @@ impl Buffer {
     }
 
     pub fn scrollback_len(&self) -> usize {
-        self.lines.len() - self.rows
+        self.lines.len() + self.blank_lines - self.rows
     }
 
     /// 仕事量を足す（セル 1 つぶんの処理を 1 とする）。
@@ -304,13 +317,14 @@ impl Buffer {
     /// 捨てた配置の画像の ID を返す。
     pub fn retain_placements(&mut self, mut keep: impl FnMut(i64, &Placement) -> bool) -> Vec<u32> {
         let base = self.scrollback_len() as i64;
+        let mut blanks = self.blank_counter();
         let mut removed = Vec::new();
         let mut seen = 0;
         for (i, line) in self.lines.iter_mut().enumerate() {
             if line.placements.is_empty() {
                 continue;
             }
-            let row = i as i64 - base;
+            let row = (i + blanks.before(i)) as i64 - base;
             let before = line.placements.len();
             seen += before;
             line.placements.retain(|p| {
@@ -339,6 +353,16 @@ impl Buffer {
         for line in &mut self.lines {
             line.dirty = true;
         }
+        self.charge_cells(self.gaps.len());
+        self.for_each_gap_line(|line| line.dirty = true);
+    }
+
+    /// 全部の行（スクロールバックを含む）の「変わった」の印を消す。
+    pub fn clear_dirty(&mut self) {
+        for line in &mut self.lines {
+            line.dirty = false;
+        }
+        self.for_each_gap_line(|line| line.dirty = false);
     }
 
     fn erase_attrs(pen: &Attrs) -> Attrs {
@@ -411,12 +435,11 @@ impl Buffer {
                 self.lines.append(&mut below);
             }
             let excess = self
-                .lines
-                .len()
+                .total_lines()
                 .saturating_sub(self.rows + self.max_scrollback);
-            self.lines.drain(..excess);
-            self.trimmed += excess as u64;
-            self.charge_scroll(top, bottom, n + excess, moved);
+            let (_, real, parts) = self.drop_front(excess, usize::MAX);
+            self.charge(parts);
+            self.charge_scroll(top, bottom, n + real, moved);
             self.repair_sized_top();
         } else {
             // 範囲を `n` 行ぶん上へ回し、下の `n` 行を空の行にする。
@@ -457,9 +480,12 @@ impl Buffer {
         let n = n.min(bottom - top + 1);
         let erase = Self::erase_attrs(pen);
         let back = n.min(self.scrollback_len());
+        // 戻す行が空の行の並びの中なら、その分を本物の行にする。
+        let made = self.materialize_last(self.rows + back);
+        self.charge(made.saturating_mul(work::cells(self.cols)));
         // スクロールバックの最後の `back` 行から後ろを外し、
         // 「範囲より上の行・空の行・戻す行・範囲の上の行・範囲より下の行」の順に戻す。
-        let start = self.scrollback_len() - back;
+        let start = self.lines.len() - self.rows - back;
         let mut tail = self.lines.split_off(start);
         let moved = tail.len();
         let mut screen = tail.split_off(back);
@@ -510,7 +536,9 @@ impl Buffer {
     }
 
     /// [`Feed`] を 1 歩進める。カーソルが範囲の下端に無ければカーソルを下げ、下端にあれば範囲の高さ
-    /// までの行数を送る。結果は、`index` を同じ回数したのと同じ。
+    /// までの行数を送る。スクロールバックに残す範囲が送り切って全部空の行になったら、そこからは
+    /// 空の行を作らず、スクロールバックの末尾の並びとして数える（1 歩の仕事は画面の大きさまで）。
+    /// 結果は、`index` を同じ回数したのと同じ。
     pub fn feed_step(&mut self, feed: &mut Feed, pen: &Attrs) {
         if feed.left == 0 {
             return;
@@ -527,13 +555,18 @@ impl Buffer {
             return;
         }
         let (top, bottom) = (self.scroll_top, self.scroll_bottom);
-        let k = feed.left.min(bottom - top + 1);
-        self.scroll_up(top, bottom, k, pen);
+        let history = top == 0 && self.max_scrollback > 0;
+        let k = if history && feed.real > bottom - top && self.region_is_blank(bottom, pen) {
+            self.feed_blank(feed.left, bottom, pen)
+        } else {
+            let k = feed.left.min(bottom - top + 1);
+            self.scroll_up(top, bottom, k, pen);
+            k
+        };
         feed.left -= k;
         feed.real = feed.real.saturating_add(k);
         // 送り切った行は全部空の行になり、そこから先の行送りは、スクロールバックの上から捨てる行が
         // 増えるだけ。その分は数として足して終える。
-        let history = top == 0 && self.max_scrollback > 0;
         let limit = if history {
             self.rows + self.max_scrollback
         } else {
@@ -546,6 +579,43 @@ impl Buffer {
             feed.left = 0;
             self.charge(1);
         }
+    }
+
+    /// 範囲 `0..=bottom` の行が全部、`pen` で消した空の行と同じで、スクロールバックの最後の行が
+    /// 折り返していないか。そのとき、範囲を送ることは、スクロールバックの末尾に空の行を足すことと同じ。
+    fn region_is_blank(&mut self, bottom: usize, pen: &Attrs) -> bool {
+        self.charge_cells((bottom + 1).saturating_mul(self.cols));
+        let blank = Cell::blank(Self::erase_attrs(pen));
+        let blank_line = |l: &Line| {
+            !l.wrapped
+                && !l.input
+                && !l.prompt
+                && !l.sized
+                && l.placements.is_empty()
+                && l.cells.iter().all(|c| *c == blank)
+        };
+        (0..=bottom).all(|y| blank_line(self.line(y))) && !self.scrollback_ends_wrapped()
+    }
+
+    /// 範囲 `0..=bottom` が全部空の行のとき、IND を `left` 回まで（1 歩の仕事が画面の大きさで
+    /// 収まる回数まで）したのと同じにする。空の行は作らず、スクロールバックの末尾の並びとして数える。
+    /// した回数を返す。
+    fn feed_blank(&mut self, left: usize, bottom: usize, pen: &Attrs) -> usize {
+        let room = (self.rows + self.max_scrollback).saturating_sub(self.total_lines());
+        let need = left.saturating_sub(room);
+        let (dropped, real, parts) = self.drop_front(need, self.rows);
+        self.charge(parts);
+        self.charge(real.saturating_mul(work::cells(self.cols)));
+        if real > 0 {
+            self.repair_sized_top();
+        }
+        let k = (room + dropped).min(left);
+        self.push_blank_run(k, Self::erase_attrs(pen));
+        self.charge_cells(bottom + 1);
+        for y in 0..=bottom {
+            self.line_mut(y);
+        }
+        k
     }
 
     /// カーソルを、範囲の下端か画面の最後の行まで下げる（スクロールしない所）。
@@ -1078,9 +1148,9 @@ impl Buffer {
     /// スクロールバックを捨てる。
     pub fn clear_scrollback(&mut self) {
         let n = self.scrollback_len();
-        self.charge_cells(n.saturating_mul(self.cols));
-        self.lines.drain(..n);
-        self.trimmed += n as u64;
+        let (_, real, parts) = self.drop_front(n, usize::MAX);
+        self.charge(parts);
+        self.charge_cells(real.saturating_mul(self.cols));
         self.repair_sized_top();
     }
 
@@ -1098,6 +1168,7 @@ impl Buffer {
                 for line in &mut self.lines {
                     line.resize(cols);
                 }
+                self.for_each_gap_line(|line| line.resize(cols));
                 self.cols = cols;
             }
             // 広げた分には既定のタブ位置を足す
@@ -1141,10 +1212,10 @@ impl Buffer {
                 s.y = s.y.saturating_sub(shifted);
             }
             self.rows = rows;
-            while self.lines.len() > self.rows + self.max_scrollback {
-                self.lines.pop_front();
-                self.trimmed += 1;
-            }
+            let excess = self
+                .total_lines()
+                .saturating_sub(self.rows + self.max_scrollback);
+            self.drop_front(excess, usize::MAX);
         } else if rows > self.rows {
             let add = rows - self.rows;
             let pulled = if self.cursor.y == self.rows - 1 {
@@ -1152,6 +1223,8 @@ impl Buffer {
             } else {
                 0
             };
+            // 画面に戻す行が空の行の並びの中なら、その分を本物の行にする。
+            self.materialize_last(self.rows + pulled);
             for _ in pulled..add {
                 self.lines
                     .push_back(Line::blank(self.cols, Attrs::default()));

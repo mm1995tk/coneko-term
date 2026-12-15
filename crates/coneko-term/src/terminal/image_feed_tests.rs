@@ -99,29 +99,31 @@ fn placement_feeds_lines_like_index() {
 }
 
 #[test]
-fn placement_feeds_one_region_at_a_time() {
-    let mut t = term(6, 10, 1000);
-    t.write(b"\x1b[6;1H");
-    start_placing(&mut t, &place(1, 500));
-    let mut steps = 0;
-    while t.write_pending() {
-        let before = t.screen().scrollback_trimmed() + t.screen().scrollback_len() as u64;
-        step(&mut t);
-        let after = t.screen().scrollback_trimmed() + t.screen().scrollback_len() as u64;
-        assert!(after - before <= 6, "{before} -> {after}");
-        steps += 1;
+fn each_step_of_a_placement_feed_is_bounded_by_the_screen() {
+    for scrollback in [0, 5, 1000, 100_000] {
+        let mut t = term(6, 10, scrollback);
+        t.write(b"\x1b[6;1H");
+        start_placing(&mut t, &place(1, 10_000));
+        let mut steps = 0;
+        while t.write_pending() {
+            step(&mut t);
+            assert!(t.work_spent() <= 2 * 6 * 10 + 1024, "{}", t.work_spent());
+            steps += 1;
+        }
+        assert!(steps <= 10, "scrollback {scrollback}: {steps} steps");
+        finish(&mut t);
     }
-    assert!(steps >= 499 / 6);
-    finish(&mut t);
 }
 
 /// 途中で大きさを変えたら、残りは、新しい大きさの画面で IND を残りの回数したのと同じ。
 #[test]
 fn resize_in_the_middle_feeds_the_rest_on_the_new_screen() {
     let mut checked = 0;
+    let full = "x\r\n".repeat(150);
     for (region, scrollback) in [
         ("", 5),
         ("", 1000),
+        (full.as_str(), 100),
         ("\x1b[1;4r\x1b[4;1H", 5),
         ("\x1b[2;5r\x1b[5;1H", 0),
     ] {
@@ -157,7 +159,7 @@ fn resize_in_the_middle_feeds_the_rest_on_the_new_screen() {
             }
         }
     }
-    assert!(checked >= 24, "{checked}");
+    assert!(checked >= 28, "{checked}");
 }
 
 #[test]
@@ -180,4 +182,105 @@ fn work_of_one_placement_does_not_grow_with_its_rows() {
     assert!(full <= half + 64, "{half} -> {full}");
     // 送る行（画面とスクロールバック）ぶん
     assert!(full < (24 + 100) as u64 * 80, "{full}");
+}
+
+/// 行の字と折り返しの印。
+type Lines = Vec<(String, bool)>;
+
+/// 画面とスクロールバックの全部の行の字・折り返し・配置の行。
+fn lines_and_placements(t: &Terminal) -> (Lines, Vec<(i64, u32)>) {
+    let s = t.screen();
+    let text = |l: &crate::screen::Line| {
+        let s: String = l.cells().iter().map(|c| c.text()).collect();
+        (s, l.is_wrapped())
+    };
+    let mut lines: Vec<_> = (0..s.scrollback_len())
+        .map(|i| text(s.scrollback_row(i)))
+        .collect();
+    lines.extend((0..s.rows()).map(|y| text(s.row(y))));
+    let placed = t
+        .placements()
+        .iter()
+        .map(|p| (p.row, p.placement.image_id))
+        .collect();
+    (lines, placed)
+}
+
+/// 配置の行送りのあと、続けて何をしても、IND を同じ回数したのと同じ結果になる。
+#[test]
+fn operations_after_a_placement_feed_match_index() {
+    let full = "x\r\n".repeat(60);
+    // 範囲の下端の行が折り返している
+    let wrapped_bottom = "\x1b[2J\x1b[1;1Hwrapping text that goes on\x1b[1;2r\x1b[2;1H";
+    let setups = ["", full.as_str(), wrapped_bottom];
+    let follow_ups: [&[u8]; 12] = [
+        b"",
+        b"more\r\nlines\r\n",
+        b"\x1b[3+T",
+        b"\x1b[22J",
+        b"\x1b[3J",
+        b"\x1b_Ga=p,i=1,c=2,r=30,q=2\x1b\\after",
+        b"\x1b[r\x1b[8;1H\x1b_Ga=p,i=1,c=2,r=30,q=2\x1b\\",
+        b"\x1bc",
+        b"\x1b[?1049h\x1b[?1049l",
+        b"\x1b[5S\x1b[5T",
+        b"\x1b]66;s=2;Z\x07\r\n\r\n",
+        b"\x1b#8",
+    ];
+    let sizes = [(8, 12), (8, 30), (8, 5), (14, 12), (3, 12), (3, 6)];
+    let mut gaps_seen = 0;
+    for scrollback in [3, 40, 1000] {
+        for setup in setups {
+            for r in [9, 30, 200] {
+                let make = |feed: bool| {
+                    let mut t = term(8, 12, scrollback);
+                    t.write(setup.as_bytes());
+                    t.write(b"\x1b_Ga=t,f=32,s=1,v=1,i=1,q=2;AAAAAA==\x1b\\");
+                    if feed {
+                        write_all(&mut t, &place(2, r), 64);
+                    } else {
+                        t.write(&place_then_index(2, r));
+                    }
+                    t
+                };
+                gaps_seen += make(true).state.screen.buffers().0.gap_count();
+                for follow in follow_ups {
+                    for &(rows, cols) in &sizes {
+                        let mut a = make(true);
+                        let mut b = make(false);
+                        for t in [&mut a, &mut b] {
+                            t.write(follow);
+                            t.resize(rows, cols);
+                        }
+                        let what = format!(
+                            "scrollback {scrollback}, setup {setup:?}, r {r}, then {:?}, {rows}x{cols}",
+                            String::from_utf8_lossy(follow)
+                        );
+                        assert_eq!(outcome(&a), outcome(&b), "{what}");
+                        assert_eq!(lines_and_placements(&a), lines_and_placements(&b), "{what}");
+                        assert_eq!(a.screen().dirty_rows(), b.screen().dirty_rows(), "{what}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(gaps_seen > 0);
+}
+
+/// 配置 1 つの仕事量の合計は、スクロールバックの上限でも増えない。
+#[test]
+fn work_of_one_placement_does_not_grow_with_the_scrollback() {
+    let total = |scrollback: usize, before: &[u8]| {
+        let mut t = term(24, 80, scrollback);
+        t.write(before);
+        t.write(&place(1, 10_000));
+        t.work_spent()
+    };
+    let screen = (24 * 80) as u64;
+    for before in [&b""[..], &place(1, 10_000)] {
+        let small = total(1000, before);
+        let large = total(100_000, before);
+        assert!(large <= small + 64, "{small} -> {large}");
+        assert!(large < screen, "{large}");
+    }
 }

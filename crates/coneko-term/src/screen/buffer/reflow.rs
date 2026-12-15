@@ -85,6 +85,8 @@ impl Buffer {
     /// に出てしまうときは、列はそのままで一番上の行に寄せる。
     pub(super) fn reflow(&mut self, cols: usize) {
         let rows = self.rows;
+        // 空の行の並びは、`lines` の中の位置（その行の前にある）と一緒に外しておく。
+        let gaps = self.take_gaps();
         let old: Vec<Line> = std::mem::take(&mut self.lines).into();
         let n = old.len();
         let view_start = n - rows;
@@ -112,50 +114,86 @@ impl Buffer {
         let redraw = prompt_start(&old, view_start, tracked[0].abs);
 
         let mut out: VecDeque<Line> = VecDeque::with_capacity(n);
+        let mut out_gaps: Vec<(usize, usize, Line)> = Vec::with_capacity(gaps.len());
+        let mut gaps = gaps.into_iter().peekable();
         let mut old = old;
         let mut i = 0;
         while i < redraw.unwrap_or(n) {
+            // この行の前にある並びは、折り返していない同じ行の並びとして、見本を 1 回だけ組み直す。
+            // 並びの前の行は折り返していないので、前のまとまりにはつながらない。
+            while let Some((_, count, line)) = gaps.next_if(|g| g.0 == i) {
+                reflow_gap(line, count, cols, &mut out, &mut out_gaps);
+            }
             let mut j = i;
-            while j + 1 < n && old[j].wrapped {
+            while j + 1 < n && old[j].wrapped && gaps.peek().is_none_or(|g| g.0 != j + 1) {
                 j += 1;
             }
             rewrap_group(&mut old[i..=j], i, cols, &mut out, &mut tracked);
             i = j + 1;
         }
+        // 並びはスクロールバックの中にだけあるので、ここまでで全部置いた。
+        debug_assert!(gaps.next().is_none());
 
         if let Some(s) = redraw {
             keep_for_redraw(&mut out, old.drain(s..), s, cols, &mut tracked);
         }
 
+        self.lines = out;
+        self.set_gaps(out_gaps);
         // 行が足りなければ下に空行を足す
-        while out.len() < rows {
-            out.push_back(Line::blank(cols, Default::default()));
+        while self.total_lines() < rows {
+            self.lines.push_back(Line::blank(cols, Default::default()));
         }
         let cursor = tracked[0].result.expect("cursor is tracked");
         // 行が増えて画面に収まらないときは、カーソルより下の空行から先に捨てる
-        // （xterm.js と同じく、上の行をスクロールバックへ送るのはそのあと）
-        while out.len() > rows && out.len() - 1 > cursor.0 && out[out.len() - 1].is_blank() {
-            out.pop_back();
+        // （xterm.js と同じく、上の行をスクロールバックへ送るのはそのあと）。
+        // カーソルより下に並びは無い。
+        while self.total_lines() > rows
+            && self.lines.len() - 1 > cursor.0
+            && self.lines[self.lines.len() - 1].is_blank()
+        {
+            self.lines.pop_back();
         }
+        // カーソルより前の並びの行の数。並びはどれもカーソルより前にある
+        let blanks = self.total_lines() - self.lines.len();
         // 見える範囲は常に末尾の `rows` 行。中身のある行は捨てない
-        let start0 = out.len() - rows;
+        let start0 = self.total_lines() - rows;
         // スクロールバックの上限を超えた古い行を捨てる
         let excess = start0.saturating_sub(self.max_scrollback);
-        for _ in 0..excess {
-            out.pop_front();
-        }
-        self.trimmed += excess as u64;
-
-        self.lines = out;
         self.cols = cols;
+        self.drop_front(excess, usize::MAX);
+        // 画面に入った並びの行は、本物の行にする
+        self.materialize_last(rows);
+
         self.cursor.x = cursor.1;
-        self.cursor.y = cursor.0.saturating_sub(start0).min(rows - 1);
+        self.cursor.y = (cursor.0 + blanks).saturating_sub(start0).min(rows - 1);
         self.cursor.pending_wrap = cursor.2;
         if let Some(s) = &mut self.saved {
             let (abs, x, pending) = tracked[1].result.expect("saved cursor is tracked");
-            s.y = abs.saturating_sub(start0).min(rows - 1);
+            s.y = (abs + blanks).saturating_sub(start0).min(rows - 1);
             s.x = x;
             s.pending_wrap = pending;
+        }
+    }
+}
+
+/// 空の行の並び（同じ行が `count` 行）を `cols` 列で組み直し、`out` の末尾の位置に並びとして置く。
+/// 折り返していない空の行は 1 行のまま組み直るので、ふつうは並びのまま。そうでなければ行を作る。
+fn reflow_gap(
+    line: Line,
+    count: usize,
+    cols: usize,
+    out: &mut VecDeque<Line>,
+    out_gaps: &mut Vec<(usize, usize, Line)>,
+) {
+    let mut one = VecDeque::with_capacity(1);
+    rewrap_group(&mut [line], 0, cols, &mut one, &mut []);
+    if one.len() == 1 {
+        let line = one.pop_front().expect("one line");
+        out_gaps.push((out.len(), count, line));
+    } else {
+        for _ in 0..count {
+            out.extend(one.iter().cloned());
         }
     }
 }

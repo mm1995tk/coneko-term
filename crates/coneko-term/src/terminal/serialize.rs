@@ -214,12 +214,11 @@ impl Terminal {
         };
         let total = primary.scrollback_len();
         let scrollback: Vec<&Line> = primary
-            .lines
-            .iter()
+            .all_lines()
             .skip(total - total.min(max_scrollback))
             .take(total.min(max_scrollback))
             .collect();
-        let visible: Vec<&Line> = primary.lines.iter().skip(total).collect();
+        let visible: Vec<&Line> = primary.all_lines().skip(total).collect();
         let mut wanted: Vec<u32> = Vec::new();
         if st.screen.is_alt_screen() {
             wanted.extend(ids(&alt.lines.iter().collect::<Vec<_>>()));
@@ -489,7 +488,7 @@ impl Out {
             let total = buf.scrollback_len();
             let n = total.min(max_scrollback);
             if n > 0 {
-                let lines: Vec<&Line> = (total - n..total).map(|i| &buf.lines[i]).collect();
+                let lines: Vec<&Line> = buf.all_lines().skip(total - n).take(n).collect();
                 self.rows(&lines, cols, rows, false);
                 // 書いた行を、画面の外（scrollback）へ押し出す。
                 self.set_pen(Attrs::default());

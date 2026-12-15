@@ -83,8 +83,7 @@ type LineState = (Vec<Cell>, bool, bool, bool, bool, Vec<Placement>, bool);
 /// 全部の行（スクロールバックを含む）と、捨てた行の数と、カーソル。
 fn state(b: &Buffer) -> (Vec<LineState>, u64, usize, usize, bool) {
     let lines = b
-        .lines
-        .iter()
+        .all_lines()
         .map(|l| {
             (
                 l.cells.clone(),
@@ -314,8 +313,8 @@ fn index_n_is_index_repeated_line_by_line() {
 }
 
 #[test]
-fn feed_steps_are_bounded_by_the_region() {
-    // 1 歩で送る行は範囲の高さまで。打ち切った後も、IND を同じ回数したのと同じ
+fn feed_steps_are_bounded_by_the_screen() {
+    // 1 歩の仕事は画面の大きさまで。打ち切った後も、IND を同じ回数したのと同じ
     let pen = pen();
     let base = filled(40, 3 * ROWS);
     let mut s = Screen::with_scrollback(ROWS, COLS, 40);
@@ -326,9 +325,10 @@ fn feed_steps_are_bounded_by_the_region() {
     let mut feed = s.feed_start(10_000);
     let mut steps = 0;
     while !feed.is_done() {
-        let before = feed.left;
+        s.take_work();
         s.feed_step(&mut feed);
-        assert!(before - feed.left <= ROWS || feed.is_done());
+        let work = s.take_work();
+        assert!(work <= (2 * ROWS * COLS + 1024) as u64, "{work}");
         steps += 1;
     }
     assert!(steps <= (ROWS + 40) / ROWS + 2, "{steps} steps");
@@ -336,4 +336,99 @@ fn feed_steps_are_bounded_by_the_region() {
         ref_index(&mut b, &pen);
     }
     assert_eq!(state(&s.primary), state(&b));
+}
+
+/// 範囲・行数・ペンを受ける基本操作。
+type Op = fn(&mut Buffer, usize, usize, usize, &Attrs);
+
+/// `filled` に、画像の配置と同じ行送り（空の行の並びができる）と字の行を交互に足した主画面。
+fn with_blank_runs(max_scrollback: usize, lines: usize, feed: usize) -> Buffer {
+    let mut s = Screen::with_scrollback(ROWS, COLS, max_scrollback);
+    s.pen = pen();
+    s.primary = filled(max_scrollback, lines);
+    for i in 0..3 {
+        s.primary.cursor.y = ROWS - 1;
+        s.index_n(feed);
+        for c in format!("g{i}").chars() {
+            s.print(c);
+        }
+        s.index();
+    }
+    s.primary
+}
+
+#[test]
+fn operations_over_blank_runs_are_line_by_line() {
+    let pen = pen();
+    let mut runs = 0;
+    for max in [2, ROWS, 40] {
+        for lines in [3, 3 * ROWS] {
+            for feed in [ROWS + 2, 3 * ROWS, 200] {
+                let base = with_blank_runs(max, lines, feed);
+                runs += base.gap_count();
+                let mut reference = base.clone();
+                reference.materialize_all();
+                assert_eq!(reference.gap_count(), 0);
+                assert_eq!(state(&base), state(&reference));
+                let what = format!("scrollback {max}, {lines} lines, feed {feed}");
+                for (top, bottom) in regions() {
+                    for n in counts(bottom - top + 1) {
+                        let ops: [(&str, Op); 4] = [
+                            ("scroll up", |b, t, bt, n, p| b.scroll_up(t, bt, n, p)),
+                            ("scroll up discard", |b, t, bt, n, p| {
+                                b.scroll_up_discard(t, bt, n, p)
+                            }),
+                            ("scroll down", |b, t, bt, n, p| b.scroll_down(t, bt, n, p)),
+                            ("unscroll", |b, t, bt, n, p| b.unscroll(t, bt, n, p)),
+                        ];
+                        let refs: [Op; 4] = [
+                            |b, t, bt, n, p| ref_scroll_up(b, t, bt, n, p, t == 0),
+                            |b, t, bt, n, p| ref_scroll_up(b, t, bt, n, p, false),
+                            ref_scroll_down,
+                            ref_unscroll,
+                        ];
+                        for ((name, op), r) in ops.into_iter().zip(refs) {
+                            let mut a = base.clone();
+                            let mut b = reference.clone();
+                            op(&mut a, top, bottom, n, &pen);
+                            r(&mut b, top, bottom, n, &pen);
+                            assert_eq!(
+                                state(&a),
+                                state(&b),
+                                "{name}: {what}, region {top}..={bottom}, n {n}"
+                            );
+                        }
+                    }
+                    for n in [1, ROWS, ROWS + max + 1, 200] {
+                        let mut s = Screen::with_scrollback(ROWS, COLS, max);
+                        s.pen = pen;
+                        s.primary = base.clone();
+                        s.primary.scroll_top = top;
+                        s.primary.scroll_bottom = bottom;
+                        s.primary.cursor.y = bottom;
+                        let mut b = reference.clone();
+                        b.scroll_top = top;
+                        b.scroll_bottom = bottom;
+                        b.cursor.y = bottom;
+                        s.index_n(n);
+                        for _ in 0..n {
+                            ref_index(&mut b, &pen);
+                        }
+                        assert_eq!(
+                            state(&s.primary),
+                            state(&b),
+                            "index {n}: {what}, region {top}..={bottom}"
+                        );
+                    }
+                }
+                let mut a = base.clone();
+                let mut b = reference.clone();
+                a.clear_scrollback();
+                b.clear_scrollback();
+                assert_eq!(state(&a), state(&b), "clear scrollback: {what}");
+                assert_eq!(a.gap_count(), 0);
+            }
+        }
+    }
+    assert!(runs > 0);
 }
