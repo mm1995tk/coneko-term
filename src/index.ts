@@ -71,6 +71,7 @@ export {
   CanvasRenderer,
   Palette,
   SCROLLBAR_WIDTH,
+  pixelSnapOffset,
   proposeDimensions,
   resolveScrollbarWidth,
   type CellSize,

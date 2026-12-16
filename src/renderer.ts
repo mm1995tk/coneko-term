@@ -97,6 +97,18 @@ export function cellWidthFor(measured: number, fontSize: number): number {
 }
 
 /**
+ * 欄の左上（`at`、CSS ピクセル）が画面の点（デバイスピクセル）の途中にあるとき、canvas を次の点の境目まで
+ * 右か下へずらす量（CSS ピクセル。0 以上、点 1 つ未満）。canvas は点 1 つに 1 つずつ描くので、
+ * 点の途中に置くと WebKit が引き伸ばして貼り、全体がぼやける。並べた欄は割合で置くので、右や下の欄はよくずれる。
+ */
+export function pixelSnapOffset(at: number, dpr: number): number {
+  if (!Number.isFinite(at) || !(dpr > 0)) return 0;
+  const device = at * dpr;
+  const shift = Math.ceil(device - 1e-3) - device;
+  return shift > 1e-3 ? shift / dpr : 0;
+}
+
+/**
  * 2 セル以上を使う字（日本語など）を描く倍率の上限。等幅フォントのセル 2 つは字の大きさの
  * 約 1.2 倍の幅になるが、日本語の字は字の大きさと同じ幅しかなく、そのまま置くと隙間が目立つ。
  * 1.2 倍まで大きくすると英数字より字が大きく見え、行の上下も詰まるので、1.08 倍にとどめる（#131）。
@@ -318,6 +330,11 @@ export class CanvasRenderer {
     if (!ctx) throw new Error("coneko-term: canvas 2d context is unavailable");
     this.ctx = ctx;
     this.measure();
+  }
+
+  /** 描いている canvas。 */
+  get canvasElement(): HTMLCanvasElement {
+    return this.canvas;
   }
 
   /** セルの大きさ（CSS ピクセル）。 */

@@ -13,6 +13,7 @@ import {
 } from "../dist/index.js";
 import {
   cellWidthFor,
+  pixelSnapOffset,
   Scrollbar,
   WIDE_GLYPH_SCALE,
   wideGlyphScale,
@@ -340,13 +341,15 @@ async function setupZoom() {
 test("zoom: silent DPR changes update density and fit before the frame ends", async (context) => {
   const { t, r, fake, host, watcher, zoomTo } = await setupZoom();
   context.after(() => t.dispose());
+  t.fit();
   for (const ratio of [1, 1.25, 2, 1]) {
     zoomTo(ratio);
+    // 画面の点の境目にそろえるぶん（点 1 つ）を残して数える
     assert.deepEqual(
       { cols: t.cols, rows: t.rows },
       proposeDimensions({
-        width: host.clientWidth,
-        height: host.clientHeight,
+        width: host.clientWidth - 1 / ratio,
+        height: host.clientHeight - 1 / ratio,
         cellWidth: r.cellSize.width,
         cellHeight: r.cellSize.height,
         scrollbarWidth: 0,
@@ -438,6 +441,38 @@ test("zoom: pointer coordinates follow CSS cells after silent DPR changes", asyn
       { col: 2, row: 1 },
     );
   }
+});
+
+test("pixel grid: shifts to the next device pixel, and not at all when already on one", () => {
+  assert.equal(pixelSnapOffset(100, 2), 0);
+  assert.equal(pixelSnapOffset(100.5, 2), 0);
+  // 100.3 CSS px = 200.6 点。次の点 201 まで 0.4 点 = 0.2 CSS px
+  assert.ok(Math.abs(pixelSnapOffset(100.3, 2) - 0.2) < 1e-9);
+  // 小数の誤差（50.00001）では動かさない
+  assert.equal(pixelSnapOffset(50.00001, 2), 0);
+  assert.ok(Math.abs(pixelSnapOffset(10.1, 1) - 0.9) < 1e-9);
+  assert.equal(pixelSnapOffset(Number.NaN, 2), 0);
+  assert.equal(pixelSnapOffset(10.3, 0), 0);
+});
+
+test("pixel grid: a pane placed between device pixels gets its canvas moved onto the grid", () => {
+  const dpr = 2;
+  const t = new Terminal({ cols: 10, rows: 4 });
+  const { r, fake } = setup(t, dpr);
+  let rect = { left: 100.3, top: 40 };
+  (t as unknown as { element: unknown }).element = {
+    getBoundingClientRect: () => rect,
+  };
+  const watcher = watchDpr(t, r, () => dpr);
+  watcher.tick();
+  assert.ok(Math.abs(Number.parseFloat(fake.raw.style.left) - 0.2) < 1e-9);
+  assert.equal(fake.raw.style.top, "0px");
+  // 欄が点の境目に来たら、ずらすのをやめる
+  rect = { left: 120, top: 40.25 };
+  watcher.tick();
+  assert.equal(fake.raw.style.left, "0px");
+  assert.equal(fake.raw.style.top, "0.25px");
+  t.dispose();
 });
 
 test("zoom: dispose cancels the monitor and queued callbacks cannot restart it", () => {
