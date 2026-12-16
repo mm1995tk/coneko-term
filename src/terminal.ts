@@ -22,6 +22,7 @@ import {
   CanvasRenderer,
   Palette,
   Scrollbar,
+  pixelSnapOffset,
   resolveScrollbarWidth,
   proposeDimensions,
   type CellSize,
@@ -2177,7 +2178,10 @@ export class Terminal {
     return () => fonts.removeEventListener("loadingdone", remeasure);
   }
 
-  /** `devicePixelRatio` が変わったら（別のディスプレイへ動かした、ズームした）測り直す。戻り値は後始末。 */
+  /**
+   * `devicePixelRatio` が変わったら（別のディスプレイへ動かした、ズームした）測り直す。
+   * あわせて、canvas を画面の点の境目にそろえる（{@link pixelSnapOffset}）。戻り値は後始末。
+   */
   private watchDevicePixelRatio(
     doc: Document,
     renderer: CanvasRenderer,
@@ -2198,6 +2202,7 @@ export class Terminal {
         // measure は canvas を空にすることがあるので、このフレーム中に描き直す。
         renderer.render();
       }
+      this.snapToPixelGrid(dpr);
       if (!stopped && !this.disposed) frame = win.requestAnimationFrame(check);
     };
     let frame = win.requestAnimationFrame(check);
@@ -2205,6 +2210,26 @@ export class Terminal {
       stopped = true;
       win.cancelAnimationFrame(frame);
     };
+  }
+
+  /** 直前に canvas をずらした量（CSS ピクセル）。変わったときだけ書く。 */
+  private snapped = { left: 0, top: 0 };
+
+  /**
+   * 欄の要素の左上が画面の点の途中にあれば、canvas を点の境目までずらす。描くフレームごとに呼ぶ
+   * （欄は大きさを変えずに動くこともあるので、大きさの変化だけでは見逃す）。
+   */
+  private snapToPixelGrid(dpr: number): void {
+    const el = this.element;
+    const canvas = this.renderer?.canvasElement;
+    if (!el || !canvas) return;
+    const r = el.getBoundingClientRect();
+    const left = pixelSnapOffset(r.left, dpr);
+    const top = pixelSnapOffset(r.top, dpr);
+    if (left === this.snapped.left && top === this.snapped.top) return;
+    this.snapped = { left, top };
+    canvas.style.left = `${left}px`;
+    canvas.style.top = `${top}px`;
   }
 
   private renderOptions() {
