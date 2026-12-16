@@ -341,13 +341,15 @@ async function setupZoom() {
 test("zoom: silent DPR changes update density and fit before the frame ends", async (context) => {
   const { t, r, fake, host, watcher, zoomTo } = await setupZoom();
   context.after(() => t.dispose());
+  t.fit();
   for (const ratio of [1, 1.25, 2, 1]) {
     zoomTo(ratio);
+    // 画面の点の境目にそろえるぶん（点 1 つ）を残して数える
     assert.deepEqual(
       { cols: t.cols, rows: t.rows },
       proposeDimensions({
-        width: host.clientWidth,
-        height: host.clientHeight,
+        width: host.clientWidth - 1 / ratio,
+        height: host.clientHeight - 1 / ratio,
         cellWidth: r.cellSize.width,
         cellHeight: r.cellSize.height,
         scrollbarWidth: 0,

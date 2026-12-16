@@ -1932,10 +1932,20 @@ export class Terminal {
     if (!host || !cell) return undefined;
     const style = host.ownerDocument.defaultView?.getComputedStyle(host);
     const px = (v: string | undefined) => Number.parseFloat(v ?? "") || 0;
+    // canvas は画面の点の境目にそろえるため、右と下へ 1 点未満ずれることがある（snapToPixelGrid）。
+    // ずれても最後の行と列が欠けないよう、点 1 つぶんを残して数える
+    const device = this.renderer?.deviceCellSize;
+    const snap = device && device.width > 0 ? cell.width / device.width : 1;
     const width =
-      host.clientWidth - px(style?.paddingLeft) - px(style?.paddingRight);
+      host.clientWidth -
+      px(style?.paddingLeft) -
+      px(style?.paddingRight) -
+      snap;
     const height =
-      host.clientHeight - px(style?.paddingTop) - px(style?.paddingBottom);
+      host.clientHeight -
+      px(style?.paddingTop) -
+      px(style?.paddingBottom) -
+      snap;
     return proposeDimensions({
       width,
       height,
