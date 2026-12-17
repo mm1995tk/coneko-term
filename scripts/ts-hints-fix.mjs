@@ -40,7 +40,16 @@ function service(configPath) {
     directoryExists: ts.sys.directoryExists,
     getDirectories: ts.sys.getDirectories,
   };
-  return { ls: ts.createLanguageService(host), files: parsed.fileNames, versions };
+  const ls = ts.createLanguageService(host);
+  // 設定の files・include に書いたものだけでなく、そこから import で辿れるものも見る（エディタで開けば
+  // ヒントが出るもの）。node_modules とリポジトリの外のもの、.d.ts は見ない
+  const root = process.cwd() + path.sep;
+  const files = ls
+    .getProgram()
+    .getSourceFiles()
+    .map((sf) => path.resolve(sf.fileName))
+    .filter((f) => f.startsWith(root) && !f.includes(`${path.sep}node_modules${path.sep}`) && !f.endsWith(".d.ts"));
+  return { ls, files, versions };
 }
 
 function isParameter(ls, file, d) {
@@ -70,7 +79,6 @@ let changed = 0;
 for (const config of configs) {
   const { ls, files, versions } = service(config);
   for (const file of files) {
-    if (file.includes("/node_modules/") || file.endsWith(".d.ts")) continue;
     const done = new Set(); // 修正の無かったヒント（同じものを何度も見ない）
     // 1 つ当てると、新しいヒントが出ることがある。出なくなるまで繰り返す
     for (let round = 0; round < 100; round++) {
