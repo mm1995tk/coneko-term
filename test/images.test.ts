@@ -216,7 +216,7 @@ test("images: f=100 and o=z are decoded in the browser way, and decoded once", a
 test("images: a size that does not match the pixels, and undecodable data, are not drawn and do not throw", async () => {
   const t = new Terminal({ cols: 10, rows: 4 });
   const { decoder, log } = fakeDecoder({ failPng: true });
-  const { settle, flush } = setup(t, decoder);
+  const { flush } = setup(t, decoder);
   // 圧縮されているので、コアは長さを確かめない。戻した長さが s x v x 3 と違う
   await write(t, apc("a=T,f=24,o=z,s=2,v=2,i=1", [...deflateSync(Buffer.from([1, 2, 3]))]));
   await write(t, apc("a=T,f=100,i=2", PNG));

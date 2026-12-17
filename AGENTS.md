@@ -29,6 +29,7 @@ Run every command from the root of the repository.
 
 - **Dependencies**: after changing `Cargo.toml`, commit the updated `Cargo.lock`. The `wasm-bindgen` crate version must equal the `wasm-bindgen-cli` version in nixpkgs (the build fails with a schema version error otherwise).
   After adding or changing a `uses:` in `.github/workflows/`, update `.github/workflows/actions.lock` (`gh actions-lock`).
+- **Hints of the language servers**: `.github/workflows/autofix.yml` runs `scripts/autofix.sh` on `main` every day and commits what it fixes: the code fixes of the TypeScript hints (unused declarations and imports are deleted; `scripts/ts-hints-fix.mjs`), the machine-applicable suggestions of clippy, and the unused Nix bindings (deadnix). Pull requests do not wait for it. Run it yourself in the devShell (`npm ci`, then `scripts/autofix.sh`), and prefer fixing the hints in your change over leaving them for the daily run.
 
 ## Conventions
 

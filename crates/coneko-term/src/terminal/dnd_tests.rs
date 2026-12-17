@@ -257,7 +257,7 @@ fn data_reply_is_chunked_and_ends_with_an_empty_packet() {
     let packets: Vec<&str> = o.split("\x1b\\").filter(|p| !p.is_empty()).collect();
     assert_eq!(packets.len(), 3);
     assert!(packets[0].starts_with("\x1b]72;t=r:x=1:m=1;"));
-    assert_eq!(packets[0].split(';').last().unwrap().len(), 4096);
+    assert_eq!(packets[0].split(';').next_back().unwrap().len(), 4096);
     assert!(packets[1].starts_with("\x1b]72;t=r:x=1:m=1;"));
     assert_eq!(packets[2], "\x1b]72;t=r:x=1:m=0");
 }

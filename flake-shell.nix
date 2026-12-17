@@ -18,6 +18,8 @@
       pkgs.nodejs_24
       pkgs.typescript
       pkgs.git
+      # LSP のヒントの自動修正を当てる（scripts/autofix.sh。CI の autofix.yml も devShell から使う）
+      pkgs.deadnix
     ];
 
     PROJECT_NAME = project-name;
