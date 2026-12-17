@@ -110,7 +110,7 @@ impl State {
                 self.screen.extra_cursors.set(c.x, c.y, shape);
             }
             2 => {
-                for p in coords.chunks_exact(2) {
+                for p in coords.as_chunks::<2>().0 {
                     let (y, x) = (p[0] as usize, p[1] as usize);
                     if (1..=rows).contains(&y) && (1..=cols).contains(&x) {
                         self.screen.extra_cursors.set(x - 1, y - 1, shape);
@@ -121,7 +121,7 @@ impl State {
                 if coords.is_empty() {
                     self.set_rect(shape, 1, 1, rows, cols);
                 }
-                for r in coords.chunks_exact(4) {
+                for r in coords.as_chunks::<4>().0 {
                     let (top, left) = (r[0] as usize, r[1] as usize);
                     let (bottom, right) = (r[2] as usize, r[3] as usize);
                     self.set_rect(shape, top, left, bottom, right);

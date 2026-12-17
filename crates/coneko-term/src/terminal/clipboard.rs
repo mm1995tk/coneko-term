@@ -555,7 +555,7 @@ pub(super) fn encode_base64(src: &[u8]) -> String {
 /// 厳密な base64（標準の文字、詰め物は必須、字の間の空白や途中の `=` は不可）を戻す。
 /// 仕様: 不正な字を黙って捨ててはいけない。
 pub(super) fn decode_base64(src: &[u8]) -> Option<Vec<u8>> {
-    if src.len() % 4 != 0 {
+    if !src.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(src.len() / 4 * 3);

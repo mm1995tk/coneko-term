@@ -174,7 +174,7 @@ fn text(value: &str, max_encoded: usize, max_decoded: usize) -> Option<String> {
         return None;
     }
     let mut padded = value.as_bytes().to_vec();
-    while padded.len() % 4 != 0 {
+    while !padded.len().is_multiple_of(4) {
         padded.push(b'=');
     }
     let bytes = decode_base64(&padded)?;
