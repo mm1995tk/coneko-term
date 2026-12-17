@@ -62,6 +62,24 @@ test("mouse: SGR press, drag and release (1002 + 1006)", async () => {
   t.dispose();
 });
 
+test("mouse: a move with the button already up is reported as the release", async () => {
+  const t = new Terminal({ cols: 20, rows: 5 });
+  const box = collect(t);
+  await write(t, "\x1b[?1002h\x1b[?1006h");
+  // 右クリックのメニューが離したイベントを取った
+  t.handleMouse(mouse("down", 2, 1, { button: 2 }));
+  t.handleMouse(mouse("move", 3, 1, { buttons: 0 }));
+  t.handleMouse(mouse("move", 4, 1, { buttons: 0 }));
+  assert.deepEqual(box.out, ["\x1b[<2;3;2M", "\x1b[<2;4;2m"]);
+  // 右を押したまま（buttons の 2）なら、ドラッグとして報告する
+  box.out.length = 0;
+  t.handleMouse(mouse("down", 2, 1, { button: 2 }));
+  t.handleMouse(mouse("move", 3, 1, { buttons: 2 }));
+  t.handleMouse(mouse("up", 3, 1, { button: 2 }));
+  assert.deepEqual(box.out, ["\x1b[<2;3;2M", "\x1b[<34;4;2M", "\x1b[<2;4;2m"]);
+  t.dispose();
+});
+
 test("mouse: 1003 reports motion without a button", async () => {
   const t = new Terminal({ cols: 20, rows: 5 });
   const box = collect(t);
@@ -358,6 +376,35 @@ test("selection: a click without moving selects nothing and clears the old one",
   t.handleMouse(mouse("up", 2, 0));
   assert.equal(t.hasSelection(), false);
   assert.equal(t.getSelection(), "");
+  t.dispose();
+});
+
+test("selection: a move with the button already up ends the drag (the release was lost)", async () => {
+  const t = new Terminal({ cols: 20, rows: 3 });
+  await write(t, "hello world\r\nsecond line");
+  // Control+クリックで右クリックのメニューが出ると、離したイベントが届かない
+  t.handleMouse(mouse("down", 0, 0, { ctrlKey: true }));
+  t.handleMouse(mouse("move", 4, 0, { buttons: 0 }));
+  assert.equal(t.hasSelection(), false);
+  // そのあと押さずに動かしても、選択は伸びない
+  t.handleMouse(mouse("move", 5, 1, { buttons: 0 }));
+  assert.equal(t.hasSelection(), false);
+  // 押したままなら、今までどおり伸びる
+  t.handleMouse(mouse("down", 0, 0));
+  t.handleMouse(mouse("move", 4, 0, { buttons: 1 }));
+  assert.equal(t.getSelection(), "hello");
+  t.handleMouse(mouse("up", 4, 0));
+  t.dispose();
+});
+
+test("selection: a lost release on a URL does not open it", async () => {
+  const t = new Terminal({ cols: 30, rows: 3 });
+  await write(t, "see https://example.com/ ok");
+  const opened: string[] = [];
+  t.onUrlClick((c) => opened.push(c.url));
+  t.handleMouse(mouse("down", 6, 0));
+  t.handleMouse(mouse("move", 6, 0, { buttons: 0 }));
+  assert.deepEqual(opened, []);
   t.dispose();
 });
 

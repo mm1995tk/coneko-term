@@ -127,6 +127,12 @@ export interface MouseInput {
   metaKey?: boolean;
   /** 連続して押した回数（DOM の `MouseEvent.detail`）。1 は範囲、2 は単語、3 は行。`down` だけが使う。 */
   clickCount?: number;
+  /**
+   * 今押しているボタン（DOM の `MouseEvent.buttons`）。`move` だけが使う。
+   * あれば、押したボタンがもう離れている `move` を、離した（`up`）として扱う。
+   * 右クリックのメニューなどが離したイベントを取ったとき、押したままの扱いが残らないようにするため。
+   */
+  buttons?: number;
 }
 
 /** `Terminal.handleWheel` に渡すホイールのイベント。 */
@@ -926,6 +932,8 @@ export class Terminal {
   /** 押してから離すまで、マウスのイベントを受け持つもの。 */
   private mouseOwner?: "report" | "select";
   private reportButton = 0;
+  /** 押しているボタン（DOM の `MouseEvent.button`）。`mouseOwner` があるときだけ意味を持つ。 */
+  private heldButton = 0;
   private wheelPartial = 0;
   private wheelPartialX = 0;
   /** 今の一続きの動きが決めた軸と、最後のイベントの時刻と、反対の軸がはっきり大きいイベントが続けて来た回数（軸の切り替えに使う）。 */
@@ -2774,7 +2782,7 @@ export class Terminal {
    *   Shift を押してクリックすると、いまの選択を広げる。
    *
    * 押してから離すまでは、押したときに決めた側が受け持つ。受け持った（ブラウザーの既定の動きを
-   * 止めてよい）ときは `true`。
+   * 止めてよい）ときは `true`。`move` の `buttons` で押したボタンが離れていれば、そこで離したことにする。
    */
   handleMouse(ev: MouseInput): boolean {
     if (this.disposed) return false;
@@ -2828,11 +2836,13 @@ export class Terminal {
         const button = domButton(ev.button);
         this.mouseOwner = "report";
         this.reportButton = button;
+        this.heldButton = ev.button;
         flushReport(report(button, 0));
         return true;
       }
       if (ev.button !== 0) return false;
       this.mouseOwner = "select";
+      this.heldButton = 0;
       this.urlDown = undefined;
       const url = (ev.clickCount ?? 1) > 1 ? undefined : this.urlAt(col, row);
       if (url !== undefined) {
@@ -2870,6 +2880,16 @@ export class Terminal {
     }
 
     if (ev.type === "move") {
+      // 離したイベントが届かなかった（右クリックのメニューが取った、など）。ここで離したことにする。
+      // URL を押していても、離した所はわからないので開かない
+      if (
+        this.mouseOwner &&
+        ev.buttons !== undefined &&
+        (ev.buttons & buttonBit(this.heldButton)) === 0
+      ) {
+        this.urlDown = undefined;
+        return this.dispatchMouse({ ...ev, type: "up" });
+      }
       if (this.mouseOwner === "report") {
         flushReport(report(this.reportButton, 2));
         return true;
@@ -3059,6 +3079,7 @@ export class Terminal {
       ctrlKey: e.ctrlKey,
       metaKey: e.metaKey,
       clickCount: e.detail,
+      buttons: e.buttons,
       outside: y < 0 ? -1 : y >= this.rows * cell.height ? 1 : 0,
     };
   }
@@ -3102,14 +3123,19 @@ export class Terminal {
   private bindPointer(canvas: HTMLCanvasElement): () => void {
     const doc = canvas.ownerDocument;
     const auto = this.autoScroller(canvas);
-    const onMove = (e: MouseEvent) => {
-      this.handleMouse(this.pointerInput(canvas, e, "move"));
-      auto.move(e);
-    };
-    const onUp = (e: MouseEvent) => {
+    const detach = () => {
       auto.stop();
       doc.removeEventListener("mousemove", onMove);
       doc.removeEventListener("mouseup", onUp);
+    };
+    const onMove = (e: MouseEvent) => {
+      this.handleMouse(this.pointerInput(canvas, e, "move"));
+      // ボタンがもう離れていて、handleMouse が離したことにした
+      if (!this.mouseOwner) return detach();
+      auto.move(e);
+    };
+    const onUp = (e: MouseEvent) => {
+      detach();
       this.handleMouse(this.pointerInput(canvas, e, "up"));
     };
     const onDown = (e: MouseEvent) => {
@@ -3229,6 +3255,11 @@ function clamp(n: number, lo: number, hi: number): number {
 }
 
 /** DOM の `MouseEvent.button` を、WASM のボタンの番号にする。 */
+/** DOM の `MouseEvent.button` の値が、`MouseEvent.buttons` のどのビットか。 */
+function buttonBit(b: number): number {
+  return b === 1 ? 4 : b === 2 ? 2 : 1 << b;
+}
+
 function domButton(b: number): number {
   return b === 3 ? 4 : b === 4 ? 5 : b >= 0 && b <= 2 ? b : 3;
 }
