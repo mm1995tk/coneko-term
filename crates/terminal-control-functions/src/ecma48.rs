@@ -27,7 +27,15 @@ pub enum C0 {
     Si = 0x0F,
     /// ESC（ESCAPE、01/11、ECMA-48 8.3.48）。エスケープシーケンスの始まり。
     Esc = 0x1B,
+    /// CAN（CANCEL、01/08、ECMA-48 8.3.6）。途中のシーケンスや制御文字列を取り消す。
+    Can = 0x18,
+    /// SUB（SUBSTITUTE、01/10、ECMA-48 8.3.148）。誤りのある字の代わりに入れる。端末では CAN と同じく取り消す。
+    Sub = 0x1A,
 }
+
+/// DEL（DELETE、07/15）。ECMA-48 では制御機能として扱わず、本文から削除された（ECMA-48 F.8.1）。
+/// ISO/IEC 646 の 6.5 で決まる。端末が読み捨てる字として使い続けるため、ここに置く。
+pub const DEL: u8 = 0x7F;
 
 impl C0 {
     /// この制御文字のバイト。
@@ -47,6 +55,8 @@ impl C0 {
             0x0D => Some(Self::Cr),
             0x0E => Some(Self::So),
             0x0F => Some(Self::Si),
+            0x18 => Some(Self::Can),
+            0x1A => Some(Self::Sub),
             0x1B => Some(Self::Esc),
             _ => None,
         }
@@ -66,10 +76,20 @@ pub enum C1 {
     Hts = 0x88,
     /// RI（REVERSE LINE FEED、08/13 または `ESC M`、ECMA-48 8.3.104）。
     Ri = 0x8D,
+    /// DCS（DEVICE CONTROL STRING、09/00 または `ESC P`、ECMA-48 8.3.27）。ST までが制御文字列。
+    Dcs = 0x90,
+    /// SOS（START OF STRING、09/08 または `ESC X`、ECMA-48 8.3.128）。ST までが文字列。
+    Sos = 0x98,
+    /// CSI（CONTROL SEQUENCE INTRODUCER、09/11 または `ESC [`、ECMA-48 8.3.16）。制御シーケンスの始まり。
+    Csi = 0x9B,
     /// ST（STRING TERMINATOR、09/12 または `ESC \`、ECMA-48 8.3.143）。OSC などの制御文字列を終える。
     St = 0x9C,
     /// OSC（OPERATING SYSTEM COMMAND、09/13 または `ESC ]`、ECMA-48 8.3.89）。ST までが制御文字列。
     Osc = 0x9D,
+    /// PM（PRIVACY MESSAGE、09/14 または `ESC ^`、ECMA-48 8.3.94）。ST までが制御文字列。
+    Pm = 0x9E,
+    /// APC（APPLICATION PROGRAM COMMAND、09/15 または `ESC _`、ECMA-48 8.3.2）。ST までが制御文字列。
+    Apc = 0x9F,
 }
 
 impl C1 {
@@ -84,8 +104,13 @@ impl C1 {
             0x85 => Some(Self::Nel),
             0x88 => Some(Self::Hts),
             0x8D => Some(Self::Ri),
+            0x90 => Some(Self::Dcs),
+            0x98 => Some(Self::Sos),
+            0x9B => Some(Self::Csi),
             0x9C => Some(Self::St),
             0x9D => Some(Self::Osc),
+            0x9E => Some(Self::Pm),
+            0x9F => Some(Self::Apc),
             _ => None,
         }
     }
@@ -102,6 +127,36 @@ impl C1 {
             _ => None,
         }
     }
+}
+
+/// 制御シーケンス `CSI P…P I…I F` の各バイトの範囲（ECMA-48 5.4）。
+///
+/// 値は下限と上限の組で持つ。`match` の範囲パターン（`FIRST..=LAST`）にそのまま使える。
+pub mod sequence_byte {
+    /// 中間バイト I の下限（02/00、ECMA-48 5.4 c）。
+    pub const INTERMEDIATE_FIRST: u8 = 0x20;
+    /// 中間バイト I の上限（02/15、ECMA-48 5.4 c）。
+    pub const INTERMEDIATE_LAST: u8 = 0x2F;
+    /// パラメーターのバイト P の下限（03/00、ECMA-48 5.4 b）。
+    pub const PARAMETER_FIRST: u8 = 0x30;
+    /// パラメーターのバイト P の上限（03/15、ECMA-48 5.4 b）。
+    pub const PARAMETER_LAST: u8 = 0x3F;
+    /// 数字 0（03/00、ECMA-48 5.4.2 b）。
+    pub const DIGIT_FIRST: u8 = 0x30;
+    /// 数字 9（03/09、ECMA-48 5.4.2 b）。
+    pub const DIGIT_LAST: u8 = 0x39;
+    /// 小部分の区切り（03/10、ECMA-48 5.4.2 b）。端末では SGR のサブパラメーターの区切りに使う。
+    pub const SUB_SEPARATOR: u8 = 0x3A;
+    /// パラメーターの区切り（03/11、ECMA-48 5.4.2 c）。
+    pub const SEPARATOR: u8 = 0x3B;
+    /// 私用の印（`<` `=` `>` `?`）の下限（03/12、ECMA-48 5.4.1 b）。パラメーターの先頭に置く。
+    pub const PRIVATE_FIRST: u8 = 0x3C;
+    /// 私用の印の上限（03/15、ECMA-48 5.4.1 b）。
+    pub const PRIVATE_LAST: u8 = 0x3F;
+    /// 終端バイト F の下限（04/00、ECMA-48 5.4 d）。
+    pub const FINAL_FIRST: u8 = 0x40;
+    /// 終端バイト F の上限（07/14、ECMA-48 5.4 d）。
+    pub const FINAL_LAST: u8 = 0x7E;
 }
 
 /// 独立した制御機能（ECMA-48 5.5）。`ESC Fs` の Fs（06/00〜07/14）の値。

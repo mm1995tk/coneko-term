@@ -79,7 +79,9 @@ fn fixed_sequences() {
 
 #[test]
 fn c0_from_byte() {
-    const EXPECTED: [u8; 10] = [0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x1B];
+    const EXPECTED: [u8; 12] = [
+        0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x18, 0x1A, 0x1B,
+    ];
     for b in 0u8..=255 {
         assert_eq!(C0::from_byte(b).is_some(), EXPECTED.contains(&b));
     }
@@ -92,7 +94,62 @@ fn c0_from_byte() {
     assert_eq!(C0::from_byte(0x0D), Some(C0::Cr));
     assert_eq!(C0::from_byte(0x0E), Some(C0::So));
     assert_eq!(C0::from_byte(0x0F), Some(C0::Si));
+    assert_eq!(C0::from_byte(0x18), Some(C0::Can));
+    assert_eq!(C0::from_byte(0x1A), Some(C0::Sub));
     assert_eq!(C0::from_byte(0x1B), Some(C0::Esc));
+}
+
+/// VT パーサーの状態機械が使うバイトを、固定の値と比べる（#193）。
+#[test]
+fn parser_bytes() {
+    use crate::ecma48::{sequence_byte as sb, C1, DEL};
+    assert_eq!(
+        [
+            C0::Can.byte(),
+            C0::Sub.byte(),
+            C0::Esc.byte(),
+            C0::Bel.byte(),
+            DEL
+        ],
+        [0x18, 0x1A, 0x1B, 0x07, 0x7F]
+    );
+    // ESC のあとの終端バイト（7 ビットでの表し方）。
+    assert_eq!(
+        [
+            C1::Csi.esc_final(),
+            C1::Osc.esc_final(),
+            C1::Dcs.esc_final(),
+            C1::Apc.esc_final(),
+            C1::Sos.esc_final(),
+            C1::Pm.esc_final(),
+            C1::St.esc_final(),
+        ],
+        *b"[]P_X^\\"
+    );
+    // 8 ビットでの表し方。
+    assert_eq!(
+        [
+            C1::Dcs.byte(),
+            C1::Sos.byte(),
+            C1::Csi.byte(),
+            C1::Pm.byte(),
+            C1::Apc.byte()
+        ],
+        [0x90, 0x98, 0x9B, 0x9E, 0x9F]
+    );
+    assert_eq!(C1::from_byte(0x9B), Some(C1::Csi));
+    assert_eq!(C1::from_esc_final(b'['), Some(C1::Csi));
+    assert_eq!(C1::from_esc_final(b'\\'), Some(C1::St));
+    // バイトの範囲。
+    assert_eq!(
+        (sb::INTERMEDIATE_FIRST, sb::INTERMEDIATE_LAST),
+        (b' ', b'/')
+    );
+    assert_eq!((sb::PARAMETER_FIRST, sb::PARAMETER_LAST), (b'0', b'?'));
+    assert_eq!((sb::DIGIT_FIRST, sb::DIGIT_LAST), (b'0', b'9'));
+    assert_eq!((sb::SUB_SEPARATOR, sb::SEPARATOR), (b':', b';'));
+    assert_eq!((sb::PRIVATE_FIRST, sb::PRIVATE_LAST), (b'<', b'?'));
+    assert_eq!((sb::FINAL_FIRST, sb::FINAL_LAST), (b'@', b'~'));
 }
 
 #[test]

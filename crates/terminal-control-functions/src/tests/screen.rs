@@ -724,12 +724,12 @@ fn c1_scan() {
     for b in 0u8..=255 {
         assert_eq!(
             ecma48::C1::from_byte(b).is_some(),
-            [0x85, 0x88, 0x8D, 0x9C, 0x9D].contains(&b)
+            [0x85, 0x88, 0x8D, 0x90, 0x98, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F].contains(&b)
         );
         assert_eq!(dec::C1::from_byte(b).is_some(), b == 0x84);
         assert_eq!(
             ecma48::C1::from_esc_final(b).is_some(),
-            b"EHM\\]".contains(&b)
+            b"EHMP[X\\]^_".contains(&b)
         );
         assert_eq!(dec::C1::from_esc_final(b).is_some(), b == b'D');
         assert_eq!(dec::HashFinal::from_byte(b).is_some(), b == b'8');
@@ -740,6 +740,11 @@ fn c1_scan() {
         ecma48::C1::Ri,
         ecma48::C1::St,
         ecma48::C1::Osc,
+        ecma48::C1::Dcs,
+        ecma48::C1::Sos,
+        ecma48::C1::Csi,
+        ecma48::C1::Pm,
+        ecma48::C1::Apc,
     ] {
         assert!((0x40..=0x5F).contains(&x.esc_final()));
         assert_eq!(ecma48::C1::from_esc_final(x.esc_final()), Some(x));
