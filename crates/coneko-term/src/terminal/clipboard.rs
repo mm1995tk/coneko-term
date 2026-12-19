@@ -52,8 +52,11 @@ const MAX_ITEMS: usize = 256;
 /// 1 つの読み取りの頼みに書ける MIME の種類の数の上限。超えた頼みは捨てる。
 const MAX_READ_MIMES: usize = 256;
 
-/// ほかの機能（drag and drop・file transfer・プログラムの状態の記録・復元用の書き出し）も使う、厳密な base64。
-pub(super) use base64::{decode as decode_base64, encode as encode_base64};
+/// テストで使う、厳密な base64 の読み方。
+#[cfg(test)]
+pub(super) use base64::decode as decode_base64;
+/// 復元用の書き出しも使う base64 の書き方。
+pub(super) use base64::encode as encode_base64;
 
 /// 1 つの MIME の種類のデータ。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

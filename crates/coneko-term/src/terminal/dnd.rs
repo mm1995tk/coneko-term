@@ -35,15 +35,23 @@
 //! - 分けて送られたペイロード（`m=1`）は、そろってから 1 つとして扱う。最初のパケットの
 //!   鍵だけを使う。別の `t` のパケットが割り込んだら、途中のものを捨てる。
 //! - 知らない `t`・不正な鍵・不正な数は捨てる。
+//!
+//! パケットの読み方（キー・数・`t` の読み方）とバイト列の書き方は、コーデック（`coneko_term_codec::dnd`）が
+//! 受け持つ。ここは、パケットをまたぐ状態・上限・どの誤りを返すかの判断・イベントだけを持つ。
+//!
+//! 書き出すバイト列は、どのメソッドも引数の `out` に書く。PTY からの入力で出たもの（問い合わせの返事・断り）
+//! と、呼ぶ側の公開のメソッドで出たものは、渡す `out` で分ける（前者は返事の予算を通す。`State` を参照）。
 
 use std::collections::{HashMap, HashSet};
 
-use super::clipboard::{decode_base64, encode_base64};
+use coneko_term_codec::dnd::{
+    self as codec, DragNotice, EventType, Meta, OfferSwitch, Packet, RejectedRequest, RequestKeys,
+};
+pub use coneko_term_codec::dnd::{
+    DndError, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
+    DragImageFormat, DropForm, DropRequest,
+};
 
-/// 1 つのパケットのペイロードの大きさの上限（符号化後、バイト）。
-const CHUNK: usize = 4096;
-/// 分けて送る生のデータの大きさ（base64 にすると `CHUNK` になる）。
-const RAW_CHUNK: usize = CHUNK / 4 * 3;
 /// 先に送るデータの合計の上限（バイト）。仕様は 64 MB 以上を受けることを求める。
 pub(super) const MAX_PRESENT_BYTES: usize = 64 * 1024 * 1024;
 /// ドラッグの画像の合計の上限（バイト）。
@@ -64,170 +72,6 @@ pub(super) const MAX_PENDING: usize = 64;
 const MAX_MACHINE_ID: usize = 256;
 /// エラーの説明の長さの上限（字）。
 const MAX_DESCRIPTION: usize = 256;
-
-/// ドラッグの位置。セルは左上が (0, 0)。画素は左上からのずれ。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DndLocation {
-    /// セルの x。
-    pub x: i32,
-    /// セルの y。
-    pub y: i32,
-    /// 画素の x。
-    pub pixel_x: i32,
-    /// 画素の y。
-    pub pixel_y: i32,
-}
-
-/// ドロップやドラッグの操作。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DndOperation {
-    /// コピー（1）。
-    Copy,
-    /// 移動（2）。
-    Move,
-}
-
-impl DndOperation {
-    fn code(self) -> u8 {
-        match self {
-            DndOperation::Copy => 1,
-            DndOperation::Move => 2,
-        }
-    }
-
-    fn from_code(code: i32) -> Option<Option<DndOperation>> {
-        match code {
-            0 => Some(None),
-            1 => Some(Some(DndOperation::Copy)),
-            2 => Some(Some(DndOperation::Move)),
-            _ => None,
-        }
-    }
-}
-
-/// 許す操作の組（1 が copy、2 が move、3 が両方）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DndOperations {
-    /// コピーを許す。
-    pub copy: bool,
-    /// 移動を許す。
-    pub r#move: bool,
-}
-
-impl DndOperations {
-    /// 仕様の数（1・2・3）から。0 や知らない値は `None`。
-    pub fn from_bits(bits: u8) -> Option<DndOperations> {
-        match bits {
-            1..=3 => Some(DndOperations {
-                copy: bits & 1 != 0,
-                r#move: bits & 2 != 0,
-            }),
-            _ => None,
-        }
-    }
-
-    /// 仕様の数（1・2・3、どちらも許さないなら 0）。
-    pub fn bits(self) -> u8 {
-        self.copy as u8 | (self.r#move as u8) << 1
-    }
-}
-
-/// ターミナルが答えるエラー（POSIX の記号名）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum DndError {
-    /// 無い。
-    Enoent,
-    /// 不正。
-    Einval,
-    /// 知らないエラー。
-    Eunknown,
-    /// 許されない。
-    Eperm,
-    /// 入出力のエラー。
-    Eio,
-    /// 頼みが多すぎる。
-    Emfile,
-    /// 資源が足りない。
-    Enomem,
-    /// 大きすぎる。
-    Efbig,
-}
-
-impl DndError {
-    fn code(self) -> &'static str {
-        match self {
-            DndError::Enoent => "ENOENT",
-            DndError::Einval => "EINVAL",
-            DndError::Eunknown => "EUNKNOWN",
-            DndError::Eperm => "EPERM",
-            DndError::Eio => "EIO",
-            DndError::Emfile => "EMFILE",
-            DndError::Enomem => "ENOMEM",
-            DndError::Efbig => "EFBIG",
-        }
-    }
-}
-
-/// ドロップされたデータの頼み。鍵は仕様の `x`・`y`・`Y`。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DropRequest {
-    /// `t=r:x=idx`: 落とされた一覧の `index` 番目（1 始まり）の MIME の種類のデータ。
-    Data {
-        /// 1 始まりの番号。
-        index: u32,
-    },
-    /// `t=r:x=idx:y=subidx`: `text/uri-list`（`index` 番目の種類）の `sub_index` 番目の項目
-    /// （遠くの機械からのドロップ）。
-    Entry {
-        /// `text/uri-list` の、MIME の種類の中の番号（1 始まり）。
-        index: u32,
-        /// 一覧の中の項目の番号（1 始まり）。
-        sub_index: u32,
-    },
-    /// `t=r:Y=handle:x=num`: ディレクトリ（`handle`）の `index` 番目（1 始まり）の項目。
-    DirEntry {
-        /// ディレクトリの handle。
-        handle: u32,
-        /// ディレクトリの中の番号（1 始まり）。
-        index: u32,
-    },
-    /// `t=r:Y=handle`: ディレクトリを読み終えた。handle を捨ててよい。
-    DirClose {
-        /// ディレクトリの handle。
-        handle: u32,
-    },
-}
-
-/// データの答えの形（`X` 鍵）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DropForm {
-    /// MIME の種類のデータ（[`DropRequest::Data`] への答え）。`remote` が真なら、送り元が別の
-    /// 機械（`X=1`、`text/uri-list` の答えにだけ付ける）。
-    Mime {
-        /// 送り元が、プログラムとは別の機械か。
-        remote: bool,
-    },
-    /// 普通のファイルの中身。
-    File,
-    /// シンボリックリンク。データはリンク先。
-    Symlink,
-    /// ディレクトリ。データは、中の項目を NUL で区切った一覧。`u32` は handle（0 と 1 以外）。
-    Directory(u32),
-}
-
-/// 画像の形式（`y` 鍵）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DragImageFormat {
-    /// 24 ビットの RGB（sRGB）。
-    Rgb,
-    /// 32 ビットの RGBA（sRGB）。
-    Rgba,
-    /// PNG。
-    Png,
-    /// UTF-8 のテキスト。ターミナルが描く。
-    Text,
-}
 
 /// ドラッグの画像（サムネイル）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -259,28 +103,6 @@ pub struct DragOffer {
     pub image: Option<u32>,
     /// `t=o:x=1` で渡された、プログラムの機械の ID。
     pub machine_id: Option<String>,
-}
-
-/// 遠くの機械へのドラッグで、プログラムが返した項目の形（`X` 鍵）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DragEntryForm {
-    /// 普通のファイルの中身。
-    File,
-    /// シンボリックリンク。データはリンク先。
-    Symlink,
-    /// ディレクトリ。データは、中の項目を NUL で区切った一覧。`u32` は handle。
-    Directory(u32),
-}
-
-/// 遠くの機械へのドラッグで、項目を指す鍵（仕様の `x`・`y`・`Y`）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DragEntryKey {
-    /// `text/uri-list` の中の番号（1 始まり）。
-    pub index: u32,
-    /// ディレクトリの中の項目の番号（1 始まり）。トップの項目なら 0。
-    pub sub_index: u32,
-    /// 親のディレクトリの handle。トップの項目なら 0。
-    pub parent: u32,
 }
 
 /// OSC 72 から出るイベント。
@@ -364,54 +186,6 @@ pub enum DndEvent {
     },
 }
 
-// ---- 鍵 ----
-
-/// 1 つのパケットの鍵。
-#[derive(Clone, Debug, Default)]
-struct Meta {
-    kind: char,
-    kind_given: bool,
-    more: bool,
-    id: u32,
-    op: Option<i32>,
-    x: Option<i32>,
-    y: Option<i32>,
-    big_x: Option<i32>,
-    big_y: Option<i32>,
-}
-
-impl Meta {
-    /// 読めない数があれば `None`。
-    fn parse(meta: &str) -> Option<Meta> {
-        let mut m = Meta {
-            kind: 'a',
-            ..Meta::default()
-        };
-        for kv in meta.split(':') {
-            let Some((k, v)) = kv.split_once('=') else {
-                continue;
-            };
-            let int = || v.parse::<i64>().ok().and_then(|n| i32::try_from(n).ok());
-            match k {
-                "t" => {
-                    let mut cs = v.chars();
-                    m.kind = cs.next().filter(|_| cs.next().is_none())?;
-                    m.kind_given = true;
-                }
-                "m" => m.more = v == "1",
-                "i" => m.id = u32::try_from(int()?).ok()?,
-                "o" => m.op = Some(int()?),
-                "x" => m.x = Some(int()?),
-                "y" => m.y = Some(int()?),
-                "X" => m.big_x = Some(int()?),
-                "Y" => m.big_y = Some(int()?),
-                _ => {}
-            }
-        }
-        Some(m)
-    }
-}
-
 /// 分けて送られている途中のパケット。
 #[derive(Debug)]
 struct Chain {
@@ -492,7 +266,6 @@ struct ActiveDrag {
 pub(super) struct Dnd {
     chain: Option<Chain>,
     events: Vec<DndEvent>,
-    out: Vec<u8>,
     // 受ける側
     accepting: bool,
     accept_mimes: Vec<String>,
@@ -519,8 +292,10 @@ fn valid_mime(m: &str) -> bool {
 
 /// 空白で区切った MIME の一覧。多すぎれば `Efbig`、UTF-8 でない・不正な種類があれば `Einval`。
 fn parse_mimes(payload: &[u8]) -> Result<Vec<String>, DndError> {
-    let text = std::str::from_utf8(payload).map_err(|_| DndError::Einval)?;
-    let mimes: Vec<String> = text.split_ascii_whitespace().map(str::to_string).collect();
+    let mimes: Vec<String> = codec::mime_types(payload)
+        .ok_or(DndError::Einval)?
+        .map(str::to_string)
+        .collect();
     if mimes.len() > MAX_MIMES {
         return Err(DndError::Efbig);
     }
@@ -530,36 +305,10 @@ fn parse_mimes(payload: &[u8]) -> Result<Vec<String>, DndError> {
     Ok(mimes)
 }
 
-/// 詰め物が無くてもよい base64（仕様）を戻す。
-fn decode(payload: &[u8]) -> Option<Vec<u8>> {
-    let mut v = payload.to_vec();
-    while v.last() == Some(&b'=') {
-        v.pop();
-    }
-    match v.len() % 4 {
-        1 => return None,
-        2 => v.extend_from_slice(b"=="),
-        3 => v.push(b'='),
-        _ => {}
-    }
-    decode_base64(&v)
-}
-
 /// `POSIX の記号名[:説明]`。
 fn parse_error(payload: &[u8]) -> (String, String) {
-    let text = String::from_utf8_lossy(payload);
-    let (name, desc) = text.split_once(':').unwrap_or((&text, ""));
-    let name: String = name
-        .chars()
-        .filter(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
-        .take(32)
-        .collect();
-    let name = if name.is_empty() {
-        "EUNKNOWN".to_string()
-    } else {
-        name
-    };
-    (name, clean_text(desc, MAX_DESCRIPTION))
+    let (name, description) = codec::error_payload(payload);
+    (name, clean_text(&description, MAX_DESCRIPTION))
 }
 
 fn parse_machine_id(payload: &[u8]) -> Option<String> {
@@ -568,86 +317,29 @@ fn parse_machine_id(payload: &[u8]) -> Option<String> {
         .then(|| s.to_string())
 }
 
-// ---- PTY へ出す ----
-
-/// `ESC ] 72 ; 鍵 [:i=…] [; 中身] ESC `。
-fn packet(out: &mut Vec<u8>, meta: &str, id: u32, payload: &str) {
-    out.extend_from_slice(b"\x1b]72;");
-    out.extend_from_slice(meta.as_bytes());
-    if id != 0 {
-        out.extend_from_slice(format!(":i={id}").as_bytes());
-    }
-    if !payload.is_empty() {
-        out.push(b';');
-        out.extend_from_slice(payload.as_bytes());
-    }
-    out.extend_from_slice(b"\x1b\\");
-}
-
-/// テキストを、4096 バイトを超えるなら `m=1` で分けて出す。
-fn text_packets(out: &mut Vec<u8>, meta: &str, id: u32, text: &str) {
-    if text.len() <= CHUNK {
-        packet(out, meta, id, text);
-        return;
-    }
-    let mut rest = text;
-    while !rest.is_empty() {
-        let mut n = rest.len().min(CHUNK);
-        while !rest.is_char_boundary(n) {
-            n -= 1;
-        }
-        let (head, tail) = rest.split_at(n);
-        let more = if tail.is_empty() { 0 } else { 1 };
-        packet(out, &format!("{meta}:m={more}"), id, head);
-        rest = tail;
-    }
-}
-
-/// データを base64 にして `m=1` で分け、終わりに空の `m=0` を出す。
-fn data_packets(out: &mut Vec<u8>, meta: &str, id: u32, data: &[u8]) {
-    for chunk in data.chunks(RAW_CHUNK) {
-        packet(out, &format!("{meta}:m=1"), id, &encode_base64(chunk));
-    }
-    packet(out, &format!("{meta}:m=0"), id, "");
-}
-
-fn error_payload(e: DndError, description: &str) -> String {
-    let d = clean_text(description, MAX_DESCRIPTION);
-    if d.is_empty() {
-        e.code().to_string()
-    } else {
-        format!("{}:{d}", e.code())
-    }
-}
-
-fn request_keys(req: &DropRequest) -> String {
-    match *req {
-        DropRequest::Data { index } => format!("x={index}"),
-        DropRequest::Entry { index, sub_index } => format!("x={index}:y={sub_index}"),
-        DropRequest::DirEntry { handle, index } => format!("Y={handle}:x={index}"),
-        DropRequest::DirClose { handle } => format!("Y={handle}"),
-    }
-}
-
 fn mimes_text(mimes: &[String]) -> String {
-    mimes
-        .iter()
-        .filter(|m| valid_mime(m))
-        .take(MAX_MIMES)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(" ")
+    codec::join_mime_types(
+        mimes
+            .iter()
+            .filter(|m| valid_mime(m))
+            .take(MAX_MIMES)
+            .map(String::as_str),
+    )
+}
+
+/// 分けて送られるペイロード 1 つの上限。
+fn chain_cap(meta: &Meta) -> usize {
+    if meta.carries_data() {
+        MAX_DATA_CHAIN
+    } else {
+        MAX_TEXT_CHAIN
+    }
 }
 
 impl Dnd {
     /// 溜まったイベントを渡す。
     pub(super) fn take_events(&mut self) -> Vec<DndEvent> {
         std::mem::take(&mut self.events)
-    }
-
-    /// 溜まった PTY へのバイト列を渡す。
-    pub(super) fn take_out(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.out)
     }
 
     /// 全部捨てる（リセット）。受け付けていた・申し出ていたなら、それを知らせる。
@@ -671,31 +363,21 @@ impl Dnd {
 
     // ---- PTY から ----
 
-    /// `OSC 72 ;` のあとの `鍵 ; 中身` を処理する。
-    pub(super) fn osc(&mut self, rest: &[u8]) {
-        let (meta, payload) = match rest.iter().position(|&b| b == b';') {
-            Some(i) => (&rest[..i], &rest[i + 1..]),
-            None => (rest, &[][..]),
-        };
-        let Some(meta) = std::str::from_utf8(meta).ok().and_then(Meta::parse) else {
-            return;
-        };
-        if meta.kind == 'q' {
+    /// パケット 1 つを処理する。PTY への返事は `replies` に書く。
+    pub(super) fn packet(&mut self, packet: Packet<'_>, replies: &mut Vec<u8>) {
+        let Packet { meta, payload } = packet;
+        if meta.event_type() == Some(EventType::Query) {
             // 問い合わせは、分けて送られている途中でもよい。
-            let mut m = String::from("t=q");
-            if meta.id != 0 {
-                m.push_str(&format!(":i={}", meta.id));
-            }
-            packet(&mut self.out, &m, 0, "");
+            codec::write_query_reply(replies, meta.id);
             return;
         }
         if let Some(chain) = &mut self.chain {
             if !meta.kind_given || meta.kind == chain.meta.kind {
-                if chain.payload.len() + payload.len() > chain_cap(chain.meta.kind) {
-                    let kind = chain.meta.kind;
+                if chain.payload.len() + payload.len() > chain_cap(&chain.meta) {
+                    let carries_data = chain.meta.carries_data();
                     self.chain = None;
-                    if matches!(kind, 'p' | 'e' | 'k') {
-                        self.fail_drag(DndError::Efbig);
+                    if carries_data {
+                        self.fail_drag(replies, DndError::Efbig);
                     }
                     return;
                 }
@@ -703,7 +385,7 @@ impl Dnd {
                 if !meta.more {
                     let chain = self.chain.take().expect("chain");
                     // 最後のパケットが空なら、データの終わりの印。
-                    self.process(chain.meta, chain.payload, payload.is_empty());
+                    self.process(chain.meta, &chain.payload, payload.is_empty(), replies);
                 }
                 return;
             }
@@ -711,9 +393,9 @@ impl Dnd {
             self.chain = None;
         }
         if meta.more {
-            if payload.len() > chain_cap(meta.kind) {
-                if matches!(meta.kind, 'p' | 'e' | 'k') {
-                    self.fail_drag(DndError::Efbig);
+            if payload.len() > chain_cap(&meta) {
+                if meta.carries_data() {
+                    self.fail_drag(replies, DndError::Efbig);
                 }
                 return;
             }
@@ -723,22 +405,22 @@ impl Dnd {
             });
             return;
         }
-        self.process(meta, payload.to_vec(), payload.is_empty());
+        self.process(meta, payload, payload.is_empty(), replies);
     }
 
     /// `ended`: 最後のパケットのペイロードが空だった（データの終わりの印）。
-    fn process(&mut self, meta: Meta, payload: Vec<u8>, ended: bool) {
-        match meta.kind {
-            'a' => self.accept(&meta, &payload),
-            'A' => self.stop_accepting(),
-            'm' => self.drop_response(&meta, &payload),
-            'r' => self.drop_request(&meta),
-            'o' => self.offer(&meta, &payload),
-            'p' => self.present(&meta, &payload, ended),
-            'P' => self.drag_command(&meta),
-            'e' => self.drag_data(&meta, &payload, ended),
-            'E' => self.drag_error_from_client(&meta, &payload),
-            'k' => self.drag_entry(&meta, &payload, ended),
+    fn process(&mut self, meta: Meta, payload: &[u8], ended: bool, out: &mut Vec<u8>) {
+        match meta.event_type() {
+            Some(EventType::AcceptDrops) => self.accept(&meta, payload),
+            Some(EventType::StopAcceptingDrops) => self.stop_accepting(),
+            Some(EventType::DropMove) => self.drop_response(&meta, payload),
+            Some(EventType::RequestData) => self.drop_request(&meta, out),
+            Some(EventType::Offer) => self.offer(&meta, payload, out),
+            Some(EventType::PresentData) => self.present(&meta, payload, ended, out),
+            Some(EventType::DragImage) => self.drag_command(&meta, out),
+            Some(EventType::OfferEvent) => self.drag_data(&meta, payload, ended, out),
+            Some(EventType::OfferError) => self.drag_error_from_client(&meta, payload, out),
+            Some(EventType::RemoteData) => self.drag_entry(&meta, payload, ended, out),
             _ => {}
         }
     }
@@ -749,7 +431,7 @@ impl Dnd {
         if meta.id != 0 {
             self.accept_id = meta.id;
         }
-        if meta.x == Some(1) {
+        if meta.is_machine_id() {
             // 機械の ID だけを渡すパケット。
             if let Some(id) = parse_machine_id(payload) {
                 self.machine_id = Some(id);
@@ -780,7 +462,7 @@ impl Dnd {
         if !self.accepting || self.session.phase != Phase::Over {
             return;
         }
-        let Some(operation) = DndOperation::from_code(meta.op.unwrap_or(0)) else {
+        let Some(operation) = meta.drop_operation() else {
             return;
         };
         let mimes = if payload.is_empty() {
@@ -796,27 +478,23 @@ impl Dnd {
     }
 
     /// 受ける側の `t=R`。
-    fn drop_error(&mut self, keys: &str, e: DndError, description: &str) {
-        let meta = if keys.is_empty() {
-            "t=R".to_string()
-        } else {
-            format!("t=R:{keys}")
-        };
-        packet(
-            &mut self.out,
-            &meta,
+    fn drop_error(&self, out: &mut Vec<u8>, keys: RequestKeys, e: DndError, description: &str) {
+        codec::write_drop_error(
+            out,
+            keys,
             self.accept_id,
-            &error_payload(e, description),
+            e,
+            &clean_text(description, MAX_DESCRIPTION),
         );
     }
 
     /// `t=r:o=operation`: プログラムがドロップを読み終えた。
-    fn drop_finish(&mut self, meta: &Meta) {
+    fn drop_finish(&mut self, meta: &Meta, out: &mut Vec<u8>) {
         if self.session.phase != Phase::Dropped {
-            self.drop_error("", DndError::Eperm, "");
+            self.drop_error(out, RequestKeys::None, DndError::Eperm, "");
             return;
         }
-        let operation = DndOperation::from_code(meta.op.unwrap_or(0)).unwrap_or(None);
+        let operation = meta.drop_operation().unwrap_or(None);
         self.session = Session::default();
         self.events.push(DndEvent::DropFinished { operation });
     }
@@ -831,7 +509,7 @@ impl Dnd {
         let is_list = |index: u32| {
             s.dropped
                 .get(index as usize - 1)
-                .is_some_and(|m| m == "text/uri-list")
+                .is_some_and(|m| codec::is_uri_list(m))
         };
         match *req {
             DropRequest::Data { index } => {
@@ -867,22 +545,22 @@ impl Dnd {
         Ok(())
     }
 
-    fn drop_request(&mut self, meta: &Meta) {
-        // 終わり: `t=r:o=operation`。
-        if meta.x.is_none() && meta.big_y.is_none() {
-            self.drop_finish(meta);
-            return;
-        }
+    fn drop_request(&mut self, meta: &Meta, out: &mut Vec<u8>) {
         let req = match DropRequest::from_meta(meta) {
-            Ok(r) => r,
-            Err(keys) => {
-                self.drop_error(&keys, DndError::Enoent, "");
+            // 終わり: `t=r:o=operation`。
+            None => {
+                self.drop_finish(meta, out);
+                return;
+            }
+            Some(Ok(r)) => r,
+            Some(Err(rejected)) => {
+                self.reject_request(out, rejected);
                 return;
             }
         };
-        let keys = request_keys(&req);
+        let keys = RequestKeys::Request(req);
         if let Err(e) = self.check_request(&req) {
-            self.drop_error(&keys, e, "");
+            self.drop_error(out, keys, e, "");
             return;
         }
         if matches!(req, DropRequest::DirClose { .. }) {
@@ -891,13 +569,18 @@ impl Dnd {
         }
         if self.session.pending >= MAX_PENDING {
             // 頼みが多すぎる: 断ってドロップを終わらせる（仕様）。
-            self.drop_error(&keys, DndError::Emfile, "");
+            self.drop_error(out, keys, DndError::Emfile, "");
             self.session = Session::default();
             self.events.push(DndEvent::DropFinished { operation: None });
             return;
         }
         self.session.pending += 1;
         self.events.push(DndEvent::DropRequest(req));
+    }
+
+    /// 組めなかった頼みを、届いたキーを付けて断る。
+    fn reject_request(&self, out: &mut Vec<u8>, rejected: RejectedRequest) {
+        self.drop_error(out, RequestKeys::Rejected(rejected), DndError::Enoent, "");
     }
 
     // ---- 受ける側: GUI から ----
@@ -914,16 +597,9 @@ impl Dnd {
         self.machine_id.as_deref()
     }
 
-    fn drop_packet(&mut self, kind: char, loc: DndLocation, op: u8, mimes: &str) {
-        let meta = format!(
-            "t={kind}:x={}:y={}:X={}:Y={}:o={op}",
-            loc.x, loc.y, loc.pixel_x, loc.pixel_y
-        );
-        text_packets(&mut self.out, &meta, self.accept_id, mimes);
-    }
-
     pub(super) fn drop_move(
         &mut self,
+        out: &mut Vec<u8>,
         loc: DndLocation,
         mimes: &[String],
         allowed: DndOperations,
@@ -943,27 +619,29 @@ impl Dnd {
             String::new()
         };
         self.session.announced = valid;
-        self.drop_packet('m', loc, allowed.bits(), &text);
+        codec::write_drop_position(out, false, loc, allowed, self.accept_id, &text);
         true
     }
 
-    pub(super) fn drop_leave(&mut self) -> bool {
+    pub(super) fn drop_leave(&mut self, out: &mut Vec<u8>) -> bool {
         if !self.accepting || self.session.phase != Phase::Over {
             return false;
         }
         self.session = Session::default();
-        let loc = DndLocation {
-            x: -1,
-            y: -1,
-            pixel_x: 0,
-            pixel_y: 0,
-        };
-        self.drop_packet('m', loc, 0, "");
+        codec::write_drop_position(
+            out,
+            false,
+            DndLocation::LEFT_WINDOW,
+            DndOperations::default(),
+            self.accept_id,
+            "",
+        );
         true
     }
 
     pub(super) fn drop_drop(
         &mut self,
+        out: &mut Vec<u8>,
         loc: DndLocation,
         mimes: &[String],
         allowed: DndOperations,
@@ -981,59 +659,56 @@ impl Dnd {
             from_self,
             ..Session::default()
         };
-        self.drop_packet('M', loc, allowed.bits(), &text);
+        codec::write_drop_position(out, true, loc, allowed, self.accept_id, &text);
         true
     }
 
     /// データの答え。ドロップの途中でなければ出さない。
-    pub(super) fn drop_data_reply(&mut self, req: &DropRequest, form: DropForm, data: &[u8]) {
+    pub(super) fn drop_data_reply(
+        &mut self,
+        out: &mut Vec<u8>,
+        req: &DropRequest,
+        form: DropForm,
+        data: &[u8],
+    ) {
         if self.session.phase != Phase::Dropped || matches!(req, DropRequest::DirClose { .. }) {
             return;
         }
-        let keys = request_keys(req);
-        let x = match form {
-            DropForm::Mime { remote: true } | DropForm::Symlink => ":X=1".to_string(),
-            DropForm::Mime { remote: false } | DropForm::File => String::new(),
-            DropForm::Directory(h) if h >= 2 => {
-                self.session.handles.insert(h);
-                format!(":X={h}")
-            }
-            DropForm::Directory(_) => {
-                self.drop_error_reply(req, DndError::Eio, "bad directory handle");
+        if let DropForm::Directory(h) = form {
+            if DropForm::is_reserved_handle(h) {
+                self.drop_error_reply(out, req, DndError::Eio, "bad directory handle");
                 return;
             }
-        };
+            self.session.handles.insert(h);
+        }
         self.session.pending = self.session.pending.saturating_sub(1);
-        data_packets(
-            &mut self.out,
-            &format!("t=r:{keys}{x}"),
-            self.accept_id,
-            data,
-        );
+        codec::write_drop_data(out, req, form, self.accept_id, data);
     }
 
-    pub(super) fn drop_error_reply(&mut self, req: &DropRequest, e: DndError, description: &str) {
+    pub(super) fn drop_error_reply(
+        &mut self,
+        out: &mut Vec<u8>,
+        req: &DropRequest,
+        e: DndError,
+        description: &str,
+    ) {
         if matches!(req, DropRequest::DirClose { .. }) {
             return;
         }
         self.session.pending = self.session.pending.saturating_sub(1);
-        self.drop_error(&request_keys(req), e, description);
+        self.drop_error(out, RequestKeys::Request(*req), e, description);
     }
 
     // ---- 始める側: プログラムから ----
 
-    /// 始める側の `t=E`。
-    fn drag_error_packet(&mut self, y: Option<i32>, payload: &str) {
-        let meta = match y {
-            Some(y) => format!("t=E:y={y}"),
-            None => "t=E".to_string(),
-        };
-        packet(&mut self.out, &meta, self.offer_id, payload);
+    /// 始める側の `t=E`（説明なし）。
+    fn drag_error_packet(&self, out: &mut Vec<u8>, y: Option<i32>, e: DndError) {
+        codec::write_drag_error(out, y, self.offer_id, e, "");
     }
 
     /// エラーを返して、ドラッグを捨てる。
-    fn fail_drag(&mut self, e: DndError) {
-        self.drag_error_packet(None, e.code());
+    fn fail_drag(&mut self, out: &mut Vec<u8>, e: DndError) {
+        self.drag_error_packet(out, None, e);
         self.cancel_drag();
     }
 
@@ -1047,12 +722,12 @@ impl Dnd {
         }
     }
 
-    fn offer(&mut self, meta: &Meta, payload: &[u8]) {
+    fn offer(&mut self, meta: &Meta, payload: &[u8], out: &mut Vec<u8>) {
         if meta.id != 0 {
             self.offer_id = meta.id;
         }
-        match meta.x {
-            Some(1) => {
+        match meta.offer_switch() {
+            Some(OfferSwitch::Enable) => {
                 self.offers = true;
                 self.gesture = false;
                 self.drag = Drag::Idle;
@@ -1062,7 +737,7 @@ impl Dnd {
                 });
                 return;
             }
-            Some(2) => {
+            Some(OfferSwitch::Disable) => {
                 self.gesture = false;
                 self.drag = Drag::Idle;
                 self.offer_machine_id = None;
@@ -1071,29 +746,26 @@ impl Dnd {
                 }
                 return;
             }
-            _ => {}
+            None => {}
         }
         // 申し出。身振りの知らせ（`drag_gesture`）のあとの 1 回だけ受ける。
         if !self.offers || !std::mem::take(&mut self.gesture) || !matches!(self.drag, Drag::Idle) {
-            self.drag_error_packet(None, DndError::Eperm.code());
+            self.drag_error_packet(out, None, DndError::Eperm);
             return;
         }
-        let Some(operations) = u8::try_from(meta.op.unwrap_or(0))
-            .ok()
-            .and_then(DndOperations::from_bits)
-        else {
-            self.drag_error_packet(None, DndError::Einval.code());
+        let Some(operations) = meta.offered_operations() else {
+            self.drag_error_packet(out, None, DndError::Einval);
             return;
         };
         let mimes = match parse_mimes(payload) {
             Ok(m) => m,
             Err(e) => {
-                self.drag_error_packet(None, e.code());
+                self.drag_error_packet(out, None, e);
                 return;
             }
         };
         if mimes.is_empty() {
-            self.drag_error_packet(None, DndError::Einval.code());
+            self.drag_error_packet(out, None, DndError::Einval);
             return;
         }
         self.drag = Drag::Building(Builder {
@@ -1109,40 +781,34 @@ impl Dnd {
 
     /// 画像が形式どおりか。生のデータは大きさが幅 × 高さ × 1 画素の大きさに合うこと。
     fn image_valid(img: &DragImage) -> bool {
-        match img.format {
-            DragImageFormat::Rgb => {
-                u64::from(img.width) * u64::from(img.height) * 3 == img.data.len() as u64
-            }
-            DragImageFormat::Rgba => {
-                u64::from(img.width) * u64::from(img.height) * 4 == img.data.len() as u64
-            }
-            DragImageFormat::Text => std::str::from_utf8(&img.data).is_ok(),
-            _ => true,
+        match img.format.bytes_per_pixel() {
+            Some(n) => u64::from(img.width) * u64::from(img.height) * n == img.data.len() as u64,
+            None => img.format != DragImageFormat::Text || std::str::from_utf8(&img.data).is_ok(),
         }
     }
 
     /// `t=p`: 先に送るデータと画像。データは何度かに分けて来てよく、空のパケットが終わりの印
     /// （kitty の dnd kitten は、データのあとに空のパケットを別に送る）。送られた順につなげる。
-    fn present(&mut self, meta: &Meta, payload: &[u8], ended: bool) {
+    fn present(&mut self, meta: &Meta, payload: &[u8], ended: bool, out: &mut Vec<u8>) {
         let Drag::Building(b) = &mut self.drag else {
-            self.drag_error_packet(None, DndError::Eperm.code());
+            self.drag_error_packet(out, None, DndError::Eperm);
             return;
         };
-        let Some(bytes) = decode(payload) else {
-            self.fail_drag(DndError::Einval);
+        let Some(bytes) = codec::decode(payload) else {
+            self.fail_drag(out, DndError::Einval);
             return;
         };
         let idx = meta.x.unwrap_or(0);
         if idx >= 0 {
             let Some(slot) = b.data.get_mut(idx as usize) else {
-                self.fail_drag(DndError::Einval);
+                self.fail_drag(out, DndError::Einval);
                 return;
             };
             // 空のパケットだけでも、空のデータとして枠を作る。
             slot.get_or_insert_with(Vec::new).extend_from_slice(&bytes);
             b.data_total += bytes.len();
             if b.data_total > MAX_PRESENT_BYTES {
-                self.fail_drag(DndError::Efbig);
+                self.fail_drag(out, DndError::Efbig);
             }
             return;
         }
@@ -1150,67 +816,60 @@ impl Dnd {
         let n = idx.unsigned_abs() as usize;
         b.image_total += bytes.len();
         if b.image_total > MAX_IMAGE_BYTES {
-            self.fail_drag(DndError::Efbig);
+            self.fail_drag(out, DndError::Efbig);
             return;
         }
         if n != 0 && n == b.images.len() {
             let img = &mut b.images[n - 1];
             img.data.extend_from_slice(&bytes);
             if ended && !Self::image_valid(img) {
-                self.fail_drag(DndError::Einval);
+                self.fail_drag(out, DndError::Einval);
             }
             return;
         }
         if n != b.images.len() + 1 || b.images.last().is_some_and(|i| !Self::image_valid(i)) {
-            self.fail_drag(DndError::Einval);
+            self.fail_drag(out, DndError::Einval);
             return;
         }
         if b.images.len() >= MAX_IMAGES {
-            self.fail_drag(DndError::Efbig);
+            self.fail_drag(out, DndError::Efbig);
             return;
         }
         let (Some(width), Some(height)) = (
-            meta.big_x.and_then(|v| u32::try_from(v).ok()),
-            meta.big_y.and_then(|v| u32::try_from(v).ok()),
+            meta.pixel_x.and_then(|v| u32::try_from(v).ok()),
+            meta.pixel_y.and_then(|v| u32::try_from(v).ok()),
         ) else {
-            self.fail_drag(DndError::Einval);
+            self.fail_drag(out, DndError::Einval);
             return;
         };
-        let format = match meta.y.unwrap_or(0) {
-            24 => DragImageFormat::Rgb,
-            32 => DragImageFormat::Rgba,
-            100 => DragImageFormat::Png,
-            0 => DragImageFormat::Text,
-            _ => {
-                self.fail_drag(DndError::Einval);
-                return;
-            }
-        };
-        let opacity = meta.op.unwrap_or(0);
-        if !(0..=1024).contains(&opacity) {
-            self.fail_drag(DndError::Einval);
+        let Some(format) = DragImageFormat::from_code(meta.y) else {
+            self.fail_drag(out, DndError::Einval);
             return;
-        }
+        };
+        let Some(opacity) = codec::opacity(meta.operation) else {
+            self.fail_drag(out, DndError::Einval);
+            return;
+        };
         let img = DragImage {
             format,
             width,
             height,
-            opacity: opacity as u32,
+            opacity,
             data: bytes,
         };
         if ended && !Self::image_valid(&img) {
-            self.fail_drag(DndError::Einval);
+            self.fail_drag(out, DndError::Einval);
             return;
         }
         b.images.push(img);
     }
 
-    fn drag_command(&mut self, meta: &Meta) {
+    fn drag_command(&mut self, meta: &Meta, out: &mut Vec<u8>) {
         let idx = meta.x.unwrap_or(0);
         match &mut self.drag {
-            Drag::Building(b) if idx == -1 => {
+            Drag::Building(b) if meta.starts_drag() => {
                 if !b.images.iter().all(Self::image_valid) {
-                    self.fail_drag(DndError::Einval);
+                    self.fail_drag(out, DndError::Einval);
                     return;
                 }
                 let image = b.image.or(if b.images.is_empty() { None } else { Some(0) });
@@ -1233,12 +892,12 @@ impl Dnd {
                     .ok()
                     .filter(|&i| (i as usize) < b.images.len());
             }
-            Drag::Active(a) if idx != -1 => {
+            Drag::Active(a) if !meta.starts_drag() => {
                 // 範囲外の番号は、画像を外す。
                 let index = u32::try_from(idx).ok().filter(|&i| (i as usize) < a.images);
                 self.events.push(DndEvent::DragImage { index });
             }
-            Drag::Idle => self.drag_error_packet(None, DndError::Eperm.code()),
+            Drag::Idle => self.drag_error_packet(out, None, DndError::Eperm),
             // 始まったあとの `t=P:x=-1`、答えを待つ間の画像の変更: 黙って捨てる。
             _ => {}
         }
@@ -1246,18 +905,18 @@ impl Dnd {
 
     /// `t=e:y=idx`: 頼んだデータ。何度かに分けて来てよく、空のパケットが終わりの印。
     /// そろってから 1 つの [`DndEvent::DragData`] にする。`y` が無ければ 0。
-    fn drag_data(&mut self, meta: &Meta, payload: &[u8], ended: bool) {
+    fn drag_data(&mut self, meta: &Meta, payload: &[u8], ended: bool, out: &mut Vec<u8>) {
         let Drag::Active(a) = &mut self.drag else {
             // 始まる前の `t=e` は不正（仕様）。
-            self.fail_drag(DndError::Einval);
+            self.fail_drag(out, DndError::Einval);
             return;
         };
         let y = meta.y.unwrap_or(0);
         let Some(index) = u32::try_from(y).ok().filter(|&i| (i as usize) < a.mimes) else {
-            self.drag_error_packet(Some(y), DndError::Einval.code());
+            self.drag_error_packet(out, Some(y), DndError::Einval);
             return;
         };
-        let Some(bytes) = decode(payload) else {
+        let Some(bytes) = codec::decode(payload) else {
             a.data.remove(&index);
             self.events.push(DndEvent::DragDataError {
                 index,
@@ -1268,7 +927,7 @@ impl Dnd {
         };
         a.buffered += bytes.len();
         if a.buffered > MAX_PRESENT_BYTES {
-            self.fail_drag(DndError::Efbig);
+            self.fail_drag(out, DndError::Efbig);
             return;
         }
         a.data.entry(index).or_default().extend_from_slice(&bytes);
@@ -1279,7 +938,7 @@ impl Dnd {
         }
     }
 
-    fn drag_error_from_client(&mut self, meta: &Meta, payload: &[u8]) {
+    fn drag_error_from_client(&mut self, meta: &Meta, payload: &[u8], out: &mut Vec<u8>) {
         let (error, description) = parse_error(payload);
         match (&mut self.drag, meta.y) {
             (Drag::Idle, _) => {}
@@ -1294,11 +953,11 @@ impl Dnd {
                         description,
                     });
                 } else {
-                    self.drag_error_packet(Some(y), DndError::Einval.code());
+                    self.drag_error_packet(out, Some(y), DndError::Einval);
                 }
             }
             (Drag::Building(_), _) => self.drag = Drag::Idle,
-            (Drag::Starting { .. } | Drag::Active(_), Some(-1)) => {
+            (Drag::Starting { .. } | Drag::Active(_), Some(_)) if meta.cancels_drag() => {
                 self.drag = Drag::Idle;
                 self.events.push(DndEvent::DragCanceled);
             }
@@ -1308,39 +967,36 @@ impl Dnd {
                     .push(DndEvent::DragAborted { error, description });
             }
             (Drag::Starting { .. } | Drag::Active(_), Some(_)) => {
-                self.fail_drag(DndError::Einval);
+                self.fail_drag(out, DndError::Einval);
             }
         }
     }
 
     /// `t=k`: 遠くの機械へのドラッグの項目。`t=e` と同じく、空のパケットが終わりの印。
-    fn drag_entry(&mut self, meta: &Meta, payload: &[u8], ended: bool) {
+    fn drag_entry(&mut self, meta: &Meta, payload: &[u8], ended: bool, out: &mut Vec<u8>) {
         let Drag::Active(a) = &mut self.drag else {
-            self.fail_drag(DndError::Einval);
+            self.fail_drag(out, DndError::Einval);
             return;
         };
         let u = |n: Option<i32>| n.and_then(|n| u32::try_from(n).ok());
         let Some(index) = u(meta.x).filter(|&i| i >= 1) else {
             return;
         };
-        let form = match meta.big_x.unwrap_or(0) {
-            0 => DragEntryForm::File,
-            1 => DragEntryForm::Symlink,
-            h if h > 1 => DragEntryForm::Directory(h as u32),
-            _ => return,
+        let Some(form) = DragEntryForm::from_code(meta.pixel_x) else {
+            return;
         };
         let key = DragEntryKey {
             index,
             sub_index: u(meta.y).unwrap_or(0),
-            parent: u(meta.big_y).unwrap_or(0),
+            parent: u(meta.pixel_y).unwrap_or(0),
         };
-        let Some(bytes) = decode(payload) else {
-            self.fail_drag(DndError::Einval);
+        let Some(bytes) = codec::decode(payload) else {
+            self.fail_drag(out, DndError::Einval);
             return;
         };
         a.buffered += bytes.len();
         if a.buffered > MAX_PRESENT_BYTES {
-            self.fail_drag(DndError::Efbig);
+            self.fail_drag(out, DndError::Efbig);
             return;
         }
         let slot = a
@@ -1368,21 +1024,17 @@ impl Dnd {
         self.offer_machine_id.as_deref()
     }
 
-    pub(super) fn drag_gesture(&mut self, loc: DndLocation) -> bool {
+    pub(super) fn drag_gesture(&mut self, out: &mut Vec<u8>, loc: DndLocation) -> bool {
         if !self.offers || !matches!(self.drag, Drag::Idle) || loc.x < 0 || loc.y < 0 {
             return false;
         }
         self.gesture = true;
-        let meta = format!(
-            "t=o:x={}:y={}:X={}:Y={}",
-            loc.x, loc.y, loc.pixel_x, loc.pixel_y
-        );
-        packet(&mut self.out, &meta, self.offer_id, "");
+        codec::write_drag_gesture(out, loc, self.offer_id);
         true
     }
 
     /// `DragStart` への答え（成功）。
-    pub(super) fn drag_started(&mut self) -> bool {
+    pub(super) fn drag_started(&mut self, out: &mut Vec<u8>) -> bool {
         let Drag::Starting { mimes, images } = self.drag else {
             return false;
         };
@@ -1391,17 +1043,23 @@ impl Dnd {
             images,
             ..ActiveDrag::default()
         });
-        self.drag_error_packet(None, "OK");
+        codec::write_drag_started(out, self.offer_id);
         true
     }
 
     /// `DragStart` への答え（失敗）、またはドラッグを止める。`t=E` を出して、ドラッグを捨てる。
-    pub(super) fn drag_error(&mut self, e: DndError, description: &str) -> bool {
+    pub(super) fn drag_error(&mut self, out: &mut Vec<u8>, e: DndError, description: &str) -> bool {
         if matches!(self.drag, Drag::Idle) {
             return false;
         }
         self.drag = Drag::Idle;
-        self.drag_error_packet(None, &error_payload(e, description));
+        codec::write_drag_error(
+            out,
+            None,
+            self.offer_id,
+            e,
+            &clean_text(description, MAX_DESCRIPTION),
+        );
         true
     }
 
@@ -1409,86 +1067,48 @@ impl Dnd {
         matches!(self.drag, Drag::Active(_))
     }
 
-    pub(super) fn drag_accepted(&mut self, index: u32) -> bool {
-        self.drag_event(&format!("x=1:y={index}"))
+    pub(super) fn drag_accepted(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
+        self.drag_notice(out, DragNotice::Accepted(index))
     }
 
-    pub(super) fn drag_action(&mut self, op: Option<DndOperation>) -> bool {
-        self.drag_event(&format!("x=2:o={}", op.map_or(0, DndOperation::code)))
+    pub(super) fn drag_action(&mut self, out: &mut Vec<u8>, op: Option<DndOperation>) -> bool {
+        self.drag_notice(out, DragNotice::ActionChanged(op))
     }
 
-    pub(super) fn drag_dropped(&mut self) -> bool {
-        self.drag_event("x=3")
+    pub(super) fn drag_dropped(&mut self, out: &mut Vec<u8>) -> bool {
+        self.drag_notice(out, DragNotice::Dropped)
     }
 
-    pub(super) fn drag_finished(&mut self, canceled: bool) -> bool {
-        if !self.drag_event(&format!("x=4:y={}", canceled as u8)) {
+    pub(super) fn drag_finished(&mut self, out: &mut Vec<u8>, canceled: bool) -> bool {
+        if !self.drag_notice(out, DragNotice::Finished { canceled }) {
             return false;
         }
         self.drag = Drag::Idle;
         true
     }
 
-    pub(super) fn drag_data_request(&mut self, index: u32) -> bool {
+    pub(super) fn drag_data_request(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
         let Drag::Active(a) = &self.drag else {
             return false;
         };
         let mimes = a.mimes;
-        (index as usize) < mimes && self.drag_event(&format!("x=5:y={index}"))
+        (index as usize) < mimes && self.drag_notice(out, DragNotice::DataRequest(index))
     }
 
-    fn drag_event(&mut self, keys: &str) -> bool {
+    fn drag_notice(&mut self, out: &mut Vec<u8>, notice: DragNotice) -> bool {
         if !self.drag_active() {
             return false;
         }
-        packet(&mut self.out, &format!("t=e:{keys}"), self.offer_id, "");
+        codec::write_drag_notice(out, notice, self.offer_id);
         true
     }
 
     /// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目を頼む。
-    pub(super) fn drag_entry_request(&mut self, index: u32) -> bool {
+    pub(super) fn drag_entry_request(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
         if !self.drag_active() || index == 0 {
             return false;
         }
-        packet(&mut self.out, &format!("t=k:x={index}"), self.offer_id, "");
+        codec::write_remote_request(out, index, self.offer_id);
         true
-    }
-}
-
-fn chain_cap(kind: char) -> usize {
-    if matches!(kind, 'p' | 'e' | 'k') {
-        MAX_DATA_CHAIN
-    } else {
-        MAX_TEXT_CHAIN
-    }
-}
-
-impl DropRequest {
-    /// `t=r` の鍵から頼みを組む（終わりの `t=r:o=O` は含まない）。組めなければ、答えに付ける鍵。
-    fn from_meta(meta: &Meta) -> Result<DropRequest, String> {
-        let positive = |n: Option<i32>| n.and_then(|n| u32::try_from(n).ok()).filter(|&n| n >= 1);
-        let handle = meta.big_y.map(|h| u32::try_from(h).unwrap_or(u32::MAX));
-        let req = match (handle, meta.x, meta.y) {
-            (Some(handle), None, _) => Some(DropRequest::DirClose { handle }),
-            (Some(handle), Some(_), _) => {
-                positive(meta.x).map(|index| DropRequest::DirEntry { handle, index })
-            }
-            (None, Some(_), Some(_)) => positive(meta.x)
-                .zip(positive(meta.y))
-                .map(|(index, sub_index)| DropRequest::Entry { index, sub_index }),
-            (None, Some(_), None) => positive(meta.x).map(|index| DropRequest::Data { index }),
-            (None, None, _) => None,
-        };
-        req.ok_or_else(|| {
-            [
-                meta.x.map(|v| format!("x={v}")),
-                meta.y.map(|v| format!("y={v}")),
-                meta.big_y.map(|v| format!("Y={v}")),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(":")
-        })
     }
 }
