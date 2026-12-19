@@ -20,6 +20,29 @@
 //! - CSI・ESC の途中に 0x80〜0xFF が来たら、そのシーケンスを捨てて Ground で読み直す。
 //! - SOS と PM は読み捨てる。
 
+use terminal_control_functions::ecma48::{
+    sequence_byte::{
+        DIGIT_FIRST, DIGIT_LAST, FINAL_FIRST, FINAL_LAST, INTERMEDIATE_FIRST, INTERMEDIATE_LAST,
+        PARAMETER_FIRST, PARAMETER_LAST, PRIVATE_FIRST, PRIVATE_LAST, SEPARATOR, SUB_SEPARATOR,
+    },
+    C0, C1, DEL,
+};
+
+// 状態機械が使う、規格で決まるバイト。値は `terminal-control-functions` が持つ。
+const ESC: u8 = C0::Esc.byte();
+const CAN: u8 = C0::Can.byte();
+const SUB: u8 = C0::Sub.byte();
+const BEL: u8 = C0::Bel.byte();
+/// `ESC` のあとの、シーケンスや制御文字列の始まりを表すバイト (7 ビットでの C1)。
+const ESC_CSI: u8 = C1::Csi.esc_final();
+const ESC_OSC: u8 = C1::Osc.esc_final();
+const ESC_DCS: u8 = C1::Dcs.esc_final();
+const ESC_APC: u8 = C1::Apc.esc_final();
+const ESC_SOS: u8 = C1::Sos.esc_final();
+const ESC_PM: u8 = C1::Pm.esc_final();
+/// `ESC \` (ST)。
+const ESC_ST: u8 = C1::St.esc_final();
+
 /// CSI・DCS のパラメーターの数の上限。超えた分は捨てる。
 pub const MAX_PARAMS: usize = 32;
 
@@ -285,10 +308,10 @@ impl Parser {
             p.print('\u{FFFD}');
         }
         match b {
-            0x1B => self.enter_escape(false),
-            0x00..=0x1A | 0x1C..=0x1F => p.execute(b),
+            ESC => self.enter_escape(false),
+            0x00..=0x1F => p.execute(b),
             0x20..=0x7E => p.print(b as char),
-            0x7F => {}
+            DEL => {}
             0xC2..=0xF4 => {
                 let (need, lo, hi) = match b {
                     0xC2..=0xDF => (1, 0x80, 0xBF),
@@ -339,7 +362,7 @@ impl Parser {
         self.cur = self
             .cur
             .saturating_mul(10)
-            .saturating_add(u32::from(b - b'0'));
+            .saturating_add(u32::from(b - DIGIT_FIRST));
     }
 
     /// `;` か `:` が来た。
@@ -347,7 +370,7 @@ impl Parser {
         self.param_started = true;
         self.params.push(self.cur, self.pending_sub);
         self.cur = 0;
-        self.pending_sub = b == b':';
+        self.pending_sub = b == SUB_SEPARATOR;
     }
 
     fn param_finish(&mut self) {
@@ -367,12 +390,12 @@ impl Parser {
             State::DcsEntry | State::DcsParam | State::DcsIntermediate
         );
         match b {
-            0x18 | 0x1A => {
+            CAN | SUB => {
                 self.state = State::Ground;
                 p.execute(b);
                 return;
             }
-            0x1B => {
+            ESC => {
                 self.enter_escape(false);
                 return;
             }
@@ -382,7 +405,7 @@ impl Parser {
                 }
                 return;
             }
-            0x7F => return,
+            DEL => return,
             0x80..=0xFF => {
                 self.state = State::Ground;
                 self.ground(p, b);
@@ -392,36 +415,36 @@ impl Parser {
         }
         match self.state {
             State::Escape => match b {
-                b'\\' if st_pending => self.state = State::Ground,
-                0x20..=0x2F => {
+                ESC_ST if st_pending => self.state = State::Ground,
+                INTERMEDIATE_FIRST..=INTERMEDIATE_LAST => {
                     self.collect(b);
                     self.state = State::EscapeIntermediate;
                 }
-                b'[' => {
+                ESC_CSI => {
                     self.state = State::CsiEntry;
                 }
-                b']' => self.enter_string(State::OscString),
-                b'P' => {
+                ESC_OSC => self.enter_string(State::OscString),
+                ESC_DCS => {
                     self.state = State::DcsEntry;
                 }
-                b'X' | b'^' => self.enter_string(State::SosPmString),
-                b'_' => self.enter_string(State::ApcString),
+                ESC_SOS | ESC_PM => self.enter_string(State::SosPmString),
+                ESC_APC => self.enter_string(State::ApcString),
                 _ => self.esc_final(p, b),
             },
             State::EscapeIntermediate => match b {
-                0x20..=0x2F => self.collect(b),
+                INTERMEDIATE_FIRST..=INTERMEDIATE_LAST => self.collect(b),
                 _ => self.esc_final(p, b),
             },
             State::CsiEntry | State::CsiParam => match b {
-                b'0'..=b'9' => {
+                DIGIT_FIRST..=DIGIT_LAST => {
                     self.param_digit(b);
                     self.state = State::CsiParam;
                 }
-                b':' | b';' => {
+                SUB_SEPARATOR | SEPARATOR => {
                     self.param_sep(b);
                     self.state = State::CsiParam;
                 }
-                b'<'..=b'?' => {
+                PRIVATE_FIRST..=PRIVATE_LAST => {
                     if self.state == State::CsiEntry {
                         self.marker = Some(b);
                         self.state = State::CsiParam;
@@ -429,32 +452,32 @@ impl Parser {
                         self.state = State::CsiIgnore;
                     }
                 }
-                0x20..=0x2F => {
+                INTERMEDIATE_FIRST..=INTERMEDIATE_LAST => {
                     self.collect(b);
                     self.state = State::CsiIntermediate;
                 }
                 _ => self.csi_final(p, b),
             },
             State::CsiIntermediate => match b {
-                0x20..=0x2F => self.collect(b),
-                0x30..=0x3F => self.state = State::CsiIgnore,
+                INTERMEDIATE_FIRST..=INTERMEDIATE_LAST => self.collect(b),
+                PARAMETER_FIRST..=PARAMETER_LAST => self.state = State::CsiIgnore,
                 _ => self.csi_final(p, b),
             },
             State::CsiIgnore => {
-                if (0x40..=0x7E).contains(&b) {
+                if (FINAL_FIRST..=FINAL_LAST).contains(&b) {
                     self.state = State::Ground;
                 }
             }
             State::DcsEntry | State::DcsParam => match b {
-                b'0'..=b'9' => {
+                DIGIT_FIRST..=DIGIT_LAST => {
                     self.param_digit(b);
                     self.state = State::DcsParam;
                 }
-                b':' | b';' => {
+                SUB_SEPARATOR | SEPARATOR => {
                     self.param_sep(b);
                     self.state = State::DcsParam;
                 }
-                b'<'..=b'?' => {
+                PRIVATE_FIRST..=PRIVATE_LAST => {
                     if self.state == State::DcsEntry {
                         self.marker = Some(b);
                         self.state = State::DcsParam;
@@ -462,15 +485,15 @@ impl Parser {
                         self.state = State::DcsIgnore;
                     }
                 }
-                0x20..=0x2F => {
+                INTERMEDIATE_FIRST..=INTERMEDIATE_LAST => {
                     self.collect(b);
                     self.state = State::DcsIntermediate;
                 }
                 _ => self.dcs_final(b),
             },
             State::DcsIntermediate => match b {
-                0x20..=0x2F => self.collect(b),
-                0x30..=0x3F => self.state = State::DcsIgnore,
+                INTERMEDIATE_FIRST..=INTERMEDIATE_LAST => self.collect(b),
+                PARAMETER_FIRST..=PARAMETER_LAST => self.state = State::DcsIgnore,
                 _ => self.dcs_final(b),
             },
             // 文字列の状態は string_byte が扱う。
@@ -512,19 +535,19 @@ impl Parser {
     /// OSC・DCS・APC・SOS・PM の中。0x80〜0xFF も含めてバイトのまま扱う。
     fn string_byte<P: Perform>(&mut self, p: &mut P, b: u8) {
         match b {
-            0x1B => {
+            ESC => {
                 self.finish_string(p, false);
                 self.enter_escape(true);
             }
-            0x18 | 0x1A => {
+            CAN | SUB => {
                 self.state = State::Ground;
                 p.execute(b);
             }
-            0x07 if self.state == State::OscString => self.finish_string(p, true),
+            BEL if self.state == State::OscString => self.finish_string(p, true),
             _ => {
                 let keep = match self.state {
                     // OSC の中の C0 と DEL は読み捨てる。
-                    State::OscString => !(b < 0x20 || b == 0x7F),
+                    State::OscString => !(b < 0x20 || b == DEL),
                     State::ApcString | State::DcsPassthrough => true,
                     _ => false,
                 };
