@@ -43,7 +43,9 @@ pub use coneko_term_codec::clipboard::{
     ClipboardLocation, ClipboardReadError, ClipboardWriteError,
 };
 
+use super::state::Sink;
 use super::Event;
+use crate::work;
 
 /// 1 つの書き込みの大きさの上限（バイト）。仕様は 64 MB 以上を受けることを求める。
 const MAX_WRITE_BYTES: usize = 64 * 1024 * 1024;
@@ -446,6 +448,22 @@ fn read_data_reply(id: &str, items: &[ClipboardItem]) -> Vec<u8> {
         items.iter().map(|i| (i.mime.as_str(), i.data.as_slice())),
     );
     out
+}
+
+/// OSC 52・5522。分けて送られた 5522 の書き込みは、最後のパケットで全部をまとめて戻すので、その長さを
+/// 仕事量に足す。不正な書き込みへの返事は、返答の残り枠を通す。
+pub(super) fn osc(clipboard: &mut Clipboard, mut sink: Sink<'_>, command: codec::Command<'_>) {
+    match clipboard.command(command) {
+        Some(Output::Event(ev)) => {
+            if let (codec::Function::Kitty, Event::ClipboardWrite(w)) = (command.function(), &ev) {
+                let bytes: usize = w.items.iter().map(|i| i.data.len()).sum();
+                sink.charge(work::cells(bytes));
+            }
+            sink.push_event(ev)
+        }
+        Some(Output::Reply(bytes)) => sink.reply_bytes(&bytes),
+        None => {}
+    }
 }
 
 #[cfg(test)]

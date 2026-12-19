@@ -38,6 +38,15 @@
 //!
 //! 矩形の領域への属性（DECCARA・DECRARA）の範囲の選び方（DECSACE）、
 //! 文字集合（G0〜G3 と GL）、直前に書いた字（REP 用）、DECSC で保存した文字集合。
+//!
+//! # 作り
+//!
+//! - このファイル: [`Terminal`] と公開 API のすべて、書き込みの繰り返し。
+//! - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。
+//! - `dispatch.rs`: コーデックの命令を 1 つずつ受け取り、仕事量を足し、OSC なら呼ぶ側への転送を確かめ、
+//!   読み書きする状態の項目だけを借りて個別の操作を呼ぶ。
+//! - 機能ごとのファイル（`print.rs`・`cursor.rs`・`erase.rs`・`lines.rs`・`modes.rs` など）: 個別の操作。
+//!   `State` 全体ではなく、引数の型に並べた項目だけを読み書きする。
 
 #[cfg(test)]
 mod attribute_mode_tests;
@@ -60,21 +69,26 @@ mod color_control;
 mod color_control_tests;
 #[cfg(test)]
 mod color_state_tests;
+mod cursor;
 mod cursor_move;
 #[cfg(test)]
 mod cursor_tests;
+mod dispatch;
 mod dnd;
 #[cfg(test)]
 mod dnd_file_transfer_tests;
 #[cfg(test)]
 mod dnd_tests;
+mod erase;
 mod erase_plan;
 mod file_transfer;
 #[cfg(test)]
 mod image_feed_tests;
+mod images;
 #[cfg(test)]
 mod keyboard_mouse_tests;
 mod kitty_keyboard;
+mod lines;
 #[cfg(test)]
 mod misc_tests;
 #[cfg(test)]
@@ -89,9 +103,11 @@ mod pending;
 mod pointer_shape;
 #[cfg(test)]
 mod pointer_shape_tests;
+mod print;
 mod program_status;
 #[cfg(test)]
 mod program_status_tests;
+mod prompt;
 mod rect;
 #[cfg(test)]
 mod rect_tests;
@@ -107,6 +123,7 @@ mod sgr;
 mod shell_input;
 #[cfg(test)]
 mod shell_input_tests;
+mod state;
 #[cfg(test)]
 mod tests;
 mod text_sizing;
@@ -114,6 +131,7 @@ mod text_sizing;
 mod text_sizing_tests;
 mod text_writer;
 mod theme;
+mod title;
 #[cfg(test)]
 mod title_pointer_status_tests;
 #[cfg(test)]
@@ -124,7 +142,6 @@ pub use clipboard::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
     ClipboardWriteError,
 };
-use color_control::ColorState;
 pub use color_control::Colors;
 pub use dnd::{
     DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
@@ -140,43 +157,16 @@ pub use notification::{Actions, Notification, NotificationSupport, When};
 pub use program_status::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
 pub use theme::{Rgb, Theme};
 
-use crate::graphics::{DeleteSpec, DeleteTarget, Effect, Graphics, Image, PlacedImage, Placement};
+use crate::graphics::{Image, PlacedImage};
 use crate::mouse::{self, MouseAction, MouseButton, MouseEvent};
-use crate::parser::Params;
-use crate::screen::{CursorShape, Screen};
-use crate::work;
-use charsets::Charsets;
-use coneko_term_codec::charset;
-use coneko_term_codec::clipboard as clipboard_codec;
-use coneko_term_codec::colour::{self, ControlReply, Query, Request};
-use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
-use coneko_term_codec::cursor::{self, Motion};
-use coneko_term_codec::dnd as dnd_codec;
-use coneko_term_codec::edit;
-use coneko_term_codec::erase::{self, InLine, InPage};
+use crate::screen::Screen;
+use coneko_term_codec::command::Decoder;
 use coneko_term_codec::file_transfer as file_transfer_codec;
-use coneko_term_codec::graphics;
-use coneko_term_codec::index;
-use coneko_term_codec::notification as notification_codec;
-use coneko_term_codec::pointer_shape as pointer_shape_codec;
-use coneko_term_codec::program_status as program_status_codec;
-use coneko_term_codec::prompt::{self, PromptMark};
-use coneko_term_codec::repeat;
-use coneko_term_codec::scroll;
-use coneko_term_codec::tab;
-use coneko_term_codec::terminal as terminal_codec;
-use coneko_term_codec::text_sizing as text_sizing_codec;
-use coneko_term_codec::title;
-use outbox::Outbox;
 #[cfg(test)]
 use outbox::{MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
+#[cfg(test)]
 use pending::Pending;
-use shell_input::ShellInput;
-use text_writer::{LastChar, TextWriter};
-use work_meter::WorkMeter;
-
-/// REP の繰り返しの上限。
-const MAX_REPEAT: usize = 65535;
+use state::State;
 
 /// ターミナルが外へ知らせること。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -254,50 +244,6 @@ pub struct Terminal {
     last_mouse_move: Option<MouseMoveKey>,
 }
 
-#[derive(Debug)]
-struct State {
-    screen: Screen,
-    /// 出口（PTY へ送るバイト列・イベント・返答の残り枠）。RIS と [`Terminal::reset`] では、
-    /// 入れるだけで、消さず、枠も変えない。
-    outbox: Outbox,
-    /// 文字集合（G0〜G3 と GL）と、DECSC で保存した組。
-    charsets: Charsets,
-    /// 直前に書いた字（REP で繰り返す）。
-    last_char: LastChar,
-    /// シェルの入力の状態（OSC 133）。
-    shell_input: ShellInput,
-    /// DECSACE。真なら矩形の領域（`CSI 2 * x`）、偽なら行の流れに沿った範囲（既定）。
-    rect_extent: bool,
-    modes: Modes,
-    /// kitty keyboard protocol のフラグの積み重ね。主画面（0）と代替画面（1）で別々。
-    keyboard_flags: [KeyboardFlagStack; 2],
-    /// テーマ・いまの色・色の積み重ね・変更の印。
-    colours: ColorState,
-    /// 呼ぶ側が拾う OSC の番号。
-    osc_handlers: Vec<u32>,
-    /// kitty graphics で受け取った画像。
-    graphics: Graphics,
-    /// 組み立て中の通知（OSC 99）。
-    notifications: notification::Notifications,
-    /// 組み立て中のクリップボードへの書き込み（OSC 5522）。
-    clipboard: clipboard::Clipboard,
-    /// kitty の drag and drop protocol（OSC 72）の状態。
-    dnd: dnd::Dnd,
-    /// kitty の file transfer protocol（OSC 5113）の、セッションごとの quiet。
-    file_transfer: file_transfer::FileTransfer,
-    /// kitty の mouse pointer shapes（OSC 22）の、主画面と代替画面の形の積み重ね。
-    pointer_shapes: pointer_shape::PointerShapes,
-    /// プログラムの状態の記録（OSC 7501）。
-    program_status: program_status::Records,
-    /// `CSI ? s` で保存したモード（番号と、設定中か）。
-    saved_modes: std::collections::BTreeMap<u32, bool>,
-    /// 今の書き込み（[`Terminal::write_budgeted`] か [`Terminal::write`] の 1 回）で使った仕事量
-    /// （[`crate::work`]）。返答の残り枠とは別の量（そちらは [`Outbox`] が持つ）。
-    work: WorkMeter,
-    /// 書く字の残り。RIS と [`Terminal::reset`] で空にする。
-    pending: Option<Pending>,
-}
-
 impl Terminal {
     /// `rows` 行 `cols` 列のターミナル。
     pub fn new(rows: usize, cols: usize) -> Terminal {
@@ -309,28 +255,7 @@ impl Terminal {
         Terminal {
             decoder: Decoder::new(),
             last_mouse_move: None,
-            state: State {
-                screen,
-                outbox: Outbox::default(),
-                charsets: Charsets::default(),
-                last_char: LastChar::default(),
-                shell_input: ShellInput::default(),
-                rect_extent: false,
-                modes: Modes::default(),
-                keyboard_flags: Default::default(),
-                colours: ColorState::default(),
-                osc_handlers: Vec::new(),
-                graphics: Graphics::default(),
-                notifications: Default::default(),
-                clipboard: Default::default(),
-                dnd: Default::default(),
-                file_transfer: Default::default(),
-                pointer_shapes: Default::default(),
-                program_status: Default::default(),
-                saved_modes: Default::default(),
-                work: WorkMeter::default(),
-                pending: None,
-            },
+            state: State::new(screen),
         }
     }
 
@@ -427,6 +352,15 @@ impl Terminal {
     /// 画面を変える。描いたあとに `take_dirty_rows` を呼ぶときなど。
     pub fn screen_mut(&mut self) -> &mut Screen {
         &mut self.state.screen
+    }
+
+    /// 画面の状態を、新しい `Terminal`（同じ大きさ）に書けば同じ画面になるバイト列にして返す。
+    ///
+    /// `max_scrollback` は、主画面の scrollback を新しいほうから何行まで書くか。
+    /// 何を書き何を書かないかは、書き出しのモジュール（`terminal/serialize.rs`）の説明を見ること。
+    /// 返すバイト列に問い合わせは入っていない。書いても `take_output` は空のまま。
+    pub fn serialize(&self, max_scrollback: usize) -> Vec<u8> {
+        self.serialize_with_image_base64_limit(max_scrollback, serialize::MAX_IMAGE_BASE64_LEN)
     }
 
     /// 完全に初期状態へ戻す（RIS と同じ）。溜まっているイベントと出力、登録した OSC の番号、
@@ -885,7 +819,7 @@ impl Terminal {
     /// 画像の合計の大きさの上限を変える。超えている分は、古い画像から捨てる。
     pub fn set_image_quota(&mut self, bytes: usize) {
         self.state.graphics.set_quota(bytes);
-        self.state.drop_removed_images();
+        images::drop_removed_images(&mut self.state.graphics, &mut self.state.screen);
     }
 
     /// 画面に置いてある画像の配置を、上の行から順に。今の画面（主画面か代替画面）のもので、
@@ -1024,770 +958,5 @@ impl Terminal {
         if self.state.modes.send_focus {
             self.queue_output(if focused { b"\x1b[I" } else { b"\x1b[O" });
         }
-    }
-}
-
-impl State {
-    /// 仕事量を足す。あふれず、上限で止まる。
-    fn charge(&mut self, n: usize) {
-        self.work.charge(n);
-    }
-
-    /// 画面と画像の側が溜めた仕事量を回収して、今の書き込みで使った量に足す。
-    fn collect_work(&mut self) {
-        self.work.add(self.screen.take_work());
-        self.work.add(self.graphics.take_work());
-    }
-
-    /// 追加のカーソルをすべて消す。
-    fn clear_extra_cursors(&mut self) {
-        self.charge(work::cells(self.screen.extra_cursors.len()));
-        self.screen.extra_cursors.clear();
-    }
-
-    /// 入力への返事（自動応答）を出口に入れる（[`Outbox::reply`]）。返答の残り枠に足りなければ、
-    /// その返事は丸ごと捨てる。捨てる返事も、作った長さを仕事量に数える。呼ぶ側が起こした出力
-    /// （キー・マウス・フォーカス・アプリケーションが答えるデータ）は、[`Outbox::send`] で入れる。
-    fn reply_bytes(&mut self, bytes: &[u8]) {
-        let len = self.outbox.reply(bytes);
-        self.charge(len);
-    }
-
-    /// 入力への返事（自動応答）を、出口の末尾へ `write` に直接書かせて入れる
-    /// （[`Outbox::reply_with`]）。コーデックの書き出し関数（`&mut Vec<u8>` に書くもの）をそのまま
-    /// 渡せる。枠に足りなければ書いた分を捨て、捨てても書いた長さを仕事量に数える。
-    fn reply_with(&mut self, write: impl FnOnce(&mut Vec<u8>)) {
-        let len = self.outbox.reply_with(write);
-        self.charge(len);
-    }
-
-    /// 1 から数えた行の指定を、画面の行（0 始まり）にする。原点モードでは範囲の中に収める。
-    fn row_from_param(&self, n: usize) -> usize {
-        self.cursor_limits().row_from_param(n)
-    }
-
-    /// 移動先の計算に貸す、画面の大きさ・スクロール範囲・原点モード。
-    fn cursor_limits(&self) -> cursor_move::Limits {
-        cursor_move::Limits::of(&self.screen, self.modes.origin)
-    }
-
-    /// カーソルを左上へ。原点モードではスクロール範囲の左上。
-    fn home_cursor(&mut self) {
-        let y = self.row_from_param(1);
-        self.screen.set_cursor(0, y);
-    }
-
-    /// BS。移動先は [`cursor_move::backspace_destination`] が決める。
-    fn backspace(&mut self) {
-        let c = self.screen.cursor();
-        let screen = &self.screen;
-        let to = cursor_move::backspace_destination(
-            cursor_move::Pos { x: c.x, y: c.y },
-            screen.cols(),
-            screen.scroll_region().0,
-            self.modes.reverse_wraparound,
-            || screen.row(c.y - 1).is_wrapped(),
-        );
-        self.screen.set_cursor(to.x, to.y);
-    }
-
-    /// 字を書く処理に、画面・シェルの入力の状態・直前の字だけを貸す。
-    fn text_writer(&mut self) -> TextWriter<'_> {
-        TextWriter {
-            screen: &mut self.screen,
-            shell: &self.shell_input,
-            last: &mut self.last_char,
-        }
-    }
-
-    /// 消す計画（[`erase_plan`]）を反映する。追加カーソルは端末が持つので、ここで消す。
-    fn run_erase(&mut self, plan: erase_plan::Plan) {
-        if plan.clear_extra_cursors {
-            self.clear_extra_cursors();
-        }
-        erase_plan::apply(&plan, &mut self.screen);
-    }
-
-    fn erase_in_display(&mut self, range: InPage) {
-        let c = self.screen.cursor();
-        let size = erase_plan::Size {
-            rows: self.screen.rows(),
-            cols: self.screen.cols(),
-        };
-        self.run_erase(erase_plan::in_page(
-            range,
-            erase_plan::Cursor { x: c.x, y: c.y },
-            size,
-        ));
-    }
-
-    fn erase_in_line(&mut self, range: InLine) {
-        let c = self.screen.cursor();
-        let size = erase_plan::Size {
-            rows: self.screen.rows(),
-            cols: self.screen.cols(),
-        };
-        self.run_erase(erase_plan::in_line(
-            range,
-            erase_plan::Cursor { x: c.x, y: c.y },
-            size,
-        ));
-    }
-
-    fn set_scroll_region(&mut self, region: scroll::Region) {
-        let rows = self.screen.rows();
-        let top = region.top as usize;
-        let bottom = region.bottom.map_or(rows, |b| b as usize).min(rows);
-        if top == 1 && bottom == rows {
-            self.screen.reset_scroll_region();
-            self.home_cursor();
-        } else if top >= 1 && self.screen.set_scroll_region(top - 1, bottom - 1) {
-            self.home_cursor();
-        }
-    }
-
-    fn set_cursor_style(&mut self, appearance: Option<cursor::Appearance>) {
-        let Some(appearance) = appearance else {
-            return;
-        };
-        self.screen.cursor_shape = match appearance.shape {
-            cursor::Shape::Block => CursorShape::Block,
-            cursor::Shape::Underline => CursorShape::Underline,
-            cursor::Shape::Bar => CursorShape::Bar,
-        };
-        self.screen.cursor_blinking = appearance.blinking;
-    }
-
-    fn save_cursor(&mut self) {
-        self.screen.save_cursor();
-        self.charsets.save();
-    }
-
-    fn restore_cursor(&mut self) {
-        self.screen.restore_cursor();
-        self.charsets.restore();
-        if self.modes.origin {
-            let c = self.screen.cursor();
-            let y = cursor_move::restrict_to_region(c.y, self.cursor_limits());
-            self.screen.set_cursor(c.x, y);
-        }
-    }
-
-    /// 捨てた画像の配置を消し、画像のコマンドが頼んだ仕事（置く、消す）をする。
-    fn apply_graphics(&mut self) {
-        self.drop_removed_images();
-        for effect in self.graphics.take_effects() {
-            match effect {
-                Effect::Place {
-                    mut placement,
-                    move_cursor,
-                } => {
-                    let c = self.screen.cursor();
-                    let (cols, rows) = (placement.cols as usize, placement.rows as usize);
-                    placement.col = c.x;
-                    self.screen.add_placement(placement);
-                    if move_cursor {
-                        // カーソルを下げる所だけをその場でし、送る行は 1 歩ずつ送る（行送りは
-                        // カーソルを動かさないので、先にカーソルを右へ動かしても同じ）。
-                        let feed = self.screen.feed_start(rows.saturating_sub(1));
-                        let y = self.screen.cursor().y;
-                        self.screen.set_cursor(c.x.saturating_add(cols), y);
-                        if !feed.is_done() {
-                            debug_assert!(self.pending.is_none());
-                            self.pending = Some(Pending::Feed(feed));
-                        }
-                    }
-                }
-                Effect::Delete(spec) => self.delete_placements(spec),
-            }
-            self.drop_removed_images();
-        }
-    }
-
-    fn drop_removed_images(&mut self) {
-        let removed = self.graphics.take_removed();
-        if !removed.is_empty() {
-            self.screen.drop_image_placements(&removed);
-        }
-    }
-
-    /// `a=d`。
-    fn delete_placements(&mut self, spec: DeleteSpec) {
-        let rows = self.screen.rows() as i64;
-        let c = self.screen.cursor();
-        // 見えている画面にかかるか。
-        let visible = |row: i64, p: &Placement| row + i64::from(p.rows) > 0 && row < rows;
-        // 画面のセル (x, y)（0 始まり）にかかるか。
-        let covers = |row: i64, p: &Placement, x: usize, y: usize| {
-            let (y, r) = (y as i64, i64::from(p.rows));
-            row <= y && y < row + r && p.col <= x && x < p.col + p.cols as usize
-        };
-        // 1 始まりの値を 0 始まりに（0 は 1 と同じ）。
-        let cell = |v: u32| (v.max(1) - 1) as usize;
-        let hit = |row: i64, p: &Placement| match spec.target {
-            DeleteTarget::All => visible(row, p),
-            DeleteTarget::Image { id, placement } => {
-                p.image_id == id && (placement == 0 || p.placement_id == placement)
-            }
-            DeleteTarget::Cursor => visible(row, p) && covers(row, p, c.x, c.y),
-            DeleteTarget::Cell { x, y } => visible(row, p) && covers(row, p, cell(x), cell(y)),
-            DeleteTarget::CellZ { x, y, z } => {
-                visible(row, p) && p.z == z && covers(row, p, cell(x), cell(y))
-            }
-            DeleteTarget::Column(x) => {
-                let x = cell(x);
-                visible(row, p) && p.col <= x && x < p.col + p.cols as usize
-            }
-            DeleteTarget::Row(y) => {
-                let y = cell(y) as i64;
-                visible(row, p) && row <= y && y < row + i64::from(p.rows)
-            }
-            DeleteTarget::Z(z) => visible(row, p) && p.z == z,
-        };
-        let mut ids = self.screen.retain_placements(|row, p| !hit(row, p));
-        if let DeleteTarget::Image { id, .. } = spec.target {
-            ids.push(id);
-        }
-        if spec.free {
-            self.charge(ids.len());
-            ids.sort_unstable();
-            ids.dedup();
-            for id in ids {
-                if !self.screen.image_is_placed(id) {
-                    self.graphics.remove(id);
-                }
-            }
-        }
-    }
-
-    /// OSC 133 の印を見て、シェルが入力を受けている間かどうかを覚える。呼ぶ側が 133 を拾う（`register_osc`）
-    /// ときも、ここは見る。`A`・`B` で始まり、`C`・`D` で終わる。
-    fn track_shell_input(&mut self, mark: PromptMark) {
-        if let Some(line) = self.shell_input.mark(mark) {
-            text_writer::apply_line_mark(&mut self.screen, line);
-        }
-    }
-
-    fn full_reset(&mut self) {
-        self.pending = None;
-        self.screen.reset();
-        self.charsets.reset();
-        self.shell_input.reset();
-        self.last_char.forget();
-        self.rect_extent = false;
-        self.modes = Modes::default();
-        self.keyboard_flags = Default::default();
-        self.graphics.clear();
-        self.notifications.clear();
-        self.clipboard.clear();
-        self.dnd.reset();
-        self.file_transfer.clear();
-        self.pointer_shapes.clear();
-        self.saved_modes.clear();
-        let gone = self.program_status.clear(None);
-        self.push_program_status(gone);
-        self.colours.reset();
-        // リセットで出るのはイベントだけ（PTY へ出すものは無い）
-        self.flush_dnd_events();
-    }
-
-    /// OSC 72 の状態が溜めたイベントを、イベントの列へ移す。PTY へ出すバイト列は、`Dnd` のメソッドが
-    /// 引数の領域に直に書く（呼ぶ側の公開のメソッドなら出力、PTY からの入力なら返事。[`State::dnd_osc`]）。
-    fn flush_dnd_events(&mut self) {
-        for ev in self.dnd.take_events() {
-            self.outbox.push_event(Event::Dnd(Box::new(ev)));
-        }
-    }
-
-    fn push_program_status(&mut self, changes: Vec<ProgramStatusChange>) {
-        for c in changes {
-            self.outbox.push_event(Event::ProgramStatus(Box::new(c)));
-        }
-    }
-
-    // `osc_dispatch` から移したプログラムの状態の OSC（7501）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
-    fn program_status_osc(&mut self, command: program_status_codec::Command<'_>) {
-        use program_status_codec::Report;
-        self.charge(work::DISPATCH + work::cells(command.data().len()));
-        if self.forward_osc(command.number(), command.text()) {
-            return;
-        }
-        let changes = match command.report() {
-            Some(Report::Query) => {
-                let terminator = command.terminator();
-                self.reply_with(|out| program_status_codec::write_query_reply(out, terminator));
-                return;
-            }
-            Some(Report::Set { id, status }) => self
-                .program_status
-                .set(id.to_string(), ProgramStatus::from_report(status)),
-            Some(Report::Clear { id }) => self.program_status.clear(id),
-            None => return,
-        };
-        self.push_program_status(changes);
-    }
-
-    // `osc_dispatch` から移した題名の OSC（0・1・2）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
-    fn title(&mut self, command: title::Command<'_>) {
-        self.charge(work::DISPATCH + work::cells(command.data().len()));
-        if self.forward_osc(command.number(), command.text()) {
-            return;
-        }
-        let Some(name) = command.title() else {
-            return;
-        };
-        let text = || String::from_utf8_lossy(name).into_owned();
-        match command.function() {
-            title::Function::IconNameAndWindowTitle => {
-                self.outbox.push_event(Event::IconName(text()));
-                self.outbox.push_event(Event::Title(text()));
-            }
-            title::Function::IconName => self.outbox.push_event(Event::IconName(text())),
-            title::Function::WindowTitle => self.outbox.push_event(Event::Title(text())),
-        }
-    }
-
-    // `osc_dispatch` から移したポインターの形の OSC（22）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
-    fn pointer_shape_osc(&mut self, command: pointer_shape_codec::Command<'_>) {
-        self.charge(work::DISPATCH + work::cells(command.data().len()));
-        if self.forward_osc(command.number(), command.text()) {
-            return;
-        }
-        let Some(request) = command.request() else {
-            return;
-        };
-        let alt = self.screen.is_alt_screen();
-        if let Some(answers) = self.pointer_shapes.apply(alt, request) {
-            let mut reply = Vec::new();
-            pointer_shape_codec::write_query_reply(&mut reply, answers, command.terminator());
-            self.reply_bytes(&reply);
-        }
-    }
-
-    // `osc_dispatch` から移した字の大きさの OSC（66）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
-    fn text_sizing(&mut self, command: text_sizing_codec::Command<'_>) {
-        self.charge(work::DISPATCH + work::cells(command.data().len()));
-        if self.forward_osc(command.number(), command.text()) {
-            return;
-        }
-        match command.sized_text().map(text_sizing::layout) {
-            // 字はここでは書かず、残りとして置く（書き込みの繰り返しが 1 つずつ書く）
-            Some(text_sizing::Parsed::Plain(text)) => {
-                self.pending = Some(Pending::Plain { text, at: 0 });
-            }
-            Some(text_sizing::Parsed::Blocks(blocks)) => {
-                if blocks.is_empty() {
-                    self.last_char.forget();
-                } else {
-                    self.pending = Some(Pending::Blocks(blocks.into()));
-                }
-            }
-            None => {}
-        }
-    }
-
-    fn drop_running_program_status(&mut self) {
-        use program_status::ProgramState::*;
-        let gone = self
-            .program_status
-            .remove_where(|_, s| matches!(s.state, Idle | Working | Blocked));
-        self.push_program_status(gone);
-    }
-
-    fn drop_finished_program_status(&mut self) {
-        use program_status::ProgramState::*;
-        let gone = self
-            .program_status
-            .remove_where(|_, s| matches!(s.state, Done | Error));
-        self.push_program_status(gone);
-    }
-
-    fn active_keyboard_flags(&self) -> &KeyboardFlagStack {
-        &self.keyboard_flags[usize::from(self.screen.is_alt_screen())]
-    }
-
-    fn active_keyboard_flags_mut(&mut self) -> &mut KeyboardFlagStack {
-        &mut self.keyboard_flags[usize::from(self.screen.is_alt_screen())]
-    }
-
-    /// 呼ぶ側が OSC の番号 `ident` を登録していれば（`register_osc`）、`text`（最初の `;` の後ろ）を
-    /// [`Event::Osc`] にして出し、真を返す。
-    fn forward_osc(&mut self, ident: u32, text: &[u8]) -> bool {
-        if !self.osc_handlers.contains(&ident) {
-            return false;
-        }
-        self.outbox.push_event(Event::Osc {
-            ident,
-            data: text.to_vec(),
-        });
-        true
-    }
-
-    /// 型を割り当てていない OSC。呼ぶ側が登録した番号へ転送するだけ（ほかは何もしない）。
-    fn osc(&mut self, data: &[u8]) {
-        let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
-        if let Some(ident) = std::str::from_utf8(&data[..end])
-            .ok()
-            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|s| s.parse::<u32>().ok())
-        {
-            self.forward_osc(ident, data.get(end + 1..).unwrap_or(&[]));
-        }
-    }
-}
-
-/// コーデックが分けた命令を、1 つずつ実行する。命令の種類ごとに、下の `State` のメソッドへ振り分ける。
-/// 型を割り当てた命令を足したときは、ここに腕を足し、その命令を `Raw` の腕から外す。
-impl Handler for State {
-    // 呼ぶ所（パーサーの字・制御・各シーケンスの所）ごとに展開させ、`match` を消して各メソッドを直に呼ばせる。
-    // `#[inline]` だけだと展開されず、通常の字の書き込みが数 % 遅くなった（4 MiB の ASCII で 3〜5 %）。
-    #[inline(always)]
-    fn command(&mut self, command: Command<'_>) {
-        match command {
-            Command::Print(c) => self.print(c),
-            // 型を割り当てていない C0 の制御は、仕事量を数えるだけ。
-            Command::Control(_) => self.charge(work::DISPATCH),
-            Command::Charset(command) => self.charset(command),
-            Command::Cursor(command) => self.cursor(command),
-            Command::Index(command) => self.index(command),
-            Command::Tab(command) => self.tab_stops(command),
-            Command::Edit(command) => self.edit(command),
-            Command::Repeat(command) => self.repeat(command),
-            Command::Terminal(command) => self.terminal_command(command),
-            Command::Prompt(command) => self.prompt(command),
-            Command::Colour(command) => self.colour(command),
-            Command::Erase(command) => self.erase(command),
-            Command::Report(command) => self.report(command),
-            Command::ColourStack(command) => self.colour_stack(command),
-            Command::Rendition(command) => self.rendition(command),
-            Command::Rect(command) => self.rect(command),
-            Command::Mode(command) => self.mode(command),
-            Command::MultiCursor(command) => self.multi_cursor(command),
-            Command::Scroll(command) => self.scroll(command),
-            Command::Keyboard(command) => self.keyboard(command),
-            Command::Clipboard(command) => self.clipboard_osc(command),
-            Command::Notification(command) => self.notification_osc(command),
-            Command::Title(command) => self.title(command),
-            Command::PointerShape(command) => self.pointer_shape_osc(command),
-            Command::TextSizing(command) => self.text_sizing(command),
-            Command::ProgramStatus(command) => self.program_status_osc(command),
-            Command::DragAndDrop(command) => self.dnd_osc(command),
-            Command::FileTransfer(command) => self.file_transfer_osc(command),
-            Command::Graphics(command) => self.graphics_command(command),
-            // 型を割り当てていない ESC と CSI も、仕事量を数えるだけ。
-            Command::Raw(Raw::Esc { .. } | Raw::Csi { .. }) => self.charge(work::DISPATCH),
-            Command::Raw(Raw::Osc {
-                data,
-                bell_terminated: _,
-            }) => self.osc_dispatch(data),
-            Command::Raw(Raw::Dcs {
-                params,
-                intermediates,
-                marker,
-                action,
-                data,
-            }) => self.dcs_dispatch(params, intermediates, marker, action, data),
-            // `G` 以外の APC は、仕事量を数えるだけ。
-            Command::Raw(Raw::Apc { data }) => {
-                self.charge(work::DISPATCH + work::cells(data.len()))
-            }
-        }
-    }
-}
-
-// 命令ごとの実行。中身は、パーサーの `Perform` を実装していたときのまま。
-impl State {
-    fn print(&mut self, c: char) {
-        let c = self.charsets.map(c);
-        self.text_writer().put(c);
-    }
-
-    // `execute`・`esc_dispatch` から移した命令。仕事量も、そこで数えていたのと同じく 1 回数える。
-    fn charset(&mut self, command: charset::Command) {
-        self.charge(work::DISPATCH);
-        self.charsets.apply(command);
-    }
-
-    // `esc_dispatch`・`execute`・`csi_dispatch` から移したカーソルの命令。仕事量も、そこで数えていたのと同じく 1 回数える。
-    // 移動先（スクロール範囲・原点モード・折り返し・タブ位置・画面の端）は、ここで端末の状態を見て決める。
-    fn cursor(&mut self, command: cursor::Command<'_>) {
-        self.charge(work::DISPATCH);
-        match command {
-            cursor::Command::Save | cursor::Command::SaveSco => self.save_cursor(),
-            cursor::Command::Restore | cursor::Command::RestoreSco => self.restore_cursor(),
-            cursor::Command::Move(m) => self.move_cursor(m.motion),
-            cursor::Command::Style(style) => self.set_cursor_style(style.appearance),
-            cursor::Command::Backspace => self.backspace(),
-            cursor::Command::Tab => self.screen.tab(),
-            cursor::Command::CarriageReturn => self.screen.carriage_return(),
-        }
-    }
-
-    fn move_cursor(&mut self, motion: Motion) {
-        let c = self.screen.cursor();
-        let from = cursor_move::Pos { x: c.x, y: c.y };
-        if let Some(dest) = cursor_move::destination(motion, from, self.cursor_limits()) {
-            cursor_move::apply(&mut self.screen, dest);
-            return;
-        }
-        // タブ位置は画面が持っているので、タブへの移動は画面に任せる
-        let count = |n: u32| n as usize;
-        match motion {
-            Motion::ForwardTab(n) => {
-                for _ in 0..count(n).min(self.screen.cols()) {
-                    self.screen.tab();
-                }
-            }
-            Motion::BackwardTab(n) => {
-                for _ in 0..count(n).min(self.screen.cols()) {
-                    self.screen.back_tab();
-                }
-            }
-            _ => {}
-        }
-    }
-
-    // `csi_dispatch` から移した ED・EL。仕事量も、そこで数えていたのと同じく 1 回数える。
-    // 値の解釈はコーデックで済んでいるので、`command.params` は読まない。
-    fn erase(&mut self, command: erase::Command<'_>) {
-        self.charge(work::DISPATCH);
-        match command.function {
-            erase::Function::InPage(range) => self.erase_in_display(range),
-            erase::Function::InLine(range) => self.erase_in_line(range),
-            erase::Function::Characters(n) => {
-                let c = self.screen.cursor();
-                self.screen
-                    .erase_cells(c.y, c.x, c.x.saturating_add(n as usize));
-            }
-        }
-    }
-
-    // `csi_dispatch` から移した SU・SD・DECSTBM と kitty の unscroll。仕事量も、そこで数えていたのと同じく 1 回数える。
-    // スクロールの範囲は、ここで画面の大きさに合わせて決める。
-    fn scroll(&mut self, command: scroll::Command<'_>) {
-        self.charge(work::DISPATCH);
-        match command.function {
-            scroll::Function::Up(n) => self.screen.scroll_up_discard(n as usize),
-            scroll::Function::Down(n) => self.screen.scroll_down(n as usize),
-            scroll::Function::SetRegion(region) => self.set_scroll_region(region),
-            scroll::Function::Unscroll(n) => self.screen.unscroll(n as usize),
-        }
-    }
-
-    // `execute`・`esc_dispatch` から移した IND・NEL・RI と LF・VT・FF。仕事量も、そこで数えていたのと同じく 1 回数える。
-    // LF・VT・FF で行頭へも動くかは、改行のモード（LNM）で、ここで決める。
-    fn index(&mut self, command: index::Command) {
-        self.charge(work::DISPATCH);
-        match command {
-            index::Command::Index => self.screen.index(),
-            index::Command::NextLine => {
-                self.screen.carriage_return();
-                self.screen.index();
-            }
-            index::Command::ReverseIndex => self.screen.reverse_index(),
-            index::Command::LineFeed(_) => {
-                self.screen.index();
-                if self.modes.linefeed_newline {
-                    self.screen.carriage_return();
-                }
-            }
-        }
-    }
-
-    // `esc_dispatch`・`csi_dispatch` から移した HTS・TBC。仕事量も、そこで数えていたのと同じく 1 回数える。
-    // タブ位置は画面が持つ。
-    fn tab_stops(&mut self, command: tab::Command<'_>) {
-        self.charge(work::DISPATCH);
-        match command {
-            tab::Command::Set => self.screen.set_tab_stop(),
-            tab::Command::Clear(clear) => match clear.scope {
-                tab::Scope::AtCursor => self.screen.clear_tab_stop(),
-                tab::Scope::All => self.screen.clear_all_tab_stops(),
-                tab::Scope::Other(_) => {}
-            },
-        }
-    }
-
-    // `csi_dispatch` から移した ICH・DCH・IL・DL。仕事量も、そこで数えていたのと同じく 1 回数える。
-    fn edit(&mut self, command: edit::Command<'_>) {
-        self.charge(work::DISPATCH);
-        match command.function {
-            edit::Function::InsertCharacters(n) => self.screen.insert_cells(n as usize),
-            edit::Function::DeleteCharacters(n) => self.screen.delete_cells(n as usize),
-            edit::Function::InsertLines(n) => self.screen.insert_lines(n as usize),
-            edit::Function::DeleteLines(n) => self.screen.delete_lines(n as usize),
-        }
-    }
-
-    // `csi_dispatch` から移した REP。仕事量も、そこで数えていたのと同じく 1 回数える。
-    // 字はここでは書かず、残りとして置く（書き込みの繰り返しが 1 つずつ書く）。回数の上限もここで決める。
-    fn repeat(&mut self, command: repeat::Command<'_>) {
-        self.charge(work::DISPATCH);
-        if let Some(ch) = self.last_char.repeatable() {
-            self.pending = Some(Pending::Repeat {
-                ch,
-                left: (command.count as usize).min(MAX_REPEAT),
-            });
-        }
-    }
-
-    // `execute`・`esc_dispatch` から移した BEL・RIS・DECALN。仕事量も、そこで数えていたのと同じく 1 回数える。
-    fn terminal_command(&mut self, command: terminal_codec::Command) {
-        self.charge(work::DISPATCH);
-        match command {
-            terminal_codec::Command::Bell => self.outbox.push_event(Event::Bell),
-            terminal_codec::Command::FullReset => self.full_reset(),
-            terminal_codec::Command::AlignmentTest => self.screen.fill_with('E'),
-        }
-    }
-
-    // `osc_dispatch` から移した OSC 133。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
-    fn prompt(&mut self, command: prompt::Command<'_>) {
-        self.charge(work::DISPATCH + work::cells(command.data.len()));
-        if let Some(mark) = command.mark {
-            self.track_shell_input(mark);
-        }
-        if self.forward_osc(prompt::Command::NUMBER, command.text()) {
-            return;
-        }
-        if command.mark == Some(PromptMark::PromptStart) {
-            // 新しいシェルのプロンプト。動いている・待っている状態の記録は、もう古い
-            self.drop_running_program_status();
-        }
-    }
-
-    // `osc_dispatch` から移したクリップボードの OSC（52・5522）。仕事量も、そこで数えていたのと同じく中身全部の長さで
-    // 数える。分けて送られた 5522 の書き込みは、最後のパケットで全部をまとめて戻すので、その分も足す。
-    fn clipboard_osc(&mut self, command: clipboard_codec::Command<'_>) {
-        self.charge(work::DISPATCH + work::cells(command.data().len()));
-        if self.forward_osc(command.number(), command.text()) {
-            return;
-        }
-        match self.clipboard.command(command) {
-            Some(clipboard::Output::Event(ev)) => {
-                if let (clipboard_codec::Function::Kitty, Event::ClipboardWrite(w)) =
-                    (command.function(), &ev)
-                {
-                    let bytes: usize = w.items.iter().map(|i| i.data.len()).sum();
-                    self.charge(work::cells(bytes));
-                }
-                self.outbox.push_event(ev)
-            }
-            Some(clipboard::Output::Reply(bytes)) => self.reply_bytes(&bytes),
-            None => {}
-        }
-    }
-
-    // `osc_dispatch` から移した通知の OSC（99）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
-    fn notification_osc(&mut self, command: notification_codec::Command<'_>) {
-        use notification::Output;
-        self.charge(work::DISPATCH + work::cells(command.data().len()));
-        if self.forward_osc(command.number(), command.text()) {
-            return;
-        }
-        let ev = match self.notifications.command(command) {
-            Some(Output::Notification(n)) => Event::Notification(n),
-            Some(Output::Close(id)) => Event::NotificationClose { id },
-            Some(Output::Query(id)) => Event::NotificationQuery { id },
-            Some(Output::Alive(id)) => Event::NotificationAlive { id },
-            None => return,
-        };
-        self.outbox.push_event(ev);
-    }
-
-    // `osc_dispatch` から移した drag and drop の OSC（72）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
-    // PTY からの入力で出た返事（問い合わせの返事・断り）は、ここで渡す領域に書かせ、返事の予算を通す。
-    // 1 回の入力で出た返事（パケットの並び）は、まとめて 1 つの返事として扱う。
-    fn dnd_osc(&mut self, command: dnd_codec::Command<'_>) {
-        self.charge(work::DISPATCH + work::cells(command.data().len()));
-        if self.forward_osc(command.number(), command.text()) {
-            return;
-        }
-        let Some(packet) = command.packet() else {
-            return;
-        };
-        let mut replies = Vec::new();
-        self.dnd.packet(packet, &mut replies);
-        self.flush_dnd_events();
-        if !replies.is_empty() {
-            self.reply_bytes(&replies);
-        }
-    }
-
-    // `osc_dispatch` から移した file transfer の OSC（5113）。仕事量も、そこで数えていたのと同じく中身全部の長さで
-    // 数える。PTY からの命令には返事を出さない（返事は `Terminal::file_transfer_*` から出る）。
-    fn file_transfer_osc(&mut self, command: file_transfer_codec::Command<'_>) {
-        self.charge(work::DISPATCH + work::cells(command.data().len()));
-        if self.forward_osc(command.number(), command.text()) {
-            return;
-        }
-        if let Some(ev) = self.file_transfer.command(command) {
-            self.outbox.push_event(ev);
-        }
-    }
-
-    // `osc_dispatch` から移した色の OSC（4・10〜12・104・110〜112・21）。仕事量も、そこで数えていたのと同じく
-    // 中身全部の長さで数える。色の変化は、全部を当てた後に 1 回だけ反映する。
-    fn colour(&mut self, command: colour::Command<'_>) {
-        self.charge(work::DISPATCH + work::cells(command.data().len()));
-        if self.forward_osc(command.number(), command.text()) {
-            return;
-        }
-        let terminator = command.terminator();
-        let mut colors = self.colours.edit();
-        let mut control = Vec::new();
-        let mut control_reply = ControlReply::new(&mut control);
-        for request in command.requests() {
-            match request {
-                Request::Set { target, colour } => colors.set(target, Some(colour)),
-                Request::Dynamic { target } => colors.set(target, None),
-                Request::Reset { target } => colors.reset(target),
-                Request::ResetPalette => colors.reset_palette(),
-                // xterm は、問い合わせ 1 つごとに返答 1 つ（返答の残り枠も 1 つずつ判定する）
-                Request::Query(Query::Xterm(target)) => {
-                    if let Some(c) = colors.get(target.into()) {
-                        let mut reply = Vec::new();
-                        colour::write_query_reply(&mut reply, target, c, terminator);
-                        self.reply_bytes(&reply);
-                    }
-                }
-                Request::Query(Query::Control { target, key }) => {
-                    control_reply.colour(key, colors.get(target));
-                }
-                Request::Unknown { key } => control_reply.unknown(key),
-            }
-        }
-        if control_reply.finish(terminator) {
-            self.reply_bytes(&control);
-        }
-        self.colours.commit(colors);
-    }
-
-    // 文字列を終えるバイト 1 つで、溜めた文字列の全部を読み解く。その分を、長さから足す。
-    fn osc_dispatch(&mut self, data: &[u8]) {
-        self.charge(work::DISPATCH + work::cells(data.len()));
-        self.osc(data);
-    }
-
-    fn dcs_dispatch(
-        &mut self,
-        _params: &Params,
-        _intermediates: &[u8],
-        _marker: Option<u8>,
-        _action: u8,
-        data: &[u8],
-    ) {
-        self.charge(work::DISPATCH + work::cells(data.len()));
-    }
-
-    /// kitty graphics の命令（APC `G`）。
-    fn graphics_command(&mut self, command: graphics::Command<'_>) {
-        self.charge(work::DISPATCH + work::cells(command.body_len()));
-        let mut out = Vec::new();
-        self.graphics.command(command, &mut out);
-        if !out.is_empty() {
-            self.reply_bytes(&out);
-        }
-        self.apply_graphics();
     }
 }

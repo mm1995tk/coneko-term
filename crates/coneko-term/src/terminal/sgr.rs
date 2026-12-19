@@ -3,22 +3,17 @@
 //! パラメーターの読み分け（番号・色の指定・下線の形）はコーデック（`coneko_term_codec::rendition`）が
 //! 受け持つ。ここは読んだ属性 1 つを、セルの属性に当てる。
 
-use super::State;
 use crate::screen::cell::{AttrFlags, Attrs, Color, UnderlineStyle};
-use crate::work;
+use crate::screen::Screen;
 use coneko_term_codec::rendition::{self, Attribute, Colour};
 
-impl State {
-    /// SGR。
-    pub(super) fn rendition(&mut self, command: rendition::Command<'_>) {
-        // `csi_dispatch` で数えていたのと同じ量
-        self.charge(work::DISPATCH);
-        let mut pen = self.screen.pen;
-        for a in command.attributes() {
-            apply(&mut pen, a);
-        }
-        self.screen.pen = pen;
+/// SGR。画面のペンだけを書く。
+pub(super) fn rendition(screen: &mut Screen, command: rendition::Command<'_>) {
+    let mut pen = screen.pen;
+    for a in command.attributes() {
+        apply(&mut pen, a);
     }
+    screen.pen = pen;
 }
 
 /// 色をセルの色にする。

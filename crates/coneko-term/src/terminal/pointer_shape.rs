@@ -5,7 +5,10 @@
 //! 主画面と代替画面で別々の積み重ねに持つことと、問い合わせに何を答えるかを決めることだけをする。
 //! 空なら、使う形は呼ぶ側（ブラウザー）の自由。マウスの報告が有効かどうかには関わらない。
 
-use coneko_term_codec::pointer_shape::{Answer, QueryItem, QueryName, Request, Shape, Support};
+use super::state::Sink;
+use coneko_term_codec::pointer_shape::{
+    self as codec, Answer, QueryItem, QueryName, Request, Shape, Support,
+};
 
 /// 積み重ねの最大の長さ（仕様の下限は 16）。あふれたら一番下を捨てる。
 pub(super) const MAX_STACK: usize = 32;
@@ -77,5 +80,22 @@ impl PointerShapes {
                 Some(answers)
             }
         }
+    }
+}
+
+/// OSC 22。`alt` は今の画面が代替画面か。問い合わせには返事を出す。
+pub(super) fn osc(
+    shapes: &mut PointerShapes,
+    alt: bool,
+    mut sink: Sink<'_>,
+    command: codec::Command<'_>,
+) {
+    let Some(request) = command.request() else {
+        return;
+    };
+    if let Some(answers) = shapes.apply(alt, request) {
+        let mut reply = Vec::new();
+        codec::write_query_reply(&mut reply, answers, command.terminator());
+        sink.reply_bytes(&reply);
     }
 }

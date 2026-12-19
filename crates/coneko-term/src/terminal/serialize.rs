@@ -84,15 +84,6 @@ use coneko_term_codec::text_sizing::{HorizontalAlignment, SizedText, VerticalAli
 pub const MAX_IMAGE_BASE64_LEN: usize = 32 * 1024 * 1024;
 
 impl Terminal {
-    /// 画面の状態を、新しい `Terminal`（同じ大きさ）に書けば同じ画面になるバイト列にして返す。
-    ///
-    /// `max_scrollback` は、主画面の scrollback を新しいほうから何行まで書くか。
-    /// 何を書き何を書かないかは、このモジュールの説明を見ること。
-    /// 返すバイト列に問い合わせは入っていない。書いても `take_output` は空のまま。
-    pub fn serialize(&self, max_scrollback: usize) -> Vec<u8> {
-        self.serialize_with_image_base64_limit(max_scrollback, MAX_IMAGE_BASE64_LEN)
-    }
-
     /// [`Terminal::serialize`] の、画像のデータの上限（base64 にしたあとの字数）を決められるもの。
     pub(super) fn serialize_with_image_base64_limit(
         &self,

@@ -3,11 +3,13 @@
 //! 画面の中のモード（自動折り返し、カーソルの表示と点滅、挿入モード）は
 //! [`Screen`](crate::screen::Screen) が持つ。
 //!
-//! モードの切り替えと保存・復元の命令の実行（[`State::mode`]）もここに置く。
+//! モードの切り替えと保存・復元の命令の実行（[`ModeSwitch::mode`]）もここに置く。
 
-use super::State;
-use crate::work;
+use super::charsets::Charsets;
+use super::cursor::{home_cursor, restore_cursor, save_cursor};
+use crate::screen::Screen;
 use coneko_term_codec::mode::{self, AnsiMode, Keypad, Mode, ModeStatus, PrivateMode, Selection};
+use std::collections::BTreeMap;
 
 /// マウスの報告の種類（`CSI ? 9 h`、`1000`、`1002`、`1003`）。ここでは状態を持つだけで、
 /// 報告のバイト列を作るのは #10。
@@ -111,11 +113,18 @@ fn switches_screen(m: PrivateMode) -> bool {
     )
 }
 
-impl State {
+/// モードの命令が借りる状態。画面（画面の切り替え・カーソル・折り返しなど）・モード・XTSAVE で保存した
+/// モード・文字集合（DECSC を兼ねる 1048・1049）を書く。
+pub(super) struct ModeSwitch<'a> {
+    pub(super) screen: &'a mut Screen,
+    pub(super) modes: &'a mut Modes,
+    pub(super) saved_modes: &'a mut BTreeMap<u32, bool>,
+    pub(super) charsets: &'a mut Charsets,
+}
+
+impl ModeSwitch<'_> {
     /// SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM。
     pub(super) fn mode(&mut self, command: mode::Command<'_>) {
-        // `csi_dispatch`・`esc_dispatch` で数えていたのと同じ量
-        self.charge(work::DISPATCH);
         match command {
             mode::Command::Set(modes) => modes.into_iter().for_each(|m| self.set_mode(m, true)),
             mode::Command::Reset(modes) => modes.into_iter().for_each(|m| self.set_mode(m, false)),
@@ -139,7 +148,7 @@ impl State {
             PrivateMode::CursorKeys => self.modes.application_cursor_keys = on,
             PrivateMode::Origin => {
                 self.modes.origin = on;
-                self.home_cursor();
+                home_cursor(self.screen, self.modes);
             }
             PrivateMode::AutoWrap => self.screen.wraparound = on,
             PrivateMode::X10Mouse => self.set_mouse_protocol(MouseProtocol::X10, on),
@@ -151,20 +160,20 @@ impl State {
             }
             PrivateMode::SaveCursor => {
                 if on {
-                    self.save_cursor();
+                    save_cursor(self.screen, self.charsets);
                 } else {
-                    self.restore_cursor();
+                    restore_cursor(self.screen, self.charsets, self.modes);
                 }
             }
             PrivateMode::AlternateScreenSaveCursor => {
                 if on {
                     if !self.screen.is_alt_screen() {
-                        self.save_cursor();
+                        save_cursor(self.screen, self.charsets);
                     }
                     self.switch_screen(true);
                 } else if self.screen.is_alt_screen() {
                     self.switch_screen(false);
-                    self.restore_cursor();
+                    restore_cursor(self.screen, self.charsets, self.modes);
                 }
             }
             PrivateMode::Keypad => self.modes.application_keypad = on,
@@ -218,7 +227,7 @@ impl State {
                 continue;
             }
             // 復元の順（番号の小さい順）を保つため、番号をキーにする
-            match self.mode_status(Mode::Private(m)) {
+            match mode_status(self.screen, self.modes, Mode::Private(m)) {
                 ModeStatus::Set => self.saved_modes.insert(m.number(), true),
                 ModeStatus::Reset => self.saved_modes.insert(m.number(), false),
                 _ => continue,
@@ -241,7 +250,7 @@ impl State {
                     .map(|&on| (PrivateMode::from_number(n), on))
             })
             .filter(|&(m, on)| {
-                self.mode_status(Mode::Private(m))
+                mode_status(self.screen, self.modes, Mode::Private(m))
                     != if on {
                         ModeStatus::Set
                     } else {
@@ -256,48 +265,47 @@ impl State {
             }
         }
     }
+}
 
-    /// モードの状態（DECRQM の返答と XTSAVE が使う）。知らないモードと、状態ではない 1048 は
-    /// [`ModeStatus::NotRecognized`]。
-    pub(super) fn mode_status(&self, mode: Mode) -> ModeStatus {
-        let m = &self.modes;
-        let v = match mode {
-            Mode::Ansi(AnsiMode::Insert) => self.screen.insert_mode,
-            Mode::Ansi(AnsiMode::LinefeedNewline) => m.linefeed_newline,
-            Mode::Ansi(AnsiMode::Other(_)) => return ModeStatus::NotRecognized,
-            Mode::Private(p) => match p {
-                PrivateMode::CursorKeys => m.application_cursor_keys,
-                PrivateMode::Origin => m.origin,
-                PrivateMode::AutoWrap => self.screen.wraparound,
-                PrivateMode::X10Mouse => m.mouse_protocol == MouseProtocol::X10,
-                PrivateMode::BlinkingCursor => self.screen.cursor_blinking,
-                PrivateMode::CursorVisible => self.screen.cursor_visible,
-                PrivateMode::ReverseWraparound => m.reverse_wraparound,
-                PrivateMode::AlternateScreen
-                | PrivateMode::AlternateScreenClear
-                | PrivateMode::AlternateScreenSaveCursor => self.screen.is_alt_screen(),
-                // 1048 は保存の操作で、状態ではない。
-                PrivateMode::SaveCursor => return ModeStatus::NotRecognized,
-                PrivateMode::Keypad => m.application_keypad,
-                PrivateMode::NormalMouse => m.mouse_protocol == MouseProtocol::Vt200,
-                PrivateMode::ButtonEventMouse => m.mouse_protocol == MouseProtocol::Drag,
-                PrivateMode::AnyEventMouse => m.mouse_protocol == MouseProtocol::Any,
-                PrivateMode::FocusEvent => m.send_focus,
-                PrivateMode::Utf8Mouse => m.mouse_encoding == MouseEncoding::Utf8,
-                PrivateMode::SgrMouse => m.mouse_encoding == MouseEncoding::Sgr,
-                PrivateMode::UrxvtMouse => m.mouse_encoding == MouseEncoding::Urxvt,
-                PrivateMode::SgrPixelsMouse => m.mouse_encoding == MouseEncoding::SgrPixels,
-                PrivateMode::BracketedPaste => m.bracketed_paste,
-                PrivateMode::SynchronizedOutput => m.synchronized_output,
-                PrivateMode::ClipboardPasteEvents => m.clipboard_paste_events,
-                PrivateMode::Other(_) => return ModeStatus::NotRecognized,
-            },
-        };
-        if v {
-            ModeStatus::Set
-        } else {
-            ModeStatus::Reset
-        }
+/// モードの状態（DECRQM の返答と XTSAVE が使う）。知らないモードと、状態ではない 1048 は
+/// [`ModeStatus::NotRecognized`]。画面とモードは読むだけ。
+pub(super) fn mode_status(screen: &Screen, m: &Modes, mode: Mode) -> ModeStatus {
+    let v = match mode {
+        Mode::Ansi(AnsiMode::Insert) => screen.insert_mode,
+        Mode::Ansi(AnsiMode::LinefeedNewline) => m.linefeed_newline,
+        Mode::Ansi(AnsiMode::Other(_)) => return ModeStatus::NotRecognized,
+        Mode::Private(p) => match p {
+            PrivateMode::CursorKeys => m.application_cursor_keys,
+            PrivateMode::Origin => m.origin,
+            PrivateMode::AutoWrap => screen.wraparound,
+            PrivateMode::X10Mouse => m.mouse_protocol == MouseProtocol::X10,
+            PrivateMode::BlinkingCursor => screen.cursor_blinking,
+            PrivateMode::CursorVisible => screen.cursor_visible,
+            PrivateMode::ReverseWraparound => m.reverse_wraparound,
+            PrivateMode::AlternateScreen
+            | PrivateMode::AlternateScreenClear
+            | PrivateMode::AlternateScreenSaveCursor => screen.is_alt_screen(),
+            // 1048 は保存の操作で、状態ではない。
+            PrivateMode::SaveCursor => return ModeStatus::NotRecognized,
+            PrivateMode::Keypad => m.application_keypad,
+            PrivateMode::NormalMouse => m.mouse_protocol == MouseProtocol::Vt200,
+            PrivateMode::ButtonEventMouse => m.mouse_protocol == MouseProtocol::Drag,
+            PrivateMode::AnyEventMouse => m.mouse_protocol == MouseProtocol::Any,
+            PrivateMode::FocusEvent => m.send_focus,
+            PrivateMode::Utf8Mouse => m.mouse_encoding == MouseEncoding::Utf8,
+            PrivateMode::SgrMouse => m.mouse_encoding == MouseEncoding::Sgr,
+            PrivateMode::UrxvtMouse => m.mouse_encoding == MouseEncoding::Urxvt,
+            PrivateMode::SgrPixelsMouse => m.mouse_encoding == MouseEncoding::SgrPixels,
+            PrivateMode::BracketedPaste => m.bracketed_paste,
+            PrivateMode::SynchronizedOutput => m.synchronized_output,
+            PrivateMode::ClipboardPasteEvents => m.clipboard_paste_events,
+            PrivateMode::Other(_) => return ModeStatus::NotRecognized,
+        },
+    };
+    if v {
+        ModeStatus::Set
+    } else {
+        ModeStatus::Reset
     }
 }
 

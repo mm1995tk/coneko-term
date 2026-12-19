@@ -16,6 +16,9 @@
 //! - done・error の記録は、窓がフォーカスを得たとき（[`Terminal::set_focus`](super::Terminal::set_focus)）
 //!   か、キーを押したとき（[`Terminal::program_status_key_pressed`](super::Terminal::program_status_key_pressed)）に消える。
 
+use super::outbox::Outbox;
+use super::state::Sink;
+use super::Event;
 use coneko_term_codec::program_status::{self as codec, ID_SEGMENT_SEPARATOR};
 pub use coneko_term_codec::program_status::{ProgramKind, ProgramState};
 
@@ -152,4 +155,43 @@ impl Records {
             .map(|(i, s)| (i.clone(), self.resolve(i, s.clone())))
             .collect()
     }
+}
+
+/// 消えた・変わった記録を、イベントにして出口に入れる。
+pub(super) fn push_changes(outbox: &mut Outbox, changes: Vec<ProgramStatusChange>) {
+    for c in changes {
+        outbox.push_event(Event::ProgramStatus(Box::new(c)));
+    }
+}
+
+/// 動いている・待っている状態の記録を消す（新しいシェルのプロンプト、呼ぶ側のキー入力）。
+pub(super) fn drop_running(records: &mut Records, outbox: &mut Outbox) {
+    use ProgramState::*;
+    let gone = records.remove_where(|_, s| matches!(s.state, Idle | Working | Blocked));
+    push_changes(outbox, gone);
+}
+
+/// 終わった状態の記録を消す。
+pub(super) fn drop_finished(records: &mut Records, outbox: &mut Outbox) {
+    use ProgramState::*;
+    let gone = records.remove_where(|_, s| matches!(s.state, Done | Error));
+    push_changes(outbox, gone);
+}
+
+/// OSC 7501。問い合わせには返事を出す。
+pub(super) fn osc(records: &mut Records, mut sink: Sink<'_>, command: codec::Command<'_>) {
+    use codec::Report;
+    let changes = match command.report() {
+        Some(Report::Query) => {
+            let terminator = command.terminator();
+            sink.reply_with(|out| codec::write_query_reply(out, terminator));
+            return;
+        }
+        Some(Report::Set { id, status }) => {
+            records.set(id.to_string(), ProgramStatus::from_report(status))
+        }
+        Some(Report::Clear { id }) => records.clear(id),
+        None => return,
+    };
+    push_changes(sink.outbox, changes);
 }

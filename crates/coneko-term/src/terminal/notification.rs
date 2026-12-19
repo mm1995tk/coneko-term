@@ -16,6 +16,8 @@
 //!   そのまま入るので、制御文字を通さないため。コーデックが確かめる）。
 //! - 知らない `p`、読めない値、大きすぎる通知は捨てる。
 
+use super::outbox::Outbox;
+use super::Event;
 use coneko_term_codec::base64;
 use coneko_term_codec::notification::{self as codec, Chunk, PayloadType};
 
@@ -267,6 +269,22 @@ pub(super) fn alive_reply(id: &str, ids: &[String]) -> Vec<u8> {
     let mut out = Vec::new();
     codec::write_alive_reply(&mut out, id, ids);
     out
+}
+
+/// OSC 99。そろった通知と、閉じる・問い合わせの頼みをイベントにする。
+pub(super) fn osc(
+    notifications: &mut Notifications,
+    outbox: &mut Outbox,
+    command: codec::Command<'_>,
+) {
+    let ev = match notifications.command(command) {
+        Some(Output::Notification(n)) => Event::Notification(n),
+        Some(Output::Close(id)) => Event::NotificationClose { id },
+        Some(Output::Query(id)) => Event::NotificationQuery { id },
+        Some(Output::Alive(id)) => Event::NotificationAlive { id },
+        None => return,
+    };
+    outbox.push_event(ev);
 }
 
 #[cfg(test)]

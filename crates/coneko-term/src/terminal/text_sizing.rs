@@ -7,6 +7,8 @@
 use coneko_term_codec::text_sizing::{HorizontalAlignment, SizedText, VerticalAlignment};
 use unicode_width::UnicodeWidthStr;
 
+use super::pending::Pending;
+use super::text_writer::LastChar;
 use crate::screen::{Align, SizedBlock};
 
 /// 読み取った結果。
@@ -82,6 +84,28 @@ pub(super) fn layout(sized: SizedText<'_>) -> Parsed {
         })
         .collect();
     Parsed::Blocks(blocks)
+}
+
+/// OSC 66。字はここでは書かず、持ち越し（`pending`）に置く（書き込みの繰り返しが 1 つずつ書く）。
+/// 大きさを変えた字が空なら、直前の字（`last`）を忘れる。
+pub(super) fn osc(
+    pending: &mut Option<Pending>,
+    last: &mut LastChar,
+    command: coneko_term_codec::text_sizing::Command<'_>,
+) {
+    match command.sized_text().map(layout) {
+        Some(Parsed::Plain(text)) => {
+            *pending = Some(Pending::Plain { text, at: 0 });
+        }
+        Some(Parsed::Blocks(blocks)) => {
+            if blocks.is_empty() {
+                last.forget();
+            } else {
+                *pending = Some(Pending::Blocks(blocks.into()));
+            }
+        }
+        None => {}
+    }
 }
 
 #[cfg(test)]

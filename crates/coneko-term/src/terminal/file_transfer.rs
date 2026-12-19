@@ -32,6 +32,7 @@ pub use coneko_term_codec::file_transfer::{
     FileCompression, FileTransferError, FileTransferListing, FileTransmission, FileType,
 };
 
+use super::outbox::Outbox;
 use super::Event;
 
 /// quiet を覚えるセッションの数の上限。
@@ -208,6 +209,13 @@ fn event(request: Request<'_>) -> Option<FileTransferEvent> {
         Request::Finish { id } => FileTransferEvent::Finish { id: id.to_string() },
         Request::Cancel { id } => FileTransferEvent::Cancel { id: id.to_string() },
     })
+}
+
+/// OSC 5113。PTY からの命令には返事を出さない（返事は `Terminal::file_transfer_*` から出る）。
+pub(super) fn osc(file_transfer: &mut FileTransfer, outbox: &mut Outbox, command: Command<'_>) {
+    if let Some(ev) = file_transfer.command(command) {
+        outbox.push_event(ev);
+    }
 }
 
 #[cfg(test)]
