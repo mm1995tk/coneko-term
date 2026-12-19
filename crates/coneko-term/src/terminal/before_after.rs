@@ -111,6 +111,8 @@ fn cases(d: Dims) -> Vec<Case> {
 #[ignore = "prints digests to compare before and after a change; run by hand"]
 fn before_after_digest() {
     let mixed = "x\x1b[1;38:2::1:2:3mé\x1b]0;タイトル\x07\x1bP1$rm\x1b\\\x1b_Ga=q\x1b\\\x1bXjunk\x1b\\日\x1b(0lqk\x1b(B\x1b)0x\x0ex\x0fx\x1b7\x1b[5;5H\x1b8\x1b[6n\x1b[?25$p\x1b]10;?\x07\x1b[3b";
+    // 問い合わせと色の積み上げ。原点モードの CPR・DECXCPR・ANSI と DEC の DECRQM・登録していない OSC 30001・30101 を含む。
+    let queries = "\x1b[c\x1b[0;5c\x1b[>c\x1b[1c\x1b[5n\x1b[7n\x1b[3;4H\x1b[6n\x1b[?6n\x1b[2;6r\x1b[?6h\x1b[2;3H\x1b[6n\x1b[?6n\x1b[?6l\x1b[r\x1b[4$p\x1b[20$p\x1b[$p\x1b[?1$p\x1b[?2004$p\x1b[?9999$p\x1b[?1!$p\x1b]10;#010101\x07\x1b[#P\x1b[3#P\x1b]30001\x07\x1b[#R\x1b]30101\x1b\\\x1b[#Q\x1b[3#Q\x1b[#R\x1b]30001;x\x07";
     for dims in [
         Dims {
             rows: 24,
@@ -130,6 +132,8 @@ fn before_after_digest() {
         }
         let (whole, split) = run(dims, b"", mixed.as_bytes());
         println!("{tag} {:<44} {whole:016x} {split:016x}", "mixed");
+        let (whole, split) = run(dims, b"", queries.as_bytes());
+        println!("{tag} {:<44} {whole:016x} {split:016x}", "queries");
         for seed in 1..=32u64 {
             let input = random_input(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 4096);
             let (whole, split) = run(dims, b"", &input);

@@ -81,6 +81,8 @@ mod rect;
 mod rect_tests;
 #[cfg(test)]
 mod reply_budget_tests;
+#[cfg(test)]
+mod report_tests;
 mod serialize;
 #[cfg(test)]
 mod serialize_tests;
