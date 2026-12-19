@@ -15,7 +15,7 @@ import { check } from "./check-crate-deps.mjs";
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const script = path.join(repo, "scripts", "check-crate-deps.mjs");
 
-const SPEC = "crates/coneko-term-spec";
+const SPEC = "crates/terminal-control-functions";
 const CODEC = "crates/coneko-term-codec";
 const CORE = "crates/coneko-term";
 const FOO = "crates/coneko-term-foo";
@@ -93,31 +93,31 @@ test("規則に出てくる crate がワークスペースに無ければ失敗�
 test("規格定義 → 外部の crate（通常）", () => {
   const dir = workspace();
   addDep(dir, SPEC, "dependencies", 'memchr = "2"');
-  assertFails(dir, "coneko-term-spec -> memchr");
+  assertFails(dir, "terminal-control-functions -> memchr");
 });
 
 test("規格定義 → 外部の crate（開発用）", () => {
   const dir = workspace();
   addDep(dir, SPEC, "dev-dependencies", 'memchr = "2"');
-  assertFails(dir, "coneko-term-spec -> memchr (dev)");
+  assertFails(dir, "terminal-control-functions -> memchr (dev)");
 });
 
 test("規格定義 → 外部の crate（ビルド用）", () => {
   const dir = workspace();
   addDep(dir, SPEC, "build-dependencies", 'memchr = "2"');
-  assertFails(dir, "coneko-term-spec -> memchr (build)");
+  assertFails(dir, "terminal-control-functions -> memchr (build)");
 });
 
 test("規格定義 → 外部の crate（条件付き）", () => {
   const dir = workspace();
   addDep(dir, SPEC, "target.'cfg(unix)'.dependencies", 'memchr = "2"');
-  assertFails(dir, "coneko-term-spec -> memchr (target cfg(unix))");
+  assertFails(dir, "terminal-control-functions -> memchr (target cfg(unix))");
 });
 
 test("規格定義 → コーデック", () => {
   const dir = workspace();
   addDep(dir, SPEC, "dependencies", 'coneko-term-codec = { path = "../coneko-term-codec" }');
-  assertFails(dir, "coneko-term-spec -> coneko-term-codec");
+  assertFails(dir, "terminal-control-functions -> coneko-term-codec");
 });
 
 // コーデック: 本体・WASM に依存しない（ワークスペースの crate を経由した間接の依存も）
@@ -166,26 +166,26 @@ test("コーデック → 規則に無い crate →（開発用）本体 は通�
 // 本体: 規格定義に直接依存しない（コーデック経由は許す）
 test("本体 → 規格定義（通常）", () => {
   const dir = workspace();
-  addDep(dir, CORE, "dependencies", 'coneko-term-spec = { path = "../coneko-term-spec" }');
-  assertFails(dir, "coneko-term -> coneko-term-spec");
+  addDep(dir, CORE, "dependencies", 'terminal-control-functions = { path = "../terminal-control-functions" }');
+  assertFails(dir, "coneko-term -> terminal-control-functions");
 });
 
 test("本体 → 規格定義（ビルド用）", () => {
   const dir = workspace();
-  addDep(dir, CORE, "build-dependencies", 'coneko-term-spec = { path = "../coneko-term-spec" }');
-  assertFails(dir, "coneko-term -> coneko-term-spec (build)");
+  addDep(dir, CORE, "build-dependencies", 'terminal-control-functions = { path = "../terminal-control-functions" }');
+  assertFails(dir, "coneko-term -> terminal-control-functions (build)");
 });
 
 test("本体 → 規格定義（optional）", () => {
   const dir = workspace();
-  addDep(dir, CORE, "dependencies", 'coneko-term-spec = { path = "../coneko-term-spec", optional = true }');
-  assertFails(dir, "coneko-term -> coneko-term-spec (optional)");
+  addDep(dir, CORE, "dependencies", 'terminal-control-functions = { path = "../terminal-control-functions", optional = true }');
+  assertFails(dir, "coneko-term -> terminal-control-functions (optional)");
 });
 
 test("本体 → 規格定義（別名）", () => {
   const dir = workspace();
-  addDep(dir, CORE, "dependencies", 'spec = { package = "coneko-term-spec", path = "../coneko-term-spec" }');
-  assertFails(dir, "coneko-term -> coneko-term-spec (as spec)");
+  addDep(dir, CORE, "dependencies", 'spec = { package = "terminal-control-functions", path = "../terminal-control-functions" }');
+  assertFails(dir, "coneko-term -> terminal-control-functions (as spec)");
 });
 
 test("本体 → コーデック（→ 規格定義）は通る", () => {

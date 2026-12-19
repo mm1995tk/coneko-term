@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
-  "crates/coneko-term-spec",
+  "crates/terminal-control-functions",
   "crates/coneko-term-codec",
   "crates/coneko-term",
   "crates/coneko-term-wasm",
@@ -18,6 +18,6 @@ repository = "https://github.com/mm1995tk/coneko-term"
 # （コーデックの公開 API は本体のための内部の境界で、パッチの版でも変わりうるため）。
 # 版は scripts/set-version.sh が [workspace.package] の version と一緒に書き換える（path = を持つ行だけ）。
 [workspace.dependencies]
-coneko-term-spec = { path = "crates/coneko-term-spec", version = "=0.2.5" }
+terminal-control-functions = { path = "crates/terminal-control-functions", version = "=0.2.5" }
 coneko-term-codec = { path = "crates/coneko-term-codec", version = "=0.2.5" }
 coneko-term = { path = "crates/coneko-term", version = "=0.2.5" }

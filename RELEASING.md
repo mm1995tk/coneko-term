@@ -25,7 +25,7 @@ GitHub Actions の「リリース」（[`release.yml`](.github/workflows/release
 ## release.yml がすること
 
 1. `release`: `ref` が main と `diagnosed` の祖先であることを確かめ、その上で、`scripts/bump-version.sh` で版を上げる（`Cargo.toml` の `[workspace.package]` と `[workspace.dependencies]`・`Cargo.lock`・`package.json`・`package-lock.json`。書き換えるのは `scripts/set-version.sh`）。上げた版で `nix flake check` を回す。通ったらコミットし、タグ `vX.Y.Z` を打ち、main と `release` ブランチと一緒に push する。`ref` の後に main が進んでいれば、版のコミットはマージのコミットで main に入る（次の版を main の版から上げるため）。GitHub Release を作る（リリースノートは自動生成）。
-2. `crates-io`: タグから `node scripts/publish-crates.mjs publish`。公開できる crate のうち、その版が crates.io にまだ無いものを `cargo publish --workspace` で出す。依存の順（外部規格の定義 → コーデック → 本体）と、前の crate が index に載るまでの待ちは cargo に任せる。
+2. `crates-io`: タグから `node scripts/publish-crates.mjs publish`。公開できる crate のうち、その版が crates.io にまだ無いものを `cargo publish --workspace` で出す。依存の順（外部規格の定義 `terminal-control-functions` → コーデック `coneko-term-codec` → 本体 `coneko-term`）と、前の crate が index に載るまでの待ちは cargo に任せる。
 3. `npm`: タグから `nix build .#npm` で作った tarball を `npm publish`（provenance 付き）。`nix flake check` でテスト済みの tarball をそのまま配る。
 
 `nix flake check` が落ちたら、コミットもタグも push しない。
@@ -57,7 +57,7 @@ nix build .#npm --out-link npm-package && npm publish ./npm-package/*.tgz --acce
 
 crates.io の trusted publisher は crate ごとに登録する。新しい crate は、最初の版を手で公開してからでないと登録できない（2024 年の RFC 3691 の時点。公開の前に登録しておく仕組みは将来の作業とされている。段取りを始める前に、crates.io の Trusted Publishing の説明で、公開の前に登録できるようになっていないか確かめる。できるなら、登録してから `publish = false` を外すだけでよい）。
 
-1. 名前を決める。crates.io に一度出した名前は取り消せない。変えるなら、crate のディレクトリ・ルートの `Cargo.toml`（`members` と `[workspace.dependencies]`）・`scripts/check-crate-deps.mjs` の規則・`AGENTS.md` を直す。
+1. 名前を決める。crates.io に一度出した名前は取り消せない。変えるなら、crate のディレクトリ・ルートの `Cargo.toml`（`members` と `[workspace.dependencies]`）・`scripts/check-crate-deps.mjs` と `scripts/publish-crates.mjs` の規則・`AGENTS.md`・`RELEASING.md`・`README.md` と `README.ja.md` の「Packages」の節を直す。
 2. 初回公開の段取りを、次のどちらかに決める。週 1 回のリリースは自動で起動するので、`publish = false` を外す前に決めておく。
    - (a) 外した後の最初のリリースで手で公開する: そのリリースの `crates-io` ジョブは、新しい crate に trusted publisher が無いので落ちる。タグ・GitHub Release・npm のパッケージは出るが、新しい crate に依存する crate（本体を含む）は、手で公開してジョブを再実行するまで crates.io に出ない。
    - (b) 外す前に手で公開しておく: 外した後のリリースは落ちない。出す版は、その時点の main の版（タグの無い中身になる）か、その次の版かを決める。

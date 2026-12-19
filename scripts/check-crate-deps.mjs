@@ -24,11 +24,11 @@ import { fileURLToPath } from "node:url";
 //   外部の crate を間に挟む経路は辿らない（--no-deps では外部の crate の依存が出ない）。
 const RULES = [
   // 外部規格の定義: no_std で、ほかの crate に依存しない
-  { from: "coneko-term-spec", forbid: "any", transitive: true },
+  { from: "terminal-control-functions", forbid: "any", transitive: true },
   // コーデック: 端末本体・WASM に依存しない
   { from: "coneko-term-codec", forbid: ["coneko-term", "coneko-term-wasm"], transitive: true },
   // 端末本体: 規格定義はコーデックが再公開したものを使い、直接は依存しない（コーデック経由は許す）
-  { from: "coneko-term", forbid: ["coneko-term-spec"], transitive: false },
+  { from: "coneko-term", forbid: ["terminal-control-functions"], transitive: false },
 ];
 
 function metadata(root) {

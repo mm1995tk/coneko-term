@@ -15,6 +15,8 @@ coneko-term は、ターミナルの部品のライブラリです。最初の�
 ## パッケージ
 
 - crate `coneko-term`（コードでは `coneko_term`）: 本体。`crates/coneko-term` にあります。
+- crate `coneko-term-codec`（コードでは `coneko_term_codec`）: 端末のバイト列と coneko-term の型付き命令の変換。`crates/coneko-term-codec` にあります。本体が使います。
+- crate `terminal-control-functions`（コードでは `terminal_control_functions`）: 外部規格（ECMA-48・DEC・xterm・kitty）で決まる識別子と値。`crates/terminal-control-functions` にあります。`no_std` で、依存がありません。標準のプロトコルだけを置き、coneko-term 固有のものは入りません。
 - npm パッケージ `coneko-term`: WASM と TypeScript の型。ビルド済みの `.wasm` が入っているので、`npm --ignore-scripts` でも動きます。
 
 ```ts
