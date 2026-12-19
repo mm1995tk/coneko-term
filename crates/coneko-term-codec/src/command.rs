@@ -24,8 +24,8 @@
 
 use crate::parser::{Params, Parser, Perform};
 use crate::{
-    charset, clipboard, colour, colour_stack, cursor, erase, mode, multi_cursor, notification,
-    prompt, rect, rendition, report, scroll,
+    charset, clipboard, colour, colour_stack, cursor, erase, graphics, mode, multi_cursor,
+    notification, prompt, rect, rendition, report, scroll,
 };
 
 /// パーサーが分けた命令 1 つ。
@@ -64,6 +64,8 @@ pub enum Command<'a> {
     Clipboard(clipboard::Command<'a>),
     /// kitty の通知（OSC 99）。
     Notification(notification::Command<'a>),
+    /// kitty graphics の命令（APC `G`）。
+    Graphics(graphics::Command<'a>),
     /// まだ型を割り当てていない（未移行・未知の）シーケンスを、構文のまま。
     Raw(Raw<'a>),
 }
@@ -111,7 +113,7 @@ pub enum Raw<'a> {
     },
     /// APC。
     Apc {
-        /// ESC _ の後から ST の前まで（kitty graphics なら `G...`）。
+        /// ESC _ の後から ST の前まで（`G` で始まるもの、kitty graphics は [`Command::Graphics`] になる）。
         data: &'a [u8],
     },
 }
@@ -344,6 +346,9 @@ fn dcs<'a>(
 
 #[inline]
 fn apc(data: &[u8]) -> Command<'_> {
+    if let Some(c) = graphics::from_apc(data) {
+        return Command::Graphics(c);
+    }
     Command::Raw(Raw::Apc { data })
 }
 

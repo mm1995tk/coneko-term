@@ -39,7 +39,7 @@ pub(crate) fn write_csi(out: &mut Vec<u8>, key: CsiKey, params: impl IntoIterato
 }
 
 /// 10 進で書く。
-fn write_decimal(out: &mut Vec<u8>, mut n: u64) {
+pub(crate) fn write_decimal(out: &mut Vec<u8>, mut n: u64) {
     let mut digits = [0u8; 20];
     let mut i = digits.len();
     loop {

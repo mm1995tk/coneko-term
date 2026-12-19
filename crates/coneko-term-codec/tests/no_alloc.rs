@@ -5,7 +5,7 @@
 //! 確保だけにする。
 
 use coneko_term_codec::command::{Command, Decoder, Handler};
-use coneko_term_codec::{mode, rect};
+use coneko_term_codec::{graphics, mode, rect};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -116,6 +116,20 @@ impl Handler for Tally {
                     self.items += 1 + chunk.types().count() + chunk.icon_names().count();
                 }
             }
+            // kitty graphics は、動作で振り分けて値を読む（読むときにも確保しないことを確かめる）
+            Command::Graphics(c) => {
+                self.sequences += 1;
+                let t = c.target();
+                self.items += (t.id + u32::from(c.more())) as usize;
+                if let graphics::Request::TransmitAndDisplay {
+                    transmission,
+                    display,
+                } = c.request()
+                {
+                    self.items += usize::from(transmission.format().is_ok());
+                    self.items += usize::from(display.signed(graphics::DisplayKey::ZIndex).is_ok());
+                }
+            }
             Command::Charset(_)
             | Command::Scroll(_)
             | Command::Cursor(_)
@@ -155,6 +169,9 @@ fn decoding_does_not_allocate_after_warm_up() {
         input.extend_from_slice(
             b"\x1b]99;i=1:d=0:t=YQ==:n=Yg==:a=report;hi\x07\x1b]99;p=bogus;x\x07",
         );
+        input.extend_from_slice(
+            b"\x1b_Ga=T,i=1,f=100,z=-1,m=1;iVBORw0KGgo=\x1b\\\x1b_Gm=0;AAAA\x1b\\",
+        );
     }
     let mut decoder = Decoder::new();
     let mut tally = Tally::default();
@@ -163,7 +180,7 @@ fn decoding_does_not_allocate_after_warm_up() {
     let first = tally;
 
     let n = allocations(|| decoder.advance(&mut tally, &input));
-    assert_eq!(n, 0, "通常の字・C0・CSI・ESC・短い OSC で確保した");
+    assert_eq!(n, 0, "通常の字・C0・CSI・ESC・短い OSC・APC で確保した");
     // 2 回目も同じだけの命令を渡している（数える所が空振りしていない）
     assert_eq!(tally.prints, 2 * first.prints);
     assert_eq!(tally.controls, 2 * first.controls);
