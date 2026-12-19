@@ -5,8 +5,11 @@
 //! 解けるのは描く側（ブラウザー）だけなので、合成も描く側が、操作を順に当てて行う。
 //! 時計も持たない。次のコマへ進める時刻は描く側が決め、[`Animation::step`] で知らせる。
 
-use super::protocol::{last, num_key, signed, Fail, Reply, EINVAL};
+use super::protocol::{send, Fail, EINVAL};
 use super::{Graphics, Image, ImageFormat};
+use coneko_term_codec::graphics::{
+    AnimationKey, AnimationState, CompositionKey, CompositionMode, FrameKey, Keys, Numbered, Target,
+};
 
 /// コマの表示時間の既定（ミリ秒）。根のコマ（1 コマ目）は 0。
 pub const DEFAULT_GAP: i32 = 40;
@@ -197,20 +200,24 @@ pub(super) struct FrameKeys {
     background: u32,
 }
 
-pub(super) fn parse_frame_keys(keys: &[(u8, &[u8])]) -> Result<FrameKeys, Fail> {
-    let n = |key| num_key(keys, key).map_err(|_| (EINVAL, "invalid frame key"));
-    let gap = match last(keys, b'z') {
-        None => 0,
-        Some(v) => signed(v).ok_or((EINVAL, "invalid gap"))?,
-    };
+/// コマの読み込みのキーを読む。読む順番（`z` が先）と誤りの文言は、返事を変えないために決まっている。
+pub(super) fn parse_frame_keys(keys: Keys<'_, FrameKey>) -> Result<FrameKeys, Fail> {
+    const INVALID: Fail = (EINVAL, "invalid frame key");
+    let n = |key| keys.number(key).map_err(|_| INVALID);
+    let gap = keys
+        .signed(FrameKey::Gap)
+        .map_err(|_| (EINVAL, "invalid gap"))?
+        .unwrap_or(0);
     Ok(FrameKeys {
-        x: n(b'x')?.unwrap_or(0),
-        y: n(b'y')?.unwrap_or(0),
-        base: n(b'c')?.unwrap_or(0),
-        edit: n(b'r')?.unwrap_or(0),
+        x: n(FrameKey::Left)?.unwrap_or(0),
+        y: n(FrameKey::Top)?.unwrap_or(0),
+        base: n(FrameKey::BaseFrame)?.unwrap_or(0),
+        edit: n(FrameKey::EditedFrame)?.unwrap_or(0),
         gap,
-        overwrite: n(b'X')? == Some(1),
-        background: n(b'Y')?.unwrap_or(0),
+        // 規格に無い数（`X=2` など）は、既定（アルファで合成）と同じに扱う。
+        overwrite: keys.composition_mode().map_err(|_| INVALID)?
+            == Some(Numbered::Known(CompositionMode::Overwrite)),
+        background: n(FrameKey::BackgroundColour)?.unwrap_or(0),
     })
 }
 
@@ -218,7 +225,7 @@ const ENOENT: Fail = ("ENOENT", "image or frame not found");
 
 impl Graphics {
     /// `i=` か `I=` で画像を引く。
-    fn target_image(&self, reply: &Reply) -> Result<u32, Fail> {
+    fn target_image(&self, reply: &Target) -> Result<u32, Fail> {
         if reply.id != 0 && reply.number != 0 {
             return Err((EINVAL, "cannot specify both i and I"));
         }
@@ -233,7 +240,7 @@ impl Graphics {
     }
 
     /// [`Graphics::target_image`] が画像を番号で探すなら、その分の仕事量を足す。
-    fn charge_target_lookup(&mut self, reply: &Reply) {
+    fn charge_target_lookup(&mut self, reply: &Target) {
         if reply.id == 0 && reply.number != 0 {
             self.charge_number_lookup();
         }
@@ -246,7 +253,7 @@ impl Graphics {
     /// `a=f` の本体。`data` は検査済みの、コマのデータ（`id` と番号は使わない）。
     pub(super) fn add_frame(
         &mut self,
-        reply: &Reply,
+        reply: &Target,
         k: FrameKeys,
         data: Image,
     ) -> Result<u32, (u32, Fail)> {
@@ -323,26 +330,35 @@ impl Graphics {
     }
 
     /// `a=a`。
-    pub(super) fn animate_command(&mut self, keys: &[(u8, &[u8])], out: &mut Vec<u8>) {
-        let reply = Reply::from_keys(keys);
+    pub(super) fn animate_command(
+        &mut self,
+        keys: Keys<'_, AnimationKey>,
+        reply: Target,
+        out: &mut Vec<u8>,
+    ) {
         match self.animate(keys, &reply) {
-            Ok(id) => reply.send(id, Ok(()), out),
-            Err((id, f)) => reply.send(id, Err(f), out),
+            Ok(id) => send(&reply, id, Ok(()), out),
+            Err((id, f)) => send(&reply, id, Err(f), out),
         }
     }
 
-    fn animate(&mut self, keys: &[(u8, &[u8])], reply: &Reply) -> Result<u32, (u32, Fail)> {
+    fn animate(
+        &mut self,
+        keys: Keys<'_, AnimationKey>,
+        reply: &Target,
+    ) -> Result<u32, (u32, Fail)> {
         self.charge_target_lookup(reply);
         let id = self.target_image(reply).map_err(|f| (0, f))?;
-        let n = |key| num_key(keys, key).map_err(|_| (id, (EINVAL, "invalid animation key")));
-        let state = n(b's')?;
-        let edit = n(b'r')?.unwrap_or(0);
-        let current = n(b'c')?.unwrap_or(0);
-        let loops = n(b'v')?.unwrap_or(0);
-        let gap = match last(keys, b'z') {
-            None => 0,
-            Some(v) => signed(v).ok_or((id, (EINVAL, "invalid gap")))?,
-        };
+        let invalid = (id, (EINVAL, "invalid animation key"));
+        let n = |key| keys.number(key).map_err(|_| invalid);
+        let state = keys.state().map_err(|_| invalid)?;
+        let edit = n(AnimationKey::Frame)?.unwrap_or(0);
+        let current = n(AnimationKey::CurrentFrame)?.unwrap_or(0);
+        let loops = n(AnimationKey::Loops)?.unwrap_or(0);
+        let gap = keys
+            .signed(AnimationKey::Gap)
+            .map_err(|_| (id, (EINVAL, "invalid gap")))?
+            .unwrap_or(0);
         let img = self.image_mut(id).ok_or((0, ENOENT))?;
         let anim = &mut img.animation;
         let count = anim.frame_count() as u32;
@@ -361,40 +377,60 @@ impl Graphics {
             anim.played = 0;
         }
         match state {
-            Some(1) => {
+            Some(Numbered::Known(AnimationState::Stop)) => {
                 anim.state = PlayState::Stopped;
                 anim.played = 0;
             }
-            Some(2) => anim.state = PlayState::Loading,
-            Some(3) => anim.state = PlayState::Running,
-            // 知らない値と、無いときは変えない。
+            Some(Numbered::Known(AnimationState::Loading)) => anim.state = PlayState::Loading,
+            Some(Numbered::Known(AnimationState::Run)) => anim.state = PlayState::Running,
+            // 規格に無い数（`s=0`・`s=7` など）と、無いときは変えない。
             _ => {}
         }
         Ok(id)
     }
 
     /// `a=c`。
-    pub(super) fn compose_command(&mut self, keys: &[(u8, &[u8])], out: &mut Vec<u8>) {
-        let reply = Reply::from_keys(keys);
+    pub(super) fn compose_command(
+        &mut self,
+        keys: Keys<'_, CompositionKey>,
+        reply: Target,
+        out: &mut Vec<u8>,
+    ) {
         match self.compose(keys, &reply) {
-            Ok(id) => reply.send(id, Ok(()), out),
-            Err((id, f)) => reply.send(id, Err(f), out),
+            Ok(id) => send(&reply, id, Ok(()), out),
+            Err((id, f)) => send(&reply, id, Err(f), out),
         }
     }
 
-    fn compose(&mut self, keys: &[(u8, &[u8])], reply: &Reply) -> Result<u32, (u32, Fail)> {
+    fn compose(
+        &mut self,
+        keys: Keys<'_, CompositionKey>,
+        reply: &Target,
+    ) -> Result<u32, (u32, Fail)> {
         self.charge_target_lookup(reply);
         let id = self.target_image(reply).map_err(|f| (0, f))?;
+        let invalid = (id, (EINVAL, "invalid composition key"));
         let n = |key| {
-            num_key(keys, key)
+            keys.number(key)
                 .map(|v| v.unwrap_or(0))
-                .map_err(|_| (id, (EINVAL, "invalid composition key")))
+                .map_err(|_| invalid)
         };
-        let (src, dst) = (n(b'r')?, n(b'c')?);
-        let (dst_x, dst_y) = (n(b'x')?, n(b'y')?);
-        let (src_x, src_y) = (n(b'X')?, n(b'Y')?);
-        let (w, h) = (n(b'w')?, n(b'h')?);
-        let overwrite = n(b'C')? == 1;
+        let (src, dst) = (
+            n(CompositionKey::SourceFrame)?,
+            n(CompositionKey::DestinationFrame)?,
+        );
+        let (dst_x, dst_y) = (
+            n(CompositionKey::DestinationLeft)?,
+            n(CompositionKey::DestinationTop)?,
+        );
+        let (src_x, src_y) = (
+            n(CompositionKey::SourceLeft)?,
+            n(CompositionKey::SourceTop)?,
+        );
+        let (w, h) = (n(CompositionKey::Width)?, n(CompositionKey::Height)?);
+        // 規格に無い数（`C=2` など）は、既定（アルファで合成）と同じに扱う。
+        let overwrite = keys.composition_mode().map_err(|_| invalid)?
+            == Some(Numbered::Known(CompositionMode::Overwrite));
         let img = self.get(id).ok_or((0, ENOENT))?;
         let count = img.animation.frame_count() as u32;
         if src == 0 || dst == 0 || src > count || dst > count {
