@@ -5,7 +5,7 @@
 //! 確保だけにする。
 
 use coneko_term_codec::command::{Command, Decoder, Handler};
-use coneko_term_codec::{graphics, mode, rect};
+use coneko_term_codec::{graphics, mode, pointer_shape, rect};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -116,6 +116,31 @@ impl Handler for Tally {
                     self.items += 1 + chunk.types().count() + chunk.icon_names().count();
                 }
             }
+            // 題名・ポインターの形・字の大きさ・プログラムの状態も、中身を最後まで読む
+            // （プログラムの状態は、`title`・`msg` の無い報告なら確保しない）
+            Command::Title(c) => {
+                self.sequences += 1;
+                self.items += c.title().map_or(0, <[u8]>::len);
+            }
+            Command::PointerShape(c) => {
+                self.sequences += 1;
+                self.items += match c.request() {
+                    Some(pointer_shape::Request::Set(n) | pointer_shape::Request::Push(n)) => {
+                        1 + n.into_iter().count()
+                    }
+                    Some(pointer_shape::Request::Query(q)) => 1 + q.into_iter().count(),
+                    Some(pointer_shape::Request::Pop) => 1,
+                    None => 0,
+                };
+            }
+            Command::TextSizing(c) => {
+                self.sequences += 1;
+                self.items += c.sized_text().map_or(0, |t| usize::from(t.scale));
+            }
+            Command::ProgramStatus(c) => {
+                self.sequences += 1;
+                self.items += usize::from(c.report().is_some());
+            }
             // kitty graphics は、動作で振り分けて値を読む（読むときにも確保しないことを確かめる）
             Command::Graphics(c) => {
                 self.sequences += 1;
@@ -170,6 +195,12 @@ fn decoding_does_not_allocate_after_warm_up() {
         );
         input.extend_from_slice(
             b"\x1b]99;i=1:d=0:t=YQ==:n=Yg==:a=report;hi\x07\x1b]99;p=bogus;x\x07",
+        );
+        input.extend_from_slice(
+            b"\x1b]2;t\x07\x1b]22;>wait,help\x07\x1b]22;?__current__,text\x1b\\\x1b]66;s=2:n=1:d=2;ab\x07",
+        );
+        input.extend_from_slice(
+            b"\x1b]7501;?\x07\x1b]7501;id=a/b:state=blocked:kind=auth:progress=5:app=x\x07\x1b]7501;id=a:state=clear\x07",
         );
         input.extend_from_slice(
             b"\x1b_Ga=T,i=1,f=100,z=-1,m=1;iVBORw0KGgo=\x1b\\\x1b_Gm=0;AAAA\x1b\\",

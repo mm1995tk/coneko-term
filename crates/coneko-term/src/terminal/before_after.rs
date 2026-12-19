@@ -123,6 +123,10 @@ fn before_after_digest() {
     // クリップボード（OSC 52・5522）と通知（OSC 99）。分けて送る書き込みと通知・別名・不正な base64・知らない `loc`・
     // 知らない `Pc`・詰め物の無い base64・`;` の無いもの・先頭が `0` の Ps・不正な `i`・知らない `p`・問い合わせを含む。
     let clipboard_notification = "\x1b]52;c;aGk\x07\x1b]52;p;aGk=\x1b\\\x1b]52;q;aGk=\x07\x1b]52;c;?\x07\x1b]52;q;?\x1b\\\x1b]52;x;?\x07\x1b]052;c;?\x07\x1b]52\x07\x1b]52;;?\x07\x1b]5522;type=write:id=w 1\x1b\\\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aG\x1b\\\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;k=\x1b\\\x1b]5522;type=walias:mime=dGV4dC9wbGFpbg==;VVRGOF9TVFJJTkcJdGV4dC94\x1b\\\x1b]5522;type=wdata\x1b\\\x1b]5522;type=write\x1b\\\x1b]5522;type=wdata:mime=YQ==;!!!!\x1b\\\x1b]5522;type=wdata\x1b\\\x1b]5522;type=write:loc=nope:id=e\x1b\\\x1b]5522;type=read:id=r;Lg==\x1b\\\x1b]5522;type=read:loc=primary;dGV4dC9wbGFpbiBpbWFnZS9wbmc=\x07\x1b]5522;type=read;!!\x1b\\\x1b]5522\x07\x1b]5522;type=bogus\x07\x1b]99;i=n1:d=0:a=report:u=2:t=dA==:f=YXBw;Hel\x1b\\\x1b]99;i=n1:d=0:p=body:e=1;d29y\x1b\\\x1b]99;i=n1:p=buttons;Yes\u{2028}No\x1b\\\x1b]99;;plain title\x07\x1b]99;i=a b;x\x07\x1b]99;p=bogus;x\x07\x1b]99;i=n2:p=close;\x07\x1b]99;p=close;\x07\x1b]99;i=q:p=?;\x07\x1b]99;p=alive;\x07\x1b]99\x07\x1b]99;\x07\x1b]099;;x\x07";
+    // 題名とアイコンの名前（OSC 0・1・2）・ポインターの形（OSC 22）・字の大きさ（OSC 66）・プログラムの状態（OSC 7501）。
+    // `;` の無いもの・先頭が `0` の Ps・UTF-8 でない字・問い合わせ・知らない名前・範囲のちょうどと外・状態の報告の
+    // 対の規則で結果が分かれるもの・`title`・`msg` の詰め物の各形を含む。
+    let title_pointer_status = b"\x1b]0;t\xffi\x07\x1b]1;icon\x1b\\\x1b]2;title\x07\x1b]2\x07\x1b]02;x\x07\x1b]2;\x07\x1b]22;pointer\x07\x1b]22;>wait, help ,bogus\x07\x1b]22;?__current__,__default__,__grabbed__,text,bogus, text\x1b\\\x1b]22;<\x07\x1b]22;=\x07\x1b]22;?\x07\x1b]22\x07\x1b]22;\xff\x07\x1b[?1049h\x1b]22;=crosshair\x07\x1b]22;?__current__\x07\x1b[?1049l\x1b]22;?__current__\x07\x1b]66;s=2;ab\x07\x1b]66;w=2:s=2;abc\x1b\\\x1b]66;s=7;a\x07\x1b]66;s=8;a\x07\x1b]66;n=1:d=2:w=1:v=2:h=1;x\x07\x1b]66;n=0:d=2;y\x07\x1b]66;s=2;e\xcc\x81x\x07\x1b]66;s=2;\xcc\x81\x07\x1b]66;s=+2;z\x07\x1b]66;s;a\x07\x1b]66;z=9;q\x07\x1b]66\x07\x1b]66;s=2\x07\x1b]7501;?\x07\x1b]7501;state=working:progress=50:app=x:title=dA:msg=bWVzc2FnZQ\x1b\\\x1b]7501;id=a/b:state=blocked:kind=auth:progress=7\x07\x1b]7501;id=a!b:id=c:state=done\x07\x1b]7501;id=a//b:id=d:state=error\x07\x1b]7501;abcdefghijklmnopq=!:state=idle:id=e\x07\x1b]7501;abcdefghijklmnopq=1:state=idle:id=f\x07\x1b]7501;id=g:state=done:title=YQ==\x07\x1b]7501;id=h:state=done:title=YQ=\x07\x1b]7501;id=i:state=done:title=Y\x07\x1b]7501;id=j:state=done:msg=Cg\x07\x1b]7501;id=k:state=nope\x07\x1b]7501;id=a:state=clear\x07\x1b]7501\x07\x1b]07501;?\x07\x1b]3;x\x07\x1b]9999;x\x07\x1b];x\x07";
     for dims in [
         Dims {
             rows: 24,
@@ -152,6 +156,22 @@ fn before_after_digest() {
         println!(
             "{tag} {:<44} {whole:016x} {split:016x}",
             "clipboard and notification"
+        );
+        let (whole, split) = run(dims, b"", title_pointer_status);
+        println!(
+            "{tag} {:<44} {whole:016x} {split:016x}",
+            "title, pointer, text sizing, program status"
+        );
+        // 呼ぶ側が登録した番号は、実行せずに転送する
+        let mut whole = dims.terminal();
+        for ident in [0, 1, 2, 22, 66, 7501] {
+            whole.register_osc(ident);
+        }
+        whole.write(title_pointer_status);
+        let registered = digest(&mut whole, &[]);
+        println!(
+            "{tag} {:<44} {registered:016x}",
+            "title, pointer, text sizing, status (fwd)"
         );
         for seed in 1..=32u64 {
             let input = random_input(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 4096);

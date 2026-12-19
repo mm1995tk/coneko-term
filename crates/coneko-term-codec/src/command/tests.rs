@@ -11,8 +11,9 @@ use crate::prompt::PromptMark;
 use crate::rendition::{Attribute, Colour, UnderlineStyle};
 use crate::report::{self, ModeKind, ModeQuery, PositionForm, Query};
 use crate::{
-    charset, colour, cursor, erase, keyboard, mode, mouse, multi_cursor, prompt, rect, rendition,
-    scroll, test_inputs,
+    charset, clipboard, colour, cursor, erase, keyboard, mode, mouse, multi_cursor, notification,
+    pointer_shape, program_status, prompt, rect, rendition, scroll, test_inputs, text_sizing,
+    title,
 };
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0};
@@ -40,6 +41,13 @@ enum Ev {
         data: Vec<u8>,
         bell: bool,
         request: String,
+    },
+    /// 題名・ポインターの形・字の大きさ・プログラムの状態の命令。`kind` は命令の種類、`value` は読んだ値の `Debug` の書き方。
+    TypedOsc {
+        kind: &'static str,
+        data: Vec<u8>,
+        bell: bool,
+        value: String,
     },
     /// 通知の命令。中身は `Debug` の書き方で比べる。
     Notification {
@@ -179,6 +187,30 @@ impl Handler for Rec {
                 data: c.data().to_vec(),
                 bell: c.terminator() == colour::Terminator::Bel,
                 chunk: format!("{:?}", c.chunk()),
+            },
+            Command::Title(c) => Ev::TypedOsc {
+                kind: "title",
+                data: c.data().to_vec(),
+                bell: c.terminator() == colour::Terminator::Bel,
+                value: format!("{:?} {:?}", c.function(), c.title()),
+            },
+            Command::PointerShape(c) => Ev::TypedOsc {
+                kind: "pointer",
+                data: c.data().to_vec(),
+                bell: c.terminator() == colour::Terminator::Bel,
+                value: format!("{:?}", c.request()),
+            },
+            Command::TextSizing(c) => Ev::TypedOsc {
+                kind: "text sizing",
+                data: c.data().to_vec(),
+                bell: c.terminator() == colour::Terminator::Bel,
+                value: format!("{:?}", c.sized_text()),
+            },
+            Command::ProgramStatus(c) => Ev::TypedOsc {
+                kind: "status",
+                data: c.data().to_vec(),
+                bell: c.terminator() == colour::Terminator::Bel,
+                value: format!("{:?}", c.report()),
             },
             Command::Colour(c) => Ev::Colour {
                 function: c.function(),
@@ -557,6 +589,7 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
             Ev::Colour { data, bell, .. } => Ev::Osc(data, bell),
             Ev::Clipboard { data, bell, .. } => Ev::Osc(data, bell),
             Ev::Notification { data, bell, .. } => Ev::Osc(data, bell),
+            Ev::TypedOsc { data, bell, .. } => Ev::Osc(data, bell),
             Ev::Erase { function, params } => Ev::Csi {
                 params,
                 inter: vec![],
@@ -704,12 +737,24 @@ fn at_most_one_feature_claims_a_sequence() {
         b"30101",
         b"30001;133",
         b"7501;x",
+        b"1;x",
+        b"2",
+        b"22;?text",
+        b"66;s=2;a",
+        b"99;;x",
+        b"5522",
         b"",
     ] {
         let claims = [
             prompt::from_osc(data, true).is_some(),
             colour::from_osc(data, true).is_some(),
             colour_stack::from_osc(data, true).is_some(),
+            clipboard::from_osc(data, true).is_some(),
+            notification::from_osc(data, true).is_some(),
+            title::from_osc(data, true).is_some(),
+            pointer_shape::from_osc(data, true).is_some(),
+            text_sizing::from_osc(data, true).is_some(),
+            program_status::from_osc(data, true).is_some(),
         ];
         assert!(claims.iter().filter(|&&c| c).count() <= 1, "{data:?}");
     }
@@ -833,12 +878,12 @@ fn csi_preserves_params_intermediates_and_marker() {
 #[test]
 fn osc_terminated_by_bel_and_st() {
     assert_eq!(
-        decode_all_splits(b"\x1b]0;t\x07"),
-        vec![Ev::Osc(b"0;t".to_vec(), true)]
+        decode_all_splits(b"\x1b]9;t\x07"),
+        vec![Ev::Osc(b"9;t".to_vec(), true)]
     );
     assert_eq!(
-        decode_all_splits(b"\x1b]0;t\x1b\\x"),
-        vec![Ev::Osc(b"0;t".to_vec(), false), Ev::Print('x')]
+        decode_all_splits(b"\x1b]9;t\x1b\\x"),
+        vec![Ev::Osc(b"9;t".to_vec(), false), Ev::Print('x')]
     );
 }
 
@@ -938,7 +983,7 @@ fn other_osc_numbers_stay_raw() {
         b"133A",
         b"4294967296133;A",
         b";133;A",
-        b"2;t",
+        b"02;t",
         b"",
     ] {
         let mut input = b"\x1b]".to_vec();
@@ -1007,8 +1052,8 @@ fn can_cancels_sequence() {
 fn string_length_is_capped() {
     let mut decoder = Decoder::with_max_string_len(4);
     let mut rec = Rec::default();
-    decoder.advance(&mut rec, b"\x1b]0;abcdefgh\x07");
-    assert_eq!(rec.0, vec![Ev::Osc(b"0;ab".to_vec(), true)]);
+    decoder.advance(&mut rec, b"\x1b]9;abcdefgh\x07");
+    assert_eq!(rec.0, vec![Ev::Osc(b"9;ab".to_vec(), true)]);
 }
 
 #[test]
@@ -1928,6 +1973,60 @@ fn clipboard_and_notification_osc_are_typed() {
             // 先頭が `0` の Ps は型を割り当てない
             ("raw", b"052;c;?".to_vec(), true),
             ("clipboard", b"5522".to_vec(), true),
+        ]
+    );
+}
+
+#[test]
+fn title_pointer_text_sizing_and_program_status_osc_are_typed() {
+    let events = decode_all_splits(
+        b"\x1b]0;a\x07\x1b]1;b\x1b\\\x1b]2\x07\x1b]02;x\x07\x1b]22;>wait\x07\x1b]022;x\x07\x1b]66;s=2;ab\x1b\\\x1b]66\x07\x1b]7501;?\x07\x1b]07501;?\x07\x1b]3;x\x07\x1b]9999;x\x07",
+    );
+    let kinds: Vec<(&str, Vec<u8>, bool, String)> = events
+        .iter()
+        .map(|e| match e {
+            Ev::TypedOsc {
+                kind,
+                data,
+                bell,
+                value,
+            } => (*kind, data.clone(), *bell, value.clone()),
+            Ev::Osc(data, bell) => ("raw", data.clone(), *bell, String::new()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let s = |v: &str| v.to_string();
+    assert_eq!(
+        kinds,
+        vec![
+            (
+                "title",
+                b"0;a".to_vec(),
+                true,
+                s("IconNameAndWindowTitle Some([97])")
+            ),
+            ("title", b"1;b".to_vec(), false, s("IconName Some([98])")),
+            ("title", b"2".to_vec(), true, s("WindowTitle None")),
+            // 先頭が `0` の Ps は型を割り当てない
+            ("raw", b"02;x".to_vec(), true, s("")),
+            (
+                "pointer",
+                b"22;>wait".to_vec(),
+                true,
+                s("Some(Push(Names { rest: \"wait\" }))")
+            ),
+            ("raw", b"022;x".to_vec(), true, s("")),
+            (
+                "text sizing",
+                b"66;s=2;ab".to_vec(),
+                false,
+                s("Some(SizedText { scale: 2, width: 0, numerator: 0, denominator: 0, vertical: Top, horizontal: Left, text: \"ab\" })")
+            ),
+            ("text sizing", b"66".to_vec(), true, s("None")),
+            ("status", b"7501;?".to_vec(), true, s("Some(Query)")),
+            ("raw", b"07501;?".to_vec(), true, s("")),
+            ("raw", b"3;x".to_vec(), true, s("")),
+            ("raw", b"9999;x".to_vec(), true, s("")),
         ]
     );
 }

@@ -22,6 +22,10 @@
 //! - [`mouse`] は、マウスの報告の書き出し（命令ではなく、端末が送る報告）。
 //! - [`clipboard`] は、クリップボードの命令（OSC 52・5522）と、その返答の書き出し。
 //! - [`notification`] は、kitty の通知の命令（OSC 99）と、その返答の書き出し。
+//! - [`title`] は、窓の題名とアイコンの名前の命令（OSC 0・1・2）。
+//! - [`pointer_shape`] は、kitty のポインターの形の命令（OSC 22）と、問い合わせの返答の書き出し。
+//! - [`text_sizing`] は、kitty の字の大きさの命令（OSC 66）。
+//! - [`program_status`] は、プログラムの状態の報告の命令（OSC 7501）と、問い合わせの返答の書き出し。
 //! - [`base64`] は、OSC の中身の base64 の読み書き。
 //!
 //! 守ること:
@@ -45,12 +49,16 @@ pub mod multi_cursor;
 pub mod notification;
 mod osc;
 pub mod parser;
+pub mod pointer_shape;
+pub mod program_status;
 pub mod prompt;
 pub mod rect;
 pub mod rendition;
 pub mod report;
 pub mod scroll;
 mod sequence;
+pub mod text_sizing;
+pub mod title;
 
 #[cfg(test)]
 mod test_inputs;
