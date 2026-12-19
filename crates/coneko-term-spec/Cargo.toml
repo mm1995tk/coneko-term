@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-# 名前は仮。初回公開（版の指定と公開の順序）を整えるまでは公開しない
+# 名前は仮。名前を決めて初回公開の段取りをするまでは公開しない（#191。手順は RELEASING.md の「crate を足したとき」）
 publish = false
 
 # 外部規格の値だけを置く。no_std で、ほかの crate に依存しない（開発用・ビルド用の依存も持たない）

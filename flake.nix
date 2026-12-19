@@ -56,6 +56,8 @@
           cargo-test = packages.cargoTest;
           # crate どうしの依存の向き（WASM → 本体 → コーデック → 規格定義）。scripts/check-crate-deps.mjs
           crate-deps = packages.crateDeps;
+          # 公開する crate の決め方（scripts/publish-crates.mjs）のテスト
+          publish-crates = packages.publishCrates;
           # npm パッケージを作り、その中で TypeScript のテスト（npm test）を回す
           npm = packages.npm;
         };
