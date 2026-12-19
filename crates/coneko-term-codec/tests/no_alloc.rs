@@ -107,6 +107,7 @@ impl Handler for Tally {
             }
             Command::Charset(_)
             | Command::Scroll(_)
+            | Command::Keyboard(_)
             | Command::Cursor(_)
             | Command::Prompt(_)
             | Command::Erase(_)
@@ -138,6 +139,7 @@ fn decoding_does_not_allocate_after_warm_up() {
         input
             .extend_from_slice(b"\x1b[?1;25;1049h\x1b[4l\x1b[?s\x1b[?1000;1006r\x1b=\x1b>\x1b[2+T");
         input.extend_from_slice(b"\x1b[>1;2:1:1:2:2;4:1:1:2:2;4;0 q\x1b[>30;2:1:2:3 q\x1b[>100 q");
+        input.extend_from_slice(b"\x1b[>1u\x1b[<u\x1b[=5;2u\x1b[?u");
     }
     let mut decoder = Decoder::new();
     let mut tally = Tally::default();

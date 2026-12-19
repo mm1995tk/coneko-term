@@ -32,6 +32,7 @@ pub(crate) fn fixed() -> Vec<&'static [u8]> {
         b"\x1b[?1;25:1;9999h\x1b[4;20;25l\x1b[?s\x1b[?1000;1049r\x1b=\x1b>\x1b[>1h\x1b[?1!h\x1b[s\x1b#=",
         b"\x1b[> q\x1b[>1;2:1:2:3;0;4;4:1:1:2:2:9;7:1 q\x1b[>30;2:1:2:3 q\x1b[>7 q\x1b[>100 q\x1b[>101 q",
         b"\x1b[+T\x1b[0+T\x1b[5:1+T\x1b[1;2+T",
+        b"\x1b[>1;2u\x1b[>u\x1b[<0u\x1b[<3u\x1b[=5:1;3u\x1b[=1;4u\x1b[=u\x1b[?u\x1b[?5u\x1b[>1 u\x1b[u",
         b"\x1b[1?2;3mA",
         b"\x1b]0;title\x07",
         b"\x1b]8;;https://example.com\x1b\\link",

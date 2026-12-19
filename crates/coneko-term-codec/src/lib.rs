@@ -17,6 +17,8 @@
 //! - [`mode`] は、モードの切り替えと保存・復元の命令と、モードの番号の表。
 //! - [`multi_cursor`] は、kitty の追加のカーソルの命令と、その返答の書き出し。
 //! - [`scroll`] は、画面のスクロールの命令（今は unscroll だけ）。
+//! - [`keyboard`] は、kitty のキーボードのフラグの命令と、問い合わせの返答の書き出し。
+//! - [`mouse`] は、マウスの報告の書き出し（命令ではなく、端末が送る報告）。
 //!
 //! 守ること:
 //! - 依存してよいのは外部規格の定義 `terminal-control-functions` だけ。端末本体・WASM のバインディング・ブラウザーに依存しない。
@@ -29,7 +31,9 @@ pub mod colour_stack;
 pub mod command;
 pub mod cursor;
 pub mod erase;
+pub mod keyboard;
 pub mod mode;
+pub mod mouse;
 pub mod multi_cursor;
 mod osc;
 pub mod parser;

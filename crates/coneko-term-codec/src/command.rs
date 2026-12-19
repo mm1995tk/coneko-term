@@ -24,8 +24,8 @@
 
 use crate::parser::{Params, Parser, Perform};
 use crate::{
-    charset, colour, colour_stack, cursor, erase, mode, multi_cursor, prompt, rect, rendition,
-    report, scroll,
+    charset, colour, colour_stack, cursor, erase, keyboard, mode, multi_cursor, prompt, rect,
+    rendition, report, scroll,
 };
 
 /// パーサーが分けた命令 1 つ。
@@ -60,6 +60,8 @@ pub enum Command<'a> {
     MultiCursor(multi_cursor::Command<'a>),
     /// 画面のスクロール（kitty の unscroll）。
     Scroll(scroll::Command<'a>),
+    /// kitty のキーボードのフラグ（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）。
+    Keyboard(keyboard::Command<'a>),
     /// まだ型を割り当てていない（未移行・未知の）シーケンスを、構文のまま。
     Raw(Raw<'a>),
 }
@@ -289,6 +291,9 @@ fn csi<'a>(
     }
     if let Some(c) = scroll::from_csi(params, intermediates, marker, action) {
         return Command::Scroll(c);
+    }
+    if let Some(c) = keyboard::from_csi(params, intermediates, marker, action) {
+        return Command::Keyboard(c);
     }
     Command::Raw(Raw::Csi {
         params,
