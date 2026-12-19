@@ -47,6 +47,9 @@ mod budget_bench;
 mod budget_inputs;
 #[cfg(test)]
 mod budget_tests;
+mod charsets;
+#[cfg(test)]
+mod charsets_tests;
 mod clipboard;
 mod color_control;
 #[cfg(test)]
@@ -115,7 +118,8 @@ use crate::mouse::{self, MouseAction, MouseButton, MouseEvent};
 use crate::parser::Params;
 use crate::screen::{CursorShape, Feed, Screen, SizedBlock};
 use crate::work;
-use coneko_term_codec::charset::{self, Charset94, GraphicSet};
+use charsets::Charsets;
+use coneko_term_codec::charset;
 use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
 use coneko_term_codec::cursor;
 use std::collections::VecDeque;
@@ -183,82 +187,6 @@ pub enum Event {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Charset {
-    Ascii,
-    Uk,
-    DecSpecial,
-}
-
-/// 枠 G0〜G3 の、`charsets` の添字。
-fn graphic_set_index(set: GraphicSet) -> usize {
-    match set {
-        GraphicSet::G0 => 0,
-        GraphicSet::G1 => 1,
-        GraphicSet::G2 => 2,
-        GraphicSet::G3 => 3,
-    }
-}
-
-impl Charset {
-    /// 指定の文字集合。定義に無いもの・まだ扱わないもの（`None` など）は ASCII として扱う。
-    fn from_designated(charset: Option<Charset94>) -> Charset {
-        match charset {
-            Some(Charset94::DecSpecialGraphics) => Charset::DecSpecial,
-            Some(Charset94::Uk) => Charset::Uk,
-            _ => Charset::Ascii,
-        }
-    }
-
-    fn map(self, c: char) -> char {
-        match self {
-            Charset::Ascii => c,
-            Charset::Uk => {
-                if c == '#' {
-                    '£'
-                } else {
-                    c
-                }
-            }
-            Charset::DecSpecial => match c {
-                '_' => ' ',
-                '`' => '◆',
-                'a' => '▒',
-                'b' => '␉',
-                'c' => '␌',
-                'd' => '␍',
-                'e' => '␊',
-                'f' => '°',
-                'g' => '±',
-                'h' => '␤',
-                'i' => '␋',
-                'j' => '┘',
-                'k' => '┐',
-                'l' => '┌',
-                'm' => '└',
-                'n' => '┼',
-                'o' => '⎺',
-                'p' => '⎻',
-                'q' => '─',
-                'r' => '⎼',
-                's' => '⎽',
-                't' => '├',
-                'u' => '┤',
-                'v' => '┴',
-                'w' => '┬',
-                'x' => '│',
-                'y' => '≤',
-                'z' => '≥',
-                '{' => 'π',
-                '|' => '≠',
-                '}' => '£',
-                '~' => '·',
-                _ => c,
-            },
-        }
-    }
-}
-
 /// 動きの報告の重なりを見分ける印（位置、ボタン、修飾キー）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MouseMoveKey {
@@ -295,11 +223,8 @@ pub struct Terminal {
 struct State {
     screen: Screen,
     events: Vec<Event>,
-    /// G0〜G3。
-    charsets: [Charset; 4],
-    /// GL に呼び出している G0〜G3 の番号。
-    gl: usize,
-    saved_charsets: Option<([Charset; 4], usize)>,
+    /// 文字集合（G0〜G3 と GL）と、DECSC で保存した組。
+    charsets: Charsets,
     last_char: Option<char>,
     /// シェルが入力を受けている間（OSC 133 の `A` から `C` または `D` まで）。この間に書いた行に印をつける。
     shell_input: bool,
@@ -363,9 +288,7 @@ impl Terminal {
             state: State {
                 screen,
                 events: Vec::new(),
-                charsets: [Charset::Ascii; 4],
-                gl: 0,
-                saved_charsets: None,
+                charsets: Charsets::default(),
                 last_char: None,
                 shell_input: false,
                 shell_marks_output: false,
@@ -1289,14 +1212,12 @@ impl State {
 
     fn save_cursor(&mut self) {
         self.screen.save_cursor();
-        self.saved_charsets = Some((self.charsets, self.gl));
+        self.charsets.save();
     }
 
     fn restore_cursor(&mut self) {
         self.screen.restore_cursor();
-        let (charsets, gl) = self.saved_charsets.unwrap_or(([Charset::Ascii; 4], 0));
-        self.charsets = charsets;
-        self.gl = gl;
+        self.charsets.restore();
         if self.modes.origin {
             // 原点モードでは、カーソルはスクロール範囲の外に出ない（xterm.js の _restrictCursor）。
             let (top, bottom) = self.screen.scroll_region();
@@ -1417,9 +1338,7 @@ impl State {
     fn full_reset(&mut self) {
         self.pending = None;
         self.screen.reset();
-        self.charsets = [Charset::Ascii; 4];
-        self.gl = 0;
-        self.saved_charsets = None;
+        self.charsets.reset();
         self.shell_input = false;
         self.shell_marks_output = false;
         self.last_char = None;
@@ -2001,11 +1920,7 @@ impl Handler for State {
 // 命令ごとの実行。中身は、パーサーの `Perform` を実装していたときのまま。
 impl State {
     fn print(&mut self, c: char) {
-        let c = if c.is_ascii() {
-            self.charsets[self.gl].map(c)
-        } else {
-            c
-        };
+        let c = self.charsets.map(c);
         self.put(c);
     }
 
@@ -2047,12 +1962,7 @@ impl State {
     // `execute`・`esc_dispatch` から移した命令。仕事量も、そこで数えていたのと同じく 1 回数える。
     fn charset(&mut self, command: charset::Command) {
         self.charge(work::DISPATCH);
-        match command {
-            charset::Command::Designate(d) => {
-                self.charsets[graphic_set_index(d.set)] = Charset::from_designated(d.charset());
-            }
-            charset::Command::Select(shift) => self.gl = graphic_set_index(shift.invokes()),
-        }
+        self.charsets.apply(command);
     }
 
     fn cursor(&mut self, command: cursor::Command) {
