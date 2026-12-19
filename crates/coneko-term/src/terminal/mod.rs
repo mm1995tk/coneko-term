@@ -96,11 +96,15 @@ mod serialize;
 #[cfg(test)]
 mod serialize_tests;
 mod sgr;
+mod shell_input;
+#[cfg(test)]
+mod shell_input_tests;
 #[cfg(test)]
 mod tests;
 mod text_sizing;
 #[cfg(test)]
 mod text_sizing_tests;
+mod text_writer;
 mod theme;
 #[cfg(test)]
 mod unscroll_tests;
@@ -140,8 +144,9 @@ use coneko_term_codec::graphics;
 use coneko_term_codec::notification as notification_codec;
 use coneko_term_codec::prompt::{self, PromptMark};
 use coneko_term_codec::scroll;
+use shell_input::ShellInput;
 use std::collections::VecDeque;
-use unicode_width::UnicodeWidthChar;
+use text_writer::{LastChar, TextWriter};
 
 /// REP の繰り返しの上限。
 const MAX_REPEAT: usize = 65535;
@@ -243,12 +248,10 @@ struct State {
     events: Vec<Event>,
     /// 文字集合（G0〜G3 と GL）と、DECSC で保存した組。
     charsets: Charsets,
-    last_char: Option<char>,
-    /// シェルが入力を受けている間（OSC 133 の `A` から `C` または `D` まで）。この間に書いた行に印をつける。
-    shell_input: bool,
-    /// シェルが OSC 133 の `C` を一度でも出したか。出していないシェル（`A` だけ、`A` と `D` だけ）では、入力の行と出力の行を
-    /// 区別できないので、プロンプトの始まりの印をつけない（幅が変わっても、今まで通り組み直す）。
-    shell_marks_output: bool,
+    /// 直前に書いた字（REP で繰り返す）。
+    last_char: LastChar,
+    /// シェルの入力の状態（OSC 133）。
+    shell_input: ShellInput,
     /// DECSACE。真なら矩形の領域（`CSI 2 * x`）、偽なら行の流れに沿った範囲（既定）。
     rect_extent: bool,
     modes: Modes,
@@ -307,9 +310,8 @@ impl Terminal {
                 screen,
                 events: Vec::new(),
                 charsets: Charsets::default(),
-                last_char: None,
-                shell_input: false,
-                shell_marks_output: false,
+                last_char: LastChar::default(),
+                shell_input: ShellInput::default(),
                 rect_extent: false,
                 modes: Modes::default(),
                 keyboard_flags: Default::default(),
@@ -1017,7 +1019,7 @@ impl State {
     fn write_pending_step(&mut self) {
         match self.pending.take() {
             Some(Pending::Repeat { ch, left }) => {
-                self.screen.print(ch);
+                self.text_writer().repeat(ch);
                 if left > 1 {
                     self.pending = Some(Pending::Repeat { ch, left: left - 1 });
                 }
@@ -1026,7 +1028,7 @@ impl State {
                 let Some(c) = text[at..].chars().next() else {
                     return;
                 };
-                self.put(c);
+                self.text_writer().put(c);
                 let at = at + c.len_utf8();
                 if at < text.len() {
                     self.pending = Some(Pending::Plain { text, at });
@@ -1037,7 +1039,7 @@ impl State {
                     self.screen.print_sized(block);
                 }
                 if blocks.is_empty() {
-                    self.last_char = None;
+                    self.last_char.forget();
                 } else {
                     self.pending = Some(Pending::Blocks(blocks));
                 }
@@ -1148,12 +1150,13 @@ impl State {
         self.move_cursor_to(c.x.saturating_sub(n), c.y);
     }
 
-    fn put(&mut self, c: char) {
-        self.screen.print(c);
-        if self.shell_input {
-            self.screen.mark_input();
+    /// 字を書く処理に、画面・シェルの入力の状態・直前の字だけを貸す。
+    fn text_writer(&mut self) -> TextWriter<'_> {
+        TextWriter {
+            screen: &mut self.screen,
+            shell: &self.shell_input,
+            last: &mut self.last_char,
         }
-        self.last_char = Some(c);
     }
 
     fn erase_in_display(&mut self, range: InPage) {
@@ -1334,20 +1337,8 @@ impl State {
     /// OSC 133 の印を見て、シェルが入力を受けている間かどうかを覚える。呼ぶ側が 133 を拾う（`register_osc`）
     /// ときも、ここは見る。`A`・`B` で始まり、`C`・`D` で終わる。
     fn track_shell_input(&mut self, mark: PromptMark) {
-        match mark {
-            PromptMark::PromptStart => {
-                self.shell_input = true;
-                if self.shell_marks_output {
-                    self.screen.mark_prompt_start();
-                }
-            }
-            PromptMark::CommandStart => self.shell_input = true,
-            PromptMark::CommandExecuted => {
-                self.shell_input = false;
-                self.shell_marks_output = true;
-            }
-            PromptMark::CommandFinished => self.shell_input = false,
-            _ => {}
+        if let Some(line) = self.shell_input.mark(mark) {
+            text_writer::apply_line_mark(&mut self.screen, line);
         }
     }
 
@@ -1355,9 +1346,8 @@ impl State {
         self.pending = None;
         self.screen.reset();
         self.charsets.reset();
-        self.shell_input = false;
-        self.shell_marks_output = false;
-        self.last_char = None;
+        self.shell_input.reset();
+        self.last_char.forget();
         self.rect_extent = false;
         self.modes = Modes::default();
         self.keyboard_flags = Default::default();
@@ -1512,7 +1502,7 @@ impl State {
                 }
                 Some(text_sizing::Parsed::Blocks(blocks)) => {
                     if blocks.is_empty() {
-                        self.last_char = None;
+                        self.last_char.forget();
                     } else {
                         self.pending = Some(Pending::Blocks(blocks.into()));
                     }
@@ -1594,7 +1584,7 @@ impl Handler for State {
 impl State {
     fn print(&mut self, c: char) {
         let c = self.charsets.map(c);
-        self.put(c);
+        self.text_writer().put(c);
     }
 
     fn execute(&mut self, byte: u8) {
@@ -1836,9 +1826,8 @@ impl State {
                 _ => {}
             },
             b'b' => {
-                // 幅 0 の字（結合文字など）は前の字に足されるだけなので、繰り返さない
                 // 字はここでは書かず、残りとして置く（書き込みの繰り返しが 1 つずつ書く）
-                if let Some(ch) = self.last_char.filter(|c| c.width() != Some(0)) {
+                if let Some(ch) = self.last_char.repeatable() {
                     self.pending = Some(Pending::Repeat {
                         ch,
                         left: n.min(MAX_REPEAT),

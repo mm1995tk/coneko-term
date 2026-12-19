@@ -104,7 +104,7 @@ impl Terminal {
 
         // 書かれる側を初期状態に戻す。
         out.raw("\x1bc");
-        if st.shell_marks_output {
+        if st.shell_input.marks_output() {
             // 出力の始まりを出すシェルだと覚えさせる（A のプロンプトの印を、幅が変わったときの組み直しに使うため）
             out.raw("\x1b]133;C\x07");
         }
@@ -132,7 +132,7 @@ impl Terminal {
             out.keyboard_stack(st.keyboard_flags[1].entries());
         }
 
-        out.input_state(st.shell_input);
+        out.input_state(st.shell_input.is_taking_input());
         out.colors(&st.colors, &st.theme);
 
         // モード。字を書き終えてから立てる（自動折り返しや挿入モードが書き出しを邪魔しない）。
