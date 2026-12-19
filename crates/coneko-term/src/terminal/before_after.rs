@@ -85,7 +85,7 @@ impl XorShift {
 
 /// 制御のバイトに寄せたランダムな入力。
 fn random_input(seed: u64, len: usize) -> Vec<u8> {
-    const SPECIAL: &[u8] = b"\x1b\x18\x1a\x07\x9c\x90\x9b\x9d\x98\x9e\x9f[]P_X^\\;:?><= 0123456789mHqGJKrbn()#8\xe3\xe1\x85\xf0\xf4\xc0\xff\x7f\x00\n\r\x08\x09\x0e\x0f";
+    const SPECIAL: &[u8] = b"\x1b\x18\x1a\x07\x9c\x90\x9b\x9d\x98\x9e\x9f[]P_X^\\;:?><= 0123456789mHqGJKrbn()#8@PLMXSTgsuDEcH\xe3\xe1\x85\xf0\xf4\xc0\xff\x7f\x00\n\r\x08\x09\x0e\x0f";
     let mut rng = XorShift(seed);
     (0..len)
         .map(|_| {
@@ -132,6 +132,9 @@ fn before_after_digest() {
     // データ・取り消し・知らない `t`・`x=+5`・`m=01`・`m=2`・負の `i`・2 字の `t`・範囲外の数、file transfer の
     // `q=01`・`q=+1`・`sz=+3`・`sz=03`・`sz=-2`・`ac=status`・不正な base64・UTF-8 でない名前・先頭が `0` の Ps を含む。
     let dnd_file_transfer = "\x1b]72;t=q\x1b\\\x1b]72;t=q:i=7\x07\x1b]72\x1b\\\x1b]72;\x1b\\\x1b]72;t=A\x07\x1b]72;t=a:i=3:m=1;text/pl\x1b\\\x1b]72;t=q\x1b\\\x1b]72;m=0;ain image/png\x1b\\\x1b]72;t=a:x=1;1:abcdef\x1b\\\x1b]72;t=m:o=1\x1b\\\x1b]72;t=r:x=1\x1b\\\x1b]72;t=r:x=0:y=-1:Y=-3\x1b\\\x1b]72;t=r:o=1\x1b\\\x1b]72;t=r:x=+5\x07\x1b]72;t=a:m=01;x/y\x1b\\\x1b]72;t=a:m=2;x/z\x1b\\\x1b]72;t=z:m=1;abc\x1b\\\x1b]72;t=a;text/plain\x1b\\\x1b]72;t=a:i=-1;q/q\x1b\\\x1b]72;t=ab\x1b\\\x1b]72;t=r:x=2147483648\x1b\\\x1b]072;t=q\x07\x1b]72;t=o:x=1:i=9;1:mid\x1b\\\x1b]72;t=o:o=3;text/plain\x1b\\\x1b]72;t=p:x=0;YWJj\x1b\\\x1b]72;t=P:x=-1\x1b\\\x1b]72;t=e:y=0;YQ==\x1b\\\x1b]72;t=E:y=-1\x1b\\\x1b]72;t=k:x=1\x1b\\\x1b]72;t=p:m=1;AAAA\x1b\\\x1b]72;t=E;EIO:bad\x1b\\\x1b]72;t=o:x=2\x1b\\\x1b]72;t=a:m=1;a/b\x1b\\\x1b]72;t=A\x1b\\\x1b]5113;ac=send;id=s;q=01\x1b\\\x1b]5113;ac=send;id=s;q=+1\x07\x1b]5113;ac=send;id=s;pw=c2hhMjU2Ong=;q=1;sz=3\x1b\\\x1b]5113;ac=receive;id=r;sz=03\x1b\\\x1b]5113;ac=file;id=s;fid=f;n=YQ==;sz=+3\x1b\\\x1b]5113;ac=file;id=s;fid=f;n=YQ==;sz=-2;mod=-1;prm=420;ft=symlink;zip=zlib;tt=rsync;pr=d\x1b\\\x1b]5113;ac=file;id=s;fid=f;n=/w==\x1b\\\x1b]5113;ac=data;id=s;fid=f;d=AQID\x1b\\\x1b]5113;ac=data;id=s;fid=f;d=!!!\x1b\\\x1b]5113;ac=end_data;id=s;fid=f\x07\x1b]5113;ac=finish;id=s\x1b\\\x1b]5113;ac=cancel;id=r\x1b\\\x1b]5113;ac=status;id=s\x1b\\\x1b]5113\x1b\\\x1b]5113;\x1b\\\x1b]05113;ac=finish;id=s\x1b\\\x1b]5113;zz=1;ac=finish;id=a b\x1b\\";
+    // 挿入・削除・スクロール・余白・タブ・カーソルの形・繰り返し・保存と復元・行送り・リセット・BEL。省略・0・大きい値・
+    // 複数・コロン区切り・知らない値・印や中間バイトの違い・原点モードと余白・LNM・復元の後の位置を含む。
+    let remaining = "abcdefgh\r\nijklmnop\r\nqrstuvwx\r\nyz012345\x1b[2;3H\x1b[@\x1b[3@\x1b[0@\x1b[1;2@\x1b[P\x1b[2P\x1b[99999999999P\x1b[L\x1b[2L\x1b[0L\x1b[4294967295L\x1b[M\x1b[3M\x1b[0M\x1b[2;3H\x1b[X\x1b[4X\x1b[0X\x1b[4294967295X\x1b[?2@\x1b[$@\x1b[2 @\x1b[?3P\x1b[$P\x1b[?1L\x1b[2 L\x1b[?2M\x1b[2$M\x1b[?2X\x1b[2$X\x1b[S\x1b[2S\x1b[0S\x1b[1;2S\x1b[1:2S\x1b[T\x1b[3T\x1b[0T\x1b[1;2T\x1b[1:2T\x1b[?2S\x1b[?1;2;3S\x1b[2$S\x1b[2 T\x1b[2;3r\x1b[1;2H\x1b[S\x1b[T\x1b[L\x1b[M\x1b[r\x1b[0;0r\x1b[3r\x1b[;4r\x1b[5;2r\x1b[2;99999r\x1b[1;1r\x1b[3;3r\x1b[4294967295;4294967295r\x1b[?2;4r\x1b[2;4 r\x1b[2;3r\x1b[?6h\x1b[1;1H\x1bM\x1bM\x1bD\x1bD\x1bD\x1bE\x1b[2;2H\n\x0b\x0c\x1b[20h\n\x0b\x0c\x1b[20l\n\x1b[?6l\x1b[r\x1b[3g\x1b[g\x1b[0g\x1b[2g\x1b[1g\x1b[4g\x1b[3;1H\x1bH\x1b[1;10H\x1bH\x1b[0g\x1b[3g\t\x1b[I\x1b[5Z\x1b[?3g\x1b[3$g\x1b[1;4g\x1b[3:1g\x1b[1;5H\x1bH\x1b[1;1H\t\t\x1b[0;3g\x1b[1;1H\t\x1b[ gx\x1b[3b\x1b[b\x1b[0b\x1b[99999999b\x1b[2;1;3b\x1b[2:5b\x1b[?2b\x1b[2$b\x1b[2 b\r\n\x1b[2b\x1b[1;1H\x1b[1m \x1b[3b\x1b[2b\x1b[1;1He\u{301}\x1b[2b\x1b[1;1H日\x1b[3b\x1b[2;2H\x1b[ q\x1b[0 q\x1b[1 q\x1b[2 q\x1b[3 q\x1b[4 q\x1b[5 q\x1b[6 q\x1b[7 q\x1b[99 q\x1b[4294967295 q\x1b[1;2 q\x1b[1:2 q\x1b[?2 q\x1b[2!q\x1b[2 !q\x1b[2$q\x1b[>2 q\x1b[2 q\x1b[3;5H\x1b[s\x1b[1;1H\x1b[u\x1b[1s\x1b[1u\x1b[;s\x1b[;u\x1b[?s\x1b[?u\x1b[ s\x1b[ u\x1b[$s\x1b[4;4H\x1b7\x1b[1;1H\x1b[s\x1b8\x1b[u\x1b[?6h\x1b[2;3r\x1b[2;2H\x1b[s\x1b[r\x1b[?6l\x1b[1;1H\x1b[u\x1b#8\x1b#3\x1b#\x1b#D\x1b D\x1bN\x07\x1b[2;2H\x07\n\x1bc\x07\x1bD\x1bM\x1bE\x1bH\x1b#8";
     for dims in [
         Dims {
             rows: 24,
@@ -177,6 +180,11 @@ fn before_after_digest() {
         println!(
             "{tag} {:<44} {registered:016x}",
             "title, pointer, text sizing, status (fwd)"
+        );
+        let (whole, split) = run(dims, b"", remaining.as_bytes());
+        println!(
+            "{tag} {:<44} {whole:016x} {split:016x}",
+            "insert, delete, scroll, tab, repeat, style"
         );
         let (whole, split) = run(dims, b"", dnd_file_transfer.as_bytes());
         println!(

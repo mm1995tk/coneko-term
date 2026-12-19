@@ -1,0 +1,58 @@
+//! 行送りの命令（IND・NEL・RI と、LF・VT・FF）。
+//!
+//! 行の移動と、スクロール範囲の端での画面のスクロールは端末本体が決める。LF・VT・FF で行頭へも動くかどうか
+//! （改行のモード LNM）も端末本体が決める。この命令は、モードを参照せずに渡す。
+
+use terminal_control_functions::dec;
+use terminal_control_functions::ecma48::{C0, C1};
+
+/// 行送りの命令。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// IND（INDEX、`ESC D`）。1 行下へ。下端ならスクロール。
+    Index,
+    /// NEL（NEXT LINE、`ESC E`）。行頭へ動かして、1 行下へ。下端ならスクロール。
+    NextLine,
+    /// RI（REVERSE LINE FEED、`ESC M`）。1 行上へ。上端なら逆向きにスクロール。
+    ReverseIndex,
+    /// LF・VT・FF。端末は IND と同じに行を送り、改行のモード（LNM）なら行頭へも動かす。
+    LineFeed(Control),
+}
+
+/// [`Command::LineFeed`] の元の制御文字。端末の扱いはどれも同じ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    /// LF（0x0A）。
+    Lf,
+    /// VT（0x0B）。
+    Vt,
+    /// FF（0x0C）。
+    Ff,
+}
+
+/// ESC シーケンスを行送りの命令にする。そうでなければ `None`。
+#[inline]
+pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
+    if !intermediates.is_empty() {
+        return None;
+    }
+    if dec::C1::from_esc_final(final_byte) == Some(dec::C1::Ind) {
+        return Some(Command::Index);
+    }
+    match C1::from_esc_final(final_byte)? {
+        C1::Nel => Some(Command::NextLine),
+        C1::Ri => Some(Command::ReverseIndex),
+        _ => None,
+    }
+}
+
+/// C0 の制御を行送りの命令にする（LF・VT・FF）。ほかの制御なら `None`。
+#[inline]
+pub fn from_control(byte: u8) -> Option<Command> {
+    match C0::from_byte(byte)? {
+        C0::Lf => Some(Command::LineFeed(Control::Lf)),
+        C0::Vt => Some(Command::LineFeed(Control::Vt)),
+        C0::Ff => Some(Command::LineFeed(Control::Ff)),
+        _ => None,
+    }
+}

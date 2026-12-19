@@ -1,9 +1,10 @@
-//! 行と画面の消去の命令（ED・EL）。
+//! 行・画面・文字の消去の命令（ED・EL・ECH）。
 //!
 //! 値の定義は `terminal-control-functions` のもの（ECMA-48 の ED・EL と、xterm・kitty が足した ED の値）を使う。
 //! 省略の値・定義に無い値の扱いはここで決める。実際に消す範囲と、スクロールバック・画像の扱いは端末本体が持つ。
 
 use crate::parser::Params;
+use crate::sequence::count;
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey};
 use terminal_control_functions::{kitty, xterm};
 
@@ -18,13 +19,16 @@ pub struct Command<'a> {
     pub params: &'a Params,
 }
 
-/// ED か EL か。
+/// ED・EL・ECH のどれか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Function {
     /// ED（ERASE IN PAGE、`CSI Ps J`）。
     InPage(InPage),
     /// EL（ERASE IN LINE、`CSI Ps K`）。
     InLine(InLine),
+    /// ECH（ERASE CHARACTER、`CSI Pn X`）。今の位置から Pn 個の字を消す（位置も右の字も動かさない）。
+    /// 数は省略か 0 なら 1。
+    Characters(u32),
 }
 
 /// ED で消す範囲。
@@ -88,10 +92,10 @@ impl InLine {
     }
 }
 
-/// CSI を消去の命令にする。ED・EL でなければ `None`。
+/// CSI を消去の命令にする。ED・EL・ECH でなければ `None`。
 ///
 /// 私用の印も中間バイトも無いものだけを受ける（`CSI ? Ps J` の DECSED などは `None`）。値は最初の
-/// パラメーターの最初の値で、パラメーターが無ければ 0。2 つ目以降のパラメーターとサブパラメーターは使わない。
+/// パラメーターの最初の値で、パラメーターが無ければ 0（ECH の数は、無いか 0 なら 1）。2 つ目以降のパラメーターとサブパラメーターは使わない。
 #[inline]
 pub fn from_csi<'a>(
     params: &'a Params,
@@ -106,6 +110,7 @@ pub fn from_csi<'a>(
     let function = match ControlSequence::from_key(CsiKey::new(None, None, action))? {
         ControlSequence::Ed => Function::InPage(InPage::from_number(n())),
         ControlSequence::El => Function::InLine(InLine::from_number(n())),
+        ControlSequence::Ech => Function::Characters(count(params)),
         _ => return None,
     };
     Some(Command { function, params })

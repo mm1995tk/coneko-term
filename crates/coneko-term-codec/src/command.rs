@@ -24,9 +24,9 @@
 
 use crate::parser::{Params, Parser, Perform};
 use crate::{
-    charset, clipboard, colour, colour_stack, cursor, dnd, erase, file_transfer, graphics,
-    keyboard, mode, multi_cursor, notification, pointer_shape, program_status, prompt, rect,
-    rendition, report, scroll, text_sizing, title,
+    charset, clipboard, colour, colour_stack, cursor, dnd, edit, erase, file_transfer, graphics,
+    index, keyboard, mode, multi_cursor, notification, pointer_shape, program_status, prompt, rect,
+    rendition, repeat, report, scroll, tab, terminal, text_sizing, title,
 };
 
 /// パーサーが分けた命令 1 つ。
@@ -35,17 +35,27 @@ pub enum Command<'a> {
     /// 表示する字。文字集合による置き換えの前の字（置き換えは端末が持つ状態で決まる）。
     Print(char),
     /// C0 の制御（0x00〜0x1F）。ESC と、型を割り当てたもの（SI・SO は [`Command::Charset`]、BS・HT・CR は
-    /// [`Command::Cursor`]）を除く。
+    /// [`Command::Cursor`]、LF・VT・FF は [`Command::Index`]、BEL は [`Command::Terminal`]）を除く。
     Control(u8),
     /// 文字集合の指定と使用枠の選択。
     Charset(charset::Command),
-    /// カーソルの命令（保存と復元、移動と位置指定）。
+    /// カーソルの命令（保存と復元、移動と位置指定、形）。
     Cursor(cursor::Command<'a>),
+    /// 行送り（IND・NEL・RI と LF・VT・FF）。
+    Index(index::Command),
+    /// タブ位置（HTS・TBC）。
+    Tab(tab::Command<'a>),
+    /// 文字と行の挿入・削除（ICH・DCH・IL・DL）。
+    Edit(edit::Command<'a>),
+    /// 直前の字の繰り返し（REP）。
+    Repeat(repeat::Command<'a>),
+    /// 端末そのもの（BEL・RIS・DECALN）。
+    Terminal(terminal::Command),
     /// シェル連携のプロンプトの印（OSC 133）。
     Prompt(prompt::Command<'a>),
     /// 色の設定・問い合わせ・既定に戻す命令（OSC 4・10〜12・104・110〜112・21）。
     Colour(colour::Command<'a>),
-    /// 行と画面の消去（ED・EL）。
+    /// 行・画面・文字の消去（ED・EL・ECH）。
     Erase(erase::Command<'a>),
     /// 端末への問い合わせ（DA・DSR・DECRQM）。
     Report(report::Command<'a>),
@@ -59,7 +69,7 @@ pub enum Command<'a> {
     Mode(mode::Command<'a>),
     /// kitty の追加のカーソル（`CSI > Ps ; … SP q`）。
     MultiCursor(multi_cursor::Command<'a>),
-    /// 画面のスクロール（kitty の unscroll）。
+    /// 画面のスクロール（SU・SD・DECSTBM と kitty の unscroll）。
     Scroll(scroll::Command<'a>),
     /// kitty のキーボードのフラグ（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）。
     Keyboard(keyboard::Command<'a>),
@@ -256,6 +266,12 @@ fn control(byte: u8) -> Command<'static> {
     if let Some(c) = cursor::from_control(byte) {
         return Command::Cursor(c);
     }
+    if let Some(c) = index::from_control(byte) {
+        return Command::Index(c);
+    }
+    if let Some(c) = terminal::from_control(byte) {
+        return Command::Terminal(c);
+    }
     Command::Control(byte)
 }
 
@@ -269,6 +285,15 @@ fn esc(intermediates: &[u8], final_byte: u8) -> Command<'_> {
     }
     if let Some(c) = mode::from_esc(intermediates, final_byte) {
         return Command::Mode(c);
+    }
+    if let Some(c) = index::from_esc(intermediates, final_byte) {
+        return Command::Index(c);
+    }
+    if let Some(c) = tab::from_esc(intermediates, final_byte) {
+        return Command::Tab(c);
+    }
+    if let Some(c) = terminal::from_esc(intermediates, final_byte) {
+        return Command::Terminal(c);
     }
     Command::Raw(Raw::Esc {
         intermediates,
@@ -310,6 +335,15 @@ fn csi<'a>(
     }
     if let Some(c) = scroll::from_csi(params, intermediates, marker, action) {
         return Command::Scroll(c);
+    }
+    if let Some(c) = edit::from_csi(params, intermediates, marker, action) {
+        return Command::Edit(c);
+    }
+    if let Some(c) = tab::from_csi(params, intermediates, marker, action) {
+        return Command::Tab(c);
+    }
+    if let Some(c) = repeat::from_csi(params, intermediates, marker, action) {
+        return Command::Repeat(c);
     }
     if let Some(c) = keyboard::from_csi(params, intermediates, marker, action) {
         return Command::Keyboard(c);

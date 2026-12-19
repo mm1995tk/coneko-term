@@ -149,14 +149,19 @@ use coneko_term_codec::colour::{self, ControlReply, Query, Request};
 use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
 use coneko_term_codec::cursor::{self, Motion};
 use coneko_term_codec::dnd as dnd_codec;
+use coneko_term_codec::edit;
 use coneko_term_codec::erase::{self, InLine, InPage};
 use coneko_term_codec::file_transfer as file_transfer_codec;
 use coneko_term_codec::graphics;
+use coneko_term_codec::index;
 use coneko_term_codec::notification as notification_codec;
 use coneko_term_codec::pointer_shape as pointer_shape_codec;
 use coneko_term_codec::program_status as program_status_codec;
 use coneko_term_codec::prompt::{self, PromptMark};
+use coneko_term_codec::repeat;
 use coneko_term_codec::scroll;
+use coneko_term_codec::tab;
+use coneko_term_codec::terminal as terminal_codec;
 use coneko_term_codec::text_sizing as text_sizing_codec;
 use coneko_term_codec::title;
 use outbox::Outbox;
@@ -1029,19 +1034,6 @@ impl Terminal {
     }
 }
 
-/// `index` 番目のパラメーターの先頭の値。無いときは `None`。
-fn raw(params: &Params, index: usize) -> Option<u32> {
-    params.get(index).and_then(|p| p.first().copied())
-}
-
-/// `index` 番目のパラメーター。無いか 0 のときは `default`。
-fn arg(params: &Params, index: usize, default: usize) -> usize {
-    match raw(params, index) {
-        None | Some(0) => default,
-        Some(v) => v as usize,
-    }
-}
-
 impl State {
     /// 仕事量を足す。あふれず、上限で止まる。
     fn charge(&mut self, n: usize) {
@@ -1201,10 +1193,10 @@ impl State {
         }
     }
 
-    fn set_scroll_region(&mut self, params: &Params) {
+    fn set_scroll_region(&mut self, region: scroll::Region) {
         let rows = self.screen.rows();
-        let top = arg(params, 0, 1);
-        let bottom = arg(params, 1, rows).min(rows);
+        let top = region.top as usize;
+        let bottom = region.bottom.map_or(rows, |b| b as usize).min(rows);
         if top == 1 && bottom == rows {
             self.screen.reset_scroll_region();
             self.home_cursor();
@@ -1213,18 +1205,16 @@ impl State {
         }
     }
 
-    fn set_cursor_style(&mut self, ps: u32) {
-        let (shape, blinking) = match ps {
-            0 | 1 => (CursorShape::Block, true),
-            2 => (CursorShape::Block, false),
-            3 => (CursorShape::Underline, true),
-            4 => (CursorShape::Underline, false),
-            5 => (CursorShape::Bar, true),
-            6 => (CursorShape::Bar, false),
-            _ => return,
+    fn set_cursor_style(&mut self, appearance: Option<cursor::Appearance>) {
+        let Some(appearance) = appearance else {
+            return;
         };
-        self.screen.cursor_shape = shape;
-        self.screen.cursor_blinking = blinking;
+        self.screen.cursor_shape = match appearance.shape {
+            cursor::Shape::Block => CursorShape::Block,
+            cursor::Shape::Underline => CursorShape::Underline,
+            cursor::Shape::Bar => CursorShape::Bar,
+        };
+        self.screen.cursor_blinking = appearance.blinking;
     }
 
     fn save_cursor(&mut self) {
@@ -1514,9 +1504,15 @@ impl Handler for State {
     fn command(&mut self, command: Command<'_>) {
         match command {
             Command::Print(c) => self.print(c),
-            Command::Control(byte) => self.execute(byte),
+            // 型を割り当てていない C0 の制御は、仕事量を数えるだけ。
+            Command::Control(_) => self.charge(work::DISPATCH),
             Command::Charset(command) => self.charset(command),
             Command::Cursor(command) => self.cursor(command),
+            Command::Index(command) => self.index(command),
+            Command::Tab(command) => self.tab_stops(command),
+            Command::Edit(command) => self.edit(command),
+            Command::Repeat(command) => self.repeat(command),
+            Command::Terminal(command) => self.terminal_command(command),
             Command::Prompt(command) => self.prompt(command),
             Command::Colour(command) => self.colour(command),
             Command::Erase(command) => self.erase(command),
@@ -1537,16 +1533,8 @@ impl Handler for State {
             Command::DragAndDrop(command) => self.dnd_osc(command),
             Command::FileTransfer(command) => self.file_transfer_osc(command),
             Command::Graphics(command) => self.graphics_command(command),
-            Command::Raw(Raw::Esc {
-                intermediates,
-                final_byte,
-            }) => self.esc_dispatch(intermediates, final_byte),
-            Command::Raw(Raw::Csi {
-                params,
-                intermediates,
-                marker,
-                action,
-            }) => self.csi_dispatch(params, intermediates, marker, action),
+            // 型を割り当てていない ESC と CSI も、仕事量を数えるだけ。
+            Command::Raw(Raw::Esc { .. } | Raw::Csi { .. }) => self.charge(work::DISPATCH),
             Command::Raw(Raw::Osc {
                 data,
                 bell_terminated: _,
@@ -1573,36 +1561,6 @@ impl State {
         self.text_writer().put(c);
     }
 
-    fn execute(&mut self, byte: u8) {
-        self.charge(work::DISPATCH);
-        match byte {
-            0x07 => self.outbox.push_event(Event::Bell),
-            0x0A..=0x0C => {
-                self.screen.index();
-                if self.modes.linefeed_newline {
-                    self.screen.carriage_return();
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8) {
-        self.charge(work::DISPATCH);
-        match (intermediates, byte) {
-            ([], b'D') => self.screen.index(),
-            ([], b'E') => {
-                self.screen.carriage_return();
-                self.screen.index();
-            }
-            ([], b'H') => self.screen.set_tab_stop(),
-            ([], b'M') => self.screen.reverse_index(),
-            ([], b'c') => self.full_reset(),
-            ([b'#'], b'8') => self.screen.fill_with('E'),
-            _ => {}
-        }
-    }
-
     // `execute`・`esc_dispatch` から移した命令。仕事量も、そこで数えていたのと同じく 1 回数える。
     fn charset(&mut self, command: charset::Command) {
         self.charge(work::DISPATCH);
@@ -1614,9 +1572,10 @@ impl State {
     fn cursor(&mut self, command: cursor::Command<'_>) {
         self.charge(work::DISPATCH);
         match command {
-            cursor::Command::Save => self.save_cursor(),
-            cursor::Command::Restore => self.restore_cursor(),
+            cursor::Command::Save | cursor::Command::SaveSco => self.save_cursor(),
+            cursor::Command::Restore | cursor::Command::RestoreSco => self.restore_cursor(),
             cursor::Command::Move(m) => self.move_cursor(m.motion),
+            cursor::Command::Style(style) => self.set_cursor_style(style.appearance),
             cursor::Command::Backspace => self.backspace(),
             cursor::Command::Tab => self.screen.tab(),
             cursor::Command::CarriageReturn => self.screen.carriage_return(),
@@ -1654,14 +1613,90 @@ impl State {
         match command.function {
             erase::Function::InPage(range) => self.erase_in_display(range),
             erase::Function::InLine(range) => self.erase_in_line(range),
+            erase::Function::Characters(n) => {
+                let c = self.screen.cursor();
+                self.screen
+                    .erase_cells(c.y, c.x, c.x.saturating_add(n as usize));
+            }
         }
     }
 
-    // `csi_dispatch` から移した kitty の unscroll。仕事量も、そこで数えていたのと同じく 1 回数える。
+    // `csi_dispatch` から移した SU・SD・DECSTBM と kitty の unscroll。仕事量も、そこで数えていたのと同じく 1 回数える。
+    // スクロールの範囲は、ここで画面の大きさに合わせて決める。
     fn scroll(&mut self, command: scroll::Command<'_>) {
         self.charge(work::DISPATCH);
         match command.function {
+            scroll::Function::Up(n) => self.screen.scroll_up_discard(n as usize),
+            scroll::Function::Down(n) => self.screen.scroll_down(n as usize),
+            scroll::Function::SetRegion(region) => self.set_scroll_region(region),
             scroll::Function::Unscroll(n) => self.screen.unscroll(n as usize),
+        }
+    }
+
+    // `execute`・`esc_dispatch` から移した IND・NEL・RI と LF・VT・FF。仕事量も、そこで数えていたのと同じく 1 回数える。
+    // LF・VT・FF で行頭へも動くかは、改行のモード（LNM）で、ここで決める。
+    fn index(&mut self, command: index::Command) {
+        self.charge(work::DISPATCH);
+        match command {
+            index::Command::Index => self.screen.index(),
+            index::Command::NextLine => {
+                self.screen.carriage_return();
+                self.screen.index();
+            }
+            index::Command::ReverseIndex => self.screen.reverse_index(),
+            index::Command::LineFeed(_) => {
+                self.screen.index();
+                if self.modes.linefeed_newline {
+                    self.screen.carriage_return();
+                }
+            }
+        }
+    }
+
+    // `esc_dispatch`・`csi_dispatch` から移した HTS・TBC。仕事量も、そこで数えていたのと同じく 1 回数える。
+    // タブ位置は画面が持つ。
+    fn tab_stops(&mut self, command: tab::Command<'_>) {
+        self.charge(work::DISPATCH);
+        match command {
+            tab::Command::Set => self.screen.set_tab_stop(),
+            tab::Command::Clear(clear) => match clear.scope {
+                tab::Scope::AtCursor => self.screen.clear_tab_stop(),
+                tab::Scope::All => self.screen.clear_all_tab_stops(),
+                tab::Scope::Other(_) => {}
+            },
+        }
+    }
+
+    // `csi_dispatch` から移した ICH・DCH・IL・DL。仕事量も、そこで数えていたのと同じく 1 回数える。
+    fn edit(&mut self, command: edit::Command<'_>) {
+        self.charge(work::DISPATCH);
+        match command.function {
+            edit::Function::InsertCharacters(n) => self.screen.insert_cells(n as usize),
+            edit::Function::DeleteCharacters(n) => self.screen.delete_cells(n as usize),
+            edit::Function::InsertLines(n) => self.screen.insert_lines(n as usize),
+            edit::Function::DeleteLines(n) => self.screen.delete_lines(n as usize),
+        }
+    }
+
+    // `csi_dispatch` から移した REP。仕事量も、そこで数えていたのと同じく 1 回数える。
+    // 字はここでは書かず、残りとして置く（書き込みの繰り返しが 1 つずつ書く）。回数の上限もここで決める。
+    fn repeat(&mut self, command: repeat::Command<'_>) {
+        self.charge(work::DISPATCH);
+        if let Some(ch) = self.last_char.repeatable() {
+            self.pending = Some(Pending::Repeat {
+                ch,
+                left: (command.count as usize).min(MAX_REPEAT),
+            });
+        }
+    }
+
+    // `execute`・`esc_dispatch` から移した BEL・RIS・DECALN。仕事量も、そこで数えていたのと同じく 1 回数える。
+    fn terminal_command(&mut self, command: terminal_codec::Command) {
+        self.charge(work::DISPATCH);
+        match command {
+            terminal_codec::Command::Bell => self.outbox.push_event(Event::Bell),
+            terminal_codec::Command::FullReset => self.full_reset(),
+            terminal_codec::Command::AlignmentTest => self.screen.fill_with('E'),
         }
     }
 
@@ -1785,57 +1820,6 @@ impl State {
             self.reply_bytes(&control);
         }
         self.colours.commit(colors);
-    }
-
-    fn csi_dispatch(
-        &mut self,
-        params: &Params,
-        intermediates: &[u8],
-        marker: Option<u8>,
-        action: u8,
-    ) {
-        self.charge(work::DISPATCH);
-        if marker.is_some() {
-            return;
-        }
-        if intermediates == b" " {
-            if action == b'q' {
-                self.set_cursor_style(raw(params, 0).unwrap_or(0));
-            }
-            return;
-        }
-        if !intermediates.is_empty() {
-            return;
-        }
-        let n = arg(params, 0, 1);
-        let c = self.screen.cursor();
-        match action {
-            b'X' => self.screen.erase_cells(c.y, c.x, c.x.saturating_add(n)),
-            b'@' => self.screen.insert_cells(n),
-            b'P' => self.screen.delete_cells(n),
-            b'L' => self.screen.insert_lines(n),
-            b'M' => self.screen.delete_lines(n),
-            b'S' if params.len() <= 1 => self.screen.scroll_up_discard(n),
-            b'T' if params.len() <= 1 => self.screen.scroll_down(n),
-            b'r' => self.set_scroll_region(params),
-            b'g' => match raw(params, 0).unwrap_or(0) {
-                0 => self.screen.clear_tab_stop(),
-                3 => self.screen.clear_all_tab_stops(),
-                _ => {}
-            },
-            b'b' => {
-                // 字はここでは書かず、残りとして置く（書き込みの繰り返しが 1 つずつ書く）
-                if let Some(ch) = self.last_char.repeatable() {
-                    self.pending = Some(Pending::Repeat {
-                        ch,
-                        left: n.min(MAX_REPEAT),
-                    });
-                }
-            }
-            b's' if params.is_empty() => self.save_cursor(),
-            b'u' if params.is_empty() => self.restore_cursor(),
-            _ => {}
-        }
     }
 
     // 文字列を終えるバイト 1 つで、溜めた文字列の全部を読み解く。その分を、長さから足す。
