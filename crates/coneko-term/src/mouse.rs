@@ -6,8 +6,13 @@
 //! - 書き方は既定（`CSI M` に 3 バイト）、SGR（1006）、ピクセル単位の SGR（1016）の 3 つ。
 //!   xterm.js が対応しない UTF-8（1005）と urxvt（1015）は、既定の書き方として扱う。
 //! - 既定の書き方で 1 バイトに収まらない位置（列か行が 223 を超える）は送らない。
+//!
+//! 報告のバイト列（ボタンの番号・修飾キーと動きのビット・書き方）はコーデック（`coneko_term_codec::mouse`）が
+//! 受け持つ。ここは、どのイベントを報告するか、どの書き方を使うか、位置をセルとピクセルのどちらで書くか、
+//! どのボタンをどの番号で送るかを決める。
 
 use crate::terminal::{MouseEncoding, MouseProtocol};
+use coneko_term_codec::mouse::{self, Action, Button, Format, Modifiers, Report};
 
 /// マウスのボタン。ホイールもボタンの一種として扱う（xterm.js と同じ）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,32 +129,22 @@ fn restrict(protocol: MouseProtocol, mut e: MouseEvent) -> Option<MouseEvent> {
     }
 }
 
-fn event_code(e: &MouseEvent, sgr: bool) -> u32 {
-    let mut code = ((e.ctrl as u32) * 16) | ((e.shift as u32) * 4) | ((e.alt as u32) * 8);
-    match e.button {
-        MouseButton::WheelUp => code |= 64,
-        MouseButton::WheelDown => code |= 64 | 1,
-        MouseButton::WheelLeft => code |= 64 | 2,
-        MouseButton::WheelRight => code |= 64 | 3,
-        button => {
-            code |= match button {
-                MouseButton::Left => 0,
-                MouseButton::Middle => 1,
-                MouseButton::Right => 2,
-                MouseButton::NoButton => 3,
-                MouseButton::Back => 128,
-                MouseButton::Forward => 128 | 1,
-                _ => 0,
-            };
-            if e.action == MouseAction::Move {
-                code |= 32;
-            } else if e.action == MouseAction::Release && !sgr {
-                // 既定の書き方では、離したときはどのボタンかを伝えない
-                code |= 3;
-            }
+impl MouseButton {
+    /// 報告に書くボタンの番号。戻る・進むをボタン 8・9 にするのは xterm.js に合わせたもの。
+    fn code(self) -> Button {
+        match self {
+            MouseButton::Left => Button::Button1,
+            MouseButton::Middle => Button::Button2,
+            MouseButton::Right => Button::Button3,
+            MouseButton::NoButton => Button::Release,
+            MouseButton::Back => Button::Button8,
+            MouseButton::Forward => Button::Button9,
+            MouseButton::WheelUp => Button::Button4,
+            MouseButton::WheelDown => Button::Button5,
+            MouseButton::WheelLeft => Button::Button6,
+            MouseButton::WheelRight => Button::Button7,
         }
     }
-    code
 }
 
 /// イベントを PTY へ送るバイト列にする。送らないイベントと、既定の書き方で表せない位置は `None`。
@@ -159,32 +154,34 @@ pub fn encode(
     event: &MouseEvent,
 ) -> Option<Vec<u8>> {
     let e = restrict(protocol, *event)?;
-    let (col, row) = (e.col as u64 + 1, e.row as u64 + 1);
-    match encoding {
-        MouseEncoding::Sgr | MouseEncoding::SgrPixels => {
-            let (a, b) = if encoding == MouseEncoding::SgrPixels {
-                (e.x as u64, e.y as u64)
-            } else {
-                (col, row)
-            };
-            // ホイールは離したことを持たない。離したときだけ最後が `m`
-            let last = if e.action == MouseAction::Release && !e.button.is_wheel() {
-                'm'
-            } else {
-                'M'
-            };
-            Some(format!("\x1b[<{};{};{}{}", event_code(&e, true), a, b, last).into_bytes())
-        }
-        // xterm.js が対応しない UTF-8（1005）と urxvt（1015）も、既定の書き方にする
-        _ => {
-            let code = event_code(&e, false) as u64 + 32;
-            let (c, r) = (col + 32, row + 32);
-            if code > 255 || c > 255 || r > 255 {
-                return None;
-            }
-            Some(vec![0x1b, b'[', b'M', code as u8, c as u8, r as u8])
-        }
-    }
+    // xterm.js が対応しない UTF-8（1005）と urxvt（1015）も、既定の書き方にする
+    let format = match encoding {
+        MouseEncoding::Sgr | MouseEncoding::SgrPixels => Format::Sgr,
+        _ => Format::Normal,
+    };
+    // ピクセル単位の SGR だけがピクセル（0 から数える）を書く。ほかは 1 から数えたセル
+    let (x, y) = if encoding == MouseEncoding::SgrPixels {
+        (u64::from(e.x), u64::from(e.y))
+    } else {
+        (e.col as u64 + 1, e.row as u64 + 1)
+    };
+    let report = Report {
+        button: e.button.code(),
+        action: match e.action {
+            MouseAction::Press => Action::Press,
+            MouseAction::Release => Action::Release,
+            MouseAction::Move => Action::Motion,
+        },
+        modifiers: Modifiers {
+            shift: e.shift,
+            meta: e.alt,
+            control: e.ctrl,
+        },
+        x,
+        y,
+    };
+    let mut out = Vec::new();
+    mouse::write_report(&mut out, format, &report).then_some(out)
 }
 
 #[cfg(test)]

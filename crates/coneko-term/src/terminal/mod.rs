@@ -918,7 +918,7 @@ impl Terminal {
             return false;
         }
         self.last_mouse_move = None;
-        self.queue_output(b"\x1b[<163;0;0M");
+        coneko_term_codec::mouse::write_leave(&mut self.state.output);
         true
     }
 
