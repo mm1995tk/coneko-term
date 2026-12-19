@@ -69,6 +69,31 @@ struct Transmission<'a> {
     frame: Option<Keys<'a, FrameKey>>,
 }
 
+impl<'a> Transmission<'a> {
+    /// 送る動作（`a=t`・`a=T`・`a=q`・`a=f`）の読み口。ほかの動作なら `None`。
+    fn from_request(request: Request<'a>) -> Option<Self> {
+        let (action, keys, display, frame) = match request {
+            Request::Transmit { transmission } => (Action::Transmit, transmission, None, None),
+            Request::TransmitAndDisplay {
+                transmission,
+                display,
+            } => (Action::TransmitPlace, transmission, Some(display), None),
+            Request::Query { transmission } => (Action::Query, transmission, None, None),
+            Request::Frame {
+                transmission,
+                frame,
+            } => (Action::Frame, transmission, None, Some(frame)),
+            _ => return None,
+        };
+        Some(Transmission {
+            action,
+            keys,
+            display,
+            frame,
+        })
+    }
+}
+
 /// 最初の塊の命令を読む。`Err` は返事に使うので宛先も返す。
 fn parse_command(
     image: Keys<'_, ImageKey>,
@@ -140,94 +165,51 @@ fn png_size(data: &[u8]) -> Option<(u32, u32)> {
 }
 
 impl Graphics {
-    /// APC `G` の命令 1 つを処理する。返事は `out` に入れる。
+    /// APC `G` の命令 1 つを処理する。返事は `out` に入れる。分割送信の続きの塊か、どの動作かだけを決める。
     pub(crate) fn command(&mut self, apc: Apc<'_>, out: &mut Vec<u8>) {
         let payload = apc.payload().unwrap_or_default();
         let more = apc.more();
-
-        if let Some(mut p) = self.pending.take() {
-            // 分割送信の続き。使うのは m だけ（q は最初の塊のものを使う）。
-            self.push_chunk(&mut p, payload, out);
-            if more {
-                self.pending = Some(p);
-            } else if let Some(cmd) = p.cmd {
-                self.finish(cmd, p.data, out);
-            }
-            return;
+        if let Some(p) = self.pending.take() {
+            return self.continue_chunk(p, payload, more, out);
         }
-
         let target = apc.target();
-        let transmission = match apc.request() {
-            Request::Put { display } => {
-                self.place_command(apc.image(), display, target, out);
-                return;
+        match apc.request() {
+            Request::Put { display } => self.place_command(apc.image(), display, target, out),
+            Request::Delete(keys) => self.delete_command(keys, &target),
+            Request::Animate(keys) => self.animate_command(keys, target, out),
+            Request::Compose(keys) => self.compose_command(keys, target, out),
+            request => {
+                self.begin_transmission(apc, target, Transmission::from_request(request), more, out)
             }
-            Request::Delete(keys) => {
-                self.delete_command(keys, &target);
-                return;
-            }
-            Request::Animate(keys) => {
-                self.animate_command(keys, target, out);
-                return;
-            }
-            Request::Compose(keys) => {
-                self.compose_command(keys, target, out);
-                return;
-            }
-            Request::Transmit { transmission } => Some(Transmission {
-                action: Action::Transmit,
-                keys: transmission,
-                display: None,
-                frame: None,
-            }),
-            Request::TransmitAndDisplay {
-                transmission,
-                display,
-            } => Some(Transmission {
-                action: Action::TransmitPlace,
-                keys: transmission,
-                display: Some(display),
-                frame: None,
-            }),
-            Request::Query { transmission } => Some(Transmission {
-                action: Action::Query,
-                keys: transmission,
-                display: None,
-                frame: None,
-            }),
-            Request::Frame {
-                transmission,
-                frame,
-            } => Some(Transmission {
-                action: Action::Frame,
-                keys: transmission,
-                display: None,
-                frame: Some(frame),
-            }),
-            // 知らない動作は捨てる。
-            Request::Unknown => None,
-        };
+        }
+    }
 
-        let cmd = match transmission.map(|t| parse_command(apc.image(), target, t)) {
+    /// 分割送信の続きの塊。使うのは m だけ（q は最初の塊のものを使う）。
+    fn continue_chunk(&mut self, mut p: Pending, payload: &[u8], more: bool, out: &mut Vec<u8>) {
+        self.push_chunk(&mut p, payload, out);
+        if more {
+            self.pending = Some(p);
+        } else if let Some(cmd) = p.cmd {
+            self.finish(cmd, p.data, out);
+        }
+    }
+
+    /// 送る命令の最初の塊。`t` が `None`（知らない動作）か読み取りの誤りなら、続きの塊を読み捨てる。
+    fn begin_transmission(
+        &mut self,
+        apc: Apc<'_>,
+        target: Target,
+        t: Option<Transmission<'_>>,
+        more: bool,
+        out: &mut Vec<u8>,
+    ) {
+        let payload = apc.payload().unwrap_or_default();
+        let cmd = match t.map(|t| parse_command(apc.image(), target, t)) {
             Some(Ok(c)) => c,
-            None => {
-                if more {
-                    self.pending = Some(Pending {
-                        cmd: None,
-                        data: Base64Decoder::default(),
-                    });
-                }
-                return;
-            }
+            None => return self.discard_rest(more),
             Some(Err((target, fail))) => {
                 send(&target, 0, Err(fail), out);
-                if more {
-                    self.pending = Some(Pending {
-                        cmd: None,
-                        data: Base64Decoder::default(),
-                    });
-                }
-                return;
+                return self.discard_rest(more);
             }
         };
         if more {
@@ -241,6 +223,16 @@ impl Graphics {
             let mut data = Base64Decoder::default();
             data.push(payload);
             self.finish(cmd, data, out);
+        }
+    }
+
+    /// 続きの塊があれば、読み捨てる状態にする。
+    fn discard_rest(&mut self, more: bool) {
+        if more {
+            self.pending = Some(Pending {
+                cmd: None,
+                data: Base64Decoder::default(),
+            });
         }
     }
 
