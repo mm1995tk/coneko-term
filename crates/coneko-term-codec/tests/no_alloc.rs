@@ -61,6 +61,8 @@ struct Tally {
     prints: usize,
     controls: usize,
     sequences: usize,
+    /// 色の命令から読んだ要求の数。
+    requests: usize,
 }
 
 impl Handler for Tally {
@@ -68,6 +70,11 @@ impl Handler for Tally {
         match command {
             Command::Print(_) => self.prints += 1,
             Command::Control(_) => self.controls += 1,
+            // 色の命令は、要求を最後まで読む（読むときにも確保しないことを確かめる）
+            Command::Colour(c) => {
+                self.sequences += 1;
+                self.requests += c.requests().count();
+            }
             Command::Charset(_) | Command::Cursor(_) | Command::Prompt(_) | Command::Raw(_) => {
                 self.sequences += 1
             }
@@ -83,6 +90,10 @@ fn decoding_does_not_allocate_after_warm_up() {
         input.extend_from_slice(b"\x1b[1;38:2::255:0:0m\x1b[?25h\x1b[2 q\x1b7\x1b(0q\x1b(B");
         input.extend_from_slice(b"\x1b]0;title\x07\x1b]8;;https://example.com\x1b\\");
         input.extend_from_slice(b"\x1b]133;A\x07\x1b]133;D;0\x1b\\");
+        input.extend_from_slice(b"\x1b]4;1;?;2;rgb:ff/00/00\x07\x1b]10;?;#123;RED@0.5\x1b\\");
+        input.extend_from_slice(
+            b"\x1b]104\x07\x1b]21;foreground=?;cursor;a\xffb=1;visual_bell=\x07",
+        );
     }
     let mut decoder = Decoder::new();
     let mut tally = Tally::default();
@@ -96,7 +107,8 @@ fn decoding_does_not_allocate_after_warm_up() {
     assert_eq!(tally.prints, 2 * first.prints);
     assert_eq!(tally.controls, 2 * first.controls);
     assert_eq!(tally.sequences, 2 * first.sequences);
-    assert!(first.prints > 0 && first.controls > 0 && first.sequences > 0);
+    assert_eq!(tally.requests, 2 * first.requests);
+    assert!(first.prints > 0 && first.controls > 0 && first.sequences > 0 && first.requests > 0);
 
     // 1 バイトずつ渡しても同じ
     let n = allocations(|| {

@@ -4,7 +4,7 @@ use super::*;
 use crate::charset::{Designation, GraphicSet, LockingShift};
 use crate::parser::{Params, Parser, Perform};
 use crate::prompt::PromptMark;
-use crate::{charset, cursor, prompt, test_inputs};
+use crate::{charset, colour, cursor, prompt, test_inputs};
 use terminal_control_functions::dec::EscFinal;
 use terminal_control_functions::ecma48::{IndependentControl, C0};
 
@@ -18,6 +18,13 @@ enum Ev {
         mark: Option<PromptMark>,
         data: Vec<u8>,
         bell: bool,
+    },
+    /// 色の命令。要求の並びは `Debug` の書き方で比べる（借りた領域を持ち出さないため）。
+    Colour {
+        function: colour::Function,
+        data: Vec<u8>,
+        bell: bool,
+        requests: String,
     },
     Esc(Vec<u8>, u8),
     Csi {
@@ -55,6 +62,12 @@ impl Handler for Rec {
                 mark: c.mark,
                 data: c.data.to_vec(),
                 bell: c.bell_terminated,
+            },
+            Command::Colour(c) => Ev::Colour {
+                function: c.function(),
+                data: c.data().to_vec(),
+                bell: c.terminator() == colour::Terminator::Bel,
+                requests: format!("{:?}", c.requests().collect::<Vec<_>>()),
             },
             Command::Raw(raw) => match raw {
                 Raw::Esc {
@@ -329,6 +342,7 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
             Ev::Cursor(cursor::Command::Save) => Ev::Esc(vec![], EscFinal::Decsc.byte()),
             Ev::Cursor(cursor::Command::Restore) => Ev::Esc(vec![], EscFinal::Decrc.byte()),
             Ev::Prompt { data, bell, .. } => Ev::Osc(data, bell),
+            Ev::Colour { data, bell, .. } => Ev::Osc(data, bell),
             ev => ev,
         })
         .collect()
@@ -349,7 +363,7 @@ fn at_most_one_feature_claims_a_sequence() {
             );
         }
     }
-    // OSC の機能の関数。今は `prompt` だけ。OSC に型を割り当てる機能を足したら、ここにも足す。
+    // OSC の機能の関数。OSC に型を割り当てる機能を足したら、ここにも足す。
     for data in [
         &b"133;A"[..],
         b"133",
@@ -358,10 +372,17 @@ fn at_most_one_feature_claims_a_sequence() {
         b"4;1;?",
         b"52;c;?",
         b"104",
+        b"110;x",
+        b"21;foreground=?",
+        b"10",
+        b"0004;?",
         b"7501;x",
         b"",
     ] {
-        let claims = [prompt::from_osc(data, true).is_some()];
+        let claims = [
+            prompt::from_osc(data, true).is_some(),
+            colour::from_osc(data, true).is_some(),
+        ];
         assert!(claims.iter().filter(|&&c| c).count() <= 1, "{data:?}");
     }
 }
@@ -615,5 +636,82 @@ fn random_inputs_match_parser_and_are_split_invariant() {
             "状態を引き継ぐ: seed={seed:#x}"
         );
         perform_rec.0.clear();
+    }
+}
+
+#[test]
+fn colour_osc_is_typed() {
+    use colour::{Dynamic, Function, Query, Request, Target, XtermTarget};
+    let ev = |function, data: &[u8], bell, requests: Vec<Request<'_>>| Ev::Colour {
+        function,
+        data: data.to_vec(),
+        bell,
+        requests: format!("{requests:?}"),
+    };
+    assert_eq!(
+        decode_all_splits(b"\x1b]4;1;?\x07\x1b]10;?;red\x1b\\\x1b]104\x07"),
+        vec![
+            ev(
+                Function::Palette,
+                b"4;1;?",
+                true,
+                vec![Request::Query(Query::Xterm(XtermTarget::Palette(1)))]
+            ),
+            ev(
+                Function::Dynamic(Dynamic::Foreground),
+                b"10;?;red",
+                false,
+                vec![
+                    Request::Query(Query::Xterm(XtermTarget::Dynamic(Dynamic::Foreground))),
+                    Request::Set {
+                        target: Target::Background,
+                        colour: [255, 0, 0]
+                    },
+                ]
+            ),
+            ev(
+                Function::ResetPalette,
+                b"104",
+                true,
+                vec![Request::ResetPalette]
+            ),
+        ]
+    );
+    assert_eq!(
+        decode_all_splits(b"\x1b]21;cursor=?;x\x1b\\"),
+        vec![ev(
+            Function::Control,
+            b"21;cursor=?;x",
+            false,
+            vec![
+                Request::Query(Query::Control {
+                    target: Target::Cursor,
+                    key: b"cursor"
+                }),
+                Request::Unknown { key: b"x" },
+            ]
+        )]
+    );
+}
+
+#[test]
+fn other_colour_like_osc_stay_raw() {
+    for data in [
+        &b"0004;1;?"[..],
+        b"04;?",
+        b"4?",
+        b"0104",
+        b"30001",
+        b"30101",
+        b"13;?",
+    ] {
+        let mut input = b"\x1b]".to_vec();
+        input.extend_from_slice(data);
+        input.push(0x07);
+        assert_eq!(
+            decode_all_splits(&input),
+            vec![Ev::Osc(data.to_vec(), true)],
+            "{data:?}"
+        );
     }
 }

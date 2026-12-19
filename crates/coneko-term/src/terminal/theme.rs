@@ -63,13 +63,3 @@ impl Theme {
         }
     }
 }
-
-/// `rgb:rrrr/gggg/bbbb`（16 ビットずつ。xterm.js と同じ書き方）。
-pub(super) fn to_xparse_color(c: Rgb) -> String {
-    format!(
-        "rgb:{:04x}/{:04x}/{:04x}",
-        c[0] as u16 * 0x101,
-        c[1] as u16 * 0x101,
-        c[2] as u16 * 0x101
-    )
-}

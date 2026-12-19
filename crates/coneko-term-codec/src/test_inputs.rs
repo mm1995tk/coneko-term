@@ -29,6 +29,8 @@ pub(crate) fn fixed() -> Vec<&'static [u8]> {
         b"\x1b]8;;https://example.com\x1b\\link",
         b"\x1b]133;A\x07$ \x1b]133;B\x1b\\ls\r\n\x1b]133;C\x07out\x1b]133;D;0\x07",
         b"\x1b]133;A;aid=1\x1b\\\x1b]133;E\x07\x1b]133\x07\x1b]0133;A\x07",
+        b"\x1b]4;1;?;2;rgb:ff/00/00\x07\x1b]10;?;#123\x1b\\\x1b]104\x07\x1b]110;x\x07",
+        b"\x1b]21;foreground=?;cursor;a\xffb=1;visual_bell=\x1b\\\x1b]0004;?\x07\x1b]4\x07",
         b"\x1bP1;2$qm\x1b\\",
         b"\x1b_Ga=T,f=100;AAAA\x1b\\",
         b"\x1bXsecret\x1b\\a",

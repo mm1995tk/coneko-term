@@ -40,7 +40,7 @@ impl<'a> Command<'a> {
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
-    let number = osc_number(&data[..end])?;
+    let number = crate::osc::number(&data[..end])?;
     match OperatingSystemCommand::from_number(number) {
         Some(OperatingSystemCommand::SemanticPrompt) => {}
         _ => return None,
@@ -51,19 +51,4 @@ pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
         data,
         bell_terminated,
     })
-}
-
-/// OSC の Ps を数にする。先頭が `0` で 2 桁以上のものは、別の書き方として `None` にする。
-fn osc_number(ps: &[u8]) -> Option<u32> {
-    if ps.is_empty() || (ps.len() > 1 && ps[0] == b'0') {
-        return None;
-    }
-    let mut n: u32 = 0;
-    for &b in ps {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        n = n.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
-    }
-    Some(n)
 }

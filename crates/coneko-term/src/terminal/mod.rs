@@ -120,6 +120,7 @@ use crate::screen::{CursorShape, Feed, Screen, SizedBlock};
 use crate::work;
 use charsets::Charsets;
 use coneko_term_codec::charset;
+use coneko_term_codec::colour::{self, ControlReply, Query, Request};
 use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
 use coneko_term_codec::cursor;
 use coneko_term_codec::prompt::{self, PromptMark};
@@ -1668,89 +1669,10 @@ impl State {
         ));
     }
 
-    fn reply_color(&mut self, ps: &str, color: Rgb, bell: bool) {
-        let st = if bell { "\x07" } else { "\x1b\\" };
-        let rgb = theme::to_xparse_color(color);
-        self.reply(&format!("\x1b]{ps};{rgb}{st}"));
-    }
-
     fn set_colors(&mut self, colors: Colors) {
         if self.colors != colors {
             self.colors = colors;
             self.colors_changed = true;
-        }
-    }
-
-    /// OSC 4・10・11・12。`?` は問い合わせ、色の指定は書き込み。
-    fn osc_color(&mut self, cmd: &[u8], rest: &str, bell: bool) {
-        let mut colors = self.colors.clone();
-        if cmd == b"4" {
-            let mut it = rest.split(';');
-            while let (Some(idx), Some(spec)) = (it.next(), it.next()) {
-                let Ok(i) = idx.parse::<u8>() else { continue };
-                if spec == "?" {
-                    let color = colors.palette[i as usize];
-                    self.reply_color(&format!("4;{i}"), color, bell);
-                } else if let Some(c) = color_control::parse_color(spec) {
-                    colors.palette[i as usize] = c;
-                }
-            }
-            self.set_colors(colors);
-            return;
-        }
-        // 10・11・12。続く指定は、次の番号（11・12）に当たる。
-        let first: u8 = match cmd {
-            b"10" => 10,
-            b"11" => 11,
-            _ => 12,
-        };
-        for (k, spec) in rest.split(';').enumerate() {
-            let ps = first + k as u8;
-            if ps > 12 {
-                break;
-            }
-            let slot = match ps {
-                10 => &mut colors.foreground,
-                11 => &mut colors.background,
-                _ => &mut colors.cursor,
-            };
-            if spec == "?" {
-                let color = *slot;
-                self.reply_color(&ps.to_string(), color, bell);
-            } else if let Some(c) = color_control::parse_color(spec) {
-                *slot = c;
-            }
-        }
-        self.set_colors(colors);
-    }
-
-    /// OSC 104（引数なしは 256 色すべて）・110・111・112。色を既定に戻す。
-    fn osc_color_reset(&mut self, cmd: &[u8], rest: &str) {
-        let defaults = Colors::from_theme(&self.theme);
-        let mut colors = self.colors.clone();
-        match cmd {
-            b"104" if rest.is_empty() => colors.palette = defaults.palette,
-            b"104" => {
-                for i in rest.split(';').filter_map(|s| s.parse::<u8>().ok()) {
-                    colors.palette[i as usize] = defaults.palette[i as usize];
-                }
-            }
-            b"110" => colors.foreground = defaults.foreground,
-            b"111" => colors.background = defaults.background,
-            _ => colors.cursor = defaults.cursor,
-        }
-        self.set_colors(colors);
-    }
-
-    /// OSC 21（kitty の color control）。
-    fn osc_color_control(&mut self, rest: &str, bell: bool) {
-        let defaults = Colors::from_theme(&self.theme);
-        let mut colors = self.colors.clone();
-        let reply = color_control::osc21(&mut colors, &defaults, rest);
-        self.set_colors(colors);
-        if let Some(body) = reply {
-            let st = if bell { "\x07" } else { "\x1b\\" };
-            self.reply(&format!("\x1b]21;{body}{st}"));
         }
     }
 
@@ -1792,10 +1714,6 @@ impl State {
         match data {
             b"30001" => return self.push_colors(0),
             b"30101" => return self.pop_colors(0),
-            b"104" | b"110" | b"111" | b"112" => {
-                let cmd = data.to_vec();
-                return self.osc_color_reset(&cmd, "");
-            }
             _ => {}
         }
         let Some(sep) = data.iter().position(|&b| b == b';') else {
@@ -1868,18 +1786,6 @@ impl State {
                 self.dnd.osc(&data[sep + 1..]);
                 self.flush_dnd_reply();
             }
-            cmd @ (b"4" | b"10" | b"11" | b"12") => {
-                let rest = text();
-                self.osc_color(cmd, &rest, bell);
-            }
-            cmd @ (b"104" | b"110" | b"111" | b"112") => {
-                let rest = text();
-                self.osc_color_reset(cmd, &rest);
-            }
-            b"21" => {
-                let rest = text();
-                self.osc_color_control(&rest, bell);
-            }
             _ => {}
         }
     }
@@ -1898,6 +1804,7 @@ impl Handler for State {
             Command::Charset(command) => self.charset(command),
             Command::Cursor(command) => self.cursor(command),
             Command::Prompt(command) => self.prompt(command),
+            Command::Colour(command) => self.colour(command),
             Command::Raw(Raw::Esc {
                 intermediates,
                 final_byte,
@@ -1993,6 +1900,51 @@ impl State {
             // 新しいシェルのプロンプト。動いている・待っている状態の記録は、もう古い
             self.drop_running_program_status();
         }
+    }
+
+    // `osc_dispatch` から移した色の OSC（4・10〜12・104・110〜112・21）。仕事量も、そこで数えていたのと同じく
+    // 中身全部の長さで数える。色の変化は、全部を当てた後に 1 回だけ反映する。
+    fn colour(&mut self, command: colour::Command<'_>) {
+        self.charge(work::DISPATCH + work::cells(command.data().len()));
+        if self.forward_osc(command.number(), command.text()) {
+            return;
+        }
+        let terminator = command.terminator();
+        let mut colors = self.colors.clone();
+        // 既定に戻すときだけ作る（256 色の表を作るので）
+        let mut defaults = None;
+        let mut control = Vec::new();
+        let mut control_reply = ControlReply::new(&mut control);
+        for request in command.requests() {
+            match request {
+                Request::Set { target, colour } => colors.set(target, Some(colour)),
+                Request::Dynamic { target } => colors.set(target, None),
+                Request::Reset { target } => {
+                    let defaults = defaults.get_or_insert_with(|| Colors::from_theme(&self.theme));
+                    colors.set(target, defaults.get(target));
+                }
+                Request::ResetPalette => {
+                    let defaults = defaults.get_or_insert_with(|| Colors::from_theme(&self.theme));
+                    colors.palette = defaults.palette;
+                }
+                // xterm は、問い合わせ 1 つごとに返答 1 つ（返答の残り枠も 1 つずつ判定する）
+                Request::Query(Query::Xterm(target)) => {
+                    if let Some(c) = colors.get(target.into()) {
+                        let mut reply = Vec::new();
+                        colour::write_query_reply(&mut reply, target, c, terminator);
+                        self.reply_bytes(&reply);
+                    }
+                }
+                Request::Query(Query::Control { target, key }) => {
+                    control_reply.colour(key, colors.get(target));
+                }
+                Request::Unknown { key } => control_reply.unknown(key),
+            }
+        }
+        if control_reply.finish(terminator) {
+            self.reply_bytes(&control);
+        }
+        self.set_colors(colors);
     }
 
     fn csi_dispatch(
