@@ -88,9 +88,8 @@ impl State {
                 .active_keyboard_flags_mut()
                 .modify(flags, mode.number()),
             Function::Query => {
-                let mut out = Vec::new();
-                keyboard::write_flags(&mut out, self.active_keyboard_flags().flags());
-                self.reply_bytes(&out);
+                let flags = self.active_keyboard_flags().flags();
+                self.reply_with(|out| keyboard::write_flags(out, flags));
             }
         }
     }

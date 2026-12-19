@@ -82,6 +82,7 @@ mod multi_cursor;
 #[cfg(test)]
 mod multi_cursor_tests;
 mod notification;
+mod outbox;
 mod pointer_shape;
 #[cfg(test)]
 mod pointer_shape_tests;
@@ -157,6 +158,9 @@ use coneko_term_codec::prompt::{self, PromptMark};
 use coneko_term_codec::scroll;
 use coneko_term_codec::text_sizing as text_sizing_codec;
 use coneko_term_codec::title;
+use outbox::Outbox;
+#[cfg(test)]
+use outbox::{MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
 use shell_input::ShellInput;
 use std::collections::VecDeque;
 use text_writer::{LastChar, TextWriter};
@@ -258,7 +262,9 @@ pub struct Terminal {
 #[derive(Debug)]
 struct State {
     screen: Screen,
-    events: Vec<Event>,
+    /// 出口（PTY へ送るバイト列・イベント・返答の残り枠）。RIS と [`Terminal::reset`] では、
+    /// 入れるだけで、消さず、枠も変えない。
+    outbox: Outbox,
     /// 文字集合（G0〜G3 と GL）と、DECSC で保存した組。
     charsets: Charsets,
     /// 直前に書いた字（REP で繰り返す）。
@@ -272,8 +278,6 @@ struct State {
     keyboard_flags: [KeyboardFlagStack; 2],
     /// テーマ・いまの色・色の積み重ね・変更の印。
     colours: ColorState,
-    /// PTY へ送るバイト列。
-    output: Vec<u8>,
     /// 呼ぶ側が拾う OSC の番号。
     osc_handlers: Vec<u32>,
     /// kitty graphics で受け取った画像。
@@ -295,10 +299,6 @@ struct State {
     /// 今の書き込み（[`Terminal::write_budgeted`] か [`Terminal::write`] の 1 回）で使った仕事量
     /// （[`crate::work`]）。書き込みの初めに 0 にする。画面を作り直しても消えない。
     spent: u64,
-    /// ターミナルが自分で返す答え（問い合わせへの返事）に、いま使ってよいバイト数。入力 1 バイトで
-    /// [`REPLY_BUDGET_PER_BYTE`] 増え、[`MAX_REPLY_BUDGET`] で止まる。初めは満杯。RIS と
-    /// [`Terminal::reset`] では変えない。
-    reply_budget: usize,
     /// 書く字の残り。RIS と [`Terminal::reset`] で空にする。
     pending: Option<Pending>,
 }
@@ -316,7 +316,7 @@ impl Terminal {
             last_mouse_move: None,
             state: State {
                 screen,
-                events: Vec::new(),
+                outbox: Outbox::default(),
                 charsets: Charsets::default(),
                 last_char: LastChar::default(),
                 shell_input: ShellInput::default(),
@@ -324,7 +324,6 @@ impl Terminal {
                 modes: Modes::default(),
                 keyboard_flags: Default::default(),
                 colours: ColorState::default(),
-                output: Vec::new(),
                 osc_handlers: Vec::new(),
                 graphics: Graphics::default(),
                 notifications: Default::default(),
@@ -335,7 +334,6 @@ impl Terminal {
                 program_status: Default::default(),
                 saved_modes: Default::default(),
                 spent: 0,
-                reply_budget: MAX_REPLY_BUDGET,
                 pending: None,
             },
         }
@@ -388,7 +386,7 @@ impl Terminal {
                 self.state.write_pending_step();
             } else if let Some(&b) = rest.next() {
                 self.state.charge(1);
-                self.state.earn_reply_budget(1);
+                self.state.outbox.earn(1);
                 self.decoder.advance_byte(&mut self.state, b);
                 read += 1;
             } else {
@@ -413,13 +411,13 @@ impl Terminal {
     /// 返事の予算の残り。
     #[cfg(test)]
     pub(crate) fn reply_budget(&self) -> usize {
-        self.state.reply_budget
+        self.state.outbox.reply_budget()
     }
 
     /// 返事の予算を 0 にする。
     #[cfg(test)]
     pub(crate) fn exhaust_reply_budget(&mut self) {
-        self.state.reply_budget = 0;
+        self.state.outbox.exhaust_reply_budget();
     }
 
     /// 画面。
@@ -460,7 +458,7 @@ impl Terminal {
 
     /// 溜まったイベントを古い順に取り出す。
     pub fn take_events(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.state.events)
+        self.state.outbox.take_events()
     }
 
     /// アプリケーションキーパッドか（`ESC =` と `CSI ? 66 h` で真、`ESC >` と `CSI ? 66 l` で偽）。
@@ -489,13 +487,13 @@ impl Terminal {
     ///
     /// 出口に上限は無い。書き込みのたびに取り出すこと。取り出さない分は、入力の量に比例して溜まる。
     pub fn take_output(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.state.output)
+        self.state.outbox.take_output()
     }
 
     /// PTY へ送るバイト列を出口に入れる。キーボードやマウスのバイト列は、これで返事と
     /// 同じ出口から出す。
     pub fn queue_output(&mut self, bytes: &[u8]) {
-        self.state.output.extend_from_slice(bytes);
+        self.state.outbox.send(bytes);
     }
 
     /// 通知（OSC 99）が押されたことを、アプリケーションへ返す。`button` はボタンの番号（1 始まり）。
@@ -580,8 +578,8 @@ impl Terminal {
     ) -> bool {
         let ok = self
             .state
-            .dnd
-            .drop_move(&mut self.state.output, location, mimes, allowed);
+            .outbox
+            .send_with(|out| self.state.dnd.drop_move(out, location, mimes, allowed));
         self.state.flush_dnd_events();
         ok
     }
@@ -589,7 +587,10 @@ impl Terminal {
     /// ドラッグが窓から出た（`x`・`y` が -1 の `t=m`）。ドラッグの途中で持っていたデータは捨てる。
     /// 窓の上に無かったときは何もせず、偽を返す。
     pub fn drop_leave(&mut self) -> bool {
-        let ok = self.state.dnd.drop_leave(&mut self.state.output);
+        let ok = self
+            .state
+            .outbox
+            .send_with(|out| self.state.dnd.drop_leave(out));
         self.state.flush_dnd_events();
         ok
     }
@@ -604,13 +605,11 @@ impl Terminal {
         allowed: DndOperations,
         from_this_window: bool,
     ) -> bool {
-        let ok = self.state.dnd.drop_drop(
-            &mut self.state.output,
-            location,
-            mimes,
-            allowed,
-            from_this_window,
-        );
+        let ok = self.state.outbox.send_with(|out| {
+            self.state
+                .dnd
+                .drop_drop(out, location, mimes, allowed, from_this_window)
+        });
         self.state.flush_dnd_events();
         ok
     }
@@ -619,16 +618,18 @@ impl Terminal {
     /// （4096 バイトのパケットに分けて、終わりの空のパケットまで出す）。
     pub fn drop_data_reply(&mut self, request: &DropRequest, form: DropForm, data: &[u8]) {
         self.state
-            .dnd
-            .drop_data_reply(&mut self.state.output, request, form, data);
+            .outbox
+            .send_with(|out| self.state.dnd.drop_data_reply(out, request, form, data));
         self.state.flush_dnd_events();
     }
 
     /// [`DndEvent::DropRequest`] に、エラーで答える（`t=R`）。`description` は省いてよい。
     pub fn drop_error_reply(&mut self, request: &DropRequest, error: DndError, description: &str) {
-        self.state
-            .dnd
-            .drop_error_reply(&mut self.state.output, request, error, description);
+        self.state.outbox.send_with(|out| {
+            self.state
+                .dnd
+                .drop_error_reply(out, request, error, description)
+        });
         self.state.flush_dnd_events();
     }
 
@@ -647,15 +648,18 @@ impl Terminal {
     pub fn drag_gesture(&mut self, location: DndLocation) -> bool {
         let ok = self
             .state
-            .dnd
-            .drag_gesture(&mut self.state.output, location);
+            .outbox
+            .send_with(|out| self.state.dnd.drag_gesture(out, location));
         self.state.flush_dnd_events();
         ok
     }
 
     /// [`DndEvent::DragStart`] に答える: OS のドラッグが始まった（`t=E ; OK`）。
     pub fn drag_started(&mut self) -> bool {
-        let ok = self.state.dnd.drag_started(&mut self.state.output);
+        let ok = self
+            .state
+            .outbox
+            .send_with(|out| self.state.dnd.drag_started(out));
         self.state.flush_dnd_events();
         ok
     }
@@ -665,15 +669,18 @@ impl Terminal {
     pub fn drag_error(&mut self, error: DndError, description: &str) -> bool {
         let ok = self
             .state
-            .dnd
-            .drag_error(&mut self.state.output, error, description);
+            .outbox
+            .send_with(|out| self.state.dnd.drag_error(out, error, description));
         self.state.flush_dnd_events();
         ok
     }
 
     /// ドラッグが受け入れられた（`t=e:x=1`）。`index` は、相手が欲しがりそうな MIME の種類（0 始まり）。
     pub fn drag_accepted(&mut self, index: u32) -> bool {
-        let ok = self.state.dnd.drag_accepted(&mut self.state.output, index);
+        let ok = self
+            .state
+            .outbox
+            .send_with(|out| self.state.dnd.drag_accepted(out, index));
         self.state.flush_dnd_events();
         ok
     }
@@ -682,15 +689,18 @@ impl Terminal {
     pub fn drag_action(&mut self, operation: Option<DndOperation>) -> bool {
         let ok = self
             .state
-            .dnd
-            .drag_action(&mut self.state.output, operation);
+            .outbox
+            .send_with(|out| self.state.dnd.drag_action(out, operation));
         self.state.flush_dnd_events();
         ok
     }
 
     /// ドラッグが相手に落とされた（`t=e:x=3`）。このあと [`DndEvent::DragData`] の頼みが来る。
     pub fn drag_dropped(&mut self) -> bool {
-        let ok = self.state.dnd.drag_dropped(&mut self.state.output);
+        let ok = self
+            .state
+            .outbox
+            .send_with(|out| self.state.dnd.drag_dropped(out));
         self.state.flush_dnd_events();
         ok
     }
@@ -700,8 +710,8 @@ impl Terminal {
     pub fn drag_finished(&mut self, canceled: bool) -> bool {
         let ok = self
             .state
-            .dnd
-            .drag_finished(&mut self.state.output, canceled);
+            .outbox
+            .send_with(|out| self.state.dnd.drag_finished(out, canceled));
         self.state.flush_dnd_events();
         ok
     }
@@ -711,8 +721,8 @@ impl Terminal {
     pub fn drag_data_request(&mut self, index: u32) -> bool {
         let ok = self
             .state
-            .dnd
-            .drag_data_request(&mut self.state.output, index);
+            .outbox
+            .send_with(|out| self.state.dnd.drag_data_request(out, index));
         self.state.flush_dnd_events();
         ok
     }
@@ -722,8 +732,8 @@ impl Terminal {
     pub fn drag_entry_request(&mut self, index: u32) -> bool {
         let ok = self
             .state
-            .dnd
-            .drag_entry_request(&mut self.state.output, index);
+            .outbox
+            .send_with(|out| self.state.dnd.drag_entry_request(out, index));
         self.state.flush_dnd_events();
         ok
     }
@@ -821,20 +831,24 @@ impl Terminal {
     /// 受け取りの一覧に項目を 1 つ足す（`ac=file`）。全部並べたら、`file_transfer_ok` に `name`
     /// （ホームディレクトリ）を付けて終える。
     pub fn file_transfer_listing(&mut self, id: &str, entry: &FileTransferListing) {
-        file_transfer_codec::write_listing(&mut self.state.output, id, entry);
+        self.state
+            .outbox
+            .send_with(|out| file_transfer_codec::write_listing(out, id, entry));
     }
 
     /// 受け取るファイルのデータを送る（`ac=data`、4096 バイトごとのパケット）。`last` が真なら、
     /// 最後のパケットを `end_data` にする（`bytes` が空でも `end_data` を 1 つ送る）。圧縮と rsync の
     /// 差分は、呼ぶ側が作ったバイト列をそのまま渡す。
     pub fn file_transfer_data(&mut self, id: &str, file_id: &str, bytes: &[u8], last: bool) {
-        file_transfer_codec::write_data(&mut self.state.output, id, file_id, bytes, last);
+        self.state
+            .outbox
+            .send_with(|out| file_transfer_codec::write_data(out, id, file_id, bytes, last));
     }
 
     fn file_transfer_status(&mut self, reply: file_transfer_codec::StatusReply) {
         self.state
-            .file_transfer
-            .status(&mut self.state.output, &reply);
+            .outbox
+            .send_with(|out| self.state.file_transfer.status(out, &reply));
     }
 
     /// 受け取った画像を ID で引く（kitty graphics の `i=`）。
@@ -945,7 +959,7 @@ impl Terminal {
         } else {
             self.last_mouse_move = None;
         }
-        self.state.output.extend_from_slice(&bytes);
+        self.state.outbox.send(&bytes);
         true
     }
 
@@ -958,7 +972,9 @@ impl Terminal {
             return false;
         }
         self.last_mouse_move = None;
-        coneko_term_codec::mouse::write_leave(&mut self.state.output);
+        self.state
+            .outbox
+            .send_with(coneko_term_codec::mouse::write_leave);
         true
     }
 
@@ -1016,12 +1032,6 @@ impl Terminal {
 fn raw(params: &Params, index: usize) -> Option<u32> {
     params.get(index).and_then(|p| p.first().copied())
 }
-
-/// 入力 1 バイトで増える、返事の予算（[`State::reply_bytes`]）のバイト数。
-const REPLY_BUDGET_PER_BYTE: usize = 16;
-
-/// 返事の予算の上限（使わなかった分を持ち越せる量）。初めの予算もこの値。
-const MAX_REPLY_BUDGET: usize = 64 * 1024;
 
 /// `index` 番目のパラメーター。無いか 0 のときは `default`。
 fn arg(params: &Params, index: usize, default: usize) -> usize {
@@ -1091,26 +1101,18 @@ impl State {
         self.screen.extra_cursors.clear();
     }
 
-    /// 入力 `n` バイトぶん、返事の予算を増やす。[`MAX_REPLY_BUDGET`] で止まる。
-    fn earn_reply_budget(&mut self, n: usize) {
-        self.reply_budget = self
-            .reply_budget
-            .saturating_add(n.saturating_mul(REPLY_BUDGET_PER_BYTE))
-            .min(MAX_REPLY_BUDGET);
+    /// 入力への返事（自動応答）を出口に入れる（[`Outbox::reply`]）。返答の残り枠に足りなければ、
+    /// その返事は丸ごと捨てる。捨てる返事も、作った長さを仕事量に数える。呼ぶ側が起こした出力
+    /// （キー・マウス・フォーカス・アプリケーションが答えるデータ）は、[`Outbox::send`] で入れる。
+    fn reply_bytes(&mut self, bytes: &[u8]) {
+        self.outbox.reply(&mut self.spent, bytes);
     }
 
-    /// 入力への返事を出口に入れる。ターミナルが自分で返す答えは、すべてここを通す。返事の予算に
-    /// 足りなければ、その返事は捨てる（途中で切ると壊れたシーケンスになるので、丸ごと捨てる）。
-    /// 呼ぶ側が起こした出力（キー・マウス・フォーカス・アプリケーションが答えるデータ）は、ここを
-    /// 通さず出口へそのまま入れる。
-    fn reply_bytes(&mut self, bytes: &[u8]) {
-        // 捨てる返事も、組み立ての手間はかかっているので、先に仕事量へ足す
-        self.charge(bytes.len());
-        if bytes.len() > self.reply_budget {
-            return;
-        }
-        self.reply_budget -= bytes.len();
-        self.output.extend_from_slice(bytes);
+    /// 入力への返事（自動応答）を、出口の末尾へ `write` に直接書かせて入れる
+    /// （[`Outbox::reply_with`]）。コーデックの書き出し関数（`&mut Vec<u8>` に書くもの）をそのまま
+    /// 渡せる。枠に足りなければ書いた分を捨て、捨てても書いた長さを仕事量に数える。
+    fn reply_with(&mut self, write: impl FnOnce(&mut Vec<u8>)) {
+        self.outbox.reply_with(&mut self.spent, write);
     }
 
     /// 1 から数えた行の指定を、画面の行（0 始まり）にする。原点モードでは範囲の中に収める。
@@ -1395,13 +1397,13 @@ impl State {
     /// 引数の領域に直に書く（呼ぶ側の公開のメソッドなら出力、PTY からの入力なら返事。[`State::dnd_osc`]）。
     fn flush_dnd_events(&mut self) {
         for ev in self.dnd.take_events() {
-            self.events.push(Event::Dnd(Box::new(ev)));
+            self.outbox.push_event(Event::Dnd(Box::new(ev)));
         }
     }
 
     fn push_program_status(&mut self, changes: Vec<ProgramStatusChange>) {
         for c in changes {
-            self.events.push(Event::ProgramStatus(Box::new(c)));
+            self.outbox.push_event(Event::ProgramStatus(Box::new(c)));
         }
     }
 
@@ -1414,9 +1416,8 @@ impl State {
         }
         let changes = match command.report() {
             Some(Report::Query) => {
-                let mut reply = Vec::new();
-                program_status_codec::write_query_reply(&mut reply, command.terminator());
-                self.reply_bytes(&reply);
+                let terminator = command.terminator();
+                self.reply_with(|out| program_status_codec::write_query_reply(out, terminator));
                 return;
             }
             Some(Report::Set { id, status }) => self
@@ -1440,11 +1441,11 @@ impl State {
         let text = || String::from_utf8_lossy(name).into_owned();
         match command.function() {
             title::Function::IconNameAndWindowTitle => {
-                self.events.push(Event::IconName(text()));
-                self.events.push(Event::Title(text()));
+                self.outbox.push_event(Event::IconName(text()));
+                self.outbox.push_event(Event::Title(text()));
             }
-            title::Function::IconName => self.events.push(Event::IconName(text())),
-            title::Function::WindowTitle => self.events.push(Event::Title(text())),
+            title::Function::IconName => self.outbox.push_event(Event::IconName(text())),
+            title::Function::WindowTitle => self.outbox.push_event(Event::Title(text())),
         }
     }
 
@@ -1517,7 +1518,7 @@ impl State {
         if !self.osc_handlers.contains(&ident) {
             return false;
         }
-        self.events.push(Event::Osc {
+        self.outbox.push_event(Event::Osc {
             ident,
             data: text.to_vec(),
         });
@@ -1608,7 +1609,7 @@ impl State {
     fn execute(&mut self, byte: u8) {
         self.charge(work::DISPATCH);
         match byte {
-            0x07 => self.events.push(Event::Bell),
+            0x07 => self.outbox.push_event(Event::Bell),
             0x0A..=0x0C => {
                 self.screen.index();
                 if self.modes.linefeed_newline {
@@ -1738,7 +1739,7 @@ impl State {
                     let bytes: usize = w.items.iter().map(|i| i.data.len()).sum();
                     self.charge(work::cells(bytes));
                 }
-                self.events.push(ev)
+                self.outbox.push_event(ev)
             }
             Some(clipboard::Output::Reply(bytes)) => self.reply_bytes(&bytes),
             None => {}
@@ -1759,7 +1760,7 @@ impl State {
             Some(Output::Alive(id)) => Event::NotificationAlive { id },
             None => return,
         };
-        self.events.push(ev);
+        self.outbox.push_event(ev);
     }
 
     // `osc_dispatch` から移した drag and drop の OSC（72）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
@@ -1789,7 +1790,7 @@ impl State {
             return;
         }
         if let Some(ev) = self.file_transfer.command(command) {
-            self.events.push(ev);
+            self.outbox.push_event(ev);
         }
     }
 
