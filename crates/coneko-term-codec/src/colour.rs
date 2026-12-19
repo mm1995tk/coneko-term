@@ -50,7 +50,7 @@ pub enum Dynamic {
 
 impl Dynamic {
     /// 色を決める OSC の番号（10・11・12）。
-    fn number(self) -> u32 {
+    pub(crate) fn number(self) -> u32 {
         match self {
             Dynamic::Foreground => XtermOsc::ChangeForegroundColour.number(),
             Dynamic::Background => XtermOsc::ChangeBackgroundColour.number(),

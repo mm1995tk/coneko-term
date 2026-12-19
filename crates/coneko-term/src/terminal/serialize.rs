@@ -1,6 +1,9 @@
 //! 画面の状態を、別の [`Terminal`] に書けば同じ画面になるバイト列として書き出す
 //! （[`Terminal::serialize`]）。
 //!
+//! ここは、画面から何をどの順で書くか、書くか書かないか（テーマから変わった色だけ、など）、属性の差分、
+//! 画像の選び方を決める。命令 1 つずつのバイト列は、コーデックの `coneko_term_codec::restore` で書く。
+//!
 //! 書き出すもの:
 //!
 //! - 主画面の scrollback（呼ぶ側が行数を決める）と見えている画面。文字と属性（SGR）、
@@ -58,13 +61,19 @@
 //! 新しい `Terminal` に書いても [`Terminal::take_output`] は空のまま。
 
 use std::collections::HashSet;
-use std::fmt::Write as _;
 
-use super::clipboard::encode_base64;
 use super::{MouseEncoding, MouseProtocol, Terminal};
 use crate::graphics::{Image, ImageFormat, Placement};
 use crate::screen::cell::{AttrFlags, Attrs, Cell, Color, Content, SizedBlock, UnderlineStyle};
 use crate::screen::{Align, Buffer, CursorShape, Line};
+use coneko_term_codec::colour::{Dynamic, XtermTarget};
+use coneko_term_codec::cursor::{Appearance, Shape};
+use coneko_term_codec::graphics::Format;
+use coneko_term_codec::mode::{AnsiMode, Mode, PrivateMode};
+use coneko_term_codec::prompt::PromptMark;
+use coneko_term_codec::rendition::{self, Attribute};
+use coneko_term_codec::restore::{self, Motion};
+use coneko_term_codec::text_sizing::{HorizontalAlignment, SizedText, VerticalAlignment};
 
 /// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの
 /// 約 4/3 倍）で数える。
@@ -73,9 +82,6 @@ use crate::screen::{Align, Buffer, CursorShape, Line};
 /// つなぎ直すたびに窓へ流れる量を 50 MiB 前後に抑える。kisui-terminal がターミナルに出す画像は
 /// 1 枚 16 MiB まで（base64 で約 21 MiB）なので、その 1 枚は必ず入る。
 pub const MAX_IMAGE_BASE64_LEN: usize = 32 * 1024 * 1024;
-
-/// 画像のデータを送るときの、1 つの APC に入れる base64 の字数（kitty の推奨と同じ）。
-const CHUNK: usize = 4096;
 
 impl Terminal {
     /// 画面の状態を、新しい `Terminal`（同じ大きさ）に書けば同じ画面になるバイト列にして返す。
@@ -103,10 +109,10 @@ impl Terminal {
         };
 
         // 書かれる側を初期状態に戻す。
-        out.raw("\x1bc");
+        restore::write_reset(&mut out.buf);
         if st.shell_input.marks_output() {
             // 出力の始まりを出すシェルだと覚えさせる（A のプロンプトの印を、幅が変わったときの組み直しに使うため）
-            out.raw("\x1b]133;C\x07");
+            restore::write_prompt_mark(&mut out.buf, PromptMark::CommandExecuted);
         }
 
         // 画像のデータ（持っている順。書かれる側で、古いものから捨てる順が同じになる）と、仮の配置。
@@ -127,7 +133,7 @@ impl Terminal {
         out.keyboard_stack(st.keyboard_flags[0].entries());
         if alt_active {
             // 1047 は保存のカーソルを動かさず、主画面のカーソルを代替画面へ引き継ぐだけ。
-            out.raw("\x1b[?1047h");
+            out.mode(PrivateMode::AlternateScreenClear, true);
             out.buffer(alt, 0, false);
             out.keyboard_stack(st.keyboard_flags[1].entries());
         }
@@ -137,38 +143,38 @@ impl Terminal {
 
         // モード。字を書き終えてから立てる（自動折り返しや挿入モードが書き出しを邪魔しない）。
         let m = &st.modes;
-        out.mode(1, m.application_cursor_keys);
-        out.mode(45, m.reverse_wraparound);
-        out.mode(66, m.application_keypad);
-        out.mode(1004, m.send_focus);
-        out.mode(2004, m.bracketed_paste);
-        out.mode(2026, m.synchronized_output);
-        out.mode(5522, m.clipboard_paste_events);
+        out.mode(PrivateMode::CursorKeys, m.application_cursor_keys);
+        out.mode(PrivateMode::ReverseWraparound, m.reverse_wraparound);
+        out.mode(PrivateMode::Keypad, m.application_keypad);
+        out.mode(PrivateMode::FocusEvent, m.send_focus);
+        out.mode(PrivateMode::BracketedPaste, m.bracketed_paste);
+        out.mode(PrivateMode::SynchronizedOutput, m.synchronized_output);
+        out.mode(PrivateMode::ClipboardPasteEvents, m.clipboard_paste_events);
         match m.mouse_protocol {
-            MouseProtocol::X10 => out.mode(9, true),
-            MouseProtocol::Vt200 => out.mode(1000, true),
-            MouseProtocol::Drag => out.mode(1002, true),
-            MouseProtocol::Any => out.mode(1003, true),
+            MouseProtocol::X10 => out.mode(PrivateMode::X10Mouse, true),
+            MouseProtocol::Vt200 => out.mode(PrivateMode::NormalMouse, true),
+            MouseProtocol::Drag => out.mode(PrivateMode::ButtonEventMouse, true),
+            MouseProtocol::Any => out.mode(PrivateMode::AnyEventMouse, true),
             _ => {}
         }
         match m.mouse_encoding {
-            MouseEncoding::Utf8 => out.mode(1005, true),
-            MouseEncoding::Sgr => out.mode(1006, true),
-            MouseEncoding::Urxvt => out.mode(1015, true),
-            MouseEncoding::SgrPixels => out.mode(1016, true),
+            MouseEncoding::Utf8 => out.mode(PrivateMode::Utf8Mouse, true),
+            MouseEncoding::Sgr => out.mode(PrivateMode::SgrMouse, true),
+            MouseEncoding::Urxvt => out.mode(PrivateMode::UrxvtMouse, true),
+            MouseEncoding::SgrPixels => out.mode(PrivateMode::SgrPixelsMouse, true),
             _ => {}
         }
         if !screen.wraparound {
-            out.mode(7, false);
+            out.mode(PrivateMode::AutoWrap, false);
         }
         if !screen.cursor_visible {
-            out.mode(25, false);
+            out.mode(PrivateMode::CursorVisible, false);
         }
 
         // 原点モードは、立てるとカーソルが左上へ行く。立ててから、動いている画面のカーソルを置く。
         let active = if alt_active { alt } else { primary };
         if m.origin {
-            out.mode(6, true);
+            out.mode(PrivateMode::Origin, true);
         }
         out.place_cursor(
             active,
@@ -179,22 +185,23 @@ impl Terminal {
         );
 
         if screen.insert_mode {
-            out.raw("\x1b[4h");
+            restore::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::Insert), true);
         }
         if m.linefeed_newline {
-            out.raw("\x1b[20h");
+            restore::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::LinefeedNewline), true);
         }
-        let style = match (screen.cursor_shape, screen.cursor_blinking) {
-            (CursorShape::Block, true) => 1,
-            (CursorShape::Block, false) => 2,
-            (CursorShape::Underline, true) => 3,
-            (CursorShape::Underline, false) => 4,
-            (CursorShape::Bar, true) => 5,
-            (CursorShape::Bar, false) => 6,
+        let shape = match screen.cursor_shape {
+            CursorShape::Block => Shape::Block,
+            CursorShape::Underline => Shape::Underline,
+            CursorShape::Bar => Shape::Bar,
         };
-        let _ = write!(out.buf, "\x1b[{style} q");
+        let appearance = Appearance {
+            shape,
+            blinking: screen.cursor_blinking,
+        };
+        restore::write_cursor_style(&mut out.buf, appearance);
         out.set_pen(screen.pen);
-        out.buf.into_bytes()
+        out.buf
     }
 }
 
@@ -248,10 +255,10 @@ impl Terminal {
     }
 }
 
-/// 出力と、いま書き手に効いている属性。
+/// 出力と、いま書き手に効いている属性。命令のバイト列はコーデックの [`restore`] で書く。
 #[derive(Default)]
 struct Out {
-    buf: String,
+    buf: Vec<u8>,
     pen: Attrs,
     /// 書き手が、シェルの入力を受けている間（OSC 133 の `B` のあと）にいるか。
     shell_input: bool,
@@ -259,81 +266,50 @@ struct Out {
     images: HashSet<u32>,
 }
 
+/// 画面の数（行・列・数）を、命令に書く数にする。`u32` に収まらなければ `u32::MAX`。
+fn num(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
 impl Out {
     /// 画像のデータを送る（`a=t`。返事はさせない）。
     fn transmit(&mut self, image: &Image) {
         let format = match image.format {
-            ImageFormat::Rgb => 24,
-            ImageFormat::Rgba => 32,
-            ImageFormat::Png => 100,
+            ImageFormat::Rgb => Format::Rgb,
+            ImageFormat::Rgba => Format::Rgba,
+            ImageFormat::Png => Format::Png,
         };
-        let mut head = format!("a=t,i={},f={format}", image.id);
-        if let Some(n) = image.number {
-            let _ = write!(head, ",I={n}");
-        }
-        if image.compressed {
-            head.push_str(",o=z");
-        }
-        if image.width > 0 {
-            let _ = write!(head, ",s={}", image.width);
-        }
-        if image.height > 0 {
-            let _ = write!(head, ",v={}", image.height);
-        }
-        head.push_str(",q=2");
-        let data = encode_base64(&image.data);
-        let chunks: Vec<&str> = data
-            .as_bytes()
-            .chunks(CHUNK)
-            .map(|c| std::str::from_utf8(c).unwrap_or_default())
-            .collect();
-        for (k, chunk) in chunks.iter().enumerate() {
-            let more = k + 1 < chunks.len();
-            self.buf.push_str("\x1b_G");
-            if k == 0 {
-                self.buf.push_str(&head);
-                if more {
-                    self.buf.push_str(",m=1");
-                }
-            } else {
-                self.buf.push_str(if more { "m=1" } else { "m=0" });
-            }
-            self.buf.push(';');
-            self.buf.push_str(chunk);
-            self.buf.push_str("\x1b\\");
-        }
+        restore::write_image(
+            &mut self.buf,
+            &restore::Image {
+                id: image.id,
+                number: image.number,
+                format,
+                compressed: image.compressed,
+                width: image.width,
+                height: image.height,
+                data: &image.data,
+            },
+        );
     }
 
     /// 配置を、いまのカーソルの位置に置く（`a=p`。カーソルは動かさず、返事はさせない）。
     /// `virtual_placement` なら、`U=1` の仮の配置にする。
     fn place(&mut self, p: &Placement, virtual_placement: bool) {
-        let _ = write!(self.buf, "\x1b_Ga=p,i={}", p.image_id);
-        if p.placement_id != 0 {
-            let _ = write!(self.buf, ",p={}", p.placement_id);
-        }
-        for (key, v) in [
-            ('x', p.src_x),
-            ('y', p.src_y),
-            ('w', p.src_w),
-            ('h', p.src_h),
-            ('X', p.offset_x),
-            ('Y', p.offset_y),
-        ] {
-            if v != 0 {
-                let _ = write!(self.buf, ",{key}={v}");
-            }
-        }
         // 画素のままの配置は、書かれる側のセルの大きさでセルの数を決め直す。
-        if virtual_placement || !p.native_size {
-            let _ = write!(self.buf, ",c={},r={}", p.cols, p.rows);
-        }
-        if p.z != 0 {
-            let _ = write!(self.buf, ",z={}", p.z);
-        }
-        if virtual_placement {
-            self.buf.push_str(",U=1");
-        }
-        self.buf.push_str(",C=1,q=2\x1b\\");
+        let cells = (virtual_placement || !p.native_size).then_some((p.cols, p.rows));
+        restore::write_placement(
+            &mut self.buf,
+            &restore::Placement {
+                image_id: p.image_id,
+                placement_id: p.placement_id,
+                source: [p.src_x, p.src_y, p.src_w, p.src_h],
+                offset: [p.offset_x, p.offset_y],
+                cells,
+                z: p.z,
+                virtual_placement,
+            },
+        );
     }
 
     /// 行 `lines` に付いた配置を置く。`absolute` なら行 `j` は画面の `j` 行目。そうでなければ、
@@ -360,7 +336,7 @@ impl Out {
                 continue;
             }
             if !absolute && up > 0 {
-                let _ = write!(self.buf, "\x1b[{up}A");
+                restore::write_motion(&mut self.buf, Motion::Up(num(up)));
             }
             for p in ps {
                 if absolute {
@@ -371,7 +347,7 @@ impl Out {
                 self.place(p, false);
             }
             if !absolute && up > 0 {
-                let _ = write!(self.buf, "\x1b[{up}B");
+                restore::write_motion(&mut self.buf, Motion::Down(num(up)));
             }
         }
     }
@@ -380,103 +356,87 @@ impl Out {
     fn input_state(&mut self, on: bool) {
         if self.shell_input != on {
             self.shell_input = on;
-            self.raw(if on {
-                "\x1b]133;B\x07"
+            let mark = if on {
+                PromptMark::CommandStart
             } else {
-                "\x1b]133;D\x07"
-            });
+                PromptMark::CommandFinished
+            };
+            restore::write_prompt_mark(&mut self.buf, mark);
         }
     }
 
-    fn raw(&mut self, s: &str) {
-        self.buf.push_str(s);
-    }
-
-    fn mode(&mut self, n: u32, on: bool) {
-        if on {
-            let _ = write!(self.buf, "\x1b[?{n}h");
-        } else {
-            let _ = write!(self.buf, "\x1b[?{n}l");
-        }
+    fn mode(&mut self, mode: PrivateMode, on: bool) {
+        restore::write_mode(&mut self.buf, Mode::Private(mode), on);
     }
 
     fn cup(&mut self, x: usize, y: usize) {
-        let _ = write!(self.buf, "\x1b[{};{}H", y + 1, x + 1);
+        restore::write_motion(
+            &mut self.buf,
+            Motion::Position {
+                row: num(y + 1),
+                column: num(x + 1),
+            },
+        );
     }
 
     fn cha(&mut self, x: usize) {
-        let _ = write!(self.buf, "\x1b[{}G", x + 1);
+        restore::write_motion(&mut self.buf, Motion::Column(num(x + 1)));
     }
 
     fn keyboard_stack(&mut self, entries: &[u32]) {
-        for f in entries {
-            let _ = write!(self.buf, "\x1b[>{f}u");
+        for &f in entries {
+            restore::write_keyboard_push(&mut self.buf, f);
         }
     }
 
-    /// 属性を `a` にする。いまと同じなら何も書かない。
+    /// 属性を `a` にする。いまと同じなら何も書かない。既定に戻してから、既定でない属性を並べる。
     fn set_pen(&mut self, a: Attrs) {
         if a == self.pen {
             return;
         }
         self.pen = a;
-        self.buf.push_str("\x1b[0");
         let f = a.flags;
-        for (flag, code) in [
-            (AttrFlags::BOLD, 1),
-            (AttrFlags::DIM, 2),
-            (AttrFlags::ITALIC, 3),
-            (AttrFlags::BLINK, 5),
-            (AttrFlags::INVERSE, 7),
-            (AttrFlags::INVISIBLE, 8),
-            (AttrFlags::STRIKETHROUGH, 9),
-        ] {
-            if f.contains(flag) {
-                let _ = write!(self.buf, ";{code}");
-            }
-        }
-        match a.underline.style {
-            UnderlineStyle::None => {}
-            UnderlineStyle::Single => self.buf.push_str(";4"),
-            UnderlineStyle::Double => self.buf.push_str(";4:2"),
-            UnderlineStyle::Curly => self.buf.push_str(";4:3"),
-            UnderlineStyle::Dotted => self.buf.push_str(";4:4"),
-            UnderlineStyle::Dashed => self.buf.push_str(";4:5"),
-        }
-        self.color(38, a.fg);
-        self.color(48, a.bg);
-        self.color(58, a.underline.color);
-        self.buf.push('m');
-    }
-
-    fn color(&mut self, base: u32, c: Color) {
-        match c {
-            Color::Default => {}
-            Color::Palette(n) => {
-                let _ = write!(self.buf, ";{base};5;{n}");
-            }
-            Color::Rgb(r, g, b) => {
-                let _ = write!(self.buf, ";{base};2;{r};{g};{b}");
-            }
-        }
+        let flag = |flag: AttrFlags, attribute: Attribute| f.contains(flag).then_some(attribute);
+        let underline = match a.underline.style {
+            UnderlineStyle::None => None,
+            UnderlineStyle::Single => Some(rendition::UnderlineStyle::Single),
+            UnderlineStyle::Double => Some(rendition::UnderlineStyle::Double),
+            UnderlineStyle::Curly => Some(rendition::UnderlineStyle::Curly),
+            UnderlineStyle::Dotted => Some(rendition::UnderlineStyle::Dotted),
+            UnderlineStyle::Dashed => Some(rendition::UnderlineStyle::Dashed),
+        };
+        let attributes = [
+            Some(Attribute::Reset),
+            flag(AttrFlags::BOLD, Attribute::Bold),
+            flag(AttrFlags::DIM, Attribute::Faint),
+            flag(AttrFlags::ITALIC, Attribute::Italic),
+            flag(AttrFlags::BLINK, Attribute::SlowBlink),
+            flag(AttrFlags::INVERSE, Attribute::Inverse),
+            flag(AttrFlags::INVISIBLE, Attribute::Conceal),
+            flag(AttrFlags::STRIKETHROUGH, Attribute::CrossedOut),
+            underline.map(Attribute::Underline),
+            colour(a.fg).map(Attribute::Foreground),
+            colour(a.bg).map(Attribute::Background),
+            colour(a.underline.color).map(Attribute::UnderlineColour),
+        ];
+        restore::write_rendition(&mut self.buf, attributes.into_iter().flatten());
     }
 
     /// 文字・背景・カーソルの色とパレットのうち、テーマから変わっているもの。
     fn colors(&mut self, cur: &super::Colors, theme: &super::Theme) {
         let base = super::Colors::from_theme(theme);
-        let rgb = |c: [u8; 3]| format!("rgb:{:02x}/{:02x}/{:02x}", c[0], c[1], c[2]);
-        for (n, a, b) in [
-            (10, cur.foreground, base.foreground),
-            (11, cur.background, base.background),
-            (12, cur.cursor, base.cursor),
+        for (d, a, b) in [
+            (Dynamic::Foreground, cur.foreground, base.foreground),
+            (Dynamic::Background, cur.background, base.background),
+            (Dynamic::Cursor, cur.cursor, base.cursor),
         ] {
             if a != b {
-                let _ = write!(self.buf, "\x1b]{n};{}\x1b\\", rgb(a));
+                restore::write_colour(&mut self.buf, XtermTarget::Dynamic(d), a);
             }
         }
-        for i in 0..256 {
-            if cur.palette[i] != base.palette[i] {
-                let _ = write!(self.buf, "\x1b]4;{i};{}\x1b\\", rgb(cur.palette[i]));
+        for ((i, a), b) in (0..=u8::MAX).zip(&cur.palette).zip(&base.palette) {
+            if a != b {
+                restore::write_colour(&mut self.buf, XtermTarget::Palette(i), *a);
             }
         }
     }
@@ -494,7 +454,7 @@ impl Out {
                 self.set_pen(Attrs::default());
                 self.cup(0, rows - 1);
                 for _ in 0..n.min(rows) {
-                    self.buf.push('\n');
+                    restore::write_line_feed(&mut self.buf);
                 }
             }
         }
@@ -505,25 +465,24 @@ impl Out {
         // タブ位置が初めのままでなければ、置き直す。
         let default_tabs: Vec<bool> = (0..cols).map(|x| x % 8 == 0 && x != 0).collect();
         if buf.tabs != default_tabs {
-            self.raw("\x1b[3g");
+            restore::write_clear_all_tabs(&mut self.buf);
             for (x, _) in buf.tabs.iter().enumerate().filter(|(_, &t)| t) {
                 self.cha(x);
-                self.raw("\x1bH");
+                restore::write_tab_set(&mut self.buf);
             }
         }
         // スクロール範囲（決めるとカーソルが左上へ行く）。
         if (buf.scroll_top, buf.scroll_bottom) != (0, rows - 1) {
-            let _ = write!(
-                self.buf,
-                "\x1b[{};{}r",
-                buf.scroll_top + 1,
-                buf.scroll_bottom + 1
+            restore::write_scroll_region(
+                &mut self.buf,
+                num(buf.scroll_top + 1),
+                num(buf.scroll_bottom + 1),
             );
         }
         if let Some(s) = buf.saved {
             self.place_cursor(buf, s.x, s.y, s.pending_wrap, false);
             self.set_pen(s.attrs);
-            self.raw("\x1b7");
+            restore::write_save_cursor(&mut self.buf);
         }
         // 動いていない主画面のカーソル。動いている画面のカーソルは、最後に置き直す。
         self.place_cursor(
@@ -560,14 +519,18 @@ impl Out {
         } else if cell.content == Content::Empty {
             // 空のセルは字を書けない。空白を書いてから ECH で消す（ECH は折り返し待ちを動かさない）。
             self.set_pen(cell.attrs);
-            self.raw(" \x1b[1X");
+            self.buf.push(b' ');
+            restore::write_erase_characters(&mut self.buf, 1);
         }
     }
 
     fn text(&mut self, cell: &Cell) {
         match &cell.content {
-            Content::Char(c) if !c.is_control() => self.buf.push(*c),
-            Content::Cluster(s) => self.buf.push_str(s),
+            Content::Char(c) if !c.is_control() => {
+                self.buf
+                    .extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+            }
+            Content::Cluster(s) => self.buf.extend_from_slice(s.as_bytes()),
             _ => {}
         }
     }
@@ -587,7 +550,7 @@ impl Out {
                     self.cup(0, i);
                 } else if i > 0 {
                     self.set_pen(Attrs::default());
-                    self.raw("\r\n");
+                    restore::write_line_break(&mut self.buf);
                 }
             }
             self.input_state(line.is_input());
@@ -659,7 +622,7 @@ impl Out {
                             bg,
                             ..Attrs::default()
                         });
-                        let _ = write!(self.buf, "\x1b[{}X", e - x + 1);
+                        restore::write_erase_characters(&mut self.buf, num(e - x + 1));
                     }
                     x = e + 1;
                     continue;
@@ -696,24 +659,24 @@ impl Out {
 
     /// OSC 66。
     fn sized(&mut self, b: &SizedBlock) {
-        let w = usize::from(b.cols) / usize::from(b.scale.max(1));
-        let _ = write!(self.buf, "\x1b]66;s={}:w={w}", b.scale);
-        if b.denominator != 0 {
-            let code = |a: Align| match a {
-                Align::Start => 0,
-                Align::End => 1,
-                Align::Center => 2,
-            };
-            let _ = write!(
-                self.buf,
-                ":n={}:d={}:v={}:h={}",
-                b.numerator,
-                b.denominator,
-                code(b.vertical),
-                code(b.horizontal)
-            );
-        }
-        let _ = write!(self.buf, ";{}\x1b\\", b.text);
+        let text = SizedText {
+            scale: b.scale,
+            width: b.cols / b.scale.max(1),
+            numerator: b.numerator,
+            denominator: b.denominator,
+            vertical: match b.vertical {
+                Align::Start => VerticalAlignment::Top,
+                Align::End => VerticalAlignment::Bottom,
+                Align::Center => VerticalAlignment::Centre,
+            },
+            horizontal: match b.horizontal {
+                Align::Start => HorizontalAlignment::Left,
+                Align::End => HorizontalAlignment::Right,
+                Align::Center => HorizontalAlignment::Centre,
+            },
+            text: &b.text,
+        };
+        restore::write_sized_text(&mut self.buf, &text);
     }
 }
 
@@ -732,5 +695,14 @@ fn starts_text(c: &Cell, allow_tall: bool) -> bool {
             dy: 0,
         } => block.scale == 1 || allow_tall,
         _ => false,
+    }
+}
+
+/// セルの色を、SGR の色にする。既定の色は `None`（既定に戻した後なので書かない）。
+fn colour(c: Color) -> Option<rendition::Colour> {
+    match c {
+        Color::Default => None,
+        Color::Palette(n) => Some(rendition::Colour::Indexed(n)),
+        Color::Rgb(r, g, b) => Some(rendition::Colour::Rgb(r, g, b)),
     }
 }
