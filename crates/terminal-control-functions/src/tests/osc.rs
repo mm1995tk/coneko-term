@@ -1,7 +1,7 @@
 //! xterm とシェル連携の OSC（#168）の識別子と値を、型から独立して書いた固定の値と比べる。
 
 use crate::ecma48::{C0, C1};
-use crate::{ecma48, finalterm, xterm};
+use crate::{ecma48, finalterm, kitty, rex, xterm};
 
 /// 終わりの書き方。
 #[derive(Clone, Copy)]
@@ -179,20 +179,30 @@ fn scan_numbers(expected: &[u32], from_number: fn(u32) -> bool) {
 fn osc_numbers_scan() {
     let xterm_numbers = [0, 1, 2, 4, 10, 11, 12, 52, 104, 110, 111, 112];
     let finalterm_numbers = [133];
+    let kitty_numbers = [21, 22, 66, 72, 99, 5113, 5522, 30001, 30101];
+    let rex_numbers = [7501];
     scan_numbers(&xterm_numbers, |n| {
         xterm::OperatingSystemCommand::from_number(n).is_some()
     });
     scan_numbers(&finalterm_numbers, |n| {
         finalterm::OperatingSystemCommand::from_number(n).is_some()
     });
+    scan_numbers(&kitty_numbers, |n| {
+        kitty::OperatingSystemCommand::from_number(n).is_some()
+    });
+    scan_numbers(&rex_numbers, |n| {
+        rex::OperatingSystemCommand::from_number(n).is_some()
+    });
 
     // 出典の違う型どうしで番号が重ならない。
     for n in 0..=65535u32 {
-        assert!(
-            !(xterm::OperatingSystemCommand::from_number(n).is_some()
-                && finalterm::OperatingSystemCommand::from_number(n).is_some()),
-            "{n}"
-        );
+        let found = [
+            xterm::OperatingSystemCommand::from_number(n).is_some(),
+            finalterm::OperatingSystemCommand::from_number(n).is_some(),
+            kitty::OperatingSystemCommand::from_number(n).is_some(),
+            rex::OperatingSystemCommand::from_number(n).is_some(),
+        ];
+        assert!(found.iter().filter(|&&f| f).count() <= 1, "{n}");
     }
 
     // 往復。
@@ -202,6 +212,14 @@ fn osc_numbers_scan() {
     }
     for n in finalterm_numbers {
         let x = finalterm::OperatingSystemCommand::from_number(n).unwrap();
+        assert_eq!(x.number(), n);
+    }
+    for n in kitty_numbers {
+        let x = kitty::OperatingSystemCommand::from_number(n).unwrap();
+        assert_eq!(x.number(), n);
+    }
+    for n in rex_numbers {
+        let x = rex::OperatingSystemCommand::from_number(n).unwrap();
         assert_eq!(x.number(), n);
     }
 }

@@ -229,7 +229,15 @@ fn csi_keys_scan() {
         (None, Some(b'#'), b'Q'),
         (None, Some(b'#'), b'R'),
     ];
-    let mut counts = [0usize; 3];
+    const KITTY: [(Option<u8>, Option<u8>, u8); 6] = [
+        (Some(b'>'), Some(b' '), b'q'),
+        (None, Some(b'+'), b'T'),
+        (Some(b'>'), None, b'u'),
+        (Some(b'<'), None, b'u'),
+        (Some(b'='), None, b'u'),
+        (Some(b'?'), None, b'u'),
+    ];
+    let mut counts = [0usize; 4];
     for marker in [None, Some(b'<'), Some(b'='), Some(b'>'), Some(b'?')] {
         // 中間バイト無しと、0x20〜0x2F の 16 個。
         for i in 0u8..=16 {
@@ -241,12 +249,14 @@ fn csi_keys_scan() {
                     ecma48::ControlSequence::from_key(key).is_some(),
                     dec::ControlSequence::from_key(key).is_some(),
                     xterm::ControlSequence::from_key(key).is_some(),
+                    kitty::ControlSequence::from_key(key).is_some(),
                 ];
-                assert!(found[0] as u8 + found[1] as u8 + found[2] as u8 <= 1);
+                assert!(found.iter().filter(|&&f| f).count() <= 1);
                 assert_eq!(found[0], ECMA48.contains(&tuple));
                 assert_eq!(found[1], DEC.contains(&tuple));
                 assert_eq!(found[2], XTERM.contains(&tuple));
-                for i in 0..3 {
+                assert_eq!(found[3], KITTY.contains(&tuple));
+                for i in 0..4 {
                     counts[i] += found[i] as usize;
                 }
             }
@@ -255,6 +265,7 @@ fn csi_keys_scan() {
     assert_eq!(counts[0], ECMA48.len());
     assert_eq!(counts[1], DEC.len());
     assert_eq!(counts[2], XTERM.len());
+    assert_eq!(counts[3], KITTY.len());
 }
 
 fn check_key_ranges(key: CsiKey) {
@@ -342,6 +353,30 @@ fn csi_key_round_trip() {
         assert_eq!(xterm::ControlSequence::from_key(x.key()), Some(x));
         check_key_ranges(x.key());
     }
+    for x in [
+        kitty::ControlSequence::MultipleCursors,
+        kitty::ControlSequence::Unscroll,
+        kitty::ControlSequence::PushKeyboardFlags,
+        kitty::ControlSequence::PopKeyboardFlags,
+        kitty::ControlSequence::SetKeyboardFlags,
+        kitty::ControlSequence::QueryKeyboardFlags,
+    ] {
+        assert_eq!(kitty::ControlSequence::from_key(x.key()), Some(x));
+        check_key_ranges(x.key());
+    }
+}
+
+#[test]
+fn kitty_key_report() {
+    // キーの報告は `CSI … u`。SCORC とキーが重なるので、重なりの検査の対象にしない。
+    let key = kitty::Report::Key.key();
+    assert_eq!(key, CsiKey::new(None, None, b'u'));
+    assert_eq!(
+        xterm::ControlSequence::from_key(key),
+        Some(xterm::ControlSequence::Scorc)
+    );
+    assert_eq!(kitty::ControlSequence::from_key(key), None);
+    check_key_ranges(key);
 }
 
 fn check(from: fn(u32) -> bool, expected: &[u32]) {
