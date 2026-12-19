@@ -2,7 +2,7 @@
 //!
 //! 命令の読み分けと返答のバイト列はコーデック（`coneko_term_codec::report`・`colour_stack`）が受け持つ。
 //! ここは返答に入れる値（名乗る属性、カーソルの位置、モードの状態、色の積み具合）を決め、返事の予算
-//! （[`State::reply_bytes`]）に通す。
+//! （[`State::reply_bytes`]・[`State::reply_with`]）に通す。
 
 use super::State;
 use crate::work;
@@ -37,9 +37,7 @@ impl State {
                 status: self.mode_status(Mode::from_number(query.kind, query.number)),
             },
         };
-        let mut out = Vec::new();
-        reply.write(&mut out);
-        self.reply_bytes(&out);
+        self.reply_with(|out| reply.write(out));
     }
 
     /// CPR・DECXCPR に入れる位置。原点モードでは、スクロール範囲の上端から数える。
@@ -76,9 +74,7 @@ impl State {
             Function::Pop { index } => self.colours.pop(index as usize),
             Function::Report => {
                 let (index, count) = self.colours.stack_report();
-                let mut out = Vec::new();
-                colour_stack::Reply { index, count }.write(&mut out);
-                self.reply_bytes(&out);
+                self.reply_with(|out| colour_stack::Reply { index, count }.write(out));
             }
         }
     }
