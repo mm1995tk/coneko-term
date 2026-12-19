@@ -60,6 +60,7 @@ mod color_control;
 mod color_control_tests;
 #[cfg(test)]
 mod color_state_tests;
+mod cursor_move;
 #[cfg(test)]
 mod cursor_tests;
 mod dnd;
@@ -1083,12 +1084,12 @@ impl State {
 
     /// 1 から数えた行の指定を、画面の行（0 始まり）にする。原点モードでは範囲の中に収める。
     fn row_from_param(&self, n: usize) -> usize {
-        if self.modes.origin {
-            let (top, bottom) = self.screen.scroll_region();
-            top.saturating_add(n - 1).min(bottom)
-        } else {
-            n - 1
-        }
+        self.cursor_limits().row_from_param(n)
+    }
+
+    /// 移動先の計算に貸す、画面の大きさ・スクロール範囲・原点モード。
+    fn cursor_limits(&self) -> cursor_move::Limits {
+        cursor_move::Limits::of(&self.screen, self.modes.origin)
     }
 
     /// カーソルを左上へ。原点モードではスクロール範囲の左上。
@@ -1097,51 +1098,18 @@ impl State {
         self.screen.set_cursor(0, y);
     }
 
-    /// BS。逆方向の折り返し（45）では、前の行から折り返された行の行頭から、前の行の末尾へ戻る。
+    /// BS。移動先は [`cursor_move::backspace_destination`] が決める。
     fn backspace(&mut self) {
         let c = self.screen.cursor();
-        if self.modes.reverse_wraparound
-            && c.x == 0
-            && c.y > self.screen.scroll_region().0
-            && self.screen.row(c.y - 1).is_wrapped()
-        {
-            let cols = self.screen.cols();
-            self.screen.set_cursor(cols - 1, c.y - 1);
-        } else {
-            self.screen.backspace();
-        }
-    }
-
-    fn move_cursor_to(&mut self, x: usize, y: usize) {
-        self.screen.set_cursor(x, y);
-    }
-
-    fn cursor_up(&mut self, n: usize) {
-        let c = self.screen.cursor();
-        let (top, _) = self.screen.scroll_region();
-        let limit = if c.y >= top { top } else { 0 };
-        self.move_cursor_to(c.x, c.y.saturating_sub(n).max(limit));
-    }
-
-    fn cursor_down(&mut self, n: usize) {
-        let c = self.screen.cursor();
-        let (_, bottom) = self.screen.scroll_region();
-        let limit = if c.y <= bottom {
-            bottom
-        } else {
-            self.screen.rows() - 1
-        };
-        self.move_cursor_to(c.x, c.y.saturating_add(n).min(limit));
-    }
-
-    fn cursor_forward(&mut self, n: usize) {
-        let c = self.screen.cursor();
-        self.move_cursor_to(c.x.saturating_add(n), c.y);
-    }
-
-    fn cursor_backward(&mut self, n: usize) {
-        let c = self.screen.cursor();
-        self.move_cursor_to(c.x.saturating_sub(n), c.y);
+        let screen = &self.screen;
+        let to = cursor_move::backspace_destination(
+            cursor_move::Pos { x: c.x, y: c.y },
+            screen.cols(),
+            screen.scroll_region().0,
+            self.modes.reverse_wraparound,
+            || screen.row(c.y - 1).is_wrapped(),
+        );
+        self.screen.set_cursor(to.x, to.y);
     }
 
     /// 字を書く処理に、画面・シェルの入力の状態・直前の字だけを貸す。
@@ -1234,10 +1202,9 @@ impl State {
         self.screen.restore_cursor();
         self.charsets.restore();
         if self.modes.origin {
-            // 原点モードでは、カーソルはスクロール範囲の外に出ない（xterm.js の _restrictCursor）。
-            let (top, bottom) = self.screen.scroll_region();
             let c = self.screen.cursor();
-            self.screen.set_cursor(c.x, c.y.clamp(top, bottom));
+            let y = cursor_move::restrict_to_region(c.y, self.cursor_limits());
+            self.screen.set_cursor(c.x, y);
         }
     }
 
@@ -1655,27 +1622,15 @@ impl State {
     }
 
     fn move_cursor(&mut self, motion: Motion) {
-        // 数と位置は 1 以上（コーデックが省略値を当てている）
-        let count = |n: u32| n as usize;
         let c = self.screen.cursor();
+        let from = cursor_move::Pos { x: c.x, y: c.y };
+        if let Some(dest) = cursor_move::destination(motion, from, self.cursor_limits()) {
+            cursor_move::apply(&mut self.screen, dest);
+            return;
+        }
+        // タブ位置は画面が持っているので、タブへの移動は画面に任せる
+        let count = |n: u32| n as usize;
         match motion {
-            Motion::Up(n) => self.cursor_up(count(n)),
-            Motion::Down(n) => self.cursor_down(count(n)),
-            Motion::Forward(n) => self.cursor_forward(count(n)),
-            Motion::Backward(n) => self.cursor_backward(count(n)),
-            Motion::NextLine(n) => {
-                self.cursor_down(count(n));
-                self.screen.carriage_return();
-            }
-            Motion::PrecedingLine(n) => {
-                self.cursor_up(count(n));
-                self.screen.carriage_return();
-            }
-            Motion::Column(n) => self.move_cursor_to(count(n) - 1, c.y),
-            Motion::Row(n) => self.move_cursor_to(c.x, self.row_from_param(count(n))),
-            Motion::Position { row, column } => {
-                self.move_cursor_to(count(column) - 1, self.row_from_param(count(row)))
-            }
             Motion::ForwardTab(n) => {
                 for _ in 0..count(n).min(self.screen.cols()) {
                     self.screen.tab();
@@ -1686,6 +1641,7 @@ impl State {
                     self.screen.back_tab();
                 }
             }
+            _ => {}
         }
     }
 
