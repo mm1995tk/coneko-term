@@ -33,6 +33,7 @@
 //! - [`program_status`] は、プログラムの状態の報告の命令（OSC 7501）と、問い合わせの返答の書き出し。
 //! - [`dnd`] は、kitty のドラッグとドロップの命令（OSC 72）と、PTY へ出すパケットの書き出し。
 //! - [`file_transfer`] は、kitty のファイルの転送の命令（OSC 5113）と、返事の書き出し。
+//! - [`restore`] は、画面の復元（端末本体の `Terminal::serialize`）に使う命令の書き出し。
 //! - [`base64`] は、OSC の中身の base64 の読み書き。
 //!
 //! 守ること:
@@ -67,6 +68,7 @@ pub mod rect;
 pub mod rendition;
 pub mod repeat;
 pub mod report;
+pub mod restore;
 pub mod scroll;
 mod sequence;
 pub mod tab;
