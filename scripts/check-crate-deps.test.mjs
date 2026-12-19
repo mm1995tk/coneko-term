@@ -190,6 +190,8 @@ test("本体 → 規格定義（別名）", () => {
 
 test("本体 → コーデック（→ 規格定義）は通る", () => {
   const dir = workspace();
-  addDep(dir, CORE, "dependencies", 'coneko-term-codec = { path = "../coneko-term-codec" }');
+  // 本体はコーデックに依存している（写したワークスペースにも、その依存がそのまま入っている）
+  const core = fs.readFileSync(path.join(dir, CORE, "Cargo.toml"), "utf8");
+  assert.match(core, /^coneko-term-codec\.workspace = true$/m);
   assertPasses(dir);
 });

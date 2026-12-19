@@ -1,4 +1,4 @@
-//! ターミナル本体。バイト列を受け取り、パーサー（[`crate::parser`]）が分けたシーケンスで
+//! ターミナル本体。バイト列を受け取り、コーデック（`coneko_term_codec::command::Decoder`）が分けた命令で
 //! 画面（[`crate::screen`]）を動かす。
 //!
 //! 対応するシーケンスは xterm.js 6.0.0 の対応表で Supported のもののうち、OSC 8（リンク）を
@@ -39,6 +39,8 @@
 //! 矩形の領域への属性（DECCARA・DECRARA）の範囲の選び方（DECSACE）、
 //! 文字集合（G0〜G3 と GL）、直前に書いた字（REP 用）、DECSC で保存した文字集合。
 
+#[cfg(test)]
+mod before_after;
 #[cfg(test)]
 mod budget_bench;
 #[cfg(test)]
@@ -110,9 +112,10 @@ pub use theme::{Rgb, Theme};
 
 use crate::graphics::{DeleteSpec, DeleteTarget, Effect, Graphics, Image, PlacedImage, Placement};
 use crate::mouse::{self, MouseAction, MouseButton, MouseEvent};
-use crate::parser::{Params, Parser, Perform};
+use crate::parser::Params;
 use crate::screen::{CursorShape, Feed, Screen, SizedBlock};
 use crate::work;
+use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
 use std::collections::VecDeque;
 use unicode_width::UnicodeWidthChar;
 
@@ -269,7 +272,7 @@ enum Pending {
 /// ターミナル。`write` にバイト列を渡すと、画面が変わる。
 #[derive(Debug)]
 pub struct Terminal {
-    parser: Parser,
+    decoder: Decoder,
     state: State,
     /// 直前に報告した動き。同じ位置の動きを続けて報告しないために覚える。
     last_mouse_move: Option<MouseMoveKey>,
@@ -342,7 +345,7 @@ impl Terminal {
     /// 作っておいた画面を使う（スクロールバックの行数を変えたいときなど）。
     pub fn with_screen(screen: Screen) -> Terminal {
         Terminal {
-            parser: Parser::new(),
+            decoder: Decoder::new(),
             last_mouse_move: None,
             state: State {
                 screen,
@@ -419,13 +422,13 @@ impl Terminal {
         let mut read = 0;
         let mut rest = bytes.iter();
         loop {
-            // 1 歩。書く字の残りがあれば 1 つ書き、無ければ次の 1 バイトを数えてからパーサーに渡す。
+            // 1 歩。書く字の残りがあれば 1 つ書き、無ければ次の 1 バイトを数えてからコーデックに渡す。
             if self.state.pending.is_some() {
                 self.state.write_pending_step();
             } else if let Some(&b) = rest.next() {
                 self.state.charge(1);
                 self.state.earn_reply_budget(1);
-                self.parser.advance_byte(&mut self.state, b);
+                self.decoder.advance_byte(&mut self.state, b);
                 read += 1;
             } else {
                 break;
@@ -471,7 +474,7 @@ impl Terminal {
     /// 完全に初期状態へ戻す（RIS と同じ）。溜まっているイベントと出力、登録した OSC の番号、
     /// テーマは残す。
     pub fn reset(&mut self) {
-        self.parser = Parser::new();
+        self.decoder = Decoder::new();
         self.state.full_reset();
         self.last_mouse_move = None;
     }
@@ -1944,7 +1947,44 @@ impl State {
     }
 }
 
-impl Perform for State {
+/// コーデックが分けた命令を、1 つずつ実行する。命令の種類ごとに、下の `State` のメソッドへ振り分ける。
+/// 型を割り当てた命令を足したときは、ここに腕を足し、その命令を `Raw` の腕から外す。
+impl Handler for State {
+    // 呼ぶ所（パーサーの字・制御・各シーケンスの所）ごとに展開させ、`match` を消して各メソッドを直に呼ばせる。
+    // `#[inline]` だけだと展開されず、通常の字の書き込みが数 % 遅くなった（4 MiB の ASCII で 3〜5 %）。
+    #[inline(always)]
+    fn command(&mut self, command: Command<'_>) {
+        match command {
+            Command::Print(c) => self.print(c),
+            Command::Control(byte) => self.execute(byte),
+            Command::Raw(Raw::Esc {
+                intermediates,
+                final_byte,
+            }) => self.esc_dispatch(intermediates, final_byte),
+            Command::Raw(Raw::Csi {
+                params,
+                intermediates,
+                marker,
+                action,
+            }) => self.csi_dispatch(params, intermediates, marker, action),
+            Command::Raw(Raw::Osc {
+                data,
+                bell_terminated,
+            }) => self.osc_dispatch(data, bell_terminated),
+            Command::Raw(Raw::Dcs {
+                params,
+                intermediates,
+                marker,
+                action,
+                data,
+            }) => self.dcs_dispatch(params, intermediates, marker, action, data),
+            Command::Raw(Raw::Apc { data }) => self.apc_dispatch(data),
+        }
+    }
+}
+
+// 命令ごとの実行。中身は、パーサーの `Perform` を実装していたときのまま。
+impl State {
     fn print(&mut self, c: char) {
         let c = if c.is_ascii() {
             self.charsets[self.gl].map(c)

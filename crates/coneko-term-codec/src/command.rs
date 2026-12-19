@@ -1,0 +1,253 @@
+//! 型付きの命令を 1 つずつ渡す入口。
+//!
+//! [`Decoder`] がバイト列を [`crate::parser::Parser`] で分け、分けたものを 1 つずつ [`Command`] にして、
+//! その場で [`Handler::command`] に渡す。命令をためる所は無い。[`Command`] はパーサーの持つ領域
+//! （パラメーター・中間バイト・文字列）を借りるだけで、命令ごとの確保はしない。
+//!
+//! # 命令に型を割り当てる（機能を移す）とき
+//!
+//! まだ型を割り当てていないシーケンスは、構文のまま [`Command::Raw`] で渡す。機能を 1 つ移すときは、
+//! どれも次の同じ形で足す。
+//!
+//! 1. この crate に機能のモジュールを作り、「構文 → `Option<型>`」の関数と型を置く
+//!    （例: `charset::from_esc(intermediates, final_byte) -> Option<charset::Command>`）。
+//!    定義に無い入力は `None` を返す。
+//! 2. [`Command`] に、その機能の variant を 1 つ足す（例: `Charset(charset::Command)`）。
+//! 3. このモジュールの型を割り当てる関数（`esc`・`csi`・`osc`・`dcs`・`apc`）の先頭に、
+//!    「`Some` ならその variant を返す」行を 1 つ足す。`None` なら下へ進み、最後は [`Command::Raw`] になる。
+//! 4. 端末本体の [`Handler`] の `match` に腕を 1 つ足し、その命令を `Raw` の腕から外す。
+//!
+//! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
+//! 扱い忘れをコンパイラーが見つけられるようにするため（この crate の版は、本体から `=X.Y.Z` で固定されている）。
+
+use crate::parser::{Params, Parser, Perform};
+
+/// パーサーが分けた命令 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command<'a> {
+    /// 表示する字。文字集合による置き換えの前の字（置き換えは端末が持つ状態で決まる）。
+    Print(char),
+    /// C0 の制御（0x00〜0x1F。ESC を除く）。
+    Control(u8),
+    /// まだ型を割り当てていない（未移行・未知の）シーケンスを、構文のまま。
+    Raw(Raw<'a>),
+}
+
+/// 型を割り当てていないシーケンス。中身はパーサーが分けたまま（[`crate::parser::Perform`] の各メソッドの引数と同じ）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Raw<'a> {
+    /// ESC シーケンス。`ESC [ intermediates ] final_byte`。
+    Esc {
+        /// 中間バイト（0x20〜0x2F）。
+        intermediates: &'a [u8],
+        /// 終端バイト。
+        final_byte: u8,
+    },
+    /// CSI。
+    Csi {
+        /// パラメーター。
+        params: &'a Params,
+        /// 中間バイト（0x20〜0x2F）。
+        intermediates: &'a [u8],
+        /// 先頭に付いた `?` `>` `<` `=` のどれか。
+        marker: Option<u8>,
+        /// 終端バイト。
+        action: u8,
+    },
+    /// OSC。
+    Osc {
+        /// ESC ] の後から終端の前まで。
+        data: &'a [u8],
+        /// BEL で終わったとき真。
+        bell_terminated: bool,
+    },
+    /// DCS。
+    Dcs {
+        /// パラメーター。
+        params: &'a Params,
+        /// 中間バイト（0x20〜0x2F）。
+        intermediates: &'a [u8],
+        /// 先頭に付いた `?` `>` `<` `=` のどれか。
+        marker: Option<u8>,
+        /// 終端バイト。
+        action: u8,
+        /// 終端バイトの後から ST の前まで。
+        data: &'a [u8],
+    },
+    /// APC。
+    Apc {
+        /// ESC _ の後から ST の前まで（kitty graphics なら `G...`）。
+        data: &'a [u8],
+    },
+}
+
+/// [`Decoder`] が分けた命令を受け取る。
+pub trait Handler {
+    /// 命令 1 つ。入力の順に、1 つずつ呼ばれる。
+    fn command(&mut self, command: Command<'_>);
+}
+
+/// バイト列を型付きの命令に分けて、1 つずつ [`Handler`] に渡す。
+///
+/// 途中で切れた字やシーケンスは、次の呼び出しに続く（どこで区切っても、渡す命令の並びは同じ）。
+#[derive(Debug, Default)]
+pub struct Decoder {
+    parser: Parser,
+}
+
+impl Decoder {
+    /// OSC・DCS・APC の中身の長さの上限を既定（[`crate::parser::DEFAULT_MAX_STRING_LEN`]）にして作る。
+    pub fn new() -> Self {
+        Decoder {
+            parser: Parser::new(),
+        }
+    }
+
+    /// OSC・DCS・APC の中身の長さの上限を決めて作る。
+    pub fn with_max_string_len(max_string_len: usize) -> Self {
+        Decoder {
+            parser: Parser::with_max_string_len(max_string_len),
+        }
+    }
+
+    /// バイト列を読み、分けた命令を `handler` に渡す。
+    pub fn advance<H: Handler>(&mut self, handler: &mut H, bytes: &[u8]) {
+        self.parser.advance(Bridge::from_mut(handler), bytes);
+    }
+
+    /// 1 バイトを読み、分けた命令を `handler` に渡す（[`Decoder::advance`] の 1 バイトぶん）。
+    /// 呼ぶ側が 1 バイトごとに仕事量を数えて止められるようにするため。
+    #[inline]
+    pub fn advance_byte<H: Handler>(&mut self, handler: &mut H, byte: u8) {
+        self.parser.advance_byte(Bridge::from_mut(handler), byte);
+    }
+}
+
+/// パーサーの結果（[`Perform`]）を [`Command`] にして、[`Handler`] に渡す。
+///
+/// `Handler` への参照（`&mut H`）を持つ形にすると、パーサーには「参照への参照」を渡すことになり、
+/// 通常の字 1 つごとに参照を 1 段多くたどる（インライン化されない `Parser::ground` の中で）。それで
+/// 通常の字の書き込みが数 % 遅くなったので、`H` と同じ並びの型にして、`&mut H` をそのまま
+/// `&mut Bridge<H>` として渡す（[`Bridge::from_mut`]）。
+#[repr(transparent)]
+struct Bridge<H>(H);
+
+impl<H> Bridge<H> {
+    #[inline]
+    fn from_mut(handler: &mut H) -> &mut Bridge<H> {
+        // SAFETY: `Bridge<H>` は `#[repr(transparent)]` で、`H` だけを持つ。メモリー上の並びと
+        // アラインメントは `H` と同じなので、`&mut H` を `&mut Bridge<H>` として読み替えてよい。
+        // 返す参照の寿命は `handler` と同じで、その間 `handler` は借りられたまま（別名は作らない）。
+        unsafe { &mut *(handler as *mut H).cast::<Bridge<H>>() }
+    }
+}
+
+impl<H: Handler> Perform for Bridge<H> {
+    #[inline]
+    fn print(&mut self, c: char) {
+        self.0.command(Command::Print(c));
+    }
+
+    #[inline]
+    fn execute(&mut self, byte: u8) {
+        self.0.command(Command::Control(byte));
+    }
+
+    #[inline]
+    fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8) {
+        self.0.command(esc(intermediates, byte));
+    }
+
+    #[inline]
+    fn csi_dispatch(
+        &mut self,
+        params: &Params,
+        intermediates: &[u8],
+        marker: Option<u8>,
+        action: u8,
+    ) {
+        self.0.command(csi(params, intermediates, marker, action));
+    }
+
+    #[inline]
+    fn osc_dispatch(&mut self, data: &[u8], bell_terminated: bool) {
+        self.0.command(osc(data, bell_terminated));
+    }
+
+    #[inline]
+    fn dcs_dispatch(
+        &mut self,
+        params: &Params,
+        intermediates: &[u8],
+        marker: Option<u8>,
+        action: u8,
+        data: &[u8],
+    ) {
+        self.0
+            .command(dcs(params, intermediates, marker, action, data));
+    }
+
+    #[inline]
+    fn apc_dispatch(&mut self, data: &[u8]) {
+        self.0.command(apc(data));
+    }
+}
+
+// 型を割り当てる所。機能を移すときは、各関数の先頭に「その機能の関数が `Some` を返したら、その variant を返す」
+// 行を足す（モジュールの説明を参照）。今は型を割り当てた命令が無いので、全部 `Raw` になる。
+
+#[inline]
+fn esc(intermediates: &[u8], final_byte: u8) -> Command<'_> {
+    Command::Raw(Raw::Esc {
+        intermediates,
+        final_byte,
+    })
+}
+
+#[inline]
+fn csi<'a>(
+    params: &'a Params,
+    intermediates: &'a [u8],
+    marker: Option<u8>,
+    action: u8,
+) -> Command<'a> {
+    Command::Raw(Raw::Csi {
+        params,
+        intermediates,
+        marker,
+        action,
+    })
+}
+
+#[inline]
+fn osc(data: &[u8], bell_terminated: bool) -> Command<'_> {
+    Command::Raw(Raw::Osc {
+        data,
+        bell_terminated,
+    })
+}
+
+#[inline]
+fn dcs<'a>(
+    params: &'a Params,
+    intermediates: &'a [u8],
+    marker: Option<u8>,
+    action: u8,
+    data: &'a [u8],
+) -> Command<'a> {
+    Command::Raw(Raw::Dcs {
+        params,
+        intermediates,
+        marker,
+        action,
+        data,
+    })
+}
+
+#[inline]
+fn apc(data: &[u8]) -> Command<'_> {
+    Command::Raw(Raw::Apc { data })
+}
+
+#[cfg(test)]
+mod tests;
