@@ -49,6 +49,14 @@ function describe(dep) {
   return notes.length ? ` (${notes.join(", ")})` : "";
 }
 
+/**
+ * `cargo metadata --format-version 1`（--no-deps でよい）の出力を RULES と突き合わせ、違反を説明する文字列の配列を返す。
+ * 違反が無ければ空の配列。規則に出てくる crate がワークスペースに無いときも、1 件の違反として返す。
+ * 各文字列は経路と最後の依存の種類（例: `coneko-term-codec -> coneko-term (dev): 禁止した依存`）。
+ * @param {{ packages: Array<{ name: string, manifest_path: string, dependencies: Array<{ name: string, path?: string | null, kind: string | null, target: string | null, optional: boolean, rename: string | null }> }> }} meta
+ *   JSON を読んだもの。dependencies の各要素は cargo metadata の依存の項目
+ * @returns {string[]}
+ */
 export function check(meta) {
   const errors = [];
   // ワークスペースの crate は、名前ではなく場所（Cargo.toml のあるディレクトリ）で引く。
