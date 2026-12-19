@@ -452,6 +452,120 @@ fn osc_sequences() {
 }
 
 #[test]
+fn dnd_sequences() {
+    /// `OSC 72 ; t=字` まで。
+    fn start(b: &mut Buf, event: dnd::EventType) {
+        b.osc(K::DragAndDrop.number())
+            .byte(dnd::METADATA_END)
+            .byte(dnd::MetadataKey::EventType.byte())
+            .byte(dnd::KEY_VALUE_SEPARATOR)
+            .byte(event.byte());
+    }
+    /// `:キー=数`。
+    fn key(b: &mut Buf, key: dnd::MetadataKey, value: i32) {
+        b.byte(dnd::KEY_SEPARATOR)
+            .byte(key.byte())
+            .byte(dnd::KEY_VALUE_SEPARATOR);
+        if value < 0 {
+            b.byte(b'-');
+        }
+        b.number(value.unsigned_abs());
+    }
+
+    // ドラッグが受け取られた（MIME の種類の 0 番）。
+    let mut b = Buf::new();
+    start(&mut b, dnd::EventType::OfferEvent);
+    key(
+        &mut b,
+        dnd::MetadataKey::X,
+        dnd::OfferEvent::Accepted.number() as i32,
+    );
+    key(&mut b, dnd::MetadataKey::Y, 0);
+    b.st();
+    assert_eq!(b.get(), b"\x1b]72;t=e:x=1:y=0\x1b\\");
+
+    // 使う人がやめて、ドラッグが終わった。
+    let mut b = Buf::new();
+    start(&mut b, dnd::EventType::OfferEvent);
+    key(
+        &mut b,
+        dnd::MetadataKey::X,
+        dnd::OfferEvent::Finished.number() as i32,
+    );
+    key(
+        &mut b,
+        dnd::MetadataKey::Y,
+        dnd::FinishOutcome::Canceled.number() as i32,
+    );
+    b.st();
+    assert_eq!(b.get(), b"\x1b]72;t=e:x=4:y=1\x1b\\");
+
+    // ドラッグを申し出られるようにする（ペイロードは版の付いた機械の ID）。
+    let mut b = Buf::new();
+    start(&mut b, dnd::EventType::Offer);
+    key(
+        &mut b,
+        dnd::MetadataKey::X,
+        dnd::OfferSwitch::Enable.number() as i32,
+    );
+    b.byte(dnd::METADATA_END)
+        .str(dnd::MACHINE_ID_VERSION)
+        .byte(dnd::MACHINE_ID_VERSION_SEPARATOR)
+        .str("ab12")
+        .st();
+    assert_eq!(b.get(), b"\x1b]72;t=o:x=1;1:ab12\x1b\\");
+
+    // 機械の ID だけを渡すパケット。
+    let mut b = Buf::new();
+    start(&mut b, dnd::EventType::AcceptDrops);
+    key(&mut b, dnd::MetadataKey::X, dnd::ACCEPT_MACHINE_ID_X);
+    b.byte(dnd::METADATA_END).str("1:ab12").st();
+    assert_eq!(b.get(), b"\x1b]72;t=a:x=1;1:ab12\x1b\\");
+
+    // ドラッグを始められた返答と、ドラッグ全体をやめる知らせ。
+    let mut b = Buf::new();
+    start(&mut b, dnd::EventType::OfferError);
+    b.byte(dnd::METADATA_END).str(dnd::STATUS_OK).st();
+    assert_eq!(b.get(), b"\x1b]72;t=E;OK\x1b\\");
+    let mut b = Buf::new();
+    start(&mut b, dnd::EventType::OfferError);
+    key(&mut b, dnd::MetadataKey::Y, dnd::CANCEL_DRAG_Y);
+    b.st();
+    assert_eq!(b.get(), b"\x1b]72;t=E:y=-1\x1b\\");
+
+    // 分からない誤りと説明。
+    let mut b = Buf::new();
+    start(&mut b, dnd::EventType::RequestError);
+    b.byte(dnd::METADATA_END)
+        .str(dnd::ERROR_UNKNOWN)
+        .byte(dnd::ERROR_SEPARATOR)
+        .str("bad")
+        .st();
+    assert_eq!(b.get(), b"\x1b]72;t=R;EUNKNOWN:bad\x1b\\");
+
+    // ドラッグが窓から出た。
+    let mut b = Buf::new();
+    start(&mut b, dnd::EventType::DropMove);
+    key(&mut b, dnd::MetadataKey::X, dnd::LEFT_WINDOW);
+    key(&mut b, dnd::MetadataKey::Y, dnd::LEFT_WINDOW);
+    b.st();
+    assert_eq!(b.get(), b"\x1b]72;t=m:x=-1:y=-1\x1b\\");
+
+    // 遠くの機械へのドラッグの項目: ディレクトリ（ハンドル 2）の中身の一覧は NUL で区切る。
+    let mut b = Buf::new();
+    start(&mut b, dnd::EventType::RemoteData);
+    key(&mut b, dnd::MetadataKey::X, 1);
+    key(&mut b, dnd::MetadataKey::PixelX, 2);
+    b.byte(dnd::METADATA_END)
+        .str("a")
+        .byte(dnd::ENTRY_SEPARATOR)
+        .str("b")
+        .st();
+    assert_eq!(b.get(), b"\x1b]72;t=k:x=1:X=2;a\x00b\x1b\\");
+    assert!(![dnd::ENTRY_FILE, dnd::ENTRY_SYMLINK].contains(&2));
+}
+
+#[test]
 fn same_value_in_different_contexts() {
     use crate::{t416, xterm};
     // `CSI > SP q` は追加のカーソルで、`CSI SP q`（DECSCUSR）と `CSI > q`（XTVERSION）は kitty ではない。

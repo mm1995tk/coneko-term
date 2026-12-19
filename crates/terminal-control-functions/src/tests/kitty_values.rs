@@ -142,6 +142,15 @@ fn numbers_match_the_fixed_lists() {
     scan_numbers(&[0, 24, 32, 100], |n| {
         dnd::ImageFormat::from_number(n).map(dnd::ImageFormat::number)
     });
+    scan_numbers(&[1, 2, 3, 4, 5], |n| {
+        dnd::OfferEvent::from_number(n).map(dnd::OfferEvent::number)
+    });
+    scan_numbers(&[0, 1], |n| {
+        dnd::FinishOutcome::from_number(n).map(dnd::FinishOutcome::number)
+    });
+    scan_numbers(&[1, 2], |n| {
+        dnd::OfferSwitch::from_number(n).map(dnd::OfferSwitch::number)
+    });
 }
 
 /// 名前を読む関数。
@@ -500,6 +509,18 @@ fn spec_constants() {
     assert_eq!(dnd::START_DRAG_X, -1);
     assert_eq!(dnd::MAX_CHUNK_ENCODED_BYTES, 4096);
     assert_eq!(dnd::MIN_PRESENT_CAPACITY, 67108864);
+    assert_eq!(dnd::ERROR_SEPARATOR, b':');
+    assert_eq!(dnd::ERROR_UNKNOWN, "EUNKNOWN");
+    assert_eq!(dnd::STATUS_OK, "OK");
+    assert_eq!(dnd::CANCEL_DRAG_Y, -1);
+    assert_eq!(dnd::LEFT_WINDOW, -1);
+    assert_eq!(dnd::ACCEPT_MACHINE_ID_X, 1);
+    assert_eq!(dnd::ENTRY_FILE, 0);
+    assert_eq!(dnd::ENTRY_SYMLINK, 1);
+    assert_eq!(dnd::ENTRY_SEPARATOR, 0x00);
+    assert_eq!(dnd::MACHINE_ID_VERSION, "1");
+    assert_eq!(dnd::MACHINE_ID_VERSION_SEPARATOR, b':');
+    assert_eq!(dnd::MACHINE_ID_HMAC_KEY, b"tty-dnd-protocol-machine-id");
 
     assert_eq!(rex::KEY_SEPARATOR, b':');
     assert_eq!(rex::KEY_VALUE_SEPARATOR, b'=');
