@@ -1,0 +1,42 @@
+//! 直前の字の繰り返しの命令（REP）。
+//!
+//! 構文だけで決まること（機能・数の省略値）をここで読む。何を繰り返すか（直前の表示した字）と、
+//! 繰り返す回数の上限は端末本体が決める。
+
+use crate::parser::Params;
+use crate::sequence::count;
+use terminal_control_functions::ecma48::{ControlSequence, CsiKey};
+
+/// REP（REPEAT、`CSI Pn b`、ECMA-48 8.3.103）。直前の字を、数だけ繰り返す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Command<'a> {
+    /// 繰り返す回数。省略か 0 なら 1。大きい値はそのまま持つ（上限は端末が決める）。
+    pub count: u32,
+    /// 元のパラメーター。書き方の違いを、構文に戻せるように残す。
+    ///
+    /// 値の解釈は [`Command::count`] で済んでいるので、端末は読み直さない。
+    pub params: &'a Params,
+}
+
+/// CSI を繰り返しの命令にする。REP でなければ `None`。
+///
+/// 私用の印も中間バイトも無いものだけを受ける。回数は最初のパラメーターの最初の値で、無いか 0 なら 1。
+/// サブパラメーターの 2 つ目以降と、2 つ目以降のパラメーターは読み捨てる。
+#[inline]
+pub fn from_csi<'a>(
+    params: &'a Params,
+    intermediates: &[u8],
+    marker: Option<u8>,
+    action: u8,
+) -> Option<Command<'a>> {
+    if marker.is_some() || !intermediates.is_empty() {
+        return None;
+    }
+    match ControlSequence::from_key(CsiKey::new(None, None, action))? {
+        ControlSequence::Rep => Some(Command {
+            count: count(params),
+            params,
+        }),
+        _ => None,
+    }
+}

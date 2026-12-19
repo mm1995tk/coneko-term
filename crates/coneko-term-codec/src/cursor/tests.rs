@@ -10,6 +10,8 @@ enum Got {
     Move(Motion, u8),
     /// 移動と位置指定を除くカーソルの命令。
     Other(Command<'static>),
+    /// 形の命令（DECSCUSR）。
+    Style,
     /// カーソルの命令でないもの。
     NotCursor,
 }
@@ -23,6 +25,9 @@ impl Handler for Rec {
             Any::Cursor(Command::Move(m)) => Got::Move(m.motion, m.function.key().final_byte),
             Any::Cursor(Command::Save) => Got::Other(Command::Save),
             Any::Cursor(Command::Restore) => Got::Other(Command::Restore),
+            Any::Cursor(Command::SaveSco) => Got::Other(Command::SaveSco),
+            Any::Cursor(Command::RestoreSco) => Got::Other(Command::RestoreSco),
+            Any::Cursor(Command::Style(_)) => Got::Style,
             Any::Cursor(Command::Backspace) => Got::Other(Command::Backspace),
             Any::Cursor(Command::Tab) => Got::Other(Command::Tab),
             Any::Cursor(Command::CarriageReturn) => Got::Other(Command::CarriageReturn),
@@ -137,6 +142,38 @@ fn save_and_restore() {
     assert_eq!(one(b"\x1b8"), Got::Other(Command::Restore));
 }
 
+#[test]
+fn save_and_restore_by_csi_only_without_params() {
+    assert_eq!(one(b"\x1b[s"), Got::Other(Command::SaveSco));
+    assert_eq!(one(b"\x1b[u"), Got::Other(Command::RestoreSco));
+    for input in [
+        &b"\x1b[1s"[..],
+        b"\x1b[0u",
+        b"\x1b[;s",
+        b"\x1b[?s",
+        b"\x1b[>u",
+        b"\x1b[ s",
+        b"\x1b[$u",
+    ] {
+        assert_eq!(one(input), Got::NotCursor, "{input:?}");
+    }
+}
+
+#[test]
+fn style_is_only_for_a_space_intermediate_without_a_marker() {
+    assert_eq!(one(b"\x1b[2 q"), Got::Style);
+    for input in [
+        &b"\x1b[>2 q"[..],
+        b"\x1b[?2 q",
+        b"\x1b[2q",
+        b"\x1b[2$q",
+        b"\x1b[2! q",
+        b"\x1b[2 !q",
+    ] {
+        assert_eq!(one(input), Got::NotCursor, "{input:?}");
+    }
+}
+
 /// 前置きの印・中間バイトの付いたもの、ほかの終端バイト、行送りやスクロールの ESC は、カーソルの命令にしない。
 #[test]
 fn others_are_not_cursor_commands() {
@@ -147,8 +184,6 @@ fn others_are_not_cursor_commands() {
         b"\x1b[5$A",
         b"\x1b[2 C",
         b"\x1b[3;7!H",
-        b"\x1b[s",
-        b"\x1b[u",
         b"\x1b[J",
         b"\x1b[2S",
         b"\x1b[m",

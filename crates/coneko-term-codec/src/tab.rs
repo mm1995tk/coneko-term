@@ -1,0 +1,84 @@
+//! タブ位置の命令（HTS・TBC）。
+//!
+//! 構文だけで決まること（機能・消し方の値）をここで読む。タブ位置の持ち方と、初期のタブ位置は端末本体が決める。
+//! タブ位置への移動（HT・CHT・CBT）は [`crate::cursor`]。
+
+use crate::parser::Params;
+use crate::sequence::first_param;
+use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C1};
+
+/// タブ位置の命令。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command<'a> {
+    /// HTS（CHARACTER TABULATION SET、`ESC H`）。今の位置にタブ位置を置く。
+    Set,
+    /// TBC（TABULATION CLEAR、`CSI Ps g`）。タブ位置を消す。
+    Clear(Clear<'a>),
+}
+
+/// TBC 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clear<'a> {
+    /// 何を消すか。値の解釈はここで済んでいる。
+    pub scope: Scope,
+    /// 元のパラメーター。省略と明示の `0` などの書き方の違いを、構文に戻せるように残す。
+    ///
+    /// 値の解釈は [`Clear::scope`] で済んでいるので、端末は読み直さない。
+    pub params: &'a Params,
+}
+
+/// TBC で消すタブ位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// 省略か 0。今の位置のタブ位置。
+    AtCursor,
+    /// 3。すべてのタブ位置。
+    All,
+    /// 定義に無い値、または端末が扱わない値（`CSI 2 g` など）。そのままの数を持つ。端末は何もしない。
+    Other(u32),
+}
+
+impl Scope {
+    fn from_number(n: u32) -> Self {
+        match ecma48::TabulationClear::from_number(n) {
+            Some(ecma48::TabulationClear::CharacterAtActivePosition) => Self::AtCursor,
+            Some(ecma48::TabulationClear::AllCharacter) => Self::All,
+            _ => Self::Other(n),
+        }
+    }
+}
+
+/// ESC シーケンスをタブ位置の命令にする。HTS でなければ `None`。
+#[inline]
+pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command<'static>> {
+    if !intermediates.is_empty() {
+        return None;
+    }
+    match C1::from_esc_final(final_byte) {
+        Some(C1::Hts) => Some(Command::Set),
+        _ => None,
+    }
+}
+
+/// CSI をタブ位置の命令にする。TBC でなければ `None`。
+///
+/// 私用の印も中間バイトも無いものだけを受ける。値は最初のパラメーターの最初の値で、パラメーターが無ければ 0。
+/// 2 つ目以降のパラメーターとサブパラメーターは使わない。
+#[inline]
+pub fn from_csi<'a>(
+    params: &'a Params,
+    intermediates: &[u8],
+    marker: Option<u8>,
+    action: u8,
+) -> Option<Command<'a>> {
+    if marker.is_some() || !intermediates.is_empty() {
+        return None;
+    }
+    match ControlSequence::from_key(CsiKey::new(None, None, action))? {
+        ControlSequence::Tbc => Some(Command::Clear(Clear {
+            scope: Scope::from_number(first_param(params)),
+            params,
+        })),
+        _ => None,
+    }
+}
