@@ -143,6 +143,29 @@ pub enum Raw<'a> {
     },
 }
 
+impl<'a> Raw<'a> {
+    /// [`Raw::Osc`] の番号（最初の `;` の前）と、その後ろ（`;` が無ければ空）。ほかの variant と、番号が
+    /// 読めないもの（空・数字以外を含む・`u32` に収まらない）は `None`。
+    ///
+    /// 端末が、型の無い OSC を呼ぶ側の登録した番号へ渡すとき（coneko-term の `Terminal::register_osc`）の
+    /// 読み方。型を割り当てる OSC の読み方とは違い、先頭の `0` を許す（`07` は 7）。
+    pub fn osc_ident(self) -> Option<(u32, &'a [u8])> {
+        let Raw::Osc { data, .. } = self else {
+            return None;
+        };
+        let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
+        let ps = &data[..end];
+        if ps.is_empty() || !ps.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        let mut n: u32 = 0;
+        for &b in ps {
+            n = n.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
+        }
+        Some((n, data.get(end + 1..).unwrap_or(&[])))
+    }
+}
+
 /// [`Decoder`] が分けた命令を受け取る。
 pub trait Handler {
     /// 命令 1 つ。入力の順に、1 つずつ呼ばれる。
