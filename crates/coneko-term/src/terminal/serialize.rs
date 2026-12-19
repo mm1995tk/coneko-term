@@ -67,6 +67,7 @@ use crate::graphics::{Image, ImageFormat, Placement};
 use crate::screen::cell::{AttrFlags, Attrs, Cell, Color, Content, SizedBlock, UnderlineStyle};
 use crate::screen::{Align, Buffer, CursorShape, Line};
 use coneko_term_codec::colour::{Dynamic, XtermTarget};
+use coneko_term_codec::cursor::{Appearance, Shape};
 use coneko_term_codec::graphics::Format;
 use coneko_term_codec::mode::{AnsiMode, Mode, PrivateMode};
 use coneko_term_codec::prompt::PromptMark;
@@ -190,11 +191,15 @@ impl Terminal {
             restore::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::LinefeedNewline), true);
         }
         let shape = match screen.cursor_shape {
-            CursorShape::Block => restore::CursorShape::Block,
-            CursorShape::Underline => restore::CursorShape::Underline,
-            CursorShape::Bar => restore::CursorShape::Bar,
+            CursorShape::Block => Shape::Block,
+            CursorShape::Underline => Shape::Underline,
+            CursorShape::Bar => Shape::Bar,
         };
-        restore::write_cursor_style(&mut out.buf, shape, screen.cursor_blinking);
+        let appearance = Appearance {
+            shape,
+            blinking: screen.cursor_blinking,
+        };
+        restore::write_cursor_style(&mut out.buf, appearance);
         out.set_pen(screen.pen);
         out.buf
     }

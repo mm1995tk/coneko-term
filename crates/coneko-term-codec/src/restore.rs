@@ -17,6 +17,7 @@
 //! 値の定義は `terminal-control-functions` のものを使う。
 
 use crate::colour::{Rgb, XtermTarget};
+use crate::cursor::{Appearance, Shape};
 use crate::graphics::Format;
 use crate::mode::{Kind, Mode};
 use crate::prompt::PromptMark;
@@ -57,17 +58,6 @@ pub enum Motion {
     Up(u32),
     /// CUD（`CSI n B`）。
     Down(u32),
-}
-
-/// カーソルの形（DECSCUSR）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CursorShape {
-    /// ブロック。
-    Block,
-    /// 下線。
-    Underline,
-    /// 棒。
-    Bar,
 }
 
 /// 送り直す画像（`a=t`）。
@@ -288,14 +278,14 @@ pub fn write_erase_characters(out: &mut Vec<u8>, n: u32) {
 }
 
 /// DECSCUSR（`CSI n SP q`、1〜6）。
-pub fn write_cursor_style(out: &mut Vec<u8>, shape: CursorShape, blinking: bool) {
-    let n = match (shape, blinking) {
-        (CursorShape::Block, true) => dec::CursorStyle::BlinkingBlock.number(),
-        (CursorShape::Block, false) => dec::CursorStyle::SteadyBlock.number(),
-        (CursorShape::Underline, true) => dec::CursorStyle::BlinkingUnderline.number(),
-        (CursorShape::Underline, false) => dec::CursorStyle::SteadyUnderline.number(),
-        (CursorShape::Bar, true) => xterm::CursorStyle::BlinkingBar.number(),
-        (CursorShape::Bar, false) => xterm::CursorStyle::SteadyBar.number(),
+pub fn write_cursor_style(out: &mut Vec<u8>, appearance: Appearance) {
+    let n = match (appearance.shape, appearance.blinking) {
+        (Shape::Block, true) => dec::CursorStyle::BlinkingBlock.number(),
+        (Shape::Block, false) => dec::CursorStyle::SteadyBlock.number(),
+        (Shape::Underline, true) => dec::CursorStyle::BlinkingUnderline.number(),
+        (Shape::Underline, false) => dec::CursorStyle::SteadyUnderline.number(),
+        (Shape::Bar, true) => xterm::CursorStyle::BlinkingBar.number(),
+        (Shape::Bar, false) => xterm::CursorStyle::SteadyBar.number(),
     };
     write_csi(out, dec::ControlSequence::Decscusr.key(), [u64::from(n)]);
 }

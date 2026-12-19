@@ -17,6 +17,7 @@ impl Handler for Got {
     fn command(&mut self, command: Command<'_>) {
         let s = match command {
             Command::Cursor(cursor::Command::Move(m)) => format!("{:?}", m.motion),
+            Command::Cursor(cursor::Command::Style(s)) => format!("{:?}", s.appearance),
             Command::Cursor(c) => format!("{c:?}"),
             Command::Mode(crate::mode::Command::Set(m)) => {
                 format!("set {:?}", m.into_iter().collect::<Vec<_>>())
@@ -168,14 +169,17 @@ fn screen_controls() {
     assert_eq!(bytes(write_tab_set), b"\x1bH");
     assert_eq!(bytes(|o| write_erase_characters(o, 3)), b"\x1b[3X");
     for (shape, blinking, want) in [
-        (CursorShape::Block, true, b"\x1b[1 q"),
-        (CursorShape::Block, false, b"\x1b[2 q"),
-        (CursorShape::Underline, true, b"\x1b[3 q"),
-        (CursorShape::Underline, false, b"\x1b[4 q"),
-        (CursorShape::Bar, true, b"\x1b[5 q"),
-        (CursorShape::Bar, false, b"\x1b[6 q"),
+        (Shape::Block, true, b"\x1b[1 q"),
+        (Shape::Block, false, b"\x1b[2 q"),
+        (Shape::Underline, true, b"\x1b[3 q"),
+        (Shape::Underline, false, b"\x1b[4 q"),
+        (Shape::Bar, true, b"\x1b[5 q"),
+        (Shape::Bar, false, b"\x1b[6 q"),
     ] {
-        assert_eq!(bytes(|o| write_cursor_style(o, shape, blinking)), want);
+        let appearance = Appearance { shape, blinking };
+        let b = bytes(|o| write_cursor_style(o, appearance));
+        assert_eq!(b, want);
+        assert_eq!(decode(&b), vec![format!("{:?}", Some(appearance))]);
     }
 }
 
