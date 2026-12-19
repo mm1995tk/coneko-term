@@ -8,8 +8,7 @@
 //! コーデック（`coneko_term_codec::keyboard`）が受け持つ。ここはフラグの積み重ねを持ち、
 //! 対応しないビットを捨てる。
 
-use super::State;
-use crate::work;
+use super::state::Sink;
 use coneko_term_codec::keyboard::{self, Function, SetMode};
 
 /// フラグ 1。disambiguate escape codes。
@@ -76,21 +75,19 @@ impl KeyboardFlagStack {
     }
 }
 
-impl State {
-    /// キーボードのフラグの命令を、今の画面の積み重ねに当てる。
-    pub(super) fn keyboard(&mut self, command: keyboard::Command<'_>) {
-        // `csi_dispatch` で数えていたのと同じ量
-        self.charge(work::DISPATCH);
-        match command.function {
-            Function::Push { flags } => self.active_keyboard_flags_mut().push(flags),
-            Function::Pop { count } => self.active_keyboard_flags_mut().pop(count as usize),
-            Function::Set { flags, mode } => self
-                .active_keyboard_flags_mut()
-                .modify(flags, mode.number()),
-            Function::Query => {
-                let flags = self.active_keyboard_flags().flags();
-                self.reply_with(|out| keyboard::write_flags(out, flags));
-            }
+/// キーボードのフラグの命令を、今の画面の積み重ね（`stack`）に当てる。問い合わせには返事を出す。
+pub(super) fn keyboard(
+    stack: &mut KeyboardFlagStack,
+    mut sink: Sink<'_>,
+    command: keyboard::Command<'_>,
+) {
+    match command.function {
+        Function::Push { flags } => stack.push(flags),
+        Function::Pop { count } => stack.pop(count as usize),
+        Function::Set { flags, mode } => stack.modify(flags, mode.number()),
+        Function::Query => {
+            let flags = stack.flags();
+            sink.reply_with(|out| keyboard::write_flags(out, flags));
         }
     }
 }

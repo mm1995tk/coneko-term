@@ -5,21 +5,30 @@
 //! 範囲と属性の読み分けはコーデック（`coneko_term_codec::rect`）が受け持つ。ここは範囲を画面に当て
 //! （原点モード・スクロール範囲・画面の大きさ）、どの属性を反転するかを決める。
 
-use super::{sgr, State};
+use super::work_meter::WorkMeter;
+use super::{sgr, Modes};
 use crate::screen::cell::{AttrFlags, Attrs, UnderlineStyle};
+use crate::screen::Screen;
 use crate::work;
 use coneko_term_codec::rect::{self, Area, Extent, Function};
 use coneko_term_codec::rendition::{self, Attribute, Attributes};
 
-impl State {
+/// 矩形の領域の命令が借りる状態。画面と範囲の選び方（DECSACE）を書き、モードは読むだけ。属性を当てた
+/// セルの数を仕事量に数える。
+pub(super) struct RectArea<'a> {
+    pub(super) screen: &'a mut Screen,
+    pub(super) rect_extent: &'a mut bool,
+    pub(super) modes: &'a Modes,
+    pub(super) work: &'a mut WorkMeter,
+}
+
+impl RectArea<'_> {
     /// DECCARA・DECRARA・DECSACE。
     pub(super) fn rect(&mut self, command: rect::Command<'_>) {
-        // `csi_dispatch` で数えていたのと同じ量
-        self.charge(work::DISPATCH);
         match command.function {
             Function::Change { area, attributes } => self.deccara(area, attributes, false),
             Function::Reverse { area, attributes } => self.deccara(area, attributes, true),
-            Function::SelectExtent(extent) => self.rect_extent = extent == Extent::Rectangle,
+            Function::SelectExtent(extent) => *self.rect_extent = extent == Extent::Rectangle,
         }
     }
 
@@ -47,7 +56,7 @@ impl State {
         if top > bottom || left >= cols {
             return;
         }
-        let rect = self.rect_extent;
+        let rect = *self.rect_extent;
         if (rect || top == bottom) && left > right {
             return;
         }
@@ -56,7 +65,7 @@ impl State {
         let list: Vec<Attribute> = attributes.into_iter().collect();
         for y in top..=bottom {
             // セル 1 つごとに、属性の指定を全部当てる（セルの数は画面の側が足す）
-            self.charge(work::cells(cols.saturating_mul(params)));
+            self.work.charge(work::cells(cols.saturating_mul(params)));
             let (x0, x1) = if rect || top == bottom {
                 (left, right + 1)
             } else {

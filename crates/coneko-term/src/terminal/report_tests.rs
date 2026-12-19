@@ -148,3 +148,16 @@ fn colour_stack_osc_goes_to_the_host_when_registered() {
     w(&mut t, b"\x1b[#P\x1b[#R");
     assert_eq!(out(&mut t), b"\x1b[2;2#Q");
 }
+
+/// OSC の形の色の積み上げは、ほかの OSC と同じく、中身（番号だけ）の長さで仕事量を数える。
+#[test]
+fn colour_stack_osc_work_counts_its_number_like_other_oscs() {
+    let spent = |input: &[u8]| {
+        let mut t = term();
+        assert_eq!(t.write_budgeted(input, u64::MAX), input.len());
+        t.work_spent()
+    };
+    // 39999 は型の無い OSC（何もしない）。中身の長さは同じ 5
+    assert_eq!(spent(b"\x1b]30001\x07"), spent(b"\x1b]39999\x07"));
+    assert_eq!(spent(b"\x1b]30101\x1b\\"), spent(b"\x1b]39999\x1b\\"));
+}

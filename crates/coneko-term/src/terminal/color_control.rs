@@ -6,8 +6,9 @@
 //! 色の表（[`Colors`]）は 1 つで、OSC 4・10・11・12 と OSC 21 のどちらで書いても、もう一方から読める。
 //! 既定の色は [`Theme`] が持つ。
 
+use super::state::Sink;
 use super::theme::{Rgb, Theme};
-use coneko_term_codec::colour::Target;
+use coneko_term_codec::colour::{self, ControlReply, Query, Request, Target};
 
 /// いまの色。描画はこれを使う。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -288,4 +289,36 @@ impl ColorStack {
     pub fn clear(&mut self) {
         *self = ColorStack::default();
     }
+}
+
+/// 色の OSC（4・10〜12・104・110〜112・21）。色の変化は、全部を当てた後に 1 回だけ反映する。
+pub(super) fn colour(colours: &mut ColorState, mut sink: Sink<'_>, command: colour::Command<'_>) {
+    let terminator = command.terminator();
+    let mut colors = colours.edit();
+    let mut control = Vec::new();
+    let mut control_reply = ControlReply::new(&mut control);
+    for request in command.requests() {
+        match request {
+            Request::Set { target, colour } => colors.set(target, Some(colour)),
+            Request::Dynamic { target } => colors.set(target, None),
+            Request::Reset { target } => colors.reset(target),
+            Request::ResetPalette => colors.reset_palette(),
+            // xterm は、問い合わせ 1 つごとに返答 1 つ（返答の残り枠も 1 つずつ判定する）
+            Request::Query(Query::Xterm(target)) => {
+                if let Some(c) = colors.get(target.into()) {
+                    let mut reply = Vec::new();
+                    colour::write_query_reply(&mut reply, target, c, terminator);
+                    sink.reply_bytes(&reply);
+                }
+            }
+            Request::Query(Query::Control { target, key }) => {
+                control_reply.colour(key, colors.get(target));
+            }
+            Request::Unknown { key } => control_reply.unknown(key),
+        }
+    }
+    if control_reply.finish(terminator) {
+        sink.reply_bytes(&control);
+    }
+    colours.commit(colors);
 }

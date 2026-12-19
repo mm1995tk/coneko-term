@@ -1,0 +1,266 @@
+//! 振り分け。コーデック（`coneko_term_codec::command::Decoder`）が分けた命令を 1 つずつ受け取り、命令の
+//! 種類ごとに、読み書きする状態の項目だけを借りて個別の操作を呼ぶ。命令はためず、その場で実行する。
+//!
+//! 腕は次の 3 種類にそろえる。
+//!
+//! 1. 字（`Print`）: シーケンス分の仕事量は足さない（字を書いた分は画面が数える）。
+//! 2. 制御・ESC・CSI・DCS・APC の命令: [`work::DISPATCH`]（DCS・APC は中身の長さの分も）を足してから操作を呼ぶ。
+//! 3. OSC の命令: `work::DISPATCH` と中身の長さの分を足し、呼ぶ側が番号を登録していれば
+//!    [`super::Event::Osc`] にして終わり、登録していなければ操作を呼ぶ（[`State::osc_gate`]）。
+//!
+//! シーケンス 1 回分の仕事量は、ここでだけ足す。命令の中身に比例する仕事量（クリップボードの書き込みの
+//! まとめ・画像の削除・追加のカーソルの数など）は、個別の操作の中で足す。予算を見るのは
+//! [`super::Terminal`] の書き込みの繰り返しの 1 歩のあとだけなので、1 歩の中で足す順序は結果を変えない。
+//!
+//! 型の無いシーケンス（`Command::Raw`）は、仕事量を足すだけ。ただし型の無い OSC は、番号を
+//! コーデック（`Raw::osc_ident`）で読み、登録した番号なら [`super::Event::Osc`] にする。端末は命令の
+//! 中身のバイト列を読まない（読むのは長さだけ）。
+//!
+//! # 例 1: 通常の字 `A`
+//!
+//! [`super::Terminal::write`] → 書き込みの繰り返し（1 歩ごとに、持ち越しがあれば先に進める）→
+//! 1 バイト読む（仕事量 1・返答の枠 1）→ `Decoder::advance_byte` → パーサーの `print` →
+//! `Command::Print('A')` → [`Handler::command`] → [`print::print`]（文字集合 `charsets` を読んで置き換え）→
+//! `TextWriter::put`（画面・シェルの入力の状態・直前の字だけを借りる）→ 画面。字を書いた仕事量は画面が
+//! 持ち、書き込みの繰り返しが回収してから予算を見る。
+//!
+//! # 例 2: 行の消去 `CSI K`
+//!
+//! `ESC`・`[`・`K` の各バイトを読む（各 1）→ `K` でパーサーが CSI を終え、コーデックの
+//! `erase::from_csi` が `Command::Erase`（行の消去・カーソルから行末）にする → [`Handler::command`] が
+//! `work::DISPATCH` を足し、画面と仕事量だけを渡して [`erase::erase`] を呼ぶ → `erase_plan::in_line` が
+//! 範囲と順序を決める → `erase_plan::apply` が画面を消す → 消したセルの分を画面が数え、書き込みの
+//! 繰り返しが回収する。
+
+use super::state::{forward_osc, sink, text_writer, State};
+use super::{
+    clipboard, color_control, cursor, dnd, erase, file_transfer, images, kitty_keyboard, lines,
+    modes, multi_cursor, notification, pointer_shape, print, program_status, prompt, rect, report,
+    sgr, text_sizing, title,
+};
+use crate::work;
+use coneko_term_codec::colour_stack::Syntax;
+use coneko_term_codec::command::{Command, Handler, Raw};
+use coneko_term_codec::prompt::Command as Prompt;
+use coneko_term_codec::terminal as terminal_codec;
+
+/// OSC 133 の番号。
+const PROMPT: u32 = Prompt::NUMBER;
+
+/// コーデックが分けた命令を、1 つずつ実行する。型を割り当てた命令を足したときは、ここに腕を足し、
+/// その命令を `Raw` の腕から外す。
+impl Handler for State {
+    // 呼ぶ所（パーサーの字・制御・各シーケンスの所）ごとに展開させ、`match` を消して各操作を直に呼ばせる。
+    // `#[inline]` だけだと展開されず、通常の字の書き込みが数 % 遅くなった（4 MiB の ASCII で 3〜5 %）。
+    #[inline(always)]
+    fn command(&mut self, command: Command<'_>) {
+        match command {
+            // 1. 字
+            Command::Print(c) => print::print(&self.charsets, text_writer!(self), c),
+
+            // 2. 制御・ESC・CSI・APC
+            // 型を割り当てていない C0 の制御は、仕事量を数えるだけ。
+            Command::Control(_) => self.charge(work::DISPATCH),
+            Command::Charset(c) => {
+                self.charge(work::DISPATCH);
+                self.charsets.apply(c);
+            }
+            Command::Cursor(c) => {
+                self.charge(work::DISPATCH);
+                cursor::cursor(&mut self.screen, &mut self.charsets, &self.modes, c);
+            }
+            Command::Index(c) => {
+                self.charge(work::DISPATCH);
+                lines::index(&mut self.screen, &self.modes, c);
+            }
+            Command::Tab(c) => {
+                self.charge(work::DISPATCH);
+                lines::tab_stops(&mut self.screen, c);
+            }
+            Command::Edit(c) => {
+                self.charge(work::DISPATCH);
+                lines::edit(&mut self.screen, c);
+            }
+            Command::Scroll(c) => {
+                self.charge(work::DISPATCH);
+                lines::scroll(&mut self.screen, &self.modes, c);
+            }
+            Command::Erase(c) => {
+                self.charge(work::DISPATCH);
+                erase::erase(&mut self.screen, &mut self.work, c);
+            }
+            Command::Repeat(c) => {
+                self.charge(work::DISPATCH);
+                print::repeat(&self.last_char, &mut self.pending, c);
+            }
+            Command::Terminal(c) => {
+                self.charge(work::DISPATCH);
+                match c {
+                    terminal_codec::Command::Bell => lines::bell(&mut self.outbox),
+                    // RIS は全部の項目を初期化するので、`State` 全体を渡す
+                    terminal_codec::Command::FullReset => self.full_reset(),
+                    terminal_codec::Command::AlignmentTest => {
+                        lines::alignment_test(&mut self.screen)
+                    }
+                }
+            }
+            Command::Report(c) => {
+                self.charge(work::DISPATCH);
+                report::report(&self.screen, &self.modes, sink!(self), c);
+            }
+            Command::Rendition(c) => {
+                self.charge(work::DISPATCH);
+                sgr::rendition(&mut self.screen, c);
+            }
+            Command::Rect(c) => {
+                self.charge(work::DISPATCH);
+                rect::RectArea {
+                    screen: &mut self.screen,
+                    rect_extent: &mut self.rect_extent,
+                    modes: &self.modes,
+                    work: &mut self.work,
+                }
+                .rect(c);
+            }
+            Command::Mode(c) => {
+                self.charge(work::DISPATCH);
+                modes::ModeSwitch {
+                    screen: &mut self.screen,
+                    modes: &mut self.modes,
+                    saved_modes: &mut self.saved_modes,
+                    charsets: &mut self.charsets,
+                }
+                .mode(c);
+            }
+            Command::MultiCursor(c) => {
+                self.charge(work::DISPATCH);
+                multi_cursor::multi_cursor(&mut self.screen, sink!(self), c);
+            }
+            Command::Keyboard(c) => {
+                self.charge(work::DISPATCH);
+                let stack = &mut self.keyboard_flags[usize::from(self.screen.is_alt_screen())];
+                kitty_keyboard::keyboard(stack, sink!(self), c);
+            }
+            Command::Graphics(c) => {
+                self.charge(work::DISPATCH + work::cells(c.body_len()));
+                images::Images {
+                    graphics: &mut self.graphics,
+                    screen: &mut self.screen,
+                    pending: &mut self.pending,
+                    outbox: &mut self.outbox,
+                    work: &mut self.work,
+                }
+                .command(c);
+            }
+            // 色の積み上げは、1 つの命令が CSI の形と OSC の形を持つ。OSC の形（30001・30101）の中身は番号だけ
+            // （`;` も先頭の `0` も無いときだけコーデックがこの命令にする）なので、中身の長さは番号の桁数。
+            // 転送するのは `;` の後ろで、空。
+            Command::ColourStack(c) => {
+                let go = match c.syntax {
+                    Syntax::Csi(_) => {
+                        self.charge(work::DISPATCH);
+                        true
+                    }
+                    Syntax::Osc { .. } => {
+                        let number = c.function.osc_number().unwrap_or(0);
+                        self.osc_gate(decimal_len(number), number, &[])
+                    }
+                };
+                if go {
+                    report::colour_stack(&mut self.colours, sink!(self), c);
+                }
+            }
+
+            // 3. OSC
+            // 133 は、呼ぶ側が拾うときも、シェルの入力の状態は見る（転送の前に印を記録する）。
+            Command::Prompt(c) => {
+                self.charge(work::DISPATCH + work::cells(c.data.len()));
+                prompt::mark(&mut self.shell_input, &mut self.screen, c);
+                if !forward_osc(&self.osc_handlers, &mut self.outbox, PROMPT, c.text()) {
+                    prompt::prompt(&mut self.program_status, &mut self.outbox, c);
+                }
+            }
+            Command::Colour(c) => {
+                if self.osc_gate(c.data().len(), c.number(), c.text()) {
+                    color_control::colour(&mut self.colours, sink!(self), c);
+                }
+            }
+            Command::Clipboard(c) => {
+                if self.osc_gate(c.data().len(), c.number(), c.text()) {
+                    clipboard::osc(&mut self.clipboard, sink!(self), c);
+                }
+            }
+            Command::Notification(c) => {
+                if self.osc_gate(c.data().len(), c.number(), c.text()) {
+                    notification::osc(&mut self.notifications, &mut self.outbox, c);
+                }
+            }
+            Command::Title(c) => {
+                if self.osc_gate(c.data().len(), c.number(), c.text()) {
+                    title::title(&mut self.outbox, c);
+                }
+            }
+            Command::PointerShape(c) => {
+                if self.osc_gate(c.data().len(), c.number(), c.text()) {
+                    let alt = self.screen.is_alt_screen();
+                    pointer_shape::osc(&mut self.pointer_shapes, alt, sink!(self), c);
+                }
+            }
+            Command::TextSizing(c) => {
+                if self.osc_gate(c.data().len(), c.number(), c.text()) {
+                    text_sizing::osc(&mut self.pending, &mut self.last_char, c);
+                }
+            }
+            Command::ProgramStatus(c) => {
+                if self.osc_gate(c.data().len(), c.number(), c.text()) {
+                    program_status::osc(&mut self.program_status, sink!(self), c);
+                }
+            }
+            Command::DragAndDrop(c) => {
+                if self.osc_gate(c.data().len(), c.number(), c.text()) {
+                    dnd::osc(&mut self.dnd, sink!(self), c);
+                }
+            }
+            Command::FileTransfer(c) => {
+                if self.osc_gate(c.data().len(), c.number(), c.text()) {
+                    file_transfer::osc(&mut self.file_transfer, &mut self.outbox, c);
+                }
+            }
+
+            // 型の無いもの
+            // 知らない ESC と CSI は、仕事量を数えるだけ。
+            Command::Raw(Raw::Esc { .. } | Raw::Csi { .. }) => self.charge(work::DISPATCH),
+            // 知らない OSC は、呼ぶ側が登録した番号へ転送するだけ（ほかは何もしない）。
+            Command::Raw(raw @ Raw::Osc { data, .. }) => {
+                self.charge(work::DISPATCH + work::cells(data.len()));
+                if let Some((ident, text)) = raw.osc_ident() {
+                    forward_osc(&self.osc_handlers, &mut self.outbox, ident, text);
+                }
+            }
+            // DCS と、`G` 以外の APC は、仕事量を数えるだけ。
+            Command::Raw(Raw::Dcs { data, .. } | Raw::Apc { data }) => {
+                self.charge(work::DISPATCH + work::cells(data.len()))
+            }
+        }
+    }
+}
+
+impl State {
+    /// OSC の命令の入口。シーケンス 1 回分と中身の長さ `len` の分の仕事量を足し、呼ぶ側が番号 `number` を
+    /// 登録していれば `text` を転送して偽を返す。偽なら、命令の操作は呼ばない。
+    #[inline(always)]
+    fn osc_gate(&mut self, len: usize, number: u32, text: &[u8]) -> bool {
+        self.charge(work::DISPATCH + work::cells(len));
+        !forward_osc(&self.osc_handlers, &mut self.outbox, number, text)
+    }
+}
+
+/// 10 進で書いたときの桁数。
+fn decimal_len(mut n: u32) -> usize {
+    let mut len = 1;
+    while n >= 10 {
+        n /= 10;
+        len += 1;
+    }
+    len
+}

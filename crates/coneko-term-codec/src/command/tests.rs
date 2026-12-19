@@ -2449,7 +2449,10 @@ fn raw_osc_ident_reads_the_number_like_register_osc() {
     assert_eq!(osc(b"777;").osc_ident(), Some((777, &b""[..])));
     // 型を割り当てる OSC と違い、先頭の 0 を許す
     assert_eq!(osc(b"07;x").osc_ident(), Some((7, &b"x"[..])));
-    assert_eq!(osc(b"4294967295;x").osc_ident(), Some((u32::MAX, &b"x"[..])));
+    assert_eq!(
+        osc(b"4294967295;x").osc_ident(),
+        Some((u32::MAX, &b"x"[..]))
+    );
     assert_eq!(osc(b"4294967296;x").osc_ident(), None);
     assert_eq!(osc(b";x").osc_ident(), None);
     assert_eq!(osc(b"").osc_ident(), None);

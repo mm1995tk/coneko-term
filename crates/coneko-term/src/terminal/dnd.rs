@@ -44,6 +44,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::outbox::Outbox;
+use super::state::Sink;
+use super::Event;
+
 use coneko_term_codec::dnd::{
     self as codec, DragNotice, EventType, Meta, OfferSwitch, Packet, RejectedRequest, RequestKeys,
 };
@@ -1110,5 +1114,27 @@ impl Dnd {
         }
         codec::write_remote_request(out, index, self.offer_id);
         true
+    }
+}
+
+/// OSC 72 の状態が溜めたイベントを、イベントの列へ移す。PTY へ出すバイト列は、`Dnd` のメソッドが
+/// 引数の領域に直に書く（呼ぶ側の公開のメソッドなら出力、PTY からの入力なら返事。[`osc`]）。
+pub(super) fn flush_events(dnd: &mut Dnd, outbox: &mut Outbox) {
+    for ev in dnd.take_events() {
+        outbox.push_event(Event::Dnd(Box::new(ev)));
+    }
+}
+
+/// OSC 72。PTY からの入力で出た返事（問い合わせの返事・断り）は、ここで渡す領域に書かせ、返答の残り枠を通す。
+/// 1 回の入力で出た返事（パケットの並び）は、まとめて 1 つの返事として扱う。
+pub(super) fn osc(dnd: &mut Dnd, mut sink: Sink<'_>, command: codec::Command<'_>) {
+    let Some(packet) = command.packet() else {
+        return;
+    };
+    let mut replies = Vec::new();
+    dnd.packet(packet, &mut replies);
+    flush_events(dnd, sink.outbox);
+    if !replies.is_empty() {
+        sink.reply_bytes(&replies);
     }
 }
