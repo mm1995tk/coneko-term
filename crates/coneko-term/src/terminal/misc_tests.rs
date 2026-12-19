@@ -309,6 +309,52 @@ fn osc_133_is_tracked_when_the_host_registers_it() {
     assert!(t.screen().row(0).is_input());
 }
 
+#[test]
+fn unknown_osc_133_marks_are_sent_to_the_host_and_change_nothing() {
+    let mut t = term(3, 10);
+    t.register_osc(133);
+    w(&mut t, "\x1b]133;E\x07\x1b]133;\x1b\\\x1b]133;a;x=1\x07$");
+    assert!(!t.screen().row(0).is_input());
+    assert_eq!(
+        t.take_events(),
+        vec![
+            Event::Osc {
+                ident: 133,
+                data: b"E".to_vec()
+            },
+            Event::Osc {
+                ident: 133,
+                data: vec![]
+            },
+            Event::Osc {
+                ident: 133,
+                data: b"a;x=1".to_vec()
+            },
+        ]
+    );
+    // 入力中に来ても、入力状態を変えない
+    w(&mut t, "\x1b]133;A\x07\x1b]133;E\x07\r\n$");
+    assert!(t.screen().row(1).is_input());
+}
+
+#[test]
+fn osc_133_with_leading_zero_is_not_a_prompt_mark() {
+    let mut t = term(3, 10);
+    w(&mut t, "\x1b]0133;A\x07$");
+    assert!(!t.screen().row(0).is_input());
+    // 登録していれば、数として読んで呼ぶ側に渡す（今までと同じ）
+    t.register_osc(133);
+    w(&mut t, "\x1b]0133;A\x07");
+    assert_eq!(
+        t.take_events(),
+        vec![Event::Osc {
+            ident: 133,
+            data: b"A".to_vec()
+        }]
+    );
+    assert!(!t.screen().row(0).is_input());
+}
+
 // ---- 幅が変わったときの、シェルのプロンプトの扱い ----
 
 /// スクロールバックと画面を、折り返しでつながった行を 1 本にして並べる（末尾の空行は除く）。

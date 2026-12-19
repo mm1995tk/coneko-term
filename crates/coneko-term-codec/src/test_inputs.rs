@@ -27,6 +27,8 @@ pub(crate) fn fixed() -> Vec<&'static [u8]> {
         b"\x1b[1?2;3mA",
         b"\x1b]0;title\x07",
         b"\x1b]8;;https://example.com\x1b\\link",
+        b"\x1b]133;A\x07$ \x1b]133;B\x1b\\ls\r\n\x1b]133;C\x07out\x1b]133;D;0\x07",
+        b"\x1b]133;A;aid=1\x1b\\\x1b]133;E\x07\x1b]133\x07\x1b]0133;A\x07",
         b"\x1bP1;2$qm\x1b\\",
         b"\x1b_Ga=T,f=100;AAAA\x1b\\",
         b"\x1bXsecret\x1b\\a",

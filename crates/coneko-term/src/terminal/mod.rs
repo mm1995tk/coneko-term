@@ -122,6 +122,7 @@ use charsets::Charsets;
 use coneko_term_codec::charset;
 use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
 use coneko_term_codec::cursor;
+use coneko_term_codec::prompt::{self, PromptMark};
 use std::collections::VecDeque;
 use unicode_width::UnicodeWidthChar;
 
@@ -1313,25 +1314,23 @@ impl State {
         }
     }
 
-    /// OSC 133 を見て、シェルが入力を受けている間かどうかを覚える。呼ぶ側が 133 を拾う（`register_osc`）
+    /// OSC 133 の印を見て、シェルが入力を受けている間かどうかを覚える。呼ぶ側が 133 を拾う（`register_osc`）
     /// ときも、ここは見る。`A`・`B` で始まり、`C`・`D` で終わる。
-    fn track_shell_input(&mut self, data: &[u8]) {
-        if let Some(rest) = data.strip_prefix(b"133;") {
-            match rest.first() {
-                Some(b'A') => {
-                    self.shell_input = true;
-                    if self.shell_marks_output {
-                        self.screen.mark_prompt_start();
-                    }
+    fn track_shell_input(&mut self, mark: PromptMark) {
+        match mark {
+            PromptMark::PromptStart => {
+                self.shell_input = true;
+                if self.shell_marks_output {
+                    self.screen.mark_prompt_start();
                 }
-                Some(b'B') => self.shell_input = true,
-                Some(b'C') => {
-                    self.shell_input = false;
-                    self.shell_marks_output = true;
-                }
-                Some(b'D') => self.shell_input = false,
-                _ => {}
             }
+            PromptMark::CommandStart => self.shell_input = true,
+            PromptMark::CommandExecuted => {
+                self.shell_input = false;
+                self.shell_marks_output = true;
+            }
+            PromptMark::CommandFinished => self.shell_input = false,
+            _ => {}
         }
     }
 
@@ -1766,18 +1765,29 @@ impl State {
         }
     }
 
+    /// 呼ぶ側が OSC の番号 `ident` を登録していれば（`register_osc`）、`text`（最初の `;` の後ろ）を
+    /// [`Event::Osc`] にして出し、真を返す。
+    fn forward_osc(&mut self, ident: u32, text: &[u8]) -> bool {
+        if !self.osc_handlers.contains(&ident) {
+            return false;
+        }
+        self.events.push(Event::Osc {
+            ident,
+            data: text.to_vec(),
+        });
+        true
+    }
+
     fn osc(&mut self, data: &[u8], bell: bool) {
-        self.track_shell_input(data);
         let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
         if let Some(ident) = std::str::from_utf8(&data[..end])
             .ok()
             .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|s| s.parse::<u32>().ok())
-            .filter(|i| self.osc_handlers.contains(i))
         {
-            let rest = data.get(end + 1..).unwrap_or(&[]).to_vec();
-            self.events.push(Event::Osc { ident, data: rest });
-            return;
+            if self.forward_osc(ident, data.get(end + 1..).unwrap_or(&[])) {
+                return;
+            }
         }
         match data {
             b"30001" => return self.push_colors(0),
@@ -1811,10 +1821,6 @@ impl State {
                 self.events.push(ev);
             }
             b"7501" => self.program_status_osc(&data[sep + 1..], data.len(), bell),
-            b"133" if data.get(sep + 1) == Some(&b'A') => {
-                // 新しいシェルのプロンプト。動いている・待っている状態の記録は、もう古い
-                self.drop_running_program_status();
-            }
             b"5522" => match self.clipboard.osc(&data[sep + 1..]) {
                 Some(clipboard::Output::Event(ev)) => {
                     // 分けて送られた書き込みは、最後のパケットで全部をまとめて戻す
@@ -1891,6 +1897,7 @@ impl Handler for State {
             Command::Control(byte) => self.execute(byte),
             Command::Charset(command) => self.charset(command),
             Command::Cursor(command) => self.cursor(command),
+            Command::Prompt(command) => self.prompt(command),
             Command::Raw(Raw::Esc {
                 intermediates,
                 final_byte,
@@ -1970,6 +1977,21 @@ impl State {
         match command {
             cursor::Command::Save => self.save_cursor(),
             cursor::Command::Restore => self.restore_cursor(),
+        }
+    }
+
+    // `osc_dispatch` から移した OSC 133。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
+    fn prompt(&mut self, command: prompt::Command<'_>) {
+        self.charge(work::DISPATCH + work::cells(command.data.len()));
+        if let Some(mark) = command.mark {
+            self.track_shell_input(mark);
+        }
+        if self.forward_osc(prompt::Command::NUMBER, command.text()) {
+            return;
+        }
+        if command.mark == Some(PromptMark::PromptStart) {
+            // 新しいシェルのプロンプト。動いている・待っている状態の記録は、もう古い
+            self.drop_running_program_status();
         }
     }
 
