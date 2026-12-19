@@ -1,5 +1,7 @@
 //! kitty が決めた拡張の識別子と値（kitty の文書「Terminal protocol extensions」）。
 
+pub mod graphics;
+
 /// DEC の私用のモード（`CSI ? Pm h` など）のうち、kitty が決めたもの。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u32)]
