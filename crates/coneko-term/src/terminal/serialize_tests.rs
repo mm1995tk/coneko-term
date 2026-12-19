@@ -60,7 +60,7 @@ fn replay(a: &Terminal, max: usize) -> Terminal {
     assert_eq!(sa.insert_mode, sb.insert_mode);
     assert_eq!(a.modes(), b.modes());
     assert_eq!(a.state.keyboard_flags, b.state.keyboard_flags);
-    assert_eq!(a.state.colors, b.state.colors);
+    assert_eq!(a.state.colours.colors(), b.state.colours.colors());
     // 書き出し直しても同じ。
     assert_eq!(bytes, b.serialize(max));
     b

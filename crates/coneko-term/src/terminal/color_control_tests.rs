@@ -408,3 +408,74 @@ fn osc_4_replies_are_dropped_one_by_one_when_the_budget_runs_out() {
     assert!(o.len() < reply.len() * 3000);
     assert_eq!(o, reply.repeat(o.len() / reply.len()));
 }
+
+// 以下は、色の状態を 1 つの型（`ColorState`）にまとめる前の動作を固定するテスト（#146）。
+
+#[test]
+fn reset_with_theme_colors_does_not_report_a_change() {
+    let mut t = term();
+    w(&mut t, "\x1bc");
+    assert!(!t.take_colors_changed());
+    t.reset();
+    assert!(!t.take_colors_changed());
+}
+
+#[test]
+fn terminal_reset_restores_colors_and_clears_stack() {
+    let mut t = term();
+    w(&mut t, "\x1b]21;foreground=red\x07\x1b[#P");
+    t.take_colors_changed();
+    t.reset();
+    assert!(t.take_colors_changed());
+    assert_eq!(t.colors(), &Colors::from_theme(&Theme::default()));
+    w(&mut t, "\x1b[#R");
+    assert_eq!(out(&mut t), "\x1b[0;0#Q");
+}
+
+#[test]
+fn change_and_restore_in_one_osc_does_not_report_a_change() {
+    let mut t = term();
+    // キーだけは既定（テーマの色）に戻す
+    w(&mut t, "\x1b]21;foreground=red;foreground\x07");
+    assert_eq!(t.colors(), &Colors::from_theme(&Theme::default()));
+    assert!(!t.take_colors_changed());
+    // 空の値は動的（`None`）に戻す
+    w(
+        &mut t,
+        "\x1b]21;selection_foreground=#102030;selection_foreground=\x07",
+    );
+    assert_eq!(t.colors().selection_foreground, None);
+    assert!(!t.take_colors_changed());
+}
+
+#[test]
+fn pop_of_the_same_colors_does_not_report_a_change() {
+    let mut t = term();
+    w(&mut t, "\x1b]21;foreground=red\x07\x1b[#P");
+    t.take_colors_changed();
+    w(&mut t, "\x1b[#Q");
+    assert_eq!(t.colors().foreground, [0xff, 0, 0]);
+    assert!(!t.take_colors_changed());
+}
+
+#[test]
+fn set_theme_reports_a_change_even_with_the_same_theme() {
+    let mut t = term();
+    t.set_theme(Theme::default());
+    assert!(t.take_colors_changed());
+}
+
+#[test]
+fn set_theme_keeps_the_stack() {
+    let mut t = term();
+    w(&mut t, "\x1b]21;foreground=red\x07\x1b[#P");
+    t.set_theme(Theme {
+        foreground: [1, 2, 3],
+        ..Theme::default()
+    });
+    assert_eq!(t.colors().foreground, [1, 2, 3]);
+    t.take_colors_changed();
+    w(&mut t, "\x1b[#Q");
+    assert_eq!(t.colors().foreground, [0xff, 0, 0]);
+    assert!(t.take_colors_changed());
+}

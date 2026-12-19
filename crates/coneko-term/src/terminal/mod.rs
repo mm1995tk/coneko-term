@@ -59,6 +59,8 @@ mod color_control;
 #[cfg(test)]
 mod color_control_tests;
 #[cfg(test)]
+mod color_state_tests;
+#[cfg(test)]
 mod cursor_tests;
 mod dnd;
 #[cfg(test)]
@@ -113,6 +115,7 @@ pub use clipboard::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
     ClipboardWriteError,
 };
+use color_control::ColorState;
 pub use color_control::Colors;
 pub use dnd::{
     DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
@@ -257,13 +260,8 @@ struct State {
     modes: Modes,
     /// kitty keyboard protocol のフラグの積み重ね。主画面（0）と代替画面（1）で別々。
     keyboard_flags: [KeyboardFlagStack; 2],
-    theme: Theme,
-    /// いまの色（OSC 4・10・11・12・21 で変わる。既定は `theme`）。
-    colors: Colors,
-    /// 色の積み重ね（XTPUSHCOLORS・OSC 30001）。
-    color_stack: color_control::ColorStack,
-    /// 色が変わって、呼ぶ側がまだ見ていない。
-    colors_changed: bool,
+    /// テーマ・いまの色・色の積み重ね・変更の印。
+    colours: ColorState,
     /// PTY へ送るバイト列。
     output: Vec<u8>,
     /// 呼ぶ側が拾う OSC の番号。
@@ -315,10 +313,7 @@ impl Terminal {
                 rect_extent: false,
                 modes: Modes::default(),
                 keyboard_flags: Default::default(),
-                theme: Theme::default(),
-                colors: Colors::from_theme(&Theme::default()),
-                color_stack: Default::default(),
-                colors_changed: false,
+                colours: ColorState::default(),
                 output: Vec::new(),
                 osc_handlers: Vec::new(),
                 graphics: Graphics::default(),
@@ -949,24 +944,22 @@ impl Terminal {
 
     /// いまの色（プログラムが OSC 4・10・11・12・21 で変えたものを含む）。描画はこれを使う。
     pub fn colors(&self) -> &Colors {
-        &self.state.colors
+        self.state.colours.colors()
     }
 
     /// 前に呼んでから色が変わったか。呼ぶと印を消す。
     pub fn take_colors_changed(&mut self) -> bool {
-        std::mem::take(&mut self.state.colors_changed)
+        self.state.colours.take_changed()
     }
 
     /// 色の既定になるテーマ。
     pub fn theme(&self) -> &Theme {
-        &self.state.theme
+        self.state.colours.theme()
     }
 
     /// 色の問い合わせに返すテーマを変える。
     pub fn set_theme(&mut self, theme: Theme) {
-        self.state.colors = Colors::from_theme(&theme);
-        self.state.theme = theme;
-        self.state.colors_changed = true;
+        self.state.colours.set_theme(theme);
     }
 
     /// ウィンドウがフォーカスを得た・失ったことを知らせる。フォーカスの報告（`CSI ? 1004 h`）が
@@ -1360,8 +1353,7 @@ impl State {
         self.saved_modes.clear();
         let gone = self.program_status.clear(None);
         self.push_program_status(gone);
-        self.color_stack.clear();
-        self.set_colors(Colors::from_theme(&self.theme));
+        self.colours.reset();
         // 作り直した OSC 72 の状態は、出口へ出すものを持たない（イベントだけ）
         self.flush_dnd();
     }
@@ -1434,24 +1426,6 @@ impl State {
 
     fn active_keyboard_flags_mut(&mut self) -> &mut KeyboardFlagStack {
         &mut self.keyboard_flags[usize::from(self.screen.is_alt_screen())]
-    }
-
-    fn set_colors(&mut self, colors: Colors) {
-        if self.colors != colors {
-            self.colors = colors;
-            self.colors_changed = true;
-        }
-    }
-
-    fn push_colors(&mut self, n: usize) {
-        let current = self.colors.clone();
-        self.color_stack.push(&current, n);
-    }
-
-    fn pop_colors(&mut self, n: usize) {
-        if let Some(c) = self.color_stack.pop(n) {
-            self.set_colors(c);
-        }
     }
 
     /// 呼ぶ側が OSC の番号 `ident` を登録していれば（`register_osc`）、`text`（最初の `;` の後ろ）を
@@ -1752,23 +1726,15 @@ impl State {
             return;
         }
         let terminator = command.terminator();
-        let mut colors = self.colors.clone();
-        // 既定に戻すときだけ作る（256 色の表を作るので）
-        let mut defaults = None;
+        let mut colors = self.colours.edit();
         let mut control = Vec::new();
         let mut control_reply = ControlReply::new(&mut control);
         for request in command.requests() {
             match request {
                 Request::Set { target, colour } => colors.set(target, Some(colour)),
                 Request::Dynamic { target } => colors.set(target, None),
-                Request::Reset { target } => {
-                    let defaults = defaults.get_or_insert_with(|| Colors::from_theme(&self.theme));
-                    colors.set(target, defaults.get(target));
-                }
-                Request::ResetPalette => {
-                    let defaults = defaults.get_or_insert_with(|| Colors::from_theme(&self.theme));
-                    colors.palette = defaults.palette;
-                }
+                Request::Reset { target } => colors.reset(target),
+                Request::ResetPalette => colors.reset_palette(),
                 // xterm は、問い合わせ 1 つごとに返答 1 つ（返答の残り枠も 1 つずつ判定する）
                 Request::Query(Query::Xterm(target)) => {
                     if let Some(c) = colors.get(target.into()) {
@@ -1786,7 +1752,7 @@ impl State {
         if control_reply.finish(terminator) {
             self.reply_bytes(&control);
         }
-        self.set_colors(colors);
+        self.colours.commit(colors);
     }
 
     fn csi_dispatch(

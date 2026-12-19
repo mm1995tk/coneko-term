@@ -72,10 +72,10 @@ impl State {
             self.charge(work::DISPATCH);
         }
         match command.function {
-            Function::Push { index } => self.push_colors(index as usize),
-            Function::Pop { index } => self.pop_colors(index as usize),
+            Function::Push { index } => self.colours.push(index as usize),
+            Function::Pop { index } => self.colours.pop(index as usize),
             Function::Report => {
-                let (index, count) = self.color_stack.report();
+                let (index, count) = self.colours.stack_report();
                 let mut out = Vec::new();
                 colour_stack::Reply { index, count }.write(&mut out);
                 self.reply_bytes(&out);

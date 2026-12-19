@@ -133,7 +133,7 @@ impl Terminal {
         }
 
         out.input_state(st.shell_input.is_taking_input());
-        out.colors(&st.colors, &st.theme);
+        out.colors(st.colours.colors(), st.colours.theme());
 
         // モード。字を書き終えてから立てる（自動折り返しや挿入モードが書き出しを邪魔しない）。
         let m = &st.modes;
