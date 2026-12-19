@@ -40,6 +40,8 @@
 //! 文字集合（G0〜G3 と GL）、直前に書いた字（REP 用）、DECSC で保存した文字集合。
 
 #[cfg(test)]
+mod attribute_mode_tests;
+#[cfg(test)]
 mod before_after;
 #[cfg(test)]
 mod budget_bench;
