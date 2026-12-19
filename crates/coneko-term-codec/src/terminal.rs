@@ -1,0 +1,42 @@
+//! 端末そのものへの命令（BEL・RIS・DECALN）。
+//!
+//! 何が初期化されるか（画面・文字集合・モード・画像・通知など）と、BEL をどう知らせるかは端末本体が決める。
+
+use terminal_control_functions::dec::HashFinal;
+use terminal_control_functions::ecma48::{IndependentControl, C0};
+
+/// 端末そのものへの命令。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// BEL（0x07）。呼び出し元に知らせる。
+    Bell,
+    /// RIS（RESET TO INITIAL STATE、`ESC c`）。端末を初期の状態に戻す。
+    FullReset,
+    /// DECALN（`ESC # 8`）。画面を `E` で埋める（画面の位置合わせの試験）。
+    AlignmentTest,
+}
+
+/// ESC シーケンスを端末そのものへの命令にする。そうでなければ `None`。
+#[inline]
+pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
+    match intermediates {
+        [] => match IndependentControl::from_byte(final_byte)? {
+            IndependentControl::Ris => Some(Command::FullReset),
+            _ => None,
+        },
+        &[HashFinal::INTERMEDIATE] => match HashFinal::from_byte(final_byte)? {
+            HashFinal::Decaln => Some(Command::AlignmentTest),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// C0 の制御を端末そのものへの命令にする（BEL）。ほかの制御なら `None`。
+#[inline]
+pub fn from_control(byte: u8) -> Option<Command> {
+    match C0::from_byte(byte)? {
+        C0::Bel => Some(Command::Bell),
+        _ => None,
+    }
+}

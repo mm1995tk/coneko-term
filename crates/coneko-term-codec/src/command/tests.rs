@@ -3,7 +3,7 @@
 use super::*;
 use crate::charset::{Designation, GraphicSet, LockingShift};
 use crate::colour_stack::{self, Function as StackFunction};
-use crate::cursor::Motion;
+use crate::cursor::{Appearance, Motion};
 use crate::erase::{Function, InLine, InPage};
 use crate::mode::{AnsiMode, Keypad, Kind, Mode, PrivateMode};
 use crate::parser::{Params, Parser, Perform};
@@ -11,12 +11,12 @@ use crate::prompt::PromptMark;
 use crate::rendition::{Attribute, Colour, UnderlineStyle};
 use crate::report::{self, ModeKind, ModeQuery, PositionForm, Query};
 use crate::{
-    charset, clipboard, colour, cursor, erase, keyboard, mode, mouse, multi_cursor, notification,
-    pointer_shape, program_status, prompt, rect, rendition, scroll, test_inputs, text_sizing,
-    title,
+    charset, clipboard, colour, cursor, edit, erase, index, keyboard, mode, mouse, multi_cursor,
+    notification, pointer_shape, program_status, prompt, rect, rendition, repeat, scroll, tab,
+    terminal, test_inputs, text_sizing, title,
 };
 use terminal_control_functions::dec::{self, EscFinal};
-use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0};
+use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
 use terminal_control_functions::{kitty, xterm};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +31,24 @@ enum Ev {
         function: ControlSequence,
         params: Vec<Vec<u32>>,
     },
+    CursorStyle {
+        appearance: Option<Appearance>,
+        params: Vec<Vec<u32>>,
+    },
+    Index(index::Command),
+    Tab {
+        op: TabOp,
+        params: Vec<Vec<u32>>,
+    },
+    Edit {
+        function: edit::Function,
+        params: Vec<Vec<u32>>,
+    },
+    Repeat {
+        count: u32,
+        params: Vec<Vec<u32>>,
+    },
+    Terminal(terminal::Command),
     Prompt {
         mark: Option<PromptMark>,
         data: Vec<u8>,
@@ -123,6 +141,13 @@ enum Ev {
     Apc(Vec<u8>),
 }
 
+/// タブ位置の命令。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TabOp {
+    Set,
+    Clear(tab::Scope),
+}
+
 /// 矩形の範囲の属性の命令（属性の並びは読んだもの）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RectOp {
@@ -161,6 +186,26 @@ impl Handler for Rec {
             Command::Print(c) => Ev::Print(c),
             Command::Control(byte) => Ev::Control(byte),
             Command::Charset(c) => Ev::Charset(c),
+            Command::Index(c) => Ev::Index(c),
+            Command::Tab(c) => match c {
+                tab::Command::Set => Ev::Tab {
+                    op: TabOp::Set,
+                    params: vec![],
+                },
+                tab::Command::Clear(c) => Ev::Tab {
+                    op: TabOp::Clear(c.scope),
+                    params: groups(c.params),
+                },
+            },
+            Command::Edit(c) => Ev::Edit {
+                function: c.function,
+                params: groups(c.params),
+            },
+            Command::Repeat(c) => Ev::Repeat {
+                count: c.count,
+                params: groups(c.params),
+            },
+            Command::Terminal(c) => Ev::Terminal(c),
             Command::Cursor(c) => match c {
                 cursor::Command::Move(m) => Ev::CursorMove {
                     motion: m.motion,
@@ -169,6 +214,12 @@ impl Handler for Rec {
                 },
                 cursor::Command::Save => Ev::Cursor(cursor::Command::Save),
                 cursor::Command::Restore => Ev::Cursor(cursor::Command::Restore),
+                cursor::Command::SaveSco => Ev::Cursor(cursor::Command::SaveSco),
+                cursor::Command::RestoreSco => Ev::Cursor(cursor::Command::RestoreSco),
+                cursor::Command::Style(s) => Ev::CursorStyle {
+                    appearance: s.appearance,
+                    params: groups(s.params),
+                },
                 cursor::Command::Backspace => Ev::Cursor(cursor::Command::Backspace),
                 cursor::Command::Tab => Ev::Cursor(cursor::Command::Tab),
                 cursor::Command::CarriageReturn => Ev::Cursor(cursor::Command::CarriageReturn),
@@ -453,8 +504,8 @@ fn c0_is_control() {
         vec![
             Ev::Print('a'),
             Ev::Cursor(cursor::Command::CarriageReturn),
-            Ev::Control(0x0A),
-            Ev::Control(0x07),
+            Ev::Index(index::Command::LineFeed(index::Control::Lf)),
+            Ev::Terminal(terminal::Command::Bell),
         ]
     );
 }
@@ -528,7 +579,7 @@ fn other_designations_stay_raw() {
         vec![
             Ev::Esc(b"(%".to_vec(), b'5'),
             Ev::Esc(b"-".to_vec(), b'A'),
-            Ev::Esc(b"#".to_vec(), b'8'),
+            Ev::Terminal(terminal::Command::AlignmentTest),
         ]
     );
 }
@@ -540,7 +591,7 @@ fn locking_shifts_by_escape() {
         vec![
             select(LockingShift::Ls2),
             select(LockingShift::Ls3),
-            Ev::Esc(vec![], b'c'),
+            Ev::Terminal(terminal::Command::FullReset),
         ]
     );
 }
@@ -586,6 +637,35 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
             },
             Ev::Cursor(cursor::Command::Save) => Ev::Esc(vec![], EscFinal::Decsc.byte()),
             Ev::Cursor(cursor::Command::Restore) => Ev::Esc(vec![], EscFinal::Decrc.byte()),
+            Ev::Cursor(cursor::Command::SaveSco) => {
+                csi_syntax(xterm::ControlSequence::Scosc.key(), vec![])
+            }
+            Ev::Cursor(cursor::Command::RestoreSco) => {
+                csi_syntax(xterm::ControlSequence::Scorc.key(), vec![])
+            }
+            Ev::CursorStyle { params, .. } => {
+                csi_syntax(dec::ControlSequence::Decscusr.key(), params)
+            }
+            Ev::Index(index::Command::Index) => Ev::Esc(vec![], dec::C1::Ind.esc_final()),
+            Ev::Index(index::Command::NextLine) => Ev::Esc(vec![], C1::Nel.esc_final()),
+            Ev::Index(index::Command::ReverseIndex) => Ev::Esc(vec![], C1::Ri.esc_final()),
+            Ev::Index(index::Command::LineFeed(c)) => Ev::Control(match c {
+                index::Control::Lf => C0::Lf.byte(),
+                index::Control::Vt => C0::Vt.byte(),
+                index::Control::Ff => C0::Ff.byte(),
+            }),
+            Ev::Tab { op: TabOp::Set, .. } => Ev::Esc(vec![], C1::Hts.esc_final()),
+            Ev::Tab { params, .. } => csi_syntax(ControlSequence::Tbc.key(), params),
+            Ev::Edit { function, params } => csi_syntax(function.key(), params),
+            Ev::Repeat { params, .. } => csi_syntax(ControlSequence::Rep.key(), params),
+            Ev::Terminal(terminal::Command::Bell) => Ev::Control(C0::Bel.byte()),
+            Ev::Terminal(terminal::Command::FullReset) => {
+                Ev::Esc(vec![], IndependentControl::Ris.byte())
+            }
+            Ev::Terminal(terminal::Command::AlignmentTest) => Ev::Esc(
+                vec![dec::HashFinal::INTERMEDIATE],
+                dec::HashFinal::Decaln.byte(),
+            ),
             Ev::Cursor(cursor::Command::Backspace) => Ev::Control(C0::Bs.byte()),
             Ev::Cursor(cursor::Command::Tab) => Ev::Control(C0::Ht.byte()),
             Ev::Cursor(cursor::Command::CarriageReturn) => Ev::Control(C0::Cr.byte()),
@@ -609,6 +689,7 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
                 action: match function {
                     Function::InPage(_) => ControlSequence::Ed.key().final_byte,
                     Function::InLine(_) => ControlSequence::El.key().final_byte,
+                    Function::Characters(_) => ControlSequence::Ech.key().final_byte,
                 },
             },
             Ev::Report { query, params } => csi_syntax(query.key(), params),
@@ -651,7 +732,7 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
             Ev::MultiCursor { params, .. } => {
                 csi_syntax(kitty::ControlSequence::MultipleCursors.key(), params)
             }
-            Ev::Scroll { params, .. } => csi_syntax(kitty::ControlSequence::Unscroll.key(), params),
+            Ev::Scroll { function, params } => csi_syntax(function.key(), params),
             Ev::Keyboard { function, params } => csi_syntax(function.key(), params),
             Ev::Graphics(control, payload) => {
                 let mut data = vec![b'G'];
@@ -676,6 +757,9 @@ fn at_most_one_feature_claims_a_sequence() {
                 charset::from_esc(intermediates, final_byte).is_some(),
                 cursor::from_esc(intermediates, final_byte).is_some(),
                 mode::from_esc(intermediates, final_byte).is_some(),
+                index::from_esc(intermediates, final_byte).is_some(),
+                tab::from_esc(intermediates, final_byte).is_some(),
+                terminal::from_esc(intermediates, final_byte).is_some(),
             ];
             assert!(
                 claims.iter().filter(|&&c| c).count() <= 1,
@@ -714,6 +798,9 @@ fn at_most_one_feature_claims_a_sequence() {
                         mode::from_csi(p, intermediates, marker, action).is_some(),
                         multi_cursor::from_csi(p, intermediates, marker, action).is_some(),
                         scroll::from_csi(p, intermediates, marker, action).is_some(),
+                        edit::from_csi(p, intermediates, marker, action).is_some(),
+                        tab::from_csi(p, intermediates, marker, action).is_some(),
+                        repeat::from_csi(p, intermediates, marker, action).is_some(),
                         keyboard::from_csi(p, intermediates, marker, action).is_some(),
                     ];
                     assert!(
@@ -729,6 +816,8 @@ fn at_most_one_feature_claims_a_sequence() {
         let claims = [
             charset::from_control(byte).is_some(),
             cursor::from_control(byte).is_some(),
+            index::from_control(byte).is_some(),
+            terminal::from_control(byte).is_some(),
         ];
         assert!(claims.iter().filter(|&&c| c).count() <= 1, "{byte:#x}");
     }
@@ -778,6 +867,10 @@ fn at_most_one_feature_claims_a_sequence() {
                 let claims = [
                     erase::from_csi(&params, intermediates, marker, action).is_some(),
                     cursor::from_csi(&params, intermediates, marker, action).is_some(),
+                    edit::from_csi(&params, intermediates, marker, action).is_some(),
+                    tab::from_csi(&params, intermediates, marker, action).is_some(),
+                    repeat::from_csi(&params, intermediates, marker, action).is_some(),
+                    scroll::from_csi(&params, intermediates, marker, action).is_some(),
                 ];
                 assert!(
                     claims.iter().filter(|&&c| c).count() <= 1,
@@ -1593,15 +1686,21 @@ fn mode_commands() {
             },
         ]
     );
-    // 印・中間バイトの違うもの、SCOSC・DECSTBM、中間バイト付きの ESC
+    // 印・中間バイトの違うもの、中間バイト付きの ESC（SCOSC・DECSTBM は、型を割り当てた別の機能）
     assert_eq!(
         decode_all_splits(b"\x1b[>1h\x1b[?1!h\x1b[?1$h\x1b[s\x1b[r\x1b[>s\x1b#="),
         vec![
             raw_csi(&[&[1]], b"", Some(b'>'), b'h'),
             raw_csi(&[&[1]], b"!", Some(b'?'), b'h'),
             raw_csi(&[&[1]], b"$", Some(b'?'), b'h'),
-            raw_csi(&[], b"", None, b's'),
-            raw_csi(&[], b"", None, b'r'),
+            Ev::Cursor(cursor::Command::SaveSco),
+            Ev::Scroll {
+                function: scroll::Function::SetRegion(scroll::Region {
+                    top: 1,
+                    bottom: None,
+                }),
+                params: vec![],
+            },
             raw_csi(&[], b"", Some(b'>'), b's'),
             Ev::Esc(b"#".to_vec(), b'='),
         ]
@@ -1739,7 +1838,13 @@ fn multi_cursor_commands() {
             raw_csi(&[&[7]], b" ", Some(b'>'), b'q'),
             raw_csi(&[&[40], &[5, 300]], b" ", Some(b'>'), b'q'),
             raw_csi(&[&[30]], b" ", Some(b'>'), b'q'),
-            raw_csi(&[&[2]], b" ", None, b'q'),
+            Ev::CursorStyle {
+                appearance: Some(Appearance {
+                    shape: cursor::Shape::Block,
+                    blinking: false,
+                }),
+                params: ps(&[&[2]]),
+            },
             raw_csi(&[], b"! ", Some(b'>'), b'q'),
         ]
     );
@@ -1867,7 +1972,7 @@ fn keyboard_commands() {
             k(F::Query, ps(&[&[5]])),
             // 中間バイトが付いたものと、印の無い `CSI u`（SCORC）は別のもの
             raw_csi(&[&[1]], b" ", Some(b'>'), b'u'),
-            raw_csi(&[], b"", None, b'u'),
+            Ev::Cursor(cursor::Command::RestoreSco),
             // 対応しないビットも書かれたまま渡す（捨てるのは端末本体）
             k(F::Push { flags: 4294967295 }, ps(&[&[4294967295]])),
         ]
@@ -2071,4 +2176,264 @@ fn drag_and_drop_and_file_transfer_osc_are_typed() {
     // 先頭が `0` の Ps は型を割り当てない
     assert_eq!(kinds[3], (b"072;t=q".to_vec(), true, "raw".to_string()));
     assert_eq!(kinds[4], (b"5113".to_vec(), false, "None".to_string()));
+}
+
+// ---- 挿入・削除・消去の文字・スクロール・余白・タブ・繰り返し・カーソルの形・行送り・端末そのもの ----
+
+/// 数を取る機能の、省略・0・大きい値・複数指定・サブパラメーターの読み方。
+///
+/// `single_only` は、パラメーターが 2 つ以上のものを命令にしない機能（SU・SD）。
+fn count_cases(final_byte: u8, single_only: bool, make: impl Fn(u32, Vec<Vec<u32>>) -> Ev) {
+    let f = char::from(final_byte);
+    // 省略したパラメーターは、パーサーが 0 にして渡す
+    let cases: &[(String, u32, &[&[u32]])] = &[
+        (format!("\x1b[{f}"), 1, &[]),
+        (format!("\x1b[0{f}"), 1, &[&[0]]),
+        (format!("\x1b[;{f}"), 1, &[&[0], &[0]]),
+        (format!("\x1b[3{f}"), 3, &[&[3]]),
+        (format!("\x1b[4294967295{f}"), 4294967295, &[&[4294967295]]),
+        (format!("\x1b[99999999999{f}"), 4294967295, &[&[4294967295]]),
+        // 2 つ目以降のパラメーターとサブパラメーターは読み捨てる
+        (format!("\x1b[2;9{f}"), 2, &[&[2], &[9]]),
+        (format!("\x1b[0;9{f}"), 1, &[&[0], &[9]]),
+        (format!("\x1b[5:7{f}"), 5, &[&[5, 7]]),
+        (format!("\x1b[;5{f}"), 1, &[&[0], &[5]]),
+    ];
+    for (input, count, params) in cases {
+        if single_only && params.len() > 1 {
+            continue;
+        }
+        assert_eq!(
+            decode_all_splits(input.as_bytes()),
+            vec![make(*count, ps(params))],
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn insert_and_delete_values() {
+    use edit::Function as F;
+    let edit = |function, params| Ev::Edit { function, params };
+    count_cases(b'@', false, |n, p| edit(F::InsertCharacters(n), p));
+    count_cases(b'P', false, |n, p| edit(F::DeleteCharacters(n), p));
+    count_cases(b'L', false, |n, p| edit(F::InsertLines(n), p));
+    count_cases(b'M', false, |n, p| edit(F::DeleteLines(n), p));
+}
+
+#[test]
+fn erase_characters_values() {
+    count_cases(b'X', false, |n, params| Ev::Erase {
+        function: Function::Characters(n),
+        params,
+    });
+}
+
+#[test]
+fn scroll_up_and_down_values() {
+    use scroll::Function as F;
+    let scroll = |function, params| Ev::Scroll { function, params };
+    count_cases(b'S', true, |n, p| scroll(F::Up(n), p));
+    count_cases(b'T', true, |n, p| scroll(F::Down(n), p));
+}
+
+/// パラメーターが 2 つ以上の SU・SD・unscroll は、型を割り当てない（端末は何もしない）。
+#[test]
+fn scroll_with_more_than_one_param_stays_raw() {
+    assert_eq!(
+        decode_all_splits(b"\x1b[2;9S\x1b[1;2T\x1b[;S\x1b[5;T\x1b[1;2+T"),
+        vec![
+            raw_csi(&[&[2], &[9]], b"", None, b'S'),
+            raw_csi(&[&[1], &[2]], b"", None, b'T'),
+            raw_csi(&[&[0], &[0]], b"", None, b'S'),
+            raw_csi(&[&[5], &[0]], b"", None, b'T'),
+            raw_csi(&[&[1], &[2]], b"+", None, b'T'),
+        ]
+    );
+}
+
+#[test]
+fn scroll_region_values() {
+    use scroll::{Function::SetRegion, Region};
+    let region = |top, bottom| SetRegion(Region { top, bottom });
+    type Case = (&'static [u8], scroll::Function, &'static [&'static [u32]]);
+    let cases: &[Case] = &[
+        (b"\x1b[r", region(1, None), &[]),
+        (b"\x1b[0;0r", region(1, None), &[&[0], &[0]]),
+        (b"\x1b[;r", region(1, None), &[&[0], &[0]]),
+        (b"\x1b[3r", region(3, None), &[&[3]]),
+        (b"\x1b[;4r", region(1, Some(4)), &[&[0], &[4]]),
+        (b"\x1b[2;5r", region(2, Some(5)), &[&[2], &[5]]),
+        (b"\x1b[5;2r", region(5, Some(2)), &[&[5], &[2]]),
+        (b"\x1b[2;0r", region(2, None), &[&[2], &[0]]),
+        (
+            b"\x1b[2;99999999999r",
+            region(2, Some(4294967295)),
+            &[&[2], &[4294967295]],
+        ),
+        // 3 つ目以降のパラメーターとサブパラメーターは読み捨てる
+        (b"\x1b[2;5;7r", region(2, Some(5)), &[&[2], &[5], &[7]]),
+        (b"\x1b[2:9;5:9r", region(2, Some(5)), &[&[2, 9], &[5, 9]]),
+    ];
+    for &(input, function, params) in cases {
+        assert_eq!(
+            decode_all_splits(input),
+            vec![Ev::Scroll {
+                function,
+                params: ps(params),
+            }],
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn tab_stop_commands() {
+    use tab::Scope;
+    let clear = |scope, params: &[&[u32]]| Ev::Tab {
+        op: TabOp::Clear(scope),
+        params: ps(params),
+    };
+    assert_eq!(
+        decode_all_splits(
+            b"\x1bH\x1b[g\x1b[0g\x1b[3g\x1b[1g\x1b[2g\x1b[4g\x1b[5g\x1b[99g\x1b[4294967295g\x1b[3;1g\x1b[0:3g\x1b[;3g"
+        ),
+        vec![
+            Ev::Tab {
+                op: TabOp::Set,
+                params: vec![]
+            },
+            clear(Scope::AtCursor, &[]),
+            clear(Scope::AtCursor, &[&[0]]),
+            clear(Scope::All, &[&[3]]),
+            clear(Scope::Other(1), &[&[1]]),
+            clear(Scope::Other(2), &[&[2]]),
+            clear(Scope::Other(4), &[&[4]]),
+            clear(Scope::Other(5), &[&[5]]),
+            clear(Scope::Other(99), &[&[99]]),
+            clear(Scope::Other(4294967295), &[&[4294967295]]),
+            // 2 つ目以降のパラメーターとサブパラメーターは使わない
+            clear(Scope::All, &[&[3], &[1]]),
+            clear(Scope::AtCursor, &[&[0, 3]]),
+            clear(Scope::AtCursor, &[&[0], &[3]]),
+        ]
+    );
+}
+
+#[test]
+fn repeat_values() {
+    count_cases(b'b', false, |count, params| Ev::Repeat { count, params });
+}
+
+#[test]
+fn cursor_style_values() {
+    use cursor::Shape::{Bar, Block, Underline};
+    let style = |appearance: Option<(cursor::Shape, bool)>, params: &[&[u32]]| Ev::CursorStyle {
+        appearance: appearance.map(|(shape, blinking)| Appearance { shape, blinking }),
+        params: ps(params),
+    };
+    assert_eq!(
+        decode_all_splits(
+            b"\x1b[ q\x1b[0 q\x1b[1 q\x1b[2 q\x1b[3 q\x1b[4 q\x1b[5 q\x1b[6 q\x1b[7 q\x1b[99 q\x1b[4294967295 q\x1b[2;9 q\x1b[3:1 q\x1b[;2 q"
+        ),
+        vec![
+            style(Some((Block, true)), &[]),
+            style(Some((Block, true)), &[&[0]]),
+            style(Some((Block, true)), &[&[1]]),
+            style(Some((Block, false)), &[&[2]]),
+            style(Some((Underline, true)), &[&[3]]),
+            style(Some((Underline, false)), &[&[4]]),
+            style(Some((Bar, true)), &[&[5]]),
+            style(Some((Bar, false)), &[&[6]]),
+            style(None, &[&[7]]),
+            style(None, &[&[99]]),
+            style(None, &[&[4294967295]]),
+            // 2 つ目以降のパラメーターとサブパラメーターは使わない
+            style(Some((Block, false)), &[&[2], &[9]]),
+            style(Some((Underline, true)), &[&[3, 1]]),
+            style(Some((Block, true)), &[&[0], &[2]]),
+        ]
+    );
+}
+
+#[test]
+fn cursor_save_and_restore_by_csi() {
+    assert_eq!(
+        decode_all_splits(b"\x1b[s\x1b[u\x1b7\x1b8"),
+        vec![
+            Ev::Cursor(cursor::Command::SaveSco),
+            Ev::Cursor(cursor::Command::RestoreSco),
+            Ev::Cursor(cursor::Command::Save),
+            Ev::Cursor(cursor::Command::Restore),
+        ]
+    );
+    // パラメーターが 1 つでもあるものは、命令にしない
+    assert_eq!(
+        decode_all_splits(b"\x1b[1s\x1b[0u\x1b[;s\x1b[:u"),
+        vec![
+            raw_csi(&[&[1]], b"", None, b's'),
+            raw_csi(&[&[0]], b"", None, b'u'),
+            raw_csi(&[&[0], &[0]], b"", None, b's'),
+            raw_csi(&[&[0, 0]], b"", None, b'u'),
+        ]
+    );
+}
+
+#[test]
+fn index_and_terminal_commands() {
+    use index::{Command as I, Control};
+    assert_eq!(
+        decode_all_splits(b"\x1bD\x1bE\x1bM\x0a\x0b\x0c\x1bH\x1bc\x1b#8\x07"),
+        vec![
+            Ev::Index(I::Index),
+            Ev::Index(I::NextLine),
+            Ev::Index(I::ReverseIndex),
+            Ev::Index(I::LineFeed(Control::Lf)),
+            Ev::Index(I::LineFeed(Control::Vt)),
+            Ev::Index(I::LineFeed(Control::Ff)),
+            Ev::Tab {
+                op: TabOp::Set,
+                params: vec![]
+            },
+            Ev::Terminal(terminal::Command::FullReset),
+            Ev::Terminal(terminal::Command::AlignmentTest),
+            Ev::Terminal(terminal::Command::Bell),
+        ]
+    );
+}
+
+/// 印や中間バイトの付いたもの、中間バイトの付いた ESC、ほかの終端バイトは、型を割り当てない。
+#[test]
+fn remaining_commands_with_marker_or_intermediate_stay_raw() {
+    assert_eq!(
+        decode_all_splits(
+            b"\x1b[?2@\x1b[$P\x1b[>1L\x1b[2 M\x1b[?3X\x1b[?2S\x1b[2$T\x1b[>2;4r\x1b[2;4 r\x1b[?3g\x1b[3$g\x1b[?2b\x1b[2 b\x1b[=1 q\x1b[?2 q\x1b[2!q\x1b[2$q\x1b[>s\x1b[ s\x1b[$u\x1b D\x1b#E\x1b#D\x1b!c"
+        ),
+        vec![
+            raw_csi(&[&[2]], b"", Some(b'?'), b'@'),
+            raw_csi(&[], b"$", None, b'P'),
+            raw_csi(&[&[1]], b"", Some(b'>'), b'L'),
+            raw_csi(&[&[2]], b" ", None, b'M'),
+            raw_csi(&[&[3]], b"", Some(b'?'), b'X'),
+            raw_csi(&[&[2]], b"", Some(b'?'), b'S'),
+            raw_csi(&[&[2]], b"$", None, b'T'),
+            raw_csi(&[&[2], &[4]], b"", Some(b'>'), b'r'),
+            raw_csi(&[&[2], &[4]], b" ", None, b'r'),
+            raw_csi(&[&[3]], b"", Some(b'?'), b'g'),
+            raw_csi(&[&[3]], b"$", None, b'g'),
+            raw_csi(&[&[2]], b"", Some(b'?'), b'b'),
+            raw_csi(&[&[2]], b" ", None, b'b'),
+            raw_csi(&[&[1]], b" ", Some(b'='), b'q'),
+            raw_csi(&[&[2]], b" ", Some(b'?'), b'q'),
+            raw_csi(&[&[2]], b"!", None, b'q'),
+            raw_csi(&[&[2]], b"$", None, b'q'),
+            raw_csi(&[], b"", Some(b'>'), b's'),
+            raw_csi(&[], b" ", None, b's'),
+            raw_csi(&[], b"$", None, b'u'),
+            Ev::Esc(b" ".to_vec(), b'D'),
+            Ev::Esc(b"#".to_vec(), b'E'),
+            Ev::Esc(b"#".to_vec(), b'D'),
+            Ev::Esc(b"!".to_vec(), b'c'),
+        ]
+    );
 }

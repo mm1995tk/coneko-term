@@ -85,3 +85,12 @@ pub(crate) fn write_csi_groups<G: AsRef<[u64]>>(
     }
     out.push(key.final_byte);
 }
+
+/// 数を表す最初のパラメーター（サブパラメーターの先頭）。無いか 0 なら 1。
+#[inline]
+pub(crate) fn count(params: &Params) -> u32 {
+    match first_param(params) {
+        0 => 1,
+        n => n,
+    }
+}

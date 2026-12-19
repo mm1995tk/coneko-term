@@ -170,6 +170,11 @@ impl Handler for Tally {
             | Command::Scroll(_)
             | Command::Keyboard(_)
             | Command::Cursor(_)
+            | Command::Index(_)
+            | Command::Tab(_)
+            | Command::Edit(_)
+            | Command::Repeat(_)
+            | Command::Terminal(_)
             | Command::Prompt(_)
             | Command::Erase(_)
             | Command::Report(_)
@@ -191,7 +196,11 @@ fn decoding_does_not_allocate_after_warm_up() {
         input.extend_from_slice(
             b"\x1b]104\x07\x1b]21;foreground=?;cursor;a\xffb=1;visual_bell=\x07",
         );
-        input.extend_from_slice(b"\x1b[2J\x1b[K\x1b[2;5:1J");
+        input.extend_from_slice(b"\x1b[2J\x1b[K\x1b[2;5:1J\x1b[3X");
+        input.extend_from_slice(
+            b"\x1bD\x1bE\x1bM\x1bH\x1b[3g\x1b[@\x1b[2P\x1b[3L\x1b[M\x1b[2S\x1b[T",
+        );
+        input.extend_from_slice(b"\x1b[2;9r\x1b[3b\x1b[s\x1b[u\n\x0b\x0c\x07\x00\x1b#8\x1bc");
         input.extend_from_slice(b"\x1b[c\x1b[6n\x1b[?25$p\x1b[#P\x1b[#R\x1b]30001\x07");
         input.extend_from_slice(b"\x1b[A\x1b[3;7H\x1b[2:5d\x1b[;9f\x1b[4I\x1b[Z\r\t\x08");
         input.extend_from_slice(
