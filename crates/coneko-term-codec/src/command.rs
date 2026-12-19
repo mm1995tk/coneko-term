@@ -22,7 +22,7 @@
 //! 扱い忘れをコンパイラーが見つけられるようにするため（この crate の版は、本体から `=X.Y.Z` で固定されている）。
 
 use crate::parser::{Params, Parser, Perform};
-use crate::{charset, cursor};
+use crate::{charset, cursor, prompt};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +35,8 @@ pub enum Command<'a> {
     Charset(charset::Command),
     /// カーソルの命令（保存と復元）。
     Cursor(cursor::Command),
+    /// シェル連携のプロンプトの印（OSC 133）。
+    Prompt(prompt::Command<'a>),
     /// まだ型を割り当てていない（未移行・未知の）シーケンスを、構文のまま。
     Raw(Raw<'a>),
 }
@@ -241,6 +243,9 @@ fn csi<'a>(
 
 #[inline]
 fn osc(data: &[u8], bell_terminated: bool) -> Command<'_> {
+    if let Some(c) = prompt::from_osc(data, bell_terminated) {
+        return Command::Prompt(c);
+    }
     Command::Raw(Raw::Osc {
         data,
         bell_terminated,

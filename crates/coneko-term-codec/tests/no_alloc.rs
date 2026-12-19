@@ -68,7 +68,9 @@ impl Handler for Tally {
         match command {
             Command::Print(_) => self.prints += 1,
             Command::Control(_) => self.controls += 1,
-            Command::Charset(_) | Command::Cursor(_) | Command::Raw(_) => self.sequences += 1,
+            Command::Charset(_) | Command::Cursor(_) | Command::Prompt(_) | Command::Raw(_) => {
+                self.sequences += 1
+            }
         }
     }
 }
@@ -80,6 +82,7 @@ fn decoding_does_not_allocate_after_warm_up() {
         input.extend_from_slice("plain text, 日本語, 😀\r\n\x07\x08\t".as_bytes());
         input.extend_from_slice(b"\x1b[1;38:2::255:0:0m\x1b[?25h\x1b[2 q\x1b7\x1b(0q\x1b(B");
         input.extend_from_slice(b"\x1b]0;title\x07\x1b]8;;https://example.com\x1b\\");
+        input.extend_from_slice(b"\x1b]133;A\x07\x1b]133;D;0\x1b\\");
     }
     let mut decoder = Decoder::new();
     let mut tally = Tally::default();

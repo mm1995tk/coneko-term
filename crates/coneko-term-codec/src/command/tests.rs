@@ -3,7 +3,8 @@
 use super::*;
 use crate::charset::{Designation, GraphicSet, LockingShift};
 use crate::parser::{Params, Parser, Perform};
-use crate::{charset, cursor, test_inputs};
+use crate::prompt::PromptMark;
+use crate::{charset, cursor, prompt, test_inputs};
 use terminal_control_functions::dec::EscFinal;
 use terminal_control_functions::ecma48::{IndependentControl, C0};
 
@@ -13,6 +14,11 @@ enum Ev {
     Control(u8),
     Charset(charset::Command),
     Cursor(cursor::Command),
+    Prompt {
+        mark: Option<PromptMark>,
+        data: Vec<u8>,
+        bell: bool,
+    },
     Esc(Vec<u8>, u8),
     Csi {
         params: Vec<Vec<u32>>,
@@ -45,6 +51,11 @@ impl Handler for Rec {
             Command::Control(byte) => Ev::Control(byte),
             Command::Charset(c) => Ev::Charset(c),
             Command::Cursor(c) => Ev::Cursor(c),
+            Command::Prompt(c) => Ev::Prompt {
+                mark: c.mark,
+                data: c.data.to_vec(),
+                bell: c.bell_terminated,
+            },
             Command::Raw(raw) => match raw {
                 Raw::Esc {
                     intermediates,
@@ -317,6 +328,7 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
             },
             Ev::Cursor(cursor::Command::Save) => Ev::Esc(vec![], EscFinal::Decsc.byte()),
             Ev::Cursor(cursor::Command::Restore) => Ev::Esc(vec![], EscFinal::Decrc.byte()),
+            Ev::Prompt { data, bell, .. } => Ev::Osc(data, bell),
             ev => ev,
         })
         .collect()
@@ -336,6 +348,21 @@ fn at_most_one_feature_claims_a_sequence() {
                 "{intermediates:?} {final_byte:#x}"
             );
         }
+    }
+    // OSC の機能の関数。今は `prompt` だけ。OSC に型を割り当てる機能を足したら、ここにも足す。
+    for data in [
+        &b"133;A"[..],
+        b"133",
+        b"0133;A",
+        b"0;t",
+        b"4;1;?",
+        b"52;c;?",
+        b"104",
+        b"7501;x",
+        b"",
+    ] {
+        let claims = [prompt::from_osc(data, true).is_some()];
+        assert!(claims.iter().filter(|&&c| c).count() <= 1, "{data:?}");
     }
 }
 
@@ -371,6 +398,116 @@ fn osc_terminated_by_bel_and_st() {
         decode_all_splits(b"\x1b]0;t\x1b\\x"),
         vec![Ev::Osc(b"0;t".to_vec(), false), Ev::Print('x')]
     );
+}
+
+fn prompt(mark: Option<PromptMark>, data: &[u8], bell: bool) -> Ev {
+    Ev::Prompt {
+        mark,
+        data: data.to_vec(),
+        bell,
+    }
+}
+
+#[test]
+fn prompt_marks() {
+    assert_eq!(
+        decode_all_splits(b"\x1b]133;A\x07"),
+        vec![prompt(Some(PromptMark::PromptStart), b"133;A", true)]
+    );
+    assert_eq!(
+        decode_all_splits(b"\x1b]133;B\x1b\\"),
+        vec![prompt(Some(PromptMark::CommandStart), b"133;B", false)]
+    );
+    assert_eq!(
+        decode_all_splits(b"\x1b]133;C\x07"),
+        vec![prompt(Some(PromptMark::CommandExecuted), b"133;C", true)]
+    );
+    assert_eq!(
+        decode_all_splits(b"\x1b]133;D\x07"),
+        vec![prompt(Some(PromptMark::CommandFinished), b"133;D", true)]
+    );
+}
+
+#[test]
+fn prompt_terminator_is_kept() {
+    assert_eq!(
+        decode_all_splits(b"\x1b]133;A\x07\x1b]133;A\x1b\\"),
+        vec![
+            prompt(Some(PromptMark::PromptStart), b"133;A", true),
+            prompt(Some(PromptMark::PromptStart), b"133;A", false),
+        ]
+    );
+}
+
+#[test]
+fn prompt_extra_params_are_kept_as_is() {
+    let evs = decode_all_splits(b"\x1b]133;D;0\x07\x1b]133;A;aid=1;cl=m\x07");
+    assert_eq!(
+        evs,
+        vec![
+            prompt(Some(PromptMark::CommandFinished), b"133;D;0", true),
+            prompt(Some(PromptMark::PromptStart), b"133;A;aid=1;cl=m", true),
+        ]
+    );
+    // 印の後ろに `;` が無くても、最初の字で決める
+    assert_eq!(
+        decode_all_splits(b"\x1b]133;Ax\x07"),
+        vec![prompt(Some(PromptMark::PromptStart), b"133;Ax", true)]
+    );
+}
+
+#[test]
+fn prompt_text_is_after_first_separator() {
+    let text = |data: &'static [u8]| {
+        prompt::from_osc(data, true)
+            .expect("OSC 133")
+            .text()
+            .to_vec()
+    };
+    assert_eq!(text(b"133;A;x=1"), b"A;x=1");
+    assert_eq!(text(b"133;D;0"), b"D;0");
+    assert_eq!(text(b"133;"), b"");
+    assert_eq!(text(b"133"), b"");
+}
+
+#[test]
+fn unknown_prompt_marks_have_no_mark() {
+    for (input, data) in [
+        (&b"\x1b]133;E\x07"[..], &b"133;E"[..]),
+        (b"\x1b]133;a\x07", b"133;a"),
+        (b"\x1b]133;\x07", b"133;"),
+        (b"\x1b]133\x07", b"133"),
+    ] {
+        assert_eq!(
+            decode_all_splits(input),
+            vec![prompt(None, data, true)],
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn other_osc_numbers_stay_raw() {
+    for data in [
+        &b"0133;A"[..],
+        b"00133;A",
+        b"1330;A",
+        b"13;A",
+        b"133A",
+        b"4294967296133;A",
+        b";133;A",
+        b"2;t",
+        b"",
+    ] {
+        let mut input = b"\x1b]".to_vec();
+        input.extend_from_slice(data);
+        input.push(0x07);
+        assert_eq!(
+            decode_all_splits(&input),
+            vec![Ev::Osc(data.to_vec(), true)],
+            "{data:?}"
+        );
+    }
 }
 
 #[test]

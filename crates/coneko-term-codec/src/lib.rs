@@ -7,6 +7,7 @@
 //! - [`command`]: パーサーが分けたものを型付きの命令（[`command::Command`]）にして、1 つずつ渡す入口。
 //! - [`charset`] は、文字集合の指定と使用枠の選択の命令。
 //! - [`cursor`] は、カーソルの命令（保存と復元）。
+//! - [`prompt`] は、シェル連携のプロンプトの印（OSC 133）。
 //!
 //! 守ること:
 //! - 依存してよいのは外部規格の定義 `terminal-control-functions` だけ。端末本体・WASM のバインディング・ブラウザーに依存しない。
@@ -17,6 +18,7 @@ pub mod charset;
 pub mod command;
 pub mod cursor;
 pub mod parser;
+pub mod prompt;
 
 #[cfg(test)]
 mod test_inputs;
