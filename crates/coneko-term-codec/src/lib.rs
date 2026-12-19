@@ -20,13 +20,18 @@
 //! - [`scroll`] は、画面のスクロールの命令（今は unscroll だけ）。
 //! - [`keyboard`] は、kitty のキーボードのフラグの命令と、問い合わせの返答の書き出し。
 //! - [`mouse`] は、マウスの報告の書き出し（命令ではなく、端末が送る報告）。
+//! - [`clipboard`] は、クリップボードの命令（OSC 52・5522）と、その返答の書き出し。
+//! - [`notification`] は、kitty の通知の命令（OSC 99）と、その返答の書き出し。
+//! - [`base64`] は、OSC の中身の base64 の読み書き。
 //!
 //! 守ること:
 //! - 依存してよいのは外部規格の定義 `terminal-control-functions` だけ。端末本体・WASM のバインディング・ブラウザーに依存しない。
 //! - 規格の値を自前で持たず、`terminal-control-functions` のものを使う。再公開するときは必要な型だけにし、crate を丸ごと再公開しない。
 #![warn(missing_docs)]
 
+pub mod base64;
 pub mod charset;
+pub mod clipboard;
 pub mod colour;
 pub mod colour_stack;
 pub mod command;
@@ -37,6 +42,7 @@ pub mod keyboard;
 pub mod mode;
 pub mod mouse;
 pub mod multi_cursor;
+pub mod notification;
 mod osc;
 pub mod parser;
 pub mod prompt;

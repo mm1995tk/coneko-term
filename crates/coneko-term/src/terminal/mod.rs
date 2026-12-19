@@ -53,6 +53,8 @@ mod charsets;
 #[cfg(test)]
 mod charsets_tests;
 mod clipboard;
+#[cfg(test)]
+mod clipboard_notification_tests;
 mod color_control;
 #[cfg(test)]
 mod color_control_tests;
@@ -129,11 +131,13 @@ use crate::screen::{CursorShape, Feed, Screen, SizedBlock};
 use crate::work;
 use charsets::Charsets;
 use coneko_term_codec::charset;
+use coneko_term_codec::clipboard as clipboard_codec;
 use coneko_term_codec::colour::{self, ControlReply, Query, Request};
 use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
 use coneko_term_codec::cursor::{self, Motion};
 use coneko_term_codec::erase::{self, InLine, InPage};
 use coneko_term_codec::graphics;
+use coneko_term_codec::notification as notification_codec;
 use coneko_term_codec::prompt::{self, PromptMark};
 use coneko_term_codec::scroll;
 use std::collections::VecDeque;
@@ -1495,35 +1499,7 @@ impl State {
             }
             b"1" => self.events.push(Event::IconName(text())),
             b"2" => self.events.push(Event::Title(text())),
-            b"99" => {
-                use notification::Output;
-                let ev = match self.notifications.osc(&data[sep + 1..]) {
-                    Some(Output::Notification(n)) => Event::Notification(n),
-                    Some(Output::Close(id)) => Event::NotificationClose { id },
-                    Some(Output::Query(id)) => Event::NotificationQuery { id },
-                    Some(Output::Alive(id)) => Event::NotificationAlive { id },
-                    None => return,
-                };
-                self.events.push(ev);
-            }
             b"7501" => self.program_status_osc(&data[sep + 1..], data.len(), bell),
-            b"5522" => match self.clipboard.osc(&data[sep + 1..]) {
-                Some(clipboard::Output::Event(ev)) => {
-                    // 分けて送られた書き込みは、最後のパケットで全部をまとめて戻す
-                    if let Event::ClipboardWrite(w) = &ev {
-                        let bytes: usize = w.items.iter().map(|i| i.data.len()).sum();
-                        self.charge(work::cells(bytes));
-                    }
-                    self.events.push(ev)
-                }
-                Some(clipboard::Output::Reply(bytes)) => self.reply_bytes(&bytes),
-                None => {}
-            },
-            b"52" => match self.clipboard.osc52(&data[sep + 1..], bell) {
-                Some(clipboard::Output::Event(ev)) => self.events.push(ev),
-                Some(clipboard::Output::Reply(bytes)) => self.reply_bytes(&bytes),
-                None => {}
-            },
             b"5113" => {
                 if let Some(ev) = self.file_transfer.osc(&data[sep + 1..]) {
                     self.events.push(ev);
@@ -1582,6 +1558,8 @@ impl Handler for State {
             Command::MultiCursor(command) => self.multi_cursor(command),
             Command::Scroll(command) => self.scroll(command),
             Command::Keyboard(command) => self.keyboard(command),
+            Command::Clipboard(command) => self.clipboard_osc(command),
+            Command::Notification(command) => self.notification_osc(command),
             Command::Graphics(command) => self.graphics_command(command),
             Command::Raw(Raw::Esc {
                 intermediates,
@@ -1735,6 +1713,45 @@ impl State {
             // 新しいシェルのプロンプト。動いている・待っている状態の記録は、もう古い
             self.drop_running_program_status();
         }
+    }
+
+    // `osc_dispatch` から移したクリップボードの OSC（52・5522）。仕事量も、そこで数えていたのと同じく中身全部の長さで
+    // 数える。分けて送られた 5522 の書き込みは、最後のパケットで全部をまとめて戻すので、その分も足す。
+    fn clipboard_osc(&mut self, command: clipboard_codec::Command<'_>) {
+        self.charge(work::DISPATCH + work::cells(command.data().len()));
+        if self.forward_osc(command.number(), command.text()) {
+            return;
+        }
+        match self.clipboard.command(command) {
+            Some(clipboard::Output::Event(ev)) => {
+                if let (clipboard_codec::Function::Kitty, Event::ClipboardWrite(w)) =
+                    (command.function(), &ev)
+                {
+                    let bytes: usize = w.items.iter().map(|i| i.data.len()).sum();
+                    self.charge(work::cells(bytes));
+                }
+                self.events.push(ev)
+            }
+            Some(clipboard::Output::Reply(bytes)) => self.reply_bytes(&bytes),
+            None => {}
+        }
+    }
+
+    // `osc_dispatch` から移した通知の OSC（99）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
+    fn notification_osc(&mut self, command: notification_codec::Command<'_>) {
+        use notification::Output;
+        self.charge(work::DISPATCH + work::cells(command.data().len()));
+        if self.forward_osc(command.number(), command.text()) {
+            return;
+        }
+        let ev = match self.notifications.command(command) {
+            Some(Output::Notification(n)) => Event::Notification(n),
+            Some(Output::Close(id)) => Event::NotificationClose { id },
+            Some(Output::Query(id)) => Event::NotificationQuery { id },
+            Some(Output::Alive(id)) => Event::NotificationAlive { id },
+            None => return,
+        };
+        self.events.push(ev);
     }
 
     // `osc_dispatch` から移した色の OSC（4・10〜12・104・110〜112・21）。仕事量も、そこで数えていたのと同じく

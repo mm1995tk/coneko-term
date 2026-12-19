@@ -35,6 +35,18 @@ enum Ev {
         data: Vec<u8>,
         bell: bool,
     },
+    /// クリップボードの命令。中身は `Debug` の書き方で比べる。
+    Clipboard {
+        data: Vec<u8>,
+        bell: bool,
+        request: String,
+    },
+    /// 通知の命令。中身は `Debug` の書き方で比べる。
+    Notification {
+        data: Vec<u8>,
+        bell: bool,
+        chunk: String,
+    },
     /// 色の命令。要求の並びは `Debug` の書き方で比べる（借りた領域を持ち出さないため）。
     Colour {
         function: colour::Function,
@@ -157,6 +169,16 @@ impl Handler for Rec {
                 mark: c.mark,
                 data: c.data.to_vec(),
                 bell: c.bell_terminated,
+            },
+            Command::Clipboard(c) => Ev::Clipboard {
+                data: c.data().to_vec(),
+                bell: c.terminator() == colour::Terminator::Bel,
+                request: format!("{:?}", c.request()),
+            },
+            Command::Notification(c) => Ev::Notification {
+                data: c.data().to_vec(),
+                bell: c.terminator() == colour::Terminator::Bel,
+                chunk: format!("{:?}", c.chunk()),
             },
             Command::Colour(c) => Ev::Colour {
                 function: c.function(),
@@ -533,6 +555,8 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
             },
             Ev::Prompt { data, bell, .. } => Ev::Osc(data, bell),
             Ev::Colour { data, bell, .. } => Ev::Osc(data, bell),
+            Ev::Clipboard { data, bell, .. } => Ev::Osc(data, bell),
+            Ev::Notification { data, bell, .. } => Ev::Osc(data, bell),
             Ev::Erase { function, params } => Ev::Csi {
                 params,
                 inter: vec![],
@@ -1880,4 +1904,30 @@ fn mouse_leave_report() {
     let mut out = Vec::new();
     mouse::write_leave(&mut out);
     assert_eq!(out, b"\x1b[<163;0;0M");
+}
+#[test]
+fn clipboard_and_notification_osc_are_typed() {
+    let events = decode_all_splits(
+        b"\x1b]52;c;?\x07\x1b]5522;type=read;Lg==\x1b\\\x1b]99;i=1;hi\x07\x1b]052;c;?\x07\x1b]5522\x07",
+    );
+    let kinds: Vec<(&str, Vec<u8>, bool)> = events
+        .iter()
+        .map(|e| match e {
+            Ev::Clipboard { data, bell, .. } => ("clipboard", data.clone(), *bell),
+            Ev::Notification { data, bell, .. } => ("notification", data.clone(), *bell),
+            Ev::Osc(data, bell) => ("raw", data.clone(), *bell),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ("clipboard", b"52;c;?".to_vec(), true),
+            ("clipboard", b"5522;type=read;Lg==".to_vec(), false),
+            ("notification", b"99;i=1;hi".to_vec(), true),
+            // 先頭が `0` の Ps は型を割り当てない
+            ("raw", b"052;c;?".to_vec(), true),
+            ("clipboard", b"5522".to_vec(), true),
+        ]
+    );
 }

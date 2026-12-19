@@ -120,6 +120,9 @@ fn before_after_digest() {
         "\x1b[>1;2u\x1b[>3:5u\x1b[>;4u\x1b[>65535u\x1b[?u\x1b[<0u\x1b[=5;0u\x1b[=1;4u\x1b[=2:3;2:3u\x1b[=u\x1b[?5u\x1b[>1 u\x1b[>1\x24u\x1b[? u\x1b[?1049h\x1b[>7u\x1b[=8;2u\x1b[?u\x1b[?1049l\x1b[<2;9u\x1b[?u\x1b[<4294967295u{}\x1b[?u\x1bc\x1b[?u",
         "\x1b[>1u".repeat(120)
     );
+    // クリップボード（OSC 52・5522）と通知（OSC 99）。分けて送る書き込みと通知・別名・不正な base64・知らない `loc`・
+    // 知らない `Pc`・詰め物の無い base64・`;` の無いもの・先頭が `0` の Ps・不正な `i`・知らない `p`・問い合わせを含む。
+    let clipboard_notification = "\x1b]52;c;aGk\x07\x1b]52;p;aGk=\x1b\\\x1b]52;q;aGk=\x07\x1b]52;c;?\x07\x1b]52;q;?\x1b\\\x1b]52;x;?\x07\x1b]052;c;?\x07\x1b]52\x07\x1b]52;;?\x07\x1b]5522;type=write:id=w 1\x1b\\\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aG\x1b\\\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;k=\x1b\\\x1b]5522;type=walias:mime=dGV4dC9wbGFpbg==;VVRGOF9TVFJJTkcJdGV4dC94\x1b\\\x1b]5522;type=wdata\x1b\\\x1b]5522;type=write\x1b\\\x1b]5522;type=wdata:mime=YQ==;!!!!\x1b\\\x1b]5522;type=wdata\x1b\\\x1b]5522;type=write:loc=nope:id=e\x1b\\\x1b]5522;type=read:id=r;Lg==\x1b\\\x1b]5522;type=read:loc=primary;dGV4dC9wbGFpbiBpbWFnZS9wbmc=\x07\x1b]5522;type=read;!!\x1b\\\x1b]5522\x07\x1b]5522;type=bogus\x07\x1b]99;i=n1:d=0:a=report:u=2:t=dA==:f=YXBw;Hel\x1b\\\x1b]99;i=n1:d=0:p=body:e=1;d29y\x1b\\\x1b]99;i=n1:p=buttons;Yes\u{2028}No\x1b\\\x1b]99;;plain title\x07\x1b]99;i=a b;x\x07\x1b]99;p=bogus;x\x07\x1b]99;i=n2:p=close;\x07\x1b]99;p=close;\x07\x1b]99;i=q:p=?;\x07\x1b]99;p=alive;\x07\x1b]99\x07\x1b]99;\x07\x1b]099;;x\x07";
     for dims in [
         Dims {
             rows: 24,
@@ -145,6 +148,11 @@ fn before_after_digest() {
         println!("{tag} {:<44} {whole:016x} {split:016x}", "screen control");
         let (whole, split) = run(dims, b"", keyboard.as_bytes());
         println!("{tag} {:<44} {whole:016x} {split:016x}", "keyboard flags");
+        let (whole, split) = run(dims, b"", clipboard_notification.as_bytes());
+        println!(
+            "{tag} {:<44} {whole:016x} {split:016x}",
+            "clipboard and notification"
+        );
         for seed in 1..=32u64 {
             let input = random_input(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 4096);
             let (whole, split) = run(dims, b"", &input);

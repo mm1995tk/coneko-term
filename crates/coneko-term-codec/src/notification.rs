@@ -1,0 +1,452 @@
+//! kitty の通知の命令（OSC 99）と、その返答の書き出し。
+//!
+//! キー・値・区切りの定義は `terminal-control-functions` の `kitty::notification` のものを使う。
+//!
+//! ここは、1 つの OSC（通知の塊 1 つ）を読んで値にすること（[`Command::chunk`]）と、base64 を戻した後の中身を
+//! 読むこと（[`buttons`]）と、返答のバイト列を書くことだけをする。分けて送られた塊の組み立て・端末の上限・
+//! イベント、OS の通知との連携は、端末本体と呼ぶ側が持つ。
+
+use std::io::Write as _;
+
+use terminal_control_functions::kitty::notification::{
+    is_identifier_byte, Action, MetadataKey, Occasion, ACTION_DISABLE, BUTTON_SEPARATOR,
+    KEY_SEPARATOR, KEY_VALUE_SEPARATOR, LIST_SEPARATOR, METADATA_END, MIN_TIMEOUT,
+    RESERVED_IDENTIFIER,
+};
+use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+
+use crate::osc;
+pub use crate::osc::Terminator;
+/// `p` の値（[`Chunk::payload_type`]）。
+pub use terminal_control_functions::kitty::notification::PayloadType;
+
+/// 通知を押したときの動き（`a`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Actions {
+    /// 押されたらウィンドウを前に出す（`focus`）。
+    pub focus: bool,
+    /// 押されたことをアプリケーションへ知らせる（`report`）。
+    pub report: bool,
+}
+
+impl Actions {
+    /// `a` の値（`,` 区切り。既定から順に当てる。知らない値は読み飛ばす）。
+    fn parse(v: &str) -> Actions {
+        let mut a = Actions::default();
+        for t in v.split(LIST_SEPARATOR as char) {
+            let (on, name) = match t.strip_prefix(ACTION_DISABLE as char) {
+                Some(name) => (false, name),
+                None => (true, t),
+            };
+            match Action::from_name(name.as_bytes()) {
+                Some(Action::Focus) => a.focus = on,
+                Some(Action::Report) => a.report = on,
+                None => {}
+            }
+        }
+        a
+    }
+}
+
+impl Default for Actions {
+    fn default() -> Self {
+        Actions {
+            focus: true,
+            report: false,
+        }
+    }
+}
+
+/// いつ通知を出すか（`o`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum When {
+    /// いつでも（`always`、既定）。
+    #[default]
+    Always,
+    /// ウィンドウがフォーカスされていないとき（`unfocused`）。
+    Unfocused,
+    /// ウィンドウが見えていないとき（`invisible`）。
+    Invisible,
+}
+
+impl When {
+    fn parse(v: &str) -> Option<When> {
+        Some(match Occasion::from_name(v.as_bytes())? {
+            Occasion::Always => When::Always,
+            Occasion::Unfocused => When::Unfocused,
+            Occasion::Invisible => When::Invisible,
+        })
+    }
+}
+
+/// `p=?` への返事に書く、対応していることの一覧。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NotificationSupport {
+    /// 対応する `a` の値（`focus`、`report`）。
+    pub actions: Vec<String>,
+    /// 対応する `o` の値。
+    pub when: Vec<String>,
+    /// 対応する `p` の値。
+    pub payloads: Vec<String>,
+    /// 対応する `u` の値。
+    pub urgencies: Vec<u8>,
+    /// `c=1`（閉じたことの報告）に対応するか。
+    pub close_report: bool,
+    /// `w`（消えるまでの時間）に対応するか。
+    pub timeout: bool,
+    /// 対応する `s`（音）の値。
+    pub sounds: Vec<String>,
+    /// 対応する `t`（種類）の値。
+    pub types: Vec<String>,
+}
+
+/// 通知の OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Command<'a> {
+    data: &'a [u8],
+    terminator: Terminator,
+}
+
+impl<'a> Command<'a> {
+    /// OSC の番号（Ps）。99。
+    pub const NUMBER: u32 = KittyOsc::Notification.number();
+
+    /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
+    pub fn number(self) -> u32 {
+        Self::NUMBER
+    }
+
+    /// OSC の中身全部（`ESC ]` の後から終端の前まで。`99;i=1;Hello` など）。
+    pub fn data(self) -> &'a [u8] {
+        self.data
+    }
+
+    /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
+    pub fn text(self) -> &'a [u8] {
+        osc::split(self.data).1
+    }
+
+    /// OSC の終わり。
+    pub fn terminator(self) -> Terminator {
+        self.terminator
+    }
+
+    /// 中身を塊 1 つとして読む。次のときは `None`（塊ごと捨てる）。
+    ///
+    /// - Ps の後に `;` が無い。
+    /// - メタデータが UTF-8 でない。
+    /// - `i` に使えない字（英字・数字と `_` `+` `.` `-` 以外）がある（`i` は返答にそのまま入るので）。
+    /// - `p` が知らない値。
+    pub fn chunk(self) -> Option<Chunk<'a>> {
+        let sep = self.data.iter().position(|&b| b == METADATA_END)?;
+        chunk(&self.data[sep + 1..])
+    }
+}
+
+/// 通知の塊 1 つ（`メタデータ ; ペイロード`）。同じキーが何度もあれば、後のものを読む（`t`・`n` は全部）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chunk<'a> {
+    meta: &'a str,
+    /// `i`（無ければ空）。字は確かめてある。
+    pub id: &'a str,
+    /// `d`。最後の塊か（既定は真）。
+    pub done: bool,
+    /// `p`。ペイロードの種類（既定は題名）。
+    pub payload_type: PayloadType,
+    /// `e`。ペイロードが base64 か。書いていなければ `None`。
+    pub base64: Option<bool>,
+    /// `a`。
+    pub actions: Option<Actions>,
+    /// `o`。知らない値は読み飛ばす（前の `o` が残る）。
+    pub when: Option<When>,
+    /// `u`（0〜2）。範囲の外は読み飛ばす。
+    pub urgency: Option<u8>,
+    /// `c`。
+    pub report_close: Option<bool>,
+    /// `w`（-1 以上）。範囲の外は読み飛ばす。
+    pub timeout: Option<i32>,
+    /// `f`（base64 のまま。[`crate::base64::decode_chunked`] で戻す。戻せなければ、値が無いものとして扱う）。
+    pub app_name: Option<&'a str>,
+    /// `s`（base64 のまま。`f` と同じ）。
+    pub sound: Option<&'a str>,
+    /// `g`。空でなく、字が確かめてあるものだけ。
+    pub icon_cache_id: Option<&'a str>,
+    /// ペイロード（`e` に従って、base64 か、そのままの字）。
+    pub payload: &'a [u8],
+}
+
+impl<'a> Chunk<'a> {
+    /// `t`（通知の種類）を、書いてある順に、base64 のまま 1 つずつ。
+    pub fn types(&self) -> impl Iterator<Item = &'a str> {
+        values(self.meta, MetadataKey::Type)
+    }
+
+    /// `n`（アイコンの名前）を、書いてある順に、base64 のまま 1 つずつ。
+    pub fn icon_names(&self) -> impl Iterator<Item = &'a str> {
+        values(self.meta, MetadataKey::IconName)
+    }
+}
+
+/// メタデータを `キー=値` に分ける。`=` の無いものは読み飛ばす。
+fn pairs(meta: &str) -> impl Iterator<Item = (&str, &str)> {
+    meta.split(KEY_SEPARATOR as char)
+        .filter_map(|kv| kv.split_once(KEY_VALUE_SEPARATOR as char))
+}
+
+fn key(k: &str) -> Option<MetadataKey> {
+    match k.as_bytes() {
+        [b] => MetadataKey::from_byte(*b),
+        _ => None,
+    }
+}
+
+fn values(meta: &str, wanted: MetadataKey) -> impl Iterator<Item = &str> {
+    pairs(meta).filter_map(move |(k, v)| (key(k) == Some(wanted)).then_some(v))
+}
+
+/// 識別子（`i`・`g`）に使える字だけか（空は真）。
+pub fn is_valid_id(id: &str) -> bool {
+    id.bytes().all(is_identifier_byte)
+}
+
+fn chunk(rest: &[u8]) -> Option<Chunk<'_>> {
+    let (meta, payload) = osc::split(rest);
+    let meta = std::str::from_utf8(meta).ok()?;
+    let mut c = Chunk {
+        meta,
+        id: "",
+        done: true,
+        payload_type: PayloadType::Title,
+        base64: None,
+        actions: None,
+        when: None,
+        urgency: None,
+        report_close: None,
+        timeout: None,
+        app_name: None,
+        sound: None,
+        icon_cache_id: None,
+        payload,
+    };
+    let flag = |v: &str| match v {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    };
+    for (k, v) in pairs(meta) {
+        let Some(k) = key(k) else { continue };
+        match k {
+            MetadataKey::Identifier => {
+                if !is_valid_id(v) {
+                    return None;
+                }
+                c.id = v;
+            }
+            MetadataKey::Done => c.done = flag(v).unwrap_or(c.done),
+            MetadataKey::PayloadType => c.payload_type = PayloadType::from_name(v.as_bytes())?,
+            MetadataKey::Encoding => c.base64 = flag(v).or(c.base64),
+            MetadataKey::Actions => c.actions = Some(Actions::parse(v)),
+            MetadataKey::Occasion => c.when = When::parse(v).or(c.when),
+            MetadataKey::Urgency => {
+                if let Ok(u @ 0..=2) = v.parse::<u8>() {
+                    c.urgency = Some(u);
+                }
+            }
+            MetadataKey::CloseReport => c.report_close = flag(v).or(c.report_close),
+            MetadataKey::Timeout => {
+                if let Ok(w) = v.parse::<i32>() {
+                    if w >= MIN_TIMEOUT {
+                        c.timeout = Some(w);
+                    }
+                }
+            }
+            MetadataKey::ApplicationName => c.app_name = Some(v),
+            MetadataKey::Sound => c.sound = Some(v),
+            MetadataKey::IconCacheId if is_valid_id(v) && !v.is_empty() => {
+                c.icon_cache_id = Some(v)
+            }
+            // `t`・`n` は [`Chunk::types`]・[`Chunk::icon_names`] で読む
+            _ => {}
+        }
+    }
+    Some(c)
+}
+
+/// `p=buttons` のペイロードを（base64 なら戻した後の字で）ボタンの名前に分ける。空なら何も返さない。
+pub fn buttons(text: &str) -> impl Iterator<Item = &str> {
+    (!text.is_empty())
+        .then(|| text.split(BUTTON_SEPARATOR))
+        .into_iter()
+        .flatten()
+}
+
+// ---- PTY へ送る返答 ----
+
+/// 返答の始まり（`ESC ] 99 ;`）を書く。
+fn write_head(out: &mut Vec<u8>) {
+    osc::write_start(out);
+    let _ = write!(out, "{}", KittyOsc::Notification.number());
+    out.push(METADATA_END);
+}
+
+fn write_end(out: &mut Vec<u8>) {
+    Terminator::St.write(out);
+}
+
+/// `i` の無い通知への返答に使う識別子（仕様: `0`）。字が使えなければ `None`（返答を書かない）。
+fn reply_id(id: &str) -> Option<&str> {
+    let id = if id.is_empty() {
+        RESERVED_IDENTIFIER
+    } else {
+        id
+    };
+    is_valid_id(id).then_some(id)
+}
+
+/// 通知が押されたことの返答を書く。`button` はボタンを押したときの番号（1 始まり）。`i=` の無い通知には、
+/// 仕様どおり `i=0` で返す。`id` に使えない字があれば何も書かない。
+pub fn write_activated(out: &mut Vec<u8>, id: &str, button: Option<u32>) {
+    let Some(id) = reply_id(id) else { return };
+    write_head(out);
+    let _ = write!(
+        out,
+        "{}{}{id}",
+        MetadataKey::Identifier.byte() as char,
+        KEY_VALUE_SEPARATOR as char
+    );
+    out.push(METADATA_END);
+    if let Some(b) = button {
+        let _ = write!(out, "{b}");
+    }
+    write_end(out);
+}
+
+/// 通知が閉じられたことの返答（`c=1` の通知にだけ送る）を書く。`id` に使えない字があれば何も書かない。
+pub fn write_closed(out: &mut Vec<u8>, id: &str) {
+    let Some(id) = reply_id(id) else { return };
+    write_head(out);
+    let kv = KEY_VALUE_SEPARATOR as char;
+    let _ = write!(
+        out,
+        "{}{kv}{id}{}{}{kv}{}",
+        MetadataKey::Identifier.byte() as char,
+        KEY_SEPARATOR as char,
+        MetadataKey::PayloadType.byte() as char,
+        PayloadType::Close.name()
+    );
+    out.push(METADATA_END);
+    write_end(out);
+}
+
+/// 問い合わせ（`p=?`・`p=alive`）への返答の、メタデータ（`[i=…:]p=…`）を書く。
+fn write_query_head(out: &mut Vec<u8>, id: &str, payload: PayloadType) {
+    write_head(out);
+    let kv = KEY_VALUE_SEPARATOR as char;
+    if !id.is_empty() {
+        let _ = write!(
+            out,
+            "{}{kv}{id}{}",
+            MetadataKey::Identifier.byte() as char,
+            KEY_SEPARATOR as char
+        );
+    }
+    let _ = write!(
+        out,
+        "{}{kv}{}",
+        MetadataKey::PayloadType.byte() as char,
+        payload.name()
+    );
+    out.push(METADATA_END);
+}
+
+/// 一覧の値に書ける字だけを残す（呼ぶ側の渡した値で、返答に制御文字などが入らないように）。
+fn clean(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.' | '?'))
+        .collect()
+}
+
+/// `キー=値,値,…`。値が 1 つも残らなければ `None`。
+fn list<T: AsRef<str>>(key: MetadataKey, items: &[T]) -> Option<String> {
+    let v: Vec<String> = items.iter().map(|s| clean(s.as_ref())).collect();
+    let v: Vec<&str> = v
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    (!v.is_empty()).then(|| {
+        format!(
+            "{}{}{}",
+            key.byte() as char,
+            KEY_VALUE_SEPARATOR as char,
+            v.join(&(LIST_SEPARATOR as char).to_string())
+        )
+    })
+}
+
+/// `p=?` への返事を書く。`id` に使えない字があれば何も書かない。
+pub fn write_query_reply(out: &mut Vec<u8>, id: &str, s: &NotificationSupport) {
+    if !is_valid_id(id) {
+        return;
+    }
+    let kv = KEY_VALUE_SEPARATOR as char;
+    let flag = |key: MetadataKey| format!("{}{kv}1", key.byte() as char);
+    let urgencies: Vec<String> = s.urgencies.iter().map(u8::to_string).collect();
+    let parts: Vec<Option<String>> = vec![
+        list(MetadataKey::Actions, &s.actions),
+        s.close_report.then(|| flag(MetadataKey::CloseReport)),
+        list(MetadataKey::Occasion, &s.when).or_else(|| {
+            Some(format!(
+                "{}{kv}{}",
+                MetadataKey::Occasion.byte() as char,
+                Occasion::Always.name()
+            ))
+        }),
+        list(MetadataKey::PayloadType, &s.payloads),
+        list(MetadataKey::Sound, &s.sounds),
+        list(MetadataKey::Type, &s.types),
+        list(MetadataKey::Urgency, &urgencies),
+        s.timeout.then(|| flag(MetadataKey::Timeout)),
+    ];
+    let body = parts
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(&(KEY_SEPARATOR as char).to_string());
+    write_query_head(out, id, PayloadType::Query);
+    out.extend_from_slice(body.as_bytes());
+    write_end(out);
+}
+
+/// `p=alive` への返事を書く。`ids` はまだ生きている通知の `i`（使えない字のあるものは書かない）。`id` に
+/// 使えない字があれば何も書かない。
+pub fn write_alive_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str, ids: &[S]) {
+    if !is_valid_id(id) {
+        return;
+    }
+    write_query_head(out, id, PayloadType::Alive);
+    let ids = ids
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|i| is_valid_id(i))
+        .collect::<Vec<_>>();
+    out.extend_from_slice(ids.join(&(LIST_SEPARATOR as char).to_string()).as_bytes());
+    write_end(out);
+}
+
+/// OSC の中身を通知の命令にする。Ps（最初の `;` の前）がちょうど `99` でなければ `None`（`099` などは扱わない）。
+/// 中身が読めない形でも `Some` を返す（[`Command::chunk`] が `None`）。
+#[inline]
+pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+    let number = osc::number(osc::split(data).0)?;
+    match KittyOsc::from_number(number) {
+        Some(KittyOsc::Notification) => Some(Command {
+            data,
+            terminator: Terminator::from_bell(bell_terminated),
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

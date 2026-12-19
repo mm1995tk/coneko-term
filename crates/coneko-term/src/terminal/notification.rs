@@ -1,9 +1,11 @@
-//! kitty の desktop notifications（OSC 99）。
+//! kitty の desktop notifications（OSC 99）の、組み立てとイベント。
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/desktop-notifications/>
 //!
-//! ここでは通知を読んでイベント（[`crate::Event::Notification`] など）にするところまでを行う。
-//! OS の通知を出すことと、アイコンの画像（`p=icon`）の読み込みはしない。
+//! 1 つの OSC（塊）を読むことと、PTY へ返す返事のバイト列を書くことは、コーデック
+//! （`coneko_term_codec::notification`）がする。ここでは、読んだ塊を組み立ててイベント
+//! （[`crate::Event::Notification`] など）にするところまでを行う。OS の通知を出すことと、アイコンの画像
+//! （`p=icon`）の読み込みはしない。
 //!
 //! - `d=0` で分けて送られた通知は、`d=1`（既定）の塊が来たところで 1 つにそろえる。題名（`p=title`）
 //!   と本文（`p=body`）とボタン（`p=buttons`）は別々に溜める。`i` が同じ塊は同じ通知。`i` が無い塊は
@@ -11,8 +13,13 @@
 //! - `e=1`（base64）は、そろった後で戻す。
 //! - 題名も本文も空の通知は捨てる。
 //! - `i` に使えるのは `[a-zA-Z0-9_+.-]` だけ。それ以外を含む塊は捨てる（`i` は PTY への返事に
-//!   そのまま入るので、制御文字を通さないため）。
+//!   そのまま入るので、制御文字を通さないため。コーデックが確かめる）。
 //! - 知らない `p`、読めない値、大きすぎる通知は捨てる。
+
+use coneko_term_codec::base64;
+use coneko_term_codec::notification::{self as codec, Chunk, PayloadType};
+
+pub use coneko_term_codec::notification::{Actions, NotificationSupport, When};
 
 /// 1 つの通知の中身の大きさの上限（バイト）。超えた通知は捨てる。
 const MAX_PAYLOAD: usize = 256 * 1024;
@@ -22,66 +29,6 @@ const MAX_META_ITEMS: usize = 64;
 const MAX_META_BYTES: usize = 4096;
 /// 同時に組み立て中にできる通知の数。超えたら古いものから捨てる。
 const MAX_PENDING: usize = 16;
-/// ボタンの区切り（U+2028）。
-const BUTTON_SEP: char = '\u{2028}';
-
-/// 通知を押したときの動き（`a`）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Actions {
-    /// 押されたらウィンドウを前に出す（`focus`）。
-    pub focus: bool,
-    /// 押されたことをアプリケーションへ知らせる（`report`）。
-    pub report: bool,
-}
-
-impl Actions {
-    /// `a` の値（`,` 区切り。既定から順に当てる）。
-    fn parse(v: &str) -> Actions {
-        let mut a = Actions::default();
-        for t in v.split(',') {
-            match t {
-                "focus" => a.focus = true,
-                "-focus" => a.focus = false,
-                "report" => a.report = true,
-                "-report" => a.report = false,
-                _ => {}
-            }
-        }
-        a
-    }
-}
-
-impl Default for Actions {
-    fn default() -> Self {
-        Actions {
-            focus: true,
-            report: false,
-        }
-    }
-}
-
-/// いつ通知を出すか（`o`）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum When {
-    /// いつでも（`always`、既定）。
-    #[default]
-    Always,
-    /// ウィンドウがフォーカスされていないとき（`unfocused`）。
-    Unfocused,
-    /// ウィンドウが見えていないとき（`invisible`）。
-    Invisible,
-}
-
-impl When {
-    fn parse(v: &str) -> Option<When> {
-        Some(match v {
-            "always" => When::Always,
-            "unfocused" => When::Unfocused,
-            "invisible" => When::Invisible,
-            _ => return None,
-        })
-    }
-}
 
 /// 組み立て終わった通知。仕様のキーを読んだ形で持つ。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -116,27 +63,6 @@ pub struct Notification {
     pub buttons: Vec<String>,
 }
 
-/// `p=?` への返事に書く、対応していることの一覧。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct NotificationSupport {
-    /// 対応する `a` の値（`focus`、`report`）。
-    pub actions: Vec<String>,
-    /// 対応する `o` の値。
-    pub when: Vec<String>,
-    /// 対応する `p` の値。
-    pub payloads: Vec<String>,
-    /// 対応する `u` の値。
-    pub urgencies: Vec<u8>,
-    /// `c=1`（閉じたことの報告）に対応するか。
-    pub close_report: bool,
-    /// `w`（消えるまでの時間）に対応するか。
-    pub timeout: bool,
-    /// 対応する `s`（音）の値。
-    pub sounds: Vec<String>,
-    /// 対応する `t`（種類）の値。
-    pub types: Vec<String>,
-}
-
 /// OSC 99 のうち、外へ知らせるもの。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Output {
@@ -146,128 +72,12 @@ pub(super) enum Output {
     Alive(String),
 }
 
+/// 題名・本文・ボタンのどれに溜めるか。
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Payload {
+enum Part {
     Title,
     Body,
-    Close,
-    Query,
-    Alive,
-    Icon,
     Buttons,
-}
-
-impl Payload {
-    fn parse(s: &str) -> Option<Payload> {
-        Some(match s {
-            "title" => Payload::Title,
-            "body" => Payload::Body,
-            "close" => Payload::Close,
-            "?" => Payload::Query,
-            "alive" => Payload::Alive,
-            "icon" => Payload::Icon,
-            "buttons" => Payload::Buttons,
-            _ => return None,
-        })
-    }
-}
-
-/// 1 つの塊の鍵。
-struct Meta {
-    id: String,
-    done: bool,
-    payload: Payload,
-    base64: Option<bool>,
-    actions: Option<Actions>,
-    when: Option<When>,
-    urgency: Option<u8>,
-    report_close: Option<bool>,
-    timeout: Option<i32>,
-    app_name: Option<Vec<u8>>,
-    sound: Option<Vec<u8>>,
-    icon_cache_id: Option<String>,
-    types: Vec<Vec<u8>>,
-    icon_names: Vec<Vec<u8>>,
-}
-
-fn valid_id(s: &str) -> bool {
-    s.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'.' | b'-'))
-}
-
-impl Meta {
-    fn parse(meta: &str) -> Option<Meta> {
-        let mut m = Meta {
-            id: String::new(),
-            done: true,
-            payload: Payload::Title,
-            base64: None,
-            actions: None,
-            when: None,
-            urgency: None,
-            report_close: None,
-            timeout: None,
-            app_name: None,
-            sound: None,
-            icon_cache_id: None,
-            types: Vec::new(),
-            icon_names: Vec::new(),
-        };
-        for kv in meta.split(':') {
-            let Some((k, v)) = kv.split_once('=') else {
-                continue;
-            };
-            match k {
-                "i" => {
-                    if !valid_id(v) {
-                        return None;
-                    }
-                    m.id = v.to_string();
-                }
-                "d" => match v {
-                    "0" => m.done = false,
-                    "1" => m.done = true,
-                    _ => {}
-                },
-                "p" => m.payload = Payload::parse(v)?,
-                "e" => match v {
-                    "0" => m.base64 = Some(false),
-                    "1" => m.base64 = Some(true),
-                    _ => {}
-                },
-                "a" => m.actions = Some(Actions::parse(v)),
-                "o" => m.when = When::parse(v).or(m.when),
-                "u" => {
-                    if let Ok(u @ 0..=2) = v.parse::<u8>() {
-                        m.urgency = Some(u);
-                    }
-                }
-                "c" => match v {
-                    "0" => m.report_close = Some(false),
-                    "1" => m.report_close = Some(true),
-                    _ => {}
-                },
-                "w" => {
-                    if let Ok(w) = v.parse::<i32>() {
-                        if w >= -1 {
-                            m.timeout = Some(w);
-                        }
-                    }
-                }
-                "f" => m.app_name = decode_base64(v.as_bytes()),
-                "s" => m.sound = decode_base64(v.as_bytes()),
-                "g" => {
-                    if valid_id(v) && !v.is_empty() {
-                        m.icon_cache_id = Some(v.to_string());
-                    }
-                }
-                "t" => m.types.extend(decode_base64(v.as_bytes())),
-                "n" => m.icon_names.extend(decode_base64(v.as_bytes())),
-                _ => {}
-            }
-        }
-        Some(m)
-    }
 }
 
 /// 組み立て中の通知。
@@ -296,27 +106,27 @@ impl Notifications {
         self.pending.clear();
     }
 
-    /// `OSC 99 ;` のあとの `鍵 ; 中身` を処理する。
-    pub(super) fn osc(&mut self, rest: &[u8]) -> Option<Output> {
-        let (meta, payload) = match rest.iter().position(|&b| b == b';') {
-            Some(i) => (&rest[..i], &rest[i + 1..]),
-            None => (rest, &[][..]),
-        };
-        let meta = Meta::parse(std::str::from_utf8(meta).ok()?)?;
-        match meta.payload {
+    /// OSC 99 を 1 つ処理する。
+    pub(super) fn command(&mut self, command: codec::Command<'_>) -> Option<Output> {
+        let chunk = command.chunk()?;
+        let part = match chunk.payload_type {
+            PayloadType::Title => Part::Title,
+            PayloadType::Body => Part::Body,
+            PayloadType::Buttons => Part::Buttons,
             // `i` の無い `p=close` は何もしない（仕様）。
-            Payload::Close => return (!meta.id.is_empty()).then_some(Output::Close(meta.id)),
-            Payload::Query => return Some(Output::Query(meta.id)),
-            Payload::Alive => return Some(Output::Alive(meta.id)),
+            PayloadType::Close => {
+                return (!chunk.id.is_empty()).then(|| Output::Close(chunk.id.to_string()))
+            }
+            PayloadType::Query => return Some(Output::Query(chunk.id.to_string())),
+            PayloadType::Alive => return Some(Output::Alive(chunk.id.to_string())),
             // アイコンの画像は読まない。
-            Payload::Icon => return None,
-            _ => {}
-        }
-        let idx = self.pending_for(&meta.id);
+            _ => return None,
+        };
+        let idx = self.pending_for(chunk.id);
         let p = &mut self.pending[idx];
-        p.append(meta.payload, meta.base64, payload);
-        p.merge_meta(&meta);
-        if !meta.done {
+        p.append(part, chunk.base64, chunk.payload);
+        p.merge_meta(&chunk);
+        if !chunk.done {
             return None;
         }
         self.pending.remove(idx).finish()
@@ -338,13 +148,18 @@ impl Notifications {
     }
 }
 
+/// メタデータの値（base64）を戻して字にする。戻せなければ `None`。
+fn decode_text(b64: &str) -> Option<String> {
+    base64::decode_chunked(b64.as_bytes()).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
 impl Pending {
     /// 題名・本文・ボタンのどれかに中身を足す。大きさの上限を超えたら捨てる印をつける。
-    fn append(&mut self, kind: Payload, base64: Option<bool>, payload: &[u8]) {
-        let (buf, flag) = match kind {
-            Payload::Title => (&mut self.title, &mut self.title_b64),
-            Payload::Body => (&mut self.body, &mut self.body_b64),
-            _ => (&mut self.buttons, &mut self.buttons_b64),
+    fn append(&mut self, part: Part, base64: Option<bool>, payload: &[u8]) {
+        let (buf, flag) = match part {
+            Part::Title => (&mut self.title, &mut self.title_b64),
+            Part::Body => (&mut self.body, &mut self.body_b64),
+            Part::Buttons => (&mut self.buttons, &mut self.buttons_b64),
         };
         if let Some(b) = base64 {
             *flag = b;
@@ -359,38 +174,36 @@ impl Pending {
     }
 
     /// 塊の鍵を通知に反映する（後の塊の鍵が上書き）。
-    fn merge_meta(&mut self, meta: &Meta) {
+    fn merge_meta(&mut self, chunk: &Chunk<'_>) {
         let n = &mut self.n;
-        if let Some(a) = meta.actions {
+        if let Some(a) = chunk.actions {
             n.actions = a;
         }
-        if let Some(w) = meta.when {
+        if let Some(w) = chunk.when {
             n.when = w;
         }
-        if meta.urgency.is_some() {
-            n.urgency = meta.urgency;
+        if chunk.urgency.is_some() {
+            n.urgency = chunk.urgency;
         }
-        if let Some(c) = meta.report_close {
+        if let Some(c) = chunk.report_close {
             n.report_close = c;
         }
-        if meta.timeout.is_some() {
-            n.timeout = meta.timeout;
+        if chunk.timeout.is_some() {
+            n.timeout = chunk.timeout;
         }
-        if let Some(f) = &meta.app_name {
-            n.app_name = Some(String::from_utf8_lossy(f).into_owned());
+        // 戻せない値は、無いものとして扱う（前の塊の値を残す）
+        if let Some(f) = chunk.app_name.and_then(decode_text) {
+            n.app_name = Some(f);
         }
-        if let Some(s) = &meta.sound {
-            n.sound = Some(String::from_utf8_lossy(s).into_owned());
+        if let Some(s) = chunk.sound.and_then(decode_text) {
+            n.sound = Some(s);
         }
-        if meta.icon_cache_id.is_some() {
-            n.icon_cache_id = meta.icon_cache_id.clone();
+        if let Some(g) = chunk.icon_cache_id {
+            n.icon_cache_id = Some(g.to_string());
         }
-        for t in &meta.types {
-            n.types.push(String::from_utf8_lossy(t).into_owned());
-        }
-        for t in &meta.icon_names {
-            n.icon_names.push(String::from_utf8_lossy(t).into_owned());
-        }
+        n.types.extend(chunk.types().filter_map(decode_text));
+        n.icon_names
+            .extend(chunk.icon_names().filter_map(decode_text));
         let items = n.types.len() + n.icon_names.len();
         let bytes: usize = n.types.iter().chain(&n.icon_names).map(String::len).sum();
         if items > MAX_META_ITEMS || bytes > MAX_META_BYTES {
@@ -405,7 +218,11 @@ impl Pending {
             return None;
         }
         let text = |raw: Vec<u8>, b64: bool| -> Option<String> {
-            let bytes = if b64 { decode_base64(&raw)? } else { raw };
+            let bytes = if b64 {
+                base64::decode_chunked(&raw)?
+            } else {
+                raw
+            };
             Some(String::from_utf8_lossy(&bytes).into_owned())
         };
         let mut n = self.n;
@@ -413,11 +230,7 @@ impl Pending {
         n.title = text(self.title, self.title_b64)?;
         n.body = text(self.body, self.body_b64)?;
         let buttons = text(self.buttons, self.buttons_b64)?;
-        n.buttons = if buttons.is_empty() {
-            Vec::new()
-        } else {
-            buttons.split(BUTTON_SEP).map(str::to_string).collect()
-        };
+        n.buttons = codec::buttons(&buttons).map(str::to_string).collect();
         if n.title.is_empty() && n.body.is_empty() {
             return None;
         }
@@ -425,124 +238,35 @@ impl Pending {
     }
 }
 
-/// base64（標準の文字、`=` は有っても無くてもよい）を戻す。途中の `=`（塊ごとの詰め物）は、そこで並びが
-/// 終わったものとして読む。読めなければ `None`。
-fn decode_base64(src: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(src.len() * 3 / 4);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for &c in src {
-        if c == b'=' {
-            // 塊ごとの詰め物。ここで並びが終わるので、溜まりを捨てて続きを新しい並びとして読む。
-            if bits >= 6 {
-                return None;
-            }
-            (acc, bits) = (0, 0);
-            continue;
-        }
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        } as u32;
-        acc = (acc << 6) | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    if bits >= 6 {
-        return None;
-    }
-    Some(out)
-}
-
-// ---- PTY へ送る返事 ----
+// ---- PTY へ送る返事（バイト列はコーデックが書く） ----
 
 /// 通知が押された。`button` はボタンを押したときの番号（1 始まり）。
 /// `i=` の無い通知には、仕様どおり `i=0` で返す。
-pub fn activated(id: &str, button: Option<u32>) -> Vec<u8> {
-    let id = if id.is_empty() { "0" } else { id };
-    if !valid_id(id) {
-        return Vec::new();
-    }
-    match button {
-        Some(b) => format!("\x1b]99;i={id};{b}\x1b\\"),
-        None => format!("\x1b]99;i={id};\x1b\\"),
-    }
-    .into_bytes()
+pub(super) fn activated(id: &str, button: Option<u32>) -> Vec<u8> {
+    let mut out = Vec::new();
+    codec::write_activated(&mut out, id, button);
+    out
 }
 
 /// 通知が閉じられた（`c=1` の通知にだけ送る）。
-pub fn closed(id: &str) -> Vec<u8> {
-    let id = if id.is_empty() { "0" } else { id };
-    if !valid_id(id) {
-        return Vec::new();
-    }
-    format!("\x1b]99;i={id}:p=close;\x1b\\").into_bytes()
-}
-
-fn clean(s: &str) -> String {
-    s.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.' | '?'))
-        .collect()
-}
-
-fn list<T: AsRef<str>>(key: &str, items: &[T]) -> Option<String> {
-    let v: Vec<String> = items.iter().map(|s| clean(s.as_ref())).collect();
-    let v: Vec<&str> = v
-        .iter()
-        .map(String::as_str)
-        .filter(|s| !s.is_empty())
-        .collect();
-    (!v.is_empty()).then(|| format!("{key}={}", v.join(",")))
+pub(super) fn closed(id: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    codec::write_closed(&mut out, id);
+    out
 }
 
 /// `p=?` への返事。
-pub fn query_reply(id: &str, s: &NotificationSupport) -> Vec<u8> {
-    if !id.is_empty() && !valid_id(id) {
-        return Vec::new();
-    }
-    let urgencies: Vec<String> = s.urgencies.iter().map(u8::to_string).collect();
-    let parts: Vec<Option<String>> = vec![
-        list("a", &s.actions),
-        s.close_report.then(|| "c=1".to_string()),
-        list("o", &s.when).or_else(|| Some("o=always".to_string())),
-        list("p", &s.payloads),
-        list("s", &s.sounds),
-        list("t", &s.types),
-        list("u", &urgencies),
-        s.timeout.then(|| "w=1".to_string()),
-    ];
-    let body = parts.into_iter().flatten().collect::<Vec<_>>().join(":");
-    let head = if id.is_empty() {
-        "p=?".to_string()
-    } else {
-        format!("i={id}:p=?")
-    };
-    format!("\x1b]99;{head};{body}\x1b\\").into_bytes()
+pub(super) fn query_reply(id: &str, s: &NotificationSupport) -> Vec<u8> {
+    let mut out = Vec::new();
+    codec::write_query_reply(&mut out, id, s);
+    out
 }
 
 /// `p=alive` への返事。`ids` はまだ生きている通知の `i`。
-pub fn alive_reply(id: &str, ids: &[String]) -> Vec<u8> {
-    if !id.is_empty() && !valid_id(id) {
-        return Vec::new();
-    }
-    let ids: Vec<&str> = ids
-        .iter()
-        .map(String::as_str)
-        .filter(|i| valid_id(i))
-        .collect();
-    let head = if id.is_empty() {
-        "p=alive".to_string()
-    } else {
-        format!("i={id}:p=alive")
-    };
-    format!("\x1b]99;{head};{}\x1b\\", ids.join(",")).into_bytes()
+pub(super) fn alive_reply(id: &str, ids: &[String]) -> Vec<u8> {
+    let mut out = Vec::new();
+    codec::write_alive_reply(&mut out, id, ids);
+    out
 }
 
 #[cfg(test)]

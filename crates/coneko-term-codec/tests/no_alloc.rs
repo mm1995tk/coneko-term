@@ -105,6 +105,17 @@ impl Handler for Tally {
                 self.sequences += 1;
                 self.items += c.targets().count();
             }
+            // クリップボードと通知の命令も、中身を最後まで読む
+            Command::Clipboard(c) => {
+                self.sequences += 1;
+                self.items += usize::from(c.request().is_some());
+            }
+            Command::Notification(c) => {
+                self.sequences += 1;
+                if let Some(chunk) = c.chunk() {
+                    self.items += 1 + chunk.types().count() + chunk.icon_names().count();
+                }
+            }
             // kitty graphics は、動作で振り分けて値を読む（読むときにも確保しないことを確かめる）
             Command::Graphics(c) => {
                 self.sequences += 1;
@@ -154,6 +165,12 @@ fn decoding_does_not_allocate_after_warm_up() {
             .extend_from_slice(b"\x1b[?1;25;1049h\x1b[4l\x1b[?s\x1b[?1000;1006r\x1b=\x1b>\x1b[2+T");
         input.extend_from_slice(b"\x1b[>1;2:1:1:2:2;4:1:1:2:2;4;0 q\x1b[>30;2:1:2:3 q\x1b[>100 q");
         input.extend_from_slice(b"\x1b[>1u\x1b[<u\x1b[=5;2u\x1b[?u");
+        input.extend_from_slice(
+            b"\x1b]52;c;?\x07\x1b]52;p;aGk=\x1b\\\x1b]5522;type=wdata:mime=YQ==:id=x;aGk=\x07",
+        );
+        input.extend_from_slice(
+            b"\x1b]99;i=1:d=0:t=YQ==:n=Yg==:a=report;hi\x07\x1b]99;p=bogus;x\x07",
+        );
         input.extend_from_slice(
             b"\x1b_Ga=T,i=1,f=100,z=-1,m=1;iVBORw0KGgo=\x1b\\\x1b_Gm=0;AAAA\x1b\\",
         );
