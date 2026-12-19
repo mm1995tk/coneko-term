@@ -44,14 +44,8 @@ pub enum PositionForm {
     Decxcpr,
 }
 
-/// モードの名前空間。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModeKind {
-    /// ANSI のモード（SM・RM の番号）。
-    Ansi,
-    /// DEC の私用のモード（`?` の付いた番号）。
-    Private,
-}
+/// モードの名前空間（[`crate::mode::Kind`] と同じ型）。
+pub use crate::mode::Kind as ModeKind;
 
 /// DECRQM で問い合わせたモード。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

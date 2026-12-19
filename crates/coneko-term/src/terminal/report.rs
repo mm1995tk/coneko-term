@@ -7,6 +7,7 @@
 use super::State;
 use crate::work;
 use coneko_term_codec::colour_stack::{self, Function, Syntax};
+use coneko_term_codec::mode::Mode;
 use coneko_term_codec::report::{self, DeviceStatus, PositionForm, Query, Reply};
 
 /// Primary DA で名乗る属性。VT100 に Advanced Video Option を付けたもの（1 と 2）。
@@ -33,7 +34,7 @@ impl State {
             Query::CursorPosition(form) => self.cursor_position(form),
             Query::Mode(query) => Reply::Mode {
                 query,
-                status: self.mode_status(query.kind, query.number),
+                status: self.mode_status(Mode::from_number(query.kind, query.number)),
             },
         };
         let mut out = Vec::new();

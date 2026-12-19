@@ -132,7 +132,7 @@ use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
 use coneko_term_codec::cursor::{self, Motion};
 use coneko_term_codec::erase::{self, InLine, InPage};
 use coneko_term_codec::prompt::{self, PromptMark};
-use coneko_term_codec::report::{ModeKind, ModeStatus};
+use coneko_term_codec::scroll;
 use std::collections::VecDeque;
 use unicode_width::UnicodeWidthChar;
 
@@ -1431,182 +1431,7 @@ impl State {
         self.push_program_status(gone);
     }
 
-    /// 主画面と代替画面を切り替える。カーソルの位置は引き継ぐ（xterm.js と同じ）。
-    fn switch_screen(&mut self, alt: bool) {
-        if self.screen.is_alt_screen() == alt {
-            return;
-        }
-        let c = self.screen.cursor();
-        if alt {
-            self.screen.enter_alt_screen();
-        } else {
-            self.screen.leave_alt_screen();
-        }
-        self.screen.set_cursor(c.x, c.y);
-    }
-
-    /// SM・RM（`private` が偽）と DECSET・DECRST（真）。
-    fn set_mode(&mut self, private: bool, mode: u32, on: bool) {
-        if !private {
-            match mode {
-                4 => self.screen.insert_mode = on,
-                20 => self.modes.linefeed_newline = on,
-                _ => {}
-            }
-            return;
-        }
-        match mode {
-            1 => self.modes.application_cursor_keys = on,
-            6 => {
-                self.modes.origin = on;
-                self.home_cursor();
-            }
-            7 => self.screen.wraparound = on,
-            9 => self.set_mouse_protocol(MouseProtocol::X10, on),
-            12 => self.screen.cursor_blinking = on,
-            25 => self.screen.cursor_visible = on,
-            45 => self.modes.reverse_wraparound = on,
-            47 | 1047 => self.switch_screen(on),
-            1048 => {
-                if on {
-                    self.save_cursor();
-                } else {
-                    self.restore_cursor();
-                }
-            }
-            1049 => {
-                if on {
-                    if !self.screen.is_alt_screen() {
-                        self.save_cursor();
-                    }
-                    self.switch_screen(true);
-                } else if self.screen.is_alt_screen() {
-                    self.switch_screen(false);
-                    self.restore_cursor();
-                }
-            }
-            66 => self.modes.application_keypad = on,
-            1000 => self.set_mouse_protocol(MouseProtocol::Vt200, on),
-            1002 => self.set_mouse_protocol(MouseProtocol::Drag, on),
-            1003 => self.set_mouse_protocol(MouseProtocol::Any, on),
-            1004 => self.modes.send_focus = on,
-            1005 => self.set_mouse_encoding(MouseEncoding::Utf8, on),
-            1006 => self.set_mouse_encoding(MouseEncoding::Sgr, on),
-            1015 => self.set_mouse_encoding(MouseEncoding::Urxvt, on),
-            1016 => self.set_mouse_encoding(MouseEncoding::SgrPixels, on),
-            2004 => self.modes.bracketed_paste = on,
-            2026 => self.modes.synchronized_output = on,
-            5522 => self.modes.clipboard_paste_events = on,
-            _ => {}
-        }
-    }
-
-    fn set_mouse_protocol(&mut self, p: MouseProtocol, on: bool) {
-        self.modes.mouse_protocol = if on { p } else { MouseProtocol::None };
-    }
-
-    fn set_mouse_encoding(&mut self, e: MouseEncoding, on: bool) {
-        self.modes.mouse_encoding = if on { e } else { MouseEncoding::Default };
-    }
-
-    /// 副作用の無いモード（`CSI ? s` に番号が無いときの対象）。DECOM（6）はカーソルを動かし、
-    /// 47・1047・1048・1049 は画面とカーソルを動かすので入れない。
-    const SIDE_EFFECT_FREE_MODES: [u32; 18] = [
-        1, 7, 9, 12, 25, 45, 66, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 2004, 2026, 5522,
-    ];
-
-    /// XTSAVE（`CSI ? Pm s`）。番号を並べたら、そのモードを保存する。kitty の拡張で、番号が無いときは
-    /// 副作用の無いモードをすべて保存する。保存は 1 つのモードに 1 つで、保存し直すと置き換わる。
-    /// 画面を切り替えるモード（47・1047・1048・1049）と、知らないモードは無視する。
-    fn save_modes(&mut self, params: &Params) {
-        let list: Vec<u32> = if params.is_empty() {
-            Self::SIDE_EFFECT_FREE_MODES.to_vec()
-        } else {
-            params.iter().map(|p| p[0]).collect()
-        };
-        for m in list {
-            if matches!(m, 47 | 1047 | 1048 | 1049) {
-                continue;
-            }
-            match self.mode_status(ModeKind::Private, m) {
-                ModeStatus::Set => self.saved_modes.insert(m, true),
-                ModeStatus::Reset => self.saved_modes.insert(m, false),
-                _ => continue,
-            };
-        }
-    }
-
-    /// XTRESTORE（`CSI ? Pm r`）。番号を並べたら、保存してあるそのモードを戻す。kitty の拡張で、番号が
-    /// 無いときは保存してあるモードをすべて戻す。保存していないモードは触らない。
-    fn restore_modes(&mut self, params: &Params) {
-        let list: Vec<u32> = if params.is_empty() {
-            self.saved_modes.keys().copied().collect()
-        } else {
-            params.iter().map(|p| p[0]).collect()
-        };
-        let wanted: Vec<(u32, bool)> = list
-            .into_iter()
-            .filter_map(|m| self.saved_modes.get(&m).map(|&on| (m, on)))
-            .filter(|&(m, on)| {
-                self.mode_status(ModeKind::Private, m)
-                    != if on {
-                        ModeStatus::Set
-                    } else {
-                        ModeStatus::Reset
-                    }
-            })
-            .collect();
-        // マウスの報告の種類は互いに打ち消し合うので、解除を先に、設定を後にする。
-        for on in [false, true] {
-            for &(m, _) in wanted.iter().filter(|(_, o)| *o == on) {
-                self.set_mode(true, m, on);
-            }
-        }
-    }
-
-    /// モードの状態（DECRQM の返答と XTSAVE が使う）。知らないモードは [`ModeStatus::NotRecognized`]。
-    fn mode_status(&self, kind: ModeKind, mode: u32) -> ModeStatus {
-        let m = &self.modes;
-        let v = if kind == ModeKind::Ansi {
-            match mode {
-                4 => self.screen.insert_mode,
-                20 => m.linefeed_newline,
-                _ => return ModeStatus::NotRecognized,
-            }
-        } else {
-            match mode {
-                1 => m.application_cursor_keys,
-                6 => m.origin,
-                7 => self.screen.wraparound,
-                9 => m.mouse_protocol == MouseProtocol::X10,
-                12 => self.screen.cursor_blinking,
-                25 => self.screen.cursor_visible,
-                45 => m.reverse_wraparound,
-                47 | 1047 | 1049 => self.screen.is_alt_screen(),
-                // 1048 は保存の操作で、状態ではない。
-                66 => m.application_keypad,
-                1000 => m.mouse_protocol == MouseProtocol::Vt200,
-                1002 => m.mouse_protocol == MouseProtocol::Drag,
-                1003 => m.mouse_protocol == MouseProtocol::Any,
-                1004 => m.send_focus,
-                1005 => m.mouse_encoding == MouseEncoding::Utf8,
-                1006 => m.mouse_encoding == MouseEncoding::Sgr,
-                1015 => m.mouse_encoding == MouseEncoding::Urxvt,
-                1016 => m.mouse_encoding == MouseEncoding::SgrPixels,
-                2004 => m.bracketed_paste,
-                2026 => m.synchronized_output,
-                5522 => m.clipboard_paste_events,
-                _ => return ModeStatus::NotRecognized,
-            }
-        };
-        if v {
-            ModeStatus::Set
-        } else {
-            ModeStatus::Reset
-        }
-    }
-
-    /// SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE と kitty のキーボードのフラグ。扱ったら真。
+    /// kitty のキーボードのフラグ（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）。扱ったら真。
     fn mode_or_query(
         &mut self,
         params: &Params,
@@ -1616,13 +1441,6 @@ impl State {
     ) -> bool {
         let first = raw(params, 0).unwrap_or(0);
         match (marker, intermediates, action) {
-            (None | Some(b'?'), [], b'h' | b'l') => {
-                for p in params {
-                    self.set_mode(marker.is_some(), p[0], action == b'h');
-                }
-            }
-            (Some(b'?'), [], b's') => self.save_modes(params),
-            (Some(b'?'), [], b'r') => self.restore_modes(params),
             (Some(b'>'), [], b'u') => self.active_keyboard_flags_mut().push(first),
             (Some(b'<'), [], b'u') => {
                 let n = if first == 0 { 1 } else { first as usize };
@@ -1783,6 +1601,11 @@ impl Handler for State {
             Command::Erase(command) => self.erase(command),
             Command::Report(command) => self.report(command),
             Command::ColourStack(command) => self.colour_stack(command),
+            Command::Rendition(command) => self.rendition(command),
+            Command::Rect(command) => self.rect(command),
+            Command::Mode(command) => self.mode(command),
+            Command::MultiCursor(command) => self.multi_cursor(command),
+            Command::Scroll(command) => self.scroll(command),
             Command::Raw(Raw::Esc {
                 intermediates,
                 final_byte,
@@ -1841,8 +1664,6 @@ impl State {
             ([], b'H') => self.screen.set_tab_stop(),
             ([], b'M') => self.screen.reverse_index(),
             ([], b'c') => self.full_reset(),
-            ([], b'=') => self.modes.application_keypad = true,
-            ([], b'>') => self.modes.application_keypad = false,
             ([b'#'], b'8') => self.screen.fill_with('E'),
             _ => {}
         }
@@ -1910,6 +1731,14 @@ impl State {
         match command.function {
             erase::Function::InPage(range) => self.erase_in_display(range),
             erase::Function::InLine(range) => self.erase_in_line(range),
+        }
+    }
+
+    // `csi_dispatch` から移した kitty の unscroll。仕事量も、そこで数えていたのと同じく 1 回数える。
+    fn scroll(&mut self, command: scroll::Command<'_>) {
+        self.charge(work::DISPATCH);
+        match command.function {
+            scroll::Function::Unscroll(n) => self.screen.unscroll(n as usize),
         }
     }
 
@@ -1984,39 +1813,12 @@ impl State {
         if self.mode_or_query(params, intermediates, marker, action) {
             return;
         }
-        if marker == Some(b'>') && intermediates == b" " {
-            if action == b'q' {
-                self.multi_cursor(params);
-            }
-            return;
-        }
         if marker.is_some() {
             return;
         }
         if intermediates == b" " {
             if action == b'q' {
                 self.set_cursor_style(raw(params, 0).unwrap_or(0));
-            }
-            return;
-        }
-        if intermediates == b"$" {
-            match action {
-                b'r' => self.deccara(params, false),
-                b't' => self.deccara(params, true),
-                _ => {}
-            }
-            return;
-        }
-        if intermediates == b"*" {
-            if action == b'x' {
-                self.decsace(params);
-            }
-            return;
-        }
-        if intermediates == b"+" {
-            // kitty unscrolling。SD に似ているが、空きにスクロールバックの行を戻す。
-            if action == b'T' && params.len() <= 1 {
-                self.screen.unscroll(arg(params, 0, 1));
             }
             return;
         }
@@ -2048,11 +1850,6 @@ impl State {
                         left: n.min(MAX_REPEAT),
                     });
                 }
-            }
-            b'm' => {
-                let mut pen = self.screen.pen;
-                sgr::apply(&mut pen, params);
-                self.screen.pen = pen;
             }
             b's' if params.is_empty() => self.save_cursor(),
             b'u' if params.is_empty() => self.restore_cursor(),

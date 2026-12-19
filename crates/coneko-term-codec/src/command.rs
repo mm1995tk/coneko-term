@@ -23,7 +23,10 @@
 //! 扱い忘れをコンパイラーが見つけられるようにするため（この crate の版は、本体から `=X.Y.Z` で固定されている）。
 
 use crate::parser::{Params, Parser, Perform};
-use crate::{charset, colour, colour_stack, cursor, erase, prompt, report};
+use crate::{
+    charset, colour, colour_stack, cursor, erase, mode, multi_cursor, prompt, rect, rendition,
+    report, scroll,
+};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +50,16 @@ pub enum Command<'a> {
     Report(report::Command<'a>),
     /// 色の積み上げ（XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS・OSC 30001・OSC 30101）。
     ColourStack(colour_stack::Command<'a>),
+    /// SGR（字の属性）。
+    Rendition(rendition::Command<'a>),
+    /// 矩形の範囲の属性（DECCARA・DECRARA・DECSACE）。
+    Rect(rect::Command<'a>),
+    /// モードの切り替えと保存・復元（SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM）。
+    Mode(mode::Command<'a>),
+    /// kitty の追加のカーソル（`CSI > Ps ; … SP q`）。
+    MultiCursor(multi_cursor::Command<'a>),
+    /// 画面のスクロール（kitty の unscroll）。
+    Scroll(scroll::Command<'a>),
     /// まだ型を割り当てていない（未移行・未知の）シーケンスを、構文のまま。
     Raw(Raw<'a>),
 }
@@ -233,6 +246,9 @@ fn esc(intermediates: &[u8], final_byte: u8) -> Command<'_> {
     if let Some(c) = cursor::from_esc(intermediates, final_byte) {
         return Command::Cursor(c);
     }
+    if let Some(c) = mode::from_esc(intermediates, final_byte) {
+        return Command::Mode(c);
+    }
     Command::Raw(Raw::Esc {
         intermediates,
         final_byte,
@@ -246,6 +262,10 @@ fn csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Command<'a> {
+    // SGR は多いので先に見る（どの機能の関数も、受けるキーは重ならない）
+    if let Some(c) = rendition::from_csi(params, intermediates, marker, action) {
+        return Command::Rendition(c);
+    }
     if let Some(c) = erase::from_csi(params, intermediates, marker, action) {
         return Command::Erase(c);
     }
@@ -257,6 +277,18 @@ fn csi<'a>(
     }
     if let Some(c) = cursor::from_csi(params, intermediates, marker, action) {
         return Command::Cursor(c);
+    }
+    if let Some(c) = mode::from_csi(params, intermediates, marker, action) {
+        return Command::Mode(c);
+    }
+    if let Some(c) = rect::from_csi(params, intermediates, marker, action) {
+        return Command::Rect(c);
+    }
+    if let Some(c) = multi_cursor::from_csi(params, intermediates, marker, action) {
+        return Command::MultiCursor(c);
+    }
+    if let Some(c) = scroll::from_csi(params, intermediates, marker, action) {
+        return Command::Scroll(c);
     }
     Command::Raw(Raw::Csi {
         params,
