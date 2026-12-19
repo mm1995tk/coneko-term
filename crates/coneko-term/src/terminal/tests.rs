@@ -334,6 +334,35 @@ fn el_modes() {
     assert_eq!(text(&t, 0), "AAAAA");
 }
 
+/// 定義に無い値（ED の 4、EL の 3・22）と、私用の印のある DECSED・DECSEL は、画面もスクロールバックも変えない。
+#[test]
+fn erase_with_unknown_values_changes_nothing() {
+    for seq in [
+        "\x1b[4J", "\x1b[3K", "\x1b[22K", "\x1b[?2J", "\x1b[?2K", "\x1b[2$J",
+    ] {
+        let mut t = term(3, 5);
+        w(&mut t, "AAAAA\r\nBBBBB\r\nCCCCC\r\nDDDDD\x1b[2;3H");
+        assert_eq!(t.screen().scrollback_len(), 1);
+        w(&mut t, seq);
+        assert_eq!(lines(&t), vec!["BBBBB", "CCCCC", "DDDDD"], "{seq:?}");
+        assert_eq!(t.screen().scrollback_len(), 1, "{seq:?}");
+        assert_eq!(pos(&t), (2, 1), "{seq:?}");
+    }
+}
+
+/// 値は最初のパラメーターの最初の値で決まる（2 つ目以降のパラメーターとサブパラメーターは使わない）。
+#[test]
+fn erase_uses_only_the_first_value() {
+    for seq in ["\x1b[2;5J", "\x1b[2:1J"] {
+        let mut t = filled();
+        w(&mut t, seq);
+        assert_eq!(lines(&t), vec!["", "", ""], "{seq:?}");
+    }
+    let mut t = filled();
+    w(&mut t, "\x1b[;1K");
+    assert_eq!(text(&t, 1), "BB");
+}
+
 #[test]
 fn ech_erases_without_moving() {
     let mut t = filled();

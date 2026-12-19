@@ -75,9 +75,11 @@ impl Handler for Tally {
                 self.sequences += 1;
                 self.requests += c.requests().count();
             }
-            Command::Charset(_) | Command::Cursor(_) | Command::Prompt(_) | Command::Raw(_) => {
-                self.sequences += 1
-            }
+            Command::Charset(_)
+            | Command::Cursor(_)
+            | Command::Prompt(_)
+            | Command::Erase(_)
+            | Command::Raw(_) => self.sequences += 1,
         }
     }
 }
@@ -94,6 +96,7 @@ fn decoding_does_not_allocate_after_warm_up() {
         input.extend_from_slice(
             b"\x1b]104\x07\x1b]21;foreground=?;cursor;a\xffb=1;visual_bell=\x07",
         );
+        input.extend_from_slice(b"\x1b[2J\x1b[K\x1b[2;5:1J");
     }
     let mut decoder = Decoder::new();
     let mut tally = Tally::default();

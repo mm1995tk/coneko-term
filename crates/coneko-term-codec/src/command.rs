@@ -12,6 +12,7 @@
 //! 1. この crate に機能のモジュールを作り、「構文 → `Option<型>`」の関数と型を置く
 //!    （例: `charset::from_esc(intermediates, final_byte) -> Option<charset::Command>`）。
 //!    定義に無い入力は `None` を返す。
+//!    命令は、元の構文に戻せる形（元の終端バイト・中身・パラメーター）を持つ（テストで、パーサーの結果と 1 対 1 で比べるため）。
 //! 2. [`Command`] に、その機能の variant を 1 つ足す（例: `Charset(charset::Command)`）。
 //! 3. このモジュールの型を割り当てる関数（`control`・`esc`・`csi`・`osc`・`dcs`・`apc`）の先頭に、
 //!    「`Some` ならその variant を返す」行を 1 つ足す。`None` なら下へ進み、最後は [`Command::Control`] か
@@ -22,7 +23,7 @@
 //! 扱い忘れをコンパイラーが見つけられるようにするため（この crate の版は、本体から `=X.Y.Z` で固定されている）。
 
 use crate::parser::{Params, Parser, Perform};
-use crate::{charset, colour, cursor, prompt};
+use crate::{charset, colour, cursor, erase, prompt};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +40,8 @@ pub enum Command<'a> {
     Prompt(prompt::Command<'a>),
     /// 色の設定・問い合わせ・既定に戻す命令（OSC 4・10〜12・104・110〜112・21）。
     Colour(colour::Command<'a>),
+    /// 行と画面の消去（ED・EL）。
+    Erase(erase::Command<'a>),
     /// まだ型を割り当てていない（未移行・未知の）シーケンスを、構文のまま。
     Raw(Raw<'a>),
 }
@@ -235,6 +238,9 @@ fn csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Command<'a> {
+    if let Some(c) = erase::from_csi(params, intermediates, marker, action) {
+        return Command::Erase(c);
+    }
     Command::Raw(Raw::Csi {
         params,
         intermediates,

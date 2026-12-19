@@ -7,6 +7,7 @@
 //! - [`command`]: パーサーが分けたものを型付きの命令（[`command::Command`]）にして、1 つずつ渡す入口。
 //! - [`charset`] は、文字集合の指定と使用枠の選択の命令。
 //! - [`cursor`] は、カーソルの命令（保存と復元）。
+//! - [`erase`] は、行と画面の消去の命令（ED・EL）。
 //! - [`prompt`] は、シェル連携のプロンプトの印（OSC 133）。
 //! - [`colour`] は、色の設定・問い合わせ・既定に戻す命令と、その返答の書き出し。
 //!
@@ -19,6 +20,7 @@ pub mod charset;
 pub mod colour;
 pub mod command;
 pub mod cursor;
+pub mod erase;
 mod osc;
 pub mod parser;
 pub mod prompt;

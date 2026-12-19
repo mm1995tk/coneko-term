@@ -2,11 +2,12 @@
 
 use super::*;
 use crate::charset::{Designation, GraphicSet, LockingShift};
+use crate::erase::{Function, InLine, InPage};
 use crate::parser::{Params, Parser, Perform};
 use crate::prompt::PromptMark;
-use crate::{charset, colour, cursor, prompt, test_inputs};
+use crate::{charset, colour, cursor, erase, prompt, test_inputs};
 use terminal_control_functions::dec::EscFinal;
-use terminal_control_functions::ecma48::{IndependentControl, C0};
+use terminal_control_functions::ecma48::{ControlSequence, IndependentControl, C0};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Ev {
@@ -25,6 +26,10 @@ enum Ev {
         data: Vec<u8>,
         bell: bool,
         requests: String,
+    },
+    Erase {
+        function: Function,
+        params: Vec<Vec<u32>>,
     },
     Esc(Vec<u8>, u8),
     Csi {
@@ -68,6 +73,10 @@ impl Handler for Rec {
                 data: c.data().to_vec(),
                 bell: c.terminator() == colour::Terminator::Bel,
                 requests: format!("{:?}", c.requests().collect::<Vec<_>>()),
+            },
+            Command::Erase(c) => Ev::Erase {
+                function: c.function,
+                params: groups(c.params),
             },
             Command::Raw(raw) => match raw {
                 Raw::Esc {
@@ -327,6 +336,8 @@ fn cursor_save_and_restore() {
 
 /// 型を割り当てた命令を、パーサーが分けたときの構文に戻す（[`Parser`] の結果と比べるため）。
 /// 値は規格定義の crate から作る（バイトのリテラルの期待値は、上の各テストに書く）。
+/// 型を割り当てた命令は、元の構文に戻せる形（元の終端バイト・中身・パラメーター）を持つので、
+/// 戻したものはパーサーの結果と 1 対 1 で一致する。
 fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
     evs.into_iter()
         .map(|ev| match ev {
@@ -343,6 +354,15 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
             Ev::Cursor(cursor::Command::Restore) => Ev::Esc(vec![], EscFinal::Decrc.byte()),
             Ev::Prompt { data, bell, .. } => Ev::Osc(data, bell),
             Ev::Colour { data, bell, .. } => Ev::Osc(data, bell),
+            Ev::Erase { function, params } => Ev::Csi {
+                params,
+                inter: vec![],
+                marker: None,
+                action: match function {
+                    Function::InPage(_) => ControlSequence::Ed.key().final_byte,
+                    Function::InLine(_) => ControlSequence::El.key().final_byte,
+                },
+            },
             ev => ev,
         })
         .collect()
@@ -385,6 +405,95 @@ fn at_most_one_feature_claims_a_sequence() {
         ];
         assert!(claims.iter().filter(|&&c| c).count() <= 1, "{data:?}");
     }
+    // CSI の機能の関数。今は `erase` だけ。CSI に型を割り当てる機能を足したら、ここにも足す。
+    let params = Params::default();
+    for marker in [None, Some(b'?'), Some(b'>')] {
+        for intermediates in [&b""[..], b" ", b"$"] {
+            for action in 0x40..=0x7E {
+                let claims = [erase::from_csi(&params, intermediates, marker, action).is_some()];
+                assert!(
+                    claims.iter().filter(|&&c| c).count() <= 1,
+                    "{marker:?} {intermediates:?} {action:#x}"
+                );
+            }
+        }
+    }
+}
+
+fn erase_ev(function: Function, params: &[&[u32]]) -> Ev {
+    Ev::Erase {
+        function,
+        params: params.iter().map(|p| p.to_vec()).collect(),
+    }
+}
+
+#[test]
+fn erase_in_page_values() {
+    let page = Function::InPage;
+    assert_eq!(
+        decode_all_splits(b"\x1b[J\x1b[0J\x1b[1J\x1b[2J\x1b[3J\x1b[22J\x1b[4J"),
+        vec![
+            erase_ev(page(InPage::ToEnd), &[]),
+            erase_ev(page(InPage::ToEnd), &[&[0]]),
+            erase_ev(page(InPage::FromStart), &[&[1]]),
+            erase_ev(page(InPage::All), &[&[2]]),
+            erase_ev(page(InPage::SavedLines), &[&[3]]),
+            erase_ev(page(InPage::ScrollbackThenAll), &[&[22]]),
+            erase_ev(page(InPage::Other(4)), &[&[4]]),
+        ]
+    );
+}
+
+#[test]
+fn erase_in_line_values() {
+    let line = Function::InLine;
+    assert_eq!(
+        decode_all_splits(b"\x1b[K\x1b[0K\x1b[1K\x1b[2K\x1b[3K\x1b[22K"),
+        vec![
+            erase_ev(line(InLine::ToEnd), &[]),
+            erase_ev(line(InLine::ToEnd), &[&[0]]),
+            erase_ev(line(InLine::FromStart), &[&[1]]),
+            erase_ev(line(InLine::All), &[&[2]]),
+            erase_ev(line(InLine::Other(3)), &[&[3]]),
+            erase_ev(line(InLine::Other(22)), &[&[22]]),
+        ]
+    );
+}
+
+/// 値は最初のパラメーターの最初の値だけで決まる。元のパラメーターはそのまま残る。
+#[test]
+fn erase_uses_first_value_and_keeps_params() {
+    let page = Function::InPage;
+    assert_eq!(
+        decode_all_splits(b"\x1b[;J\x1b[2;5J\x1b[2:1J\x1b[99999999999J\x1b[;2K"),
+        vec![
+            erase_ev(page(InPage::ToEnd), &[&[0], &[0]]),
+            erase_ev(page(InPage::All), &[&[2], &[5]]),
+            erase_ev(page(InPage::All), &[&[2, 1]]),
+            erase_ev(page(InPage::Other(u32::MAX)), &[&[u32::MAX]]),
+            erase_ev(Function::InLine(InLine::ToEnd), &[&[0], &[2]]),
+        ]
+    );
+}
+
+/// 私用の印か中間バイトのあるもの（DECSED・DECSEL など）は、型を割り当てない。
+#[test]
+fn erase_with_marker_or_intermediate_stays_raw() {
+    let csi = |params: Vec<Vec<u32>>, inter: &[u8], marker, action| Ev::Csi {
+        params,
+        inter: inter.to_vec(),
+        marker,
+        action,
+    };
+    assert_eq!(
+        decode_all_splits(b"\x1b[?2J\x1b[?2K\x1b[2$J\x1b[>K"),
+        vec![
+            csi(vec![vec![2]], b"", Some(b'?'), b'J'),
+            csi(vec![vec![2]], b"", Some(b'?'), b'K'),
+            csi(vec![vec![2]], b"$", None, b'J'),
+            csi(vec![], b"", Some(b'>'), b'K'),
+        ]
+    );
 }
 
 #[test]

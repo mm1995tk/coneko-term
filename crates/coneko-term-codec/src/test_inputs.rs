@@ -22,6 +22,8 @@ pub(crate) fn fixed() -> Vec<&'static [u8]> {
         b"\x1b[1;31m",
         b"\x1b[38:2::255:0:0m",
         b"\x1b[?25h",
+        b"\x1b[J\x1b[0J\x1b[;J\x1b[2;5J\x1b[2:1J\x1b[22J\x1b[4J\x1b[?2J",
+        b"\x1b[K\x1b[1K\x1b[3K\x1b[22K\x1b[?2K\x1b[2$K",
         b"\x1b[2 q",
         b"\x1b[?1$p",
         b"\x1b[1?2;3mA",
@@ -55,7 +57,7 @@ impl XorShift {
 
 /// 制御のバイトに寄せたランダムな入力。半分のバイトを `SPECIAL` から選ぶ。
 pub(crate) fn random(seed: u64, len: usize) -> Vec<u8> {
-    const SPECIAL: &[u8] = b"\x1b\x18\x1a\x07\x9c\x90\x9b\x9d\x98\x9e\x9f[]P_X^\\;:?><= 0123456789mHqG\xe3\xe1\x85\xf0\xf4\xc0\xff\x7f\x00\n";
+    const SPECIAL: &[u8] = b"\x1b\x18\x1a\x07\x9c\x90\x9b\x9d\x98\x9e\x9f[]P_X^\\;:?><= 0123456789mHqGJK\xe3\xe1\x85\xf0\xf4\xc0\xff\x7f\x00\n";
     let mut rng = XorShift(seed);
     (0..len)
         .map(|_| {

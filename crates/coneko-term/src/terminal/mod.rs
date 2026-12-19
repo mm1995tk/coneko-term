@@ -123,6 +123,7 @@ use coneko_term_codec::charset;
 use coneko_term_codec::colour::{self, ControlReply, Query, Request};
 use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
 use coneko_term_codec::cursor;
+use coneko_term_codec::erase::{self, InLine, InPage};
 use coneko_term_codec::prompt::{self, PromptMark};
 use std::collections::VecDeque;
 use unicode_width::UnicodeWidthChar;
@@ -1140,24 +1141,24 @@ impl State {
         self.last_char = Some(c);
     }
 
-    fn erase_in_display(&mut self, mode: u32) {
+    fn erase_in_display(&mut self, range: InPage) {
         let c = self.screen.cursor();
         let (rows, cols) = (self.screen.rows(), self.screen.cols());
-        match mode {
-            0 => {
+        match range {
+            InPage::ToEnd => {
                 self.screen.erase_cells(c.y, c.x, cols);
                 for y in c.y + 1..rows {
                     self.screen.erase_cells(y, 0, cols);
                 }
             }
-            1 => {
+            InPage::FromStart => {
                 for y in 0..c.y {
                     self.screen.erase_cells(y, 0, cols);
                 }
                 self.screen.erase_cells(c.y, 0, c.x + 1);
             }
-            2 | 22 => {
-                if mode == 22 {
+            InPage::All | InPage::ScrollbackThenAll => {
+                if range == InPage::ScrollbackThenAll {
                     // kitty: 先に画面の内容（字と画像）をスクロールバックへ移す
                     self.screen.move_to_scrollback();
                 }
@@ -1167,22 +1168,22 @@ impl State {
                     self.screen.erase_cells(y, 0, cols);
                 }
             }
-            3 => {
+            InPage::SavedLines => {
                 self.clear_extra_cursors();
                 self.screen.clear_scrollback();
             }
-            _ => {}
+            InPage::Other(_) => {}
         }
     }
 
-    fn erase_in_line(&mut self, mode: u32) {
+    fn erase_in_line(&mut self, range: InLine) {
         let c = self.screen.cursor();
         let cols = self.screen.cols();
-        match mode {
-            0 => self.screen.erase_cells(c.y, c.x, cols),
-            1 => self.screen.erase_cells(c.y, 0, c.x + 1),
-            2 => self.screen.erase_cells(c.y, 0, cols),
-            _ => {}
+        match range {
+            InLine::ToEnd => self.screen.erase_cells(c.y, c.x, cols),
+            InLine::FromStart => self.screen.erase_cells(c.y, 0, c.x + 1),
+            InLine::All => self.screen.erase_cells(c.y, 0, cols),
+            InLine::Other(_) => {}
         }
     }
 
@@ -1805,6 +1806,7 @@ impl Handler for State {
             Command::Cursor(command) => self.cursor(command),
             Command::Prompt(command) => self.prompt(command),
             Command::Colour(command) => self.colour(command),
+            Command::Erase(command) => self.erase(command),
             Command::Raw(Raw::Esc {
                 intermediates,
                 final_byte,
@@ -1884,6 +1886,16 @@ impl State {
         match command {
             cursor::Command::Save => self.save_cursor(),
             cursor::Command::Restore => self.restore_cursor(),
+        }
+    }
+
+    // `csi_dispatch` から移した ED・EL。仕事量も、そこで数えていたのと同じく 1 回数える。
+    // 値の解釈はコーデックで済んでいるので、`command.params` は読まない。
+    fn erase(&mut self, command: erase::Command<'_>) {
+        self.charge(work::DISPATCH);
+        match command.function {
+            erase::Function::InPage(range) => self.erase_in_display(range),
+            erase::Function::InLine(range) => self.erase_in_line(range),
         }
     }
 
@@ -2015,8 +2027,6 @@ impl State {
             b'G' | b'`' => self.move_cursor_to(n - 1, c.y),
             b'H' | b'f' => self.move_cursor_to(arg(params, 1, 1) - 1, self.row_from_param(n)),
             b'd' => self.move_cursor_to(c.x, self.row_from_param(n)),
-            b'J' => self.erase_in_display(raw(params, 0).unwrap_or(0)),
-            b'K' => self.erase_in_line(raw(params, 0).unwrap_or(0)),
             b'X' => self.screen.erase_cells(c.y, c.x, c.x.saturating_add(n)),
             b'@' => self.screen.insert_cells(n),
             b'P' => self.screen.delete_cells(n),
