@@ -15,6 +15,8 @@ The first goal is that shijimi-editor's GUI works with coneko-term as it does wi
 ## Packages
 
 - crate `coneko-term` (`coneko_term` in code): the core, in `crates/coneko-term`.
+- crate `coneko-term-codec` (`coneko_term_codec` in code): the conversion between terminal bytes and the typed commands of coneko-term, in `crates/coneko-term-codec`. Used by the core.
+- crate `terminal-control-functions` (`terminal_control_functions` in code): the identifiers and values of the external standards (ECMA-48, DEC, xterm, kitty), in `crates/terminal-control-functions`. `no_std`, with no dependencies. It holds only standard protocols, nothing specific to coneko-term.
 - npm package `coneko-term`: the WASM and the TypeScript types. The built `.wasm` is in the package, so it works with `npm --ignore-scripts`.
 
 ```ts

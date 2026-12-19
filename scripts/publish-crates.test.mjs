@@ -95,8 +95,8 @@ test("publish = false の末尾にコメントがあっても行ごと消す", (
   assert.equal(removePublishFalse('[package]\npublish = false # x\nname = "example"\n'), '[package]\nname = "example"\n');
 });
 
-// 実際のワークスペースもオフラインで調べる。規格定義とコーデックの公開設定は固定しない。
-test("実際の公開対象に本体が含まれ、WASM は含まれない", () => {
+// 実際のワークスペースもオフラインで調べる。
+test("実際の公開対象に本体・コーデック・外部規格の定義が含まれ、WASM は含まれない", () => {
   const meta = JSON.parse(
     execFileSync("cargo", ["metadata", "--no-deps", "--offline", "--format-version", "1"], {
       cwd: repo,
@@ -108,7 +108,9 @@ test("実際の公開対象に本体が含まれ、WASM は含まれない", () 
   assert.doesNotThrow(() => {
     result = cratesToPublish(meta);
   });
-  assert.ok(result.some((c) => c.name === "coneko-term"));
+  for (const name of ["coneko-term", "coneko-term-codec", "terminal-control-functions"]) {
+    assert.ok(result.some((c) => c.name === name), name);
+  }
   assert.ok(!result.some((c) => c.name === "coneko-term-wasm"));
 });
 

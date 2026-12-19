@@ -25,12 +25,8 @@ dependencies = [
 name = "coneko-term-codec"
 version = "0.2.5"
 dependencies = [
- "coneko-term-spec",
+ "terminal-control-functions",
 ]
-
-[[package]]
-name = "coneko-term-spec"
-version = "0.2.5"
 
 [[package]]
 name = "coneko-term-wasm"
@@ -74,6 +70,10 @@ dependencies = [
  "quote",
  "unicode-ident",
 ]
+
+[[package]]
+name = "terminal-control-functions"
+version = "0.2.5"
 
 [[package]]
 name = "unicode-ident"
