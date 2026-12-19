@@ -1,4 +1,4 @@
-//! Unicode placeholder（U+10EEEE）の読み取り。
+//! Unicode placeholder（[`PLACEHOLDER`] の字）の読み取り。
 //!
 //! 仕様の「Unicode placeholders」の節のとおり、画像の ID は前景色（256 色なら 8 ビット、
 //! 24 ビット色なら 24 ビット。3 つ目の結合文字が上位 8 ビット）、配置の番号は下線の色、
@@ -8,12 +8,12 @@
 //! として持つ。画面のコピー、組み直し、消去がほかの字と同じに働くため。画像は、画面を読む
 //! たびにセルから導き、[`PlacedImage`] にして返す（画面には保存しない）。
 
-use super::diacritics::DIACRITICS;
 use super::{Graphics, PlacedImage, Placement};
 use crate::screen::{Cell, Color, Content};
 
-/// placeholder の字。
-pub const PLACEHOLDER: char = '\u{10EEEE}';
+use coneko_term_codec::graphics::diacritic_number;
+/// placeholder の字。値は外部規格の定義（kitty graphics）のものを、コーデックから再公開する。
+pub use coneko_term_codec::graphics::PLACEHOLDER;
 
 /// 色が表す番号。既定の色は番号を持たない。
 fn color_number(c: Color) -> Option<u32> {
@@ -22,10 +22,6 @@ fn color_number(c: Color) -> Option<u32> {
         Color::Rgb(r, g, b) => Some(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)),
         _ => None,
     }
-}
-
-fn diacritic_index(c: char) -> Option<u32> {
-    DIACRITICS.iter().position(|&d| d == c).map(|i| i as u32)
 }
 
 /// 読み取ったセル 1 つ。
@@ -54,7 +50,7 @@ fn read_cell(cell: &Cell) -> Option<(u32, u32, [Option<u32>; 3])> {
     // 表にある字だけを数える（知らない結合文字は捨てる）。4 つ目以降も捨てる。
     for (slot, n) in marks
         .iter_mut()
-        .zip(text.chars().filter_map(diacritic_index))
+        .zip(text.chars().filter_map(diacritic_number))
     {
         *slot = Some(n);
     }

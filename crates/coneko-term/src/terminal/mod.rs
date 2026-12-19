@@ -131,6 +131,7 @@ use coneko_term_codec::colour::{self, ControlReply, Query, Request};
 use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
 use coneko_term_codec::cursor::{self, Motion};
 use coneko_term_codec::erase::{self, InLine, InPage};
+use coneko_term_codec::graphics;
 use coneko_term_codec::prompt::{self, PromptMark};
 use coneko_term_codec::scroll;
 use std::collections::VecDeque;
@@ -1606,6 +1607,7 @@ impl Handler for State {
             Command::Mode(command) => self.mode(command),
             Command::MultiCursor(command) => self.multi_cursor(command),
             Command::Scroll(command) => self.scroll(command),
+            Command::Graphics(command) => self.graphics_command(command),
             Command::Raw(Raw::Esc {
                 intermediates,
                 final_byte,
@@ -1627,7 +1629,10 @@ impl Handler for State {
                 action,
                 data,
             }) => self.dcs_dispatch(params, intermediates, marker, action, data),
-            Command::Raw(Raw::Apc { data }) => self.apc_dispatch(data),
+            // `G` 以外の APC は、仕事量を数えるだけ。
+            Command::Raw(Raw::Apc { data }) => {
+                self.charge(work::DISPATCH + work::cells(data.len()))
+            }
         }
     }
 }
@@ -1874,10 +1879,11 @@ impl State {
         self.charge(work::DISPATCH + work::cells(data.len()));
     }
 
-    fn apc_dispatch(&mut self, data: &[u8]) {
-        self.charge(work::DISPATCH + work::cells(data.len()));
+    /// kitty graphics の命令（APC `G`）。
+    fn graphics_command(&mut self, command: graphics::Command<'_>) {
+        self.charge(work::DISPATCH + work::cells(command.body_len()));
         let mut out = Vec::new();
-        self.graphics.apc(data, &mut out);
+        self.graphics.command(command, &mut out);
         if !out.is_empty() {
             self.reply_bytes(&out);
         }

@@ -1,7 +1,11 @@
 //! `a=p`・`a=T` の置き方の読み取りと、`a=d` の読み取り。
 
-use super::protocol::{lenient, num_key, signed, Fail, Reply, EINVAL};
+use super::protocol::{send, Fail, EINVAL};
 use super::{Graphics, Image, Placement};
+use coneko_term_codec::graphics::{
+    CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey, Keys, Numbered,
+    PlacementKind, Target,
+};
 
 /// 1 つの配置が使うセルの数の上限（行も列も）。
 const MAX_CELLS: u32 = 10_000;
@@ -79,25 +83,37 @@ impl PlaceKeys {
     }
 }
 
-pub(super) fn parse_keys(keys: &[(u8, &[u8])]) -> Result<PlaceKeys, Fail> {
-    let n = |key| num_key(keys, key).map_err(|_| (EINVAL, "invalid placement key"));
-    let z = match keys.iter().rev().find(|(k, _)| *k == b'z') {
-        None => 0,
-        Some((_, v)) => signed(v).ok_or((EINVAL, "invalid z-index"))?,
-    };
+/// 置き方を読む。読む順番（`z` が先）と誤りの文言は、返事を変えないために決まっている。
+pub(super) fn parse_keys(
+    image: Keys<'_, ImageKey>,
+    display: Keys<'_, DisplayKey>,
+) -> Result<PlaceKeys, Fail> {
+    const INVALID: Fail = (EINVAL, "invalid placement key");
+    let n = |key| display.number(key).map_err(|_| INVALID);
+    let z = display
+        .signed(DisplayKey::ZIndex)
+        .map_err(|_| (EINVAL, "invalid z-index"))?
+        .unwrap_or(0);
     Ok(PlaceKeys {
-        x: n(b'x')?.unwrap_or(0),
-        y: n(b'y')?.unwrap_or(0),
-        w: n(b'w')?.unwrap_or(0),
-        h: n(b'h')?.unwrap_or(0),
-        offset_x: n(b'X')?.unwrap_or(0),
-        offset_y: n(b'Y')?.unwrap_or(0),
-        cols: n(b'c')?.unwrap_or(0),
-        rows: n(b'r')?.unwrap_or(0),
+        x: n(DisplayKey::SourceLeft)?.unwrap_or(0),
+        y: n(DisplayKey::SourceTop)?.unwrap_or(0),
+        w: n(DisplayKey::SourceWidth)?.unwrap_or(0),
+        h: n(DisplayKey::SourceHeight)?.unwrap_or(0),
+        offset_x: n(DisplayKey::CellOffsetX)?.unwrap_or(0),
+        offset_y: n(DisplayKey::CellOffsetY)?.unwrap_or(0),
+        cols: n(DisplayKey::Columns)?.unwrap_or(0),
+        rows: n(DisplayKey::Rows)?.unwrap_or(0),
         z,
-        placement_id: n(b'p')?.unwrap_or(0),
-        no_move: n(b'C')? == Some(1),
-        virtual_placement: n(b'U')? == Some(1),
+        placement_id: image
+            .number(ImageKey::PlacementId)
+            .map_err(|_| INVALID)?
+            .unwrap_or(0),
+        // 規格に無い数（`C=2` など）は、既定（動かす）と同じに扱う。
+        no_move: display.cursor_movement().map_err(|_| INVALID)?
+            == Some(Numbered::Known(CursorMovement::Stay)),
+        // 規格に無い数（`U=2` など）は、既定（画面に置く）と同じに扱う。
+        virtual_placement: display.placement_kind().map_err(|_| INVALID)?
+            == Some(Numbered::Known(PlacementKind::Virtual)),
     })
 }
 
@@ -178,32 +194,39 @@ pub(super) fn resolve(
 
 impl Graphics {
     /// `a=p`。画像を ID か番号で引いて置く。返事はここで返す。
-    pub(super) fn place_command(&mut self, keys: &[(u8, &[u8])], reply: Reply, out: &mut Vec<u8>) {
-        let result = self.place_inner(keys, &reply);
+    pub(super) fn place_command(
+        &mut self,
+        image: Keys<'_, ImageKey>,
+        display: Keys<'_, DisplayKey>,
+        target: Target,
+        out: &mut Vec<u8>,
+    ) {
+        let result = self.place_inner(image, display, &target);
         match result {
             Ok((id, effect)) => {
                 self.effects.extend(effect);
-                reply.send(id, Ok(()), out);
+                send(&target, id, Ok(()), out);
             }
-            Err((id, f)) => reply.send(id, Err(f), out),
+            Err((id, f)) => send(&target, id, Err(f), out),
         }
     }
 
     fn place_inner(
         &mut self,
-        keys: &[(u8, &[u8])],
-        reply: &Reply,
+        keys: Keys<'_, ImageKey>,
+        display: Keys<'_, DisplayKey>,
+        target: &Target,
     ) -> Result<(u32, Option<Effect>), (u32, Fail)> {
-        if reply.id != 0 && reply.number != 0 {
+        if target.id != 0 && target.number != 0 {
             return Err((0, (EINVAL, "cannot specify both i and I")));
         }
-        if reply.id == 0 && reply.number != 0 {
+        if target.id == 0 && target.number != 0 {
             self.charge_number_lookup();
         }
-        let image = if reply.id != 0 {
-            self.get(reply.id)
-        } else if reply.number != 0 {
-            self.get_by_number(reply.number)
+        let image = if target.id != 0 {
+            self.get(target.id)
+        } else if target.number != 0 {
+            self.get_by_number(target.number)
         } else {
             return Err((0, (EINVAL, "image id or number is required")));
         };
@@ -211,7 +234,7 @@ impl Graphics {
         let Some(image) = image else {
             return Err((0, ("ENOENT", "image not found")));
         };
-        let k = parse_keys(keys).map_err(|f| (id, f))?;
+        let k = parse_keys(keys, display).map_err(|f| (id, f))?;
         let placement = resolve(image, &k, k.placement_id, self.cell_size).map_err(|f| (id, f))?;
         if k.is_virtual() {
             self.add_virtual(placement);
@@ -226,52 +249,45 @@ impl Graphics {
         ))
     }
 
-    /// `a=d`。返事はしない（kitty も返さない）。
-    pub(super) fn delete_command(&mut self, keys: &[(u8, &[u8])]) {
-        let key = |k| lenient(keys, k);
-        let signed_z = || {
-            keys.iter()
-                .rev()
-                .find(|(k, _)| *k == b'z')
-                .and_then(|(_, v)| signed(v))
-                .unwrap_or(0)
+    /// `a=d`。返事はしない（kitty も返さない）。`i`・`I`・`p` は宛先（`target`）の、読めない値を 0 と
+    /// した値を使う。
+    pub(super) fn delete_command(&mut self, keys: Keys<'_, DeleteKey>, image: &Target) {
+        let key = |k| keys.number(k).ok().flatten().unwrap_or(0);
+        let signed_z = || keys.signed(DeleteKey::Z).ok().flatten().unwrap_or(0);
+        // 1 字でない値と知らない値は何もしない。
+        let Some(delete) = keys.delete() else {
+            return;
         };
-        let d = match keys.iter().rev().find(|(k, _)| *k == b'd') {
-            None => b'a',
-            Some((_, v)) if v.len() == 1 => v[0],
-            Some(_) => return,
-        };
-        let free = d.is_ascii_uppercase();
-        let target = match d.to_ascii_lowercase() {
-            b'a' => DeleteTarget::All,
-            b'i' => DeleteTarget::Image {
-                id: key(b'i'),
-                placement: key(b'p'),
+        let target = match delete.target {
+            Delete::All => DeleteTarget::All,
+            Delete::Image => DeleteTarget::Image {
+                id: image.id,
+                placement: image.placement,
             },
-            b'n' => {
+            Delete::Number => {
                 self.charge_number_lookup();
-                let Some(img) = self.get_by_number(key(b'I')) else {
+                let Some(img) = self.get_by_number(image.number) else {
                     return;
                 };
                 DeleteTarget::Image {
                     id: img.id,
-                    placement: key(b'p'),
+                    placement: image.placement,
                 }
             }
-            b'c' => DeleteTarget::Cursor,
-            b'p' => DeleteTarget::Cell {
-                x: key(b'x'),
-                y: key(b'y'),
+            Delete::Cursor => DeleteTarget::Cursor,
+            Delete::Cell => DeleteTarget::Cell {
+                x: key(DeleteKey::X),
+                y: key(DeleteKey::Y),
             },
-            b'q' => DeleteTarget::CellZ {
-                x: key(b'x'),
-                y: key(b'y'),
+            Delete::CellZIndex => DeleteTarget::CellZ {
+                x: key(DeleteKey::X),
+                y: key(DeleteKey::Y),
                 z: signed_z(),
             },
-            b'x' => DeleteTarget::Column(key(b'x')),
-            b'y' => DeleteTarget::Row(key(b'y')),
-            b'z' => DeleteTarget::Z(signed_z()),
-            // アニメーションのフレームは持たないので、消すものが無い。知らない値も何もしない。
+            Delete::Column => DeleteTarget::Column(key(DeleteKey::X)),
+            Delete::Row => DeleteTarget::Row(key(DeleteKey::Y)),
+            Delete::ZIndex => DeleteTarget::Z(signed_z()),
+            // アニメーションのフレーム（`f`）は持たないので、消すものが無い。ID の範囲（`r`）は扱わない。
             _ => return,
         };
         // 仮の配置（U=1）は、ID か番号で消すときだけ消える（ほかの d= は触らない）。
@@ -280,7 +296,9 @@ impl Graphics {
             self.virtuals
                 .retain(|v| !(v.image_id == id && (placement == 0 || v.placement_id == placement)));
         }
-        self.effects
-            .push(Effect::Delete(DeleteSpec { target, free }));
+        self.effects.push(Effect::Delete(DeleteSpec {
+            target,
+            free: delete.free,
+        }));
     }
 }

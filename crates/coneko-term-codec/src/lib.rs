@@ -8,6 +8,7 @@
 //! - [`charset`] は、文字集合の指定と使用枠の選択の命令。
 //! - [`cursor`] は、カーソルの命令（保存と復元、移動と位置指定）。
 //! - [`erase`] は、行と画面の消去の命令（ED・EL）。
+//! - [`graphics`] は、kitty graphics（APC `G`）の命令の読み取りと、返事の書き出し。
 //! - [`prompt`] は、シェル連携のプロンプトの印（OSC 133）。
 //! - [`colour`] は、色の設定・問い合わせ・既定に戻す命令と、その返答の書き出し。
 //! - [`report`] は、端末への問い合わせ（DA・DSR・DECRQM）と、その返答の書き出し。
@@ -29,6 +30,7 @@ pub mod colour_stack;
 pub mod command;
 pub mod cursor;
 pub mod erase;
+pub mod graphics;
 pub mod mode;
 pub mod multi_cursor;
 mod osc;
