@@ -5,9 +5,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-# 名前は仮。初回公開（版の指定と公開の順序）を整えるまでは公開しない
+# 名前は仮。名前を決めて初回公開の段取りをするまでは公開しない（#191。手順は RELEASING.md の「crate を足したとき」）
 publish = false
 
 # 依存してよいのは外部規格の定義（coneko-term-spec）だけ。端末本体・WASM・ブラウザーに依存しない
 [dependencies]
-coneko-term-spec = { path = "../coneko-term-spec" }
+coneko-term-spec.workspace = true

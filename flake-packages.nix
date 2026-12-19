@@ -76,6 +76,35 @@ let
         touch $out
       '';
 
+  # 公開する crate の決め方（scripts/publish-crates.mjs）のテスト。crates.io を見る部分はネットワークが要るので、
+  # ここでは回さない（CI の公開の予行で回る）。cargo metadata --no-deps だけを使うので、依存の取り込み（cargoLock）は要らない
+  publishCrates =
+    pkgs.runCommand "coneko-term-publish-crates"
+      {
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./Cargo.toml
+            ./Cargo.lock
+            ./crates
+            ./scripts/publish-crates.mjs
+            ./scripts/publish-crates.test.mjs
+          ];
+        };
+        nativeBuildInputs = [
+          rustPlatform.rust.cargo
+          pkgs.nodejs_26
+        ];
+      }
+      ''
+        export CARGO_HOME=$TMPDIR/cargo-home
+        cp -r $src source
+        chmod -R u+w source
+        cd source
+        node --test scripts/publish-crates.test.mjs
+        touch $out
+      '';
+
   # npm パッケージ（tarball）。ビルド済みの .wasm を dist/wasm に入れる。
   # インストール時のスクリプトに頼らないので、npm --ignore-scripts で入れても動く。
   # 作る途中で npm test（TypeScript のテスト）も回す
@@ -149,6 +178,7 @@ in
     wasm
     cargoTest
     crateDeps
+    publishCrates
     npm
     ;
 }

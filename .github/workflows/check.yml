@@ -4,6 +4,7 @@ name: 検査
 #   formatting … nix fmt で差分が出ない
 #   cargo-test … cargo test（全 crate）
 #   crate-deps … crate どうしの依存の向き（scripts/check-crate-deps.mjs）
+#   publish-crates … 公開する crate の決め方のテスト（scripts/publish-crates.test.mjs）
 #   npm        … npm パッケージを作り、その中で TypeScript のテスト（npm test）を回す
 
 on:
@@ -60,9 +61,21 @@ jobs:
           git diff --stat
       - name: Cargo.lock が Cargo.toml とずれていない
         run: nix develop -c cargo metadata --locked --format-version 1 > /dev/null
+      # release.yml と同じく scripts/publish-crates.mjs で、公開できる crate（publish = false でないもの）をまとめて検証する。
+      # まとめて出す crate は一時的なローカルの registry から解決されるので、依存先が crates.io にまだ無くても検証できる。
+      # 公開できる crate が publish = false の crate に依存していると、crates.io の index に無いのでここで落ちる（本当のリリースでも落ちる）
       - name: cargo publish --dry-run
-        run: nix develop -c cargo publish -p coneko-term --locked --allow-dirty --dry-run
+        run: nix develop -c node scripts/publish-crates.mjs dry-run
       - name: npm publish --dry-run
         run: |
           nix build .#npm --out-link npm-package
           nix develop -c npm publish ./npm-package/*.tgz --access public --tag ci --dry-run
+      # 公開する状態の予行。publish = false の crate（WASM バインディングを除く。scripts/publish-crates.mjs の NEVER_PUBLISH）も
+      # 公開できる形にして、同じ予行を回す。まだ公開していない crate が、そのまま crates.io に出せる形か
+      # （メタデータ・同梱するファイル・未公開の依存の解決）を、publish = false を外す前から確かめる。
+      # 外すのは CI の作業ツリーの中だけで、コミットしない。npm の予行より後に回す（作業ツリーの Cargo.toml を書き換えるため）
+      - name: 公開する状態の予行（publish = false の crate も含めて）
+        run: |
+          nix develop -c node scripts/publish-crates.mjs unlock
+          git diff --stat
+          nix develop -c node scripts/publish-crates.mjs dry-run

@@ -5,12 +5,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+# WASM バインディングは crate として公開しない（npm のパッケージに入れて配る）。scripts/publish-crates.mjs が、公開できる形になっていたら止める
 publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-coneko-term = { path = "../coneko-term" }
+coneko-term.workspace = true
 # 版は devShell の wasm-bindgen-cli（nixpkgs）と同じにそろえる。ずれると wasm-bindgen が止まる
 wasm-bindgen = "=0.2.130"
