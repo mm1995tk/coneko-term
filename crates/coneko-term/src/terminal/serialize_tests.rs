@@ -616,3 +616,231 @@ fn images_sent_without_an_id_come_back() {
     }
     same_images(&t, &b);
 }
+
+// ---- 書き出しのバイト列を固定する ----
+
+/// 書き出しのバイト列の FNV-1a（Rust の版によらず同じ値）。
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// 通常画面: 属性・色・全角・合成した字・タブ位置・スクロール範囲・保存したカーソル・折り返し待ち・
+/// OSC 66・変えた色・カーソルの形・モード・シェルの入力の印。
+fn fixed_primary() -> Terminal {
+    let mut t = term();
+    w(&mut t, "\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07");
+    w(
+        &mut t,
+        "\x1b[1;4:3;38;2;1;2;3;48;5;100;58;5;9mstyled\x1b[0m \x1b[7;9;2;5;8;3mx\x1b[4:2;58;2;9;8;7my\x1b[m",
+    );
+    w(
+        &mut t,
+        "\r\n\u{3042}\u{3044}e\u{301} \u{1F468}\u{200D}\u{1F469}",
+    );
+    w(&mut t, "\x1b]133;D;0\x07");
+    w(
+        &mut t,
+        "\r\n\x1b[41mab\x1b[0m\x1b[5Gcd\x1b[10G\x1b[42m\x1b[3X\x1b[0m",
+    );
+    w(
+        &mut t,
+        "\x1b[4;3H\x1b]66;s=2;ab\x07 \x1b]66;n=1:d=3:v=1:h=2;x\x07",
+    );
+    w(&mut t, "\x1b[3g\x1b[4G\x1bH\x1b[11G\x1bH");
+    w(&mut t, "\x1b[2;3H\x1b[1;31m\x1b7\x1b[m");
+    w(
+        &mut t,
+        "\x1b]4;1;rgb:12/34/56\x07\x1b]4;200;#abcdef\x07\x1b]10;#102030\x07\x1b]11;#405060\x07\x1b]12;#708090\x07",
+    );
+    w(
+        &mut t,
+        "\x1b[?1h\x1b[?45h\x1b=\x1b[?1004h\x1b[?2004h\x1b[?2026h\x1b[?5522h\x1b[?1002h\x1b[?1006h\x1b[?7l\x1b[?25l\x1b[4h\x1b[20h\x1b[5 q",
+    );
+    w(&mut t, "\x1b[2;5r\x1b[?6h\x1b[3;1H");
+    w(&mut t, "\x1b[3;4m");
+    t
+}
+
+/// 折り返し待ちのカーソル（右端の字と、空のセル）。
+fn fixed_pending_wrap() -> [Terminal; 2] {
+    let mut a = term();
+    w(&mut a, &"z".repeat(COLS));
+    w(&mut a, &"w".repeat(COLS - 2));
+    w(&mut a, "\u{3042}");
+    let mut b = term();
+    w(&mut b, &"q".repeat(COLS));
+    w(&mut b, "\x1b[1X");
+    [a, b]
+}
+
+/// 代替画面: 主画面と代替画面の中身、キーボードのフラグの積み重ね、マウスの別の書き方。
+fn fixed_alternate() -> Terminal {
+    let mut t = term();
+    w(&mut t, "main\r\nscreen\x1b[>1u\x1b[>5u\x1b[2;3H\x1b7");
+    w(&mut t, "\x1b[?1049h\x1b[>3u\x1b[3;3Halt \x1b[44mbg\x1b[m");
+    w(&mut t, "\x1b[3;4r\x1b[?9h\x1b[?1015h\x1b[1 q");
+    t
+}
+
+/// 履歴: 折り返した行・全角の折り返し・背景だけのセル・背景つきの空行・高い字。
+fn fixed_scrollback() -> Terminal {
+    let mut t = term();
+    for i in 0..30 {
+        w(&mut t, &format!("\x1b[3{}mline {i}\x1b[0m\r\n", i % 8));
+        if i % 7 == 0 {
+            w(&mut t, &"a".repeat(COLS * 2 + 5));
+            w(&mut t, "\r\n");
+            w(&mut t, &format!("{}\u{3042}tail\r\n", "b".repeat(COLS - 1)));
+            w(&mut t, "\x1b[45m\x1b[2K\x1b[m\r\n");
+            w(&mut t, "\x1b]66;s=2;T\x07\r\n\r\n");
+        }
+    }
+    w(&mut t, "\x1b[?1000h\x1b[?1005h\x1b[3 q");
+    t
+}
+
+/// 画像: 分割して送る大きな画像・番号つきの画像・圧縮の印・画面と履歴の配置・仮の配置・代替画面の配置。
+fn fixed_images() -> Terminal {
+    let mut t = term();
+    // base64 で 4096 字を超える画像（分けて送る）。
+    rgb(&mut t, "a=t,i=7", 60, 60, 9);
+    w(
+        &mut t,
+        "\x1b[1;6H\x1b_Ga=p,i=7,p=1,c=2,r=2,z=-1,x=3,y=4,w=10,h=12,X=2,Y=3,C=1,q=2\x1b\\",
+    );
+    w(&mut t, "\x1b[2;4H\x1b_Ga=p,i=7,p=2,C=1,q=2\x1b\\");
+    rgb(&mut t, "a=t,I=3", 2, 2, 4);
+    w(
+        &mut t,
+        "\x1b[3;5H\x1b_Ga=p,I=3,p=5,c=3,r=1,z=4,C=1,q=2\x1b\\",
+    );
+    rgb(&mut t, "a=t,i=42", 2, 1, 5);
+    w(&mut t, "\x1b_Ga=p,i=42,U=1,c=2,r=1,q=2\x1b\\");
+    for i in 0..8 {
+        w(&mut t, &format!("ls {i}\r\n"));
+    }
+    w(&mut t, &"y".repeat(COLS * 2 + 3));
+    w(&mut t, "\x1b[2A\x1b_Ga=p,i=7,p=9,C=1,q=2\x1b\\");
+    w(&mut t, &"\r\n".repeat(8));
+    rgb(&mut t, "a=t,i=8", 3, 3, 6);
+    w(
+        &mut t,
+        "\x1b[?1049h\x1b[3;3H\x1b_Ga=p,i=8,c=4,r=2,C=1,q=2\x1b\\",
+    );
+    t
+}
+
+/// 書き出しのバイト列が、コーデックへ移す前と同じか。値は移す前のコードで取った。
+#[test]
+fn serialized_bytes_are_unchanged() {
+    let [wrap_a, wrap_b] = fixed_pending_wrap();
+    let images = fixed_images();
+    let got = [
+        fnv(&fixed_primary().serialize(5000)),
+        fnv(&wrap_a.serialize(5000)),
+        fnv(&wrap_b.serialize(5000)),
+        fnv(&fixed_alternate().serialize(5000)),
+        fnv(&fixed_scrollback().serialize(5000)),
+        fnv(&fixed_scrollback().serialize(10)),
+        fnv(&images.serialize(5000)),
+        fnv(&images.serialize(2)),
+        fnv(&images.serialize_with_image_base64_limit(5000, 16)),
+    ];
+    // 移す前の値。
+    let expected: [u64; 9] = [
+        0x8ecd_633e_1f32_e268,
+        0xa8e4_2fac_3958_c4b1,
+        0xd53b_0b28_3a53_80aa,
+        0xc706_60dc_24bc_a19d,
+        0xd518_0402_c79f_8ec9,
+        0xb97d_0c4d_45fd_ebbf,
+        0xd1e8_b429_18f8_c25a,
+        0xacc8_304a_5042_e738,
+        0xa1be_f8b5_68a2_f940,
+    ];
+    assert_eq!(got, expected, "{got:#x?}");
+}
+
+/// [`serialized_bytes_are_unchanged`] の場面が、書き出しの道を一通り通っているか。
+#[test]
+fn fixed_scenes_cover_every_sequence() {
+    let s = |b: Vec<u8>| String::from_utf8(b).unwrap();
+    let primary = s(fixed_primary().serialize(5000));
+    for part in [
+        "\x1b]133;C\x07",
+        "\x1b]133;B\x07",
+        "\x1b]133;D\x07",
+        "4:3",
+        "4:2",
+        ";38;2;1;2;3",
+        ";48;5;100",
+        ";58;5;9",
+        ";7;",
+        "\x1b]66;s=2:w=",
+        ":n=1:d=3:v=1:h=2;x",
+        "\x1b[3g",
+        "\x1bH",
+        "\x1b[2;5r",
+        "\x1b7",
+        "\x1b]4;1;rgb:12/34/56\x1b\\",
+        "\x1b]10;",
+        "\x1b]11;",
+        "\x1b]12;",
+        "\x1b[?1002h",
+        "\x1b[?1006h",
+        "\x1b[?7l",
+        "\x1b[?25l",
+        "\x1b[?6h",
+        "\x1b[4h",
+        "\x1b[20h",
+        "\x1b[5 q",
+        "X",
+    ] {
+        assert!(primary.contains(part), "primary: {part:?}");
+    }
+    let [a, b] = fixed_pending_wrap();
+    assert!(s(b.serialize(5000)).contains(" \x1b[1X"));
+    assert!(s(a.serialize(5000)).contains("\x1b[2;19H\u{3042}"));
+    let alt = s(fixed_alternate().serialize(5000));
+    for part in [
+        "\x1b[?1047h",
+        "\x1b[>1u\x1b[>5u",
+        "\x1b[>3u",
+        "\x1b[?9h",
+        "\x1b[?1015h",
+        "\x1b[1 q",
+    ] {
+        assert!(alt.contains(part), "alternate: {part:?}");
+    }
+    let back = s(fixed_scrollback().serialize(5000));
+    for part in [
+        "\r\n",
+        "\x1b[?1000h",
+        "\x1b[?1005h",
+        "\x1b[3 q",
+        "\x1b]66;s=2",
+    ] {
+        assert!(back.contains(part), "scrollback: {part:?}");
+    }
+    let images = s(fixed_images().serialize(5000));
+    for part in [
+        ",m=1;",
+        "\x1b_Gm=1;",
+        "\x1b_Gm=0;",
+        "a=t,i=7,f=24,s=60,v=60,q=2",
+        ",I=3,",
+        "U=1",
+        "c=2,r=2,z=-1",
+        "x=3,y=4,w=10,h=12,X=2,Y=3",
+        "\x1b[?1047h",
+        "\x1b[2A\x1b[4G\x1b_Ga=p,i=7,p=9,",
+        "\x1b_Ga=p,i=7,p=2,w=60,h=60,C=1,q=2",
+    ] {
+        assert!(images.contains(part), "images: {part:?}");
+    }
+}
