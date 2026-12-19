@@ -68,6 +68,7 @@ mod dnd;
 mod dnd_file_transfer_tests;
 #[cfg(test)]
 mod dnd_tests;
+mod erase_plan;
 mod file_transfer;
 #[cfg(test)]
 mod image_feed_tests;
@@ -1099,50 +1100,38 @@ impl State {
         }
     }
 
+    /// 消す計画（[`erase_plan`]）を反映する。追加カーソルは端末が持つので、ここで消す。
+    fn run_erase(&mut self, plan: erase_plan::Plan) {
+        if plan.clear_extra_cursors {
+            self.clear_extra_cursors();
+        }
+        erase_plan::apply(&plan, &mut self.screen);
+    }
+
     fn erase_in_display(&mut self, range: InPage) {
         let c = self.screen.cursor();
-        let (rows, cols) = (self.screen.rows(), self.screen.cols());
-        match range {
-            InPage::ToEnd => {
-                self.screen.erase_cells(c.y, c.x, cols);
-                for y in c.y + 1..rows {
-                    self.screen.erase_cells(y, 0, cols);
-                }
-            }
-            InPage::FromStart => {
-                for y in 0..c.y {
-                    self.screen.erase_cells(y, 0, cols);
-                }
-                self.screen.erase_cells(c.y, 0, c.x + 1);
-            }
-            InPage::All | InPage::ScrollbackThenAll => {
-                if range == InPage::ScrollbackThenAll {
-                    // kitty: 先に画面の内容（字と画像）をスクロールバックへ移す
-                    self.screen.move_to_scrollback();
-                }
-                self.screen.clear_visible_placements();
-                self.clear_extra_cursors();
-                for y in 0..rows {
-                    self.screen.erase_cells(y, 0, cols);
-                }
-            }
-            InPage::SavedLines => {
-                self.clear_extra_cursors();
-                self.screen.clear_scrollback();
-            }
-            InPage::Other(_) => {}
-        }
+        let size = erase_plan::Size {
+            rows: self.screen.rows(),
+            cols: self.screen.cols(),
+        };
+        self.run_erase(erase_plan::in_page(
+            range,
+            erase_plan::Cursor { x: c.x, y: c.y },
+            size,
+        ));
     }
 
     fn erase_in_line(&mut self, range: InLine) {
         let c = self.screen.cursor();
-        let cols = self.screen.cols();
-        match range {
-            InLine::ToEnd => self.screen.erase_cells(c.y, c.x, cols),
-            InLine::FromStart => self.screen.erase_cells(c.y, 0, c.x + 1),
-            InLine::All => self.screen.erase_cells(c.y, 0, cols),
-            InLine::Other(_) => {}
-        }
+        let size = erase_plan::Size {
+            rows: self.screen.rows(),
+            cols: self.screen.cols(),
+        };
+        self.run_erase(erase_plan::in_line(
+            range,
+            erase_plan::Cursor { x: c.x, y: c.y },
+            size,
+        ));
     }
 
     fn set_scroll_region(&mut self, region: scroll::Region) {
