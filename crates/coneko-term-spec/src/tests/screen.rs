@@ -689,14 +689,23 @@ fn c1_scan() {
     for b in 0u8..=255 {
         assert_eq!(
             ecma48::C1::from_byte(b).is_some(),
-            [0x85, 0x88, 0x8D].contains(&b)
+            [0x85, 0x88, 0x8D, 0x9C, 0x9D].contains(&b)
         );
         assert_eq!(dec::C1::from_byte(b).is_some(), b == 0x84);
-        assert_eq!(ecma48::C1::from_esc_final(b).is_some(), b"EHM".contains(&b));
+        assert_eq!(
+            ecma48::C1::from_esc_final(b).is_some(),
+            b"EHM\\]".contains(&b)
+        );
         assert_eq!(dec::C1::from_esc_final(b).is_some(), b == b'D');
         assert_eq!(dec::HashFinal::from_byte(b).is_some(), b == b'8');
     }
-    for x in [ecma48::C1::Nel, ecma48::C1::Hts, ecma48::C1::Ri] {
+    for x in [
+        ecma48::C1::Nel,
+        ecma48::C1::Hts,
+        ecma48::C1::Ri,
+        ecma48::C1::St,
+        ecma48::C1::Osc,
+    ] {
         assert!((0x40..=0x5F).contains(&x.esc_final()));
         assert_eq!(ecma48::C1::from_esc_final(x.esc_final()), Some(x));
         assert_eq!(ecma48::C1::from_byte(x.byte()), Some(x));

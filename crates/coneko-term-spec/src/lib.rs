@@ -20,6 +20,7 @@
 //! | [`xterm`] | xterm の「Xterm Control Sequences」（ctlseqs）。引ける文書が ctlseqs だけのもの（AT&T 610・urxvt・SCO・aixterm）も含む |
 //! | [`kitty`] | kitty の文書「Terminal protocol extensions」 |
 //! | [`contour`] | Contour の文書「VT extensions」 |
+//! | [`finalterm`] | FinalTerm のシェル連携（iTerm2 の文書「Proprietary Escape Codes」の「FinalTerm」の節）: OSC 133 |
 //! | [`t416`] | ITU-T T.416（ISO/IEC 8613-6）: SGR 38・48 で使う色の指定 |
 //!
 //! ECMA-48 の最新の版で削除された値（IND・LNM など）は、使い続けている出典（DEC）のモジュールに置く。
@@ -55,6 +56,13 @@
 //!   マウスの既定の報告はキーだけでは表せない。端末は送るだけなので `key` だけを持ち、`from_key` は持たない。
 //!   キーの重なりのテストの対象にしない。
 //!
+//! # OSC の番号の置き場
+//!
+//! OSC（`ESC ] Ps ; Pt ST`）の Ps の番号は、出典ごとの `OperatingSystemCommand`（[`xterm::OperatingSystemCommand`]・
+//! [`finalterm::OperatingSystemCommand`]）に置き、`number` と `from_number` を持たせる。出典の違う型どうしで
+//! 番号が重ならないことをテストで確かめる。Pt の中の字の値（OSC 52 の [`xterm::Selection`]、OSC 133 の
+//! [`finalterm::PromptMark`]）は、コマンドごとの型にする。
+//!
 //! # パラメーターの値の置き場
 //!
 //! パラメーターの値は、機能ごとに別の名前空間にする（[`ecma48::Mode`]・[`ecma48::Sgr`]・
@@ -72,6 +80,7 @@ pub mod contour;
 pub mod dec;
 pub mod ecma35;
 pub mod ecma48;
+pub mod finalterm;
 pub mod kitty;
 pub mod t416;
 pub mod xterm;

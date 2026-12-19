@@ -66,6 +66,10 @@ pub enum C1 {
     Hts = 0x88,
     /// RI（REVERSE LINE FEED、08/13 または `ESC M`、ECMA-48 8.3.104）。
     Ri = 0x8D,
+    /// ST（STRING TERMINATOR、09/12 または `ESC \`、ECMA-48 8.3.143）。OSC などの制御文字列を終える。
+    St = 0x9C,
+    /// OSC（OPERATING SYSTEM COMMAND、09/13 または `ESC ]`、ECMA-48 8.3.89）。ST までが制御文字列。
+    Osc = 0x9D,
 }
 
 impl C1 {
@@ -80,6 +84,8 @@ impl C1 {
             0x85 => Some(Self::Nel),
             0x88 => Some(Self::Hts),
             0x8D => Some(Self::Ri),
+            0x9C => Some(Self::St),
+            0x9D => Some(Self::Osc),
             _ => None,
         }
     }
