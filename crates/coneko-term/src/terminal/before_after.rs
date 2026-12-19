@@ -115,6 +115,9 @@ fn before_after_digest() {
     let queries = "\x1b[c\x1b[0;5c\x1b[>c\x1b[1c\x1b[5n\x1b[7n\x1b[3;4H\x1b[6n\x1b[?6n\x1b[2;6r\x1b[?6h\x1b[2;3H\x1b[6n\x1b[?6n\x1b[?6l\x1b[r\x1b[4$p\x1b[20$p\x1b[$p\x1b[?1$p\x1b[?2004$p\x1b[?9999$p\x1b[?1!$p\x1b]10;#010101\x07\x1b[#P\x1b[3#P\x1b]30001\x07\x1b[#R\x1b]30101\x1b\\\x1b[#Q\x1b[3#Q\x1b[#R\x1b]30001;x\x07";
     // 属性・矩形・モードの切り替えと保存・復元・追加のカーソル・unscroll。省略・0・複数・コロン区切り・知らない値・印や中間バイトの違いを含む。
     let screen_control = "a\x1b[1;38;5;1;48;2;1;2;3;58:2::4:5:6;4:3mb\x1b[38;9;1;221;222;4:9;21mc\x1b[;m\x1b[>4m\x1b[1\x24md\r\n\x1b[2*x\x1b[1;2;3;4;7;38;5;2\x24r\x1b[0;0;0;0;1\x24t\x1b[1;1;2;2;38;9;1;4:0\x24t\x1b[3*x\x1b[*x\x1b[2;3;1;1;9\x24r\x1b[1;1;1;1\x24r\x1b[?1;25;9999;1003;1006h\x1b[4;20h\x1b[?s\x1b[?1000;25:1l\x1b[4l\x1b[?r\x1b[?1049;7;12s\x1b[?1049h\x1b[?7l\x1b[?1049;7r\x1b[?1049l\x1b[>25l\x1b[?1!h\x1b=\x1b>\x1b=\x1b[>1;2:1:1:2;4:2:2:3:3 q\x1b[>29;0 q\x1b[>30;2:1:2:3 q\x1b[>40;5:9 q\x1b[>30;9 q\x1b[>7;2:1:1 q\x1b[> q\x1b[>100 q\x1b[>101 q\x1b[>0;4 q\x1b[0+T\x1b[2+T\x1b[1;2+T\x1b[3 q";
+    // クリップボード（OSC 52・5522）と通知（OSC 99）。分けて送る書き込みと通知・別名・不正な base64・知らない `loc`・
+    // 知らない `Pc`・詰め物の無い base64・`;` の無いもの・先頭が `0` の Ps・不正な `i`・知らない `p`・問い合わせを含む。
+    let clipboard_notification = "\x1b]52;c;aGk\x07\x1b]52;p;aGk=\x1b\\\x1b]52;q;aGk=\x07\x1b]52;c;?\x07\x1b]52;q;?\x1b\\\x1b]52;x;?\x07\x1b]052;c;?\x07\x1b]52\x07\x1b]52;;?\x07\x1b]5522;type=write:id=w 1\x1b\\\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aG\x1b\\\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;k=\x1b\\\x1b]5522;type=walias:mime=dGV4dC9wbGFpbg==;VVRGOF9TVFJJTkcJdGV4dC94\x1b\\\x1b]5522;type=wdata\x1b\\\x1b]5522;type=write\x1b\\\x1b]5522;type=wdata:mime=YQ==;!!!!\x1b\\\x1b]5522;type=wdata\x1b\\\x1b]5522;type=write:loc=nope:id=e\x1b\\\x1b]5522;type=read:id=r;Lg==\x1b\\\x1b]5522;type=read:loc=primary;dGV4dC9wbGFpbiBpbWFnZS9wbmc=\x07\x1b]5522;type=read;!!\x1b\\\x1b]5522\x07\x1b]5522;type=bogus\x07\x1b]99;i=n1:d=0:a=report:u=2:t=dA==:f=YXBw;Hel\x1b\\\x1b]99;i=n1:d=0:p=body:e=1;d29y\x1b\\\x1b]99;i=n1:p=buttons;Yes\u{2028}No\x1b\\\x1b]99;;plain title\x07\x1b]99;i=a b;x\x07\x1b]99;p=bogus;x\x07\x1b]99;i=n2:p=close;\x07\x1b]99;p=close;\x07\x1b]99;i=q:p=?;\x07\x1b]99;p=alive;\x07\x1b]99\x07\x1b]99;\x07\x1b]099;;x\x07";
     for dims in [
         Dims {
             rows: 24,
@@ -138,6 +141,11 @@ fn before_after_digest() {
         println!("{tag} {:<44} {whole:016x} {split:016x}", "queries");
         let (whole, split) = run(dims, b"", screen_control.as_bytes());
         println!("{tag} {:<44} {whole:016x} {split:016x}", "screen control");
+        let (whole, split) = run(dims, b"", clipboard_notification.as_bytes());
+        println!(
+            "{tag} {:<44} {whole:016x} {split:016x}",
+            "clipboard and notification"
+        );
         for seed in 1..=32u64 {
             let input = random_input(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 4096);
             let (whole, split) = run(dims, b"", &input);

@@ -24,8 +24,8 @@
 
 use crate::parser::{Params, Parser, Perform};
 use crate::{
-    charset, colour, colour_stack, cursor, erase, graphics, mode, multi_cursor, prompt, rect,
-    rendition, report, scroll,
+    charset, clipboard, colour, colour_stack, cursor, erase, graphics, mode, multi_cursor,
+    notification, prompt, rect, rendition, report, scroll,
 };
 
 /// パーサーが分けた命令 1 つ。
@@ -60,6 +60,10 @@ pub enum Command<'a> {
     MultiCursor(multi_cursor::Command<'a>),
     /// 画面のスクロール（kitty の unscroll）。
     Scroll(scroll::Command<'a>),
+    /// クリップボード（xterm の OSC 52・kitty の OSC 5522）。
+    Clipboard(clipboard::Command<'a>),
+    /// kitty の通知（OSC 99）。
+    Notification(notification::Command<'a>),
     /// kitty graphics の命令（APC `G`）。
     Graphics(graphics::Command<'a>),
     /// まだ型を割り当てていない（未移行・未知の）シーケンスを、構文のまま。
@@ -310,6 +314,12 @@ fn osc(data: &[u8], bell_terminated: bool) -> Command<'_> {
     }
     if let Some(c) = colour_stack::from_osc(data, bell_terminated) {
         return Command::ColourStack(c);
+    }
+    if let Some(c) = clipboard::from_osc(data, bell_terminated) {
+        return Command::Clipboard(c);
+    }
+    if let Some(c) = notification::from_osc(data, bell_terminated) {
+        return Command::Notification(c);
     }
     Command::Raw(Raw::Osc {
         data,

@@ -1,4 +1,6 @@
-//! OSC の中身を機能ごとの命令にするときに、どの機能でも使う読み方。
+//! OSC の中身を機能ごとの命令にするときと、返答を書くときに、どの機能でも使うもの。
+
+use terminal_control_functions::ecma48::{C0, C1};
 
 /// OSC の中身を、Ps（最初の `;` の前）と、その後ろ（`;` が無ければ空）に分ける。
 #[inline]
@@ -23,4 +25,38 @@ pub(crate) fn number(ps: &[u8]) -> Option<u32> {
         n = n.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
     }
     Some(n)
+}
+
+/// OSC の終わり。返答も、頼みと同じ終わりで出す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Terminator {
+    /// BEL（xterm の慣習）。
+    Bel,
+    /// ST（`ESC \`）。
+    St,
+}
+
+impl Terminator {
+    /// パーサーの「BEL で終わったか」から。
+    #[inline]
+    pub(crate) fn from_bell(bell_terminated: bool) -> Terminator {
+        if bell_terminated {
+            Terminator::Bel
+        } else {
+            Terminator::St
+        }
+    }
+
+    /// 終わりの字を `out` の後ろに書く。
+    pub(crate) fn write(self, out: &mut Vec<u8>) {
+        match self {
+            Terminator::Bel => out.push(C0::Bel.byte()),
+            Terminator::St => out.extend_from_slice(&[C0::Esc.byte(), C1::St.esc_final()]),
+        }
+    }
+}
+
+/// OSC の始まり（`ESC ]`）を `out` の後ろに書く。
+pub(crate) fn write_start(out: &mut Vec<u8>) {
+    out.extend_from_slice(&[C0::Esc.byte(), C1::Osc.esc_final()]);
 }

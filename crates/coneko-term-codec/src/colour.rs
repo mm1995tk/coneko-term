@@ -10,7 +10,6 @@
 
 use std::io::Write as _;
 
-use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::colour::{
     ColourKey, NamedColourKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, QUERY,
     TRANSPARENT_BACKGROUND_COUNT, TRANSPARENT_BACKGROUND_PREFIX, UNKNOWN_KEY,
@@ -21,23 +20,7 @@ use terminal_control_functions::xterm::{self, OperatingSystemCommand as XtermOsc
 /// 色（赤・緑・青、各 8 ビット）。
 pub type Rgb = [u8; 3];
 
-/// OSC の終わり。返答も、頼みと同じ終わりで出す。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Terminator {
-    /// BEL（xterm の慣習）。
-    Bel,
-    /// ST（`ESC \`）。
-    St,
-}
-
-impl Terminator {
-    fn write(self, out: &mut Vec<u8>) {
-        match self {
-            Terminator::Bel => out.push(C0::Bel.byte()),
-            Terminator::St => out.extend_from_slice(&[C0::Esc.byte(), C1::St.esc_final()]),
-        }
-    }
-}
+pub use crate::osc::Terminator;
 
 /// 色の OSC の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -381,11 +364,7 @@ pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     Some(Command {
         function,
         data,
-        terminator: if bell_terminated {
-            Terminator::Bel
-        } else {
-            Terminator::St
-        },
+        terminator: Terminator::from_bell(bell_terminated),
     })
 }
 
@@ -567,7 +546,7 @@ pub fn write_query_reply(
 }
 
 fn write_osc_start(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[C0::Esc.byte(), C1::Osc.esc_final()]);
+    crate::osc::write_start(out);
 }
 
 /// OSC 21 の返答を 1 つにまとめて、`out` の後ろに書く。
