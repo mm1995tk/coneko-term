@@ -1,0 +1,142 @@
+//! 変更の前後で、端末の結果が同じかを比べる道具。ふだんは動かない（`#[ignore]`）。
+//!
+//! ```sh
+//! cargo test -p coneko-term before_after_digest -- --ignored --nocapture
+//! ```
+//!
+//! 入力ごとに、`write` で 1 回で書いた結果と、予算つきの書き込み（[`Terminal::write_budgeted`]）で
+//! 小さく区切って書いた結果の、ハッシュを 1 行ずつ出す。変更の前の作業コピー（このファイルだけを
+//! 足したもの）と変更の後とで回し、出力を `diff` で比べる。
+//!
+//! ハッシュに入れるもの: `serialize` の結果、PTY への出力、イベントの並び（`Debug`）、画面の
+//! `Debug`、予算つきで書いたときの呼び出しの回数と仕事量の合計。内部の状態の `Debug` は、
+//! HashMap を含んで順序が揺れるので入れない。ハッシュは FNV-1a（Rust の版によらず同じ値）。
+
+use super::budget_inputs::{self as inputs, Case, Dims};
+use super::Terminal;
+
+/// 予算つきで書くときの予算。小さくして、シーケンスや書きかけの途中で区切れるようにする。
+const BUDGET: u64 = 64;
+
+struct Fnv(u64);
+
+impl Fnv {
+    fn new() -> Fnv {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        // 区切りを入れて、続けて入れた 2 つの列の境目がずれても同じ値にならないようにする
+        self.0 ^= bytes.len() as u64;
+        self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+}
+
+/// 書き終えた端末の状態のハッシュ。
+fn digest(term: &mut Terminal, extra: &[u64]) -> u64 {
+    let mut h = Fnv::new();
+    h.bytes(&term.serialize(usize::MAX));
+    h.bytes(&term.take_output());
+    h.bytes(format!("{:?}", term.take_events()).as_bytes());
+    h.bytes(format!("{:?}", term.screen()).as_bytes());
+    h.bytes(format!("{:?}", term.modes()).as_bytes());
+    for x in extra {
+        h.bytes(&x.to_le_bytes());
+    }
+    h.0
+}
+
+/// `setup` を書いてから `input` を書いた結果のハッシュを、1 回で書いたときと区切って書いたときの 2 つ返す。
+fn run(dims: Dims, setup: &[u8], input: &[u8]) -> (u64, u64) {
+    let mut whole = dims.terminal();
+    whole.write(setup);
+    whole.write(input);
+    let whole = digest(&mut whole, &[]);
+
+    let mut split = dims.terminal();
+    split.write(setup);
+    let (mut calls, mut work) = (0u64, 0u64);
+    let mut rest = input;
+    while !rest.is_empty() || split.write_pending() {
+        let end = rest.len().min(BUDGET as usize);
+        let n = split.write_budgeted(&rest[..end], BUDGET);
+        rest = &rest[n..];
+        calls += 1;
+        work += split.work_spent();
+    }
+    let split = digest(&mut split, &[calls, work]);
+    (whole, split)
+}
+
+struct XorShift(u64);
+
+impl XorShift {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
+
+/// 制御のバイトに寄せたランダムな入力。
+fn random_input(seed: u64, len: usize) -> Vec<u8> {
+    const SPECIAL: &[u8] = b"\x1b\x18\x1a\x07\x9c\x90\x9b\x9d\x98\x9e\x9f[]P_X^\\;:?><= 0123456789mHqGJKrbn()#8\xe3\xe1\x85\xf0\xf4\xc0\xff\x7f\x00\n\r\x08\x09\x0e\x0f";
+    let mut rng = XorShift(seed);
+    (0..len)
+        .map(|_| {
+            let r = rng.next();
+            if r.is_multiple_of(4) {
+                (r >> 8) as u8
+            } else {
+                SPECIAL[(r >> 8) as usize % SPECIAL.len()]
+            }
+        })
+        .collect()
+}
+
+fn cases(d: Dims) -> Vec<Case> {
+    let mut v = inputs::text_cases(d);
+    v.extend(inputs::screen_cases(d));
+    v.extend(inputs::list_cases());
+    v.extend(inputs::string_cases(64 * 1024));
+    v
+}
+
+#[test]
+#[ignore = "prints digests to compare before and after a change; run by hand"]
+fn before_after_digest() {
+    let mixed = "x\x1b[1;38:2::1:2:3mé\x1b]0;タイトル\x07\x1bP1$rm\x1b\\\x1b_Ga=q\x1b\\\x1bXjunk\x1b\\日\x1b(0lqk\x1b(B\x1b)0x\x0ex\x0fx\x1b7\x1b[5;5H\x1b8\x1b[6n\x1b[?25$p\x1b]10;?\x07\x1b[3b";
+    for dims in [
+        Dims {
+            rows: 24,
+            cols: 80,
+            scrollback: 300,
+        },
+        Dims {
+            rows: 10,
+            cols: 20,
+            scrollback: 50,
+        },
+    ] {
+        let tag = format!("{}x{}", dims.rows, dims.cols);
+        for case in cases(dims) {
+            let (whole, split) = run(dims, &case.setup, &case.input(16));
+            println!("{tag} {:<44} {whole:016x} {split:016x}", case.name);
+        }
+        let (whole, split) = run(dims, b"", mixed.as_bytes());
+        println!("{tag} {:<44} {whole:016x} {split:016x}", "mixed");
+        for seed in 1..=32u64 {
+            let input = random_input(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 4096);
+            let (whole, split) = run(dims, b"", &input);
+            println!(
+                "{tag} {:<44} {whole:016x} {split:016x}",
+                format!("random {seed}")
+            );
+        }
+    }
+}

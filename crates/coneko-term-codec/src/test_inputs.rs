@@ -1,0 +1,67 @@
+//! 書き込みの区切り方で結果が変わらないことを確かめるテストで共有する入力。
+//!
+//! 今後、2 つ以上の機能モジュールが命令に型を割り当てるようになったら、すべての機能の関数を
+//! これらの入力に適用し、`Some` を返すものが高々 1 つであることを確かめるテストでも使う。
+
+/// 固定のバイト列。字・壊れた UTF-8・C0・ESC・CSI・OSC・DCS・APC・SOS と PM・CAN と SUB での取り消し・それらを混ぜた列。
+pub(crate) fn fixed() -> Vec<&'static [u8]> {
+    vec![
+        b"",
+        b"plain ASCII",
+        "aé日😀".as_bytes(),
+        b"\x80",
+        b"\xc0\xaf",
+        b"\xe6\x97a",
+        b"\xe6\x1b7",
+        b"a\r\n\x07\x08b",
+        b"\x1b7",
+        b"\x1b(0",
+        b"\x1b)0\x0ex\x0fx",
+        b"\x1b#8",
+        b"\x1b !\"Fa",
+        b"\x1b[m",
+        b"\x1b[1;31m",
+        b"\x1b[38:2::255:0:0m",
+        b"\x1b[?25h",
+        b"\x1b[2 q",
+        b"\x1b[?1$p",
+        b"\x1b[1?2;3mA",
+        b"\x1b]0;title\x07",
+        b"\x1b]8;;https://example.com\x1b\\link",
+        b"\x1bP1;2$qm\x1b\\",
+        b"\x1b_Ga=T,f=100;AAAA\x1b\\",
+        b"\x1bXsecret\x1b\\a",
+        b"\x1b^pm\x1b\\a",
+        b"\x1b[1\x18a",
+        b"\x1b]0;abc\x1ad",
+        "x\x1b[1;38:2::1:2:3mé\x1b]0;タイトル\x07\x1bP1$rm\x1b\\\x1b_Ga=q\x1b\\\x1bXjunk\x1b\\日\x1b(0y".as_bytes(),
+    ]
+}
+
+/// 決まった列を出す乱数（種が同じなら、いつも同じ列）。種に 0 を渡すと 0 しか出ないので、0 以外を渡す。
+pub(crate) struct XorShift(pub(crate) u64);
+
+impl XorShift {
+    pub(crate) fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
+
+/// 制御のバイトに寄せたランダムな入力。半分のバイトを `SPECIAL` から選ぶ。
+pub(crate) fn random(seed: u64, len: usize) -> Vec<u8> {
+    const SPECIAL: &[u8] = b"\x1b\x18\x1a\x07\x9c\x90\x9b\x9d\x98\x9e\x9f[]P_X^\\;:?><= 0123456789mHqG\xe3\xe1\x85\xf0\xf4\xc0\xff\x7f\x00\n";
+    let mut rng = XorShift(seed);
+    (0..len)
+        .map(|_| {
+            let r = rng.next();
+            if r.is_multiple_of(2) {
+                SPECIAL[(r >> 8) as usize % SPECIAL.len()]
+            } else {
+                (r >> 8) as u8
+            }
+        })
+        .collect()
+}
