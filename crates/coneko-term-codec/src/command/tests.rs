@@ -1,13 +1,18 @@
 //! [`super::Decoder`] のテスト。期待値はバイトのリテラルで書き、テストする側のコードから作らない。
 
 use super::*;
+use crate::charset::{Designation, GraphicSet, LockingShift};
 use crate::parser::{Params, Parser, Perform};
-use crate::test_inputs;
+use crate::{charset, cursor, test_inputs};
+use terminal_control_functions::dec::EscFinal;
+use terminal_control_functions::ecma48::{IndependentControl, C0};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Ev {
     Print(char),
     Control(u8),
+    Charset(charset::Command),
+    Cursor(cursor::Command),
     Esc(Vec<u8>, u8),
     Csi {
         params: Vec<Vec<u32>>,
@@ -38,6 +43,8 @@ impl Handler for Rec {
         let ev = match command {
             Command::Print(c) => Ev::Print(c),
             Command::Control(byte) => Ev::Control(byte),
+            Command::Charset(c) => Ev::Charset(c),
+            Command::Cursor(c) => Ev::Cursor(c),
             Command::Raw(raw) => match raw {
                 Raw::Esc {
                     intermediates,
@@ -195,18 +202,141 @@ fn c0_is_control() {
     );
 }
 
+fn designate(set: GraphicSet, final_byte: u8) -> Ev {
+    Ev::Charset(charset::Command::Designate(Designation { set, final_byte }))
+}
+
+fn select(shift: LockingShift) -> Ev {
+    Ev::Charset(charset::Command::Select(shift))
+}
+
 #[test]
-fn escape_and_shift_controls() {
+fn designation_and_shift_controls() {
     assert_eq!(
         decode_all_splits(b"\x1b)0\x0ex\x0fx"),
         vec![
-            Ev::Esc(b")".to_vec(), b'0'),
-            Ev::Control(0x0E),
+            designate(GraphicSet::G1, b'0'),
+            select(LockingShift::Ls1),
             Ev::Print('x'),
-            Ev::Control(0x0F),
+            select(LockingShift::Ls0),
             Ev::Print('x'),
         ]
     );
+}
+
+#[test]
+fn designation_to_each_set() {
+    assert_eq!(
+        decode_all_splits(b"\x1b(B\x1b)A\x1b*0\x1b+B"),
+        vec![
+            designate(GraphicSet::G0, b'B'),
+            designate(GraphicSet::G1, b'A'),
+            designate(GraphicSet::G2, b'0'),
+            designate(GraphicSet::G3, b'B'),
+        ]
+    );
+}
+
+#[test]
+fn designated_charset() {
+    let charset_of = |input: &[u8]| match decode(input).as_slice() {
+        [Ev::Charset(charset::Command::Designate(d))] => d.charset(),
+        other => panic!("指定ではない: {other:?}"),
+    };
+    assert_eq!(
+        charset_of(b"\x1b)0"),
+        Some(charset::Charset94::DecSpecialGraphics)
+    );
+    assert_eq!(charset_of(b"\x1b(A"), Some(charset::Charset94::Uk));
+    assert_eq!(charset_of(b"\x1b(B"), Some(charset::Charset94::Ascii));
+    assert_eq!(charset_of(b"\x1b(C"), None);
+}
+
+#[test]
+fn unsupported_designation_keeps_final_byte() {
+    assert_eq!(
+        decode_all_splits(b"\x1b(C\x1b)Z"),
+        vec![
+            designate(GraphicSet::G0, b'C'),
+            designate(GraphicSet::G1, b'Z')
+        ]
+    );
+}
+
+#[test]
+fn other_designations_stay_raw() {
+    // 中間バイトが 2 つの指定と、96 文字集合の指定は、型を割り当てない
+    assert_eq!(
+        decode_all_splits(b"\x1b(%5\x1b-A\x1b#8"),
+        vec![
+            Ev::Esc(b"(%".to_vec(), b'5'),
+            Ev::Esc(b"-".to_vec(), b'A'),
+            Ev::Esc(b"#".to_vec(), b'8'),
+        ]
+    );
+}
+
+#[test]
+fn locking_shifts_by_escape() {
+    assert_eq!(
+        decode_all_splits(b"\x1bn\x1bo\x1bc"),
+        vec![
+            select(LockingShift::Ls2),
+            select(LockingShift::Ls3),
+            Ev::Esc(vec![], b'c'),
+        ]
+    );
+}
+
+#[test]
+fn cursor_save_and_restore() {
+    assert_eq!(
+        decode_all_splits(b"\x1b7a\x1b8\x1b(7"),
+        vec![
+            Ev::Cursor(cursor::Command::Save),
+            Ev::Print('a'),
+            Ev::Cursor(cursor::Command::Restore),
+            designate(GraphicSet::G0, b'7'),
+        ]
+    );
+}
+
+/// 型を割り当てた命令を、パーサーが分けたときの構文に戻す（[`Parser`] の結果と比べるため）。
+/// 値は規格定義の crate から作る（バイトのリテラルの期待値は、上の各テストに書く）。
+fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
+    evs.into_iter()
+        .map(|ev| match ev {
+            Ev::Charset(charset::Command::Designate(d)) => {
+                Ev::Esc(vec![d.set.designator_94()], d.final_byte)
+            }
+            Ev::Charset(charset::Command::Select(shift)) => match shift {
+                LockingShift::Ls0 => Ev::Control(C0::Si.byte()),
+                LockingShift::Ls1 => Ev::Control(C0::So.byte()),
+                LockingShift::Ls2 => Ev::Esc(vec![], IndependentControl::Ls2.byte()),
+                LockingShift::Ls3 => Ev::Esc(vec![], IndependentControl::Ls3.byte()),
+            },
+            Ev::Cursor(cursor::Command::Save) => Ev::Esc(vec![], EscFinal::Decsc.byte()),
+            Ev::Cursor(cursor::Command::Restore) => Ev::Esc(vec![], EscFinal::Decrc.byte()),
+            ev => ev,
+        })
+        .collect()
+}
+
+/// 構文が 1 つの機能の命令にしかならないこと（機能のモジュールの関数のうち、`Some` を返すのは高々 1 つ）。
+#[test]
+fn at_most_one_feature_claims_a_sequence() {
+    for intermediates in [&b""[..], b"(", b")", b"*", b"+", b"-", b"#", b"(%", b" "] {
+        for final_byte in 0x30..=0x7E {
+            let claims = [
+                charset::from_esc(intermediates, final_byte).is_some(),
+                cursor::from_esc(intermediates, final_byte).is_some(),
+            ];
+            assert!(
+                claims.iter().filter(|&&c| c).count() <= 1,
+                "{intermediates:?} {final_byte:#x}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -297,15 +427,15 @@ fn fixed_inputs_are_split_invariant() {
     }
 }
 
-// すべてのシーケンスが Raw の間は、Parser の結果と 1 対 1 で一致する。
-// 後で命令に型を割り当てる変更では、その対象のケースを、その機能のテストに置き換える。
+// 型を割り当てた命令を構文に戻せば（`syntax`）、Parser の結果と 1 対 1 で一致する。
+// 命令に型を割り当てる変更では、`syntax` にその命令の戻し方を足す。
 #[test]
 fn fixed_inputs_match_parser() {
     for input in test_inputs::fixed() {
         let mut parser = Parser::new();
         let mut rec = PerformRec::default();
         parser.advance(&mut rec, input);
-        assert_eq!(decode(input), rec.0, "Parser と一致: {input:?}");
+        assert_eq!(syntax(decode(input)), rec.0, "Parser と一致: {input:?}");
     }
 }
 
@@ -326,7 +456,11 @@ fn random_inputs_match_parser_and_are_split_invariant() {
         let mut whole_parser = Parser::new();
         let mut whole_rec = PerformRec::default();
         whole_parser.advance(&mut whole_rec, &input);
-        assert_eq!(whole, whole_rec.0, "Parser と一致: seed={seed:#x}");
+        assert_eq!(
+            syntax(whole.clone()),
+            whole_rec.0,
+            "Parser と一致: seed={seed:#x}"
+        );
 
         let mut split = Decoder::new();
         let mut split_rec = Rec::default();
@@ -338,8 +472,11 @@ fn random_inputs_match_parser_and_are_split_invariant() {
         decoder.advance(&mut rec, &input[..cut]);
         decoder.advance(&mut rec, &input[cut..]);
         parser.advance(&mut perform_rec, &input);
-        assert_eq!(rec.0, perform_rec.0, "状態を引き継ぐ: seed={seed:#x}");
-        rec.0.clear();
+        assert_eq!(
+            syntax(std::mem::take(&mut rec.0)),
+            perform_rec.0,
+            "状態を引き継ぐ: seed={seed:#x}"
+        );
         perform_rec.0.clear();
     }
 }

@@ -115,7 +115,9 @@ use crate::mouse::{self, MouseAction, MouseButton, MouseEvent};
 use crate::parser::Params;
 use crate::screen::{CursorShape, Feed, Screen, SizedBlock};
 use crate::work;
+use coneko_term_codec::charset::{self, Charset94, GraphicSet};
 use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
+use coneko_term_codec::cursor;
 use std::collections::VecDeque;
 use unicode_width::UnicodeWidthChar;
 
@@ -188,11 +190,22 @@ enum Charset {
     DecSpecial,
 }
 
+/// 枠 G0〜G3 の、`charsets` の添字。
+fn graphic_set_index(set: GraphicSet) -> usize {
+    match set {
+        GraphicSet::G0 => 0,
+        GraphicSet::G1 => 1,
+        GraphicSet::G2 => 2,
+        GraphicSet::G3 => 3,
+    }
+}
+
 impl Charset {
-    fn from_final(b: u8) -> Charset {
-        match b {
-            b'0' => Charset::DecSpecial,
-            b'A' => Charset::Uk,
+    /// 指定の文字集合。定義に無いもの・まだ扱わないもの（`None` など）は ASCII として扱う。
+    fn from_designated(charset: Option<Charset94>) -> Charset {
+        match charset {
+            Some(Charset94::DecSpecialGraphics) => Charset::DecSpecial,
+            Some(Charset94::Uk) => Charset::Uk,
             _ => Charset::Ascii,
         }
     }
@@ -1957,6 +1970,8 @@ impl Handler for State {
         match command {
             Command::Print(c) => self.print(c),
             Command::Control(byte) => self.execute(byte),
+            Command::Charset(command) => self.charset(command),
+            Command::Cursor(command) => self.cursor(command),
             Command::Raw(Raw::Esc {
                 intermediates,
                 final_byte,
@@ -2007,8 +2022,6 @@ impl State {
                 }
             }
             0x0D => self.screen.carriage_return(),
-            0x0E => self.gl = 1,
-            0x0F => self.gl = 0,
             _ => {}
         }
     }
@@ -2016,8 +2029,6 @@ impl State {
     fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8) {
         self.charge(work::DISPATCH);
         match (intermediates, byte) {
-            ([], b'7') => self.save_cursor(),
-            ([], b'8') => self.restore_cursor(),
             ([], b'D') => self.screen.index(),
             ([], b'E') => {
                 self.screen.carriage_return();
@@ -2028,19 +2039,27 @@ impl State {
             ([], b'c') => self.full_reset(),
             ([], b'=') => self.modes.application_keypad = true,
             ([], b'>') => self.modes.application_keypad = false,
-            ([], b'n') => self.gl = 2,
-            ([], b'o') => self.gl = 3,
             ([b'#'], b'8') => self.screen.fill_with('E'),
-            ([d @ (b'(' | b')' | b'*' | b'+')], f) => {
-                let slot = match d {
-                    b'(' => 0,
-                    b')' => 1,
-                    b'*' => 2,
-                    _ => 3,
-                };
-                self.charsets[slot] = Charset::from_final(f);
-            }
             _ => {}
+        }
+    }
+
+    // `execute`・`esc_dispatch` から移した命令。仕事量も、そこで数えていたのと同じく 1 回数える。
+    fn charset(&mut self, command: charset::Command) {
+        self.charge(work::DISPATCH);
+        match command {
+            charset::Command::Designate(d) => {
+                self.charsets[graphic_set_index(d.set)] = Charset::from_designated(d.charset());
+            }
+            charset::Command::Select(shift) => self.gl = graphic_set_index(shift.invokes()),
+        }
+    }
+
+    fn cursor(&mut self, command: cursor::Command) {
+        self.charge(work::DISPATCH);
+        match command {
+            cursor::Command::Save => self.save_cursor(),
+            cursor::Command::Restore => self.restore_cursor(),
         }
     }
 

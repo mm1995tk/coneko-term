@@ -13,22 +13,28 @@
 //!    （例: `charset::from_esc(intermediates, final_byte) -> Option<charset::Command>`）。
 //!    定義に無い入力は `None` を返す。
 //! 2. [`Command`] に、その機能の variant を 1 つ足す（例: `Charset(charset::Command)`）。
-//! 3. このモジュールの型を割り当てる関数（`esc`・`csi`・`osc`・`dcs`・`apc`）の先頭に、
-//!    「`Some` ならその variant を返す」行を 1 つ足す。`None` なら下へ進み、最後は [`Command::Raw`] になる。
+//! 3. このモジュールの型を割り当てる関数（`control`・`esc`・`csi`・`osc`・`dcs`・`apc`）の先頭に、
+//!    「`Some` ならその variant を返す」行を 1 つ足す。`None` なら下へ進み、最後は [`Command::Control`] か
+//!    [`Command::Raw`] になる。
 //! 4. 端末本体の [`Handler`] の `match` に腕を 1 つ足し、その命令を `Raw` の腕から外す。
 //!
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため（この crate の版は、本体から `=X.Y.Z` で固定されている）。
 
 use crate::parser::{Params, Parser, Perform};
+use crate::{charset, cursor};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command<'a> {
     /// 表示する字。文字集合による置き換えの前の字（置き換えは端末が持つ状態で決まる）。
     Print(char),
-    /// C0 の制御（0x00〜0x1F。ESC を除く）。
+    /// C0 の制御（0x00〜0x1F）。ESC と、型を割り当てたもの（SI・SO は [`Command::Charset`]）を除く。
     Control(u8),
+    /// 文字集合の指定と使用枠の選択。
+    Charset(charset::Command),
+    /// カーソルの命令（保存と復元）。
+    Cursor(cursor::Command),
     /// まだ型を割り当てていない（未移行・未知の）シーケンスを、構文のまま。
     Raw(Raw<'a>),
 }
@@ -150,7 +156,7 @@ impl<H: Handler> Perform for Bridge<H> {
 
     #[inline]
     fn execute(&mut self, byte: u8) {
-        self.0.command(Command::Control(byte));
+        self.0.command(control(byte));
     }
 
     #[inline]
@@ -194,10 +200,24 @@ impl<H: Handler> Perform for Bridge<H> {
 }
 
 // 型を割り当てる所。機能を移すときは、各関数の先頭に「その機能の関数が `Some` を返したら、その variant を返す」
-// 行を足す（モジュールの説明を参照）。今は型を割り当てた命令が無いので、全部 `Raw` になる。
+// 行を足す（モジュールの説明を参照）。どの機能の関数も `None` を返したものは、`Control` か `Raw` になる。
+
+#[inline]
+fn control(byte: u8) -> Command<'static> {
+    if let Some(c) = charset::from_control(byte) {
+        return Command::Charset(c);
+    }
+    Command::Control(byte)
+}
 
 #[inline]
 fn esc(intermediates: &[u8], final_byte: u8) -> Command<'_> {
+    if let Some(c) = charset::from_esc(intermediates, final_byte) {
+        return Command::Charset(c);
+    }
+    if let Some(c) = cursor::from_esc(intermediates, final_byte) {
+        return Command::Cursor(c);
+    }
     Command::Raw(Raw::Esc {
         intermediates,
         final_byte,

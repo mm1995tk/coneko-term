@@ -68,7 +68,7 @@ impl Handler for Tally {
         match command {
             Command::Print(_) => self.prints += 1,
             Command::Control(_) => self.controls += 1,
-            Command::Raw(_) => self.sequences += 1,
+            Command::Charset(_) | Command::Cursor(_) | Command::Raw(_) => self.sequences += 1,
         }
     }
 }

@@ -114,6 +114,29 @@ fn charset_is_saved_by_decsc() {
     assert_eq!(text(&t, 0), "a─");
 }
 
+#[test]
+fn unsupported_designation_resets_set_to_ascii() {
+    let mut t = term(2, 10);
+    // G1 に UK を指定して呼び出し、そのあと G1 に未対応の文字集合（`C`）を指定する
+    w(&mut t, "\x1b)A\x0e#\x1b)C#");
+    assert_eq!(text(&t, 0), "£#");
+}
+
+#[test]
+fn other_designations_change_nothing() {
+    let mut t = term(2, 10);
+    // 中間バイトが 2 つの指定と、96 文字集合の指定は、G0 の UK を変えない
+    w(&mut t, "\x1b(A#\x1b(%5#\x1b-B#");
+    assert_eq!(text(&t, 0), "£££");
+}
+
+#[test]
+fn locking_shift_two_and_three() {
+    let mut t = term(2, 10);
+    w(&mut t, "\x1b*0\x1b+A\x1bnq\x1bo#\x0fq");
+    assert_eq!(text(&t, 0), "─£q");
+}
+
 // ---- ESC ----
 
 #[test]

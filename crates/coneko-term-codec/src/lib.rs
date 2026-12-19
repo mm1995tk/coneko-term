@@ -5,6 +5,8 @@
 //!
 //! - [`parser`]: VT のパーサー。バイト列を、字と制御シーケンスに分ける。
 //! - [`command`]: パーサーが分けたものを型付きの命令（[`command::Command`]）にして、1 つずつ渡す入口。
+//! - [`charset`] は、文字集合の指定と使用枠の選択の命令。
+//! - [`cursor`] は、カーソルの命令（保存と復元）。
 //!
 //! 守ること:
 //! - 依存してよいのは外部規格の定義 `terminal-control-functions` だけ。端末本体・WASM のバインディング・ブラウザーに依存しない。
@@ -13,7 +15,9 @@
 //!   中間バイト・パラメーター・終端バイトの範囲など）はリテラルのまま。#193 で規格定義のものに置き換える。
 #![warn(missing_docs)]
 
+pub mod charset;
 pub mod command;
+pub mod cursor;
 pub mod parser;
 
 #[cfg(test)]
