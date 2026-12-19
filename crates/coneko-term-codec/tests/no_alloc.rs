@@ -100,6 +100,7 @@ fn decoding_does_not_allocate_after_warm_up() {
         );
         input.extend_from_slice(b"\x1b[2J\x1b[K\x1b[2;5:1J");
         input.extend_from_slice(b"\x1b[c\x1b[6n\x1b[?25$p\x1b[#P\x1b[#R\x1b]30001\x07");
+        input.extend_from_slice(b"\x1b[A\x1b[3;7H\x1b[2:5d\x1b[;9f\x1b[4I\x1b[Z\r\t\x08");
     }
     let mut decoder = Decoder::new();
     let mut tally = Tally::default();

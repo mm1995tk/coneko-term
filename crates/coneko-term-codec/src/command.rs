@@ -30,12 +30,13 @@ use crate::{charset, colour, colour_stack, cursor, erase, prompt, report};
 pub enum Command<'a> {
     /// 表示する字。文字集合による置き換えの前の字（置き換えは端末が持つ状態で決まる）。
     Print(char),
-    /// C0 の制御（0x00〜0x1F）。ESC と、型を割り当てたもの（SI・SO は [`Command::Charset`]）を除く。
+    /// C0 の制御（0x00〜0x1F）。ESC と、型を割り当てたもの（SI・SO は [`Command::Charset`]、BS・HT・CR は
+    /// [`Command::Cursor`]）を除く。
     Control(u8),
     /// 文字集合の指定と使用枠の選択。
     Charset(charset::Command),
-    /// カーソルの命令（保存と復元）。
-    Cursor(cursor::Command),
+    /// カーソルの命令（保存と復元、移動と位置指定）。
+    Cursor(cursor::Command<'a>),
     /// シェル連携のプロンプトの印（OSC 133）。
     Prompt(prompt::Command<'a>),
     /// 色の設定・問い合わせ・既定に戻す命令（OSC 4・10〜12・104・110〜112・21）。
@@ -218,6 +219,9 @@ fn control(byte: u8) -> Command<'static> {
     if let Some(c) = charset::from_control(byte) {
         return Command::Charset(c);
     }
+    if let Some(c) = cursor::from_control(byte) {
+        return Command::Cursor(c);
+    }
     Command::Control(byte)
 }
 
@@ -250,6 +254,9 @@ fn csi<'a>(
     }
     if let Some(c) = colour_stack::from_csi(params, intermediates, marker, action) {
         return Command::ColourStack(c);
+    }
+    if let Some(c) = cursor::from_csi(params, intermediates, marker, action) {
+        return Command::Cursor(c);
     }
     Command::Raw(Raw::Csi {
         params,

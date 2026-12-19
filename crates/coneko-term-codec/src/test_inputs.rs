@@ -11,6 +11,7 @@ pub(crate) fn fixed() -> Vec<&'static [u8]> {
         b"\xe6\x97a",
         b"\xe6\x1b7",
         b"a\r\n\x07\x08b",
+        b"\t\x1b[A\x1b[0B\x1b[3e\x1b[C\x1b[2a\x1b[D\x1b[E\x1b[2F\x1b[G\x1b[5`\x1b[d\x1b[H\x1b[3;7H\x1b[;7f\x1b[2:5A\x1b[1;2I\x1b[Z\x1b[?5A\x1b[5$A",
         b"\x1b7",
         b"\x1b(0",
         b"\x1b)0\x0ex\x0fx",
