@@ -182,6 +182,12 @@ pub(super) fn screen_cases(d: Dims) -> Vec<Case> {
         case("tabs forward", b"", b"\r\x1b[999I", 4 << 10),
         case("tabs backward", b"", b"\x1b[999G\x1b[999Z", 4 << 10),
         case(
+            "cursor moves",
+            b"",
+            b"\x1b[A\x1b[3B\x1b[0C\x1b[2D\x1b[E\x1b[F\x1b[5G\x1b[3d\x1b[2;7H\x1b[f\x1b[2e\x1b[3a\x1b[4`\x1b[I\x1b[Z\x1b[2:5A\x1b[1;2C\x1b[?5A\x08\t\r",
+            4 << 10,
+        ),
+        case(
             "attributes in a rectangle",
             &full,
             b"\x1b[;;;;1;3;4;5;7;9;31;42;1;3;4;5;7;9;31;42;1;3;4;5;7;9;31;42$r",

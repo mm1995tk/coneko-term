@@ -54,6 +54,8 @@ mod clipboard;
 mod color_control;
 #[cfg(test)]
 mod color_control_tests;
+#[cfg(test)]
+mod cursor_tests;
 mod dnd;
 #[cfg(test)]
 mod dnd_tests;
