@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/coneko-term", "crates/coneko-term-wasm"]
+members = [
+  "crates/coneko-term-spec",
+  "crates/coneko-term-codec",
+  "crates/coneko-term",
+  "crates/coneko-term-wasm",
+]
 
 [workspace.package]
 version = "0.2.5"

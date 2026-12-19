@@ -22,6 +22,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "coneko-term-codec"
+version = "0.2.5"
+dependencies = [
+ "coneko-term-spec",
+]
+
+[[package]]
+name = "coneko-term-spec"
+version = "0.2.5"
+
+[[package]]
 name = "coneko-term-wasm"
 version = "0.2.5"
 dependencies = [

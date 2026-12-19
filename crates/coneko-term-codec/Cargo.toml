@@ -1,0 +1,13 @@
+[package]
+name = "coneko-term-codec"
+description = "Conversion between terminal byte streams and typed commands, used by coneko-term. Independent of the screen."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# 名前は仮。初回公開（版の指定と公開の順序）を整えるまでは公開しない
+publish = false
+
+# 依存してよいのは外部規格の定義（coneko-term-spec）だけ。端末本体・WASM・ブラウザーに依存しない
+[dependencies]
+coneko-term-spec = { path = "../coneko-term-spec" }
