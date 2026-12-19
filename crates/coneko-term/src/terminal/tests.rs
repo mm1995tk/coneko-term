@@ -115,6 +115,14 @@ fn charset_is_saved_by_decsc() {
 }
 
 #[test]
+fn charset_restore_without_decsc_is_ascii() {
+    let mut t = term(2, 10);
+    // DECSC の前に DECRC を受けると、文字集合は既定（G0 が ASCII）に戻る
+    w(&mut t, "\x1b(0q\x1b8q");
+    assert_eq!(text(&t, 0), "q");
+}
+
+#[test]
 fn unsupported_designation_resets_set_to_ascii() {
     let mut t = term(2, 10);
     // G1 に UK を指定して呼び出し、そのあと G1 に未対応の文字集合（`C`）を指定する
