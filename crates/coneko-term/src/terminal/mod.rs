@@ -84,6 +84,7 @@ mod multi_cursor;
 mod multi_cursor_tests;
 mod notification;
 mod outbox;
+mod pending;
 mod pointer_shape;
 #[cfg(test)]
 mod pointer_shape_tests;
@@ -116,6 +117,7 @@ mod theme;
 mod title_pointer_status_tests;
 #[cfg(test)]
 mod unscroll_tests;
+mod work_meter;
 
 pub use clipboard::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
@@ -140,7 +142,7 @@ pub use theme::{Rgb, Theme};
 use crate::graphics::{DeleteSpec, DeleteTarget, Effect, Graphics, Image, PlacedImage, Placement};
 use crate::mouse::{self, MouseAction, MouseButton, MouseEvent};
 use crate::parser::Params;
-use crate::screen::{CursorShape, Feed, Screen, SizedBlock};
+use crate::screen::{CursorShape, Screen};
 use crate::work;
 use charsets::Charsets;
 use coneko_term_codec::charset;
@@ -167,9 +169,10 @@ use coneko_term_codec::title;
 use outbox::Outbox;
 #[cfg(test)]
 use outbox::{MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
+use pending::Pending;
 use shell_input::ShellInput;
-use std::collections::VecDeque;
 use text_writer::{LastChar, TextWriter};
+use work_meter::WorkMeter;
 
 /// REP の繰り返しの上限。
 const MAX_REPEAT: usize = 65535;
@@ -241,21 +244,6 @@ struct MouseMoveKey {
     mods: (bool, bool, bool),
 }
 
-/// 1 つのシーケンスがする仕事のうち、まだしていない分。字をたくさん書くシーケンス（REP・OSC 66）と、
-/// 行をたくさん送る画像の配置は、その場ではせずにここへ置き、書き込みの繰り返しが 1 歩ずつ進める。
-/// 残りがある間は、新しいバイトを読まない（だから、どこで区切っても最後の画面は同じになる）。
-#[derive(Debug)]
-enum Pending {
-    /// REP。`ch` をあと `left` 回書く。
-    Repeat { ch: char, left: usize },
-    /// OSC 66 のふつうの字。`text` の `at` バイト目から先を書く。
-    Plain { text: String, at: usize },
-    /// OSC 66 の大きさを変えた字。左から順に書く。
-    Blocks(VecDeque<SizedBlock>),
-    /// 画像の配置のあとの行送り。IND をあと何回するか。
-    Feed(Feed),
-}
-
 /// ターミナル。`write` にバイト列を渡すと、画面が変わる。
 #[derive(Debug)]
 pub struct Terminal {
@@ -303,8 +291,8 @@ struct State {
     /// `CSI ? s` で保存したモード（番号と、設定中か）。
     saved_modes: std::collections::BTreeMap<u32, bool>,
     /// 今の書き込み（[`Terminal::write_budgeted`] か [`Terminal::write`] の 1 回）で使った仕事量
-    /// （[`crate::work`]）。書き込みの初めに 0 にする。画面を作り直しても消えない。
-    spent: u64,
+    /// （[`crate::work`]）。返答の残り枠とは別の量（そちらは [`Outbox`] が持つ）。
+    work: WorkMeter,
     /// 書く字の残り。RIS と [`Terminal::reset`] で空にする。
     pending: Option<Pending>,
 }
@@ -339,7 +327,7 @@ impl Terminal {
                 pointer_shapes: Default::default(),
                 program_status: Default::default(),
                 saved_modes: Default::default(),
-                spent: 0,
+                work: WorkMeter::default(),
                 pending: None,
             },
         }
@@ -379,39 +367,43 @@ impl Terminal {
         self.state.pending.is_some()
     }
 
-    /// 書き込みの繰り返し。入力のバイトを数える所（仕事量と返事の予算）と、予算に届いたかを見る所は、
-    /// ここだけ。
+    /// 書き込みの繰り返し。入力のバイトを数える所と、予算に届いたかを見る所は、ここだけ。
     /// `budget` が `None` なら、全部を処理し終えるまで戻らない。
+    ///
+    /// 1 歩は「持ち越し（[`pending::Pending`]）を 1 歩進める」か、持ち越しが無ければ「入力を 1 バイト
+    /// 読む」。予算は 1 歩のあとに見るので、`budget` が 0 でも 1 歩は進む。
     fn run(&mut self, bytes: &[u8], budget: Option<u64>) -> usize {
-        self.state.spent = 0;
+        self.state.work.start();
         let mut read = 0;
-        let mut rest = bytes.iter();
         loop {
-            // 1 歩。書く字の残りがあれば 1 つ書き、無ければ次の 1 バイトを数えてからコーデックに渡す。
-            if self.state.pending.is_some() {
-                self.state.write_pending_step();
-            } else if let Some(&b) = rest.next() {
-                self.state.charge(1);
-                self.state.outbox.earn(1);
-                self.decoder.advance_byte(&mut self.state, b);
+            if !self.state.resume_step() {
+                let Some(&b) = bytes.get(read) else {
+                    break;
+                };
+                self.read_byte(b);
                 read += 1;
-            } else {
-                break;
             }
             self.state.collect_work();
-            if let Some(budget) = budget {
-                if self.state.spent >= budget {
-                    break;
-                }
+            if self.state.work.reached(budget) {
+                break;
             }
         }
         read
     }
 
+    /// 入力を 1 バイト読む。仕事量に 1 を足し、返答の残り枠を 1 バイトぶん増やしてから、コーデックに渡す。
+    /// 仕事量（この書き込みで使った量）と返答の残り枠（自動応答に使えるバイト数）は別の量で、どちらも
+    /// 入力のバイト数から決まるので、ここで並べて足す。
+    fn read_byte(&mut self, b: u8) {
+        self.state.charge(1);
+        self.state.outbox.earn(1);
+        self.decoder.advance_byte(&mut self.state, b);
+    }
+
     /// 今の（直前の）書き込みで使った仕事量。
     #[cfg(test)]
     pub(crate) fn work_spent(&self) -> u64 {
-        self.state.spent
+        self.state.work.spent()
     }
 
     /// 返事の予算の残り。
@@ -1037,55 +1029,13 @@ impl Terminal {
 impl State {
     /// 仕事量を足す。あふれず、上限で止まる。
     fn charge(&mut self, n: usize) {
-        self.spent = self.spent.saturating_add(n as u64);
+        self.work.charge(n);
     }
 
     /// 画面と画像の側が溜めた仕事量を回収して、今の書き込みで使った量に足す。
     fn collect_work(&mut self) {
-        self.spent = self
-            .spent
-            .saturating_add(self.screen.take_work())
-            .saturating_add(self.graphics.take_work());
-    }
-
-    /// 残りを 1 歩ぶん進める（REP とふつうの字は 1 字、大きさを変えた字は四角 1 つ、行送りは
-    /// カーソルを下げるか範囲の高さまで送る）。
-    fn write_pending_step(&mut self) {
-        match self.pending.take() {
-            Some(Pending::Repeat { ch, left }) => {
-                self.text_writer().repeat(ch);
-                if left > 1 {
-                    self.pending = Some(Pending::Repeat { ch, left: left - 1 });
-                }
-            }
-            Some(Pending::Plain { text, at }) => {
-                let Some(c) = text[at..].chars().next() else {
-                    return;
-                };
-                self.text_writer().put(c);
-                let at = at + c.len_utf8();
-                if at < text.len() {
-                    self.pending = Some(Pending::Plain { text, at });
-                }
-            }
-            Some(Pending::Blocks(mut blocks)) => {
-                if let Some(block) = blocks.pop_front() {
-                    self.screen.print_sized(block);
-                }
-                if blocks.is_empty() {
-                    self.last_char.forget();
-                } else {
-                    self.pending = Some(Pending::Blocks(blocks));
-                }
-            }
-            Some(Pending::Feed(mut feed)) => {
-                self.screen.feed_step(&mut feed);
-                if !feed.is_done() {
-                    self.pending = Some(Pending::Feed(feed));
-                }
-            }
-            None => {}
-        }
+        self.work.add(self.screen.take_work());
+        self.work.add(self.graphics.take_work());
     }
 
     /// 追加のカーソルをすべて消す。
@@ -1098,14 +1048,16 @@ impl State {
     /// その返事は丸ごと捨てる。捨てる返事も、作った長さを仕事量に数える。呼ぶ側が起こした出力
     /// （キー・マウス・フォーカス・アプリケーションが答えるデータ）は、[`Outbox::send`] で入れる。
     fn reply_bytes(&mut self, bytes: &[u8]) {
-        self.outbox.reply(&mut self.spent, bytes);
+        let len = self.outbox.reply(bytes);
+        self.charge(len);
     }
 
     /// 入力への返事（自動応答）を、出口の末尾へ `write` に直接書かせて入れる
     /// （[`Outbox::reply_with`]）。コーデックの書き出し関数（`&mut Vec<u8>` に書くもの）をそのまま
     /// 渡せる。枠に足りなければ書いた分を捨て、捨てても書いた長さを仕事量に数える。
     fn reply_with(&mut self, write: impl FnOnce(&mut Vec<u8>)) {
-        self.outbox.reply_with(&mut self.spent, write);
+        let len = self.outbox.reply_with(write);
+        self.charge(len);
     }
 
     /// 1 から数えた行の指定を、画面の行（0 始まり）にする。原点モードでは範囲の中に収める。
