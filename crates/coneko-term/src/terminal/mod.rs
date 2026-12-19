@@ -107,6 +107,8 @@ mod text_sizing_tests;
 mod text_writer;
 mod theme;
 #[cfg(test)]
+mod title_pointer_status_tests;
+#[cfg(test)]
 mod unscroll_tests;
 
 pub use clipboard::{
@@ -142,8 +144,12 @@ use coneko_term_codec::cursor::{self, Motion};
 use coneko_term_codec::erase::{self, InLine, InPage};
 use coneko_term_codec::graphics;
 use coneko_term_codec::notification as notification_codec;
+use coneko_term_codec::pointer_shape as pointer_shape_codec;
+use coneko_term_codec::program_status as program_status_codec;
 use coneko_term_codec::prompt::{self, PromptMark};
 use coneko_term_codec::scroll;
+use coneko_term_codec::text_sizing as text_sizing_codec;
+use coneko_term_codec::title;
 use shell_input::ShellInput;
 use std::collections::VecDeque;
 use text_writer::{LastChar, TextWriter};
@@ -1068,11 +1074,6 @@ impl State {
             .min(MAX_REPLY_BUDGET);
     }
 
-    /// 返事を出口に入れる（[`State::reply_bytes`]）。
-    fn reply(&mut self, s: &str) {
-        self.reply_bytes(s.as_bytes());
-    }
-
     /// 入力への返事を出口に入れる。ターミナルが自分で返す答えは、すべてここを通す。返事の予算に
     /// 足りなければ、その返事は捨てる（途中で切ると壊れたシーケンスになるので、丸ごと捨てる）。
     /// 呼ぶ側が起こした出力（キー・マウス・フォーカス・アプリケーションが答えるデータ）は、ここを
@@ -1396,20 +1397,86 @@ impl State {
         }
     }
 
-    /// OSC 7501。`body` は `7501;` のあと、`total` は OSC の本体の長さ。
-    fn program_status_osc(&mut self, body: &[u8], total: usize, bell: bool) {
-        use program_status::Report;
-        let changes = match program_status::parse(body, total) {
+    // `osc_dispatch` から移したプログラムの状態の OSC（7501）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
+    fn program_status_osc(&mut self, command: program_status_codec::Command<'_>) {
+        use program_status_codec::Report;
+        self.charge(work::DISPATCH + work::cells(command.data().len()));
+        if self.forward_osc(command.number(), command.text()) {
+            return;
+        }
+        let changes = match command.report() {
             Some(Report::Query) => {
-                let st = if bell { "\x07" } else { "\x1b\\" };
-                self.reply(&format!("\x1b]{}{st}", program_status::QUERY_REPLY));
+                let mut reply = Vec::new();
+                program_status_codec::write_query_reply(&mut reply, command.terminator());
+                self.reply_bytes(&reply);
                 return;
             }
-            Some(Report::Set { id, status }) => self.program_status.set(id, status),
-            Some(Report::Clear { id }) => self.program_status.clear(id.as_deref()),
+            Some(Report::Set { id, status }) => self
+                .program_status
+                .set(id.to_string(), ProgramStatus::from_report(status)),
+            Some(Report::Clear { id }) => self.program_status.clear(id),
             None => return,
         };
         self.push_program_status(changes);
+    }
+
+    // `osc_dispatch` から移した題名の OSC（0・1・2）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
+    fn title(&mut self, command: title::Command<'_>) {
+        self.charge(work::DISPATCH + work::cells(command.data().len()));
+        if self.forward_osc(command.number(), command.text()) {
+            return;
+        }
+        let Some(name) = command.title() else {
+            return;
+        };
+        let text = || String::from_utf8_lossy(name).into_owned();
+        match command.function() {
+            title::Function::IconNameAndWindowTitle => {
+                self.events.push(Event::IconName(text()));
+                self.events.push(Event::Title(text()));
+            }
+            title::Function::IconName => self.events.push(Event::IconName(text())),
+            title::Function::WindowTitle => self.events.push(Event::Title(text())),
+        }
+    }
+
+    // `osc_dispatch` から移したポインターの形の OSC（22）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
+    fn pointer_shape_osc(&mut self, command: pointer_shape_codec::Command<'_>) {
+        self.charge(work::DISPATCH + work::cells(command.data().len()));
+        if self.forward_osc(command.number(), command.text()) {
+            return;
+        }
+        let Some(request) = command.request() else {
+            return;
+        };
+        let alt = self.screen.is_alt_screen();
+        if let Some(answers) = self.pointer_shapes.apply(alt, request) {
+            let mut reply = Vec::new();
+            pointer_shape_codec::write_query_reply(&mut reply, answers, command.terminator());
+            self.reply_bytes(&reply);
+        }
+    }
+
+    // `osc_dispatch` から移した字の大きさの OSC（66）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
+    fn text_sizing(&mut self, command: text_sizing_codec::Command<'_>) {
+        self.charge(work::DISPATCH + work::cells(command.data().len()));
+        if self.forward_osc(command.number(), command.text()) {
+            return;
+        }
+        match command.sized_text().map(text_sizing::layout) {
+            // 字はここでは書かず、残りとして置く（書き込みの繰り返しが 1 つずつ書く）
+            Some(text_sizing::Parsed::Plain(text)) => {
+                self.pending = Some(Pending::Plain { text, at: 0 });
+            }
+            Some(text_sizing::Parsed::Blocks(blocks)) => {
+                if blocks.is_empty() {
+                    self.last_char.forget();
+                } else {
+                    self.pending = Some(Pending::Blocks(blocks.into()));
+                }
+            }
+            None => {}
+        }
     }
 
     fn drop_running_program_status(&mut self) {
@@ -1467,7 +1534,8 @@ impl State {
         true
     }
 
-    fn osc(&mut self, data: &[u8], bell: bool) {
+    /// 型を割り当てていない OSC。呼ぶ側が登録した番号への転送と、まだコーデックへ移していない 72・5113。
+    fn osc(&mut self, data: &[u8]) {
         let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
         if let Some(ident) = std::str::from_utf8(&data[..end])
             .ok()
@@ -1481,39 +1549,10 @@ impl State {
         let Some(sep) = data.iter().position(|&b| b == b';') else {
             return;
         };
-        let text = || String::from_utf8_lossy(&data[sep + 1..]).into_owned();
         match &data[..sep] {
-            b"0" => {
-                self.events.push(Event::IconName(text()));
-                self.events.push(Event::Title(text()));
-            }
-            b"1" => self.events.push(Event::IconName(text())),
-            b"2" => self.events.push(Event::Title(text())),
-            b"7501" => self.program_status_osc(&data[sep + 1..], data.len(), bell),
             b"5113" => {
                 if let Some(ev) = self.file_transfer.osc(&data[sep + 1..]) {
                     self.events.push(ev);
-                }
-            }
-            b"66" => match text_sizing::parse(&data[sep + 1..]) {
-                // 字はここでは書かず、残りとして置く（書き込みの繰り返しが 1 つずつ書く）
-                Some(text_sizing::Parsed::Plain(text)) => {
-                    self.pending = Some(Pending::Plain { text, at: 0 });
-                }
-                Some(text_sizing::Parsed::Blocks(blocks)) => {
-                    if blocks.is_empty() {
-                        self.last_char.forget();
-                    } else {
-                        self.pending = Some(Pending::Blocks(blocks.into()));
-                    }
-                }
-                None => {}
-            },
-            b"22" => {
-                let alt = self.screen.is_alt_screen();
-                if let Some(reply) = self.pointer_shapes.osc(alt, &data[sep + 1..]) {
-                    let st = if bell { "\x07" } else { "\x1b\\" };
-                    self.reply(&format!("\x1b]{reply}{st}"));
                 }
             }
             b"72" => {
@@ -1550,6 +1589,10 @@ impl Handler for State {
             Command::Keyboard(command) => self.keyboard(command),
             Command::Clipboard(command) => self.clipboard_osc(command),
             Command::Notification(command) => self.notification_osc(command),
+            Command::Title(command) => self.title(command),
+            Command::PointerShape(command) => self.pointer_shape_osc(command),
+            Command::TextSizing(command) => self.text_sizing(command),
+            Command::ProgramStatus(command) => self.program_status_osc(command),
             Command::Graphics(command) => self.graphics_command(command),
             Command::Raw(Raw::Esc {
                 intermediates,
@@ -1563,8 +1606,8 @@ impl Handler for State {
             }) => self.csi_dispatch(params, intermediates, marker, action),
             Command::Raw(Raw::Osc {
                 data,
-                bell_terminated,
-            }) => self.osc_dispatch(data, bell_terminated),
+                bell_terminated: _,
+            }) => self.osc_dispatch(data),
             Command::Raw(Raw::Dcs {
                 params,
                 intermediates,
@@ -1841,9 +1884,9 @@ impl State {
     }
 
     // 文字列を終えるバイト 1 つで、溜めた文字列の全部を読み解く。その分を、長さから足す。
-    fn osc_dispatch(&mut self, data: &[u8], bell_terminated: bool) {
+    fn osc_dispatch(&mut self, data: &[u8]) {
         self.charge(work::DISPATCH + work::cells(data.len()));
-        self.osc(data, bell_terminated);
+        self.osc(data);
     }
 
     fn dcs_dispatch(

@@ -1,0 +1,163 @@
+//! kitty の字の大きさの命令（OSC 66）。
+//!
+//! キー・範囲・区切りの定義は `terminal-control-functions` の `kitty::text_sizing` のものを使う。
+//!
+//! ここは、メタデータと字を読み、規格の範囲に収まるかを確かめるところまでをする。字をどのセルにどう置くか
+//! （ふつうの字として書くか、字の幅で四角に分けるか）は端末本体が決める。
+//!
+//! 知っているキーの値が範囲の外なら、列全体を捨てる（規格は決めていないので、描いてはいけないものを描くより
+//! 捨てる）。知らないキーは読み飛ばす。
+
+use terminal_control_functions::kitty::text_sizing::{
+    MetadataKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_FRACTION, MAX_TEXT_BYTES, MAX_WIDTH,
+    METADATA_END, MIN_SCALE,
+};
+use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+
+use crate::osc;
+pub use crate::osc::Terminator;
+/// `v`・`h` の値（[`SizedText::vertical`]・[`SizedText::horizontal`]）。
+pub use terminal_control_functions::kitty::text_sizing::{HorizontalAlignment, VerticalAlignment};
+
+/// `s`（全体の倍率）の最大。画面が持てる四角の高さの最大でもある。
+pub const MAX_SCALE: u8 = {
+    let max = terminal_control_functions::kitty::text_sizing::MAX_SCALE;
+    assert!(max <= u8::MAX as u32);
+    max as u8
+};
+
+/// 字の大きさの OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Command<'a> {
+    data: &'a [u8],
+    terminator: Terminator,
+}
+
+/// 読んだメタデータと字。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SizedText<'a> {
+    /// `s`。全体の倍率（1〜[`MAX_SCALE`]）。
+    pub scale: u8,
+    /// `w`。幅のセルの数（0〜7）。0 は端末が字から決める。
+    pub width: u8,
+    /// `n`。分数の倍率の分子。分子か分母が 0 なら、両方 0 にしてある（分数の倍率は無い）。
+    pub numerator: u8,
+    /// `d`。分数の倍率の分母。0 でなければ `numerator` より大きい。
+    pub denominator: u8,
+    /// `v`。縦の寄せ方。
+    pub vertical: VerticalAlignment,
+    /// `h`。横の寄せ方。
+    pub horizontal: HorizontalAlignment,
+    /// 字。空でなく、制御文字を含まない。
+    pub text: &'a str,
+}
+
+impl<'a> Command<'a> {
+    /// OSC の番号（Ps）。66。
+    pub const NUMBER: u32 = KittyOsc::TextSizing.number();
+
+    /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
+    pub fn number(self) -> u32 {
+        Self::NUMBER
+    }
+
+    /// OSC の中身全部（`ESC ]` の後から終端の前まで。`66;s=2;ab` など）。
+    pub fn data(self) -> &'a [u8] {
+        self.data
+    }
+
+    /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
+    pub fn text(self) -> &'a [u8] {
+        osc::split(self.data).1
+    }
+
+    /// OSC の終わり。
+    pub fn terminator(self) -> Terminator {
+        self.terminator
+    }
+
+    /// メタデータと字を読む。次のときは `None`（列全体を捨てる）。
+    ///
+    /// - Ps の後に `;` が無い・メタデータの後に `;` が無い。
+    /// - メタデータか字が UTF-8 でない。
+    /// - 字が空・[`MAX_TEXT_BYTES`] を超える・制御文字（C0・DEL・C1）を含む。
+    /// - `=` の無い `キー=値` がある。
+    /// - 知っているキーの値が数でない・範囲の外。`d` が 0 でなく `n` 以下。
+    pub fn sized_text(self) -> Option<SizedText<'a>> {
+        // Ps の後に `;` が無ければ `body` は空で、次の行で `None` になる
+        let (_, body) = osc::split(self.data);
+        let sep = body.iter().position(|&b| b == METADATA_END)?;
+        let meta = std::str::from_utf8(&body[..sep]).ok()?;
+        let text = std::str::from_utf8(&body[sep + 1..]).ok()?;
+        if text.is_empty() || text.len() > MAX_TEXT_BYTES || text.chars().any(char::is_control) {
+            return None;
+        }
+        let (mut s, mut w, mut n, mut d) = (1u8, 0u8, 0u8, 0u8);
+        let (mut v, mut h) = (VerticalAlignment::Top, HorizontalAlignment::Left);
+        for pair in meta
+            .split(char::from(KEY_SEPARATOR))
+            .filter(|p| !p.is_empty())
+        {
+            let (key, value) = pair.split_once(char::from(KEY_VALUE_SEPARATOR))?;
+            let key = match key.as_bytes() {
+                &[b] => MetadataKey::from_byte(b),
+                _ => None,
+            };
+            let Some(key) = key else { continue };
+            // 今の読み方（`str::parse::<u8>`。先頭の `+` を受ける）のまま
+            let value: u8 = value.parse().ok()?;
+            let within = |min: u32, max: u32| (min..=max).contains(&u32::from(value));
+            match key {
+                MetadataKey::Scale if within(MIN_SCALE, u32::from(MAX_SCALE)) => s = value,
+                MetadataKey::Width if within(0, MAX_WIDTH) => w = value,
+                MetadataKey::Numerator if within(0, MAX_FRACTION) => n = value,
+                MetadataKey::Denominator if within(0, MAX_FRACTION) => d = value,
+                MetadataKey::VerticalAlignment => {
+                    v = VerticalAlignment::from_number(u32::from(value))?
+                }
+                MetadataKey::HorizontalAlignment => {
+                    h = HorizontalAlignment::from_number(u32::from(value))?
+                }
+                MetadataKey::Scale
+                | MetadataKey::Width
+                | MetadataKey::Numerator
+                | MetadataKey::Denominator => return None,
+                _ => continue,
+            }
+        }
+        if d != 0 && d <= n {
+            return None;
+        }
+        // 分母が 0 か分子が 0 なら、分数の大きさは無いのと同じ（字が見えなくなるのを避ける）
+        if d == 0 || n == 0 {
+            n = 0;
+            d = 0;
+        }
+        Some(SizedText {
+            scale: s,
+            width: w,
+            numerator: n,
+            denominator: d,
+            vertical: v,
+            horizontal: h,
+            text,
+        })
+    }
+}
+
+/// OSC の中身を字の大きさの命令にする。Ps（最初の `;` の前）がちょうど 66 でなければ `None`
+/// （`066` のような先頭が `0` の 2 桁以上のものも `None`）。中身が読めない形でも `Some` を返す
+/// （読めないことは [`Command::sized_text`] が表す）。
+#[inline]
+pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+    match KittyOsc::from_number(osc::number(osc::split(data).0)?) {
+        Some(KittyOsc::TextSizing) => Some(Command {
+            data,
+            terminator: Terminator::from_bell(bell_terminated),
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

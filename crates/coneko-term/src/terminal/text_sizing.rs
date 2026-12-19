@@ -1,20 +1,13 @@
-//! kitty の text sizing protocol（OSC 66）の読み取り。
+//! kitty の text sizing protocol（OSC 66）の字を、どのセルにどう置くかを決める。
 //! <https://sw.kovidgoyal.net/kitty/text-sizing-protocol/>
 //!
-//! `OSC 66 ; メタデータ ; 字 ST`。メタデータは `:` で区切った `キー=値`:
-//! `s`（大きさ 1 から 7）、`w`（幅 0 から 7）、`n`・`d`（分数の大きさ。各 0 から 15、
-//! `d` が 0 でないなら `d > n`）、`v`・`h`（寄せ方 0 から 2）。知らないキーは読み飛ばす。
-//! 知っているキーの値が範囲の外なら、シーケンス全体を捨てる（仕様は決めていないので、
-//! 描いてはいけないものを描くより捨てる）。字は UTF-8 で 4096 バイトまで、制御文字を含めない
-//! （含むと全体を捨てる）。
+//! メタデータと字の読み方・範囲の確かめは、コーデック（`coneko_term_codec::text_sizing`）が持つ。ここは、
+//! ふつうの字として書くか、複数のセルにまたがる四角に分けるかを決め、四角の幅を字の幅から決める。
 
+use coneko_term_codec::text_sizing::{HorizontalAlignment, SizedText, VerticalAlignment};
 use unicode_width::UnicodeWidthStr;
 
-use crate::screen::cell::MAX_SCALE;
 use crate::screen::{Align, SizedBlock};
-
-/// 字の最大バイト数。
-const MAX_TEXT: usize = 4096;
 
 /// 読み取った結果。
 #[derive(Debug, PartialEq, Eq)]
@@ -25,52 +18,36 @@ pub(super) enum Parsed {
     Blocks(Vec<SizedBlock>),
 }
 
-fn align(v: u8) -> Option<Align> {
+fn vertical(v: VerticalAlignment) -> Align {
     match v {
-        0 => Some(Align::Start),
-        1 => Some(Align::End),
-        2 => Some(Align::Center),
-        _ => None,
+        VerticalAlignment::Top => Align::Start,
+        VerticalAlignment::Bottom => Align::End,
+        VerticalAlignment::Centre => Align::Center,
     }
 }
 
-/// `data` は `66;` より後ろ（`メタデータ;字`）。読めなければ `None`。
-pub(super) fn parse(data: &[u8]) -> Option<Parsed> {
-    let sep = data.iter().position(|&b| b == b';')?;
-    let meta = std::str::from_utf8(&data[..sep]).ok()?;
-    let text = std::str::from_utf8(&data[sep + 1..]).ok()?;
-    if text.is_empty() || text.len() > MAX_TEXT || text.chars().any(char::is_control) {
-        return None;
+fn horizontal(h: HorizontalAlignment) -> Align {
+    match h {
+        HorizontalAlignment::Left => Align::Start,
+        HorizontalAlignment::Right => Align::End,
+        HorizontalAlignment::Centre => Align::Center,
     }
-    let (mut s, mut w, mut n, mut d, mut v, mut h) = (1u8, 0u8, 0u8, 0u8, 0u8, 0u8);
-    for pair in meta.split(':').filter(|p| !p.is_empty()) {
-        let (key, value) = pair.split_once('=')?;
-        let (slot, min, max) = match key {
-            "s" => (&mut s, 1, MAX_SCALE),
-            "w" => (&mut w, 0, 7),
-            "n" => (&mut n, 0, 15),
-            "d" => (&mut d, 0, 15),
-            "v" => (&mut v, 0, 2),
-            "h" => (&mut h, 0, 2),
-            _ => continue,
-        };
-        let value: u8 = value.parse().ok()?;
-        if !(min..=max).contains(&value) {
-            return None;
-        }
-        *slot = value;
-    }
-    if d != 0 && d <= n {
-        return None;
-    }
-    // 分母が 0 か分子が 0 なら、分数の大きさは無いのと同じ（字が見えなくなるのを避ける）
-    if d == 0 || n == 0 {
-        n = 0;
-        d = 0;
-    }
-    let (vertical, horizontal) = (align(v)?, align(h)?);
+}
+
+/// コーデックが読んだ字を、置き方に分ける。
+pub(super) fn layout(sized: SizedText<'_>) -> Parsed {
+    let SizedText {
+        scale: s,
+        width: w,
+        numerator: n,
+        denominator: d,
+        vertical: v,
+        horizontal: h,
+        text,
+    } = sized;
+    let (vertical, horizontal) = (vertical(v), horizontal(h));
     if s == 1 && w == 0 && d == 0 {
-        return Some(Parsed::Plain(text.to_string()));
+        return Parsed::Plain(text.to_string());
     }
     let block = |text: &str, cols: usize| SizedBlock {
         text: text.into(),
@@ -82,10 +59,7 @@ pub(super) fn parse(data: &[u8]) -> Option<Parsed> {
         horizontal,
     };
     if w > 0 {
-        return Some(Parsed::Blocks(vec![block(
-            text,
-            usize::from(w) * usize::from(s),
-        )]));
+        return Parsed::Blocks(vec![block(text, usize::from(w) * usize::from(s))]);
     }
     // 幅が 0 なら、ふつうの字と同じに幅を決めて、1 つずつの四角に分ける。
     let mut clusters: Vec<String> = Vec::new();
@@ -107,12 +81,20 @@ pub(super) fn parse(data: &[u8]) -> Option<Parsed> {
             )
         })
         .collect();
-    Some(Parsed::Blocks(blocks))
+    Parsed::Blocks(blocks)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `data` は `66;` より後ろ（`メタデータ;字`）。コーデックで読んでから置き方に分ける。
+    fn parse(data: &[u8]) -> Option<Parsed> {
+        let data = [b"66;", data].concat();
+        coneko_term_codec::text_sizing::from_osc(&data, true)
+            .and_then(|c| c.sized_text())
+            .map(layout)
+    }
 
     fn blocks(data: &str) -> Vec<SizedBlock> {
         match parse(data.as_bytes()) {
@@ -183,7 +165,7 @@ mod tests {
             assert_eq!(parse(bad.as_bytes()), None, "{bad:?}");
         }
         assert_eq!(parse(b"s=2;\xff"), None);
-        let long = format!("s=2;{}", "a".repeat(MAX_TEXT + 1));
+        let long = format!("s=2;{}", "a".repeat(4096 + 1));
         assert_eq!(parse(long.as_bytes()), None);
     }
 
