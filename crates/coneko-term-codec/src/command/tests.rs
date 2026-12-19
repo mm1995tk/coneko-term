@@ -2,12 +2,14 @@
 
 use super::*;
 use crate::charset::{Designation, GraphicSet, LockingShift};
+use crate::colour_stack::{self, Function as StackFunction};
 use crate::erase::{Function, InLine, InPage};
 use crate::parser::{Params, Parser, Perform};
 use crate::prompt::PromptMark;
+use crate::report::{self, ModeKind, ModeQuery, PositionForm, Query};
 use crate::{charset, colour, cursor, erase, prompt, test_inputs};
 use terminal_control_functions::dec::EscFinal;
-use terminal_control_functions::ecma48::{ControlSequence, IndependentControl, C0};
+use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Ev {
@@ -30,6 +32,18 @@ enum Ev {
     Erase {
         function: Function,
         params: Vec<Vec<u32>>,
+    },
+    Report {
+        query: Query,
+        params: Vec<Vec<u32>>,
+    },
+    ColourStackCsi {
+        function: StackFunction,
+        params: Vec<Vec<u32>>,
+    },
+    ColourStackOsc {
+        function: StackFunction,
+        bell: bool,
     },
     Esc(Vec<u8>, u8),
     Csi {
@@ -77,6 +91,20 @@ impl Handler for Rec {
             Command::Erase(c) => Ev::Erase {
                 function: c.function,
                 params: groups(c.params),
+            },
+            Command::Report(c) => Ev::Report {
+                query: c.query,
+                params: groups(c.params),
+            },
+            Command::ColourStack(c) => match c.syntax {
+                colour_stack::Syntax::Csi(params) => Ev::ColourStackCsi {
+                    function: c.function,
+                    params: groups(params),
+                },
+                colour_stack::Syntax::Osc { bell_terminated } => Ev::ColourStackOsc {
+                    function: c.function,
+                    bell: bell_terminated,
+                },
             },
             Command::Raw(raw) => match raw {
                 Raw::Esc {
@@ -334,6 +362,16 @@ fn cursor_save_and_restore() {
     );
 }
 
+/// キーとパラメーターから、パーサーが分けたときの CSI の構文に戻す。
+fn csi_syntax(key: CsiKey, params: Vec<Vec<u32>>) -> Ev {
+    Ev::Csi {
+        params,
+        inter: key.intermediate.into_iter().collect(),
+        marker: key.private_marker,
+        action: key.final_byte,
+    }
+}
+
 /// 型を割り当てた命令を、パーサーが分けたときの構文に戻す（[`Parser`] の結果と比べるため）。
 /// 値は規格定義の crate から作る（バイトのリテラルの期待値は、上の各テストに書く）。
 /// 型を割り当てた命令は、元の構文に戻せる形（元の終端バイト・中身・パラメーター）を持つので、
@@ -363,6 +401,12 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
                     Function::InLine(_) => ControlSequence::El.key().final_byte,
                 },
             },
+            Ev::Report { query, params } => csi_syntax(query.key(), params),
+            Ev::ColourStackCsi { function, params } => csi_syntax(function.csi_key(), params),
+            Ev::ColourStackOsc { function, bell } => {
+                let number = function.osc_number().expect("OSC の形のある操作");
+                Ev::Osc(number.to_string().into_bytes(), bell)
+            }
             ev => ev,
         })
         .collect()
@@ -383,6 +427,32 @@ fn at_most_one_feature_claims_a_sequence() {
             );
         }
     }
+    // CSI の機能の関数。CSI に型を割り当てる機能を足したら、ここにも足す。
+    let mut params = Vec::new();
+    for input in [&b"\x1b[0m"[..], b"\x1b[5m", b"\x1b[6m", b"\x1b[0;5m"] {
+        let mut parser = Parser::new();
+        let mut rec = CsiParams::default();
+        parser.advance(&mut rec, input);
+        params.push(rec.0.expect("CSI"));
+    }
+    params.push(Params::default());
+    for marker in [None, Some(b'?'), Some(b'>'), Some(b'<'), Some(b'=')] {
+        for intermediates in [&b""[..], b"$", b"#", b" ", b"!$", b"$$", b"!#"] {
+            for action in 0x40..=0x7E {
+                for p in &params {
+                    let claims = [
+                        erase::from_csi(p, intermediates, marker, action).is_some(),
+                        report::from_csi(p, intermediates, marker, action).is_some(),
+                        colour_stack::from_csi(p, intermediates, marker, action).is_some(),
+                    ];
+                    assert!(
+                        claims.iter().filter(|&&c| c).count() <= 1,
+                        "{marker:?} {intermediates:?} {action:#x} {p:?}"
+                    );
+                }
+            }
+        }
+    }
     // OSC の機能の関数。OSC に型を割り当てる機能を足したら、ここにも足す。
     for data in [
         &b"133;A"[..],
@@ -396,12 +466,16 @@ fn at_most_one_feature_claims_a_sequence() {
         b"21;foreground=?",
         b"10",
         b"0004;?",
+        b"30001",
+        b"30101",
+        b"30001;133",
         b"7501;x",
         b"",
     ] {
         let claims = [
             prompt::from_osc(data, true).is_some(),
             colour::from_osc(data, true).is_some(),
+            colour_stack::from_osc(data, true).is_some(),
         ];
         assert!(claims.iter().filter(|&&c| c).count() <= 1, "{data:?}");
     }
@@ -508,12 +582,12 @@ fn csi_preserves_params_intermediates_and_marker() {
         }]
     );
     assert_eq!(
-        decode_all_splits(b"\x1b[?1$p"),
+        decode_all_splits(b"\x1b[?1$w"),
         vec![Ev::Csi {
             params: vec![vec![1]],
             inter: b"$".to_vec(),
             marker: Some(b'?'),
-            action: b'p',
+            action: b'w',
         }]
     );
 }
@@ -805,15 +879,7 @@ fn colour_osc_is_typed() {
 
 #[test]
 fn other_colour_like_osc_stay_raw() {
-    for data in [
-        &b"0004;1;?"[..],
-        b"04;?",
-        b"4?",
-        b"0104",
-        b"30001",
-        b"30101",
-        b"13;?",
-    ] {
+    for data in [&b"0004;1;?"[..], b"04;?", b"4?", b"0104", b"13;?"] {
         let mut input = b"\x1b]".to_vec();
         input.extend_from_slice(data);
         input.push(0x07);
@@ -823,4 +889,200 @@ fn other_colour_like_osc_stay_raw() {
             "{data:?}"
         );
     }
+}
+/// パーサーが分けた CSI のパラメーターを写して持つ（機能の関数に `Params` を渡すため）。
+#[derive(Default)]
+struct CsiParams(Option<Params>);
+
+impl Perform for CsiParams {
+    fn csi_dispatch(&mut self, params: &Params, _: &[u8], _: Option<u8>, _: u8) {
+        self.0 = Some(params.clone());
+    }
+}
+
+fn report(query: Query, params: Vec<Vec<u32>>) -> Ev {
+    Ev::Report { query, params }
+}
+
+#[test]
+fn device_attributes_queries() {
+    assert_eq!(
+        decode_all_splits(b"\x1b[c\x1b[0c\x1b[0;5c\x1b[>c\x1b[>0c"),
+        vec![
+            report(Query::PrimaryDeviceAttributes, vec![]),
+            report(Query::PrimaryDeviceAttributes, vec![vec![0]]),
+            report(Query::PrimaryDeviceAttributes, vec![vec![0], vec![5]]),
+            report(Query::SecondaryDeviceAttributes, vec![]),
+            report(Query::SecondaryDeviceAttributes, vec![vec![0]]),
+        ]
+    );
+}
+
+#[test]
+fn device_status_queries() {
+    assert_eq!(
+        decode_all_splits(b"\x1b[5n\x1b[6n\x1b[6:1n\x1b[?6n"),
+        vec![
+            report(Query::DeviceStatus, vec![vec![5]]),
+            report(Query::CursorPosition(PositionForm::Cpr), vec![vec![6]]),
+            report(Query::CursorPosition(PositionForm::Cpr), vec![vec![6, 1]]),
+            report(Query::CursorPosition(PositionForm::Decxcpr), vec![vec![6]]),
+        ]
+    );
+}
+
+#[test]
+fn mode_queries_keep_the_number() {
+    let mode = |kind, number| Query::Mode(ModeQuery { kind, number });
+    assert_eq!(
+        decode_all_splits(b"\x1b[$p\x1b[4$p\x1b[?2004$p\x1b[?4294967295$p"),
+        vec![
+            report(mode(ModeKind::Ansi, 0), vec![]),
+            report(mode(ModeKind::Ansi, 4), vec![vec![4]]),
+            report(mode(ModeKind::Private, 2004), vec![vec![2004]]),
+            report(mode(ModeKind::Private, u32::MAX), vec![vec![u32::MAX]]),
+        ]
+    );
+}
+
+#[test]
+fn colour_stack_commands() {
+    assert_eq!(
+        decode_all_splits(b"\x1b[#P\x1b[3;1#Q\x1b[2#R\x1b]30001\x07\x1b]30101\x1b\\"),
+        vec![
+            Ev::ColourStackCsi {
+                function: StackFunction::Push { index: 0 },
+                params: vec![],
+            },
+            Ev::ColourStackCsi {
+                function: StackFunction::Pop { index: 3 },
+                params: vec![vec![3], vec![1]],
+            },
+            Ev::ColourStackCsi {
+                function: StackFunction::Report,
+                params: vec![vec![2]],
+            },
+            Ev::ColourStackOsc {
+                function: StackFunction::Push { index: 0 },
+                bell: true,
+            },
+            Ev::ColourStackOsc {
+                function: StackFunction::Pop { index: 0 },
+                bell: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn other_queries_stay_raw() {
+    for input in [
+        &b"\x1b[1c"[..],
+        b"\x1b[>1c",
+        b"\x1b[?c",
+        b"\x1b[0n",
+        b"\x1b[7n",
+        b"\x1b[?5n",
+        b"\x1b[>6n",
+        b"\x1b[?1!$p",
+        b"\x1b[1$$p",
+        b"\x1b[>1$p",
+        b"\x1b[?#R",
+        b"\x1b[!#R",
+        b"\x1b[#$R",
+        b"\x1b[1R",
+    ] {
+        let evs = decode_all_splits(input);
+        assert!(
+            matches!(evs.as_slice(), [Ev::Csi { .. }]),
+            "{input:?}: {evs:?}"
+        );
+    }
+    for data in [&b"30001;x"[..], b"030001", b"30101;", b"3000", b"30002"] {
+        assert_eq!(colour_stack::from_osc(data, true), None, "{data:?}");
+    }
+}
+
+fn written(reply: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    let mut out = b"x".to_vec();
+    reply(&mut out);
+    // 前に書いてあるものは残す
+    assert_eq!(out[0], b'x');
+    out.split_off(1)
+}
+
+#[test]
+fn report_replies() {
+    use report::{DeviceStatus, ModeStatus, Reply};
+    let cases: [(Reply, &[u8]); 9] = [
+        (Reply::PrimaryDeviceAttributes(&[1, 2]), b"\x1b[?1;2c"),
+        (Reply::PrimaryDeviceAttributes(&[]), b"\x1b[?c"),
+        (
+            Reply::SecondaryDeviceAttributes {
+                terminal_type: 0,
+                version: 276,
+                rom: 0,
+            },
+            b"\x1b[>0;276;0c",
+        ),
+        (Reply::DeviceStatus(DeviceStatus::Ready), b"\x1b[0n"),
+        (
+            Reply::CursorPosition {
+                form: PositionForm::Cpr,
+                row: 3,
+                column: 40,
+            },
+            b"\x1b[3;40R",
+        ),
+        (
+            Reply::CursorPosition {
+                form: PositionForm::Decxcpr,
+                row: 1,
+                column: 1,
+            },
+            b"\x1b[?1;1R",
+        ),
+        (
+            Reply::Mode {
+                query: ModeQuery {
+                    kind: ModeKind::Ansi,
+                    number: 0,
+                },
+                status: ModeStatus::NotRecognized,
+            },
+            b"\x1b[0;0$y",
+        ),
+        (
+            Reply::Mode {
+                query: ModeQuery {
+                    kind: ModeKind::Private,
+                    number: 2004,
+                },
+                status: ModeStatus::Set,
+            },
+            b"\x1b[?2004;1$y",
+        ),
+        (
+            Reply::Mode {
+                query: ModeQuery {
+                    kind: ModeKind::Private,
+                    number: u32::MAX,
+                },
+                status: ModeStatus::Reset,
+            },
+            b"\x1b[?4294967295;2$y",
+        ),
+    ];
+    for (reply, expected) in cases {
+        assert_eq!(written(|out| reply.write(out)), expected, "{reply:?}");
+    }
+}
+
+#[test]
+fn colour_stack_reply() {
+    let reply = colour_stack::Reply {
+        index: 2,
+        count: 10,
+    };
+    assert_eq!(written(|out| reply.write(out)), b"\x1b[2;10#Q");
 }

@@ -33,6 +33,8 @@ pub(crate) fn fixed() -> Vec<&'static [u8]> {
         b"\x1b]133;A;aid=1\x1b\\\x1b]133;E\x07\x1b]133\x07\x1b]0133;A\x07",
         b"\x1b]4;1;?;2;rgb:ff/00/00\x07\x1b]10;?;#123\x1b\\\x1b]104\x07\x1b]110;x\x07",
         b"\x1b]21;foreground=?;cursor;a\xffb=1;visual_bell=\x1b\\\x1b]0004;?\x07\x1b]4\x07",
+        b"\x1b[c\x1b[0;5c\x1b[>c\x1b[1c\x1b[5n\x1b[6:1n\x1b[?6n\x1b[7n\x1b[$p\x1b[?1;2$p\x1b[?1!$p\x1b[1$$p",
+        b"\x1b[#P\x1b[3;1#Q\x1b[#R\x1b[?#R\x1b]30001\x07\x1b]30101\x1b\\\x1b]30001;x\x07\x1b]030001\x07",
         b"\x1bP1;2$qm\x1b\\",
         b"\x1b_Ga=T,f=100;AAAA\x1b\\",
         b"\x1bXsecret\x1b\\a",

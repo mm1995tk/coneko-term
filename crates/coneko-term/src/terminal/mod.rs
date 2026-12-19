@@ -81,6 +81,9 @@ mod rect;
 mod rect_tests;
 #[cfg(test)]
 mod reply_budget_tests;
+mod report;
+#[cfg(test)]
+mod report_tests;
 mod serialize;
 #[cfg(test)]
 mod serialize_tests;
@@ -125,6 +128,7 @@ use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
 use coneko_term_codec::cursor;
 use coneko_term_codec::erase::{self, InLine, InPage};
 use coneko_term_codec::prompt::{self, PromptMark};
+use coneko_term_codec::report::{ModeKind, ModeStatus};
 use std::collections::VecDeque;
 use unicode_width::UnicodeWidthChar;
 
@@ -1520,9 +1524,9 @@ impl State {
             if matches!(m, 47 | 1047 | 1048 | 1049) {
                 continue;
             }
-            match self.mode_status(true, m) {
-                1 => self.saved_modes.insert(m, true),
-                2 => self.saved_modes.insert(m, false),
+            match self.mode_status(ModeKind::Private, m) {
+                ModeStatus::Set => self.saved_modes.insert(m, true),
+                ModeStatus::Reset => self.saved_modes.insert(m, false),
                 _ => continue,
             };
         }
@@ -1539,7 +1543,14 @@ impl State {
         let wanted: Vec<(u32, bool)> = list
             .into_iter()
             .filter_map(|m| self.saved_modes.get(&m).map(|&on| (m, on)))
-            .filter(|&(m, on)| self.mode_status(true, m) != if on { 1 } else { 2 })
+            .filter(|&(m, on)| {
+                self.mode_status(ModeKind::Private, m)
+                    != if on {
+                        ModeStatus::Set
+                    } else {
+                        ModeStatus::Reset
+                    }
+            })
             .collect();
         // マウスの報告の種類は互いに打ち消し合うので、解除を先に、設定を後にする。
         for on in [false, true] {
@@ -1549,14 +1560,14 @@ impl State {
         }
     }
 
-    /// DECRQM の Ps。0 は知らないモード、1 は設定中、2 は解除中。
-    fn mode_status(&self, private: bool, mode: u32) -> u8 {
+    /// モードの状態（DECRQM の返答と XTSAVE が使う）。知らないモードは [`ModeStatus::NotRecognized`]。
+    fn mode_status(&self, kind: ModeKind, mode: u32) -> ModeStatus {
         let m = &self.modes;
-        let v = if !private {
+        let v = if kind == ModeKind::Ansi {
             match mode {
                 4 => self.screen.insert_mode,
                 20 => m.linefeed_newline,
-                _ => return 0,
+                _ => return ModeStatus::NotRecognized,
             }
         } else {
             match mode {
@@ -1581,17 +1592,17 @@ impl State {
                 2004 => m.bracketed_paste,
                 2026 => m.synchronized_output,
                 5522 => m.clipboard_paste_events,
-                _ => return 0,
+                _ => return ModeStatus::NotRecognized,
             }
         };
         if v {
-            1
+            ModeStatus::Set
         } else {
-            2
+            ModeStatus::Reset
         }
     }
 
-    /// SM・RM・DECSET・DECRST・DA・DSR・DECRQM。扱ったら真。
+    /// SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE と kitty のキーボードのフラグ。扱ったら真。
     fn mode_or_query(
         &mut self,
         params: &Params,
@@ -1606,28 +1617,8 @@ impl State {
                     self.set_mode(marker.is_some(), p[0], action == b'h');
                 }
             }
-            (None, [], b'c') if first == 0 => self.reply("\x1b[?1;2c"),
-            (Some(b'>'), [], b'c') if first == 0 => self.reply("\x1b[>0;276;0c"),
-            (None, [], b'n') => match first {
-                5 => self.reply("\x1b[0n"),
-                6 => self.report_cursor(false),
-                _ => {}
-            },
-            (Some(b'?'), [], b'n') if first == 6 => self.report_cursor(true),
-            (None | Some(b'?'), [b'$'], b'p') => {
-                let private = marker.is_some();
-                let status = self.mode_status(private, first);
-                let q = if private { "?" } else { "" };
-                self.reply(&format!("\x1b[{q}{first};{status}$y"));
-            }
             (Some(b'?'), [], b's') => self.save_modes(params),
             (Some(b'?'), [], b'r') => self.restore_modes(params),
-            (None, [b'#'], b'P') => self.push_colors(first as usize),
-            (None, [b'#'], b'Q') => self.pop_colors(first as usize),
-            (None, [b'#'], b'R') => {
-                let (idx, count) = self.color_stack.report();
-                self.reply(&format!("\x1b[{idx};{count}#Q"));
-            }
             (Some(b'>'), [], b'u') => self.active_keyboard_flags_mut().push(first),
             (Some(b'<'), [], b'u') => {
                 let n = if first == 0 { 1 } else { first as usize };
@@ -1652,22 +1643,6 @@ impl State {
 
     fn active_keyboard_flags_mut(&mut self) -> &mut KeyboardFlagStack {
         &mut self.keyboard_flags[usize::from(self.screen.is_alt_screen())]
-    }
-
-    /// CPR。原点モードでは、スクロール範囲の上端からの行を返す。
-    fn report_cursor(&mut self, private: bool) {
-        let c = self.screen.cursor();
-        let top = if self.modes.origin {
-            self.screen.scroll_region().0
-        } else {
-            0
-        };
-        let q = if private { "?" } else { "" };
-        self.reply(&format!(
-            "\x1b[{q}{};{}R",
-            c.y.saturating_sub(top) + 1,
-            c.x + 1
-        ));
     }
 
     fn set_colors(&mut self, colors: Colors) {
@@ -1711,11 +1686,6 @@ impl State {
             if self.forward_osc(ident, data.get(end + 1..).unwrap_or(&[])) {
                 return;
             }
-        }
-        match data {
-            b"30001" => return self.push_colors(0),
-            b"30101" => return self.pop_colors(0),
-            _ => {}
         }
         let Some(sep) = data.iter().position(|&b| b == b';') else {
             return;
@@ -1807,6 +1777,8 @@ impl Handler for State {
             Command::Prompt(command) => self.prompt(command),
             Command::Colour(command) => self.colour(command),
             Command::Erase(command) => self.erase(command),
+            Command::Report(command) => self.report(command),
+            Command::ColourStack(command) => self.colour_stack(command),
             Command::Raw(Raw::Esc {
                 intermediates,
                 final_byte,
