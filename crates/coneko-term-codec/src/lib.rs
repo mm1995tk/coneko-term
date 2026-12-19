@@ -8,6 +8,7 @@
 //! - [`charset`] は、文字集合の指定と使用枠の選択の命令。
 //! - [`cursor`] は、カーソルの命令（保存と復元）。
 //! - [`prompt`] は、シェル連携のプロンプトの印（OSC 133）。
+//! - [`colour`] は、色の設定・問い合わせ・既定に戻す命令と、その返答の書き出し。
 //!
 //! 守ること:
 //! - 依存してよいのは外部規格の定義 `terminal-control-functions` だけ。端末本体・WASM のバインディング・ブラウザーに依存しない。
@@ -15,8 +16,10 @@
 #![warn(missing_docs)]
 
 pub mod charset;
+pub mod colour;
 pub mod command;
 pub mod cursor;
+mod osc;
 pub mod parser;
 pub mod prompt;
 

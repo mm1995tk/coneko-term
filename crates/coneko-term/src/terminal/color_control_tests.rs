@@ -99,7 +99,7 @@ fn all_keys_round_trip() {
 
 #[test]
 fn color_formats() {
-    use super::color_control::parse_color;
+    let parse_color = |s: &str| coneko_term_codec::colour::parse_spec(s.as_bytes());
     assert_eq!(parse_color("rgb:ff/80/00"), Some([255, 128, 0]));
     assert_eq!(parse_color("rgb:ffff/0000/8080"), Some([255, 0, 128]));
     assert_eq!(parse_color("#abc"), Some([0xa0, 0xb0, 0xc0]));
@@ -206,4 +206,205 @@ fn set_theme_resets_colors() {
     });
     assert!(t.take_colors_changed());
     assert_eq!(t.colors().foreground, [1, 2, 3]);
+}
+
+// 以下は、色の OSC をコーデックの型付きの命令に移す前の動作を固定するテスト（#174）。
+
+/// 既定の色の表から 1 か所だけ変えたもの。
+fn defaults_with(f: impl FnOnce(&mut Colors)) -> Colors {
+    let mut c = Colors::from_theme(&Theme::default());
+    f(&mut c);
+    c
+}
+
+#[test]
+fn osc_4_answers_each_query_in_order() {
+    let mut t = term();
+    w(&mut t, "\x1b]4;1;?;2;#ff0000;2;?\x07");
+    assert_eq!(
+        out(&mut t),
+        "\x1b]4;1;rgb:cccc/0000/0000\x07\x1b]4;2;rgb:ffff/0000/0000\x07"
+    );
+    // 読めない番号は組ごと飛ばし、最後の余りは読み捨てる
+    w(&mut t, "\x1b]4;x;red;300;?;3;?;5\x1b\\");
+    assert_eq!(out(&mut t), "\x1b]4;3;rgb:c4c4/a0a0/0000\x1b\\");
+    assert_eq!(
+        t.colors().palette[5],
+        Colors::from_theme(&Theme::default()).palette[5]
+    );
+}
+
+#[test]
+fn osc_10_to_12_continue_to_the_next_number_and_stop_at_12() {
+    let mut t = term();
+    w(&mut t, "\x1b]10;?;#010203;?;?\x07");
+    assert_eq!(
+        out(&mut t),
+        "\x1b]10;rgb:ffff/ffff/ffff\x07\x1b]12;rgb:ffff/ffff/ffff\x07"
+    );
+    assert_eq!(t.colors().background, [1, 2, 3]);
+    w(&mut t, "\x1b]12;#040506;?\x1b\\\x1b]11;?\x1b\\");
+    assert_eq!(out(&mut t), "\x1b]11;rgb:0101/0202/0303\x1b\\");
+    assert_eq!(t.colors().cursor, [4, 5, 6]);
+}
+
+#[test]
+fn osc_colors_without_separator_do_nothing() {
+    let mut t = term();
+    w(&mut t, "\x1b]10;#010203\x07\x1b]4;1;#010203\x07");
+    t.take_colors_changed();
+    let before = t.colors().clone();
+    w(
+        &mut t,
+        "\x1b]4\x07\x1b]10\x07\x1b]11\x07\x1b]12\x07\x1b]21\x07",
+    );
+    w(&mut t, "\x1b]4;\x07\x1b]10;\x07\x1b]21;\x07\x1b]21;;;\x07");
+    assert_eq!(t.colors(), &before);
+    assert!(!t.take_colors_changed());
+    assert!(out(&mut t).is_empty());
+}
+
+#[test]
+fn osc_104_without_numbers_resets_the_whole_palette() {
+    let mut t = term();
+    for reset in ["\x1b]104\x07", "\x1b]104;\x07"] {
+        w(
+            &mut t,
+            "\x1b]4;1;#010203;200;#040506\x07\x1b]10;#070809\x07",
+        );
+        w(&mut t, reset);
+        assert_eq!(t.colors(), &defaults_with(|c| c.foreground = [7, 8, 9]));
+    }
+}
+
+#[test]
+fn osc_104_with_unreadable_numbers_changes_nothing() {
+    let mut t = term();
+    w(&mut t, "\x1b]4;1;#010203\x07");
+    t.take_colors_changed();
+    w(&mut t, "\x1b]104;;\x07\x1b]104;x\x07\x1b]104;256\x07");
+    assert_eq!(t.colors(), &defaults_with(|c| c.palette[1] = [1, 2, 3]));
+    assert!(!t.take_colors_changed());
+}
+
+#[test]
+fn osc_104_resets_each_number() {
+    let mut t = term();
+    w(&mut t, "\x1b]4;1;#010203;2;#010203;3;#010203\x07");
+    w(&mut t, "\x1b]104;1;+2\x07");
+    assert_eq!(t.colors(), &defaults_with(|c| c.palette[3] = [1, 2, 3]));
+}
+
+#[test]
+fn osc_110_to_112_reset_whatever_follows() {
+    let mut t = term();
+    for reset in ["110", "110;", "110;x"] {
+        w(&mut t, "\x1b]10;#010203\x07");
+        w(&mut t, &format!("\x1b]{reset}\x07"));
+        assert_eq!(
+            t.colors(),
+            &Colors::from_theme(&Theme::default()),
+            "{reset}"
+        );
+    }
+    w(
+        &mut t,
+        "\x1b]11;#010203\x07\x1b]12;#010203\x07\x1b]111\x07\x1b]112;x\x07",
+    );
+    assert_eq!(t.colors(), &Colors::from_theme(&Theme::default()));
+}
+
+#[test]
+fn numbers_may_have_a_plus_sign() {
+    let mut t = term();
+    w(&mut t, "\x1b]4;+1;#010203;+1;?\x07");
+    assert_eq!(out(&mut t), "\x1b]4;1;rgb:0101/0202/0303\x07");
+    w(
+        &mut t,
+        "\x1b]21;transparent_background_color+2=#040506;transparent_background_color+2=?;+3=?\x07",
+    );
+    assert_eq!(t.colors().transparent[1], Some([4, 5, 6]));
+    assert_eq!(
+        out(&mut t),
+        "\x1b]21;transparent_background_color+2=rgb:04/05/06;unknown=KzM\x07"
+    );
+}
+
+#[test]
+fn osc_21_answers_with_the_color_before_a_later_change() {
+    let mut t = term();
+    w(
+        &mut t,
+        "\x1b]21;foreground=?;foreground=red;007=?;cursor;visual_bell=\x1b\\",
+    );
+    assert_eq!(
+        out(&mut t),
+        "\x1b]21;foreground=rgb:ff/ff/ff;007=rgb:d3/d7/cf\x1b\\"
+    );
+    assert_eq!(t.colors().foreground, [255, 0, 0]);
+}
+
+#[test]
+fn osc_21_unknown_key_with_broken_utf8_is_encoded_after_replacement() {
+    let mut t = term();
+    t.write(b"\x1b]21;a\xffb=?;x\xe3=1\x07");
+    // 壊れたバイトは U+FFFD（EF BF BD）にしてから base64 にする
+    assert_eq!(out(&mut t), "\x1b]21;unknown=Ye+/vWI;unknown=eO+/vQ\x07");
+}
+
+#[test]
+fn registered_color_osc_goes_to_the_host() {
+    let mut t = term();
+    t.register_osc(4);
+    t.register_osc(21);
+    t.register_osc(104);
+    w(
+        &mut t,
+        "\x1b]4;1;?\x07\x1b]21;foreground=red\x07\x1b]104\x07\x1b]0004;2;#010203\x07",
+    );
+    assert!(out(&mut t).is_empty());
+    assert_eq!(t.colors(), &Colors::from_theme(&Theme::default()));
+    assert_eq!(
+        t.take_events(),
+        vec![
+            Event::Osc {
+                ident: 4,
+                data: b"1;?".to_vec()
+            },
+            Event::Osc {
+                ident: 21,
+                data: b"foreground=red".to_vec()
+            },
+            Event::Osc {
+                ident: 104,
+                data: vec![]
+            },
+            Event::Osc {
+                ident: 4,
+                data: b"2;#010203".to_vec()
+            },
+        ]
+    );
+    // 登録していなければ、0 の付いた番号は色として扱わない
+    t.unregister_osc(4);
+    w(&mut t, "\x1b]0004;2;#010203\x07\x1b]04;2;?\x07");
+    assert_eq!(t.colors(), &Colors::from_theme(&Theme::default()));
+    assert!(out(&mut t).is_empty());
+}
+
+#[test]
+fn osc_4_replies_are_dropped_one_by_one_when_the_budget_runs_out() {
+    let mut t = term();
+    // 返事の合計（26 バイト × 3000）は予算の上限（64 KiB）を超えるが、1 つずつなら入る
+    let mut input = String::from("\x1b]4");
+    for _ in 0..3000 {
+        input.push_str(";1;?");
+    }
+    input.push('\x07');
+    w(&mut t, &input);
+    let reply = "\x1b]4;1;rgb:cccc/0000/0000\x07";
+    let o = out(&mut t);
+    assert!(!o.is_empty());
+    assert!(o.len() < reply.len() * 3000);
+    assert_eq!(o, reply.repeat(o.len() / reply.len()));
 }
