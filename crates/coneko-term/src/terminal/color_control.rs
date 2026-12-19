@@ -55,7 +55,7 @@ impl Colors {
 
 impl Colors {
     /// 色を読む。`None` は動的（または未設定）。
-    pub(super) fn get(&self, target: Target) -> Option<Rgb> {
+    fn get(&self, target: Target) -> Option<Rgb> {
         match target {
             Target::Foreground => Some(self.foreground),
             Target::Background => Some(self.background),
@@ -70,7 +70,7 @@ impl Colors {
     }
 
     /// 色を決める。`None`（動的）にできない色への `None` は無視する。
-    pub(super) fn set(&mut self, target: Target, v: Option<Rgb>) {
+    fn set(&mut self, target: Target, v: Option<Rgb>) {
         match (target, v) {
             (Target::Foreground, Some(c)) => self.foreground = c,
             (Target::Background, Some(c)) => self.background = c,
@@ -102,12 +102,147 @@ fn transparent_mut(slots: &mut [Option<Rgb>; 7], n: u8) -> Option<&mut Option<Rg
     slots.get_mut(usize::from(n).checked_sub(1)?)
 }
 
+/// 色の状態: テーマ・いまの色・色の積み重ね・変更の印。
+///
+/// 色を変える規則（変わったときだけ変更の印を立てる、既定の色はテーマから作る、積み重ねの出し入れ）を
+/// ここに集める。画面・出口・イベントには触らず、返答のバイト列も作らない。
+#[derive(Debug)]
+pub(super) struct ColorState {
+    /// 色の既定。
+    theme: Theme,
+    /// いまの色（OSC 4・10・11・12・21 で変わる。既定は `theme`）。
+    colors: Colors,
+    /// 色の積み重ね（XTPUSHCOLORS・OSC 30001）。
+    stack: ColorStack,
+    /// 色が変わって、呼ぶ側がまだ見ていない。
+    changed: bool,
+}
+
+impl Default for ColorState {
+    fn default() -> ColorState {
+        let theme = Theme::default();
+        ColorState {
+            colors: Colors::from_theme(&theme),
+            theme,
+            stack: ColorStack::default(),
+            changed: false,
+        }
+    }
+}
+
+impl ColorState {
+    /// 色の既定になるテーマ。
+    pub(super) fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
+    /// いまの色。
+    pub(super) fn colors(&self) -> &Colors {
+        &self.colors
+    }
+
+    /// 前に呼んでから色が変わったか。呼ぶと印を消す。
+    pub(super) fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// テーマを変え、いまの色をテーマの色に作り直す。色が同じでも変更の印を立てる。積み重ねは消さない。
+    pub(super) fn set_theme(&mut self, theme: Theme) {
+        self.colors = Colors::from_theme(&theme);
+        self.theme = theme;
+        self.changed = true;
+    }
+
+    /// いまの色を積む（XTPUSHCOLORS）。`n` は [`ColorStack::push`] と同じ。
+    pub(super) fn push(&mut self, n: usize) {
+        self.stack.push(&self.colors, n);
+    }
+
+    /// 積んだ色に戻す（XTPOPCOLORS）。`n` は [`ColorStack::pop`] と同じ。
+    pub(super) fn pop(&mut self, n: usize) {
+        if let Some(c) = self.stack.pop(n) {
+            self.replace(c);
+        }
+    }
+
+    /// XTREPORTCOLORS の `(いまの段, 入っている数)`。
+    pub(super) fn stack_report(&self) -> (usize, usize) {
+        self.stack.report()
+    }
+
+    /// RIS と [`super::Terminal::reset`]。積み重ねを空にし、色をテーマの色に戻す。
+    pub(super) fn reset(&mut self) {
+        self.stack.clear();
+        self.replace(Colors::from_theme(&self.theme));
+    }
+
+    /// 色の OSC 1 つ分の書きかけを作る。いまの色とテーマの写しで、この型を借りない。
+    pub(super) fn edit(&self) -> ColorEdit {
+        ColorEdit {
+            colors: self.colors.clone(),
+            theme: self.theme.clone(),
+            defaults: None,
+        }
+    }
+
+    /// 書きかけを確定する。
+    pub(super) fn commit(&mut self, edit: ColorEdit) {
+        self.replace(edit.colors);
+    }
+
+    /// 色を入れ替える。変わったときだけ変更の印を立てる。
+    fn replace(&mut self, colors: Colors) {
+        if self.colors != colors {
+            self.colors = colors;
+            self.changed = true;
+        }
+    }
+}
+
+/// 色の OSC 1 つ分の書きかけ。1 つの OSC の中の問い合わせは、それより前の変更を当てた色で答え、
+/// 変更の印は [`ColorState::commit`] で 1 回だけ、最初の色と比べて決める。
+pub(super) struct ColorEdit {
+    colors: Colors,
+    theme: Theme,
+    /// 既定の色。既定に戻すときだけ作る（256 色の表を作るので）。
+    defaults: Option<Colors>,
+}
+
+impl ColorEdit {
+    /// 色を読む。`None` は動的（または未設定）。
+    pub(super) fn get(&self, target: Target) -> Option<Rgb> {
+        self.colors.get(target)
+    }
+
+    /// 色を決める。`None` は動的。動的にできない色への `None` は無視する。
+    pub(super) fn set(&mut self, target: Target, v: Option<Rgb>) {
+        self.colors.set(target, v);
+    }
+
+    /// 色を既定（テーマの色、テーマに無い色は動的）に戻す。
+    pub(super) fn reset(&mut self, target: Target) {
+        let v = self.defaults().get(target);
+        self.colors.set(target, v);
+    }
+
+    /// 256 色の表を全部既定に戻す。
+    pub(super) fn reset_palette(&mut self) {
+        self.colors.palette = self.defaults().palette;
+    }
+
+    fn defaults(&mut self) -> &Colors {
+        let theme = &self.theme;
+        self.defaults
+            .get_or_insert_with(|| Colors::from_theme(theme))
+    }
+}
+
 /// 積み重ねの段の数。
 const SLOTS: usize = 10;
 
 /// 色の積み重ね。`CSI # P` で積み、`CSI # Q` で戻す。
 #[derive(Default, Debug)]
-pub(super) struct ColorStack {
+struct ColorStack {
     slots: [Option<Box<Colors>>; SLOTS],
     /// 次に積む段。
     top: usize,
