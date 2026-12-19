@@ -188,7 +188,8 @@ impl LockingShift {
 /// 値を組み立てるだけの型で、バイト列は読まない（読むのはコーデック）。
 ///
 /// どの出典の制御機能に当たるかは、出典ごとの `ControlSequence`（[`ControlSequence`]、
-/// [`crate::dec::ControlSequence`]、[`crate::xterm::ControlSequence`]）の `from_key` で引く。
+/// [`crate::dec::ControlSequence`]、[`crate::xterm::ControlSequence`]、[`crate::kitty::ControlSequence`]）の
+/// `from_key` で引く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CsiKey {
     /// パラメーター列の先頭の `<` `=` `>` `?`（03/12〜03/15）。あれば、パラメーター列は私用（ECMA-48 5.4.1 b）。

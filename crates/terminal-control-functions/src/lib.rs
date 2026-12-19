@@ -21,6 +21,7 @@
 //! | [`kitty`] | kitty の文書「Terminal protocol extensions」 |
 //! | [`contour`] | Contour の文書「VT extensions」 |
 //! | [`finalterm`] | FinalTerm のシェル連携（iTerm2 の文書「Proprietary Escape Codes」の「FinalTerm」の節）: OSC 133 |
+//! | [`rex`] | Rex の文書「Program Status Protocol」（改訂 0.4）: OSC 7501 |
 //! | [`t416`] | ITU-T T.416（ISO/IEC 8613-6）: SGR 38・48 で使う色の指定 |
 //!
 //! ECMA-48 の最新の版で削除された値（IND・LNM など）は、使い続けている出典（DEC）のモジュールに置く。
@@ -48,10 +49,10 @@
 //! 次の 2 つに分ける。
 //!
 //! - **受け取る制御機能と、その問い合わせへの返答**（DA・DSR・CPR・DECRPM など）: 出典ごとの
-//!   `ControlSequence`（[`ecma48::ControlSequence`]・[`dec::ControlSequence`]・[`xterm::ControlSequence`]）。
+//!   `ControlSequence`（[`ecma48::ControlSequence`]・[`dec::ControlSequence`]・[`xterm::ControlSequence`]・[`kitty::ControlSequence`]）。
 //!   `key` と `from_key` を持ち、1 つのキーは 1 つの variant にする。向き（受けるか送るか）は型に持たせない。
 //!   出典の違う型どうしでも、キーが重ならないことをテストで確かめる。
-//! - **端末の外の入力の報告**（マウス・フォーカス・キー）: 出典ごとの `Report`（例: `xterm::Report`）。
+//! - **端末の外の入力の報告**（マウス・フォーカス・キー）: 出典ごとの `Report`（[`kitty::Report`] など）。
 //!   受け取る制御機能とキーが重なる（フォーカスの `CSI I` は CHT、マウスの `CSI M` は DL）うえ、
 //!   マウスの既定の報告はキーだけでは表せない。端末は送るだけなので `key` だけを持ち、`from_key` は持たない。
 //!   キーの重なりのテストの対象にしない。
@@ -59,7 +60,7 @@
 //! # OSC の番号の置き場
 //!
 //! OSC（`ESC ] Ps ; Pt ST`）の Ps の番号は、出典ごとの `OperatingSystemCommand`（[`xterm::OperatingSystemCommand`]・
-//! [`finalterm::OperatingSystemCommand`]）に置き、`number` と `from_number` を持たせる。出典の違う型どうしで
+//! [`finalterm::OperatingSystemCommand`]・[`kitty::OperatingSystemCommand`]・[`rex::OperatingSystemCommand`]）に置き、`number` と `from_number` を持たせる。出典の違う型どうしで
 //! 番号が重ならないことをテストで確かめる。Pt の中の字の値（OSC 52 の [`xterm::Selection`]、OSC 133 の
 //! [`finalterm::PromptMark`]）は、コマンドごとの型にする。
 //!
@@ -70,10 +71,18 @@
 //! SGR、ED、DECSCUSR）は、出典ごとに型を分け、出典の違う型どうしで値が重ならないことをテストで確かめる。
 //! 値は本体のパーサーと同じ `u32` で受け渡しする。
 //!
+//! # 大きさの上限と下限
+//!
+//! 置くのは仕様が決めた数だけにする。仕様が決めた上限は `MAX_*`、仕様が「端末はこれ以上を受けよ」と
+//! 決めた下限は `MIN_*` と名前で分ける。端末が選ぶ上限（積み重ねの深さ、溜める数など）は置かない。
+//!
 //! どの型も、定義に無い値は `None` を返すだけにする。知らない値の扱い、省略時の値、座標、色の割り当ては
 //! コーデックと端末が決める。
 #![no_std]
 #![warn(missing_docs)]
+
+#[macro_use]
+mod macros;
 
 pub mod charset;
 pub mod contour;
@@ -82,6 +91,7 @@ pub mod ecma35;
 pub mod ecma48;
 pub mod finalterm;
 pub mod kitty;
+pub mod rex;
 pub mod t416;
 pub mod xterm;
 

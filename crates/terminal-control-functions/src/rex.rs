@@ -1,0 +1,155 @@
+//! Rex の文書「Program Status Protocol」（改訂 0.4、
+//! <https://www.superlogical.com/rex/docs/build/program-status>）の識別子と値。
+//!
+//! プログラムが「いま何をしているか」を端末へ伝える。kitty も対応しているが、kitty の文書
+//! 「Miscellaneous protocol extensions」はこの文書を参照しているだけなので、[`crate::kitty`] には置かない。
+//!
+//! 報告は `OSC 7501 ; キー=値 : キー=値 … ST`。問い合わせは `OSC 7501 ; ? ST` で、端末は
+//! `OSC 7501 ; ? : states=… : kinds=… ST` と答える（`states`・`kinds` は省いてよい）。
+//!
+//! 上限は仕様が決めたもので、上限を超えた報告は全体を捨てる。端末はこれより低い上限を選んでよいが、
+//! 記録の数は [`MIN_RECORDS`] 以上を持つ。
+
+/// OSC の番号。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+#[non_exhaustive]
+pub enum OperatingSystemCommand {
+    /// 7501。プログラムの状態を報告する・問い合わせる。
+    ProgramStatus = 7501,
+}
+
+impl OperatingSystemCommand {
+    /// Ps の番号。
+    pub const fn number(self) -> u32 {
+        self as u32
+    }
+
+    /// 番号に当たるコマンド。ここで定義していない値なら `None`。
+    pub const fn from_number(number: u32) -> Option<Self> {
+        match number {
+            7501 => Some(Self::ProgramStatus),
+            _ => None,
+        }
+    }
+}
+
+/// `キー=値` どうしの区切り。
+pub const KEY_SEPARATOR: u8 = b':';
+
+/// キーと値の区切り。
+pub const KEY_VALUE_SEPARATOR: u8 = b'=';
+
+/// `id` の部分どうしの区切り。親の記録の id に部分を足すと子の記録になる。
+pub const ID_SEGMENT_SEPARATOR: u8 = b'/';
+
+/// 問い合わせへの返答の `states`・`kinds` で、語どうしの区切り。
+pub const LIST_SEPARATOR: u8 = b',';
+
+/// 本文の代わりに書くと問い合わせになる字。返答の本文もこの字で始まる。
+pub const QUERY: u8 = b'?';
+
+name_enum! {
+    /// 報告のキー。仕様で、キーは英小文字だけ（[`MAX_KEY_BYTES`] まで）で、知らないキーは無視する。
+    #[non_exhaustive]
+    pub enum Key {
+        /// `state`。状態（[`State`]）。無くてはならない。
+        State = "state",
+        /// `id`。記録の id（部分を `/` で区切る）。無ければ根の記録。
+        Id = "id",
+        /// `kind`。待っている理由（[`Kind`]）。`state=blocked` のときだけ使う。
+        Kind = "kind",
+        /// `progress`。進み具合（0〜[`MAX_PROGRESS`]）。`working`・`blocked` のときだけ使う。無ければ不明。
+        Progress = "progress",
+        /// `app`。プログラムの識別子（1〜[`MAX_APP_BYTES`] 字、字は [`is_segment_byte`]）。無ければ祖先から継ぐ。
+        App = "app",
+        /// `title`。短い名前（base64 の UTF-8）。
+        Title = "title",
+        /// `msg`。1 行の説明（base64 の UTF-8）。
+        Message = "msg",
+    }
+    "キー"
+}
+
+name_enum! {
+    /// 問い合わせへの返答のキー。
+    pub enum ReplyKey {
+        /// `states`。対応する状態（[`State`] のうち `clear` 以外）を `,` で並べる。
+        States = "states",
+        /// `kinds`。対応する待っている理由（[`Kind`]）を `,` で並べる。
+        Kinds = "kinds",
+    }
+    "キー"
+}
+
+name_enum! {
+    /// `state` の値。仕様で、知らない値の報告は全体を捨てる。
+    #[non_exhaustive]
+    pub enum State {
+        /// `idle`。次の指示を待っている。
+        Idle = "idle",
+        /// `working`。動いている。
+        Working = "working",
+        /// `done`。終わった。
+        Done = "done",
+        /// `blocked`。人の答えを待っている（[`Kind`]）。
+        Blocked = "blocked",
+        /// `error`。失敗した。
+        Error = "error",
+        /// `clear`。その記録と子の記録を消す。`id` が無ければすべて。
+        Clear = "clear",
+    }
+    "状態"
+}
+
+name_enum! {
+    /// `kind` の値。仕様で、知らない値は無いものとして扱う。
+    #[non_exhaustive]
+    pub enum Kind {
+        /// `permission`。許可を待っている。
+        Permission = "permission",
+        /// `question`。質問への答えを待っている。
+        Question = "question",
+        /// `auth`。認証を待っている。
+        Auth = "auth",
+    }
+    "待っている理由"
+}
+
+/// `progress` の最大。
+pub const MAX_PROGRESS: u32 = 100;
+
+/// 列全体（`OSC` から ST まで）のバイト数の上限。
+pub const MAX_SEQUENCE_BYTES: usize = 4096;
+/// キーのバイト数の上限。
+pub const MAX_KEY_BYTES: usize = 16;
+/// `msg` のバイト数の上限（base64 にした後）。
+pub const MAX_MESSAGE_ENCODED_BYTES: usize = 2732;
+/// `msg` のバイト数の上限（base64 を戻した後）。
+pub const MAX_MESSAGE_DECODED_BYTES: usize = 2048;
+/// `title` のバイト数の上限（base64 にした後）。
+pub const MAX_TITLE_ENCODED_BYTES: usize = 256;
+/// `title` のバイト数の上限（base64 を戻した後）。
+pub const MAX_TITLE_DECODED_BYTES: usize = 192;
+/// `app` のバイト数の上限。
+pub const MAX_APP_BYTES: usize = 32;
+/// `id` 全体のバイト数の上限。
+pub const MAX_ID_BYTES: usize = 128;
+/// `id` の部分 1 つのバイト数の上限（部分は 1 字以上）。
+pub const MAX_ID_SEGMENT_BYTES: usize = 32;
+/// `id` の部分の数（深さ）の上限。
+pub const MAX_ID_DEPTH: usize = 8;
+/// 端末ごとの記録の数の上限。あふれたら、最後に変わったのが一番古い記録を消す。
+pub const MAX_RECORDS: usize = 256;
+/// 端末が持たなければならない記録の数の下限。
+pub const MIN_RECORDS: usize = 64;
+
+/// 値に使える字か。英字・数字と `_`・`.`・`,`・`+`・`/`・`=`・`-`（`:` と `;` を含まない）。
+pub const fn is_value_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b',' | b'+' | b'/' | b'=' | b'-')
+}
+
+/// `id` の部分と `app` に使える字か。英字・数字と `_`・`.`・`+`・`-`。
+pub const fn is_segment_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'+' | b'-')
+}

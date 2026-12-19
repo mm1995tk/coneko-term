@@ -2,5 +2,7 @@
 
 mod charset;
 mod graphics;
+mod kitty;
+mod kitty_values;
 mod osc;
 mod screen;

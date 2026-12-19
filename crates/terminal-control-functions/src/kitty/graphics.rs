@@ -78,68 +78,6 @@ pub const USAGE_HINT_TRANSIENT: u32 = 1;
 /// Unicode placeholder の字（U+10EEEE）。`U=1` の仮の配置を、この字を書いたセルが引く。
 pub const PLACEHOLDER: char = '\u{10EEEE}';
 
-/// 1 字で表すキーまたは値の型を作る。`byte()` と `from_byte()` を持たせる。
-macro_rules! byte_enum {
-    (
-        $(#[$meta:meta])*
-        pub enum $name:ident { $($(#[$vmeta:meta])* $variant:ident = $byte:literal,)* }
-        $what:literal
-    ) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        #[repr(u8)]
-        pub enum $name {
-            $($(#[$vmeta])* $variant = $byte,)*
-        }
-
-        impl $name {
-            #[doc = concat!($what, "の字。")]
-            pub const fn byte(self) -> u8 {
-                self as u8
-            }
-
-            #[doc = concat!("字に当たる", $what, "。ここで定義していない字なら `None`。")]
-            pub const fn from_byte(byte: u8) -> Option<Self> {
-                match byte {
-                    $($byte => Some(Self::$variant),)*
-                    _ => None,
-                }
-            }
-        }
-    };
-}
-
-/// 数で表す値の型を作る。`number()` と `from_number()` を持たせる。
-macro_rules! number_enum {
-    (
-        $(#[$meta:meta])*
-        pub enum $name:ident { $($(#[$vmeta:meta])* $variant:ident = $number:literal,)* }
-        $what:literal
-    ) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        #[repr(u32)]
-        pub enum $name {
-            $($(#[$vmeta])* $variant = $number,)*
-        }
-
-        impl $name {
-            #[doc = concat!($what, "の値。")]
-            pub const fn number(self) -> u32 {
-                self as u32
-            }
-
-            #[doc = concat!("値に当たる", $what, "。ここで定義していない値なら `None`。")]
-            pub const fn from_number(number: u32) -> Option<Self> {
-                match number {
-                    $($number => Some(Self::$variant),)*
-                    _ => None,
-                }
-            }
-        }
-    };
-}
-
 byte_enum! {
     /// 全体の区分のキー。どの動作でも使う。
     #[non_exhaustive]

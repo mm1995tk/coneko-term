@@ -1,0 +1,125 @@
+//! kitty のマウスのポインターの形（kitty の文書「Mouse pointer shapes」、
+//! <https://sw.kovidgoyal.net/kitty/pointer-shapes/>）の値。
+//!
+//! 列は `OSC 22 ; 操作 名前,名前,… ST`（[`super::OperatingSystemCommand::PointerShape`]）。操作は [`Operation`]
+//! で、省くと `=`。形の名前は CSS の `cursor` の値と同じ（[`Shape`]）。仕様が「実装してもよい」とする xterm の
+//! 古い名前（`X11/cursorfont.h`）の別名は持たない。
+//!
+//! 問い合わせ（`?`）には、名前ごとに対応するか（[`Support`]）、[`QueryName`] ならその形の名前を、同じ順に
+//! `,` で並べて答える。積み重ねの深さは端末が決め、[`MIN_STACK_DEPTH`] 以上にする。
+
+/// 名前どうしの区切り。返答の値どうしの区切りにも使う。
+pub const NAME_SEPARATOR: u8 = b',';
+
+byte_enum! {
+    /// 本文の先頭の字。
+    pub enum Operation {
+        /// `=`。いまの形を変える（一番上を置き換える）。
+        Set = b'=',
+        /// `>`。形を積む。最後の名前がいまの形になる。
+        Push = b'>',
+        /// `<`。一番上の形を降ろす。名前は読まない。
+        Pop = b'<',
+        /// `?`。対応といまの形を問い合わせる。
+        Query = b'?',
+    }
+    "操作"
+}
+
+name_enum! {
+    /// 形の名前（CSS の `cursor` の値）。
+    #[non_exhaustive]
+    pub enum Shape {
+        /// `alias`。
+        Alias = "alias",
+        /// `cell`。
+        Cell = "cell",
+        /// `copy`。
+        Copy = "copy",
+        /// `crosshair`。
+        Crosshair = "crosshair",
+        /// `default`。
+        Default = "default",
+        /// `e-resize`。
+        EResize = "e-resize",
+        /// `ew-resize`。
+        EwResize = "ew-resize",
+        /// `grab`。
+        Grab = "grab",
+        /// `grabbing`。
+        Grabbing = "grabbing",
+        /// `help`。
+        Help = "help",
+        /// `move`。
+        Move = "move",
+        /// `n-resize`。
+        NResize = "n-resize",
+        /// `ne-resize`。
+        NeResize = "ne-resize",
+        /// `nesw-resize`。
+        NeswResize = "nesw-resize",
+        /// `no-drop`。
+        NoDrop = "no-drop",
+        /// `not-allowed`。
+        NotAllowed = "not-allowed",
+        /// `ns-resize`。
+        NsResize = "ns-resize",
+        /// `nw-resize`。
+        NwResize = "nw-resize",
+        /// `nwse-resize`。
+        NwseResize = "nwse-resize",
+        /// `pointer`。
+        Pointer = "pointer",
+        /// `progress`。
+        Progress = "progress",
+        /// `s-resize`。
+        SResize = "s-resize",
+        /// `se-resize`。
+        SeResize = "se-resize",
+        /// `sw-resize`。
+        SwResize = "sw-resize",
+        /// `text`。
+        Text = "text",
+        /// `vertical-text`。
+        VerticalText = "vertical-text",
+        /// `w-resize`。
+        WResize = "w-resize",
+        /// `wait`。
+        Wait = "wait",
+        /// `zoom-in`。
+        ZoomIn = "zoom-in",
+        /// `zoom-out`。
+        ZoomOut = "zoom-out",
+    }
+    "形の名前"
+}
+
+name_enum! {
+    /// 問い合わせで、対応の有無の代わりに形の名前を答えさせる名前。
+    pub enum QueryName {
+        /// `__current__`。いまの形。積み重ねが空なら [`NO_SHAPE`]。
+        Current = "__current__",
+        /// `__default__`。既定の形。
+        Default = "__default__",
+        /// `__grabbed__`。マウスを掴んだ（報告している）ときの形。
+        Grabbed = "__grabbed__",
+    }
+    "名前"
+}
+
+byte_enum! {
+    /// 問い合わせへの返答で、形の名前に対応するか。
+    pub enum Support {
+        /// `0`。対応しない。
+        Unsupported = b'0',
+        /// `1`。対応する。
+        Supported = b'1',
+    }
+    "対応の有無"
+}
+
+/// `__current__` への返答で、積み重ねが空なことを表すもの。
+pub const NO_SHAPE: &str = "0";
+
+/// 積み重ねの深さの下限。端末はこれ以上の深さを持ち、あふれたら一番下を捨てる。
+pub const MIN_STACK_DEPTH: usize = 16;
