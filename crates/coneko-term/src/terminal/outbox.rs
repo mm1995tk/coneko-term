@@ -70,24 +70,27 @@ impl Outbox {
         self.budget.earn(n);
     }
 
-    /// 自動応答を入れる。`bytes` の長さを `spent` に足してから、枠に足りなければ丸ごと捨てる。
-    pub(super) fn reply(&mut self, spent: &mut u64, bytes: &[u8]) {
-        *spent = spent.saturating_add(bytes.len() as u64);
+    /// 自動応答を入れる。枠に足りなければ丸ごと捨てる。作った返答の長さ（捨てた分も含む）を返す。
+    /// 仕事量に数えるのは呼ぶ側（出口は返答の残り枠だけを扱い、仕事量は知らない）。
+    #[must_use = "返答の長さは仕事量に数える"]
+    pub(super) fn reply(&mut self, bytes: &[u8]) -> usize {
         if self.budget.spend(bytes.len()) {
             self.output.extend_from_slice(bytes);
         }
+        bytes.len()
     }
 
-    /// 自動応答を、出口の末尾へ `write` に直接書かせて入れる。書いた長さを `spent` に足してから、
-    /// 枠に足りなければ書いた分を切り詰めて捨てる。
-    pub(super) fn reply_with(&mut self, spent: &mut u64, write: impl FnOnce(&mut Vec<u8>)) {
+    /// 自動応答を、出口の末尾へ `write` に直接書かせて入れる。枠に足りなければ書いた分を切り詰めて
+    /// 捨てる。書いた長さ（捨てた分も含む）を返す。仕事量に数えるのは呼ぶ側。
+    #[must_use = "返答の長さは仕事量に数える"]
+    pub(super) fn reply_with(&mut self, write: impl FnOnce(&mut Vec<u8>)) -> usize {
         let start = self.output.len();
         write(&mut self.output);
         let len = self.output.len() - start;
-        *spent = spent.saturating_add(len as u64);
         if !self.budget.spend(len) {
             self.output.truncate(start);
         }
+        len
     }
 
     /// 呼び出し元の出力を入れる。枠は見ない。
@@ -133,35 +136,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reply_over_budget_is_dropped_whole_but_counted() {
+    fn reply_over_budget_is_dropped_whole_but_its_length_is_returned() {
         let mut o = Outbox::default();
         o.exhaust_reply_budget();
         o.earn(1);
-        let mut spent = 0;
-        o.reply(&mut spent, &[b'x'; REPLY_BUDGET_PER_BYTE + 1]);
+        assert_eq!(
+            o.reply(&[b'x'; REPLY_BUDGET_PER_BYTE + 1]),
+            REPLY_BUDGET_PER_BYTE + 1
+        );
         assert!(o.take_output().is_empty());
-        assert_eq!(spent, REPLY_BUDGET_PER_BYTE as u64 + 1);
         assert_eq!(o.reply_budget(), REPLY_BUDGET_PER_BYTE);
-        o.reply(&mut spent, &[b'y'; REPLY_BUDGET_PER_BYTE]);
+        assert_eq!(
+            o.reply(&[b'y'; REPLY_BUDGET_PER_BYTE]),
+            REPLY_BUDGET_PER_BYTE
+        );
         assert_eq!(o.take_output(), vec![b'y'; REPLY_BUDGET_PER_BYTE]);
         assert_eq!(o.reply_budget(), 0);
     }
 
     #[test]
-    fn reply_with_over_budget_is_truncated_but_counted() {
+    fn reply_with_over_budget_is_truncated_but_its_length_is_returned() {
         let mut o = Outbox::default();
         o.send(b"key");
         o.exhaust_reply_budget();
         o.earn(1);
-        let mut spent = 0;
-        o.reply_with(&mut spent, |buf| {
-            buf.extend_from_slice(&[b'x'; REPLY_BUDGET_PER_BYTE + 1])
-        });
-        assert_eq!(spent, REPLY_BUDGET_PER_BYTE as u64 + 1);
+        let len = o.reply_with(|buf| buf.extend_from_slice(&[b'x'; REPLY_BUDGET_PER_BYTE + 1]));
+        assert_eq!(len, REPLY_BUDGET_PER_BYTE + 1);
         assert_eq!(o.reply_budget(), REPLY_BUDGET_PER_BYTE);
-        o.reply_with(&mut spent, |buf| buf.extend_from_slice(b"ok"));
+        assert_eq!(o.reply_with(|buf| buf.extend_from_slice(b"ok")), 2);
         assert_eq!(o.take_output(), b"keyok");
-        assert_eq!(spent, REPLY_BUDGET_PER_BYTE as u64 + 3);
     }
 
     #[test]
@@ -169,17 +172,15 @@ mod tests {
         let mut o = Outbox::default();
         o.exhaust_reply_budget();
         o.earn(1);
-        let mut spent = 0;
         o.send(b"a");
-        o.reply(&mut spent, b"b");
+        assert_eq!(o.reply(b"b"), 1);
         o.send_with(|buf| buf.extend_from_slice(&[b'c'; 100]));
-        o.reply_with(&mut spent, |buf| buf.push(b'd'));
+        assert_eq!(o.reply_with(|buf| buf.push(b'd')), 1);
         let mut want = b"ab".to_vec();
         want.extend_from_slice(&[b'c'; 100]);
         want.push(b'd');
         assert_eq!(o.take_output(), want);
         assert!(o.take_output().is_empty());
-        assert_eq!(spent, 2);
     }
 
     #[test]
