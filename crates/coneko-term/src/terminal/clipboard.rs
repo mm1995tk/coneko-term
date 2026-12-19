@@ -55,7 +55,8 @@ const MAX_READ_MIMES: usize = 256;
 /// テストで使う、厳密な base64 の読み方。
 #[cfg(test)]
 pub(super) use base64::decode as decode_base64;
-/// 復元用の書き出しも使う base64 の書き方。
+/// テストで使う base64 の書き方。
+#[cfg(test)]
 pub(super) use base64::encode as encode_base64;
 
 /// 1 つの MIME の種類のデータ。
