@@ -2,6 +2,9 @@
 //!
 //! ほかの端末が決め、引ける文書が ctlseqs だけのもの（AT&T 610 の 12、urxvt の 1015、
 //! SCO の `CSI s`・`CSI u`、aixterm の SGR 90〜97・100〜107）もここに置き、元の出典を doc コメントに書く。
+//!
+//! OSC の終わりには、ECMA-48 の ST（[`crate::ecma48::C1::St`]）のほか、xterm の慣習で BEL
+//! （[`crate::ecma48::C0::Bel`]）も使う。
 
 use crate::ecma48::{Colour, CsiKey};
 
@@ -203,6 +206,127 @@ impl CursorStyle {
         match number {
             5 => Some(Self::BlinkingBar),
             6 => Some(Self::SteadyBar),
+            _ => None,
+        }
+    }
+}
+
+/// OSC（`ESC ] Ps ; Pt ST`）の Ps のうち、xterm の ctlseqs が決めたもの。
+///
+/// 終わりは ECMA-48 の ST（[`crate::ecma48::C1::St`]）のほか、xterm の慣習で BEL
+/// （[`crate::ecma48::C0::Bel`]）も使う。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+#[non_exhaustive]
+pub enum OperatingSystemCommand {
+    /// 0。アイコン名と窓の題名を変える。
+    IconNameAndWindowTitle = 0,
+    /// 1。アイコン名を変える。
+    IconName = 1,
+    /// 2。窓の題名を変える。
+    WindowTitle = 2,
+    /// 4。色の番号の色を変える（`4;c;spec`）。spec が [`QUERY`] なら問い合わせ。
+    ChangeColourNumber = 4,
+    /// 10。文字の前景の色を変える。続く指定は次の番号（11・12…）の色に当たる。
+    ChangeForegroundColour = 10,
+    /// 11。文字の背景の色を変える。続く指定は次の番号の色に当たる。
+    ChangeBackgroundColour = 11,
+    /// 12。カーソルの色を変える。続く指定は次の番号の色に当たる。
+    ChangeCursorColour = 12,
+    /// 52。選択（クリップボードなど）のデータを書く・問い合わせる（`52;Pc;Pd`）。Pc は [`Selection`]。
+    ManipulateSelectionData = 52,
+    /// 104。色の番号の色を既定に戻す。番号が無ければすべて。
+    ResetColourNumber = 104,
+    /// 110。文字の前景の色を既定に戻す。
+    ResetForegroundColour = 110,
+    /// 111。文字の背景の色を既定に戻す。
+    ResetBackgroundColour = 111,
+    /// 112。カーソルの色を既定に戻す。
+    ResetCursorColour = 112,
+}
+
+impl OperatingSystemCommand {
+    /// Ps の番号。
+    pub const fn number(self) -> u32 {
+        self as u32
+    }
+
+    /// 番号に当たるコマンド。ここで定義していない値なら `None`。
+    pub const fn from_number(number: u32) -> Option<Self> {
+        match number {
+            0 => Some(Self::IconNameAndWindowTitle),
+            1 => Some(Self::IconName),
+            2 => Some(Self::WindowTitle),
+            4 => Some(Self::ChangeColourNumber),
+            10 => Some(Self::ChangeForegroundColour),
+            11 => Some(Self::ChangeBackgroundColour),
+            12 => Some(Self::ChangeCursorColour),
+            52 => Some(Self::ManipulateSelectionData),
+            104 => Some(Self::ResetColourNumber),
+            110 => Some(Self::ResetForegroundColour),
+            111 => Some(Self::ResetBackgroundColour),
+            112 => Some(Self::ResetCursorColour),
+            _ => None,
+        }
+    }
+}
+
+/// OSC 4・10〜12・52 で、値の代わりに書くと問い合わせになる字。
+pub const QUERY: u8 = b'?';
+
+/// OSC 52 の Pc（選択の指定）の字。
+///
+/// 指定が空のときに何を選ぶか（ctlseqs では `s 0`）と、どれをどの置き場に当てるかは、端末が決める。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Selection {
+    /// `c`。clipboard。
+    Clipboard = b'c',
+    /// `p`。primary。
+    Primary = b'p',
+    /// `q`。secondary。
+    Secondary = b'q',
+    /// `s`。select。
+    Select = b's',
+    /// `0`。cut buffer 0。
+    CutBuffer0 = b'0',
+    /// `1`。cut buffer 1。
+    CutBuffer1 = b'1',
+    /// `2`。cut buffer 2。
+    CutBuffer2 = b'2',
+    /// `3`。cut buffer 3。
+    CutBuffer3 = b'3',
+    /// `4`。cut buffer 4。
+    CutBuffer4 = b'4',
+    /// `5`。cut buffer 5。
+    CutBuffer5 = b'5',
+    /// `6`。cut buffer 6。
+    CutBuffer6 = b'6',
+    /// `7`。cut buffer 7。
+    CutBuffer7 = b'7',
+}
+
+impl Selection {
+    /// 指定の字。
+    pub const fn byte(self) -> u8 {
+        self as u8
+    }
+
+    /// 字に当たる選択。ここで定義していない値なら `None`。
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            b'c' => Some(Self::Clipboard),
+            b'p' => Some(Self::Primary),
+            b'q' => Some(Self::Secondary),
+            b's' => Some(Self::Select),
+            b'0' => Some(Self::CutBuffer0),
+            b'1' => Some(Self::CutBuffer1),
+            b'2' => Some(Self::CutBuffer2),
+            b'3' => Some(Self::CutBuffer3),
+            b'4' => Some(Self::CutBuffer4),
+            b'5' => Some(Self::CutBuffer5),
+            b'6' => Some(Self::CutBuffer6),
+            b'7' => Some(Self::CutBuffer7),
             _ => None,
         }
     }
