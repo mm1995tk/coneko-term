@@ -46,6 +46,36 @@ let
     buildPhase = "true";
   };
 
+  # crate どうしの依存の向きの検査（scripts/check-crate-deps.mjs）と、そのテスト。
+  # cargo metadata --no-deps は依存を解決しないので、依存の取り込み（cargoLock）は要らない
+  crateDeps =
+    pkgs.runCommand "coneko-term-crate-deps"
+      {
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./Cargo.toml
+            ./Cargo.lock
+            ./crates
+            ./scripts/check-crate-deps.mjs
+            ./scripts/check-crate-deps.test.mjs
+          ];
+        };
+        nativeBuildInputs = [
+          rustPlatform.rust.cargo
+          pkgs.nodejs_26
+        ];
+      }
+      ''
+        export CARGO_HOME=$TMPDIR/cargo-home
+        cp -r $src source
+        chmod -R u+w source
+        cd source
+        node scripts/check-crate-deps.mjs
+        node --test scripts/check-crate-deps.test.mjs
+        touch $out
+      '';
+
   # npm パッケージ（tarball）。ビルド済みの .wasm を dist/wasm に入れる。
   # インストール時のスクリプトに頼らないので、npm --ignore-scripts で入れても動く。
   # 作る途中で npm test（TypeScript のテスト）も回す
@@ -115,5 +145,10 @@ let
   };
 in
 {
-  inherit wasm cargoTest npm;
+  inherit
+    wasm
+    cargoTest
+    crateDeps
+    npm
+    ;
 }

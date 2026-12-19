@@ -3,6 +3,7 @@ name: 検査
 # flake の checks（nix flake check）を Linux と macOS で回す。手元の nix flake check と同じもの:
 #   formatting … nix fmt で差分が出ない
 #   cargo-test … cargo test（全 crate）
+#   crate-deps … crate どうしの依存の向き（scripts/check-crate-deps.mjs）
 #   npm        … npm パッケージを作り、その中で TypeScript のテスト（npm test）を回す
 
 on:
