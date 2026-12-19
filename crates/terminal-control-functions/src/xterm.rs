@@ -331,3 +331,32 @@ impl Selection {
         }
     }
 }
+
+pub mod mouse;
+
+/// 端末が送る、端末の外の入力の報告のうち、xterm の ctlseqs が決めたもの（マウスは [`mouse`]）。
+///
+/// 受け取る制御機能とキーが重なる（マウスの既定の報告の `CSI M` は DL）ので、`from_key` は持たない。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Report {
+    /// `CSI M Cb Cx Cy`。マウスの既定の書き方。後ろの 3 つはパラメーターではなく、値に
+    /// [`mouse::OFFSET`] を足した 1 バイトずつ。
+    Mouse,
+    /// `CSI < Pb ; Px ; Py M`。SGR の書き方（`CSI ? 1006 h`・`CSI ? 1016 h`）で、押した・動かした。
+    SgrMousePress,
+    /// `CSI < Pb ; Px ; Py m`。SGR の書き方で、離した。
+    SgrMouseRelease,
+}
+
+impl Report {
+    /// この報告のキー。
+    pub const fn key(self) -> CsiKey {
+        let (marker, final_byte) = match self {
+            Self::Mouse => (None, b'M'),
+            Self::SgrMousePress => (Some(b'<'), b'M'),
+            Self::SgrMouseRelease => (Some(b'<'), b'm'),
+        };
+        CsiKey::new(marker, None, final_byte)
+    }
+}

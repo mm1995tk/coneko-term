@@ -1,0 +1,104 @@
+//! kitty のキーボードのフラグの命令（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）と、問い合わせの返答の書き出し。
+//!
+//! 値の定義は `terminal-control-functions` の `kitty::keyboard` と `kitty::ControlSequence` を使う。
+//! フラグの積み重ね（主画面と代替画面で別々）と、対応しないビットを捨てることは、端末本体が持つ。
+//! キーの報告の書き出しは、呼ぶ側（TypeScript）が受け持つので、ここには無い。
+
+/// 一番上のフラグの変え方（`CSI = flags ; mode u` の mode）。
+pub use terminal_control_functions::kitty::keyboard::SetMode;
+/// フラグのビット（端末本体が、対応するフラグを決めるのに使う）。
+pub use terminal_control_functions::kitty::keyboard::{
+    DISAMBIGUATE_ESCAPE_CODES, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_ALTERNATE_KEYS,
+    REPORT_ASSOCIATED_TEXT, REPORT_EVENT_TYPES,
+};
+
+use crate::parser::Params;
+use crate::sequence::{first_param, param, single_intermediate, write_csi};
+use terminal_control_functions::ecma48::CsiKey;
+use terminal_control_functions::kitty::ControlSequence;
+
+/// キーボードのフラグの命令 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Command<'a> {
+    /// 何をするか。
+    pub function: Function,
+    /// 書かれたままのパラメーター（元の構文に戻すため）。
+    pub params: &'a Params,
+}
+
+/// キーボードのフラグの操作。数は書かれたままの値（対応しないビットも残っている）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Function {
+    /// `CSI > flags u`。フラグを積む。flags の省略は 0。
+    Push {
+        /// 積むフラグ。
+        flags: u32,
+    },
+    /// `CSI < n u`。積んだフラグを降ろす。n の省略と 0 は 1。
+    Pop {
+        /// 降ろす数。
+        count: u32,
+    },
+    /// `CSI = flags ; mode u`。一番上のフラグを変える。flags の省略は 0、mode の省略と 0 は置き換え。
+    Set {
+        /// フラグ。
+        flags: u32,
+        /// 変え方。
+        mode: SetMode,
+    },
+    /// `CSI ? u`。いまのフラグを問い合わせる。
+    Query,
+}
+
+impl Function {
+    /// この操作のキー（印・中間バイト・終端バイト）。
+    pub const fn key(self) -> CsiKey {
+        match self {
+            Function::Push { .. } => ControlSequence::PushKeyboardFlags.key(),
+            Function::Pop { .. } => ControlSequence::PopKeyboardFlags.key(),
+            Function::Set { .. } => ControlSequence::SetKeyboardFlags.key(),
+            Function::Query => ControlSequence::QueryKeyboardFlags.key(),
+        }
+    }
+}
+
+/// CSI をキーボードのフラグの命令にする。そうでなければ `None`。
+///
+/// どの値も、欄のサブパラメーターの先頭だけを読む。読まない欄（`CSI > 1;2 u` の 2 など）は見ない。
+/// `CSI = flags ; mode u` の mode が定義に無いときも `None`（端末は何もしない）。
+#[inline]
+pub fn from_csi<'a>(
+    params: &'a Params,
+    intermediates: &[u8],
+    marker: Option<u8>,
+    action: u8,
+) -> Option<Command<'a>> {
+    let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    let function = match ControlSequence::from_key(key)? {
+        ControlSequence::PushKeyboardFlags => Function::Push {
+            flags: first_param(params),
+        },
+        ControlSequence::PopKeyboardFlags => Function::Pop {
+            count: first_param(params).max(1),
+        },
+        ControlSequence::SetKeyboardFlags => Function::Set {
+            flags: first_param(params),
+            mode: match param(params, 1) {
+                None | Some(0) => SetMode::Replace,
+                Some(mode) => SetMode::from_number(mode)?,
+            },
+        },
+        ControlSequence::QueryKeyboardFlags => Function::Query,
+        _ => return None,
+    };
+    Some(Command { function, params })
+}
+
+/// 問い合わせへの返答（`CSI ? flags u`）を `out` の後ろに書く。
+pub fn write_flags(out: &mut Vec<u8>, flags: u32) {
+    write_csi(
+        out,
+        ControlSequence::QueryKeyboardFlags.key(),
+        [u64::from(flags)],
+    );
+}

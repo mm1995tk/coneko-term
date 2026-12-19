@@ -18,6 +18,8 @@
 //! - [`mode`] は、モードの切り替えと保存・復元の命令と、モードの番号の表。
 //! - [`multi_cursor`] は、kitty の追加のカーソルの命令と、その返答の書き出し。
 //! - [`scroll`] は、画面のスクロールの命令（今は unscroll だけ）。
+//! - [`keyboard`] は、kitty のキーボードのフラグの命令と、問い合わせの返答の書き出し。
+//! - [`mouse`] は、マウスの報告の書き出し（命令ではなく、端末が送る報告）。
 //! - [`clipboard`] は、クリップボードの命令（OSC 52・5522）と、その返答の書き出し。
 //! - [`notification`] は、kitty の通知の命令（OSC 99）と、その返答の書き出し。
 //! - [`base64`] は、OSC の中身の base64 の読み書き。
@@ -36,7 +38,9 @@ pub mod command;
 pub mod cursor;
 pub mod erase;
 pub mod graphics;
+pub mod keyboard;
 pub mod mode;
+pub mod mouse;
 pub mod multi_cursor;
 pub mod notification;
 mod osc;

@@ -66,6 +66,8 @@ mod dnd_tests;
 mod file_transfer;
 #[cfg(test)]
 mod image_feed_tests;
+#[cfg(test)]
+mod keyboard_mouse_tests;
 mod kitty_keyboard;
 #[cfg(test)]
 mod misc_tests;
@@ -921,7 +923,7 @@ impl Terminal {
             return false;
         }
         self.last_mouse_move = None;
-        self.queue_output(b"\x1b[<163;0;0M");
+        coneko_term_codec::mouse::write_leave(&mut self.state.output);
         true
     }
 
@@ -1436,34 +1438,6 @@ impl State {
         self.push_program_status(gone);
     }
 
-    /// kitty のキーボードのフラグ（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）。扱ったら真。
-    fn mode_or_query(
-        &mut self,
-        params: &Params,
-        intermediates: &[u8],
-        marker: Option<u8>,
-        action: u8,
-    ) -> bool {
-        let first = raw(params, 0).unwrap_or(0);
-        match (marker, intermediates, action) {
-            (Some(b'>'), [], b'u') => self.active_keyboard_flags_mut().push(first),
-            (Some(b'<'), [], b'u') => {
-                let n = if first == 0 { 1 } else { first as usize };
-                self.active_keyboard_flags_mut().pop(n);
-            }
-            (Some(b'='), [], b'u') => {
-                let mode = raw(params, 1).filter(|&m| m != 0).unwrap_or(1);
-                self.active_keyboard_flags_mut().modify(first, mode);
-            }
-            (Some(b'?'), [], b'u') => {
-                let flags = self.active_keyboard_flags().flags();
-                self.reply(&format!("\x1b[?{flags}u"));
-            }
-            _ => return false,
-        }
-        true
-    }
-
     fn active_keyboard_flags(&self) -> &KeyboardFlagStack {
         &self.keyboard_flags[usize::from(self.screen.is_alt_screen())]
     }
@@ -1583,6 +1557,7 @@ impl Handler for State {
             Command::Mode(command) => self.mode(command),
             Command::MultiCursor(command) => self.multi_cursor(command),
             Command::Scroll(command) => self.scroll(command),
+            Command::Keyboard(command) => self.keyboard(command),
             Command::Clipboard(command) => self.clipboard_osc(command),
             Command::Notification(command) => self.notification_osc(command),
             Command::Graphics(command) => self.graphics_command(command),
@@ -1832,9 +1807,6 @@ impl State {
         action: u8,
     ) {
         self.charge(work::DISPATCH);
-        if self.mode_or_query(params, intermediates, marker, action) {
-            return;
-        }
         if marker.is_some() {
             return;
         }

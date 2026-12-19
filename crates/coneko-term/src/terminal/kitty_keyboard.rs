@@ -3,23 +3,25 @@
 //! フラグは積み重ね（スタック）で持つ。いまのフラグは一番上の値で、空なら 0。主画面と
 //! 代替画面で別々のスタックを持つ（仕様どおり）。キーのエンコードは呼ぶ側（TypeScript）が
 //! このフラグを読んで決める。
+//!
+//! 命令の読み分け（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）と、問い合わせの返答のバイト列は
+//! コーデック（`coneko_term_codec::keyboard`）が受け持つ。ここはフラグの積み重ねを持ち、
+//! 対応しないビットを捨てる。
+
+use super::State;
+use crate::work;
+use coneko_term_codec::keyboard::{self, Function, SetMode};
 
 /// フラグ 1。disambiguate escape codes。
-pub const DISAMBIGUATE: u32 = 1;
-
-/// フラグ 2。report event types。
-pub const REPORT_EVENT_TYPES: u32 = 2;
-/// フラグ 4。report alternate keys。
-pub const REPORT_ALTERNATE_KEYS: u32 = 4;
-/// フラグ 8。report all keys as escape codes。
-pub const REPORT_ALL_KEYS: u32 = 8;
-/// フラグ 16。report associated text。
-pub const REPORT_TEXT: u32 = 16;
+pub const DISAMBIGUATE: u32 = keyboard::DISAMBIGUATE_ESCAPE_CODES;
 
 /// 対応しているフラグ（1・2・4・8・16）。ほかのビットは捨てる（アプリに、効いていないフラグを
 /// 効いていると思わせないため）。
-const SUPPORTED: u32 =
-    DISAMBIGUATE | REPORT_EVENT_TYPES | REPORT_ALTERNATE_KEYS | REPORT_ALL_KEYS | REPORT_TEXT;
+const SUPPORTED: u32 = keyboard::DISAMBIGUATE_ESCAPE_CODES
+    | keyboard::REPORT_EVENT_TYPES
+    | keyboard::REPORT_ALTERNATE_KEYS
+    | keyboard::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+    | keyboard::REPORT_ASSOCIATED_TEXT;
 
 /// スタックの深さの上限。超えたら古いものを捨てる。仕様は「適切な上限を置け」とだけ言い、
 /// 値は決めていない（kitty 本体は 8）。ここでは 100 にした。
@@ -61,15 +63,35 @@ impl KeyboardFlagStack {
     pub fn modify(&mut self, flags: u32, mode: u32) {
         let flags = flags & SUPPORTED;
         let cur = self.flags();
-        let new = match mode {
-            1 => flags,
-            2 => cur | flags,
-            3 => cur & !flags,
-            _ => return,
+        let new = match SetMode::from_number(mode) {
+            Some(SetMode::Replace) => flags,
+            Some(SetMode::Set) => cur | flags,
+            Some(SetMode::Reset) => cur & !flags,
+            None => return,
         };
         match self.stack.last_mut() {
             Some(top) => *top = new,
             None => self.stack.push(new),
+        }
+    }
+}
+
+impl State {
+    /// キーボードのフラグの命令を、今の画面の積み重ねに当てる。
+    pub(super) fn keyboard(&mut self, command: keyboard::Command<'_>) {
+        // `csi_dispatch` で数えていたのと同じ量
+        self.charge(work::DISPATCH);
+        match command.function {
+            Function::Push { flags } => self.active_keyboard_flags_mut().push(flags),
+            Function::Pop { count } => self.active_keyboard_flags_mut().pop(count as usize),
+            Function::Set { flags, mode } => self
+                .active_keyboard_flags_mut()
+                .modify(flags, mode.number()),
+            Function::Query => {
+                let mut out = Vec::new();
+                keyboard::write_flags(&mut out, self.active_keyboard_flags().flags());
+                self.reply_bytes(&out);
+            }
         }
     }
 }

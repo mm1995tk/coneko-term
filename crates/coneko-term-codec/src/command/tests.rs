@@ -11,8 +11,8 @@ use crate::prompt::PromptMark;
 use crate::rendition::{Attribute, Colour, UnderlineStyle};
 use crate::report::{self, ModeKind, ModeQuery, PositionForm, Query};
 use crate::{
-    charset, colour, cursor, erase, mode, multi_cursor, prompt, rect, rendition, scroll,
-    test_inputs,
+    charset, colour, cursor, erase, keyboard, mode, mouse, multi_cursor, prompt, rect, rendition,
+    scroll, test_inputs,
 };
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0};
@@ -89,6 +89,10 @@ enum Ev {
     },
     Scroll {
         function: scroll::Function,
+        params: Vec<Vec<u32>>,
+    },
+    Keyboard {
+        function: keyboard::Function,
         params: Vec<Vec<u32>>,
     },
     /// kitty graphics の命令（制御データと、`;` の後のペイロード）。
@@ -244,6 +248,10 @@ impl Handler for Rec {
                 params: groups(c.params),
             },
             Command::Scroll(c) => Ev::Scroll {
+                function: c.function,
+                params: groups(c.params),
+            },
+            Command::Keyboard(c) => Ev::Keyboard {
                 function: c.function,
                 params: groups(c.params),
             },
@@ -599,6 +607,7 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
                 csi_syntax(kitty::ControlSequence::MultipleCursors.key(), params)
             }
             Ev::Scroll { params, .. } => csi_syntax(kitty::ControlSequence::Unscroll.key(), params),
+            Ev::Keyboard { function, params } => csi_syntax(function.key(), params),
             Ev::Graphics(control, payload) => {
                 let mut data = vec![b'G'];
                 data.extend(control);
@@ -660,6 +669,7 @@ fn at_most_one_feature_claims_a_sequence() {
                         mode::from_csi(p, intermediates, marker, action).is_some(),
                         multi_cursor::from_csi(p, intermediates, marker, action).is_some(),
                         scroll::from_csi(p, intermediates, marker, action).is_some(),
+                        keyboard::from_csi(p, intermediates, marker, action).is_some(),
                     ];
                     assert!(
                         claims.iter().filter(|&&c| c).count() <= 1,
@@ -1742,6 +1752,159 @@ fn unscroll_commands() {
     );
 }
 
+// ---- kitty のキーボードのフラグ・マウスの報告 ----
+
+#[test]
+fn keyboard_commands() {
+    use keyboard::{Function as F, SetMode};
+    let k = |function, params| Ev::Keyboard { function, params };
+    assert_eq!(
+        decode_all_splits(
+            b"\x1b[>u\x1b[>1;2u\x1b[>3:5u\x1b[<u\x1b[<0u\x1b[<7u\x1b[=5u\x1b[=5;0u\x1b[=5;2u\x1b[=5:9;3:1u\x1b[=1;4u\x1b[=u\x1b[?u\x1b[?5u\x1b[>1 u\x1b[u\x1b[>4294967295u"
+        ),
+        vec![
+            k(F::Push { flags: 0 }, vec![]),
+            k(F::Push { flags: 1 }, ps(&[&[1], &[2]])),
+            k(F::Push { flags: 3 }, ps(&[&[3, 5]])),
+            k(F::Pop { count: 1 }, vec![]),
+            k(F::Pop { count: 1 }, ps(&[&[0]])),
+            k(F::Pop { count: 7 }, ps(&[&[7]])),
+            k(
+                F::Set {
+                    flags: 5,
+                    mode: SetMode::Replace
+                },
+                ps(&[&[5]])
+            ),
+            k(
+                F::Set {
+                    flags: 5,
+                    mode: SetMode::Replace
+                },
+                ps(&[&[5], &[0]])
+            ),
+            k(
+                F::Set {
+                    flags: 5,
+                    mode: SetMode::Set
+                },
+                ps(&[&[5], &[2]])
+            ),
+            k(
+                F::Set {
+                    flags: 5,
+                    mode: SetMode::Reset
+                },
+                ps(&[&[5, 9], &[3, 1]])
+            ),
+            // 定義に無い mode は型にしない
+            raw_csi(&[&[1], &[4]], b"", Some(b'='), b'u'),
+            k(
+                F::Set {
+                    flags: 0,
+                    mode: SetMode::Replace
+                },
+                vec![]
+            ),
+            k(F::Query, vec![]),
+            k(F::Query, ps(&[&[5]])),
+            // 中間バイトが付いたものと、印の無い `CSI u`（SCORC）は別のもの
+            raw_csi(&[&[1]], b" ", Some(b'>'), b'u'),
+            raw_csi(&[], b"", None, b'u'),
+            // 対応しないビットも書かれたまま渡す（捨てるのは端末本体）
+            k(F::Push { flags: 4294967295 }, ps(&[&[4294967295]])),
+        ]
+    );
+}
+
+#[test]
+fn keyboard_flags_reply() {
+    let mut out = Vec::new();
+    keyboard::write_flags(&mut out, 0);
+    keyboard::write_flags(&mut out, 31);
+    assert_eq!(out, b"\x1b[?0u\x1b[?31u");
+}
+
+#[test]
+fn mouse_reports() {
+    use mouse::{Action, Button, Format, Modifiers, Report};
+    let r = |button, action, x, y| Report {
+        button,
+        action,
+        modifiers: Modifiers::default(),
+        x,
+        y,
+    };
+    let write = |format, report: Report| {
+        let mut out = Vec::new();
+        let ok = mouse::write_report(&mut out, format, &report);
+        assert_eq!(ok, !out.is_empty());
+        out
+    };
+    use Action::*;
+    use Button::{Button1, Button2, Button3, Button4, Button5, Button7, Button8, Button9};
+    use Format::*;
+    // 既定の書き方
+    assert_eq!(write(Normal, r(Button1, Press, 1, 1)), b"\x1b[M !!");
+    assert_eq!(write(Normal, r(Button3, Press, 10, 5)), b"\x1b[M\"*%");
+    assert_eq!(write(Normal, r(Button2, Release, 1, 1)), b"\x1b[M#!!");
+    // 離したときは下位の 2 ビットを 3 にし、128 は残す
+    assert_eq!(write(Normal, r(Button8, Release, 1, 1)), b"\x1b[M\xa3!!");
+    assert_eq!(write(Normal, r(Button9, Release, 1, 1)), b"\x1b[M\xa3!!");
+    assert_eq!(write(Normal, r(Button9, Press, 1, 1)), b"\x1b[M\xa1!!");
+    assert_eq!(
+        write(Normal, r(Button::Release, Motion, 4, 2)),
+        b"\x1b[MC$\""
+    );
+    assert_eq!(write(Normal, r(Button5, Release, 1, 1)), b"\x1b[Ma!!");
+    // 1 バイトに収まる最後の位置は 223。あふれる値も書かない
+    assert_eq!(
+        write(Normal, r(Button1, Press, 223, 223)),
+        b"\x1b[M \xff\xff"
+    );
+    assert_eq!(write(Normal, r(Button1, Press, 224, 1)), b"");
+    assert_eq!(write(Normal, r(Button1, Press, 1, 224)), b"");
+    assert_eq!(write(Normal, r(Button1, Press, u64::MAX - 31, 1)), b"");
+    assert_eq!(write(Normal, r(Button1, Press, u64::MAX, 1)), b"");
+    // SGR
+    assert_eq!(write(Sgr, r(Button1, Press, 5, 3)), b"\x1b[<0;5;3M");
+    assert_eq!(write(Sgr, r(Button3, Release, 5, 3)), b"\x1b[<2;5;3m");
+    assert_eq!(write(Sgr, r(Button9, Release, 1, 1)), b"\x1b[<129;1;1m");
+    assert_eq!(write(Sgr, r(Button1, Motion, 4, 2)), b"\x1b[<32;4;2M");
+    assert_eq!(
+        write(Sgr, r(Button::Release, Motion, 4, 2)),
+        b"\x1b[<35;4;2M"
+    );
+    // ホイールは、起きたことを見ない
+    assert_eq!(write(Sgr, r(Button4, Release, 1, 1)), b"\x1b[<64;1;1M");
+    assert_eq!(write(Sgr, r(Button7, Motion, 1, 1)), b"\x1b[<67;1;1M");
+    assert_eq!(
+        write(Sgr, r(Button1, Press, 0, u64::MAX)),
+        b"\x1b[<0;0;18446744073709551615M"
+    );
+    // 修飾キー
+    let mut m = r(Button8, Motion, 3, 2);
+    m.modifiers = Modifiers {
+        shift: true,
+        meta: true,
+        control: true,
+    };
+    assert_eq!(write(Sgr, m), b"\x1b[<188;3;2M");
+    assert_eq!(write(Normal, m), b"\x1b[M\xdc#\"");
+    m.modifiers = Modifiers {
+        shift: false,
+        meta: true,
+        control: false,
+    };
+    assert_eq!(write(Sgr, m), b"\x1b[<168;3;2M");
+}
+
+#[test]
+fn mouse_leave_report() {
+    let mut out = Vec::new();
+    mouse::write_leave(&mut out);
+    assert_eq!(out, b"\x1b[<163;0;0M");
+}
 #[test]
 fn clipboard_and_notification_osc_are_typed() {
     let events = decode_all_splits(
