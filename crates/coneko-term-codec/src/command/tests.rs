@@ -3,6 +3,7 @@
 use super::*;
 use crate::charset::{Designation, GraphicSet, LockingShift};
 use crate::colour_stack::{self, Function as StackFunction};
+use crate::cursor::Motion;
 use crate::erase::{Function, InLine, InPage};
 use crate::parser::{Params, Parser, Perform};
 use crate::prompt::PromptMark;
@@ -16,7 +17,13 @@ enum Ev {
     Print(char),
     Control(u8),
     Charset(charset::Command),
-    Cursor(cursor::Command),
+    /// 移動と位置指定を除くカーソルの命令（保存・復元・BS・HT・CR）。
+    Cursor(cursor::Command<'static>),
+    CursorMove {
+        motion: Motion,
+        function: ControlSequence,
+        params: Vec<Vec<u32>>,
+    },
     Prompt {
         mark: Option<PromptMark>,
         data: Vec<u8>,
@@ -76,7 +83,18 @@ impl Handler for Rec {
             Command::Print(c) => Ev::Print(c),
             Command::Control(byte) => Ev::Control(byte),
             Command::Charset(c) => Ev::Charset(c),
-            Command::Cursor(c) => Ev::Cursor(c),
+            Command::Cursor(c) => match c {
+                cursor::Command::Move(m) => Ev::CursorMove {
+                    motion: m.motion,
+                    function: m.function,
+                    params: groups(m.params),
+                },
+                cursor::Command::Save => Ev::Cursor(cursor::Command::Save),
+                cursor::Command::Restore => Ev::Cursor(cursor::Command::Restore),
+                cursor::Command::Backspace => Ev::Cursor(cursor::Command::Backspace),
+                cursor::Command::Tab => Ev::Cursor(cursor::Command::Tab),
+                cursor::Command::CarriageReturn => Ev::Cursor(cursor::Command::CarriageReturn),
+            },
             Command::Prompt(c) => Ev::Prompt {
                 mark: c.mark,
                 data: c.data.to_vec(),
@@ -256,7 +274,7 @@ fn c0_is_control() {
         decode_all_splits(b"a\r\n\x07"),
         vec![
             Ev::Print('a'),
-            Ev::Control(0x0D),
+            Ev::Cursor(cursor::Command::CarriageReturn),
             Ev::Control(0x0A),
             Ev::Control(0x07),
         ]
@@ -390,6 +408,17 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
             },
             Ev::Cursor(cursor::Command::Save) => Ev::Esc(vec![], EscFinal::Decsc.byte()),
             Ev::Cursor(cursor::Command::Restore) => Ev::Esc(vec![], EscFinal::Decrc.byte()),
+            Ev::Cursor(cursor::Command::Backspace) => Ev::Control(C0::Bs.byte()),
+            Ev::Cursor(cursor::Command::Tab) => Ev::Control(C0::Ht.byte()),
+            Ev::Cursor(cursor::Command::CarriageReturn) => Ev::Control(C0::Cr.byte()),
+            Ev::CursorMove {
+                function, params, ..
+            } => Ev::Csi {
+                params,
+                inter: vec![],
+                marker: None,
+                action: function.key().final_byte,
+            },
             Ev::Prompt { data, bell, .. } => Ev::Osc(data, bell),
             Ev::Colour { data, bell, .. } => Ev::Osc(data, bell),
             Ev::Erase { function, params } => Ev::Csi {
@@ -444,6 +473,7 @@ fn at_most_one_feature_claims_a_sequence() {
                         erase::from_csi(p, intermediates, marker, action).is_some(),
                         report::from_csi(p, intermediates, marker, action).is_some(),
                         colour_stack::from_csi(p, intermediates, marker, action).is_some(),
+                        cursor::from_csi(p, intermediates, marker, action).is_some(),
                     ];
                     assert!(
                         claims.iter().filter(|&&c| c).count() <= 1,
@@ -452,6 +482,14 @@ fn at_most_one_feature_claims_a_sequence() {
                 }
             }
         }
+    }
+    // C0 の機能の関数。
+    for byte in 0x00..=0x1F {
+        let claims = [
+            charset::from_control(byte).is_some(),
+            cursor::from_control(byte).is_some(),
+        ];
+        assert!(claims.iter().filter(|&&c| c).count() <= 1, "{byte:#x}");
     }
     // OSC の機能の関数。OSC に型を割り当てる機能を足したら、ここにも足す。
     for data in [
@@ -479,12 +517,15 @@ fn at_most_one_feature_claims_a_sequence() {
         ];
         assert!(claims.iter().filter(|&&c| c).count() <= 1, "{data:?}");
     }
-    // CSI の機能の関数。今は `erase` だけ。CSI に型を割り当てる機能を足したら、ここにも足す。
+    // CSI の機能の関数。CSI に型を割り当てる機能を足したら、ここにも足す。
     let params = Params::default();
     for marker in [None, Some(b'?'), Some(b'>')] {
         for intermediates in [&b""[..], b" ", b"$"] {
             for action in 0x40..=0x7E {
-                let claims = [erase::from_csi(&params, intermediates, marker, action).is_some()];
+                let claims = [
+                    erase::from_csi(&params, intermediates, marker, action).is_some(),
+                    cursor::from_csi(&params, intermediates, marker, action).is_some(),
+                ];
                 assert!(
                     claims.iter().filter(|&&c| c).count() <= 1,
                     "{marker:?} {intermediates:?} {action:#x}"

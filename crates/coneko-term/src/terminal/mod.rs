@@ -127,7 +127,7 @@ use charsets::Charsets;
 use coneko_term_codec::charset;
 use coneko_term_codec::colour::{self, ControlReply, Query, Request};
 use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
-use coneko_term_codec::cursor;
+use coneko_term_codec::cursor::{self, Motion};
 use coneko_term_codec::erase::{self, InLine, InPage};
 use coneko_term_codec::prompt::{self, PromptMark};
 use coneko_term_codec::report::{ModeKind, ModeStatus};
@@ -1818,15 +1818,12 @@ impl State {
         self.charge(work::DISPATCH);
         match byte {
             0x07 => self.events.push(Event::Bell),
-            0x08 => self.backspace(),
-            0x09 => self.screen.tab(),
             0x0A..=0x0C => {
                 self.screen.index();
                 if self.modes.linefeed_newline {
                     self.screen.carriage_return();
                 }
             }
-            0x0D => self.screen.carriage_return(),
             _ => {}
         }
     }
@@ -1855,11 +1852,52 @@ impl State {
         self.charsets.apply(command);
     }
 
-    fn cursor(&mut self, command: cursor::Command) {
+    // `esc_dispatch`・`execute`・`csi_dispatch` から移したカーソルの命令。仕事量も、そこで数えていたのと同じく 1 回数える。
+    // 移動先（スクロール範囲・原点モード・折り返し・タブ位置・画面の端）は、ここで端末の状態を見て決める。
+    fn cursor(&mut self, command: cursor::Command<'_>) {
         self.charge(work::DISPATCH);
         match command {
             cursor::Command::Save => self.save_cursor(),
             cursor::Command::Restore => self.restore_cursor(),
+            cursor::Command::Move(m) => self.move_cursor(m.motion),
+            cursor::Command::Backspace => self.backspace(),
+            cursor::Command::Tab => self.screen.tab(),
+            cursor::Command::CarriageReturn => self.screen.carriage_return(),
+        }
+    }
+
+    fn move_cursor(&mut self, motion: Motion) {
+        // 数と位置は 1 以上（コーデックが省略値を当てている）
+        let count = |n: u32| n as usize;
+        let c = self.screen.cursor();
+        match motion {
+            Motion::Up(n) => self.cursor_up(count(n)),
+            Motion::Down(n) => self.cursor_down(count(n)),
+            Motion::Forward(n) => self.cursor_forward(count(n)),
+            Motion::Backward(n) => self.cursor_backward(count(n)),
+            Motion::NextLine(n) => {
+                self.cursor_down(count(n));
+                self.screen.carriage_return();
+            }
+            Motion::PrecedingLine(n) => {
+                self.cursor_up(count(n));
+                self.screen.carriage_return();
+            }
+            Motion::Column(n) => self.move_cursor_to(count(n) - 1, c.y),
+            Motion::Row(n) => self.move_cursor_to(c.x, self.row_from_param(count(n))),
+            Motion::Position { row, column } => {
+                self.move_cursor_to(count(column) - 1, self.row_from_param(count(row)))
+            }
+            Motion::ForwardTab(n) => {
+                for _ in 0..count(n).min(self.screen.cols()) {
+                    self.screen.tab();
+                }
+            }
+            Motion::BackwardTab(n) => {
+                for _ in 0..count(n).min(self.screen.cols()) {
+                    self.screen.back_tab();
+                }
+            }
         }
     }
 
@@ -1986,21 +2024,6 @@ impl State {
         let n = arg(params, 0, 1);
         let c = self.screen.cursor();
         match action {
-            b'A' => self.cursor_up(n),
-            b'B' | b'e' => self.cursor_down(n),
-            b'C' | b'a' => self.cursor_forward(n),
-            b'D' => self.cursor_backward(n),
-            b'E' => {
-                self.cursor_down(n);
-                self.screen.carriage_return();
-            }
-            b'F' => {
-                self.cursor_up(n);
-                self.screen.carriage_return();
-            }
-            b'G' | b'`' => self.move_cursor_to(n - 1, c.y),
-            b'H' | b'f' => self.move_cursor_to(arg(params, 1, 1) - 1, self.row_from_param(n)),
-            b'd' => self.move_cursor_to(c.x, self.row_from_param(n)),
             b'X' => self.screen.erase_cells(c.y, c.x, c.x.saturating_add(n)),
             b'@' => self.screen.insert_cells(n),
             b'P' => self.screen.delete_cells(n),
@@ -2014,16 +2037,6 @@ impl State {
                 3 => self.screen.clear_all_tab_stops(),
                 _ => {}
             },
-            b'I' => {
-                for _ in 0..n.min(self.screen.cols()) {
-                    self.screen.tab();
-                }
-            }
-            b'Z' => {
-                for _ in 0..n.min(self.screen.cols()) {
-                    self.screen.back_tab();
-                }
-            }
             b'b' => {
                 // 幅 0 の字（結合文字など）は前の字に足されるだけなので、繰り返さない
                 // 字はここでは書かず、残りとして置く（書き込みの繰り返しが 1 つずつ書く）
