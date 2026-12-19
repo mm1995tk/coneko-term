@@ -1,4 +1,4 @@
-//! 型から独立して書いた固定のバイト列と定義を比べ、値の誤った変更を検出する。
+//! 文字セットの経路（#166）で使う識別子を、型から独立して書いた固定のバイト列と比べる。
 
 use crate::charset::Charset94;
 use crate::dec;
@@ -79,10 +79,17 @@ fn fixed_sequences() {
 
 #[test]
 fn c0_from_byte() {
-    const EXPECTED: [u8; 3] = [0x0E, 0x0F, 0x1B];
+    const EXPECTED: [u8; 10] = [0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x1B];
     for b in 0u8..=255 {
         assert_eq!(C0::from_byte(b).is_some(), EXPECTED.contains(&b));
     }
+    assert_eq!(C0::from_byte(0x07), Some(C0::Bel));
+    assert_eq!(C0::from_byte(0x08), Some(C0::Bs));
+    assert_eq!(C0::from_byte(0x09), Some(C0::Ht));
+    assert_eq!(C0::from_byte(0x0A), Some(C0::Lf));
+    assert_eq!(C0::from_byte(0x0B), Some(C0::Vt));
+    assert_eq!(C0::from_byte(0x0C), Some(C0::Ff));
+    assert_eq!(C0::from_byte(0x0D), Some(C0::Cr));
     assert_eq!(C0::from_byte(0x0E), Some(C0::So));
     assert_eq!(C0::from_byte(0x0F), Some(C0::Si));
     assert_eq!(C0::from_byte(0x1B), Some(C0::Esc));
@@ -90,13 +97,17 @@ fn c0_from_byte() {
 
 #[test]
 fn independent_control_from_byte() {
-    const EXPECTED: [u8; 2] = *b"no";
+    const EXPECTED: [u8; 3] = *b"cno";
     for b in 0u8..=255 {
         assert_eq!(
             IndependentControl::from_byte(b).is_some(),
             EXPECTED.contains(&b)
         );
     }
+    assert_eq!(
+        IndependentControl::from_byte(b'c'),
+        Some(IndependentControl::Ris)
+    );
     assert_eq!(
         IndependentControl::from_byte(b'n'),
         Some(IndependentControl::Ls2)
@@ -138,20 +149,37 @@ fn charset94_from_final() {
 
 #[test]
 fn dec_esc_final_from_byte() {
-    const EXPECTED: [u8; 2] = *b"78";
+    const EXPECTED: [u8; 4] = *b"78=>";
     for b in 0u8..=255 {
         assert_eq!(dec::EscFinal::from_byte(b).is_some(), EXPECTED.contains(&b));
     }
     assert_eq!(dec::EscFinal::from_byte(b'7'), Some(dec::EscFinal::Decsc));
     assert_eq!(dec::EscFinal::from_byte(b'8'), Some(dec::EscFinal::Decrc));
+    assert_eq!(dec::EscFinal::from_byte(b'='), Some(dec::EscFinal::Deckpam));
+    assert_eq!(dec::EscFinal::from_byte(b'>'), Some(dec::EscFinal::Deckpnm));
 }
 
 #[test]
 fn round_trip() {
-    for x in [C0::So, C0::Si, C0::Esc] {
+    for x in [
+        C0::Bel,
+        C0::Bs,
+        C0::Ht,
+        C0::Lf,
+        C0::Vt,
+        C0::Ff,
+        C0::Cr,
+        C0::So,
+        C0::Si,
+        C0::Esc,
+    ] {
         assert_eq!(C0::from_byte(x.byte()), Some(x));
     }
-    for x in [IndependentControl::Ls2, IndependentControl::Ls3] {
+    for x in [
+        IndependentControl::Ris,
+        IndependentControl::Ls2,
+        IndependentControl::Ls3,
+    ] {
         assert_eq!(IndependentControl::from_byte(x.byte()), Some(x));
     }
     for x in [
@@ -169,18 +197,46 @@ fn round_trip() {
     ] {
         assert_eq!(Charset94::from_final(x.final_byte()), Some(x));
     }
-    for x in [dec::EscFinal::Decsc, dec::EscFinal::Decrc] {
+    for x in [
+        dec::EscFinal::Decsc,
+        dec::EscFinal::Decrc,
+        dec::EscFinal::Deckpam,
+        dec::EscFinal::Deckpnm,
+    ] {
         assert_eq!(dec::EscFinal::from_byte(x.byte()), Some(x));
     }
 }
 
 #[test]
 fn ranges() {
+    for x in [
+        C0::Bel,
+        C0::Bs,
+        C0::Ht,
+        C0::Lf,
+        C0::Vt,
+        C0::Ff,
+        C0::Cr,
+        C0::So,
+        C0::Si,
+        C0::Esc,
+    ] {
+        assert!((0x00..=0x1F).contains(&x.byte()));
+    }
     // lib.rs の「置き場」の規則を守る。独立した制御機能は Fs、DEC の私用の制御機能は Fp に置く。
-    for x in [IndependentControl::Ls2, IndependentControl::Ls3] {
+    for x in [
+        IndependentControl::Ris,
+        IndependentControl::Ls2,
+        IndependentControl::Ls3,
+    ] {
         assert!((0x60..=0x7E).contains(&x.byte()));
     }
-    for x in [dec::EscFinal::Decsc, dec::EscFinal::Decrc] {
+    for x in [
+        dec::EscFinal::Decsc,
+        dec::EscFinal::Decrc,
+        dec::EscFinal::Deckpam,
+        dec::EscFinal::Deckpnm,
+    ] {
         assert!((0x30..=0x3F).contains(&x.byte()));
     }
 }
