@@ -25,7 +25,8 @@
 use crate::parser::{Params, Parser, Perform};
 use crate::{
     charset, clipboard, colour, colour_stack, cursor, erase, graphics, keyboard, mode,
-    multi_cursor, notification, prompt, rect, rendition, report, scroll,
+    multi_cursor, notification, pointer_shape, program_status, prompt, rect, rendition, report,
+    scroll, text_sizing, title,
 };
 
 /// パーサーが分けた命令 1 つ。
@@ -66,6 +67,14 @@ pub enum Command<'a> {
     Clipboard(clipboard::Command<'a>),
     /// kitty の通知（OSC 99）。
     Notification(notification::Command<'a>),
+    /// 窓の題名とアイコンの名前（OSC 0・1・2）。
+    Title(title::Command<'a>),
+    /// kitty のポインターの形（OSC 22）。
+    PointerShape(pointer_shape::Command<'a>),
+    /// kitty の字の大きさ（OSC 66）。
+    TextSizing(text_sizing::Command<'a>),
+    /// プログラムの状態の報告（OSC 7501）。
+    ProgramStatus(program_status::Command<'a>),
     /// kitty graphics の命令（APC `G`）。
     Graphics(graphics::Command<'a>),
     /// まだ型を割り当てていない（未移行・未知の）シーケンスを、構文のまま。
@@ -325,6 +334,18 @@ fn osc(data: &[u8], bell_terminated: bool) -> Command<'_> {
     }
     if let Some(c) = notification::from_osc(data, bell_terminated) {
         return Command::Notification(c);
+    }
+    if let Some(c) = title::from_osc(data, bell_terminated) {
+        return Command::Title(c);
+    }
+    if let Some(c) = pointer_shape::from_osc(data, bell_terminated) {
+        return Command::PointerShape(c);
+    }
+    if let Some(c) = text_sizing::from_osc(data, bell_terminated) {
+        return Command::TextSizing(c);
+    }
+    if let Some(c) = program_status::from_osc(data, bell_terminated) {
+        return Command::ProgramStatus(c);
     }
     Command::Raw(Raw::Osc {
         data,

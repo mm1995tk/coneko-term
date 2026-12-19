@@ -118,11 +118,43 @@ fn query_support_and_specials() {
 #[test]
 fn every_spec_name_is_supported() {
     let mut t = term();
-    for name in pointer_shape::SHAPES {
+    // 仕様の形の名前（CSS の `cursor` の値）。
+    const SHAPES: [&str; 30] = [
+        "alias",
+        "cell",
+        "copy",
+        "crosshair",
+        "default",
+        "e-resize",
+        "ew-resize",
+        "grab",
+        "grabbing",
+        "help",
+        "move",
+        "n-resize",
+        "ne-resize",
+        "nesw-resize",
+        "no-drop",
+        "not-allowed",
+        "ns-resize",
+        "nw-resize",
+        "nwse-resize",
+        "pointer",
+        "progress",
+        "s-resize",
+        "se-resize",
+        "sw-resize",
+        "text",
+        "vertical-text",
+        "w-resize",
+        "wait",
+        "zoom-in",
+        "zoom-out",
+    ];
+    for name in SHAPES {
         w(&mut t, &format!("\x1b]22;{name}\x1b\\"));
         assert_eq!(t.pointer_shape(), Some(name));
     }
-    assert_eq!(pointer_shape::SHAPES.len(), 30);
 }
 
 #[test]
