@@ -2,7 +2,7 @@
 # 版を 1 段上げる。release.yml が使う。
 #   usage: sh scripts/bump-version.sh <patch|minor|major>
 # Cargo.toml の [workspace.package] の version を読み、指定の桁を上げて、
-# Cargo.toml・Cargo.lock・package.json・package-lock.json を新しい版にする。新しい版を標準出力に出す。
+# Cargo.toml・Cargo.lock・package.json・package-lock.json を新しい版にする（scripts/set-version.sh）。新しい版を標準出力に出す。
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -28,12 +28,6 @@ case "$bump" in
 esac
 next="$major.$minor.$patch"
 
-# Cargo.toml: [workspace.package] の version だけ
-sed -i.bak "/^\[workspace\.package\]/,/^\[/s/^version = \"$current\"$/version = \"$next\"/" Cargo.toml
-# Cargo.lock: workspace の 2 つの crate の version だけ
-sed -i.bak "/^name = \"coneko-term\"$/,/^version/s/^version = \"$current\"$/version = \"$next\"/; /^name = \"coneko-term-wasm\"$/,/^version/s/^version = \"$current\"$/version = \"$next\"/" Cargo.lock
-rm -f Cargo.toml.bak Cargo.lock.bak
-# package.json と package-lock.json
-npm version "$next" --no-git-tag-version --ignore-scripts > /dev/null
+sh scripts/set-version.sh "$next"
 
 echo "$next"
