@@ -230,3 +230,10 @@ number_enum! {
     }
     "切り替え"
 }
+
+/// 端末が `t=r` で返すデータの `X` に書くと、送り元がプログラムとは別の機械であることを表す値
+/// （`text/uri-list` のデータに付ける）。
+pub const REMOTE_SOURCE_X: i32 = 1;
+
+/// ファイルの一覧の MIME の種類。遠くの機械からのドロップで、項目を 1 つずつ頼める（`t=r` の `y`）のはこの種類だけ。
+pub const URI_LIST_MIME: &str = "text/uri-list";

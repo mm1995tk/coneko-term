@@ -500,6 +500,7 @@ fn spec_constants() {
     assert_eq!(file_transfer::MAX_CHUNK_BYTES, 4096);
     assert_eq!(file_transfer::MAX_PATH_COMPONENT_BYTES, 255);
     assert_eq!(file_transfer::MAX_PATH_BYTES, 4096);
+    assert_eq!(file_transfer::UNSPECIFIED, -1);
 
     assert_eq!(dnd::METADATA_END, b';');
     assert_eq!(dnd::KEY_SEPARATOR, b':');
@@ -518,6 +519,8 @@ fn spec_constants() {
     assert_eq!(dnd::ENTRY_FILE, 0);
     assert_eq!(dnd::ENTRY_SYMLINK, 1);
     assert_eq!(dnd::ENTRY_SEPARATOR, 0x00);
+    assert_eq!(dnd::REMOTE_SOURCE_X, 1);
+    assert_eq!(dnd::URI_LIST_MIME, "text/uri-list");
     assert_eq!(dnd::MACHINE_ID_VERSION, "1");
     assert_eq!(dnd::MACHINE_ID_VERSION_SEPARATOR, b':');
     assert_eq!(dnd::MACHINE_ID_HMAC_KEY, b"tty-dnd-protocol-machine-id");

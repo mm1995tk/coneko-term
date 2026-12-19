@@ -159,3 +159,6 @@ pub const MAX_PATH_BYTES: usize = 4096;
 pub const fn is_safe_string_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':' | b'.' | b'/' | b'@' | b'-')
 }
+
+/// 整数のキー（`mod`・`prm`・`sz`）で「指定なし」を表す値。省略したときもこの値として読む。
+pub const UNSPECIFIED: i64 = -1;

@@ -64,6 +64,8 @@ mod color_state_tests;
 mod cursor_tests;
 mod dnd;
 #[cfg(test)]
+mod dnd_file_transfer_tests;
+#[cfg(test)]
 mod dnd_tests;
 mod file_transfer;
 #[cfg(test)]
@@ -144,7 +146,9 @@ use coneko_term_codec::clipboard as clipboard_codec;
 use coneko_term_codec::colour::{self, ControlReply, Query, Request};
 use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
 use coneko_term_codec::cursor::{self, Motion};
+use coneko_term_codec::dnd as dnd_codec;
 use coneko_term_codec::erase::{self, InLine, InPage};
+use coneko_term_codec::file_transfer as file_transfer_codec;
 use coneko_term_codec::graphics;
 use coneko_term_codec::notification as notification_codec;
 use coneko_term_codec::pointer_shape as pointer_shape_codec;
@@ -574,16 +578,19 @@ impl Terminal {
         mimes: &[String],
         allowed: DndOperations,
     ) -> bool {
-        let ok = self.state.dnd.drop_move(location, mimes, allowed);
-        self.state.flush_dnd();
+        let ok = self
+            .state
+            .dnd
+            .drop_move(&mut self.state.output, location, mimes, allowed);
+        self.state.flush_dnd_events();
         ok
     }
 
     /// ドラッグが窓から出た（`x`・`y` が -1 の `t=m`）。ドラッグの途中で持っていたデータは捨てる。
     /// 窓の上に無かったときは何もせず、偽を返す。
     pub fn drop_leave(&mut self) -> bool {
-        let ok = self.state.dnd.drop_leave();
-        self.state.flush_dnd();
+        let ok = self.state.dnd.drop_leave(&mut self.state.output);
+        self.state.flush_dnd_events();
         ok
     }
 
@@ -597,25 +604,32 @@ impl Terminal {
         allowed: DndOperations,
         from_this_window: bool,
     ) -> bool {
-        let ok = self
-            .state
-            .dnd
-            .drop_drop(location, mimes, allowed, from_this_window);
-        self.state.flush_dnd();
+        let ok = self.state.dnd.drop_drop(
+            &mut self.state.output,
+            location,
+            mimes,
+            allowed,
+            from_this_window,
+        );
+        self.state.flush_dnd_events();
         ok
     }
 
     /// [`DndEvent::DropRequest`] に、データで答える。データは全部を一度に渡す
     /// （4096 バイトのパケットに分けて、終わりの空のパケットまで出す）。
     pub fn drop_data_reply(&mut self, request: &DropRequest, form: DropForm, data: &[u8]) {
-        self.state.dnd.drop_data_reply(request, form, data);
-        self.state.flush_dnd();
+        self.state
+            .dnd
+            .drop_data_reply(&mut self.state.output, request, form, data);
+        self.state.flush_dnd_events();
     }
 
     /// [`DndEvent::DropRequest`] に、エラーで答える（`t=R`）。`description` は省いてよい。
     pub fn drop_error_reply(&mut self, request: &DropRequest, error: DndError, description: &str) {
-        self.state.dnd.drop_error_reply(request, error, description);
-        self.state.flush_dnd();
+        self.state
+            .dnd
+            .drop_error_reply(&mut self.state.output, request, error, description);
+        self.state.flush_dnd_events();
     }
 
     /// プログラムがドラッグを始められると言っているか（`t=o:x=1` のあと、`t=o:x=2` の前）。
@@ -631,68 +645,86 @@ impl Terminal {
     /// ドラッグの身振りを見つけた。プログラムへ `t=o`（位置つき）を送り、続く申し出を 1 回だけ
     /// 受ける。申し出ていないとき・ドラッグの途中のときは何もせず、偽を返す。
     pub fn drag_gesture(&mut self, location: DndLocation) -> bool {
-        let ok = self.state.dnd.drag_gesture(location);
-        self.state.flush_dnd();
+        let ok = self
+            .state
+            .dnd
+            .drag_gesture(&mut self.state.output, location);
+        self.state.flush_dnd_events();
         ok
     }
 
     /// [`DndEvent::DragStart`] に答える: OS のドラッグが始まった（`t=E ; OK`）。
     pub fn drag_started(&mut self) -> bool {
-        let ok = self.state.dnd.drag_started();
-        self.state.flush_dnd();
+        let ok = self.state.dnd.drag_started(&mut self.state.output);
+        self.state.flush_dnd_events();
         ok
     }
 
     /// [`DndEvent::DragStart`] に失敗で答える、またはドラッグを止める（`t=E`）。すでにユーザーが
     /// 取り消していたら `Eperm`、画像が大きすぎれば `Efbig`。ドラッグの状態は捨てる。
     pub fn drag_error(&mut self, error: DndError, description: &str) -> bool {
-        let ok = self.state.dnd.drag_error(error, description);
-        self.state.flush_dnd();
+        let ok = self
+            .state
+            .dnd
+            .drag_error(&mut self.state.output, error, description);
+        self.state.flush_dnd_events();
         ok
     }
 
     /// ドラッグが受け入れられた（`t=e:x=1`）。`index` は、相手が欲しがりそうな MIME の種類（0 始まり）。
     pub fn drag_accepted(&mut self, index: u32) -> bool {
-        let ok = self.state.dnd.drag_accepted(index);
-        self.state.flush_dnd();
+        let ok = self.state.dnd.drag_accepted(&mut self.state.output, index);
+        self.state.flush_dnd_events();
         ok
     }
 
     /// 相手が行いそうな操作が変わった（`t=e:x=2`）。`None` は受け付けない。
     pub fn drag_action(&mut self, operation: Option<DndOperation>) -> bool {
-        let ok = self.state.dnd.drag_action(operation);
-        self.state.flush_dnd();
+        let ok = self
+            .state
+            .dnd
+            .drag_action(&mut self.state.output, operation);
+        self.state.flush_dnd_events();
         ok
     }
 
     /// ドラッグが相手に落とされた（`t=e:x=3`）。このあと [`DndEvent::DragData`] の頼みが来る。
     pub fn drag_dropped(&mut self) -> bool {
-        let ok = self.state.dnd.drag_dropped();
-        self.state.flush_dnd();
+        let ok = self.state.dnd.drag_dropped(&mut self.state.output);
+        self.state.flush_dnd_events();
         ok
     }
 
     /// ドラッグが終わった（`t=e:x=4`）。`canceled` が真ならユーザーが取り消した。
     /// ドラッグの状態は捨てる。
     pub fn drag_finished(&mut self, canceled: bool) -> bool {
-        let ok = self.state.dnd.drag_finished(canceled);
-        self.state.flush_dnd();
+        let ok = self
+            .state
+            .dnd
+            .drag_finished(&mut self.state.output, canceled);
+        self.state.flush_dnd_events();
         ok
     }
 
     /// MIME の種類 `index`（0 始まり）のデータをプログラムに頼む（`t=e:x=5`）。答えは
     /// [`DndEvent::DragData`] か [`DndEvent::DragDataError`]。
     pub fn drag_data_request(&mut self, index: u32) -> bool {
-        let ok = self.state.dnd.drag_data_request(index);
-        self.state.flush_dnd();
+        let ok = self
+            .state
+            .dnd
+            .drag_data_request(&mut self.state.output, index);
+        self.state.flush_dnd_events();
         ok
     }
 
     /// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目をプログラムに
     /// 頼む（`t=k`）。答えは [`DndEvent::DragEntry`]。
     pub fn drag_entry_request(&mut self, index: u32) -> bool {
-        let ok = self.state.dnd.drag_entry_request(index);
-        self.state.flush_dnd();
+        let ok = self
+            .state
+            .dnd
+            .drag_entry_request(&mut self.state.output, index);
+        self.state.flush_dnd_events();
         ok
     }
 
@@ -707,11 +739,10 @@ impl Terminal {
         size: Option<u64>,
         name: Option<&str>,
     ) {
-        self.file_transfer_status(file_transfer::Status {
+        self.file_transfer_status(file_transfer_codec::StatusReply {
             id,
             file_id,
-            text: "OK",
-            error: None,
+            status: file_transfer_codec::ReplyStatus::Success(file_transfer_codec::Status::Ok),
             size,
             rsync: false,
             name,
@@ -720,11 +751,10 @@ impl Terminal {
 
     /// ファイルを受け付けた（`status=STARTED`）。`rsync` は、署名を送れる（`tt=rsync`）とき。
     pub fn file_transfer_started(&mut self, id: &str, file_id: &str, rsync: bool) {
-        self.file_transfer_status(file_transfer::Status {
+        self.file_transfer_status(file_transfer_codec::StatusReply {
             id,
             file_id: Some(file_id),
-            text: "STARTED",
-            error: None,
+            status: file_transfer_codec::ReplyStatus::Success(file_transfer_codec::Status::Started),
             size: None,
             rsync,
             name: None,
@@ -733,11 +763,12 @@ impl Terminal {
 
     /// データのパケットを書いた（`status=PROGRESS`）。`written` は、ここまでに書いたバイト数。
     pub fn file_transfer_progress(&mut self, id: &str, file_id: &str, written: u64) {
-        self.file_transfer_status(file_transfer::Status {
+        self.file_transfer_status(file_transfer_codec::StatusReply {
             id,
             file_id: Some(file_id),
-            text: "PROGRESS",
-            error: None,
+            status: file_transfer_codec::ReplyStatus::Success(
+                file_transfer_codec::Status::Progress,
+            ),
             size: Some(written),
             rsync: false,
             name: None,
@@ -753,11 +784,10 @@ impl Terminal {
         error: FileTransferError,
         message: &str,
     ) {
-        self.file_transfer_status(file_transfer::Status {
+        self.file_transfer_status(file_transfer_codec::StatusReply {
             id,
             file_id,
-            text: "",
-            error: Some((error, message)),
+            status: file_transfer_codec::ReplyStatus::Error(error, message),
             size: None,
             rsync: false,
             name: None,
@@ -776,11 +806,12 @@ impl Terminal {
 
     /// 取り消し（[`FileTransferEvent::Cancel`]）に答える（`status=CANCELED`）。
     pub fn file_transfer_canceled(&mut self, id: &str) {
-        self.file_transfer_status(file_transfer::Status {
+        self.file_transfer_status(file_transfer_codec::StatusReply {
             id,
             file_id: None,
-            text: "CANCELED",
-            error: None,
+            status: file_transfer_codec::ReplyStatus::Success(
+                file_transfer_codec::Status::Canceled,
+            ),
             size: None,
             rsync: false,
             name: None,
@@ -790,19 +821,20 @@ impl Terminal {
     /// 受け取りの一覧に項目を 1 つ足す（`ac=file`）。全部並べたら、`file_transfer_ok` に `name`
     /// （ホームディレクトリ）を付けて終える。
     pub fn file_transfer_listing(&mut self, id: &str, entry: &FileTransferListing) {
-        self.queue_output(&file_transfer::listing(id, entry));
+        file_transfer_codec::write_listing(&mut self.state.output, id, entry);
     }
 
     /// 受け取るファイルのデータを送る（`ac=data`、4096 バイトごとのパケット）。`last` が真なら、
     /// 最後のパケットを `end_data` にする（`bytes` が空でも `end_data` を 1 つ送る）。圧縮と rsync の
     /// 差分は、呼ぶ側が作ったバイト列をそのまま渡す。
     pub fn file_transfer_data(&mut self, id: &str, file_id: &str, bytes: &[u8], last: bool) {
-        self.queue_output(&file_transfer::data(id, file_id, bytes, last));
+        file_transfer_codec::write_data(&mut self.state.output, id, file_id, bytes, last);
     }
 
-    fn file_transfer_status(&mut self, reply: file_transfer::Status) {
-        let out = self.state.file_transfer.status(&reply);
-        self.queue_output(&out);
+    fn file_transfer_status(&mut self, reply: file_transfer_codec::StatusReply) {
+        self.state
+            .file_transfer
+            .status(&mut self.state.output, &reply);
     }
 
     /// 受け取った画像を ID で引く（kitty graphics の `i=`）。
@@ -1355,32 +1387,16 @@ impl State {
         let gone = self.program_status.clear(None);
         self.push_program_status(gone);
         self.colours.reset();
-        // 作り直した OSC 72 の状態は、出口へ出すものを持たない（イベントだけ）
-        self.flush_dnd();
+        // リセットで出るのはイベントだけ（PTY へ出すものは無い）
+        self.flush_dnd_events();
     }
 
-    /// OSC 72 の状態が溜めたイベントと出力を、出口へ移す。呼ぶ側が起こした分（公開のメソッド）に
-    /// 使う。出力は、返事の予算を通さずにそのまま入れる。
-    fn flush_dnd(&mut self) {
-        let out = self.take_dnd();
-        self.output.extend_from_slice(&out);
-    }
-
-    /// OSC 72 の入力を処理したあとに、溜めたイベントと返事を出口へ移す。返事は返事の予算を通す。
-    /// 1 回の入力で出た返事（パケットの並び）は、まとめて 1 つの返事として扱う。
-    fn flush_dnd_reply(&mut self) {
-        let out = self.take_dnd();
-        if !out.is_empty() {
-            self.reply_bytes(&out);
-        }
-    }
-
-    /// OSC 72 の状態が溜めたイベントをイベントの列へ移し、出力を取り出す。
-    fn take_dnd(&mut self) -> Vec<u8> {
+    /// OSC 72 の状態が溜めたイベントを、イベントの列へ移す。PTY へ出すバイト列は、`Dnd` のメソッドが
+    /// 引数の領域に直に書く（呼ぶ側の公開のメソッドなら出力、PTY からの入力なら返事。[`State::dnd_osc`]）。
+    fn flush_dnd_events(&mut self) {
         for ev in self.dnd.take_events() {
             self.events.push(Event::Dnd(Box::new(ev)));
         }
-        self.dnd.take_out()
     }
 
     fn push_program_status(&mut self, changes: Vec<ProgramStatusChange>) {
@@ -1508,7 +1524,7 @@ impl State {
         true
     }
 
-    /// 型を割り当てていない OSC。呼ぶ側が登録した番号への転送と、まだコーデックへ移していない 72・5113。
+    /// 型を割り当てていない OSC。呼ぶ側が登録した番号へ転送するだけ（ほかは何もしない）。
     fn osc(&mut self, data: &[u8]) {
         let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
         if let Some(ident) = std::str::from_utf8(&data[..end])
@@ -1516,24 +1532,7 @@ impl State {
             .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|s| s.parse::<u32>().ok())
         {
-            if self.forward_osc(ident, data.get(end + 1..).unwrap_or(&[])) {
-                return;
-            }
-        }
-        let Some(sep) = data.iter().position(|&b| b == b';') else {
-            return;
-        };
-        match &data[..sep] {
-            b"5113" => {
-                if let Some(ev) = self.file_transfer.osc(&data[sep + 1..]) {
-                    self.events.push(ev);
-                }
-            }
-            b"72" => {
-                self.dnd.osc(&data[sep + 1..]);
-                self.flush_dnd_reply();
-            }
-            _ => {}
+            self.forward_osc(ident, data.get(end + 1..).unwrap_or(&[]));
         }
     }
 }
@@ -1567,6 +1566,8 @@ impl Handler for State {
             Command::PointerShape(command) => self.pointer_shape_osc(command),
             Command::TextSizing(command) => self.text_sizing(command),
             Command::ProgramStatus(command) => self.program_status_osc(command),
+            Command::DragAndDrop(command) => self.dnd_osc(command),
+            Command::FileTransfer(command) => self.file_transfer_osc(command),
             Command::Graphics(command) => self.graphics_command(command),
             Command::Raw(Raw::Esc {
                 intermediates,
@@ -1759,6 +1760,37 @@ impl State {
             None => return,
         };
         self.events.push(ev);
+    }
+
+    // `osc_dispatch` から移した drag and drop の OSC（72）。仕事量も、そこで数えていたのと同じく中身全部の長さで数える。
+    // PTY からの入力で出た返事（問い合わせの返事・断り）は、ここで渡す領域に書かせ、返事の予算を通す。
+    // 1 回の入力で出た返事（パケットの並び）は、まとめて 1 つの返事として扱う。
+    fn dnd_osc(&mut self, command: dnd_codec::Command<'_>) {
+        self.charge(work::DISPATCH + work::cells(command.data().len()));
+        if self.forward_osc(command.number(), command.text()) {
+            return;
+        }
+        let Some(packet) = command.packet() else {
+            return;
+        };
+        let mut replies = Vec::new();
+        self.dnd.packet(packet, &mut replies);
+        self.flush_dnd_events();
+        if !replies.is_empty() {
+            self.reply_bytes(&replies);
+        }
+    }
+
+    // `osc_dispatch` から移した file transfer の OSC（5113）。仕事量も、そこで数えていたのと同じく中身全部の長さで
+    // 数える。PTY からの命令には返事を出さない（返事は `Terminal::file_transfer_*` から出る）。
+    fn file_transfer_osc(&mut self, command: file_transfer_codec::Command<'_>) {
+        self.charge(work::DISPATCH + work::cells(command.data().len()));
+        if self.forward_osc(command.number(), command.text()) {
+            return;
+        }
+        if let Some(ev) = self.file_transfer.command(command) {
+            self.events.push(ev);
+        }
     }
 
     // `osc_dispatch` から移した色の OSC（4・10〜12・104・110〜112・21）。仕事量も、そこで数えていたのと同じく
