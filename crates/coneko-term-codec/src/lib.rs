@@ -10,6 +10,8 @@
 //! - [`erase`] は、行と画面の消去の命令（ED・EL）。
 //! - [`prompt`] は、シェル連携のプロンプトの印（OSC 133）。
 //! - [`colour`] は、色の設定・問い合わせ・既定に戻す命令と、その返答の書き出し。
+//! - [`report`] は、端末への問い合わせ（DA・DSR・DECRQM）と、その返答の書き出し。
+//! - [`colour_stack`] は、色の積み上げ（`CSI #` の 3 つと OSC 30001・30101）と、その返答の書き出し。
 //!
 //! 守ること:
 //! - 依存してよいのは外部規格の定義 `terminal-control-functions` だけ。端末本体・WASM のバインディング・ブラウザーに依存しない。
@@ -18,12 +20,15 @@
 
 pub mod charset;
 pub mod colour;
+pub mod colour_stack;
 pub mod command;
 pub mod cursor;
 pub mod erase;
 mod osc;
 pub mod parser;
 pub mod prompt;
+pub mod report;
+mod sequence;
 
 #[cfg(test)]
 mod test_inputs;

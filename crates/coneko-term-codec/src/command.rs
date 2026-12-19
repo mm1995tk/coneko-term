@@ -23,7 +23,7 @@
 //! 扱い忘れをコンパイラーが見つけられるようにするため（この crate の版は、本体から `=X.Y.Z` で固定されている）。
 
 use crate::parser::{Params, Parser, Perform};
-use crate::{charset, colour, cursor, erase, prompt};
+use crate::{charset, colour, colour_stack, cursor, erase, prompt, report};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +42,10 @@ pub enum Command<'a> {
     Colour(colour::Command<'a>),
     /// 行と画面の消去（ED・EL）。
     Erase(erase::Command<'a>),
+    /// 端末への問い合わせ（DA・DSR・DECRQM）。
+    Report(report::Command<'a>),
+    /// 色の積み上げ（XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS・OSC 30001・OSC 30101）。
+    ColourStack(colour_stack::Command<'a>),
     /// まだ型を割り当てていない（未移行・未知の）シーケンスを、構文のまま。
     Raw(Raw<'a>),
 }
@@ -241,6 +245,12 @@ fn csi<'a>(
     if let Some(c) = erase::from_csi(params, intermediates, marker, action) {
         return Command::Erase(c);
     }
+    if let Some(c) = report::from_csi(params, intermediates, marker, action) {
+        return Command::Report(c);
+    }
+    if let Some(c) = colour_stack::from_csi(params, intermediates, marker, action) {
+        return Command::ColourStack(c);
+    }
     Command::Raw(Raw::Csi {
         params,
         intermediates,
@@ -256,6 +266,9 @@ fn osc(data: &[u8], bell_terminated: bool) -> Command<'_> {
     }
     if let Some(c) = colour::from_osc(data, bell_terminated) {
         return Command::Colour(c);
+    }
+    if let Some(c) = colour_stack::from_osc(data, bell_terminated) {
+        return Command::ColourStack(c);
     }
     Command::Raw(Raw::Osc {
         data,

@@ -74,7 +74,10 @@ fn queries_not_answered() {
 #[test]
 fn cursor_position_in_origin_mode() {
     let mut t = term();
-    w(&mut t, b"\x1b[3;6r\x1b[?6h\x1b[2;5H\x1b[6n\x1b[?6n\x1b[?6l\x1b[6n");
+    w(
+        &mut t,
+        b"\x1b[3;6r\x1b[?6h\x1b[2;5H\x1b[6n\x1b[?6n\x1b[?6l\x1b[6n",
+    );
     assert_eq!(out(&mut t), b"\x1b[2;5R\x1b[?2;5R\x1b[1;1R");
 }
 
@@ -82,7 +85,10 @@ fn cursor_position_in_origin_mode() {
 fn colour_stack_csi_forms() {
     let mut t = term();
     // 2 つ目のパラメーターは見ない。印や中間バイトの違うものは扱わない。
-    w(&mut t, b"\x1b]10;#010101\x07\x1b[0;3#P\x1b[?#P\x1b[!#P\x1b[#R");
+    w(
+        &mut t,
+        b"\x1b]10;#010101\x07\x1b[0;3#P\x1b[?#P\x1b[!#P\x1b[#R",
+    );
     assert_eq!(out(&mut t), b"\x1b[1;1#Q");
     w(&mut t, b"\x1b]10;#020202\x07\x1b[?#Q\x1b[#Q");
     assert_eq!(t.colors().foreground, [1, 1, 1]);
@@ -94,12 +100,18 @@ fn colour_stack_csi_forms() {
 fn colour_stack_osc_forms() {
     let mut t = term();
     // BEL でも ST でも積み、戻す。
-    w(&mut t, b"\x1b]10;#010101\x07\x1b]30001\x1b\\\x1b]30001\x07\x1b[#R");
+    w(
+        &mut t,
+        b"\x1b]10;#010101\x07\x1b]30001\x1b\\\x1b]30001\x07\x1b[#R",
+    );
     assert_eq!(out(&mut t), b"\x1b[2;2#Q");
     w(&mut t, b"\x1b]10;#020202\x07\x1b]30101\x1b\\");
     assert_eq!(t.colors().foreground, [1, 1, 1]);
     // `;` の付いたもの・先頭に 0 の付いたものは扱わない。
-    w(&mut t, b"\x1b]30001;x\x07\x1b]030001\x07\x1b]30101;\x07\x1b[#R");
+    w(
+        &mut t,
+        b"\x1b]30001;x\x07\x1b]030001\x07\x1b]30101;\x07\x1b[#R",
+    );
     assert_eq!(out(&mut t), b"\x1b[1;1#Q");
     assert!(t.take_events().is_empty());
 }
