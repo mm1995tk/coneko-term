@@ -113,6 +113,7 @@ impl<'a> IntoIterator for &'a Params {
 }
 
 /// [`Params::iter`] が返すイテレーター。各要素は、先頭が値で、残りがサブパラメーター。
+#[derive(Clone)]
 pub struct ParamsIter<'a> {
     values: &'a [u32],
     sub: &'a [bool],

@@ -27,6 +27,11 @@ pub(crate) fn fixed() -> Vec<&'static [u8]> {
         b"\x1b[K\x1b[1K\x1b[3K\x1b[22K\x1b[?2K\x1b[2$K",
         b"\x1b[2 q",
         b"\x1b[?1$p",
+        b"\x1b[m\x1b[;1m\x1b[38;9;1;4:7;21m\x1b[38:2::1:2:3;48;5;300;58;5;9m\x1b[91;107;59;221;222m\x1b[>4m\x1b[1$m",
+        b"\x1b[1;2;3;4;7;38;9;1$r\x1b[0;0;0;0$t\x1b[1;1;1;1;38;9;1$t\x1b[*x\x1b[2*x\x1b[3*x\x1b[1!$t",
+        b"\x1b[?1;25:1;9999h\x1b[4;20;25l\x1b[?s\x1b[?1000;1049r\x1b=\x1b>\x1b[>1h\x1b[?1!h\x1b[s\x1b#=",
+        b"\x1b[> q\x1b[>1;2:1:2:3;0;4;4:1:1:2:2:9;7:1 q\x1b[>30;2:1:2:3 q\x1b[>7 q\x1b[>100 q\x1b[>101 q",
+        b"\x1b[+T\x1b[0+T\x1b[5:1+T\x1b[1;2+T",
         b"\x1b[1?2;3mA",
         b"\x1b]0;title\x07",
         b"\x1b]8;;https://example.com\x1b\\link",
@@ -60,7 +65,7 @@ impl XorShift {
 
 /// 制御のバイトに寄せたランダムな入力。半分のバイトを `SPECIAL` から選ぶ。
 pub(crate) fn random(seed: u64, len: usize) -> Vec<u8> {
-    const SPECIAL: &[u8] = b"\x1b\x18\x1a\x07\x9c\x90\x9b\x9d\x98\x9e\x9f[]P_X^\\;:?><= 0123456789mHqGJK\xe3\xe1\x85\xf0\xf4\xc0\xff\x7f\x00\n";
+    const SPECIAL: &[u8] = b"\x1b\x18\x1a\x07\x9c\x90\x9b\x9d\x98\x9e\x9f[]P_X^\\;:?><= 0123456789mHqGJKhlrstxT$*+\xe3\xe1\x85\xf0\xf4\xc0\xff\x7f\x00\n";
     let mut rng = XorShift(seed);
     (0..len)
         .map(|_| {

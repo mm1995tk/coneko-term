@@ -1,0 +1,335 @@
+//! kitty の追加のカーソル（`CSI > Ps ; … SP q`）の命令と、その返答の書き出し。
+//!
+//! 値の定義は `terminal-control-functions` の `kitty::multi_cursor` を使う。カーソルをどこに置くか
+//! （画面の外の座標を捨てる・四角を画面に収める）と、置いたカーソル・色は端末本体が持つ。
+
+/// 対応の問い合わせの返答に並べる項目（最初のパラメーターの値）。
+pub use terminal_control_functions::kitty::multi_cursor::Command as Capability;
+
+use crate::parser::{Params, ParamsIter};
+use crate::sequence::{single_intermediate, write_csi_groups};
+use terminal_control_functions::ecma48::CsiKey;
+use terminal_control_functions::kitty::multi_cursor::{ColourSpace, CoordinateType};
+use terminal_control_functions::kitty::ControlSequence;
+
+/// 追加のカーソルの命令 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Command<'a> {
+    /// 何をするか。
+    pub function: Function,
+    /// 書かれたままのパラメーター（元の構文に戻すため）。
+    pub params: &'a Params,
+}
+
+/// 追加のカーソルの操作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Function {
+    /// パラメーターが無い。対応の問い合わせ。
+    QuerySupport,
+    /// 0（`None`: 消す）・1・2・3・29。2 つ目以降の欄の座標（[`Command::targets`]）に形を当てる。
+    Place(Option<Shape>),
+    /// 30・40。色を決める。
+    SetColour {
+        /// どの色か。
+        target: ColourTarget,
+        /// 色。
+        colour: CursorColour,
+    },
+    /// 100。置いたカーソルを問い合わせる。
+    QueryCursors,
+    /// 101。色を問い合わせる。
+    QueryColours,
+}
+
+/// カーソルの形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// 1。ブロック。
+    Block,
+    /// 2。縦棒。
+    Beam,
+    /// 3。下線。
+    Underline,
+    /// 29。主のカーソルと同じ形。
+    FollowMain,
+}
+
+/// 決める色の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColourTarget {
+    /// 30。カーソルの下の字の色。
+    Text,
+    /// 40。カーソルの色。
+    Cursor,
+}
+
+/// 追加のカーソルの色。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorColour {
+    /// 0。主のカーソルと同じ。
+    Unset,
+    /// 1。反転のような特別の見せ方。
+    Special,
+    /// 2。RGB。
+    Rgb(u8, u8, u8),
+    /// 5。色の表の番号。
+    Indexed(u8),
+}
+
+/// 形を当てる座標 1 つ。値は 1 から数えた、書かれたままのもの（画面に収めるのは端末本体）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// 種類 0。主のカーソルの位置。
+    MainCursor,
+    /// 種類 2 の `y:x` の組 1 つ。
+    Point {
+        /// 行。
+        row: u32,
+        /// 列。
+        column: u32,
+    },
+    /// 種類 4 の `上:左:下:右` の四角 1 つ（端を含む）。
+    Rectangle {
+        /// 上の行。
+        top: u32,
+        /// 左の列。
+        left: u32,
+        /// 下の行。
+        bottom: u32,
+        /// 右の列。
+        right: u32,
+    },
+    /// 種類 4 で、数が無い。画面全体。
+    Screen,
+}
+
+impl<'a> Command<'a> {
+    /// [`Function::Place`] の座標を、書かれた順に読む（確保しない）。ほかの操作では空。
+    ///
+    /// 種類が定義に無い欄と、組や四角に足りない数は飛ばす。
+    pub fn targets(self) -> Targets<'a> {
+        let mut groups = self.params.iter();
+        // 最初の欄は形。`Place` でなければ、欄を全部読み終えた形にする
+        groups.next();
+        if !matches!(self.function, Function::Place(_)) {
+            groups.by_ref().for_each(drop);
+        }
+        Targets {
+            groups,
+            current: None,
+        }
+    }
+
+    /// 命令のキー（印・中間バイト・終端バイト）。
+    pub const fn key(self) -> CsiKey {
+        ControlSequence::MultipleCursors.key()
+    }
+}
+
+/// [`Command::targets`] のイテレーター。
+#[derive(Clone)]
+pub struct Targets<'a> {
+    groups: ParamsIter<'a>,
+    /// 読んでいる途中の欄（種類と、残りの座標）。
+    current: Option<(CoordinateType, &'a [u32])>,
+}
+
+impl Iterator for Targets<'_> {
+    type Item = Target;
+
+    fn next(&mut self) -> Option<Target> {
+        loop {
+            if let Some((kind, coords)) = self.current {
+                match kind {
+                    CoordinateType::Points => {
+                        if let [row, column, rest @ ..] = coords {
+                            self.current = Some((kind, rest));
+                            return Some(Target::Point {
+                                row: *row,
+                                column: *column,
+                            });
+                        }
+                    }
+                    CoordinateType::Rectangles => {
+                        if let [top, left, bottom, right, rest @ ..] = coords {
+                            self.current = Some((kind, rest));
+                            return Some(Target::Rectangle {
+                                top: *top,
+                                left: *left,
+                                bottom: *bottom,
+                                right: *right,
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+                self.current = None;
+            }
+            let group = self.groups.next()?;
+            let coords = &group[1..];
+            match CoordinateType::from_number(group[0]) {
+                Some(CoordinateType::MainCursor) => return Some(Target::MainCursor),
+                Some(CoordinateType::Rectangles) if coords.is_empty() => {
+                    return Some(Target::Screen)
+                }
+                Some(kind @ (CoordinateType::Points | CoordinateType::Rectangles)) => {
+                    self.current = Some((kind, coords));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// 色の欄（`色の種類 : 値…`）を読む。ちょうどの形でなければ `None`。
+fn colour(spec: &[u32]) -> Option<CursorColour> {
+    let byte = |v: u32| u8::try_from(v).ok();
+    let (&space, values) = spec.split_first()?;
+    match (ColourSpace::from_number(space)?, values) {
+        (ColourSpace::Unset, []) => Some(CursorColour::Unset),
+        (ColourSpace::Special, []) => Some(CursorColour::Special),
+        (ColourSpace::Rgb, &[r, g, b]) => Some(CursorColour::Rgb(byte(r)?, byte(g)?, byte(b)?)),
+        (ColourSpace::Indexed, &[i]) => Some(CursorColour::Indexed(byte(i)?)),
+        _ => None,
+    }
+}
+
+/// CSI を追加のカーソルの命令にする。そうでなければ `None`。
+///
+/// 最初の値（サブパラメーターの先頭）が定義に無いとき・30・40 の色が読めないときも `None`（端末は何もしない）。
+#[inline]
+pub fn from_csi<'a>(
+    params: &'a Params,
+    intermediates: &[u8],
+    marker: Option<u8>,
+    action: u8,
+) -> Option<Command<'a>> {
+    let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    if ControlSequence::from_key(key)? != ControlSequence::MultipleCursors {
+        return None;
+    }
+    let Some(first) = params.get(0) else {
+        return Some(Command {
+            function: Function::QuerySupport,
+            params,
+        });
+    };
+    let set_colour = |target| {
+        Some(Function::SetColour {
+            target,
+            colour: params.get(1).and_then(colour)?,
+        })
+    };
+    let function = match Capability::from_number(first[0])? {
+        Capability::Remove => Function::Place(None),
+        Capability::Block => Function::Place(Some(Shape::Block)),
+        Capability::Beam => Function::Place(Some(Shape::Beam)),
+        Capability::Underline => Function::Place(Some(Shape::Underline)),
+        Capability::FollowMain => Function::Place(Some(Shape::FollowMain)),
+        Capability::TextColour => set_colour(ColourTarget::Text)?,
+        Capability::CursorColour => set_colour(ColourTarget::Cursor)?,
+        Capability::QueryCursors => Function::QueryCursors,
+        Capability::QueryColours => Function::QueryColours,
+        _ => return None,
+    };
+    Some(Command { function, params })
+}
+
+impl Shape {
+    fn number(self) -> u32 {
+        match self {
+            Shape::Block => Capability::Block.number(),
+            Shape::Beam => Capability::Beam.number(),
+            Shape::Underline => Capability::Underline.number(),
+            Shape::FollowMain => Capability::FollowMain.number(),
+        }
+    }
+}
+
+impl CursorColour {
+    /// 色の欄の値（`色の種類 : 値…`）。
+    fn values(self) -> impl Iterator<Item = u64> {
+        let (space, values, len): (ColourSpace, [u8; 3], usize) = match self {
+            CursorColour::Unset => (ColourSpace::Unset, [0; 3], 0),
+            CursorColour::Special => (ColourSpace::Special, [0; 3], 0),
+            CursorColour::Rgb(r, g, b) => (ColourSpace::Rgb, [r, g, b], 3),
+            CursorColour::Indexed(i) => (ColourSpace::Indexed, [i, 0, 0], 1),
+        };
+        std::iter::once(u64::from(space.number()))
+            .chain(values.into_iter().take(len).map(u64::from))
+    }
+}
+
+/// 対応の問い合わせへの返答（`CSI > Ps ; … SP q`）を `out` の後ろに書く。`supported` は対応する項目。
+pub fn write_support(out: &mut Vec<u8>, supported: &[Capability]) {
+    write_csi_groups(
+        out,
+        ControlSequence::MultipleCursors.key(),
+        supported.iter().map(|c| [u64::from(c.number())]),
+    );
+}
+
+/// 置いたカーソルの問い合わせへの返答（`CSI > 100 ; 形:2:y:x ; … SP q`）を `out` の後ろに書く。
+/// `cursors` は `(形, 行, 列)` で、行と列は 1 から数える。
+pub fn write_cursors(out: &mut Vec<u8>, cursors: impl IntoIterator<Item = (Shape, usize, usize)>) {
+    let points = u64::from(CoordinateType::Points.number());
+    let head = Group::of(&[Capability::QueryCursors.number().into()]);
+    let cursors = cursors.into_iter().map(|(shape, row, column)| {
+        Group::of(&[shape.number().into(), points, row as u64, column as u64])
+    });
+    write_csi_groups(
+        out,
+        ControlSequence::MultipleCursors.key(),
+        std::iter::once(head).chain(cursors),
+    );
+}
+
+/// 色の問い合わせへの返答（`CSI > 101 ; 30:色 ; 40:色 SP q`）を `out` の後ろに書く。
+pub fn write_colours(out: &mut Vec<u8>, text: CursorColour, cursor: CursorColour) {
+    let field = |which: Capability, c: CursorColour| {
+        let mut g = Group::of(&[which.number().into()]);
+        for v in c.values() {
+            g.push(v);
+        }
+        g
+    };
+    write_csi_groups(
+        out,
+        ControlSequence::MultipleCursors.key(),
+        [
+            Group::of(&[Capability::QueryColours.number().into()]),
+            field(Capability::TextColour, text),
+            field(Capability::CursorColour, cursor),
+        ],
+    );
+}
+
+/// 返答の欄 1 つ（`:` で区切る値。5 つまで）。確保しないよう、固定の長さの配列に置く。
+struct Group {
+    values: [u64; 5],
+    len: usize,
+}
+
+impl Group {
+    fn of(values: &[u64]) -> Group {
+        let mut g = Group {
+            values: [0; 5],
+            len: 0,
+        };
+        for &v in values {
+            g.push(v);
+        }
+        g
+    }
+
+    fn push(&mut self, v: u64) {
+        self.values[self.len] = v;
+        self.len += 1;
+    }
+}
+
+impl AsRef<[u64]> for Group {
+    fn as_ref(&self) -> &[u64] {
+        &self.values[..self.len]
+    }
+}

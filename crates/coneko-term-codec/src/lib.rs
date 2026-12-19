@@ -12,6 +12,11 @@
 //! - [`colour`] は、色の設定・問い合わせ・既定に戻す命令と、その返答の書き出し。
 //! - [`report`] は、端末への問い合わせ（DA・DSR・DECRQM）と、その返答の書き出し。
 //! - [`colour_stack`] は、色の積み上げ（`CSI #` の 3 つと OSC 30001・30101）と、その返答の書き出し。
+//! - [`rendition`] は、SGR と、SGR のパラメーターの並びを属性に読む道具。
+//! - [`rect`] は、矩形の範囲の属性の命令（DECCARA・DECRARA・DECSACE）。
+//! - [`mode`] は、モードの切り替えと保存・復元の命令と、モードの番号の表。
+//! - [`multi_cursor`] は、kitty の追加のカーソルの命令と、その返答の書き出し。
+//! - [`scroll`] は、画面のスクロールの命令（今は unscroll だけ）。
 //!
 //! 守ること:
 //! - 依存してよいのは外部規格の定義 `terminal-control-functions` だけ。端末本体・WASM のバインディング・ブラウザーに依存しない。
@@ -24,10 +29,15 @@ pub mod colour_stack;
 pub mod command;
 pub mod cursor;
 pub mod erase;
+pub mod mode;
+pub mod multi_cursor;
 mod osc;
 pub mod parser;
 pub mod prompt;
+pub mod rect;
+pub mod rendition;
 pub mod report;
+pub mod scroll;
 mod sequence;
 
 #[cfg(test)]

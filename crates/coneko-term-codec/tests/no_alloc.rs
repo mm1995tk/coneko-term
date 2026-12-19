@@ -5,6 +5,7 @@
 //! 確保だけにする。
 
 use coneko_term_codec::command::{Command, Decoder, Handler};
+use coneko_term_codec::{mode, rect};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -63,6 +64,8 @@ struct Tally {
     sequences: usize,
     /// 色の命令から読んだ要求の数。
     requests: usize,
+    /// SGR・矩形・モード・追加のカーソルの命令から読んだ属性・モード・座標の数。
+    items: usize,
 }
 
 impl Handler for Tally {
@@ -75,7 +78,35 @@ impl Handler for Tally {
                 self.sequences += 1;
                 self.requests += c.requests().count();
             }
+            // 属性・モード・座標の並びも最後まで読む
+            Command::Rendition(c) => {
+                self.sequences += 1;
+                self.items += c.attributes().into_iter().count();
+            }
+            Command::Rect(c) => {
+                self.sequences += 1;
+                if let rect::Function::Change { attributes, .. }
+                | rect::Function::Reverse { attributes, .. } = c.function
+                {
+                    self.items += attributes.into_iter().count();
+                }
+            }
+            Command::Mode(c) => {
+                self.sequences += 1;
+                self.items += match c {
+                    mode::Command::Set(m)
+                    | mode::Command::Reset(m)
+                    | mode::Command::Save(mode::Selection::Listed(m))
+                    | mode::Command::Restore(mode::Selection::Listed(m)) => m.into_iter().count(),
+                    _ => 0,
+                };
+            }
+            Command::MultiCursor(c) => {
+                self.sequences += 1;
+                self.items += c.targets().count();
+            }
             Command::Charset(_)
+            | Command::Scroll(_)
             | Command::Cursor(_)
             | Command::Prompt(_)
             | Command::Erase(_)
@@ -101,6 +132,12 @@ fn decoding_does_not_allocate_after_warm_up() {
         input.extend_from_slice(b"\x1b[2J\x1b[K\x1b[2;5:1J");
         input.extend_from_slice(b"\x1b[c\x1b[6n\x1b[?25$p\x1b[#P\x1b[#R\x1b]30001\x07");
         input.extend_from_slice(b"\x1b[A\x1b[3;7H\x1b[2:5d\x1b[;9f\x1b[4I\x1b[Z\r\t\x08");
+        input.extend_from_slice(
+            b"\x1b[38;5;1;48;2;1;2;3;4:3m\x1b[m\x1b[1;1;2;2;1;38;9;1\x24r\x1b[1;1;2;2\x24t\x1b[2*x",
+        );
+        input
+            .extend_from_slice(b"\x1b[?1;25;1049h\x1b[4l\x1b[?s\x1b[?1000;1006r\x1b=\x1b>\x1b[2+T");
+        input.extend_from_slice(b"\x1b[>1;2:1:1:2:2;4:1:1:2:2;4;0 q\x1b[>30;2:1:2:3 q\x1b[>100 q");
     }
     let mut decoder = Decoder::new();
     let mut tally = Tally::default();
@@ -115,7 +152,9 @@ fn decoding_does_not_allocate_after_warm_up() {
     assert_eq!(tally.controls, 2 * first.controls);
     assert_eq!(tally.sequences, 2 * first.sequences);
     assert_eq!(tally.requests, 2 * first.requests);
+    assert_eq!(tally.items, 2 * first.items);
     assert!(first.prints > 0 && first.controls > 0 && first.sequences > 0 && first.requests > 0);
+    assert!(first.items > 0);
 
     // 1 バイトずつ渡しても同じ
     let n = allocations(|| {

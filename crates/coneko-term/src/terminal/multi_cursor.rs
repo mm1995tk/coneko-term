@@ -12,122 +12,135 @@
 //! - `CSI > 101 SP q`: 色を `CSI > 101 ; 30:色 ; 40:色 SP q` と答える。
 //!
 //! 知らない値は捨てて、何も変えない。
+//!
+//! 命令の読み分けと返答のバイト列はコーデック（`coneko_term_codec::multi_cursor`）が受け持つ。ここは
+//! カーソルを画面のどこに置くかを決め、置いたカーソルと色を持つ。
 
 use super::State;
-use crate::parser::Params;
 use crate::screen::{ExtraCursorColor, ExtraCursorShape};
+use crate::work;
+use coneko_term_codec::multi_cursor::{
+    self, Capability, ColourTarget, CursorColour, Function, Shape, Target,
+};
 
-fn shape_number(s: ExtraCursorShape) -> u32 {
+/// 対応の問い合わせに答える項目。
+const SUPPORTED: [Capability; 8] = [
+    Capability::Block,
+    Capability::Beam,
+    Capability::Underline,
+    Capability::FollowMain,
+    Capability::TextColour,
+    Capability::CursorColour,
+    Capability::QueryCursors,
+    Capability::QueryColours,
+];
+
+fn shape(s: Shape) -> ExtraCursorShape {
     match s {
-        ExtraCursorShape::Block => 1,
-        ExtraCursorShape::Bar => 2,
-        ExtraCursorShape::Underline => 3,
-        _ => 29,
+        Shape::Block => ExtraCursorShape::Block,
+        Shape::Beam => ExtraCursorShape::Bar,
+        Shape::Underline => ExtraCursorShape::Underline,
+        Shape::FollowMain => ExtraCursorShape::Follow,
     }
 }
 
-/// 色を答えの書き方（`色の種類[:値...]`）にする。
-fn color_text(c: ExtraCursorColor) -> String {
+fn shape_of(s: ExtraCursorShape) -> Shape {
+    match s {
+        ExtraCursorShape::Block => Shape::Block,
+        ExtraCursorShape::Bar => Shape::Beam,
+        ExtraCursorShape::Underline => Shape::Underline,
+        _ => Shape::FollowMain,
+    }
+}
+
+fn color(c: CursorColour) -> ExtraCursorColor {
     match c {
-        ExtraCursorColor::Special => "1".to_string(),
-        ExtraCursorColor::Rgb(r, g, b) => format!("2:{r}:{g}:{b}"),
-        ExtraCursorColor::Indexed(i) => format!("5:{i}"),
-        _ => "0".to_string(),
+        CursorColour::Unset => ExtraCursorColor::Unset,
+        CursorColour::Special => ExtraCursorColor::Special,
+        CursorColour::Rgb(r, g, b) => ExtraCursorColor::Rgb(r, g, b),
+        CursorColour::Indexed(i) => ExtraCursorColor::Indexed(i),
     }
 }
 
-/// 色の指定（`色の種類 : 値...`）を読む。読めなければ `None`。
-fn parse_color(spec: &[u32]) -> Option<ExtraCursorColor> {
-    let byte = |v: u32| u8::try_from(v).ok();
-    match spec {
-        [0] => Some(ExtraCursorColor::Unset),
-        [1] => Some(ExtraCursorColor::Special),
-        [2, r, g, b] => Some(ExtraCursorColor::Rgb(byte(*r)?, byte(*g)?, byte(*b)?)),
-        [5, i] => Some(ExtraCursorColor::Indexed(byte(*i)?)),
-        _ => None,
+fn colour_of(c: ExtraCursorColor) -> CursorColour {
+    match c {
+        ExtraCursorColor::Special => CursorColour::Special,
+        ExtraCursorColor::Rgb(r, g, b) => CursorColour::Rgb(r, g, b),
+        ExtraCursorColor::Indexed(i) => CursorColour::Indexed(i),
+        _ => CursorColour::Unset,
     }
 }
 
 impl State {
     /// `CSI > ... SP q`。
-    pub(super) fn multi_cursor(&mut self, params: &Params) {
-        let Some(first) = params.get(0) else {
-            self.reply("\x1b[>1;2;3;29;30;40;100;101 q");
-            return;
-        };
-        match first[0] {
-            shape @ (0 | 1 | 2 | 3 | 29) => {
-                let shape = match shape {
-                    0 => None,
-                    1 => Some(ExtraCursorShape::Block),
-                    2 => Some(ExtraCursorShape::Bar),
-                    3 => Some(ExtraCursorShape::Underline),
-                    _ => Some(ExtraCursorShape::Follow),
-                };
-                for group in params.iter().skip(1) {
-                    self.set_extra_cursors(shape, group);
+    pub(super) fn multi_cursor(&mut self, command: multi_cursor::Command<'_>) {
+        // `csi_dispatch` で数えていたのと同じ量
+        self.charge(work::DISPATCH);
+        let mut out = Vec::new();
+        match command.function {
+            Function::QuerySupport => multi_cursor::write_support(&mut out, &SUPPORTED),
+            Function::Place(s) => {
+                let s = s.map(shape);
+                for target in command.targets() {
+                    self.set_extra_cursors(s, target);
                 }
             }
-            which @ (30 | 40) => {
-                if let Some(color) = params.get(1).and_then(parse_color) {
-                    let cursors = &mut self.screen.extra_cursors;
-                    if which == 30 {
-                        cursors.text_color = color;
-                    } else {
-                        cursors.cursor_color = color;
-                    }
+            Function::SetColour { target, colour } => {
+                let cursors = &mut self.screen.extra_cursors;
+                match target {
+                    ColourTarget::Text => cursors.text_color = color(colour),
+                    ColourTarget::Cursor => cursors.cursor_color = color(colour),
                 }
             }
-            100 => {
+            Function::QueryCursors => {
                 self.charge(self.screen.extra_cursors.len());
-                let mut out = String::from("\x1b[>100");
-                for (x, y, shape) in self.screen.extra_cursors.iter() {
-                    out.push_str(&format!(";{}:2:{}:{}", shape_number(shape), y + 1, x + 1));
-                }
-                out.push_str(" q");
-                self.reply(&out);
-            }
-            101 => {
-                let c = &self.screen.extra_cursors;
-                let out = format!(
-                    "\x1b[>101;30:{};40:{} q",
-                    color_text(c.text_color),
-                    color_text(c.cursor_color)
+                let cursors = self.screen.extra_cursors.iter();
+                multi_cursor::write_cursors(
+                    &mut out,
+                    cursors.map(|(x, y, s)| (shape_of(s), y + 1, x + 1)),
                 );
-                self.reply(&out);
             }
-            _ => {}
+            Function::QueryColours => {
+                let c = &self.screen.extra_cursors;
+                multi_cursor::write_colours(
+                    &mut out,
+                    colour_of(c.text_color),
+                    colour_of(c.cursor_color),
+                );
+            }
+        }
+        if !out.is_empty() {
+            self.reply_bytes(&out);
         }
     }
 
-    /// 座標の 1 つの組 `種類 : 座標...` に形を当てる。
-    fn set_extra_cursors(&mut self, shape: Option<ExtraCursorShape>, group: &[u32]) {
+    /// 座標 1 つに形を当てる。
+    fn set_extra_cursors(&mut self, shape: Option<ExtraCursorShape>, target: Target) {
         let (rows, cols) = (self.screen.rows(), self.screen.cols());
-        let coords = &group[1..];
-        match group[0] {
-            0 => {
+        match target {
+            Target::MainCursor => {
                 let c = self.screen.cursor();
                 self.screen.extra_cursors.set(c.x, c.y, shape);
             }
-            2 => {
-                for p in coords.as_chunks::<2>().0 {
-                    let (y, x) = (p[0] as usize, p[1] as usize);
-                    if (1..=rows).contains(&y) && (1..=cols).contains(&x) {
-                        self.screen.extra_cursors.set(x - 1, y - 1, shape);
-                    }
+            Target::Point { row, column } => {
+                let (y, x) = (row as usize, column as usize);
+                if (1..=rows).contains(&y) && (1..=cols).contains(&x) {
+                    self.screen.extra_cursors.set(x - 1, y - 1, shape);
                 }
             }
-            4 => {
-                if coords.is_empty() {
-                    self.set_rect(shape, 1, 1, rows, cols);
-                }
-                for r in coords.as_chunks::<4>().0 {
-                    let (top, left) = (r[0] as usize, r[1] as usize);
-                    let (bottom, right) = (r[2] as usize, r[3] as usize);
-                    self.set_rect(shape, top, left, bottom, right);
-                }
-            }
-            _ => {}
+            Target::Rectangle {
+                top,
+                left,
+                bottom,
+                right,
+            } => self.set_rect(
+                shape,
+                top as usize,
+                left as usize,
+                bottom as usize,
+                right as usize,
+            ),
+            Target::Screen => self.set_rect(shape, 1, 1, rows, cols),
         }
     }
 

@@ -5,12 +5,18 @@ use crate::charset::{Designation, GraphicSet, LockingShift};
 use crate::colour_stack::{self, Function as StackFunction};
 use crate::cursor::Motion;
 use crate::erase::{Function, InLine, InPage};
+use crate::mode::{AnsiMode, Keypad, Kind, Mode, PrivateMode};
 use crate::parser::{Params, Parser, Perform};
 use crate::prompt::PromptMark;
+use crate::rendition::{Attribute, Colour, UnderlineStyle};
 use crate::report::{self, ModeKind, ModeQuery, PositionForm, Query};
-use crate::{charset, colour, cursor, erase, prompt, test_inputs};
-use terminal_control_functions::dec::EscFinal;
+use crate::{
+    charset, colour, cursor, erase, mode, multi_cursor, prompt, rect, rendition, scroll,
+    test_inputs,
+};
+use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0};
+use terminal_control_functions::{kitty, xterm};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Ev {
@@ -52,6 +58,27 @@ enum Ev {
         function: StackFunction,
         bell: bool,
     },
+    Rendition {
+        attributes: Vec<Attribute>,
+        params: Vec<Vec<u32>>,
+    },
+    Rect {
+        op: RectOp,
+        params: Vec<Vec<u32>>,
+    },
+    Mode {
+        op: ModeOp,
+        params: Vec<Vec<u32>>,
+    },
+    MultiCursor {
+        function: multi_cursor::Function,
+        targets: Vec<multi_cursor::Target>,
+        params: Vec<Vec<u32>>,
+    },
+    Scroll {
+        function: scroll::Function,
+        params: Vec<Vec<u32>>,
+    },
     Esc(Vec<u8>, u8),
     Csi {
         params: Vec<Vec<u32>>,
@@ -68,6 +95,31 @@ enum Ev {
         data: Vec<u8>,
     },
     Apc(Vec<u8>),
+}
+
+/// 矩形の範囲の属性の命令（属性の並びは読んだもの）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RectOp {
+    Change(rect::Area, Vec<Attribute>),
+    Reverse(rect::Area, Vec<Attribute>),
+    Extent(rect::Extent),
+}
+
+/// モードの命令（モードの並びは読んだもの。`None` は番号の無い XTSAVE・XTRESTORE）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ModeOp {
+    Set(Kind, Vec<Mode>),
+    Reset(Kind, Vec<Mode>),
+    Save(Option<Vec<Mode>>),
+    Restore(Option<Vec<Mode>>),
+    Keypad(Keypad),
+}
+
+fn selection(s: mode::Selection<'_>) -> (Option<Vec<Mode>>, Vec<Vec<u32>>) {
+    match s {
+        mode::Selection::All => (None, vec![]),
+        mode::Selection::Listed(m) => (Some(m.into_iter().collect()), groups(m.params())),
+    }
 }
 
 #[derive(Default)]
@@ -123,6 +175,53 @@ impl Handler for Rec {
                     function: c.function,
                     bell: bell_terminated,
                 },
+            },
+            Command::Rendition(c) => Ev::Rendition {
+                attributes: c.attributes().into_iter().collect(),
+                params: groups(c.params),
+            },
+            Command::Rect(c) => Ev::Rect {
+                op: match c.function {
+                    rect::Function::Change { area, attributes } => {
+                        RectOp::Change(area, attributes.into_iter().collect())
+                    }
+                    rect::Function::Reverse { area, attributes } => {
+                        RectOp::Reverse(area, attributes.into_iter().collect())
+                    }
+                    rect::Function::SelectExtent(e) => RectOp::Extent(e),
+                },
+                params: groups(c.params),
+            },
+            Command::Mode(c) => {
+                let (op, params) = match c {
+                    mode::Command::Set(m) => (
+                        ModeOp::Set(m.kind(), m.into_iter().collect()),
+                        groups(m.params()),
+                    ),
+                    mode::Command::Reset(m) => (
+                        ModeOp::Reset(m.kind(), m.into_iter().collect()),
+                        groups(m.params()),
+                    ),
+                    mode::Command::Save(s) => {
+                        let (modes, params) = selection(s);
+                        (ModeOp::Save(modes), params)
+                    }
+                    mode::Command::Restore(s) => {
+                        let (modes, params) = selection(s);
+                        (ModeOp::Restore(modes), params)
+                    }
+                    mode::Command::Keypad(k) => (ModeOp::Keypad(k), vec![]),
+                };
+                Ev::Mode { op, params }
+            }
+            Command::MultiCursor(c) => Ev::MultiCursor {
+                function: c.function,
+                targets: c.targets().collect(),
+                params: groups(c.params),
+            },
+            Command::Scroll(c) => Ev::Scroll {
+                function: c.function,
+                params: groups(c.params),
             },
             Command::Raw(raw) => match raw {
                 Raw::Esc {
@@ -436,6 +535,41 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
                 let number = function.osc_number().expect("OSC の形のある操作");
                 Ev::Osc(number.to_string().into_bytes(), bell)
             }
+            Ev::Rendition { params, .. } => csi_syntax(ControlSequence::Sgr.key(), params),
+            Ev::Rect { op, params } => csi_syntax(
+                match op {
+                    RectOp::Change(..) => dec::ControlSequence::Deccara.key(),
+                    RectOp::Reverse(..) => dec::ControlSequence::Decrara.key(),
+                    RectOp::Extent(_) => dec::ControlSequence::Decsace.key(),
+                },
+                params,
+            ),
+            Ev::Mode {
+                op: ModeOp::Keypad(k),
+                ..
+            } => Ev::Esc(
+                vec![],
+                match k {
+                    Keypad::Application => EscFinal::Deckpam.byte(),
+                    Keypad::Numeric => EscFinal::Deckpnm.byte(),
+                },
+            ),
+            Ev::Mode { op, params } => csi_syntax(
+                match op {
+                    ModeOp::Set(Kind::Ansi, _) => ControlSequence::Sm.key(),
+                    ModeOp::Reset(Kind::Ansi, _) => ControlSequence::Rm.key(),
+                    ModeOp::Set(Kind::Private, _) => dec::ControlSequence::Decset.key(),
+                    ModeOp::Reset(Kind::Private, _) => dec::ControlSequence::Decrst.key(),
+                    ModeOp::Save(_) => xterm::ControlSequence::Xtsave.key(),
+                    ModeOp::Restore(_) => xterm::ControlSequence::Xtrestore.key(),
+                    ModeOp::Keypad(_) => unreachable!(),
+                },
+                params,
+            ),
+            Ev::MultiCursor { params, .. } => {
+                csi_syntax(kitty::ControlSequence::MultipleCursors.key(), params)
+            }
+            Ev::Scroll { params, .. } => csi_syntax(kitty::ControlSequence::Unscroll.key(), params),
             ev => ev,
         })
         .collect()
@@ -449,6 +583,7 @@ fn at_most_one_feature_claims_a_sequence() {
             let claims = [
                 charset::from_esc(intermediates, final_byte).is_some(),
                 cursor::from_esc(intermediates, final_byte).is_some(),
+                mode::from_esc(intermediates, final_byte).is_some(),
             ];
             assert!(
                 claims.iter().filter(|&&c| c).count() <= 1,
@@ -458,7 +593,15 @@ fn at_most_one_feature_claims_a_sequence() {
     }
     // CSI の機能の関数。CSI に型を割り当てる機能を足したら、ここにも足す。
     let mut params = Vec::new();
-    for input in [&b"\x1b[0m"[..], b"\x1b[5m", b"\x1b[6m", b"\x1b[0;5m"] {
+    for input in [
+        &b"\x1b[0m"[..],
+        b"\x1b[5m",
+        b"\x1b[6m",
+        b"\x1b[0;5m",
+        b"\x1b[2m",
+        b"\x1b[30m",
+        b"\x1b[1;2m",
+    ] {
         let mut parser = Parser::new();
         let mut rec = CsiParams::default();
         parser.advance(&mut rec, input);
@@ -466,7 +609,7 @@ fn at_most_one_feature_claims_a_sequence() {
     }
     params.push(Params::default());
     for marker in [None, Some(b'?'), Some(b'>'), Some(b'<'), Some(b'=')] {
-        for intermediates in [&b""[..], b"$", b"#", b" ", b"!$", b"$$", b"!#"] {
+        for intermediates in [&b""[..], b"$", b"#", b" ", b"*", b"+", b"!$", b"$$", b"!#"] {
             for action in 0x40..=0x7E {
                 for p in &params {
                     let claims = [
@@ -474,6 +617,11 @@ fn at_most_one_feature_claims_a_sequence() {
                         report::from_csi(p, intermediates, marker, action).is_some(),
                         colour_stack::from_csi(p, intermediates, marker, action).is_some(),
                         cursor::from_csi(p, intermediates, marker, action).is_some(),
+                        rendition::from_csi(p, intermediates, marker, action).is_some(),
+                        rect::from_csi(p, intermediates, marker, action).is_some(),
+                        mode::from_csi(p, intermediates, marker, action).is_some(),
+                        multi_cursor::from_csi(p, intermediates, marker, action).is_some(),
+                        scroll::from_csi(p, intermediates, marker, action).is_some(),
                     ];
                     assert!(
                         claims.iter().filter(|&&c| c).count() <= 1,
@@ -613,11 +761,12 @@ fn erase_with_marker_or_intermediate_stays_raw() {
 
 #[test]
 fn csi_preserves_params_intermediates_and_marker() {
+    // 型の無い構文（中間バイト付きの SGR）
     assert_eq!(
-        decode_all_splits(b"\x1b[1;38:5:196m"),
+        decode_all_splits(b"\x1b[1;38:5:196$m"),
         vec![Ev::Csi {
             params: vec![vec![1], vec![38, 5, 196]],
-            inter: vec![],
+            inter: b"$".to_vec(),
             marker: None,
             action: b'm',
         }]
@@ -1126,4 +1275,419 @@ fn colour_stack_reply() {
         count: 10,
     };
     assert_eq!(written(|out| reply.write(out)), b"\x1b[2;10#Q");
+}
+
+// ---- SGR・矩形・モード・追加のカーソル・unscroll ----
+
+fn ps(params: &[&[u32]]) -> Vec<Vec<u32>> {
+    params.iter().map(|p| p.to_vec()).collect()
+}
+
+fn raw_csi(params: &[&[u32]], inter: &[u8], marker: Option<u8>, action: u8) -> Ev {
+    Ev::Csi {
+        params: ps(params),
+        inter: inter.to_vec(),
+        marker,
+        action,
+    }
+}
+
+#[test]
+fn rendition_attributes() {
+    use Attribute as A;
+    assert_eq!(
+        decode_all_splits(b"\x1b[m\x1b[;1m\x1b[38;9;1;4:7;21;4:0;4m"),
+        vec![
+            Ev::Rendition {
+                attributes: vec![A::Reset],
+                params: vec![],
+            },
+            Ev::Rendition {
+                attributes: vec![A::Reset, A::Bold],
+                params: ps(&[&[0], &[1]]),
+            },
+            Ev::Rendition {
+                // `38;9` は 9 を読み捨てる
+                attributes: vec![
+                    A::Bold,
+                    A::Underline(UnderlineStyle::Other(7)),
+                    A::Underline(UnderlineStyle::Double),
+                    A::Underline(UnderlineStyle::None),
+                    A::Underline(UnderlineStyle::Single),
+                ],
+                params: ps(&[&[38], &[9], &[1], &[4, 7], &[21], &[4, 0], &[4]]),
+            },
+        ]
+    );
+    assert_eq!(
+        decode_all_splits(b"\x1b[38:2::1:2:3;48;5;300;58;5;9;3m\x1b[91;107;59;39;49;221;222;99m"),
+        vec![
+            Ev::Rendition {
+                attributes: vec![
+                    A::Foreground(Colour::Rgb(1, 2, 3)),
+                    A::UnderlineColour(Colour::Indexed(9)),
+                    A::Italic,
+                ],
+                params: ps(&[
+                    &[38, 2, 0, 1, 2, 3],
+                    &[48],
+                    &[5],
+                    &[300],
+                    &[58],
+                    &[5],
+                    &[9],
+                    &[3]
+                ]),
+            },
+            Ev::Rendition {
+                attributes: vec![
+                    A::Foreground(Colour::Indexed(9)),
+                    A::Background(Colour::Indexed(15)),
+                    A::UnderlineColour(Colour::Default),
+                    A::Foreground(Colour::Default),
+                    A::Background(Colour::Default),
+                    A::NotBold,
+                    A::NotFaint,
+                ],
+                params: ps(&[&[91], &[107], &[59], &[39], &[49], &[221], &[222], &[99]]),
+            },
+        ]
+    );
+    // `;` 形式の数が足りない色・`:` 形式の 4 つの RGB・番号の色
+    assert_eq!(
+        decode_all_splits(b"\x1b[38:2:4:5:6;48:5:7;38;2;1;2m"),
+        vec![Ev::Rendition {
+            attributes: vec![
+                A::Foreground(Colour::Rgb(4, 5, 6)),
+                A::Background(Colour::Indexed(7)),
+            ],
+            params: ps(&[&[38, 2, 4, 5, 6], &[48, 5, 7], &[38], &[2], &[1], &[2]]),
+        }]
+    );
+}
+
+#[test]
+fn rendition_with_marker_or_intermediate_stays_raw() {
+    assert_eq!(
+        decode_all_splits(b"\x1b[>4m\x1b[1$m\x1b[1!$m"),
+        vec![
+            raw_csi(&[&[4]], b"", Some(b'>'), b'm'),
+            raw_csi(&[&[1]], b"$", None, b'm'),
+            raw_csi(&[&[1]], b"!$", None, b'm'),
+        ]
+    );
+}
+
+#[test]
+fn rect_commands() {
+    use rect::{Area, Extent};
+    use Attribute as A;
+    let area = |top, left, bottom, right| Area {
+        top,
+        left,
+        bottom,
+        right,
+    };
+    assert_eq!(
+        decode_all_splits(
+            b"\x1b[1;2;3;4;7;38;9;1$r\x1b[0;0;0;0$t\x1b[1;1;1;1;38;9;1$t\x1b[*x\x1b[2*x\x1b[3*x"
+        ),
+        vec![
+            Ev::Rect {
+                op: RectOp::Change(area(1, 2, Some(3), Some(4)), vec![A::Inverse, A::Bold]),
+                params: ps(&[&[1], &[2], &[3], &[4], &[7], &[38], &[9], &[1]]),
+            },
+            Ev::Rect {
+                op: RectOp::Reverse(area(1, 1, None, None), vec![A::Reset]),
+                params: ps(&[&[0], &[0], &[0], &[0]]),
+            },
+            Ev::Rect {
+                // DECRARA は `38;9` の 9 を読み捨てない
+                op: RectOp::Reverse(area(1, 1, Some(1), Some(1)), vec![A::CrossedOut, A::Bold]),
+                params: ps(&[&[1], &[1], &[1], &[1], &[38], &[9], &[1]]),
+            },
+            Ev::Rect {
+                op: RectOp::Extent(Extent::Stream),
+                params: vec![],
+            },
+            Ev::Rect {
+                op: RectOp::Extent(Extent::Rectangle),
+                params: ps(&[&[2]]),
+            },
+            raw_csi(&[&[3]], b"*", None, b'x'),
+        ]
+    );
+    assert_eq!(
+        decode_all_splits(b"\x1b[?1$r\x1b[1!$t\x1b[$x"),
+        vec![
+            raw_csi(&[&[1]], b"$", Some(b'?'), b'r'),
+            raw_csi(&[&[1]], b"!$", None, b't'),
+            raw_csi(&[], b"$", None, b'x'),
+        ]
+    );
+}
+
+#[test]
+fn mode_commands() {
+    use PrivateMode as P;
+    assert_eq!(
+        decode_all_splits(b"\x1b[?1;25:1;9999h\x1b[4;20;25l\x1b[?s\x1b[?1000;1049r\x1b=\x1b>"),
+        vec![
+            Ev::Mode {
+                op: ModeOp::Set(
+                    Kind::Private,
+                    vec![
+                        Mode::Private(P::CursorKeys),
+                        Mode::Private(P::CursorVisible),
+                        Mode::Private(P::Other(9999)),
+                    ]
+                ),
+                params: ps(&[&[1], &[25, 1], &[9999]]),
+            },
+            Ev::Mode {
+                op: ModeOp::Reset(
+                    Kind::Ansi,
+                    vec![
+                        Mode::Ansi(AnsiMode::Insert),
+                        Mode::Ansi(AnsiMode::LinefeedNewline),
+                        Mode::Ansi(AnsiMode::Other(25)),
+                    ]
+                ),
+                params: ps(&[&[4], &[20], &[25]]),
+            },
+            Ev::Mode {
+                op: ModeOp::Save(None),
+                params: vec![],
+            },
+            Ev::Mode {
+                op: ModeOp::Restore(Some(vec![
+                    Mode::Private(P::NormalMouse),
+                    Mode::Private(P::AlternateScreenSaveCursor),
+                ])),
+                params: ps(&[&[1000], &[1049]]),
+            },
+            Ev::Mode {
+                op: ModeOp::Keypad(Keypad::Application),
+                params: vec![],
+            },
+            Ev::Mode {
+                op: ModeOp::Keypad(Keypad::Numeric),
+                params: vec![],
+            },
+        ]
+    );
+    // 印・中間バイトの違うもの、SCOSC・DECSTBM、中間バイト付きの ESC
+    assert_eq!(
+        decode_all_splits(b"\x1b[>1h\x1b[?1!h\x1b[?1$h\x1b[s\x1b[r\x1b[>s\x1b#="),
+        vec![
+            raw_csi(&[&[1]], b"", Some(b'>'), b'h'),
+            raw_csi(&[&[1]], b"!", Some(b'?'), b'h'),
+            raw_csi(&[&[1]], b"$", Some(b'?'), b'h'),
+            raw_csi(&[], b"", None, b's'),
+            raw_csi(&[], b"", None, b'r'),
+            raw_csi(&[], b"", Some(b'>'), b's'),
+            Ev::Esc(b"#".to_vec(), b'='),
+        ]
+    );
+}
+
+/// モードの番号の表。番号はリテラルで書く（規格の値を誤って変えたら見つけられるように）。
+#[test]
+fn mode_numbers() {
+    use PrivateMode as P;
+    let private = [
+        (1, P::CursorKeys),
+        (6, P::Origin),
+        (7, P::AutoWrap),
+        (9, P::X10Mouse),
+        (12, P::BlinkingCursor),
+        (25, P::CursorVisible),
+        (45, P::ReverseWraparound),
+        (47, P::AlternateScreen),
+        (66, P::Keypad),
+        (1000, P::NormalMouse),
+        (1002, P::ButtonEventMouse),
+        (1003, P::AnyEventMouse),
+        (1004, P::FocusEvent),
+        (1005, P::Utf8Mouse),
+        (1006, P::SgrMouse),
+        (1015, P::UrxvtMouse),
+        (1016, P::SgrPixelsMouse),
+        (1047, P::AlternateScreenClear),
+        (1048, P::SaveCursor),
+        (1049, P::AlternateScreenSaveCursor),
+        (2004, P::BracketedPaste),
+        (2026, P::SynchronizedOutput),
+        (5522, P::ClipboardPasteEvents),
+    ];
+    for (n, m) in private {
+        assert_eq!(P::from_number(n), m, "{n}");
+        assert_eq!(m.number(), n, "{m:?}");
+        assert_eq!(Mode::from_number(Kind::Private, n), Mode::Private(m));
+    }
+    for (n, m) in [(4, AnsiMode::Insert), (20, AnsiMode::LinefeedNewline)] {
+        assert_eq!(AnsiMode::from_number(n), m);
+        assert_eq!(m.number(), n);
+    }
+    for n in [0, 2, 4, 20, 1001, 4294967295] {
+        assert_eq!(P::from_number(n), P::Other(n));
+        assert_eq!(P::Other(n).number(), n);
+    }
+    for n in [0, 1, 25, 4294967295] {
+        assert_eq!(AnsiMode::from_number(n), AnsiMode::Other(n));
+    }
+}
+
+#[test]
+fn multi_cursor_commands() {
+    use multi_cursor::{ColourTarget, CursorColour, Function as F, Shape, Target as T};
+    assert_eq!(
+        decode_all_splits(b"\x1b[> q\x1b[>1;2:1:2:3;0;4;4:1:1:2:2:9;7:1 q\x1b[>29:5 q"),
+        vec![
+            Ev::MultiCursor {
+                function: F::QuerySupport,
+                targets: vec![],
+                params: vec![],
+            },
+            Ev::MultiCursor {
+                function: F::Place(Some(Shape::Block)),
+                targets: vec![
+                    T::Point { row: 1, column: 2 },
+                    T::MainCursor,
+                    T::Screen,
+                    T::Rectangle {
+                        top: 1,
+                        left: 1,
+                        bottom: 2,
+                        right: 2
+                    },
+                ],
+                params: ps(&[
+                    &[1],
+                    &[2, 1, 2, 3],
+                    &[0],
+                    &[4],
+                    &[4, 1, 1, 2, 2, 9],
+                    &[7, 1]
+                ]),
+            },
+            Ev::MultiCursor {
+                function: F::Place(Some(Shape::FollowMain)),
+                targets: vec![],
+                params: ps(&[&[29, 5]]),
+            },
+        ]
+    );
+    assert_eq!(
+        decode_all_splits(b"\x1b[>0;2:1:1 q\x1b[>30;2:1:2:3 q\x1b[>40;1 q\x1b[>100 q\x1b[>101;4 q"),
+        vec![
+            Ev::MultiCursor {
+                function: F::Place(None),
+                targets: vec![T::Point { row: 1, column: 1 }],
+                params: ps(&[&[0], &[2, 1, 1]]),
+            },
+            Ev::MultiCursor {
+                function: F::SetColour {
+                    target: ColourTarget::Text,
+                    colour: CursorColour::Rgb(1, 2, 3),
+                },
+                targets: vec![],
+                params: ps(&[&[30], &[2, 1, 2, 3]]),
+            },
+            Ev::MultiCursor {
+                function: F::SetColour {
+                    target: ColourTarget::Cursor,
+                    colour: CursorColour::Special,
+                },
+                targets: vec![],
+                params: ps(&[&[40], &[1]]),
+            },
+            Ev::MultiCursor {
+                function: F::QueryCursors,
+                targets: vec![],
+                params: ps(&[&[100]]),
+            },
+            Ev::MultiCursor {
+                // 問い合わせの後の欄は座標として読まない
+                function: F::QueryColours,
+                targets: vec![],
+                params: ps(&[&[101], &[4]]),
+            },
+        ]
+    );
+    // 知らない値・読めない色・印の無いもの（DECSCUSR）・中間バイトが 2 つ
+    assert_eq!(
+        decode_all_splits(b"\x1b[>7 q\x1b[>40;5:300 q\x1b[>30 q\x1b[2 q\x1b[>! q"),
+        vec![
+            raw_csi(&[&[7]], b" ", Some(b'>'), b'q'),
+            raw_csi(&[&[40], &[5, 300]], b" ", Some(b'>'), b'q'),
+            raw_csi(&[&[30]], b" ", Some(b'>'), b'q'),
+            raw_csi(&[&[2]], b" ", None, b'q'),
+            raw_csi(&[], b"! ", Some(b'>'), b'q'),
+        ]
+    );
+}
+
+#[test]
+fn multi_cursor_replies() {
+    use multi_cursor::{Capability as C, CursorColour, Shape};
+    let mut out = Vec::new();
+    multi_cursor::write_support(
+        &mut out,
+        &[
+            C::Block,
+            C::Beam,
+            C::Underline,
+            C::FollowMain,
+            C::TextColour,
+            C::CursorColour,
+            C::QueryCursors,
+            C::QueryColours,
+        ],
+    );
+    assert_eq!(out, b"\x1b[>1;2;3;29;30;40;100;101 q");
+    out.clear();
+    multi_cursor::write_cursors(&mut out, [(Shape::Block, 1, 2), (Shape::FollowMain, 3, 4)]);
+    assert_eq!(out, b"\x1b[>100;1:2:1:2;29:2:3:4 q");
+    out.clear();
+    multi_cursor::write_cursors(&mut out, [(Shape::Beam, 1, 1), (Shape::Underline, 2, 2)]);
+    assert_eq!(out, b"\x1b[>100;2:2:1:1;3:2:2:2 q");
+    out.clear();
+    multi_cursor::write_cursors(&mut out, []);
+    assert_eq!(out, b"\x1b[>100 q");
+    out.clear();
+    multi_cursor::write_colours(
+        &mut out,
+        CursorColour::Rgb(1, 2, 3),
+        CursorColour::Indexed(9),
+    );
+    assert_eq!(out, b"\x1b[>101;30:2:1:2:3;40:5:9 q");
+    out.clear();
+    multi_cursor::write_colours(&mut out, CursorColour::Special, CursorColour::Unset);
+    assert_eq!(out, b"\x1b[>101;30:1;40:0 q");
+}
+
+#[test]
+fn unscroll_commands() {
+    use scroll::Function::Unscroll;
+    assert_eq!(
+        decode_all_splits(b"\x1b[+T\x1b[0+T\x1b[5:1+T\x1b[1;2+T\x1b[1$T\x1b[?1+T"),
+        vec![
+            Ev::Scroll {
+                function: Unscroll(1),
+                params: vec![],
+            },
+            Ev::Scroll {
+                function: Unscroll(1),
+                params: ps(&[&[0]]),
+            },
+            Ev::Scroll {
+                function: Unscroll(5),
+                params: ps(&[&[5, 1]]),
+            },
+            raw_csi(&[&[1], &[2]], b"+", None, b'T'),
+            raw_csi(&[&[1]], b"$", None, b'T'),
+            raw_csi(&[&[1]], b"+", Some(b'?'), b'T'),
+        ]
+    );
 }
