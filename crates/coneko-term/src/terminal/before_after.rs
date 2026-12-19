@@ -115,6 +115,11 @@ fn before_after_digest() {
     let queries = "\x1b[c\x1b[0;5c\x1b[>c\x1b[1c\x1b[5n\x1b[7n\x1b[3;4H\x1b[6n\x1b[?6n\x1b[2;6r\x1b[?6h\x1b[2;3H\x1b[6n\x1b[?6n\x1b[?6l\x1b[r\x1b[4$p\x1b[20$p\x1b[$p\x1b[?1$p\x1b[?2004$p\x1b[?9999$p\x1b[?1!$p\x1b]10;#010101\x07\x1b[#P\x1b[3#P\x1b]30001\x07\x1b[#R\x1b]30101\x1b\\\x1b[#Q\x1b[3#Q\x1b[#R\x1b]30001;x\x07";
     // 属性・矩形・モードの切り替えと保存・復元・追加のカーソル・unscroll。省略・0・複数・コロン区切り・知らない値・印や中間バイトの違いを含む。
     let screen_control = "a\x1b[1;38;5;1;48;2;1;2;3;58:2::4:5:6;4:3mb\x1b[38;9;1;221;222;4:9;21mc\x1b[;m\x1b[>4m\x1b[1\x24md\r\n\x1b[2*x\x1b[1;2;3;4;7;38;5;2\x24r\x1b[0;0;0;0;1\x24t\x1b[1;1;2;2;38;9;1;4:0\x24t\x1b[3*x\x1b[*x\x1b[2;3;1;1;9\x24r\x1b[1;1;1;1\x24r\x1b[?1;25;9999;1003;1006h\x1b[4;20h\x1b[?s\x1b[?1000;25:1l\x1b[4l\x1b[?r\x1b[?1049;7;12s\x1b[?1049h\x1b[?7l\x1b[?1049;7r\x1b[?1049l\x1b[>25l\x1b[?1!h\x1b=\x1b>\x1b=\x1b[>1;2:1:1:2;4:2:2:3:3 q\x1b[>29;0 q\x1b[>30;2:1:2:3 q\x1b[>40;5:9 q\x1b[>30;9 q\x1b[>7;2:1:1 q\x1b[> q\x1b[>100 q\x1b[>101 q\x1b[>0;4 q\x1b[0+T\x1b[2+T\x1b[1;2+T\x1b[3 q";
+    // kitty のキーボードのフラグ。省略・0・複数・コロン区切り・知らない mode・知らないビット・中間バイト・画面の切り替え・深さの上限を含む。
+    let keyboard = format!(
+        "\x1b[>1;2u\x1b[>3:5u\x1b[>;4u\x1b[>65535u\x1b[?u\x1b[<0u\x1b[=5;0u\x1b[=1;4u\x1b[=2:3;2:3u\x1b[=u\x1b[?5u\x1b[>1 u\x1b[>1\x24u\x1b[? u\x1b[?1049h\x1b[>7u\x1b[=8;2u\x1b[?u\x1b[?1049l\x1b[<2;9u\x1b[?u\x1b[<4294967295u{}\x1b[?u\x1bc\x1b[?u",
+        "\x1b[>1u".repeat(120)
+    );
     for dims in [
         Dims {
             rows: 24,
@@ -138,6 +143,8 @@ fn before_after_digest() {
         println!("{tag} {:<44} {whole:016x} {split:016x}", "queries");
         let (whole, split) = run(dims, b"", screen_control.as_bytes());
         println!("{tag} {:<44} {whole:016x} {split:016x}", "screen control");
+        let (whole, split) = run(dims, b"", keyboard.as_bytes());
+        println!("{tag} {:<44} {whole:016x} {split:016x}", "keyboard flags");
         for seed in 1..=32u64 {
             let input = random_input(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 4096);
             let (whole, split) = run(dims, b"", &input);
@@ -145,6 +152,82 @@ fn before_after_digest() {
                 "{tag} {:<44} {whole:016x} {split:016x}",
                 format!("random {seed}")
             );
+        }
+    }
+}
+
+/// マウスの報告を、報告の種類・書き方・ボタン・起きたこと・修飾キー・位置の全部の組み合わせで書き、
+/// 1 行ずつ出す（変更の前と後で `diff` で比べる）。窓から出た報告も、報告の種類と書き方ごとに出す。
+///
+/// ```sh
+/// cargo test -p coneko-term mouse_report_table -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "prints every mouse report to compare before and after a change; run by hand"]
+fn mouse_report_table() {
+    use crate::mouse::{encode, MouseAction, MouseButton, MouseEvent};
+    use crate::terminal::{MouseEncoding, MouseProtocol};
+
+    let protocols = [
+        ("none", MouseProtocol::None, "\x1b[?1003l"),
+        ("x10", MouseProtocol::X10, "\x1b[?9h"),
+        ("vt200", MouseProtocol::Vt200, "\x1b[?1000h"),
+        ("drag", MouseProtocol::Drag, "\x1b[?1002h"),
+        ("any", MouseProtocol::Any, "\x1b[?1003h"),
+    ];
+    let encodings = [
+        ("default", MouseEncoding::Default, "\x1b[?1006l"),
+        ("utf8", MouseEncoding::Utf8, "\x1b[?1005h"),
+        ("sgr", MouseEncoding::Sgr, "\x1b[?1006h"),
+        ("urxvt", MouseEncoding::Urxvt, "\x1b[?1015h"),
+        ("sgr-pixels", MouseEncoding::SgrPixels, "\x1b[?1016h"),
+    ];
+    let buttons = [
+        MouseButton::Left,
+        MouseButton::Middle,
+        MouseButton::Right,
+        MouseButton::NoButton,
+        MouseButton::Back,
+        MouseButton::Forward,
+        MouseButton::WheelUp,
+        MouseButton::WheelDown,
+        MouseButton::WheelLeft,
+        MouseButton::WheelRight,
+    ];
+    let actions = [MouseAction::Press, MouseAction::Release, MouseAction::Move];
+    // (列, 行, x, y)
+    let positions: [(usize, usize, u32, u32); 6] = [
+        (0, 0, 0, 0),
+        (222, 222, 1, 2),
+        (223, 0, 300, 0),
+        (0, 223, 0, 300),
+        (4_294_967_295, 9, u32::MAX, 7),
+        (5, 4_294_967_295, 12, u32::MAX),
+    ];
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    for (pname, protocol, pseq) in protocols {
+        for (ename, encoding, eseq) in encodings {
+            for button in buttons {
+                for action in actions {
+                    for mods in 0..8u8 {
+                        for (col, row, x, y) in positions {
+                            let mut e = MouseEvent::new(button, action, col, row);
+                            e.x = x;
+                            e.y = y;
+                            e.shift = mods & 1 != 0;
+                            e.alt = mods & 2 != 0;
+                            e.ctrl = mods & 4 != 0;
+                            let got = encode(protocol, encoding, &e)
+                                .map_or_else(|| "-".to_string(), |b| hex(&b));
+                            println!("{pname} {ename} {button:?} {action:?} {mods} {col} {row} {x} {y} {got}");
+                        }
+                    }
+                }
+            }
+            let mut t = Terminal::new(3, 10);
+            t.write(format!("{pseq}{eseq}").as_bytes());
+            let reported = t.report_mouse_leave();
+            println!("{pname} {ename} leave {reported} {}", hex(&t.take_output()));
         }
     }
 }

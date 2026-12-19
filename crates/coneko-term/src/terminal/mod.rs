@@ -64,6 +64,8 @@ mod dnd_tests;
 mod file_transfer;
 #[cfg(test)]
 mod image_feed_tests;
+#[cfg(test)]
+mod keyboard_mouse_tests;
 mod kitty_keyboard;
 #[cfg(test)]
 mod misc_tests;
