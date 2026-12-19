@@ -83,6 +83,8 @@ enum Ev {
         function: keyboard::Function,
         params: Vec<Vec<u32>>,
     },
+    /// kitty graphics の命令（制御データと、`;` の後のペイロード）。
+    Graphics(Vec<u8>, Option<Vec<u8>>),
     Esc(Vec<u8>, u8),
     Csi {
         params: Vec<Vec<u32>>,
@@ -231,6 +233,9 @@ impl Handler for Rec {
                 function: c.function,
                 params: groups(c.params),
             },
+            Command::Graphics(c) => {
+                Ev::Graphics(c.control().to_vec(), c.payload().map(<[u8]>::to_vec))
+            }
             Command::Raw(raw) => match raw {
                 Raw::Esc {
                     intermediates,
@@ -579,6 +584,15 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
             }
             Ev::Scroll { params, .. } => csi_syntax(kitty::ControlSequence::Unscroll.key(), params),
             Ev::Keyboard { function, params } => csi_syntax(function.key(), params),
+            Ev::Graphics(control, payload) => {
+                let mut data = vec![b'G'];
+                data.extend(control);
+                if let Some(payload) = payload {
+                    data.push(b';');
+                    data.extend(payload);
+                }
+                Ev::Apc(data)
+            }
             ev => ev,
         })
         .collect()
@@ -931,8 +945,20 @@ fn dcs_preserves_header_and_data() {
 #[test]
 fn apc_preserves_data() {
     assert_eq!(
-        decode_all_splits(b"\x1b_Ga=q\x1b\\"),
-        vec![Ev::Apc(b"Ga=q".to_vec())]
+        decode_all_splits(b"\x1b_Xa=q\x1b\\\x1b_\x1b\\"),
+        vec![Ev::Apc(b"Xa=q".to_vec()), Ev::Apc(vec![])]
+    );
+}
+
+#[test]
+fn kitty_graphics_is_typed() {
+    assert_eq!(
+        decode_all_splits(b"\x1b_Ga=q\x1b\\\x1b_Ga=T,f=100;iVBO;Rw==\x1b\\\x1b_G\x1b\\"),
+        vec![
+            Ev::Graphics(b"a=q".to_vec(), None),
+            Ev::Graphics(b"a=T,f=100".to_vec(), Some(b"iVBO;Rw==".to_vec())),
+            Ev::Graphics(vec![], None),
+        ]
     );
 }
 
