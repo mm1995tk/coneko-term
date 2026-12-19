@@ -379,7 +379,7 @@ fn kitty_key_report() {
     check_key_ranges(key);
 }
 
-fn check(from: fn(u32) -> bool, expected: &[u32]) {
+pub(super) fn check(from: fn(u32) -> bool, expected: &[u32]) {
     for n in 0..=65535 {
         assert_eq!(from(n), expected.contains(&n));
     }

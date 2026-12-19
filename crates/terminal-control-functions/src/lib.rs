@@ -52,7 +52,7 @@
 //!   `ControlSequence`（[`ecma48::ControlSequence`]・[`dec::ControlSequence`]・[`xterm::ControlSequence`]・[`kitty::ControlSequence`]）。
 //!   `key` と `from_key` を持ち、1 つのキーは 1 つの variant にする。向き（受けるか送るか）は型に持たせない。
 //!   出典の違う型どうしでも、キーが重ならないことをテストで確かめる。
-//! - **端末の外の入力の報告**（マウス・フォーカス・キー）: 出典ごとの `Report`（[`kitty::Report`] など）。
+//! - **端末の外の入力の報告**（マウス・フォーカス・キー）: 出典ごとの `Report`（[`xterm::Report`]・[`kitty::Report`]）。
 //!   受け取る制御機能とキーが重なる（フォーカスの `CSI I` は CHT、マウスの `CSI M` は DL）うえ、
 //!   マウスの既定の報告はキーだけでは表せない。端末は送るだけなので `key` だけを持ち、`from_key` は持たない。
 //!   キーの重なりのテストの対象にしない。

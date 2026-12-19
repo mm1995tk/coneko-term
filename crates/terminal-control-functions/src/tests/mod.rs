@@ -4,5 +4,6 @@ mod charset;
 mod graphics;
 mod kitty;
 mod kitty_values;
+mod mouse;
 mod osc;
 mod screen;
