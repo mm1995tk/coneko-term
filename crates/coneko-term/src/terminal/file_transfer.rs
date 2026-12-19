@@ -17,74 +17,25 @@
 //! - `q`（quiet）は、`send`・`receive` で受けた値をセッションの `id` ごとに覚え（新しい 32 個まで）、
 //!   [`status`] の返事から省く。`q=1` は成功の知らせ（`OK`・`STARTED`・`PROGRESS`・`CANCELED`）を、
 //!   `q=2` はエラーも省く。データとファイルの一覧は省かない。
+//!
+//! 命令の読み方（キー・数・語の読み方）と返事のバイト列の書き方は、コーデック
+//! （`coneko_term_codec::file_transfer`）が受け持つ。ここは、セッションごとの `q` を覚えて返事を省くかを決めることと、
+//! base64 を戻してイベントにすることだけをする。PTY からの命令には返事を出さない（返事は全部、呼ぶ側の公開の
+//! メソッドから出る）。
 
 use std::collections::VecDeque;
 
-use super::clipboard::{decode_base64, encode_base64};
+use coneko_term_codec::file_transfer::{
+    self as codec, Command, Quiet, ReplyStatus, Request, StatusReply,
+};
+pub use coneko_term_codec::file_transfer::{
+    FileCompression, FileTransferError, FileTransferListing, FileTransmission, FileType,
+};
+
 use super::Event;
 
-/// 1 つのパケットに入れるデータの大きさ（base64 にする前、バイト）。仕様の上限。
-const CHUNK: usize = 4096;
 /// quiet を覚えるセッションの数の上限。
 const MAX_SESSIONS: usize = 32;
-
-/// ファイルの種類（`ft`）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum FileType {
-    /// 普通のファイル（`regular`。`ft` が無いとき）。
-    #[default]
-    Regular,
-    /// ディレクトリ。
-    Directory,
-    /// シンボリックリンク。
-    Symlink,
-    /// ハードリンク（`link`）。
-    Link,
-}
-
-impl FileType {
-    fn parse(s: &str) -> Option<FileType> {
-        Some(match s {
-            "regular" => FileType::Regular,
-            "directory" => FileType::Directory,
-            "symlink" => FileType::Symlink,
-            "link" => FileType::Link,
-            _ => return None,
-        })
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            FileType::Regular => "regular",
-            FileType::Directory => "directory",
-            FileType::Symlink => "symlink",
-            FileType::Link => "link",
-        }
-    }
-}
-
-/// データの圧縮の印（`zip`）。coneko-term は圧縮を読み解かない。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum FileCompression {
-    /// 圧縮しない（`none`。`zip` が無いとき）。
-    #[default]
-    None,
-    /// zlib（RFC 1950）。
-    Zlib,
-}
-
-/// 送り方（`tt`）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum FileTransmission {
-    /// ファイルのデータをそのまま送る（`simple`。`tt` が無いとき）。
-    #[default]
-    Simple,
-    /// rsync の署名と差分を送る。
-    Rsync,
-}
 
 /// `ac=send`・`ac=receive` が運ぶ、セッションの始まり。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -163,78 +114,10 @@ pub enum FileTransferEvent {
     },
 }
 
-/// 状態の返事のエラー（POSIX の記号名）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum FileTransferError {
-    /// 許されない（利用者が断った、など）。
-    Eperm,
-    /// 無い。
-    Enoent,
-    /// すでにある。
-    Eexist,
-    /// ディレクトリだった。
-    Eisdir,
-    /// ディレクトリではなかった。
-    Enotdir,
-    /// 権限が無い。
-    Eacces,
-    /// 不正。
-    Einval,
-    /// 入出力のエラー。
-    Eio,
-    /// 大きすぎる。
-    Efbig,
-    /// 空きが無い。
-    Enospc,
-}
-
-impl FileTransferError {
-    fn code(self) -> &'static str {
-        match self {
-            FileTransferError::Eperm => "EPERM",
-            FileTransferError::Enoent => "ENOENT",
-            FileTransferError::Eexist => "EEXIST",
-            FileTransferError::Eisdir => "EISDIR",
-            FileTransferError::Enotdir => "ENOTDIR",
-            FileTransferError::Eacces => "EACCES",
-            FileTransferError::Einval => "EINVAL",
-            FileTransferError::Eio => "EIO",
-            FileTransferError::Efbig => "EFBIG",
-            FileTransferError::Enospc => "ENOSPC",
-        }
-    }
-}
-
-/// 受け取りの一覧（`ac=file`）の 1 つの項目。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FileTransferListing {
-    /// クライアントの頼み（`ac=file`）の `fid`。ディレクトリを広げた項目は、頼みと同じ値。
-    /// `[0-9A-Za-z_:./@-]` の字だけであること（使えない字を含むと、答えの `fid` を出さない）。
-    pub request_id: String,
-    /// この項目自身の `fid`（`st` に入る）。`[0-9A-Za-z_:./@-]` の字だけであること。
-    pub entry_id: String,
-    /// 絶対パス。
-    pub name: String,
-    /// 種類。
-    pub file_type: FileType,
-    /// 更新時刻（ナノ秒）。
-    pub mtime: Option<i64>,
-    /// 権限のビット。
-    pub permissions: Option<u32>,
-    /// 大きさ（バイト）。
-    pub size: Option<u64>,
-    /// 入っているディレクトリの `entry_id`。
-    pub parent: Option<String>,
-    /// リンクの先（ハードリンクとシンボリックリンクだけ。一覧にある先なら、その `entry_id`。
-    /// シンボリックリンクで一覧に無ければ、リンクの先のパス）。
-    pub data: Option<Vec<u8>>,
-}
-
 /// 覚えているセッションの quiet。
 #[derive(Debug, Default)]
 pub(super) struct FileTransfer {
-    quiet: VecDeque<(String, u8)>,
+    quiet: VecDeque<(String, Quiet)>,
 }
 
 impl FileTransfer {
@@ -242,7 +125,7 @@ impl FileTransfer {
         self.quiet.clear();
     }
 
-    fn remember(&mut self, id: &str, quiet: u8) {
+    fn remember(&mut self, id: &str, quiet: Quiet) {
         self.quiet.retain(|(i, _)| i != id);
         if self.quiet.len() >= MAX_SESSIONS {
             self.quiet.pop_front();
@@ -250,310 +133,87 @@ impl FileTransfer {
         self.quiet.push_back((id.to_string(), quiet));
     }
 
-    fn quiet_of(&self, id: &str) -> u8 {
+    fn quiet_of(&self, id: &str) -> Quiet {
         self.quiet
             .iter()
             .find(|(i, _)| i == id)
-            .map_or(0, |&(_, q)| q)
+            .map_or(Quiet::Verbose, |&(_, q)| q)
     }
 
-    /// `OSC 5113 ;` のあとの `鍵=値 ; …` を読む。
-    pub(super) fn osc(&mut self, rest: &[u8]) -> Option<Event> {
-        let ev = parse(rest)?;
+    /// 命令を読んでイベントにする。読めないもの・base64 が戻せないものは `None`（返事は出さない）。
+    pub(super) fn command(&mut self, command: Command<'_>) -> Option<Event> {
+        let ev = event(command.request()?)?;
         if let FileTransferEvent::Send(s) | FileTransferEvent::Receive(s) = &ev {
-            self.remember(&s.id, s.quiet);
+            let quiet = Quiet::from_number(u32::from(s.quiet)).unwrap_or(Quiet::Verbose);
+            self.remember(&s.id, quiet);
         }
         Some(Event::FileTransfer(Box::new(ev)))
     }
 
-    /// 状態の返事。`status` は `OK`・`STARTED`・`PROGRESS`・`CANCELED`、またはエラー。
-    /// quiet に従って省くと空を返す。
-    pub(super) fn status(&self, reply: &Status) -> Vec<u8> {
-        let quiet = self.quiet_of(reply.id);
-        let is_error = reply.error.is_some();
-        if quiet >= 2 || (quiet == 1 && !is_error) {
-            return Vec::new();
+    /// 状態の返事を `out` に書く。quiet に従って省くときは書かない。
+    pub(super) fn status(&self, out: &mut Vec<u8>, reply: &StatusReply<'_>) {
+        let is_error = matches!(reply.status, ReplyStatus::Error(..));
+        match self.quiet_of(reply.id) {
+            Quiet::Silent => return,
+            Quiet::Errors if !is_error => return,
+            _ => {}
         }
-        let mut p = Packet::new("status", reply.id);
-        p.safe("fid", reply.file_id);
-        let st = match reply.error {
-            Some((e, msg)) if msg.is_empty() => e.code().to_string(),
-            Some((e, msg)) => format!("{}:{msg}", e.code()),
-            None => reply.text.to_string(),
-        };
-        p.b64("st", st.as_bytes());
-        if let Some(n) = reply.size {
-            p.raw("sz", &n.to_string());
-        }
-        if reply.rsync {
-            p.raw("tt", "rsync");
-        }
-        if let Some(name) = reply.name {
-            p.b64("n", name.as_bytes());
-        }
-        p.finish()
+        codec::write_status(out, reply);
     }
 }
 
-/// 状態の返事の中身。
-pub(super) struct Status<'a> {
-    pub id: &'a str,
-    pub file_id: Option<&'a str>,
-    /// エラーでないときの `st`。
-    pub text: &'a str,
-    pub error: Option<(FileTransferError, &'a str)>,
-    pub size: Option<u64>,
-    pub rsync: bool,
-    pub name: Option<&'a str>,
+/// base64 の UTF-8 を戻す。
+fn text(value: &str) -> Option<String> {
+    String::from_utf8(codec::decode(value)?).ok()
 }
 
-/// 組み立て中の `ESC ] 5113 ; ac=… ; … ESC \`。
-struct Packet(String);
-
-impl Packet {
-    fn new(action: &str, id: &str) -> Packet {
-        let mut p = Packet(format!("\x1b]5113;ac={action}"));
-        p.safe("id", Some(id));
-        p
-    }
-
-    fn raw(&mut self, key: &str, value: &str) {
-        self.0.push(';');
-        self.0.push_str(key);
-        self.0.push('=');
-        self.0.push_str(value);
-    }
-
-    /// `safe_string` の鍵。使えない字を含む値は出さない。
-    fn safe(&mut self, key: &str, value: Option<&str>) {
-        if let Some(v) = value.filter(|v| is_safe(v)) {
-            self.raw(key, v);
-        }
-    }
-
-    fn b64(&mut self, key: &str, value: &[u8]) {
-        if !value.is_empty() {
-            self.raw(key, &encode_base64(value));
-        }
-    }
-
-    fn finish(mut self) -> Vec<u8> {
-        self.0.push_str("\x1b\\");
-        self.0.into_bytes()
-    }
+fn start(s: codec::Start<'_>) -> Option<FileTransferStart> {
+    let bypass = match s.bypass {
+        None => None,
+        Some(pw) => Some(text(pw)?),
+    };
+    Some(FileTransferStart {
+        id: s.id.to_string(),
+        bypass,
+        quiet: s.quiet.number() as u8,
+        paths: s.paths,
+    })
 }
 
-/// 受け取りの一覧の 1 項目。
-pub(super) fn listing(id: &str, l: &FileTransferListing) -> Vec<u8> {
-    let mut p = Packet::new("file", id);
-    p.safe("fid", Some(&l.request_id));
-    // `st` は base64_string。一覧では、この項目自身の `fid` が入る。
-    p.b64("st", l.entry_id.as_bytes());
-    p.b64("n", l.name.as_bytes());
-    p.raw("ft", l.file_type.name());
-    if let Some(m) = l.mtime {
-        p.raw("mod", &m.to_string());
-    }
-    if let Some(m) = l.permissions {
-        p.raw("prm", &m.to_string());
-    }
-    if let Some(s) = l.size {
-        p.raw("sz", &s.to_string());
-    }
-    p.safe("pr", l.parent.as_deref());
-    if let Some(d) = &l.data {
-        p.b64("d", d);
-    }
-    p.finish()
-}
-
-/// データを 4096 バイトごとのパケットにする。`last` なら、最後のパケットを `end_data` にする
-/// （データが空なら、データの無い `end_data` 1 つ）。
-pub(super) fn data(id: &str, file_id: &str, bytes: &[u8], last: bool) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut chunks: Vec<&[u8]> = bytes.chunks(CHUNK).collect();
-    if last && chunks.is_empty() {
-        chunks.push(&[]);
-    }
-    let n = chunks.len();
-    for (i, c) in chunks.into_iter().enumerate() {
-        let action = if last && i + 1 == n {
-            "end_data"
-        } else {
-            "data"
-        };
-        let mut p = Packet::new(action, id);
-        p.safe("fid", Some(file_id));
-        p.b64("d", c);
-        out.extend_from_slice(&p.finish());
-    }
-    out
-}
-
-// ---- 読む ----
-
-fn is_safe(s: &str) -> bool {
-    s.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'/' | b'@' | b'-'))
-}
-
-#[derive(Default)]
-struct Fields<'a> {
-    ac: &'a str,
-    zip: Option<&'a str>,
-    ft: Option<&'a str>,
-    tt: Option<&'a str>,
-    id: Option<&'a str>,
-    fid: Option<&'a str>,
-    pw: Option<&'a str>,
-    q: Option<&'a str>,
-    mtime: Option<&'a str>,
-    prm: Option<&'a str>,
-    sz: Option<&'a str>,
-    n: Option<&'a str>,
-    pr: Option<&'a str>,
-    d: Option<&'a str>,
-}
-
-/// 10 進の整数（先頭の `-` は 1 つ）。
-fn int(s: &str) -> Option<i64> {
-    let digits = s.strip_prefix('-').unwrap_or(s);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    s.parse().ok()
-}
-
-/// 省かれたとき、または `-1`（指定なし）のとき `Some(None)`。読めなければ `None`。
-fn opt_int(s: Option<&str>) -> Option<Option<i64>> {
-    match s {
-        None => Some(None),
-        Some(s) => int(s).map(|n| (n != -1).then_some(n)),
-    }
-}
-
-fn opt_unsigned(s: Option<&str>) -> Option<Option<u64>> {
-    Some(opt_int(s)?.and_then(|n| u64::try_from(n).ok()))
-}
-
-fn safe_id(s: Option<&str>) -> Option<String> {
-    s.filter(|s| !s.is_empty() && is_safe(s))
-        .map(str::to_string)
-}
-
-impl<'a> Fields<'a> {
-    /// `鍵=値 ; …` を読む。知らない鍵は無視する。
-    fn parse(text: &'a str) -> Fields<'a> {
-        let mut f = Fields::default();
-        for kv in text.split(';') {
-            let Some((k, v)) = kv.split_once('=') else {
-                continue;
-            };
-            match k {
-                "ac" => f.ac = v,
-                "zip" => f.zip = Some(v),
-                "ft" => f.ft = Some(v),
-                "tt" => f.tt = Some(v),
-                "id" => f.id = Some(v),
-                "fid" => f.fid = Some(v),
-                "pw" => f.pw = Some(v),
-                "q" => f.q = Some(v),
-                "mod" => f.mtime = Some(v),
-                "prm" => f.prm = Some(v),
-                "sz" => f.sz = Some(v),
-                "n" => f.n = Some(v),
-                "pr" => f.pr = Some(v),
-                "d" => f.d = Some(v),
-                _ => {}
-            }
-        }
-        f
-    }
-
-    /// `ac=send`・`ac=receive`。
-    fn start(&self, id: String) -> Option<FileTransferStart> {
-        let bypass = match self.pw {
-            None => None,
-            Some(pw) => Some(String::from_utf8(decode_base64(pw.as_bytes())?).ok()?),
-        };
-        let quiet = match self.q {
-            None | Some("0") => 0,
-            Some("1") => 1,
-            Some("2") => 2,
-            Some(_) => return None,
-        };
-        Some(FileTransferStart {
-            id,
-            bypass,
-            quiet,
-            paths: opt_unsigned(self.sz)?,
-        })
-    }
-
-    /// `ac=file`。
-    fn file(&self, id: String) -> Option<FileTransferFile> {
-        let name = String::from_utf8(decode_base64(self.n?.as_bytes())?).ok()?;
-        let parent = match self.pr {
-            None => None,
-            Some(p) => Some(safe_id(Some(p))?),
-        };
-        Some(FileTransferFile {
-            id,
-            file_id: safe_id(self.fid)?,
-            name,
-            file_type: match self.ft {
-                None => FileType::Regular,
-                Some(s) => FileType::parse(s)?,
-            },
-            compression: match self.zip {
-                None | Some("none") => FileCompression::None,
-                Some("zlib") => FileCompression::Zlib,
-                Some(_) => return None,
-            },
-            transmission: match self.tt {
-                None | Some("simple") => FileTransmission::Simple,
-                Some("rsync") => FileTransmission::Rsync,
-                Some(_) => return None,
-            },
-            mtime: opt_int(self.mtime)?,
-            permissions: opt_int(self.prm)?.and_then(|n| u32::try_from(n).ok()),
-            size: opt_unsigned(self.sz)?,
-            parent,
-        })
-    }
-
-    /// `ac=data`・`ac=end_data`。
-    fn data(&self, id: String, end: bool) -> Option<FileTransferData> {
-        Some(FileTransferData {
-            id,
-            file_id: safe_id(self.fid)?,
-            data: match self.d {
+fn event(request: Request<'_>) -> Option<FileTransferEvent> {
+    Some(match request {
+        Request::Send(s) => FileTransferEvent::Send(start(s)?),
+        Request::Receive(s) => FileTransferEvent::Receive(start(s)?),
+        Request::File(f) => FileTransferEvent::File(FileTransferFile {
+            id: f.id.to_string(),
+            file_id: f.file_id.to_string(),
+            name: text(f.name)?,
+            file_type: f.file_type,
+            compression: f.compression,
+            transmission: f.transmission,
+            mtime: f.mtime,
+            permissions: f.permissions,
+            size: f.size,
+            parent: f.parent.map(str::to_string),
+        }),
+        Request::Data(d) => FileTransferEvent::Data(FileTransferData {
+            id: d.id.to_string(),
+            file_id: d.file_id.to_string(),
+            data: match d.data {
                 None => Vec::new(),
-                Some(d) => decode_base64(d.as_bytes())?,
+                Some(d) => codec::decode(d)?,
             },
-            end,
-        })
-    }
-}
-
-fn parse(rest: &[u8]) -> Option<FileTransferEvent> {
-    let f = Fields::parse(std::str::from_utf8(rest).ok()?);
-    let id = safe_id(f.id)?;
-    Some(match f.ac {
-        "send" => FileTransferEvent::Send(f.start(id)?),
-        "receive" => FileTransferEvent::Receive(f.start(id)?),
-        "file" => FileTransferEvent::File(f.file(id)?),
-        "data" => FileTransferEvent::Data(f.data(id, false)?),
-        "end_data" => FileTransferEvent::Data(f.data(id, true)?),
-        "finish" => FileTransferEvent::Finish { id },
-        "cancel" => FileTransferEvent::Cancel { id },
-        _ => return None,
+            end: d.end,
+        }),
+        Request::Finish { id } => FileTransferEvent::Finish { id: id.to_string() },
+        Request::Cancel { id } => FileTransferEvent::Cancel { id: id.to_string() },
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terminal::clipboard::{decode_base64, encode_base64};
     use crate::terminal::Terminal;
 
     fn b64(s: &str) -> String {

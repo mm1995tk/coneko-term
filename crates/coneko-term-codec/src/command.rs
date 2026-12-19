@@ -24,9 +24,9 @@
 
 use crate::parser::{Params, Parser, Perform};
 use crate::{
-    charset, clipboard, colour, colour_stack, cursor, erase, graphics, keyboard, mode,
-    multi_cursor, notification, pointer_shape, program_status, prompt, rect, rendition, report,
-    scroll, text_sizing, title,
+    charset, clipboard, colour, colour_stack, cursor, dnd, erase, file_transfer, graphics,
+    keyboard, mode, multi_cursor, notification, pointer_shape, program_status, prompt, rect,
+    rendition, report, scroll, text_sizing, title,
 };
 
 /// パーサーが分けた命令 1 つ。
@@ -75,6 +75,10 @@ pub enum Command<'a> {
     TextSizing(text_sizing::Command<'a>),
     /// プログラムの状態の報告（OSC 7501）。
     ProgramStatus(program_status::Command<'a>),
+    /// kitty のドラッグとドロップ（OSC 72）。
+    DragAndDrop(dnd::Command<'a>),
+    /// kitty のファイルの転送（OSC 5113）。
+    FileTransfer(file_transfer::Command<'a>),
     /// kitty graphics の命令（APC `G`）。
     Graphics(graphics::Command<'a>),
     /// まだ型を割り当てていない（未移行・未知の）シーケンスを、構文のまま。
@@ -346,6 +350,12 @@ fn osc(data: &[u8], bell_terminated: bool) -> Command<'_> {
     }
     if let Some(c) = program_status::from_osc(data, bell_terminated) {
         return Command::ProgramStatus(c);
+    }
+    if let Some(c) = dnd::from_osc(data, bell_terminated) {
+        return Command::DragAndDrop(c);
+    }
+    if let Some(c) = file_transfer::from_osc(data, bell_terminated) {
+        return Command::FileTransfer(c);
     }
     Command::Raw(Raw::Osc {
         data,

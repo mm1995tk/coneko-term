@@ -183,6 +183,18 @@ impl Handler for Rec {
                 bell: c.terminator() == colour::Terminator::Bel,
                 request: format!("{:?}", c.request()),
             },
+            Command::DragAndDrop(c) => Ev::TypedOsc {
+                kind: "dnd",
+                data: c.data().to_vec(),
+                bell: c.terminator() == colour::Terminator::Bel,
+                value: format!("{:?}", c.packet()),
+            },
+            Command::FileTransfer(c) => Ev::TypedOsc {
+                kind: "file transfer",
+                data: c.data().to_vec(),
+                bell: c.terminator() == colour::Terminator::Bel,
+                value: format!("{:?}", c.request()),
+            },
             Command::Notification(c) => Ev::Notification {
                 data: c.data().to_vec(),
                 bell: c.terminator() == colour::Terminator::Bel,
@@ -2029,4 +2041,34 @@ fn title_pointer_text_sizing_and_program_status_osc_are_typed() {
             ("raw", b"9999;x".to_vec(), true, s("")),
         ]
     );
+}
+
+#[test]
+fn drag_and_drop_and_file_transfer_osc_are_typed() {
+    let events = decode_all_splits(
+        b"\x1b]72;t=q\x07\x1b]72\x1b\\\x1b]5113;ac=finish;id=a\x07\x1b]072;t=q\x07\x1b]5113\x1b\\",
+    );
+    let kinds: Vec<(Vec<u8>, bool, String)> = events
+        .iter()
+        .map(|e| match e {
+            Ev::TypedOsc {
+                data, bell, value, ..
+            } => (data.clone(), *bell, value.clone()),
+            Ev::Osc(data, bell) => (data.clone(), *bell, "raw".into()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(kinds.len(), 5);
+    assert_eq!(kinds[0].0, b"72;t=q");
+    assert!(kinds[0].1);
+    assert!(kinds[0].2.starts_with("Some(Packet"));
+    // `;` が無いものも型を割り当て、中身は読まない
+    assert_eq!(
+        (kinds[1].0.as_slice(), kinds[1].1, kinds[1].2.as_str()),
+        (&b"72"[..], false, "None")
+    );
+    assert_eq!(kinds[2].2, r#"Some(Finish { id: "a" })"#);
+    // 先頭が `0` の Ps は型を割り当てない
+    assert_eq!(kinds[3], (b"072;t=q".to_vec(), true, "raw".to_string()));
+    assert_eq!(kinds[4], (b"5113".to_vec(), false, "None".to_string()));
 }

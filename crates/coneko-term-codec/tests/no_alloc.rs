@@ -141,6 +141,17 @@ impl Handler for Tally {
                 self.sequences += 1;
                 self.items += usize::from(c.report().is_some());
             }
+            // ドラッグとドロップ・ファイルの転送も、中身を最後まで読む
+            Command::DragAndDrop(c) => {
+                self.sequences += 1;
+                if let Some(p) = c.packet() {
+                    self.items += 1 + p.meta.id as usize;
+                }
+            }
+            Command::FileTransfer(c) => {
+                self.sequences += 1;
+                self.items += usize::from(c.request().is_some());
+            }
             // kitty graphics は、動作で振り分けて値を読む（読むときにも確保しないことを確かめる）
             Command::Graphics(c) => {
                 self.sequences += 1;
@@ -201,6 +212,9 @@ fn decoding_does_not_allocate_after_warm_up() {
         );
         input.extend_from_slice(
             b"\x1b]7501;?\x07\x1b]7501;id=a/b:state=blocked:kind=auth:progress=5:app=x\x07\x1b]7501;id=a:state=clear\x07",
+        );
+        input.extend_from_slice(
+            b"\x1b]72;t=m:o=1:x=+5:m=1:i=2;text/plain\x07\x1b]72\x1b\\\x1b]5113;ac=file;id=s;fid=f;n=YQ==;sz=3;q=01\x07",
         );
         input.extend_from_slice(
             b"\x1b_Ga=T,i=1,f=100,z=-1,m=1;iVBORw0KGgo=\x1b\\\x1b_Gm=0;AAAA\x1b\\",

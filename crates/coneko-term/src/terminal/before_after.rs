@@ -127,6 +127,11 @@ fn before_after_digest() {
     // `;` の無いもの・先頭が `0` の Ps・UTF-8 でない字・問い合わせ・知らない名前・範囲のちょうどと外・状態の報告の
     // 対の規則で結果が分かれるもの・`title`・`msg` の詰め物の各形を含む。
     let title_pointer_status = b"\x1b]0;t\xffi\x07\x1b]1;icon\x1b\\\x1b]2;title\x07\x1b]2\x07\x1b]02;x\x07\x1b]2;\x07\x1b]22;pointer\x07\x1b]22;>wait, help ,bogus\x07\x1b]22;?__current__,__default__,__grabbed__,text,bogus, text\x1b\\\x1b]22;<\x07\x1b]22;=\x07\x1b]22;?\x07\x1b]22\x07\x1b]22;\xff\x07\x1b[?1049h\x1b]22;=crosshair\x07\x1b]22;?__current__\x07\x1b[?1049l\x1b]22;?__current__\x07\x1b]66;s=2;ab\x07\x1b]66;w=2:s=2;abc\x1b\\\x1b]66;s=7;a\x07\x1b]66;s=8;a\x07\x1b]66;n=1:d=2:w=1:v=2:h=1;x\x07\x1b]66;n=0:d=2;y\x07\x1b]66;s=2;e\xcc\x81x\x07\x1b]66;s=2;\xcc\x81\x07\x1b]66;s=+2;z\x07\x1b]66;s;a\x07\x1b]66;z=9;q\x07\x1b]66\x07\x1b]66;s=2\x07\x1b]7501;?\x07\x1b]7501;state=working:progress=50:app=x:title=dA:msg=bWVzc2FnZQ\x1b\\\x1b]7501;id=a/b:state=blocked:kind=auth:progress=7\x07\x1b]7501;id=a!b:id=c:state=done\x07\x1b]7501;id=a//b:id=d:state=error\x07\x1b]7501;abcdefghijklmnopq=!:state=idle:id=e\x07\x1b]7501;abcdefghijklmnopq=1:state=idle:id=f\x07\x1b]7501;id=g:state=done:title=YQ==\x07\x1b]7501;id=h:state=done:title=YQ=\x07\x1b]7501;id=i:state=done:title=Y\x07\x1b]7501;id=j:state=done:msg=Cg\x07\x1b]7501;id=k:state=nope\x07\x1b]7501;id=a:state=clear\x07\x1b]7501\x07\x1b]07501;?\x07\x1b]3;x\x07\x1b]9999;x\x07\x1b];x\x07";
+    // drag and drop（OSC 72）と file transfer（OSC 5113）。問い合わせ・`;` の無いもの・`72;`・分けて送るもの（途中の
+    // 問い合わせと割り込み）・ドロップの前の頼みと終わり・組めない頼み・申し出の切り替え・身振りの前の申し出・始まる前の
+    // データ・取り消し・知らない `t`・`x=+5`・`m=01`・`m=2`・負の `i`・2 字の `t`・範囲外の数、file transfer の
+    // `q=01`・`q=+1`・`sz=+3`・`sz=03`・`sz=-2`・`ac=status`・不正な base64・UTF-8 でない名前・先頭が `0` の Ps を含む。
+    let dnd_file_transfer = "\x1b]72;t=q\x1b\\\x1b]72;t=q:i=7\x07\x1b]72\x1b\\\x1b]72;\x1b\\\x1b]72;t=A\x07\x1b]72;t=a:i=3:m=1;text/pl\x1b\\\x1b]72;t=q\x1b\\\x1b]72;m=0;ain image/png\x1b\\\x1b]72;t=a:x=1;1:abcdef\x1b\\\x1b]72;t=m:o=1\x1b\\\x1b]72;t=r:x=1\x1b\\\x1b]72;t=r:x=0:y=-1:Y=-3\x1b\\\x1b]72;t=r:o=1\x1b\\\x1b]72;t=r:x=+5\x07\x1b]72;t=a:m=01;x/y\x1b\\\x1b]72;t=a:m=2;x/z\x1b\\\x1b]72;t=z:m=1;abc\x1b\\\x1b]72;t=a;text/plain\x1b\\\x1b]72;t=a:i=-1;q/q\x1b\\\x1b]72;t=ab\x1b\\\x1b]72;t=r:x=2147483648\x1b\\\x1b]072;t=q\x07\x1b]72;t=o:x=1:i=9;1:mid\x1b\\\x1b]72;t=o:o=3;text/plain\x1b\\\x1b]72;t=p:x=0;YWJj\x1b\\\x1b]72;t=P:x=-1\x1b\\\x1b]72;t=e:y=0;YQ==\x1b\\\x1b]72;t=E:y=-1\x1b\\\x1b]72;t=k:x=1\x1b\\\x1b]72;t=p:m=1;AAAA\x1b\\\x1b]72;t=E;EIO:bad\x1b\\\x1b]72;t=o:x=2\x1b\\\x1b]72;t=a:m=1;a/b\x1b\\\x1b]72;t=A\x1b\\\x1b]5113;ac=send;id=s;q=01\x1b\\\x1b]5113;ac=send;id=s;q=+1\x07\x1b]5113;ac=send;id=s;pw=c2hhMjU2Ong=;q=1;sz=3\x1b\\\x1b]5113;ac=receive;id=r;sz=03\x1b\\\x1b]5113;ac=file;id=s;fid=f;n=YQ==;sz=+3\x1b\\\x1b]5113;ac=file;id=s;fid=f;n=YQ==;sz=-2;mod=-1;prm=420;ft=symlink;zip=zlib;tt=rsync;pr=d\x1b\\\x1b]5113;ac=file;id=s;fid=f;n=/w==\x1b\\\x1b]5113;ac=data;id=s;fid=f;d=AQID\x1b\\\x1b]5113;ac=data;id=s;fid=f;d=!!!\x1b\\\x1b]5113;ac=end_data;id=s;fid=f\x07\x1b]5113;ac=finish;id=s\x1b\\\x1b]5113;ac=cancel;id=r\x1b\\\x1b]5113;ac=status;id=s\x1b\\\x1b]5113\x1b\\\x1b]5113;\x1b\\\x1b]05113;ac=finish;id=s\x1b\\\x1b]5113;zz=1;ac=finish;id=a b\x1b\\";
     for dims in [
         Dims {
             rows: 24,
@@ -172,6 +177,11 @@ fn before_after_digest() {
         println!(
             "{tag} {:<44} {registered:016x}",
             "title, pointer, text sizing, status (fwd)"
+        );
+        let (whole, split) = run(dims, b"", dnd_file_transfer.as_bytes());
+        println!(
+            "{tag} {:<44} {whole:016x} {split:016x}",
+            "dnd and file transfer"
         );
         for seed in 1..=32u64 {
             let input = random_input(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 4096);

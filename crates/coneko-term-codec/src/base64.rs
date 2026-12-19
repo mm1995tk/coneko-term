@@ -1,10 +1,11 @@
 //! base64（標準の字。RFC 4648 の 4 章）の読み書き。
 //!
-//! 読み方は、受けるものの違う 3 つを持つ。どれも、外から見える挙動を変えないよう、使う所ごとの今の読み方のまま。
+//! 読み方は、受けるものの違う 4 つを持つ。どれも、外から見える挙動を変えないよう、使う所ごとの今の読み方のまま。
 //!
 //! - [`decode`]: 厳密な読み方（kitty の OSC 5522 など）。詰め物（`=`）は必須、字の間の空白や途中の `=` は読まない。
 //! - [`decode_unpadded`]: 詰め物を省いたものも受ける読み方（xterm の OSC 52）。
 //! - [`decode_chunked`]: 塊ごとの詰め物（途中の `=`）を受け、最後の詰め物を省いてもよい読み方（kitty の OSC 99）。
+//! - [`decode_trailing_padding`]: 詰め物を省いてよく、末尾の `=` が多くても受ける読み方（kitty の OSC 72）。
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -88,6 +89,13 @@ pub fn decode_unpadded(src: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// [`decode_unpadded`] と同じだが、末尾の `=` をいくつ付けても受ける（末尾の `=` を全部取ってから読む）。
+/// kitty の OSC 72 で、変更の前の読み方（詰め物は省いてよく、多く付いていても読む）を保つため。
+pub fn decode_trailing_padding(src: &[u8]) -> Option<Vec<u8>> {
+    let end = src.iter().rposition(|&c| c != PAD).map_or(0, |i| i + 1);
+    decode_unpadded(&src[..end])
+}
+
 /// base64（標準の字、`=` は有っても無くてもよい）を戻す。途中の `=`（塊ごとの詰め物）は、そこで並びが
 /// 終わったものとして読む。読めなければ `None`。kitty の OSC 99 で、分けて送られた塊をつなげたものを読むため。
 pub fn decode_chunked(src: &[u8]) -> Option<Vec<u8>> {
@@ -153,6 +161,21 @@ mod tests {
         assert_eq!(decode_unpadded(b"Y"), None);
         assert_eq!(decode_unpadded(b"YR"), None);
         assert_eq!(decode_unpadded(b"Y?"), None);
+    }
+
+    #[test]
+    fn trailing_padding_accepts_any_number_of_trailing_pads() {
+        assert_eq!(decode_trailing_padding(b"YWJj=").unwrap(), b"abc");
+        assert_eq!(decode_trailing_padding(b"YQ").unwrap(), b"a");
+        assert_eq!(decode_trailing_padding(b"YQ=").unwrap(), b"a");
+        assert_eq!(decode_trailing_padding(b"YQ====").unwrap(), b"a");
+        assert_eq!(decode_trailing_padding(b"").unwrap(), b"");
+        assert_eq!(decode_trailing_padding(b"====").unwrap(), b"");
+        assert_eq!(decode_trailing_padding(b"Y"), None);
+        assert_eq!(decode_trailing_padding(b"YQ=a"), None);
+        assert_eq!(decode_trailing_padding(b"Y?"), None);
+        // ほかの読み方との違い
+        assert_eq!(decode_unpadded(b"YWJj="), None);
     }
 
     #[test]
