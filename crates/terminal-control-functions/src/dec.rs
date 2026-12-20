@@ -2,100 +2,56 @@
 
 use crate::ecma48::CsiKey;
 
-/// 中間バイトの無い `ESC Fp` の Fp（03/00〜03/15、ECMA-35 13.3.3 の私用）のうち、DEC が決めたもの。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-#[non_exhaustive]
-pub enum EscFinal {
-    /// DECSC（`ESC 7`）。カーソルと、それに付く状態（文字集合の指定と選択を含む）を保存する。
-    Decsc = 0x37,
-    /// DECRC（`ESC 8`）。DECSC で保存したものを戻す。
-    Decrc = 0x38,
-    /// DECKPAM（`ESC =`）。キーパッドをアプリケーションの形にする。
-    Deckpam = 0x3D,
-    /// DECKPNM（`ESC >`）。キーパッドを数字の形にする。
-    Deckpnm = 0x3E,
-}
-
-impl EscFinal {
-    /// `ESC` のあとに続く終端バイト。
-    pub const fn byte(self) -> u8 {
-        self as u8
-    }
-
-    /// 終端バイトに当たる制御機能。ここで定義していない値なら `None`。
-    pub const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0x37 => Some(Self::Decsc),
-            0x38 => Some(Self::Decrc),
-            0x3D => Some(Self::Deckpam),
-            0x3E => Some(Self::Deckpnm),
-            _ => None,
-        }
+byte_enum! {
+    /// 中間バイトの無い `ESC Fp` の Fp（03/00〜03/15、ECMA-35 13.3.3 の私用）のうち、DEC が決めたもの。
+    #[non_exhaustive]
+    pub enum EscFinal {
+        /// DECSC（`ESC 7`）。カーソルと、それに付く状態（文字集合の指定と選択を含む）を保存する。
+        Decsc = 0x37,
+        /// DECRC（`ESC 8`）。DECSC で保存したものを戻す。
+        Decrc = 0x38,
+        /// DECKPAM（`ESC =`）。キーパッドをアプリケーションの形にする。
+        Deckpam = 0x3D,
+        /// DECKPNM（`ESC >`）。キーパッドを数字の形にする。
+        Deckpnm = 0x3E,
     }
 }
 
-/// `ESC # F`（中間バイト `#`、02/03）の終端バイト F のうち、DEC が決めたもの。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-#[non_exhaustive]
-pub enum HashFinal {
-    /// DECALN（`ESC # 8`）。画面を `E` で埋める（画面の位置合わせの試験）。
-    Decaln = 0x38,
+byte_enum! {
+    /// `ESC # F`（中間バイト `#`、02/03）の終端バイト F のうち、DEC が決めたもの。
+    #[non_exhaustive]
+    pub enum HashFinal {
+        /// DECALN（`ESC # 8`）。画面を `E` で埋める（画面の位置合わせの試験）。
+        Decaln = 0x38,
+    }
 }
 
 impl HashFinal {
     /// 中間バイト `#`。
     pub const INTERMEDIATE: u8 = 0x23;
-
-    /// `ESC #` のあとに続く終端バイト。
-    pub const fn byte(self) -> u8 {
-        self as u8
-    }
-
-    /// 終端バイトに当たる制御機能。ここで定義していない値なら `None`。
-    pub const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0x38 => Some(Self::Decaln),
-            _ => None,
-        }
-    }
 }
 
-/// C1 制御文字のうち、ECMA-48 第 5 版に無く DEC が使い続けているもの。値は 8 ビットでの 1 バイトの表し方。
-///
-/// 7 ビットでは `ESC Fe`（Fe = 値 − 0x40）で表す。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-#[non_exhaustive]
-pub enum C1 {
-    /// IND（INDEX、08/04 または `ESC D`）。ECMA-48 は第 5 版で削除した（付属書 F.8.2）。VT100 の手引きが定義する。
-    Ind = 0x84,
+byte_enum! {
+    /// C1 制御文字のうち、ECMA-48 第 5 版に無く DEC が使い続けているもの。値は 8 ビットでの 1 バイトの表し方。
+    ///
+    /// 7 ビットでは `ESC Fe`（Fe = 値 − 0x40）で表す。
+    #[non_exhaustive]
+    pub enum C1 {
+        /// IND（INDEX、08/04 または `ESC D`）。ECMA-48 は第 5 版で削除した（付属書 F.8.2）。VT100 の手引きが定義する。
+        Ind = 0x84,
+    }
 }
 
 impl C1 {
-    /// 8 ビットでの 1 バイトの表し方。
-    pub const fn byte(self) -> u8 {
-        self as u8
-    }
-
-    /// 8 ビットのバイトに当たる制御文字。ここで定義していない値なら `None`。
-    pub const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0x84 => Some(Self::Ind),
-            _ => None,
-        }
-    }
-
     /// 7 ビットの表し方 `ESC Fe` の Fe。
     pub const fn esc_final(self) -> u8 {
-        self.byte() - 0x40
+        self as u8 - 0x40
     }
 
     /// `ESC Fe` の Fe に当たる制御文字。ここで定義していない値なら `None`。
-    pub const fn from_esc_final(byte: u8) -> Option<Self> {
+    pub fn from_esc_final(byte: u8) -> Option<Self> {
         match byte {
-            0x40..=0x5F => Self::from_byte(byte + 0x40),
+            0x40..=0x5F => Self::try_from(byte + 0x40).ok(),
             _ => None,
         }
     }
@@ -288,7 +244,7 @@ mod tests {
             (b'>', EscFinal::Deckpnm),
         ];
         for (byte, value) in cases {
-            assert_eq!(value.byte(), byte);
+            assert_eq!(u8::from(value), byte);
             assert!((0x30..=0x3F).contains(&byte));
         }
         for byte in 0..=u8::MAX {
@@ -296,23 +252,27 @@ mod tests {
                 .iter()
                 .find(|(b, _)| *b == byte)
                 .map(|&(_, value)| value);
-            assert_eq!(EscFinal::from_byte(byte), expected, "{byte:#04x}");
+            assert_eq!(
+                EscFinal::try_from(byte),
+                expected.ok_or(byte),
+                "{byte:#04x}"
+            );
         }
     }
 
     #[test]
     fn c1_bytes() {
-        assert_eq!(b"\x1bD", &[C0::Esc.byte(), C1::Ind.esc_final()]);
-        assert_eq!(C1::Ind.byte(), 0x84);
+        assert_eq!(b"\x1bD", &[u8::from(C0::Esc), C1::Ind.esc_final()]);
+        assert_eq!(u8::from(C1::Ind), 0x84);
         for b in 0u8..=255 {
-            assert_eq!(C1::from_byte(b).is_some(), b == 0x84);
+            assert_eq!(C1::try_from(b).is_ok(), b == 0x84);
             assert_eq!(C1::from_esc_final(b).is_some(), b == b'D');
         }
         {
             let x = C1::Ind;
             assert!((0x40..=0x5F).contains(&x.esc_final()));
             assert_eq!(C1::from_esc_final(x.esc_final()), Some(x));
-            assert_eq!(C1::from_byte(x.byte()), Some(x));
+            assert_eq!(C1::try_from(u8::from(x)), Ok(x));
         }
     }
 
@@ -321,17 +281,17 @@ mod tests {
         assert_eq!(
             b"\x1b#8",
             &[
-                C0::Esc.byte(),
+                u8::from(C0::Esc),
                 HashFinal::INTERMEDIATE,
-                HashFinal::Decaln.byte(),
+                u8::from(HashFinal::Decaln),
             ]
         );
         for b in 0u8..=255 {
-            assert_eq!(HashFinal::from_byte(b).is_some(), b == b'8');
+            assert_eq!(HashFinal::try_from(b).is_ok(), b == b'8');
         }
         assert_eq!(
-            HashFinal::from_byte(HashFinal::Decaln.byte()),
-            Some(HashFinal::Decaln)
+            HashFinal::try_from(u8::from(HashFinal::Decaln)),
+            Ok(HashFinal::Decaln)
         );
     }
 

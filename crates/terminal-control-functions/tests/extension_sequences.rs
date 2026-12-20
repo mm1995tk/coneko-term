@@ -31,7 +31,7 @@ impl Buf {
 
     /// `CSI` と私用の印。パラメーターはこのあと書き、[`Buf::csi_end`] で閉じる。
     fn csi(&mut self, key: CsiKey) -> &mut Self {
-        self.byte(C0::Esc.byte()).byte(b'[');
+        self.byte(u8::from(C0::Esc)).byte(b'[');
         if let Some(marker) = key.private_marker {
             self.byte(marker);
         }
@@ -48,17 +48,17 @@ impl Buf {
 
     /// `OSC 番号`。本文はこのあと書く。
     fn osc(&mut self, number: u32) -> &mut Self {
-        self.byte(C0::Esc.byte())
+        self.byte(u8::from(C0::Esc))
             .byte(C1::Osc.esc_final())
             .number(number)
     }
 
     fn st(&mut self) -> &mut Self {
-        self.byte(C0::Esc.byte()).byte(C1::St.esc_final())
+        self.byte(u8::from(C0::Esc)).byte(C1::St.esc_final())
     }
 
     fn bel(&mut self) -> &mut Self {
-        self.byte(C0::Bel.byte())
+        self.byte(u8::from(C0::Bel))
     }
 
     fn get(&self) -> &[u8] {
@@ -219,14 +219,14 @@ fn osc_sequences() {
     let mut b = Buf::default();
     b.osc(u32::from(K::PointerShape))
         .byte(b';')
-        .byte(pointer_shape::Operation::Set.byte())
+        .byte(u8::from(pointer_shape::Operation::Set))
         .str(pointer_shape::Shape::Crosshair.name())
         .bel();
     assert_eq!(b.get(), b"\x1b]22;=crosshair\x07");
     let mut b = Buf::default();
     b.osc(u32::from(K::PointerShape))
         .byte(b';')
-        .byte(pointer_shape::Operation::Query.byte())
+        .byte(u8::from(pointer_shape::Operation::Query))
         .str(pointer_shape::Shape::Pointer.name())
         .byte(pointer_shape::NAME_SEPARATOR)
         .str(pointer_shape::QueryName::Current.name())
@@ -235,7 +235,7 @@ fn osc_sequences() {
     let mut b = Buf::default();
     b.osc(u32::from(K::PointerShape))
         .byte(b';')
-        .byte(pointer_shape::Support::Supported.byte())
+        .byte(u8::from(pointer_shape::Support::Supported))
         .byte(pointer_shape::NAME_SEPARATOR)
         .str(pointer_shape::NO_SHAPE)
         .st();
@@ -245,11 +245,11 @@ fn osc_sequences() {
     let mut b = Buf::default();
     b.osc(u32::from(K::TextSizing))
         .byte(text_sizing::METADATA_END)
-        .byte(text_sizing::MetadataKey::Scale.byte())
+        .byte(u8::from(text_sizing::MetadataKey::Scale))
         .byte(text_sizing::KEY_VALUE_SEPARATOR)
         .number(2)
         .byte(text_sizing::KEY_SEPARATOR)
-        .byte(text_sizing::MetadataKey::VerticalAlignment.byte())
+        .byte(u8::from(text_sizing::MetadataKey::VerticalAlignment))
         .byte(text_sizing::KEY_VALUE_SEPARATOR)
         .number(u32::from(text_sizing::VerticalAlignment::Centre))
         .byte(text_sizing::METADATA_END)
@@ -261,11 +261,11 @@ fn osc_sequences() {
     let mut b = Buf::default();
     b.osc(u32::from(K::DragAndDrop))
         .byte(dnd::METADATA_END)
-        .byte(dnd::MetadataKey::EventType.byte())
+        .byte(u8::from(dnd::MetadataKey::EventType))
         .byte(dnd::KEY_VALUE_SEPARATOR)
-        .byte(dnd::EventType::AcceptDrops.byte())
+        .byte(u8::from(dnd::EventType::AcceptDrops))
         .byte(dnd::KEY_SEPARATOR)
-        .byte(dnd::MetadataKey::Operation.byte())
+        .byte(u8::from(dnd::MetadataKey::Operation))
         .byte(dnd::KEY_VALUE_SEPARATOR)
         .number(u32::from(dnd::DropOperation::Copy))
         .byte(dnd::METADATA_END)
@@ -279,11 +279,11 @@ fn osc_sequences() {
     let mut b = Buf::default();
     b.osc(u32::from(K::Notification))
         .byte(notification::METADATA_END)
-        .byte(notification::MetadataKey::Identifier.byte())
+        .byte(u8::from(notification::MetadataKey::Identifier))
         .byte(notification::KEY_VALUE_SEPARATOR)
         .number(1)
         .byte(notification::KEY_SEPARATOR)
-        .byte(notification::MetadataKey::PayloadType.byte())
+        .byte(u8::from(notification::MetadataKey::PayloadType))
         .byte(notification::KEY_VALUE_SEPARATOR)
         .str(notification::PayloadType::Title.name())
         .byte(notification::METADATA_END)
@@ -293,14 +293,14 @@ fn osc_sequences() {
     let mut b = Buf::default();
     b.osc(u32::from(K::Notification))
         .byte(notification::METADATA_END)
-        .byte(notification::MetadataKey::Actions.byte())
+        .byte(u8::from(notification::MetadataKey::Actions))
         .byte(notification::KEY_VALUE_SEPARATOR)
         .str(notification::Action::Report.name())
         .byte(notification::LIST_SEPARATOR)
         .byte(notification::ACTION_DISABLE)
         .str(notification::Action::Focus.name())
         .byte(notification::KEY_SEPARATOR)
-        .byte(notification::MetadataKey::Done.byte())
+        .byte(u8::from(notification::MetadataKey::Done))
         .byte(notification::KEY_VALUE_SEPARATOR)
         .number(u32::from(notification::Done::Incomplete))
         .byte(notification::METADATA_END)
@@ -310,11 +310,11 @@ fn osc_sequences() {
     let mut b = Buf::default();
     b.osc(u32::from(K::Notification))
         .byte(notification::METADATA_END)
-        .byte(notification::MetadataKey::Identifier.byte())
+        .byte(u8::from(notification::MetadataKey::Identifier))
         .byte(notification::KEY_VALUE_SEPARATOR)
         .str("n")
         .byte(notification::KEY_SEPARATOR)
-        .byte(notification::MetadataKey::PayloadType.byte())
+        .byte(u8::from(notification::MetadataKey::PayloadType))
         .byte(notification::KEY_VALUE_SEPARATOR)
         .str(notification::PayloadType::Close.name())
         .byte(notification::METADATA_END)
@@ -430,14 +430,14 @@ fn dnd_sequences() {
     fn start(b: &mut Buf, event: dnd::EventType) {
         b.osc(u32::from(K::DragAndDrop))
             .byte(dnd::METADATA_END)
-            .byte(dnd::MetadataKey::EventType.byte())
+            .byte(u8::from(dnd::MetadataKey::EventType))
             .byte(dnd::KEY_VALUE_SEPARATOR)
-            .byte(event.byte());
+            .byte(u8::from(event));
     }
     /// `:キー=数`。
     fn key(b: &mut Buf, key: dnd::MetadataKey, value: i32) {
         b.byte(dnd::KEY_SEPARATOR)
-            .byte(key.byte())
+            .byte(u8::from(key))
             .byte(dnd::KEY_VALUE_SEPARATOR);
         if value < 0 {
             b.byte(b'-');
@@ -572,23 +572,23 @@ fn same_value_in_different_contexts() {
     assert_eq!(K::try_from(7501), Err(7501));
     // o はドラッグ操作と通知の表示条件で意味が変わる。
     assert_eq!(
-        dnd::MetadataKey::from_byte(b'o'),
-        Some(dnd::MetadataKey::Operation)
+        dnd::MetadataKey::try_from(b'o'),
+        Ok(dnd::MetadataKey::Operation)
     );
     assert_eq!(
-        notification::MetadataKey::from_byte(b'o'),
-        Some(notification::MetadataKey::Occasion)
+        notification::MetadataKey::try_from(b'o'),
+        Ok(notification::MetadataKey::Occasion)
     );
     // `d` は通知では塊の終わりの印、text sizing では分母、drag and drop にはない。
     assert_eq!(
-        notification::MetadataKey::from_byte(b'd'),
-        Some(notification::MetadataKey::Done)
+        notification::MetadataKey::try_from(b'd'),
+        Ok(notification::MetadataKey::Done)
     );
     assert_eq!(
-        text_sizing::MetadataKey::from_byte(b'd'),
-        Some(text_sizing::MetadataKey::Denominator)
+        text_sizing::MetadataKey::try_from(b'd'),
+        Ok(text_sizing::MetadataKey::Denominator)
     );
-    assert_eq!(dnd::MetadataKey::from_byte(b'd'), None);
+    assert_eq!(dnd::MetadataKey::try_from(b'd'), Err(b'd'));
     // `OK` はクリップボードと file transfer の両方にあるが、`DONE` はクリップボードだけ。
     assert_eq!(
         clipboard::Status::try_from(b"OK".as_slice()),
@@ -608,6 +608,6 @@ fn same_value_in_different_contexts() {
         Ok(notification::PayloadType::Query)
     );
     assert_eq!(colour::QUERY, b'?');
-    assert_eq!(pointer_shape::Operation::Query.byte(), b'?');
+    assert_eq!(u8::from(pointer_shape::Operation::Query), b'?');
     assert_eq!(rex::QUERY, b'?');
 }

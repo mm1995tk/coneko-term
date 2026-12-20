@@ -206,10 +206,10 @@ impl AttributeIter<'_> {
                 S::PositiveImage => Attribute::NotInverse,
                 S::Revealed => Attribute::Reveal,
                 S::NotCrossedOut => Attribute::NotCrossedOut,
-                S::Foreground(c) => Attribute::Foreground(Colour::Indexed(c.index())),
+                S::Foreground(c) => Attribute::Foreground(Colour::Indexed(u8::from(c))),
                 S::ForegroundT416 => Attribute::Foreground(self.colour(p)?),
                 S::DefaultForeground => Attribute::Foreground(Colour::Default),
-                S::Background(c) => Attribute::Background(Colour::Indexed(c.index())),
+                S::Background(c) => Attribute::Background(Colour::Indexed(u8::from(c))),
                 S::BackgroundT416 => Attribute::Background(self.colour(p)?),
                 S::DefaultBackground => Attribute::Background(Colour::Default),
                 _ => return None,
@@ -218,10 +218,10 @@ impl AttributeIter<'_> {
         if let Some(sgr) = xterm::Sgr::from_param(n) {
             return match sgr {
                 xterm::Sgr::BrightForeground(c) => {
-                    Some(Attribute::Foreground(Colour::Indexed(BRIGHT + c.index())))
+                    Some(Attribute::Foreground(Colour::Indexed(BRIGHT + u8::from(c))))
                 }
                 xterm::Sgr::BrightBackground(c) => {
-                    Some(Attribute::Background(Colour::Indexed(BRIGHT + c.index())))
+                    Some(Attribute::Background(Colour::Indexed(BRIGHT + u8::from(c))))
                 }
                 _ => None,
             };

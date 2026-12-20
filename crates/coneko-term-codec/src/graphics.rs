@@ -68,16 +68,16 @@ impl<'a> Command<'a> {
 
     /// 続きの塊があるか（`m=1`）。数として読めない値は 0（続きなし）とみなす。
     pub fn more(self) -> bool {
-        lenient(self.control, TransmissionKey::More.byte()) == u32::from(More::Remaining)
+        lenient(self.control, u8::from(TransmissionKey::More)) == u32::from(More::Remaining)
     }
 
     /// 送り手が付けた返事の宛先（`i`・`I`・`p`・`q`）。読めない値は 0。
     pub fn target(self) -> Target {
         Target {
-            id: lenient(self.control, ImageKey::ImageId.byte()),
-            number: lenient(self.control, ImageKey::ImageNumber.byte()),
-            placement: lenient(self.control, ImageKey::PlacementId.byte()),
-            quiet: lenient(self.control, GeneralKey::Quiet.byte()),
+            id: lenient(self.control, u8::from(ImageKey::ImageId)),
+            number: lenient(self.control, u8::from(ImageKey::ImageNumber)),
+            placement: lenient(self.control, u8::from(ImageKey::PlacementId)),
+            quiet: lenient(self.control, u8::from(GeneralKey::Quiet)),
         }
     }
 
@@ -89,9 +89,9 @@ impl<'a> Command<'a> {
     /// 動作（`a=`）で振り分けた、その動作が使う区分の読み口。
     pub fn request(self) -> Request<'a> {
         let control = self.control;
-        let action = match last(control, GeneralKey::Action.byte()) {
+        let action = match last(control, u8::from(GeneralKey::Action)) {
             None => Some(Action::Transmit),
-            Some(&[byte]) => Action::from_byte(byte),
+            Some(&[byte]) => Action::try_from(byte).ok(),
             Some(_) => None,
         };
         let Some(action) = action else {

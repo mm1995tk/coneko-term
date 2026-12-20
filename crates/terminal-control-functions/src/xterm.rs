@@ -113,13 +113,13 @@ impl Sgr {
     /// パラメーターの値。
     pub const fn param(self) -> u32 {
         match self {
-            Self::BrightForeground(c) => 90 + c.index() as u32,
-            Self::BrightBackground(c) => 100 + c.index() as u32,
+            Self::BrightForeground(c) => 90 + c as u32,
+            Self::BrightBackground(c) => 100 + c as u32,
         }
     }
 
     /// パラメーターの値に当たる属性。ここで定義していない値なら `None`。
-    pub const fn from_param(param: u32) -> Option<Self> {
+    pub fn from_param(param: u32) -> Option<Self> {
         if let Some(c) = Colour::from_offset(param, 90) {
             return Some(Self::BrightForeground(c));
         }
@@ -187,61 +187,35 @@ number_enum! {
 /// OSC 4・10〜12・52 で、値の代わりに書くと問い合わせになる字。
 pub const QUERY: u8 = b'?';
 
-/// OSC 52 の Pc（選択の指定）の字。
-///
-/// 指定が空のときに何を選ぶか（ctlseqs では `s 0`）と、どれをどの置き場に当てるかは、端末が決める。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum Selection {
-    /// `c`。clipboard。
-    Clipboard = b'c',
-    /// `p`。primary。
-    Primary = b'p',
-    /// `q`。secondary。
-    Secondary = b'q',
-    /// `s`。select。
-    Select = b's',
-    /// `0`。cut buffer 0。
-    CutBuffer0 = b'0',
-    /// `1`。cut buffer 1。
-    CutBuffer1 = b'1',
-    /// `2`。cut buffer 2。
-    CutBuffer2 = b'2',
-    /// `3`。cut buffer 3。
-    CutBuffer3 = b'3',
-    /// `4`。cut buffer 4。
-    CutBuffer4 = b'4',
-    /// `5`。cut buffer 5。
-    CutBuffer5 = b'5',
-    /// `6`。cut buffer 6。
-    CutBuffer6 = b'6',
-    /// `7`。cut buffer 7。
-    CutBuffer7 = b'7',
-}
-
-impl Selection {
-    /// 指定の字。
-    pub const fn byte(self) -> u8 {
-        self as u8
-    }
-
-    /// 字に当たる選択。ここで定義していない値なら `None`。
-    pub const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            b'c' => Some(Self::Clipboard),
-            b'p' => Some(Self::Primary),
-            b'q' => Some(Self::Secondary),
-            b's' => Some(Self::Select),
-            b'0' => Some(Self::CutBuffer0),
-            b'1' => Some(Self::CutBuffer1),
-            b'2' => Some(Self::CutBuffer2),
-            b'3' => Some(Self::CutBuffer3),
-            b'4' => Some(Self::CutBuffer4),
-            b'5' => Some(Self::CutBuffer5),
-            b'6' => Some(Self::CutBuffer6),
-            b'7' => Some(Self::CutBuffer7),
-            _ => None,
-        }
+byte_enum! {
+    /// OSC 52 の Pc（選択の指定）の字。
+    ///
+    /// 指定が空のときに何を選ぶか（ctlseqs では `s 0`）と、どれをどの置き場に当てるかは、端末が決める。
+    pub enum Selection {
+        /// `c`。clipboard。
+        Clipboard = b'c',
+        /// `p`。primary。
+        Primary = b'p',
+        /// `q`。secondary。
+        Secondary = b'q',
+        /// `s`。select。
+        Select = b's',
+        /// `0`。cut buffer 0。
+        CutBuffer0 = b'0',
+        /// `1`。cut buffer 1。
+        CutBuffer1 = b'1',
+        /// `2`。cut buffer 2。
+        CutBuffer2 = b'2',
+        /// `3`。cut buffer 3。
+        CutBuffer3 = b'3',
+        /// `4`。cut buffer 4。
+        CutBuffer4 = b'4',
+        /// `5`。cut buffer 5。
+        CutBuffer5 = b'5',
+        /// `6`。cut buffer 6。
+        CutBuffer6 = b'6',
+        /// `7`。cut buffer 7。
+        CutBuffer7 = b'7',
     }
 }
 
@@ -420,7 +394,7 @@ mod tests {
             Sgr::from_param(107),
             Some(Sgr::BrightBackground(Colour::White))
         );
-        for colour in (0..8).map(|i| Colour::from_index(i).unwrap()) {
+        for colour in (0..8).map(|i| Colour::try_from(i).unwrap()) {
             for x in [Sgr::BrightForeground(colour), Sgr::BrightBackground(colour)] {
                 assert_eq!(Sgr::from_param(x.param()), Some(x));
             }
@@ -490,18 +464,18 @@ mod tests {
     fn selection_bytes() {
         // 問い合わせの字と、OSC 52 の選択の字。
         assert_eq!(QUERY, 0x3F);
-        assert_eq!([Selection::Clipboard.byte(), b';', QUERY], *b"c;?");
+        assert_eq!([u8::from(Selection::Clipboard), b';', QUERY], *b"c;?");
         for b in 0u8..=255 {
             assert_eq!(
-                Selection::from_byte(b).is_some(),
+                Selection::try_from(b).is_ok(),
                 b"cpqs01234567".contains(&b),
                 "{b:#04x}"
             );
         }
         for &b in b"cpqs01234567" {
-            assert_eq!(Selection::from_byte(b).unwrap().byte(), b);
+            assert_eq!(u8::from(Selection::try_from(b).unwrap()), b);
         }
-        assert_eq!(Selection::CutBuffer0.byte(), b'0');
+        assert_eq!(u8::from(Selection::CutBuffer0), b'0');
     }
 
     #[test]

@@ -104,22 +104,19 @@ fn osc_numbers_do_not_overlap() {
 // 文字集合の指定、中間バイトのない ESC、単独の制御文字の値を混同しない。
 #[test]
 fn context_distinguishes_same_byte() {
-    assert_eq!(
-        Charset94::from_final(0x30),
-        Some(Charset94::DecSpecialGraphics)
-    );
-    assert_eq!(dec::EscFinal::from_byte(0x30), None);
-    assert_eq!(IndependentControl::from_byte(0x30), None);
-    assert_eq!(C0::from_byte(0x30), None);
+    assert_eq!(Charset94::try_from(0x30), Ok(Charset94::DecSpecialGraphics));
+    assert_eq!(dec::EscFinal::try_from(0x30), Err(0x30));
+    assert_eq!(IndependentControl::try_from(0x30), Err(0x30));
+    assert_eq!(C0::try_from(0x30), Err(0x30));
     assert_eq!(GraphicSet::from_designator_94(0x30), None);
 
-    assert_eq!(dec::EscFinal::from_byte(0x37), Some(dec::EscFinal::Decsc));
-    assert_eq!(Charset94::from_final(0x37), None);
-    assert_eq!(IndependentControl::from_byte(0x37), None);
+    assert_eq!(dec::EscFinal::try_from(0x37), Ok(dec::EscFinal::Decsc));
+    assert_eq!(Charset94::try_from(0x37), Err(0x37));
+    assert_eq!(IndependentControl::try_from(0x37), Err(0x37));
 
-    assert_eq!(Charset94::from_final(0x41), Some(Charset94::Uk));
-    assert_eq!(dec::EscFinal::from_byte(0x41), None);
-    assert_eq!(IndependentControl::from_byte(0x41), None);
+    assert_eq!(Charset94::try_from(0x41), Ok(Charset94::Uk));
+    assert_eq!(dec::EscFinal::try_from(0x41), Err(0x41));
+    assert_eq!(IndependentControl::try_from(0x41), Err(0x41));
 }
 
 // 同じ番号や終端バイトでも、機能や私用の印、中間バイトが異なれば意味が変わる。
@@ -196,10 +193,10 @@ fn control_sequences_distinguish_context() {
 fn osc_values_distinguish_context() {
     // `A` は OSC 133 の印で、OSC 52 の選択の字ではない。
     assert_eq!(
-        finalterm::PromptMark::from_byte(b'A'),
-        Some(finalterm::PromptMark::PromptStart)
+        finalterm::PromptMark::try_from(b'A'),
+        Ok(finalterm::PromptMark::PromptStart)
     );
-    assert_eq!(xterm::Selection::from_byte(b'A'), None);
+    assert_eq!(xterm::Selection::try_from(b'A'), Err(b'A'));
     // `4` は OSC 番号では色の番号の変更、SGR では下線、OSC 52 では cut buffer 4。
     assert_eq!(
         xterm::OperatingSystemCommand::try_from(4),
@@ -210,12 +207,15 @@ fn osc_values_distinguish_context() {
         Some(ecma48::Sgr::SinglyUnderlined)
     );
     assert_eq!(
-        xterm::Selection::from_byte(b'4'),
-        Some(xterm::Selection::CutBuffer4)
+        xterm::Selection::try_from(b'4'),
+        Ok(xterm::Selection::CutBuffer4)
     );
     // `?` は問い合わせの字で、選択の字でも印でもない。
-    assert_eq!(xterm::Selection::from_byte(xterm::QUERY), None);
-    assert_eq!(finalterm::PromptMark::from_byte(xterm::QUERY), None);
+    assert_eq!(xterm::Selection::try_from(xterm::QUERY), Err(xterm::QUERY));
+    assert_eq!(
+        finalterm::PromptMark::try_from(xterm::QUERY),
+        Err(xterm::QUERY)
+    );
     // 133 は xterm の番号ではない。
     assert_eq!(xterm::OperatingSystemCommand::try_from(133), Err(133));
 }

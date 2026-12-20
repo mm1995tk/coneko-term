@@ -50,13 +50,13 @@ impl Terminator {
     /// 終わりの字を `out` の後ろに書く。
     pub(crate) fn write(self, out: &mut Vec<u8>) {
         match self {
-            Terminator::Bel => out.push(C0::Bel.byte()),
-            Terminator::St => out.extend_from_slice(&[C0::Esc.byte(), C1::St.esc_final()]),
+            Terminator::Bel => out.push(u8::from(C0::Bel)),
+            Terminator::St => out.extend_from_slice(&[u8::from(C0::Esc), C1::St.esc_final()]),
         }
     }
 }
 
 /// OSC の始まり（`ESC ]`）を `out` の後ろに書く。
 pub(crate) fn write_start(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[C0::Esc.byte(), C1::Osc.esc_final()]);
+    out.extend_from_slice(&[u8::from(C0::Esc), C1::Osc.esc_final()]);
 }

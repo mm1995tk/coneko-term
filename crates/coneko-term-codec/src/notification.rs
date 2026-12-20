@@ -195,7 +195,7 @@ fn pairs(meta: &str) -> impl Iterator<Item = (&str, &str)> {
 
 fn key(k: &str) -> Option<MetadataKey> {
     match k.as_bytes() {
-        [b] => MetadataKey::from_byte(*b),
+        [b] => MetadataKey::try_from(*b).ok(),
         _ => None,
     }
 }
@@ -313,7 +313,7 @@ pub fn write_activated(out: &mut Vec<u8>, id: &str, button: Option<u32>) {
     let _ = write!(
         out,
         "{}{}{id}",
-        MetadataKey::Identifier.byte() as char,
+        u8::from(MetadataKey::Identifier) as char,
         KEY_VALUE_SEPARATOR as char
     );
     out.push(METADATA_END);
@@ -331,9 +331,9 @@ pub fn write_closed(out: &mut Vec<u8>, id: &str) {
     let _ = write!(
         out,
         "{}{kv}{id}{}{}{kv}{}",
-        MetadataKey::Identifier.byte() as char,
+        u8::from(MetadataKey::Identifier) as char,
         KEY_SEPARATOR as char,
-        MetadataKey::PayloadType.byte() as char,
+        u8::from(MetadataKey::PayloadType) as char,
         PayloadType::Close.name()
     );
     out.push(METADATA_END);
@@ -348,14 +348,14 @@ fn write_query_head(out: &mut Vec<u8>, id: &str, payload: PayloadType) {
         let _ = write!(
             out,
             "{}{kv}{id}{}",
-            MetadataKey::Identifier.byte() as char,
+            u8::from(MetadataKey::Identifier) as char,
             KEY_SEPARATOR as char
         );
     }
     let _ = write!(
         out,
         "{}{kv}{}",
-        MetadataKey::PayloadType.byte() as char,
+        u8::from(MetadataKey::PayloadType) as char,
         payload.name()
     );
     out.push(METADATA_END);
@@ -379,7 +379,7 @@ fn list<T: AsRef<str>>(key: MetadataKey, items: &[T]) -> Option<String> {
     (!v.is_empty()).then(|| {
         format!(
             "{}{}{}",
-            key.byte() as char,
+            u8::from(key) as char,
             KEY_VALUE_SEPARATOR as char,
             v.join(&(LIST_SEPARATOR as char).to_string())
         )
@@ -392,7 +392,7 @@ pub fn write_query_reply(out: &mut Vec<u8>, id: &str, s: &NotificationSupport) {
         return;
     }
     let kv = KEY_VALUE_SEPARATOR as char;
-    let flag = |key: MetadataKey| format!("{}{kv}1", key.byte() as char);
+    let flag = |key: MetadataKey| format!("{}{kv}1", u8::from(key) as char);
     let urgencies: Vec<String> = s.urgencies.iter().map(u8::to_string).collect();
     let parts: Vec<Option<String>> = vec![
         list(MetadataKey::Actions, &s.actions),
@@ -400,7 +400,7 @@ pub fn write_query_reply(out: &mut Vec<u8>, id: &str, s: &NotificationSupport) {
         list(MetadataKey::Occasion, &s.when).or_else(|| {
             Some(format!(
                 "{}{kv}{}",
-                MetadataKey::Occasion.byte() as char,
+                u8::from(MetadataKey::Occasion) as char,
                 Occasion::Always.name()
             ))
         }),

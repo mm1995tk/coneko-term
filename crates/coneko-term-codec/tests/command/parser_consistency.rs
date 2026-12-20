@@ -66,13 +66,13 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
                 Ev::Esc(vec![d.set.designator_94()], d.final_byte)
             }
             Ev::Charset(charset::Command::Select(shift)) => match shift {
-                LockingShift::Ls0 => Ev::Control(C0::Si.byte()),
-                LockingShift::Ls1 => Ev::Control(C0::So.byte()),
-                LockingShift::Ls2 => Ev::Esc(vec![], IndependentControl::Ls2.byte()),
-                LockingShift::Ls3 => Ev::Esc(vec![], IndependentControl::Ls3.byte()),
+                LockingShift::Ls0 => Ev::Control(u8::from(C0::Si)),
+                LockingShift::Ls1 => Ev::Control(u8::from(C0::So)),
+                LockingShift::Ls2 => Ev::Esc(vec![], u8::from(IndependentControl::Ls2)),
+                LockingShift::Ls3 => Ev::Esc(vec![], u8::from(IndependentControl::Ls3)),
             },
-            Ev::Cursor(cursor::Command::Save) => Ev::Esc(vec![], EscFinal::Decsc.byte()),
-            Ev::Cursor(cursor::Command::Restore) => Ev::Esc(vec![], EscFinal::Decrc.byte()),
+            Ev::Cursor(cursor::Command::Save) => Ev::Esc(vec![], u8::from(EscFinal::Decsc)),
+            Ev::Cursor(cursor::Command::Restore) => Ev::Esc(vec![], u8::from(EscFinal::Decrc)),
             Ev::Cursor(cursor::Command::SaveSco) => {
                 csi_syntax(xterm::ControlSequence::Scosc.key(), vec![])
             }
@@ -86,25 +86,25 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
             Ev::Index(index::Command::NextLine) => Ev::Esc(vec![], C1::Nel.esc_final()),
             Ev::Index(index::Command::ReverseIndex) => Ev::Esc(vec![], C1::Ri.esc_final()),
             Ev::Index(index::Command::LineFeed(c)) => Ev::Control(match c {
-                index::Control::Lf => C0::Lf.byte(),
-                index::Control::Vt => C0::Vt.byte(),
-                index::Control::Ff => C0::Ff.byte(),
+                index::Control::Lf => u8::from(C0::Lf),
+                index::Control::Vt => u8::from(C0::Vt),
+                index::Control::Ff => u8::from(C0::Ff),
             }),
             Ev::Tab { op: TabOp::Set, .. } => Ev::Esc(vec![], C1::Hts.esc_final()),
             Ev::Tab { params, .. } => csi_syntax(ControlSequence::Tbc.key(), params),
             Ev::Edit { function, params } => csi_syntax(function.key(), params),
             Ev::Repeat { params, .. } => csi_syntax(ControlSequence::Rep.key(), params),
-            Ev::Terminal(terminal::Command::Bell) => Ev::Control(C0::Bel.byte()),
+            Ev::Terminal(terminal::Command::Bell) => Ev::Control(u8::from(C0::Bel)),
             Ev::Terminal(terminal::Command::FullReset) => {
-                Ev::Esc(vec![], IndependentControl::Ris.byte())
+                Ev::Esc(vec![], u8::from(IndependentControl::Ris))
             }
             Ev::Terminal(terminal::Command::AlignmentTest) => Ev::Esc(
                 vec![dec::HashFinal::INTERMEDIATE],
-                dec::HashFinal::Decaln.byte(),
+                u8::from(dec::HashFinal::Decaln),
             ),
-            Ev::Cursor(cursor::Command::Backspace) => Ev::Control(C0::Bs.byte()),
-            Ev::Cursor(cursor::Command::Tab) => Ev::Control(C0::Ht.byte()),
-            Ev::Cursor(cursor::Command::CarriageReturn) => Ev::Control(C0::Cr.byte()),
+            Ev::Cursor(cursor::Command::Backspace) => Ev::Control(u8::from(C0::Bs)),
+            Ev::Cursor(cursor::Command::Tab) => Ev::Control(u8::from(C0::Ht)),
+            Ev::Cursor(cursor::Command::CarriageReturn) => Ev::Control(u8::from(C0::Cr)),
             Ev::CursorMove {
                 function, params, ..
             } => Ev::Csi {
@@ -149,8 +149,8 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
             } => Ev::Esc(
                 vec![],
                 match k {
-                    Keypad::Application => EscFinal::Deckpam.byte(),
-                    Keypad::Numeric => EscFinal::Deckpnm.byte(),
+                    Keypad::Application => u8::from(EscFinal::Deckpam),
+                    Keypad::Numeric => u8::from(EscFinal::Deckpnm),
                 },
             ),
             Ev::Mode { op, params } => csi_syntax(

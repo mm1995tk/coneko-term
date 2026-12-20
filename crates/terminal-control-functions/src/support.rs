@@ -1,67 +1,50 @@
 //! 同じ形の値の型を作るマクロ。crate の中だけで使う。
 //!
-//! 手で書き写すと variant と変換の処理 が食い違いうるので、1 つの一覧から両方を作る。
+//! 手で書き写すと variant と変換の処理が食い違いうるので、1 つの一覧から両方を作る。
 
-/// 1 字で表すキーまたは値の型を作る。`byte()` と `from_byte()` を持たせる。
-macro_rules! byte_enum {
+macro_rules! integer_enum {
     (
+        $int:ident,
         $(#[$meta:meta])*
-        pub enum $name:ident { $($(#[$vmeta:meta])* $variant:ident = $byte:literal,)* }
-        $what:literal
+        pub enum $name:ident { $($(#[$vmeta:meta])* $variant:ident = $value:literal,)* }
     ) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        #[repr(u8)]
+        #[repr($int)]
         pub enum $name {
-            $($(#[$vmeta])* $variant = $byte,)*
+            $($(#[$vmeta])* $variant = $value,)*
         }
 
-        impl $name {
-            #[doc = concat!($what, "の字。")]
-            pub const fn byte(self) -> u8 {
-                self as u8
+        impl From<$name> for $int {
+            fn from(value: $name) -> Self {
+                value as $int
             }
+        }
 
-            #[doc = concat!("字に当たる", $what, "。ここで定義していない字なら `None`。")]
-            pub const fn from_byte(byte: u8) -> Option<Self> {
-                match byte {
-                    $($byte => Some(Self::$variant),)*
-                    _ => None,
+        impl TryFrom<$int> for $name {
+            type Error = $int;
+
+            fn try_from(value: $int) -> Result<Self, Self::Error> {
+                match value {
+                    $($value => Ok(Self::$variant),)*
+                    _ => Err(value),
                 }
             }
         }
     };
 }
 
-/// 数で表す値の型と、u32 との双方向の変換を作る。
+/// 1 字で表すキーや値と u8 との双方向の変換を作る。
+macro_rules! byte_enum {
+    ($($definition:tt)*) => {
+        integer_enum! { u8, $($definition)* }
+    };
+}
+
+/// 数で表す値と u32 との双方向の変換を作る。
 macro_rules! number_enum {
-    (
-        $(#[$meta:meta])*
-        pub enum $name:ident { $($(#[$vmeta:meta])* $variant:ident = $number:literal,)* }
-    ) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        #[repr(u32)]
-        pub enum $name {
-            $($(#[$vmeta])* $variant = $number,)*
-        }
-
-        impl From<$name> for u32 {
-            fn from(value: $name) -> Self {
-                value as u32
-            }
-        }
-
-        impl TryFrom<u32> for $name {
-            type Error = u32;
-
-            fn try_from(number: u32) -> Result<Self, Self::Error> {
-                match number {
-                    $($number => Ok(Self::$variant),)*
-                    _ => Err(number),
-                }
-            }
-        }
+    ($($definition:tt)*) => {
+        integer_enum! { u32, $($definition)* }
     };
 }
 

@@ -14,9 +14,9 @@ type Case<'a> = (Keys<'a>, Option<&'a [u8]>, &'a [u8]);
 // 画像の送信・表示・削除・アニメーションと返答で、キーの区切りと本文の境界を固定の列と比べる。
 #[test]
 fn graphics_sequences() {
-    let a = GeneralKey::Action.byte();
-    let i = ImageKey::ImageId.byte();
-    let number = ImageKey::ImageNumber.byte();
+    let a = u8::from(GeneralKey::Action);
+    let i = u8::from(ImageKey::ImageId);
+    let number = u8::from(ImageKey::ImageNumber);
     let error = [
         b'E',
         b'I',
@@ -30,8 +30,8 @@ fn graphics_sequences() {
     let cases: &[Case] = &[
         (
             &[
-                (a, &[Action::TransmitAndDisplay.byte()]),
-                (TransmissionKey::Format.byte(), b"100"),
+                (a, &[u8::from(Action::TransmitAndDisplay)]),
+                (u8::from(TransmissionKey::Format), b"100"),
                 (i, b"1"),
             ],
             Some(b"AAAA"),
@@ -39,25 +39,24 @@ fn graphics_sequences() {
         ),
         (
             &[
-                (a, &[Action::Put.byte()]),
+                (a, &[u8::from(Action::Put)]),
                 (i, b"1"),
-                (DisplayKey::CursorMovement.byte(), b"1"),
-                (DisplayKey::CellOffsetX.byte(), b"5"),
-                (DisplayKey::CellOffsetY.byte(), b"2"),
+                (u8::from(DisplayKey::CursorMovement), b"1"),
+                (u8::from(DisplayKey::CellOffsetX), b"5"),
+                (u8::from(DisplayKey::CellOffsetY), b"2"),
             ],
             None,
             b"\x1b_Ga=p,i=1,C=1,X=5,Y=2\x1b\\",
         ),
         (
             &[
-                (a, &[Action::Delete.byte()]),
+                (a, &[u8::from(Action::Delete)]),
                 (
-                    DeleteKey::Target.byte(),
-                    &[Delete {
+                    u8::from(DeleteKey::Target),
+                    &[u8::from(Delete {
                         target: DeleteTarget::All,
                         free: true,
-                    }
-                    .byte()],
+                    })],
                 ),
             ],
             None,
@@ -65,14 +64,13 @@ fn graphics_sequences() {
         ),
         (
             &[
-                (a, &[Action::Delete.byte()]),
+                (a, &[u8::from(Action::Delete)]),
                 (
-                    DeleteKey::Target.byte(),
-                    &[Delete {
+                    u8::from(DeleteKey::Target),
+                    &[u8::from(Delete {
                         target: DeleteTarget::Image,
                         free: false,
-                    }
-                    .byte()],
+                    })],
                 ),
                 (i, b"2"),
             ],
@@ -81,44 +79,47 @@ fn graphics_sequences() {
         ),
         (
             &[
-                (a, &[Action::Animate.byte()]),
+                (a, &[u8::from(Action::Animate)]),
                 (i, b"1"),
-                (AnimationKey::State.byte(), b"3"),
-                (AnimationKey::Loops.byte(), b"1"),
+                (u8::from(AnimationKey::State), b"3"),
+                (u8::from(AnimationKey::Loops), b"1"),
             ],
             None,
             b"\x1b_Ga=a,i=1,s=3,v=1\x1b\\",
         ),
         (
             &[
-                (a, &[Action::Frame.byte()]),
+                (a, &[u8::from(Action::Frame)]),
                 (i, b"1"),
-                (FrameKey::Gap.byte(), b"-1"),
-                (FrameKey::CompositionMode.byte(), b"1"),
+                (u8::from(FrameKey::Gap), b"-1"),
+                (u8::from(FrameKey::CompositionMode), b"1"),
             ],
             Some(b""),
             b"\x1b_Ga=f,i=1,z=-1,X=1;\x1b\\",
         ),
         (
             &[
-                (a, &[Action::Compose.byte()]),
+                (a, &[u8::from(Action::Compose)]),
                 (i, b"1"),
-                (CompositionKey::SourceFrame.byte(), b"1"),
-                (CompositionKey::DestinationFrame.byte(), b"2"),
-                (CompositionKey::CompositionMode.byte(), b"1"),
+                (u8::from(CompositionKey::SourceFrame), b"1"),
+                (u8::from(CompositionKey::DestinationFrame), b"2"),
+                (u8::from(CompositionKey::CompositionMode), b"1"),
             ],
             None,
             b"\x1b_Ga=c,i=1,r=1,c=2,C=1\x1b\\",
         ),
         (
             &[
-                (TransmissionKey::Medium.byte(), &[Medium::Direct.byte()]),
                 (
-                    TransmissionKey::Compression.byte(),
-                    &[Compression::Zlib.byte()],
+                    u8::from(TransmissionKey::Medium),
+                    &[u8::from(Medium::Direct)],
                 ),
-                (TransmissionKey::More.byte(), b"1"),
-                (GeneralKey::Quiet.byte(), b"2"),
+                (
+                    u8::from(TransmissionKey::Compression),
+                    &[u8::from(Compression::Zlib)],
+                ),
+                (u8::from(TransmissionKey::More), b"1"),
+                (u8::from(GeneralKey::Quiet), b"2"),
             ],
             Some(b"eJw="),
             b"\x1b_Gt=d,o=z,m=1,q=2;eJw=\x1b\\",
@@ -134,7 +135,7 @@ fn graphics_sequences() {
 
     for &(keys, body, expected) in cases {
         let mut bytes = vec![
-            C0::Esc.byte(),
+            u8::from(C0::Esc),
             C1::Apc.esc_final(),
             graphics::APC_IDENTIFIER,
         ];
@@ -149,7 +150,7 @@ fn graphics_sequences() {
             bytes.push(graphics::CONTROL_DATA_END);
             bytes.extend_from_slice(body);
         }
-        bytes.extend([C0::Esc.byte(), C1::St.esc_final()]);
+        bytes.extend([u8::from(C0::Esc), C1::St.esc_final()]);
         assert_eq!(bytes, expected);
     }
 }

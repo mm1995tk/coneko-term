@@ -143,14 +143,29 @@ mod test_support {
         }
     }
 
-    /// 全バイトで受理する集合と往復を確かめる。
-    pub(super) fn scan_bytes(expected: &[u8], from: fn(u8) -> Option<u8>) {
-        for b in 0..=255 {
-            let value = from(b);
-            assert_eq!(value.is_some(), expected.contains(&b), "{b}");
-            if let Some(value) = value {
-                assert_eq!(value, b);
+    /// 全バイトについて、既知の値は往復し、未知の値はエラーから元のバイトを取り出せることを確認する。
+    pub(super) fn bytes_of<T: TryFrom<u8, Error = u8> + Into<u8>>() -> [bool; 256] {
+        let mut defined = [false; 256];
+        for byte in 0..=u8::MAX {
+            match T::try_from(byte) {
+                Ok(value) => {
+                    assert_eq!(value.into(), byte);
+                    defined[byte as usize] = true;
+                }
+                Err(value) => assert_eq!(value, byte),
             }
+        }
+        defined
+    }
+
+    pub(super) fn check_bytes<T: TryFrom<u8, Error = u8> + Into<u8>>(expected: &[u8]) {
+        let defined = bytes_of::<T>();
+        for byte in 0..=u8::MAX {
+            assert_eq!(
+                defined[byte as usize],
+                expected.contains(&byte),
+                "{byte:#04x}"
+            );
         }
     }
 

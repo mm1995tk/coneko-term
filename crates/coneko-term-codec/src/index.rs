@@ -49,7 +49,7 @@ pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
 /// C0 の制御を行送りの命令にする（LF・VT・FF）。ほかの制御なら `None`。
 #[inline]
 pub fn from_control(byte: u8) -> Option<Command> {
-    match C0::from_byte(byte)? {
+    match C0::try_from(byte).ok()? {
         C0::Lf => Some(Command::LineFeed(Control::Lf)),
         C0::Vt => Some(Command::LineFeed(Control::Vt)),
         C0::Ff => Some(Command::LineFeed(Control::Ff)),

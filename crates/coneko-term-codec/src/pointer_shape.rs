@@ -53,7 +53,7 @@ impl<'a> Command<'a> {
         let (op, rest) = match text
             .as_bytes()
             .first()
-            .and_then(|&b| Operation::from_byte(b))
+            .and_then(|&b| Operation::try_from(b).ok())
         {
             Some(op) => (op, &text[1..]),
             None => (Operation::Set, text),
@@ -187,7 +187,7 @@ pub fn write_query_reply(
             out.push(NAME_SEPARATOR);
         }
         match answer {
-            Answer::Support(s) => out.push(s.byte()),
+            Answer::Support(s) => out.push(u8::from(s)),
             Answer::Shape(s) => out.extend_from_slice(s.name().as_bytes()),
             Answer::NoShape => out.extend_from_slice(NO_SHAPE.as_bytes()),
         }

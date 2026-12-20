@@ -2,128 +2,80 @@
 
 use crate::ecma35::GraphicSet;
 
-/// C0 制御文字（ECMA-48 5.2）。値は 1 バイトの表し方。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-#[non_exhaustive]
-pub enum C0 {
-    /// BEL（BELL、00/07、ECMA-48 8.3.3）。
-    Bel = 0x07,
-    /// BS（BACKSPACE、00/08、ECMA-48 8.3.5）。
-    Bs = 0x08,
-    /// HT（CHARACTER TABULATION、00/09、ECMA-48 8.3.60）。
-    Ht = 0x09,
-    /// LF（LINE FEED、00/10、ECMA-48 8.3.74）。
-    Lf = 0x0A,
-    /// VT（LINE TABULATION、00/11、ECMA-48 8.3.161）。
-    Vt = 0x0B,
-    /// FF（FORM FEED、00/12、ECMA-48 8.3.51）。
-    Ff = 0x0C,
-    /// CR（CARRIAGE RETURN、00/13、ECMA-48 8.3.15）。
-    Cr = 0x0D,
-    /// SO（SHIFT-OUT、00/14、ECMA-48 8.3.126）。7 ビットの環境での LS1。
-    So = 0x0E,
-    /// SI（SHIFT-IN、00/15、ECMA-48 8.3.119）。7 ビットの環境での LS0。
-    Si = 0x0F,
-    /// ESC（ESCAPE、01/11、ECMA-48 8.3.48）。エスケープシーケンスの始まり。
-    Esc = 0x1B,
-    /// CAN（CANCEL、01/08、ECMA-48 8.3.6）。途中のシーケンスや制御文字列を取り消す。
-    Can = 0x18,
-    /// SUB（SUBSTITUTE、01/10、ECMA-48 8.3.148）。誤りのある字の代わりに入れる。端末では CAN と同じく取り消す。
-    Sub = 0x1A,
+byte_enum! {
+    /// C0 制御文字（ECMA-48 5.2）。値は 1 バイトの表し方。
+    #[non_exhaustive]
+    pub enum C0 {
+        /// BEL（BELL、00/07、ECMA-48 8.3.3）。
+        Bel = 0x07,
+        /// BS（BACKSPACE、00/08、ECMA-48 8.3.5）。
+        Bs = 0x08,
+        /// HT（CHARACTER TABULATION、00/09、ECMA-48 8.3.60）。
+        Ht = 0x09,
+        /// LF（LINE FEED、00/10、ECMA-48 8.3.74）。
+        Lf = 0x0A,
+        /// VT（LINE TABULATION、00/11、ECMA-48 8.3.161）。
+        Vt = 0x0B,
+        /// FF（FORM FEED、00/12、ECMA-48 8.3.51）。
+        Ff = 0x0C,
+        /// CR（CARRIAGE RETURN、00/13、ECMA-48 8.3.15）。
+        Cr = 0x0D,
+        /// SO（SHIFT-OUT、00/14、ECMA-48 8.3.126）。7 ビットの環境での LS1。
+        So = 0x0E,
+        /// SI（SHIFT-IN、00/15、ECMA-48 8.3.119）。7 ビットの環境での LS0。
+        Si = 0x0F,
+        /// ESC（ESCAPE、01/11、ECMA-48 8.3.48）。エスケープシーケンスの始まり。
+        Esc = 0x1B,
+        /// CAN（CANCEL、01/08、ECMA-48 8.3.6）。途中のシーケンスや制御文字列を取り消す。
+        Can = 0x18,
+        /// SUB（SUBSTITUTE、01/10、ECMA-48 8.3.148）。誤りのある字の代わりに入れる。端末では CAN と同じく取り消す。
+        Sub = 0x1A,
+    }
 }
 
 /// DEL（DELETE、07/15）。ECMA-48 では制御機能として扱わず、本文から削除された（ECMA-48 F.8.1）。
 /// ISO/IEC 646 の 6.5 で決まる。端末が読み捨てる字として使い続けるため、ここに置く。
 pub const DEL: u8 = 0x7F;
 
-impl C0 {
-    /// この制御文字のバイト。
-    pub const fn byte(self) -> u8 {
-        self as u8
+byte_enum! {
+    /// C1 制御文字（ECMA-48 5.3）。値は 8 ビットでの 1 バイトの表し方。
+    ///
+    /// 7 ビットでは `ESC Fe`（Fe = 値 − 0x40、04/00〜05/15）で表す（ECMA-48 5.3）。
+    #[non_exhaustive]
+    pub enum C1 {
+        /// NEL（NEXT LINE、08/05 または `ESC E`、ECMA-48 8.3.86）。
+        Nel = 0x85,
+        /// HTS（CHARACTER TABULATION SET、08/08 または `ESC H`、ECMA-48 8.3.62）。
+        Hts = 0x88,
+        /// RI（REVERSE LINE FEED、08/13 または `ESC M`、ECMA-48 8.3.104）。
+        Ri = 0x8D,
+        /// DCS（DEVICE CONTROL STRING、09/00 または `ESC P`、ECMA-48 8.3.27）。ST までが制御文字列。
+        Dcs = 0x90,
+        /// SOS（START OF STRING、09/08 または `ESC X`、ECMA-48 8.3.128）。ST までが文字列。
+        Sos = 0x98,
+        /// CSI（CONTROL SEQUENCE INTRODUCER、09/11 または `ESC [`、ECMA-48 8.3.16）。制御シーケンスの始まり。
+        Csi = 0x9B,
+        /// ST（STRING TERMINATOR、09/12 または `ESC \`、ECMA-48 8.3.143）。OSC などの制御文字列を終える。
+        St = 0x9C,
+        /// OSC（OPERATING SYSTEM COMMAND、09/13 または `ESC ]`、ECMA-48 8.3.89）。ST までが制御文字列。
+        Osc = 0x9D,
+        /// PM（PRIVACY MESSAGE、09/14 または `ESC ^`、ECMA-48 8.3.94）。ST までが制御文字列。
+        Pm = 0x9E,
+        /// APC（APPLICATION PROGRAM COMMAND、09/15 または `ESC _`、ECMA-48 8.3.2）。ST までが制御文字列。
+        Apc = 0x9F,
     }
-
-    /// バイトに当たる制御文字。ここで定義していない値なら `None`。
-    pub const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0x07 => Some(Self::Bel),
-            0x08 => Some(Self::Bs),
-            0x09 => Some(Self::Ht),
-            0x0A => Some(Self::Lf),
-            0x0B => Some(Self::Vt),
-            0x0C => Some(Self::Ff),
-            0x0D => Some(Self::Cr),
-            0x0E => Some(Self::So),
-            0x0F => Some(Self::Si),
-            0x18 => Some(Self::Can),
-            0x1A => Some(Self::Sub),
-            0x1B => Some(Self::Esc),
-            _ => None,
-        }
-    }
-}
-
-/// C1 制御文字（ECMA-48 5.3）。値は 8 ビットでの 1 バイトの表し方。
-///
-/// 7 ビットでは `ESC Fe`（Fe = 値 − 0x40、04/00〜05/15）で表す（ECMA-48 5.3）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-#[non_exhaustive]
-pub enum C1 {
-    /// NEL（NEXT LINE、08/05 または `ESC E`、ECMA-48 8.3.86）。
-    Nel = 0x85,
-    /// HTS（CHARACTER TABULATION SET、08/08 または `ESC H`、ECMA-48 8.3.62）。
-    Hts = 0x88,
-    /// RI（REVERSE LINE FEED、08/13 または `ESC M`、ECMA-48 8.3.104）。
-    Ri = 0x8D,
-    /// DCS（DEVICE CONTROL STRING、09/00 または `ESC P`、ECMA-48 8.3.27）。ST までが制御文字列。
-    Dcs = 0x90,
-    /// SOS（START OF STRING、09/08 または `ESC X`、ECMA-48 8.3.128）。ST までが文字列。
-    Sos = 0x98,
-    /// CSI（CONTROL SEQUENCE INTRODUCER、09/11 または `ESC [`、ECMA-48 8.3.16）。制御シーケンスの始まり。
-    Csi = 0x9B,
-    /// ST（STRING TERMINATOR、09/12 または `ESC \`、ECMA-48 8.3.143）。OSC などの制御文字列を終える。
-    St = 0x9C,
-    /// OSC（OPERATING SYSTEM COMMAND、09/13 または `ESC ]`、ECMA-48 8.3.89）。ST までが制御文字列。
-    Osc = 0x9D,
-    /// PM（PRIVACY MESSAGE、09/14 または `ESC ^`、ECMA-48 8.3.94）。ST までが制御文字列。
-    Pm = 0x9E,
-    /// APC（APPLICATION PROGRAM COMMAND、09/15 または `ESC _`、ECMA-48 8.3.2）。ST までが制御文字列。
-    Apc = 0x9F,
 }
 
 impl C1 {
-    /// 8 ビットでの 1 バイトの表し方。
-    pub const fn byte(self) -> u8 {
-        self as u8
-    }
-
-    /// 8 ビットのバイトに当たる制御文字。ここで定義していない値なら `None`。
-    pub const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0x85 => Some(Self::Nel),
-            0x88 => Some(Self::Hts),
-            0x8D => Some(Self::Ri),
-            0x90 => Some(Self::Dcs),
-            0x98 => Some(Self::Sos),
-            0x9B => Some(Self::Csi),
-            0x9C => Some(Self::St),
-            0x9D => Some(Self::Osc),
-            0x9E => Some(Self::Pm),
-            0x9F => Some(Self::Apc),
-            _ => None,
-        }
-    }
-
     /// 7 ビットの表し方 `ESC Fe` の Fe。
     pub const fn esc_final(self) -> u8 {
-        self.byte() - 0x40
+        self as u8 - 0x40
     }
 
     /// `ESC Fe` の Fe に当たる制御文字。ここで定義していない値なら `None`。
-    pub const fn from_esc_final(byte: u8) -> Option<Self> {
+    pub fn from_esc_final(byte: u8) -> Option<Self> {
         match byte {
-            0x40..=0x5F => Self::from_byte(byte + 0x40),
+            0x40..=0x5F => Self::try_from(byte + 0x40).ok(),
             _ => None,
         }
     }
@@ -159,35 +111,18 @@ pub mod sequence_byte {
     pub const FINAL_LAST: u8 = 0x7E;
 }
 
-/// 独立した制御機能（ECMA-48 5.5）。`ESC Fs` の Fs（06/00〜07/14）の値。
-///
-/// Fe（C1 の 7 ビットでの表し方）と Fp（私用）は置かない（crate の説明の「置き場」を参照）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-#[non_exhaustive]
-pub enum IndependentControl {
-    /// RIS（RESET TO INITIAL STATE、`ESC 06/03`、ECMA-48 8.3.105）。
-    Ris = 0x63,
-    /// LS2（LOCKING-SHIFT TWO、`ESC 06/14`、ECMA-48 8.3.78）。
-    Ls2 = 0x6E,
-    /// LS3（LOCKING-SHIFT THREE、`ESC 06/15`、ECMA-48 8.3.80）。
-    Ls3 = 0x6F,
-}
-
-impl IndependentControl {
-    /// `ESC` のあとに続く終端バイト。
-    pub const fn byte(self) -> u8 {
-        self as u8
-    }
-
-    /// 終端バイトに当たる制御機能。ここで定義していない値なら `None`。
-    pub const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0x63 => Some(Self::Ris),
-            0x6E => Some(Self::Ls2),
-            0x6F => Some(Self::Ls3),
-            _ => None,
-        }
+byte_enum! {
+    /// 独立した制御機能（ECMA-48 5.5）。`ESC Fs` の Fs（06/00〜07/14）の値。
+    ///
+    /// Fe（C1 の 7 ビットでの表し方）と Fp（私用）は置かない（crate の説明の「置き場」を参照）。
+    #[non_exhaustive]
+    pub enum IndependentControl {
+        /// RIS（RESET TO INITIAL STATE、`ESC 06/03`、ECMA-48 8.3.105）。
+        Ris = 0x63,
+        /// LS2（LOCKING-SHIFT TWO、`ESC 06/14`、ECMA-48 8.3.78）。
+        Ls2 = 0x6E,
+        /// LS3（LOCKING-SHIFT THREE、`ESC 06/15`、ECMA-48 8.3.80）。
+        Ls3 = 0x6F,
     }
 }
 
@@ -436,55 +371,35 @@ number_enum! {
     }
 }
 
-/// SGR の 30〜37・40〜47 で選ぶ 8 つの色（ECMA-48 8.3.117）。値は 30 や 40 からの差。
-///
-/// 色の名前だけを表す。実際にどの色で描くか（パレットの中身）は端末が決める。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum Colour {
-    /// 黒（30・40）。
-    Black = 0,
-    /// 赤（31・41）。
-    Red = 1,
-    /// 緑（32・42）。
-    Green = 2,
-    /// 黄（33・43）。
-    Yellow = 3,
-    /// 青（34・44）。
-    Blue = 4,
-    /// マゼンタ（35・45）。
-    Magenta = 5,
-    /// シアン（36・46）。
-    Cyan = 6,
-    /// 白（37・47）。
-    White = 7,
+byte_enum! {
+    /// SGR の 30〜37・40〜47 で選ぶ 8 つの色（ECMA-48 8.3.117）。値は 30 や 40 からの差。
+    ///
+    /// 色の名前だけを表す。実際にどの色で描くか（パレットの中身）は端末が決める。
+    pub enum Colour {
+        /// 黒（30・40）。
+        Black = 0,
+        /// 赤（31・41）。
+        Red = 1,
+        /// 緑（32・42）。
+        Green = 2,
+        /// 黄（33・43）。
+        Yellow = 3,
+        /// 青（34・44）。
+        Blue = 4,
+        /// マゼンタ（35・45）。
+        Magenta = 5,
+        /// シアン（36・46）。
+        Cyan = 6,
+        /// 白（37・47）。
+        White = 7,
+    }
 }
 
 impl Colour {
-    /// 30 や 40 からの差（0〜7）。
-    pub const fn index(self) -> u8 {
-        self as u8
-    }
-
-    /// 差（0〜7）に当たる色。範囲の外なら `None`。
-    pub const fn from_index(index: u8) -> Option<Self> {
-        match index {
-            0 => Some(Self::Black),
-            1 => Some(Self::Red),
-            2 => Some(Self::Green),
-            3 => Some(Self::Yellow),
-            4 => Some(Self::Blue),
-            5 => Some(Self::Magenta),
-            6 => Some(Self::Cyan),
-            7 => Some(Self::White),
-            _ => None,
-        }
-    }
-
     /// `base`〜`base + 7` の値に当たる色。範囲の外なら `None`。
-    pub(crate) const fn from_offset(param: u32, base: u32) -> Option<Self> {
+    pub(crate) fn from_offset(param: u32, base: u32) -> Option<Self> {
         if param >= base && param - base < 8 {
-            Self::from_index((param - base) as u8)
+            Self::try_from((param - base) as u8).ok()
         } else {
             None
         }
@@ -570,17 +485,17 @@ impl Sgr {
             Self::PositiveImage => 27,
             Self::Revealed => 28,
             Self::NotCrossedOut => 29,
-            Self::Foreground(c) => 30 + c.index() as u32,
+            Self::Foreground(c) => 30 + c as u32,
             Self::ForegroundT416 => 38,
             Self::DefaultForeground => 39,
-            Self::Background(c) => 40 + c.index() as u32,
+            Self::Background(c) => 40 + c as u32,
             Self::BackgroundT416 => 48,
             Self::DefaultBackground => 49,
         }
     }
 
     /// パラメーターの値に当たる属性。ここで定義していない値なら `None`。
-    pub const fn from_param(param: u32) -> Option<Self> {
+    pub fn from_param(param: u32) -> Option<Self> {
         if let Some(c) = Colour::from_offset(param, 30) {
             return Some(Self::Foreground(c));
         }
@@ -689,7 +604,7 @@ mod tests {
             (0x1B, C0::Esc),
         ];
         for (byte, value) in cases {
-            assert_eq!(value.byte(), byte);
+            assert_eq!(u8::from(value), byte);
             assert!((0x00..=0x1F).contains(&byte));
         }
         for byte in 0..=u8::MAX {
@@ -697,7 +612,7 @@ mod tests {
                 .iter()
                 .find(|(b, _)| *b == byte)
                 .map(|&(_, value)| value);
-            assert_eq!(C0::from_byte(byte), expected, "{byte:#04x}");
+            assert_eq!(C0::try_from(byte), expected.ok_or(byte), "{byte:#04x}");
         }
     }
 
@@ -709,7 +624,7 @@ mod tests {
             (b'o', IndependentControl::Ls3),
         ];
         for (byte, value) in cases {
-            assert_eq!(value.byte(), byte);
+            assert_eq!(u8::from(value), byte);
             assert!((0x60..=0x7E).contains(&byte));
         }
         for byte in 0..=u8::MAX {
@@ -717,7 +632,11 @@ mod tests {
                 .iter()
                 .find(|(b, _)| *b == byte)
                 .map(|&(_, value)| value);
-            assert_eq!(IndependentControl::from_byte(byte), expected, "{byte:#04x}");
+            assert_eq!(
+                IndependentControl::try_from(byte),
+                expected.ok_or(byte),
+                "{byte:#04x}"
+            );
         }
     }
 
@@ -727,10 +646,10 @@ mod tests {
         use super::{sequence_byte as sb, C1, DEL};
         assert_eq!(
             [
-                C0::Can.byte(),
-                C0::Sub.byte(),
-                C0::Esc.byte(),
-                C0::Bel.byte(),
+                u8::from(C0::Can),
+                u8::from(C0::Sub),
+                u8::from(C0::Esc),
+                u8::from(C0::Bel),
                 DEL
             ],
             [0x18, 0x1A, 0x1B, 0x07, 0x7F]
@@ -751,15 +670,15 @@ mod tests {
         // 8 ビットでの表し方。
         assert_eq!(
             [
-                C1::Dcs.byte(),
-                C1::Sos.byte(),
-                C1::Csi.byte(),
-                C1::Pm.byte(),
-                C1::Apc.byte()
+                u8::from(C1::Dcs),
+                u8::from(C1::Sos),
+                u8::from(C1::Csi),
+                u8::from(C1::Pm),
+                u8::from(C1::Apc)
             ],
             [0x90, 0x98, 0x9B, 0x9E, 0x9F]
         );
-        assert_eq!(C1::from_byte(0x9B), Some(C1::Csi));
+        assert_eq!(C1::try_from(0x9B), Ok(C1::Csi));
         assert_eq!(C1::from_esc_final(b'['), Some(C1::Csi));
         assert_eq!(C1::from_esc_final(b'\\'), Some(C1::St));
         // バイトの範囲。
@@ -794,16 +713,19 @@ mod tests {
 
     #[test]
     fn c1_bytes() {
-        assert_eq!(b"\x1bE", &[C0::Esc.byte(), C1::Nel.esc_final()]);
-        assert_eq!(b"\x1bH", &[C0::Esc.byte(), C1::Hts.esc_final()]);
-        assert_eq!(b"\x1bM", &[C0::Esc.byte(), C1::Ri.esc_final()]);
-        assert_eq!(b"\x1bc", &[C0::Esc.byte(), IndependentControl::Ris.byte()]);
-        assert_eq!(C1::Nel.byte(), 0x85);
-        assert_eq!(C1::Hts.byte(), 0x88);
-        assert_eq!(C1::Ri.byte(), 0x8D);
+        assert_eq!(b"\x1bE", &[u8::from(C0::Esc), C1::Nel.esc_final()]);
+        assert_eq!(b"\x1bH", &[u8::from(C0::Esc), C1::Hts.esc_final()]);
+        assert_eq!(b"\x1bM", &[u8::from(C0::Esc), C1::Ri.esc_final()]);
+        assert_eq!(
+            b"\x1bc",
+            &[u8::from(C0::Esc), u8::from(IndependentControl::Ris)]
+        );
+        assert_eq!(u8::from(C1::Nel), 0x85);
+        assert_eq!(u8::from(C1::Hts), 0x88);
+        assert_eq!(u8::from(C1::Ri), 0x8D);
         for b in 0u8..=255 {
             assert_eq!(
-                C1::from_byte(b).is_some(),
+                C1::try_from(b).is_ok(),
                 [0x85, 0x88, 0x8D, 0x90, 0x98, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F].contains(&b)
             );
             assert_eq!(C1::from_esc_final(b).is_some(), b"EHMP[X\\]^_".contains(&b));
@@ -822,11 +744,11 @@ mod tests {
         ] {
             assert!((0x40..=0x5F).contains(&x.esc_final()));
             assert_eq!(C1::from_esc_final(x.esc_final()), Some(x));
-            assert_eq!(C1::from_byte(x.byte()), Some(x));
+            assert_eq!(C1::try_from(u8::from(x)), Ok(x));
         }
         // 8 ビットの OSC と ST。
-        assert_eq!(C1::Osc.byte(), 0x9D);
-        assert_eq!(C1::St.byte(), 0x9C);
+        assert_eq!(u8::from(C1::Osc), 0x9D);
+        assert_eq!(u8::from(C1::St), 0x9C);
         assert_eq!(C1::Osc.esc_final(), b']');
         assert_eq!(C1::St.esc_final(), b'\\');
     }
@@ -952,10 +874,7 @@ mod tests {
     fn sgr_colours() {
         assert_eq!(Sgr::from_param(31), Some(Sgr::Foreground(Colour::Red)));
         assert_eq!(Sgr::from_param(47), Some(Sgr::Background(Colour::White)));
-        assert_eq!(Colour::from_index(8), None);
-        for i in 0..8u8 {
-            assert_eq!(Colour::from_index(i).unwrap().index(), i);
-        }
+        crate::test_support::check_bytes::<Colour>(&[0, 1, 2, 3, 4, 5, 6, 7]);
         for colour in [
             Colour::Black,
             Colour::Red,
@@ -966,7 +885,7 @@ mod tests {
             Colour::Cyan,
             Colour::White,
         ] {
-            assert_eq!(Colour::from_index(colour.index()), Some(colour));
+            assert_eq!(Colour::try_from(u8::from(colour)), Ok(colour));
             for x in [Sgr::Foreground(colour), Sgr::Background(colour)] {
                 assert_eq!(Sgr::from_param(x.param()), Some(x));
             }

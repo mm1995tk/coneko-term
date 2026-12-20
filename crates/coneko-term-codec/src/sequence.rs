@@ -22,7 +22,7 @@ pub(crate) fn first_param(params: &Params) -> u32 {
 
 /// 返答の CSI を書く。`params` を `;` で区切って並べる。
 pub(crate) fn write_csi(out: &mut Vec<u8>, key: CsiKey, params: impl IntoIterator<Item = u64>) {
-    out.extend_from_slice(&[C0::Esc.byte(), C1::Csi.esc_final()]);
+    out.extend_from_slice(&[u8::from(C0::Esc), C1::Csi.esc_final()]);
     if let Some(marker) = key.private_marker {
         out.push(marker);
     }
@@ -65,7 +65,7 @@ pub(crate) fn write_csi_groups<G: AsRef<[u64]>>(
     key: CsiKey,
     groups: impl IntoIterator<Item = G>,
 ) {
-    out.extend_from_slice(&[C0::Esc.byte(), C1::Csi.esc_final()]);
+    out.extend_from_slice(&[u8::from(C0::Esc), C1::Csi.esc_final()]);
     if let Some(marker) = key.private_marker {
         out.push(marker);
     }

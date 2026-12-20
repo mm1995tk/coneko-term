@@ -76,7 +76,7 @@ pub struct Meta {
 impl Meta {
     fn parse(meta: &str) -> Option<Meta> {
         let mut m = Meta {
-            kind: EventType::AcceptDrops.byte() as char,
+            kind: u8::from(EventType::AcceptDrops) as char,
             kind_given: false,
             more: false,
             id: 0,
@@ -91,7 +91,7 @@ impl Meta {
                 continue;
             };
             let key = match k.as_bytes() {
-                [b] => MetadataKey::from_byte(*b),
+                [b] => MetadataKey::try_from(*b).ok(),
                 _ => None,
             };
             let int = || v.parse::<i64>().ok().and_then(|n| i32::try_from(n).ok());
@@ -119,7 +119,7 @@ impl Meta {
 
     /// `t` を規格の値として読む。知らない字なら `None`。
     pub fn event_type(&self) -> Option<EventType> {
-        u8::try_from(self.kind).ok().and_then(EventType::from_byte)
+        EventType::try_from(u8::try_from(self.kind).ok()?).ok()
     }
 
     /// データを運ぶ出来事（`t=p`・`t=e`・`t=k`）か。分けて送る上限と、上限を超えたときにドラッグを止めるかが違う。

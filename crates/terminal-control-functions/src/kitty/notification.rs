@@ -56,7 +56,6 @@ byte_enum! {
         /// `w`。自動で閉じるまでのミリ秒（[`MIN_TIMEOUT`] 以上）。省略は [`TIMEOUT_SYSTEM`]。
         Timeout = b'w',
     }
-    "キー"
 }
 
 name_enum! {
@@ -180,15 +179,13 @@ pub const fn is_identifier_byte(byte: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::check_bytes;
     use crate::test_support::check_names;
     use crate::test_support::check_numbers;
-    use crate::test_support::scan_bytes;
 
     #[test]
     fn bytes_match_the_fixed_lists() {
-        scan_bytes(b"acdefginopstuw", |b| {
-            MetadataKey::from_byte(b).map(MetadataKey::byte)
-        });
+        check_bytes::<MetadataKey>(b"acdefginopstuw");
     }
 
     #[test]

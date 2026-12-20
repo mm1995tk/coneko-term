@@ -35,7 +35,7 @@ impl DropRequest {
 
 fn key(out: &mut Vec<u8>, key: MetadataKey, value: i64) {
     out.push(KEY_SEPARATOR);
-    out.push(key.byte());
+    out.push(u8::from(key));
     out.push(KEY_VALUE_SEPARATOR);
     let _ = write!(out, "{value}");
 }
@@ -52,9 +52,9 @@ fn packet(
     osc::write_start(out);
     let _ = write!(out, "{}", u32::from(KittyOsc::DragAndDrop));
     out.push(METADATA_END);
-    out.push(MetadataKey::EventType.byte());
+    out.push(u8::from(MetadataKey::EventType));
     out.push(KEY_VALUE_SEPARATOR);
-    out.push(kind.byte());
+    out.push(u8::from(kind));
     keys(out);
     if let Some(more) = more {
         key(out, MetadataKey::More, u32::from(more).into());

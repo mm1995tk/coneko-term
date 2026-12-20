@@ -10,69 +10,69 @@ fn charset_sequences() {
     assert_eq!(
         &b"\x1b)0"[..],
         &[
-            C0::Esc.byte(),
+            u8::from(C0::Esc),
             GraphicSet::G1.designator_94(),
-            Charset94::DecSpecialGraphics.final_byte(),
+            u8::from(Charset94::DecSpecialGraphics),
         ]
     );
     assert_eq!(
         &b"\x1b(0"[..],
         &[
-            C0::Esc.byte(),
+            u8::from(C0::Esc),
             GraphicSet::G0.designator_94(),
-            Charset94::DecSpecialGraphics.final_byte(),
+            u8::from(Charset94::DecSpecialGraphics),
         ]
     );
     assert_eq!(
         &b"\x1b(B"[..],
         &[
-            C0::Esc.byte(),
+            u8::from(C0::Esc),
             GraphicSet::G0.designator_94(),
-            Charset94::Ascii.final_byte(),
+            u8::from(Charset94::Ascii),
         ]
     );
     assert_eq!(
         &b"\x1b(A"[..],
         &[
-            C0::Esc.byte(),
+            u8::from(C0::Esc),
             GraphicSet::G0.designator_94(),
-            Charset94::Uk.final_byte(),
+            u8::from(Charset94::Uk),
         ]
     );
     assert_eq!(
         &b"\x1b*B"[..],
         &[
-            C0::Esc.byte(),
+            u8::from(C0::Esc),
             GraphicSet::G2.designator_94(),
-            Charset94::Ascii.final_byte(),
+            u8::from(Charset94::Ascii),
         ]
     );
     assert_eq!(
         &b"\x1b+A"[..],
         &[
-            C0::Esc.byte(),
+            u8::from(C0::Esc),
             GraphicSet::G3.designator_94(),
-            Charset94::Uk.final_byte(),
+            u8::from(Charset94::Uk),
         ]
     );
     assert_eq!(
         &b"\x1bn"[..],
-        &[C0::Esc.byte(), IndependentControl::Ls2.byte()]
+        &[u8::from(C0::Esc), u8::from(IndependentControl::Ls2)]
     );
     assert_eq!(
         &b"\x1bo"[..],
-        &[C0::Esc.byte(), IndependentControl::Ls3.byte()]
+        &[u8::from(C0::Esc), u8::from(IndependentControl::Ls3)]
     );
     assert_eq!(
         &b"\x1b7"[..],
-        &[C0::Esc.byte(), dec::EscFinal::Decsc.byte()]
+        &[u8::from(C0::Esc), u8::from(dec::EscFinal::Decsc)]
     );
     assert_eq!(
         &b"\x1b8"[..],
-        &[C0::Esc.byte(), dec::EscFinal::Decrc.byte()]
+        &[u8::from(C0::Esc), u8::from(dec::EscFinal::Decrc)]
     );
-    assert_eq!(&b"\x0e"[..], &[C0::So.byte()]);
-    assert_eq!(&b"\x0f"[..], &[C0::Si.byte()]);
+    assert_eq!(&b"\x0e"[..], &[u8::from(C0::So)]);
+    assert_eq!(&b"\x0f"[..], &[u8::from(C0::Si)]);
 }
 
 // ECMA-48、DEC、xterm の CSI で、私用の印と中間バイトがパラメーターの正しい側に並ぶことを確かめる。
@@ -151,7 +151,7 @@ fn csi_sequences() {
         (ecma48::ControlSequence::Ech.key(), b"3", b"\x1b[3X"),
     ];
     for &(key, params, expected) in cases {
-        let mut bytes = vec![C0::Esc.byte(), C1::Csi.esc_final()];
+        let mut bytes = vec![u8::from(C0::Esc), C1::Csi.esc_final()];
         bytes.extend(key.private_marker);
         bytes.extend_from_slice(params);
         bytes.extend(key.intermediate);
@@ -231,32 +231,32 @@ fn osc_sequences() {
         ),
         (
             u32::from(finalterm::OperatingSystemCommand::SemanticPrompt),
-            &[M::PromptStart.byte()],
+            &[u8::from(M::PromptStart)],
             End::Bel,
             b"\x1b]133;A\x07",
         ),
         (
             u32::from(finalterm::OperatingSystemCommand::SemanticPrompt),
-            &[M::CommandExecuted.byte()],
+            &[u8::from(M::CommandExecuted)],
             End::St,
             b"\x1b]133;C\x1b\\",
         ),
     ];
     for &(number, body, end, expected) in cases {
-        let mut bytes = vec![C0::Esc.byte(), C1::Osc.esc_final()];
+        let mut bytes = vec![u8::from(C0::Esc), C1::Osc.esc_final()];
         bytes.extend_from_slice(number.to_string().as_bytes());
         bytes.push(b';');
         bytes.extend_from_slice(body);
         match end {
-            End::Bel => bytes.push(C0::Bel.byte()),
-            End::St => bytes.extend([C0::Esc.byte(), C1::St.esc_final()]),
+            End::Bel => bytes.push(u8::from(C0::Bel)),
+            End::St => bytes.extend([u8::from(C0::Esc), C1::St.esc_final()]),
         }
         assert_eq!(bytes, expected);
     }
 
     // 本文を省略した場合は区切りのセミコロンも省く。
-    let mut bytes = vec![C0::Esc.byte(), C1::Osc.esc_final()];
+    let mut bytes = vec![u8::from(C0::Esc), C1::Osc.esc_final()];
     bytes.extend_from_slice(u32::from(X::ResetForegroundColour).to_string().as_bytes());
-    bytes.push(C0::Bel.byte());
+    bytes.push(u8::from(C0::Bel));
     assert_eq!(bytes, b"\x1b]110\x07");
 }
