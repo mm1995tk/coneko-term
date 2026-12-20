@@ -17,23 +17,24 @@
 //! - `t`: ちょうど 1 字。0 字か 2 字以上ならパケットを読まない。知らない字もそのまま持つ。
 //! - 同じキーが何度もあれば後のものを読み、`=` の無い項目と知らないキーは読み飛ばす。
 
-use std::io::Write as _;
+mod parse;
+mod payload;
+mod write;
 
 use terminal_control_functions::kitty::dnd::{
-    DropOperation, FinishOutcome, ImageFormat, MetadataKey, More, OfferEvent, OfferedOperations,
-    ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, ENTRY_FILE, ENTRY_SYMLINK, ERROR_SEPARATOR, ERROR_UNKNOWN,
-    KEY_SEPARATOR, KEY_VALUE_SEPARATOR, LEFT_WINDOW, MAX_CHUNK_ENCODED_BYTES, METADATA_END,
-    MIME_SEPARATOR, OPACITY_SCALE, REMOTE_SOURCE_X, START_DRAG_X, STATUS_OK, URI_LIST_MIME,
+    DropOperation, ImageFormat, OfferedOperations, ENTRY_FILE, ENTRY_SYMLINK, ERROR_UNKNOWN,
+    LEFT_WINDOW, OPACITY_SCALE,
 };
-use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
 pub use crate::osc::Terminator;
-use crate::{base64, osc};
+pub use parse::{from_osc, Command, Meta, Packet};
+pub use payload::{decode, error_payload, is_uri_list, join_mime_types, mime_types};
 /// `t` の値（[`Meta::event_type`]）と、`t=o` の `x` の値（[`Meta::offer_switch`]）。
 pub use terminal_control_functions::kitty::dnd::{EventType, OfferSwitch};
-
-/// 分けて送る生のデータの大きさ（base64 にすると、1 パケットの上限ちょうどになる）。
-const RAW_CHUNK: usize = MAX_CHUNK_ENCODED_BYTES / 4 * 3;
+pub use write::{
+    write_drag_error, write_drag_gesture, write_drag_notice, write_drag_started, write_drop_data,
+    write_drop_error, write_drop_position, write_query_reply, write_remote_request,
+};
 
 /// ドラッグの位置。セルは左上が (0, 0)。画素は左上からのずれ。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -208,49 +209,6 @@ pub struct RejectedRequest {
     pub pixel_y: Option<i32>,
 }
 
-impl DropRequest {
-    /// `t=r` のメタデータから頼みを組む。データの頼みでなく、ドロップの終わり（`x` も `Y` も無い）なら
-    /// `None`。頼みとして組めなければ `Some(Err(…))`。
-    pub fn from_meta(meta: &Meta) -> Option<Result<DropRequest, RejectedRequest>> {
-        if meta.x.is_none() && meta.pixel_y.is_none() {
-            return None;
-        }
-        let positive = |n: Option<i32>| n.and_then(|n| u32::try_from(n).ok()).filter(|&n| n >= 1);
-        let handle = meta.pixel_y.map(|h| u32::try_from(h).unwrap_or(u32::MAX));
-        let req = match (handle, meta.x, meta.y) {
-            (Some(handle), None, _) => Some(DropRequest::DirClose { handle }),
-            (Some(handle), Some(_), _) => {
-                positive(meta.x).map(|index| DropRequest::DirEntry { handle, index })
-            }
-            (None, Some(_), Some(_)) => positive(meta.x)
-                .zip(positive(meta.y))
-                .map(|(index, sub_index)| DropRequest::Entry { index, sub_index }),
-            (None, Some(_), None) => positive(meta.x).map(|index| DropRequest::Data { index }),
-            (None, None, _) => None,
-        };
-        Some(req.ok_or(RejectedRequest {
-            x: meta.x,
-            y: meta.y,
-            pixel_y: meta.pixel_y,
-        }))
-    }
-
-    fn write_keys(&self, out: &mut Vec<u8>) {
-        match *self {
-            DropRequest::Data { index } => key(out, MetadataKey::X, index.into()),
-            DropRequest::Entry { index, sub_index } => {
-                key(out, MetadataKey::X, index.into());
-                key(out, MetadataKey::Y, sub_index.into());
-            }
-            DropRequest::DirEntry { handle, index } => {
-                key(out, MetadataKey::PixelY, handle.into());
-                key(out, MetadataKey::X, index.into());
-            }
-            DropRequest::DirClose { handle } => key(out, MetadataKey::PixelY, handle.into()),
-        }
-    }
-}
-
 /// データの答えの形（`X` 鍵）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropForm {
@@ -355,374 +313,6 @@ pub struct DragEntryKey {
     pub parent: u32,
 }
 
-/// ドラッグとドロップの OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Command<'a> {
-    data: &'a [u8],
-    terminator: Terminator,
-}
-
-impl<'a> Command<'a> {
-    /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
-    pub fn number(self) -> u32 {
-        KittyOsc::DragAndDrop.number()
-    }
-
-    /// OSC の中身全部（`ESC ]` の後から終端の前まで）。
-    pub fn data(self) -> &'a [u8] {
-        self.data
-    }
-
-    /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
-    pub fn text(self) -> &'a [u8] {
-        osc::split(self.data).1
-    }
-
-    /// OSC の終わり。
-    pub fn terminator(self) -> Terminator {
-        self.terminator
-    }
-
-    /// 中身を読む。Ps の後に `;` が無い、メタデータが UTF-8 でない、数が読めない（`i32` に収まらない・`i` が
-    /// 負）、`t` が 1 字でないものは `None`。
-    pub fn packet(self) -> Option<Packet<'a>> {
-        let sep = self.data.iter().position(|&b| b == METADATA_END)?;
-        let (meta, payload) = osc::split(&self.data[sep + 1..]);
-        Some(Packet {
-            meta: Meta::parse(std::str::from_utf8(meta).ok()?)?,
-            payload,
-        })
-    }
-}
-
-/// 1 つのパケットのメタデータ。`o`・`x`・`y`・`X`・`Y` の意味は `t` ごとに違うので、数のまま持つ。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Meta {
-    /// `t` の 1 字（省略は `a`）。知らない字もそのまま持つ（分けて送っている途中に別の `t` が来たかを見るため）。
-    pub kind: char,
-    /// `t` が書いてあったか（分けて送る続きのパケットは `t` を省いてよい）。
-    pub kind_given: bool,
-    /// `m` がちょうど `1`（続きの塊がある）。
-    pub more: bool,
-    /// `i`（省略は 0）。
-    pub id: u32,
-    /// `o`。
-    pub operation: Option<i32>,
-    /// `x`。
-    pub x: Option<i32>,
-    /// `y`。
-    pub y: Option<i32>,
-    /// `X`。
-    pub pixel_x: Option<i32>,
-    /// `Y`。
-    pub pixel_y: Option<i32>,
-}
-
-impl Meta {
-    fn parse(meta: &str) -> Option<Meta> {
-        let mut m = Meta {
-            kind: EventType::AcceptDrops.byte() as char,
-            kind_given: false,
-            more: false,
-            id: 0,
-            operation: None,
-            x: None,
-            y: None,
-            pixel_x: None,
-            pixel_y: None,
-        };
-        for kv in meta.split(KEY_SEPARATOR as char) {
-            let Some((k, v)) = kv.split_once(KEY_VALUE_SEPARATOR as char) else {
-                continue;
-            };
-            let key = match k.as_bytes() {
-                [b] => MetadataKey::from_byte(*b),
-                _ => None,
-            };
-            let int = || v.parse::<i64>().ok().and_then(|n| i32::try_from(n).ok());
-            match key {
-                Some(MetadataKey::EventType) => {
-                    let mut cs = v.chars();
-                    m.kind = cs.next().filter(|_| cs.next().is_none())?;
-                    m.kind_given = true;
-                }
-                Some(MetadataKey::More) => {
-                    m.more = osc::number(v.as_bytes()).and_then(More::from_number)
-                        == Some(More::Remaining)
-                }
-                Some(MetadataKey::Id) => m.id = u32::try_from(int()?).ok()?,
-                Some(MetadataKey::Operation) => m.operation = Some(int()?),
-                Some(MetadataKey::X) => m.x = Some(int()?),
-                Some(MetadataKey::Y) => m.y = Some(int()?),
-                Some(MetadataKey::PixelX) => m.pixel_x = Some(int()?),
-                Some(MetadataKey::PixelY) => m.pixel_y = Some(int()?),
-                _ => {}
-            }
-        }
-        Some(m)
-    }
-
-    /// `t` を規格の値として読む。知らない字なら `None`。
-    pub fn event_type(&self) -> Option<EventType> {
-        u8::try_from(self.kind).ok().and_then(EventType::from_byte)
-    }
-
-    /// データを運ぶ出来事（`t=p`・`t=e`・`t=k`）か。分けて送る上限と、上限を超えたときにドラッグを止めるかが違う。
-    pub fn carries_data(&self) -> bool {
-        matches!(
-            self.event_type(),
-            Some(EventType::PresentData | EventType::OfferEvent | EventType::RemoteData)
-        )
-    }
-
-    /// `t=a` で、ペイロードが機械の ID だけのパケットか（`x` が [`ACCEPT_MACHINE_ID_X`]）。
-    pub fn is_machine_id(&self) -> bool {
-        self.x == Some(ACCEPT_MACHINE_ID_X)
-    }
-
-    /// `t=o` の `x`。申し出の切り替えでなければ `None`。
-    pub fn offer_switch(&self) -> Option<OfferSwitch> {
-        OfferSwitch::from_number(u32::try_from(self.x?).ok()?)
-    }
-
-    /// `o` をドロップの操作として読む（省略は 0）。知らない値なら `None`。
-    pub fn drop_operation(&self) -> Option<Option<DndOperation>> {
-        DndOperation::from_code(self.operation.unwrap_or(0))
-    }
-
-    /// `t=o` の `o` を申し出る操作として読む（省略は 0、読めない）。
-    pub fn offered_operations(&self) -> Option<DndOperations> {
-        u8::try_from(self.operation.unwrap_or(0))
-            .ok()
-            .and_then(DndOperations::from_bits)
-    }
-
-    /// `t=P` の `x` がドラッグを始める値（[`START_DRAG_X`]、省略は 0）か。
-    pub fn starts_drag(&self) -> bool {
-        self.x.unwrap_or(0) == START_DRAG_X
-    }
-
-    /// `t=E` の `y` がドラッグ全体をやめる値（[`CANCEL_DRAG_Y`]）か。
-    pub fn cancels_drag(&self) -> bool {
-        self.y == Some(CANCEL_DRAG_Y)
-    }
-}
-
-/// OSC 72 のパケット 1 つ（`メタデータ ; ペイロード`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Packet<'a> {
-    /// メタデータ。
-    pub meta: Meta,
-    /// ペイロード（base64 かテキストのまま）。
-    pub payload: &'a [u8],
-}
-
-/// ペイロードの MIME の種類の並び（空白で区切る）。UTF-8 でなければ `None`。
-///
-/// 仕様の区切りは空白 1 字（[`MIME_SEPARATOR`]）だが、変更の前の挙動を保つため、ほかの ASCII の空白
-/// （タブ・改行など）も区切りとして受け、続いた区切りは 1 つとして読む。
-pub fn mime_types(payload: &[u8]) -> Option<std::str::SplitAsciiWhitespace<'_>> {
-    std::str::from_utf8(payload)
-        .ok()
-        .map(str::split_ascii_whitespace)
-}
-
-/// MIME の種類を、区切り（[`MIME_SEPARATOR`]）でつないだテキストにする。
-pub fn join_mime_types<'m>(mimes: impl IntoIterator<Item = &'m str>) -> String {
-    let mut text = String::new();
-    for (i, m) in mimes.into_iter().enumerate() {
-        if i > 0 {
-            text.push(MIME_SEPARATOR as char);
-        }
-        text.push_str(m);
-    }
-    text
-}
-
-/// `text/uri-list`（[`URI_LIST_MIME`]）か。
-pub fn is_uri_list(mime: &str) -> bool {
-    mime == URI_LIST_MIME
-}
-
-/// 誤りのペイロード（`名前[:説明]`）を読む。名前は英大文字・数字・`_` だけを 32 字まで残し、空なら
-/// [`ERROR_UNKNOWN`]。説明はそのまま返す（字の制限は呼ぶ側がする）。
-pub fn error_payload(payload: &[u8]) -> (String, String) {
-    let text = String::from_utf8_lossy(payload);
-    let (name, description) = text
-        .split_once(ERROR_SEPARATOR as char)
-        .unwrap_or((&text, ""));
-    let name: String = name
-        .chars()
-        .filter(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
-        .take(32)
-        .collect();
-    let name = if name.is_empty() {
-        ERROR_UNKNOWN.to_string()
-    } else {
-        name
-    };
-    (name, description.to_string())
-}
-
-/// ペイロードの base64（詰め物は省いてよい）を戻す。読めなければ `None`。
-pub fn decode(payload: &[u8]) -> Option<Vec<u8>> {
-    base64::decode_trailing_padding(payload)
-}
-
-// ---- PTY へ出すパケット ----
-
-fn key(out: &mut Vec<u8>, key: MetadataKey, value: i64) {
-    out.push(KEY_SEPARATOR);
-    out.push(key.byte());
-    out.push(KEY_VALUE_SEPARATOR);
-    let _ = write!(out, "{value}");
-}
-
-/// `ESC ] 72 ; t=K <keys> [:m=…] [:i=…] [; 中身] ESC \`。`keys` は、`:` から始まるキーの並びを書く。
-fn packet(
-    out: &mut Vec<u8>,
-    kind: EventType,
-    keys: impl FnOnce(&mut Vec<u8>),
-    more: Option<More>,
-    id: u32,
-    payload: &[u8],
-) {
-    osc::write_start(out);
-    let _ = write!(out, "{}", KittyOsc::DragAndDrop.number());
-    out.push(METADATA_END);
-    out.push(MetadataKey::EventType.byte());
-    out.push(KEY_VALUE_SEPARATOR);
-    out.push(kind.byte());
-    keys(out);
-    if let Some(more) = more {
-        key(out, MetadataKey::More, more.number().into());
-    }
-    if id != 0 {
-        key(out, MetadataKey::Id, id.into());
-    }
-    if !payload.is_empty() {
-        out.push(METADATA_END);
-        out.extend_from_slice(payload);
-    }
-    Terminator::St.write(out);
-}
-
-/// テキストを、1 パケットの上限を超えるなら `m=1` で分けて書く（字の途中では分けない）。
-fn text_packets(
-    out: &mut Vec<u8>,
-    kind: EventType,
-    keys: impl Fn(&mut Vec<u8>),
-    id: u32,
-    text: &str,
-) {
-    if text.len() <= MAX_CHUNK_ENCODED_BYTES {
-        packet(out, kind, keys, None, id, text.as_bytes());
-        return;
-    }
-    let mut rest = text;
-    while !rest.is_empty() {
-        let mut n = rest.len().min(MAX_CHUNK_ENCODED_BYTES);
-        while !rest.is_char_boundary(n) {
-            n -= 1;
-        }
-        let (head, tail) = rest.split_at(n);
-        let more = if tail.is_empty() {
-            More::Last
-        } else {
-            More::Remaining
-        };
-        packet(out, kind, &keys, Some(more), id, head.as_bytes());
-        rest = tail;
-    }
-}
-
-/// データを base64 にして `m=1` で分けて書き、終わりに空の `m=0` を書く。
-fn data_packets(
-    out: &mut Vec<u8>,
-    kind: EventType,
-    keys: impl Fn(&mut Vec<u8>),
-    id: u32,
-    data: &[u8],
-) {
-    for chunk in data.chunks(RAW_CHUNK) {
-        packet(
-            out,
-            kind,
-            &keys,
-            Some(More::Remaining),
-            id,
-            base64::encode(chunk).as_bytes(),
-        );
-    }
-    packet(out, kind, &keys, Some(More::Last), id, b"");
-}
-
-fn error_text(error: &str, description: &str) -> Vec<u8> {
-    let mut p = error.as_bytes().to_vec();
-    if !description.is_empty() {
-        p.push(ERROR_SEPARATOR);
-        p.extend_from_slice(description.as_bytes());
-    }
-    p
-}
-
-fn location(out: &mut Vec<u8>, loc: DndLocation) {
-    key(out, MetadataKey::X, loc.x.into());
-    key(out, MetadataKey::Y, loc.y.into());
-    key(out, MetadataKey::PixelX, loc.pixel_x.into());
-    key(out, MetadataKey::PixelY, loc.pixel_y.into());
-}
-
-/// 対応の問い合わせ（`t=q`）への返事を書く。
-pub fn write_query_reply(out: &mut Vec<u8>, id: u32) {
-    packet(out, EventType::Query, |_| {}, None, id, b"");
-}
-
-/// ドラッグが窓の上で動いた（`t=m`）か、ドロップされた（`dropped` が真なら `t=M`）ことを書く。
-/// `mimes` は空白で区切った MIME の種類（[`join_mime_types`]）。空なら書かない。
-pub fn write_drop_position(
-    out: &mut Vec<u8>,
-    dropped: bool,
-    loc: DndLocation,
-    allowed: DndOperations,
-    id: u32,
-    mimes: &str,
-) {
-    let kind = if dropped {
-        EventType::Dropped
-    } else {
-        EventType::DropMove
-    };
-    let keys = |out: &mut Vec<u8>| {
-        location(out, loc);
-        key(out, MetadataKey::Operation, allowed.bits().into());
-    };
-    text_packets(out, kind, keys, id, mimes);
-}
-
-/// ドロップされたデータの頼みへの答え（`t=r`）を書く。データは base64 にして分ける。
-pub fn write_drop_data(
-    out: &mut Vec<u8>,
-    request: &DropRequest,
-    form: DropForm,
-    id: u32,
-    data: &[u8],
-) {
-    let x = match form {
-        DropForm::Mime { remote: true } => Some(i64::from(REMOTE_SOURCE_X)),
-        DropForm::Symlink => Some(i64::from(ENTRY_SYMLINK)),
-        DropForm::Mime { remote: false } | DropForm::File => None,
-        DropForm::Directory(h) => Some(i64::from(h)),
-    };
-    let keys = |out: &mut Vec<u8>| {
-        request.write_keys(out);
-        if let Some(x) = x {
-            key(out, MetadataKey::PixelX, x);
-        }
-    };
-    data_packets(out, EventType::RequestData, keys, id, data);
-}
-
 /// 断りの `t=R` に付けるキー。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestKeys {
@@ -732,86 +322,6 @@ pub enum RequestKeys {
     Request(DropRequest),
     /// 組めなかった頼みの、届いたキー（`x`・`y`・`Y` の順）。
     Rejected(RejectedRequest),
-}
-
-/// ドロップの頼みへの誤り（`t=R`、ペイロードは `名前[:説明]`）を書く。
-pub fn write_drop_error(
-    out: &mut Vec<u8>,
-    keys: RequestKeys,
-    id: u32,
-    error: DndError,
-    description: &str,
-) {
-    let write_keys = |out: &mut Vec<u8>| match keys {
-        RequestKeys::None => {}
-        RequestKeys::Request(r) => r.write_keys(out),
-        RequestKeys::Rejected(r) => {
-            for (k, v) in [
-                (MetadataKey::X, r.x),
-                (MetadataKey::Y, r.y),
-                (MetadataKey::PixelY, r.pixel_y),
-            ] {
-                if let Some(v) = v {
-                    key(out, k, v.into());
-                }
-            }
-        }
-    };
-    packet(
-        out,
-        EventType::RequestError,
-        write_keys,
-        None,
-        id,
-        &error_text(error.code(), description),
-    );
-}
-
-/// ドラッグの誤り（`t=E`、`y` があれば MIME の種類の番号）を書く。ペイロードは `名前[:説明]`。
-pub fn write_drag_error(
-    out: &mut Vec<u8>,
-    y: Option<i32>,
-    id: u32,
-    error: DndError,
-    description: &str,
-) {
-    let keys = |out: &mut Vec<u8>| {
-        if let Some(y) = y {
-            key(out, MetadataKey::Y, y.into());
-        }
-    };
-    packet(
-        out,
-        EventType::OfferError,
-        keys,
-        None,
-        id,
-        &error_text(error.code(), description),
-    );
-}
-
-/// ドラッグを始められた（`t=E ; OK`）ことを書く。
-pub fn write_drag_started(out: &mut Vec<u8>, id: u32) {
-    packet(
-        out,
-        EventType::OfferError,
-        |_| {},
-        None,
-        id,
-        STATUS_OK.as_bytes(),
-    );
-}
-
-/// ドラッグの身振り（`t=o` と位置）を書く。
-pub fn write_drag_gesture(out: &mut Vec<u8>, loc: DndLocation, id: u32) {
-    packet(
-        out,
-        EventType::Offer,
-        |out| location(out, loc),
-        None,
-        id,
-        b"",
-    );
 }
 
 /// ドラッグの申し出の出来事（`t=e`）。
@@ -832,65 +342,66 @@ pub enum DragNotice {
     DataRequest(u32),
 }
 
-/// ドラッグの申し出の出来事（`t=e`）を書く。
-pub fn write_drag_notice(out: &mut Vec<u8>, notice: DragNotice, id: u32) {
-    let keys = |out: &mut Vec<u8>| {
-        let (event, rest) = match notice {
-            DragNotice::Accepted(i) => (OfferEvent::Accepted, Some((MetadataKey::Y, i64::from(i)))),
-            DragNotice::ActionChanged(op) => (
-                OfferEvent::ActionChanged,
-                Some((
-                    MetadataKey::Operation,
-                    i64::from(op.map_or(DropOperation::None.number(), DndOperation::number)),
-                )),
-            ),
-            DragNotice::Dropped => (OfferEvent::Dropped, None),
-            DragNotice::Finished { canceled } => {
-                let outcome = if canceled {
-                    FinishOutcome::Canceled
-                } else {
-                    FinishOutcome::Completed
-                };
-                (
-                    OfferEvent::Finished,
-                    Some((MetadataKey::Y, i64::from(outcome.number()))),
-                )
-            }
-            DragNotice::DataRequest(i) => (
-                OfferEvent::DataRequest,
-                Some((MetadataKey::Y, i64::from(i))),
-            ),
-        };
-        key(out, MetadataKey::X, event.number().into());
-        if let Some((k, v)) = rest {
-            key(out, k, v);
-        }
-    };
-    packet(out, EventType::OfferEvent, keys, None, id, b"");
-}
-
-/// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目を頼む（`t=k`）ことを書く。
-pub fn write_remote_request(out: &mut Vec<u8>, index: u32, id: u32) {
-    packet(
-        out,
-        EventType::RemoteData,
-        |out| key(out, MetadataKey::X, index.into()),
-        None,
-        id,
-        b"",
-    );
-}
-
-/// OSC の中身をドラッグとドロップの命令にする。Ps（最初の `;` の前）がちょうど `72` でなければ `None`
-/// （`072` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::packet`] が `None`）。
-#[inline]
-pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
-    let number = osc::number(osc::split(data).0)?;
-    (KittyOsc::from_number(number) == Some(KittyOsc::DragAndDrop)).then_some(Command {
-        data,
-        terminator: Terminator::from_bell(bell_terminated),
-    })
-}
-
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_image_format_and_opacity() {
+        assert_eq!(
+            DragImageFormat::from_code(None),
+            Some(DragImageFormat::Text)
+        );
+        assert_eq!(
+            DragImageFormat::from_code(Some(24)),
+            Some(DragImageFormat::Rgb)
+        );
+        assert_eq!(
+            DragImageFormat::from_code(Some(32)),
+            Some(DragImageFormat::Rgba)
+        );
+        assert_eq!(
+            DragImageFormat::from_code(Some(100)),
+            Some(DragImageFormat::Png)
+        );
+        assert_eq!(DragImageFormat::from_code(Some(1)), None);
+        assert_eq!(DragImageFormat::from_code(Some(-24)), None);
+        assert_eq!(opacity(None), Some(0));
+        assert_eq!(opacity(Some(1024)), Some(1024));
+        assert_eq!(opacity(Some(1025)), None);
+        assert_eq!(opacity(Some(-1)), None);
+    }
+
+    #[test]
+    fn entry_forms_and_reserved_handles() {
+        assert_eq!(DragEntryForm::from_code(None), Some(DragEntryForm::File));
+        assert_eq!(
+            DragEntryForm::from_code(Some(1)),
+            Some(DragEntryForm::Symlink)
+        );
+        assert_eq!(
+            DragEntryForm::from_code(Some(9)),
+            Some(DragEntryForm::Directory(9))
+        );
+        assert_eq!(DragEntryForm::from_code(Some(-1)), None);
+        assert!(DropForm::is_reserved_handle(0));
+        assert!(DropForm::is_reserved_handle(1));
+        assert!(!DropForm::is_reserved_handle(2));
+    }
+
+    #[test]
+    fn operation_bits() {
+        assert_eq!(DndOperations::from_bits(0), None);
+        assert_eq!(DndOperations::from_bits(4), None);
+        for bits in 1..=3 {
+            assert_eq!(DndOperations::from_bits(bits).unwrap().bits(), bits);
+        }
+        assert_eq!(DndOperations::default().bits(), 0);
+    }
+
+    #[test]
+    fn error_codes() {
+        assert_eq!(DndError::Eunknown.code(), "EUNKNOWN");
+        assert_eq!(DndError::Emfile.code(), "EMFILE");
+    }
+}
