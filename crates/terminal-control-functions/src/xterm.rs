@@ -332,16 +332,64 @@ impl Selection {
     }
 }
 
-pub mod mouse;
+number_enum! {
+    /// マウスの報告（[`Report`]）のボタン番号（xterm ctlseqs の「Mouse Tracking」）。
+    ///
+    /// 報告の最初の値 Cb（SGR では Pb）は、ボタンの番号に、
+    /// 修飾キーのビット（[`MOUSE_SHIFT`]・[`MOUSE_META`]・[`MOUSE_CONTROL`]）と動きのビット（[`MOUSE_MOTION`]）を足したもの。
+    /// 位置は 1 から数える（左上が 1,1）。ピクセル単位の SGR（`CSI ? 1016 h`）では、位置をピクセルで書く。
+    ///
+    /// どのイベントを報告するか（報告の種類のモード）と、ボタン 8 以降に何を当てるかは端末が決める。
+    pub enum MouseButton {
+        /// 0。ボタン 1。
+        Button1 = 0,
+        /// 1。ボタン 2。
+        Button2 = 1,
+        /// 2。ボタン 3。
+        Button3 = 2,
+        /// 3。既定の書き方（`CSI M`）で離したとき（どのボタンかを伝えない）と、ボタンを押していない動き。
+        /// 既定の書き方で離したときは、ボタンの番号の下位 2 ビットをこの値にする（ボタン 8〜11 の 128 は残る）。
+        Release = 3,
+        /// 64。ボタン 4（ホイールを上へ）。ホイールは離したことを報告しない。
+        Button4 = 64,
+        /// 65。ボタン 5（ホイールを下へ）。
+        Button5 = 65,
+        /// 66。ボタン 6（ホイールを左へ）。
+        Button6 = 66,
+        /// 67。ボタン 7（ホイールを右へ）。
+        Button7 = 67,
+        /// 128。ボタン 8。
+        Button8 = 128,
+        /// 129。ボタン 9。
+        Button9 = 129,
+        /// 130。ボタン 10。
+        Button10 = 130,
+        /// 131。ボタン 11。
+        Button11 = 131,
+    }
+    "ボタン"
+}
 
-/// 端末が送る、端末の外の入力の報告のうち、xterm の ctlseqs が決めたもの（マウスは [`mouse`]）。
+/// Cb の修飾キーのビット shift。
+pub const MOUSE_SHIFT: u32 = 4;
+/// Cb の修飾キーのビット meta。
+pub const MOUSE_META: u32 = 8;
+/// Cb の修飾キーのビット control。
+pub const MOUSE_CONTROL: u32 = 16;
+/// Cb の動きのビット。ボタンを押したままの動きと、ボタンを押していない動き（[`MouseButton::Release`]）に足す。
+pub const MOUSE_MOTION: u32 = 32;
+
+/// 既定の書き方（`CSI M Cb Cx Cy`）で、Cb・Cx・Cy のそれぞれに足す数。足した値を 1 バイトで書く。
+pub const MOUSE_OFFSET: u32 = 32;
+
+/// 端末が送る、端末の外の入力の報告のうち、xterm の ctlseqs が決めたもの（ボタン番号は [`MouseButton`]）。
 ///
 /// 受け取る制御機能とキーが重なる（マウスの既定の報告の `CSI M` は DL）ので、`from_key` は持たない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Report {
     /// `CSI M Cb Cx Cy`。マウスの既定の書き方。後ろの 3 つはパラメーターではなく、値に
-    /// [`mouse::OFFSET`] を足した 1 バイトずつ。
+    /// [`MOUSE_OFFSET`] を足した 1 バイトずつ。
     Mouse,
     /// `CSI < Pb ; Px ; Py M`。SGR の書き方（`CSI ? 1006 h`・`CSI ? 1016 h`）で、押した・動かした。
     SgrMousePress,

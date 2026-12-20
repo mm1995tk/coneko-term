@@ -1,18 +1,19 @@
 //! マウスの報告の書き出し（xterm の ctlseqs の「Mouse Tracking」と、kitty の窓から出た報告）。
 //!
-//! 値の定義は `terminal-control-functions` の `xterm::mouse`・`xterm::Report`・`kitty::MOUSE_LEAVE` を使う。
+//! 値の定義は `terminal-control-functions` の `xterm::MouseButton`・`xterm::Report`・`kitty::MOUSE_LEAVE` を使う。
 //! どのイベントを報告するか（報告の種類のモード）、どの書き方を使うか、位置をセルとピクセルの
 //! どちらで書くか、同じ位置の動きを続けて送らないことは、端末本体が決める。ここは、決まった報告 1 つを
 //! バイト列にするだけ。
 
 /// 報告の Cb のボタンの番号。
-pub use terminal_control_functions::xterm::mouse::Button;
+pub use terminal_control_functions::xterm::MouseButton as Button;
 
 use crate::sequence::write_csi;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::MOUSE_LEAVE;
-use terminal_control_functions::xterm::mouse::{CONTROL, META, MOTION, OFFSET, SHIFT};
-use terminal_control_functions::xterm::Report as Key;
+use terminal_control_functions::xterm::{
+    Report as Key, MOUSE_CONTROL, MOUSE_META, MOUSE_MOTION, MOUSE_OFFSET, MOUSE_SHIFT,
+};
 
 /// 報告の書き方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,14 +73,14 @@ impl Report {
     /// Cb（SGR では Pb）。
     fn code(&self, format: Format) -> u32 {
         let m = self.modifiers;
-        let mut code = (u32::from(m.shift) * SHIFT)
-            | (u32::from(m.meta) * META)
-            | (u32::from(m.control) * CONTROL)
+        let mut code = (u32::from(m.shift) * MOUSE_SHIFT)
+            | (u32::from(m.meta) * MOUSE_META)
+            | (u32::from(m.control) * MOUSE_CONTROL)
             | self.button.number();
         // ホイールは、起きたことを見ない
         if !is_wheel(self.button) {
             match (self.action, format) {
-                (Action::Motion, _) => code |= MOTION,
+                (Action::Motion, _) => code |= MOUSE_MOTION,
                 // 既定の書き方では、離したときはどのボタンかを伝えない。下位の 2 ビットを 3 にする
                 // （ボタン 8〜11 の 128 は残す）
                 (Action::Release, Format::Normal) => code |= Button::Release.number(),
@@ -106,7 +107,7 @@ pub fn write_report(out: &mut Vec<u8>, format: Format, report: &Report) -> bool 
         }
         Format::Normal => {
             let byte = |v: u64| {
-                v.checked_add(u64::from(OFFSET))
+                v.checked_add(u64::from(MOUSE_OFFSET))
                     .and_then(|v| u8::try_from(v).ok())
             };
             let (Some(cb), Some(cx), Some(cy)) =
@@ -131,7 +132,7 @@ pub fn write_report(out: &mut Vec<u8>, format: Format, report: &Report) -> bool 
 ///
 /// ボタンを押していない動き（3 + 32）に、窓から出たビット（128）を足す。位置は仕様で無視されるので 0。
 pub fn write_leave(out: &mut Vec<u8>) {
-    let code = MOUSE_LEAVE | MOTION | Button::Release.number();
+    let code = MOUSE_LEAVE | MOUSE_MOTION | Button::Release.number();
     write_csi(out, Key::SgrMousePress.key(), [u64::from(code), 0, 0]);
 }
 
