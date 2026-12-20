@@ -205,13 +205,13 @@ impl Mode {
 impl AnsiMode {
     /// 番号に当たるモード。定義に無い番号は `Other`。
     pub fn from_number(number: u32) -> AnsiMode {
-        if let Ok(ecma48::Mode::Irm) = ecma48::Mode::try_from(number) {
-            return AnsiMode::Insert;
+        match ecma48::Mode::try_from(number) {
+            Ok(ecma48::Mode::Irm) => AnsiMode::Insert,
+            Err(number) => match dec::Mode::try_from(number) {
+                Ok(dec::Mode::Lnm) => AnsiMode::LinefeedNewline,
+                Err(number) => AnsiMode::Other(number),
+            },
         }
-        if let Ok(dec::Mode::Lnm) = dec::Mode::try_from(number) {
-            return AnsiMode::LinefeedNewline;
-        }
-        AnsiMode::Other(number)
     }
 
     /// 番号。
@@ -235,7 +235,6 @@ impl PrivateMode {
                 dec::PrivateMode::Decawm => M::AutoWrap,
                 dec::PrivateMode::Dectcem => M::CursorVisible,
                 dec::PrivateMode::Decnkm => M::Keypad,
-                _ => M::Other(number),
             };
         }
         if let Ok(m) = xterm::PrivateMode::try_from(number) {
@@ -257,17 +256,15 @@ impl PrivateMode {
                 X::SaveCursor => M::SaveCursor,
                 X::AlternateScreenSaveCursor => M::AlternateScreenSaveCursor,
                 X::BracketedPaste => M::BracketedPaste,
-                _ => M::Other(number),
             };
         }
-        if let Ok(contour::PrivateMode::SynchronizedOutput) = contour::PrivateMode::try_from(number)
-        {
-            return M::SynchronizedOutput;
+        match contour::PrivateMode::try_from(number) {
+            Ok(contour::PrivateMode::SynchronizedOutput) => M::SynchronizedOutput,
+            Err(number) => match kitty::PrivateMode::try_from(number) {
+                Ok(kitty::PrivateMode::ClipboardPasteEvents) => M::ClipboardPasteEvents,
+                Err(number) => M::Other(number),
+            },
         }
-        if let Ok(kitty::PrivateMode::ClipboardPasteEvents) = kitty::PrivateMode::try_from(number) {
-            return M::ClipboardPasteEvents;
-        }
-        M::Other(number)
     }
 
     /// 番号。

@@ -22,7 +22,6 @@ pub const MIME_SEPARATOR: u8 = b' ';
 
 name_enum! {
     /// メタデータのキー。
-    #[non_exhaustive]
     pub enum MetadataKey {
         /// `type`。パケットの種類（[`Type`]）。
         Type = "type",
@@ -44,7 +43,6 @@ name_enum! {
 
 name_enum! {
     /// `type` の値。
-    #[non_exhaustive]
     pub enum Type {
         /// `read`。読み取る。
         Read = "read",
@@ -60,7 +58,6 @@ name_enum! {
 
 name_enum! {
     /// `loc` の値。
-    #[non_exhaustive]
     pub enum Location {
         /// `primary`。primary selection。
         Primary = "primary",
@@ -70,7 +67,6 @@ name_enum! {
 
 name_enum! {
     /// `status` の値。
-    #[non_exhaustive]
     pub enum Status {
         /// `OK`。読み取りを受けた。続けて `DATA` を送る。
         Ok = "OK",

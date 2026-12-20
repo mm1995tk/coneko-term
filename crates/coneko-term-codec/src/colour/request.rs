@@ -218,11 +218,9 @@ fn control_target(key: &[u8]) -> Option<Target> {
             NamedColourKey::Cursor => Some(Target::Cursor),
             NamedColourKey::CursorText => Some(Target::CursorText),
             NamedColourKey::VisualBell => Some(Target::VisualBell),
-            _ => None,
         },
         Ok(ColourKey::Palette(i)) => Some(Target::Palette(i)),
         Ok(ColourKey::TransparentBackground(n)) => Some(Target::TransparentBackground(n)),
-        Ok(_) => None,
         Err(key) => {
             let n = key.strip_prefix(TRANSPARENT_BACKGROUND_PREFIX.as_bytes())?;
             if !n.starts_with(b"+") {

@@ -41,7 +41,6 @@ impl ShellInput {
                 self.marks_output = true;
             }
             PromptMark::CommandFinished => self.input = false,
-            _ => {}
         }
         None
     }

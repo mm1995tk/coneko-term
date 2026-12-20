@@ -161,7 +161,7 @@ impl Iterator for Targets<'_> {
                             });
                         }
                     }
-                    _ => {}
+                    CoordinateType::MainCursor => {}
                 }
                 self.current = None;
             }
@@ -173,7 +173,7 @@ impl Iterator for Targets<'_> {
                 Ok(kind @ (CoordinateType::Points | CoordinateType::Rectangles)) => {
                     self.current = Some((kind, coords));
                 }
-                _ => {}
+                Err(_) => {}
             }
         }
     }
@@ -188,7 +188,10 @@ fn colour(spec: &[u32]) -> Option<CursorColour> {
         (ColourSpace::Special, []) => Some(CursorColour::Special),
         (ColourSpace::Rgb, &[r, g, b]) => Some(CursorColour::Rgb(byte(r)?, byte(g)?, byte(b)?)),
         (ColourSpace::Indexed, &[i]) => Some(CursorColour::Indexed(byte(i)?)),
-        _ => None,
+        (
+            ColourSpace::Unset | ColourSpace::Special | ColourSpace::Rgb | ColourSpace::Indexed,
+            _,
+        ) => None,
     }
 }
 
@@ -228,7 +231,6 @@ pub fn from_csi<'a>(
         Capability::CursorColour => set_colour(ColourTarget::Cursor)?,
         Capability::QueryCursors => Function::QueryCursors,
         Capability::QueryColours => Function::QueryColours,
-        _ => return None,
     };
     Some(Command { function, params })
 }

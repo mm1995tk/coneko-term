@@ -5,7 +5,6 @@
 
 byte_enum! {
     /// 94 文字集合の指定の終端バイト。
-    #[non_exhaustive]
     pub enum Charset94 {
         /// DEC Special Graphics（`0`、私用の範囲）。罫線などの字形。出典は DEC STD 070 と VT100 の利用者の手引き。
         DecSpecialGraphics = 0x30,

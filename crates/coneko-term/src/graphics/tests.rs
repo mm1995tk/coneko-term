@@ -161,9 +161,16 @@ fn malformed_data() {
     // データが無い。
     apc(&mut t, "f=24,s=1,v=1,i=4");
     assert!(reply(&mut t).starts_with("\x1b_Gi=4;ENODATA:"));
-    // 知らない形式・圧縮・数でない値。
-    apc(&mut t, "f=99,s=1,v=1,i=5;AAAA");
-    assert!(reply(&mut t).starts_with("\x1b_Gi=5;EINVAL:"));
+    // 規格にある未対応のパレット形式（8・16）も、未知の形式（99）も同じエラーで返す。
+    for format in [8, 16, 99] {
+        apc(&mut t, &format!("f={format},s=1,v=1,i=5;AAAA"));
+        assert_eq!(
+            reply(&mut t),
+            "\x1b_Gi=5;EINVAL:unknown format\x1b\\",
+            "f={format}"
+        );
+    }
+    // 知らない圧縮・数でない値。
     apc(&mut t, "f=24,s=1,v=1,o=x,i=6;AAAA");
     assert!(reply(&mut t).starts_with("\x1b_Gi=6;EINVAL:"));
     apc(&mut t, "f=24,s=abc,v=1,i=7;AAAA");

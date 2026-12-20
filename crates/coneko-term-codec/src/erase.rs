@@ -68,16 +68,15 @@ impl InPage {
                 ecma48::EraseInPage::ToEnd => Self::ToEnd,
                 ecma48::EraseInPage::FromStart => Self::FromStart,
                 ecma48::EraseInPage::All => Self::All,
-                _ => Self::Other(n),
             };
         }
-        if let Ok(xterm::EraseInPage::SavedLines) = xterm::EraseInPage::try_from(n) {
-            return Self::SavedLines;
+        match xterm::EraseInPage::try_from(n) {
+            Ok(xterm::EraseInPage::SavedLines) => Self::SavedLines,
+            Err(n) => match kitty::EraseInPage::try_from(n) {
+                Ok(kitty::EraseInPage::ScrollbackThenAll) => Self::ScrollbackThenAll,
+                Err(n) => Self::Other(n),
+            },
         }
-        if let Ok(kitty::EraseInPage::ScrollbackThenAll) = kitty::EraseInPage::try_from(n) {
-            return Self::ScrollbackThenAll;
-        }
-        Self::Other(n)
     }
 }
 
@@ -87,7 +86,7 @@ impl InLine {
             Ok(ecma48::EraseInLine::ToEnd) => Self::ToEnd,
             Ok(ecma48::EraseInLine::FromStart) => Self::FromStart,
             Ok(ecma48::EraseInLine::All) => Self::All,
-            _ => Self::Other(n),
+            Err(n) => Self::Other(n),
         }
     }
 }

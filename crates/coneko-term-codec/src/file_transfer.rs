@@ -201,7 +201,6 @@ impl<'a> Command<'a> {
             Action::Cancel => Request::Cancel { id },
             // `ac=status` は端末から送るもの
             Action::Status => return None,
-            _ => return None,
         })
     }
 }
@@ -354,7 +353,7 @@ impl<'a> Fields<'a> {
                 Ok(Key::Name) => &mut f.n,
                 Ok(Key::Parent) => &mut f.pr,
                 Ok(Key::Data) => &mut f.d,
-                _ => continue,
+                Ok(Key::Status) | Err(_) => continue,
             };
             *slot = Some(v);
         }

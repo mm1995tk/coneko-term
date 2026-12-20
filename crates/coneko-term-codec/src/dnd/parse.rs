@@ -111,7 +111,7 @@ impl Meta {
                 Some(MetadataKey::Y) => m.y = Some(int()?),
                 Some(MetadataKey::PixelX) => m.pixel_x = Some(int()?),
                 Some(MetadataKey::PixelY) => m.pixel_y = Some(int()?),
-                _ => {}
+                None => {}
             }
         }
         Some(m)

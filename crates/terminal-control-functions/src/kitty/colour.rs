@@ -22,7 +22,6 @@ pub const UNKNOWN_KEY: &str = "unknown";
 
 name_enum! {
     /// 名前で書く色のキー。
-    #[non_exhaustive]
     pub enum NamedColourKey {
         /// `foreground`。文字の前景の色。
         Foreground = "foreground",
@@ -53,7 +52,6 @@ pub const TRANSPARENT_BACKGROUND_COUNT: u8 = 7;
 
 /// OSC 21 のキー。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum ColourKey {
     /// 名前で書くキー。
     Named(NamedColourKey),

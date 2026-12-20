@@ -4,7 +4,6 @@ use crate::ecma35::GraphicSet;
 
 byte_enum! {
     /// C0 制御文字（ECMA-48 5.2）。値は 1 バイトの表し方。
-    #[non_exhaustive]
     pub enum C0 {
         /// BEL（BELL、00/07、ECMA-48 8.3.3）。
         Bel = 0x07,
@@ -41,7 +40,6 @@ byte_enum! {
     /// C1 制御文字（ECMA-48 5.3）。値は 8 ビットでの 1 バイトの表し方。
     ///
     /// 7 ビットでは `ESC Fe`（Fe = 値 − 0x40、04/00〜05/15）で表す（ECMA-48 5.3）。
-    #[non_exhaustive]
     pub enum C1 {
         /// NEL（NEXT LINE、08/05 または `ESC E`、ECMA-48 8.3.86）。
         Nel = 0x85,
@@ -115,7 +113,6 @@ byte_enum! {
     /// 独立した制御機能（ECMA-48 5.5）。`ESC Fs` の Fs（06/00〜07/14）の値。
     ///
     /// Fe（C1 の 7 ビットでの表し方）と Fp（私用）は置かない（crate の説明の「置き場」を参照）。
-    #[non_exhaustive]
     pub enum IndependentControl {
         /// RIS（RESET TO INITIAL STATE、`ESC 06/03`、ECMA-48 8.3.105）。
         Ris = 0x63,
@@ -206,7 +203,6 @@ impl CsiKey {
 /// 端末が同じに扱う機能（CUD と VPR など）も、規格の上では別の機能なので別の variant にする。
 /// 端末が受けるか送るかは型に持たせない（DSR と CPR は両方向で使う、ECMA-48 8.3.14・8.3.35）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum ControlSequence {
     /// ICH（INSERT CHARACTER、`CSI Pn 04/00`、ECMA-48 8.3.64）。
     Ich,
@@ -364,7 +360,6 @@ number_enum! {
     /// SM・RM のモード（ECMA-48 7.2、8.3.106、8.3.125）のうち、ECMA-48 第 5 版にあるもの。
     ///
     /// 同じ名前空間の、第 5 版で削除された LNM（20）は [`crate::dec::Mode`] に置く。
-    #[non_exhaustive]
     pub enum Mode {
         /// IRM（INSERTION REPLACEMENT MODE、4、ECMA-48 7.2.10）。
         Irm = 4,
@@ -410,7 +405,6 @@ impl Colour {
 ///
 /// 同じ名前空間の、ほかの出典の値は [`crate::xterm::Sgr`]・[`crate::kitty::Sgr`] に置く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum Sgr {
     /// 0。既定の表示に戻す。
     Default,
@@ -534,7 +528,6 @@ number_enum! {
     /// ED のパラメーター（ECMA-48 8.3.39）のうち、ECMA-48 で決まるもの。
     ///
     /// 同じ名前空間の、ほかの出典の値は [`crate::xterm::EraseInPage`]・[`crate::kitty::EraseInPage`] に置く。
-    #[non_exhaustive]
     pub enum EraseInPage {
         /// 0。今の位置から画面の終わりまで。
         ToEnd = 0,
@@ -547,7 +540,6 @@ number_enum! {
 
 number_enum! {
     /// EL のパラメーター（ECMA-48 8.3.41）。
-    #[non_exhaustive]
     pub enum EraseInLine {
         /// 0。今の位置から行の終わりまで。
         ToEnd = 0,
@@ -560,7 +552,6 @@ number_enum! {
 
 number_enum! {
     /// TBC のパラメーター（ECMA-48 8.3.154）。
-    #[non_exhaustive]
     pub enum TabulationClear {
         /// 0。今の位置の文字タブを消す。
         CharacterAtActivePosition = 0,
@@ -571,7 +562,6 @@ number_enum! {
 
 number_enum! {
     /// DSR のパラメーター（ECMA-48 8.3.35）。報告と要求が同じ名前空間に入る。
-    #[non_exhaustive]
     pub enum DeviceStatus {
         /// 0。準備ができていて、異常は無い（報告）。
         Ready = 0,

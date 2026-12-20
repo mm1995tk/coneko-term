@@ -43,7 +43,7 @@ impl Scope {
         match ecma48::TabulationClear::try_from(n) {
             Ok(ecma48::TabulationClear::CharacterAtActivePosition) => Self::AtCursor,
             Ok(ecma48::TabulationClear::AllCharacter) => Self::All,
-            _ => Self::Other(n),
+            Err(n) => Self::Other(n),
         }
     }
 }

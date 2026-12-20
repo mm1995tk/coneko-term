@@ -15,7 +15,6 @@ pub const KEY_VALUE_SEPARATOR: u8 = b'=';
 
 byte_enum! {
     /// メタデータのキー。
-    #[non_exhaustive]
     pub enum MetadataKey {
         /// `s`。全体の倍率（[`MIN_SCALE`]〜[`MAX_SCALE`]）。省略は 1。
         Scale = b's',

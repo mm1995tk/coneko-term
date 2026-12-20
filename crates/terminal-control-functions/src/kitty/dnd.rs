@@ -29,7 +29,6 @@ pub const MIME_SEPARATOR: u8 = b' ';
 
 byte_enum! {
     /// メタデータのキー。
-    #[non_exhaustive]
     pub enum MetadataKey {
         /// `t`。出来事（[`EventType`]）。省略は `a`。
         EventType = b't',
@@ -53,7 +52,6 @@ byte_enum! {
 
 byte_enum! {
     /// `t` の値。
-    #[non_exhaustive]
     pub enum EventType {
         /// `a`。ドロップを受け付け始める。
         AcceptDrops = b'a',
@@ -120,7 +118,6 @@ number_enum! {
 
 number_enum! {
     /// ドラッグの画像の形式（`y`）。
-    #[non_exhaustive]
     pub enum ImageFormat {
         /// 0。端末が描く字（base64 の UTF-8）。大きさは `X`/`Y` の比、不透明度は `o`。
         Text = 0,
@@ -187,7 +184,6 @@ pub const MACHINE_ID_HMAC_KEY: &[u8] = b"tty-dnd-protocol-machine-id";
 
 number_enum! {
     /// ドラッグの申し出の出来事（`t=e`）の `x`。端末からプログラムへ送る。
-    #[non_exhaustive]
     pub enum OfferEvent {
         /// 1。ドラッグが受け取られた。`y` は、受け取った側が欲しがっていそうな MIME の種類の番号（0 始まり）。
         Accepted = 1,

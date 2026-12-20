@@ -268,7 +268,7 @@ fn chunk(rest: &[u8]) -> Option<Chunk<'_>> {
                 c.icon_cache_id = Some(v)
             }
             // `t`・`n` は [`Chunk::types`]・[`Chunk::icon_names`] で読む
-            _ => {}
+            MetadataKey::IconCacheId | MetadataKey::IconName | MetadataKey::Type => {}
         }
     }
     Some(c)

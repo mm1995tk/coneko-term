@@ -263,7 +263,6 @@ impl Clipboard {
             Type::WriteData => self.wdata(&p),
             Type::WriteAlias => self.walias(&p),
             Type::Read => read(&p),
-            _ => None,
         }
     }
 

@@ -288,7 +288,7 @@ impl Graphics {
             Delete::Row => DeleteTarget::Row(key(DeleteKey::Y)),
             Delete::ZIndex => DeleteTarget::Z(signed_z()),
             // アニメーションのフレーム（`f`）は持たないので、消すものが無い。ID の範囲（`r`）は扱わない。
-            _ => return,
+            Delete::Frames | Delete::IdRange => return,
         };
         // 仮の配置（U=1）は、ID か番号で消すときだけ消える（ほかの d= は触らない）。
         if let DeleteTarget::Image { id, placement } = target {

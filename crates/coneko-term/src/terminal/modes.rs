@@ -230,7 +230,9 @@ impl ModeSwitch<'_> {
             match mode_status(self.screen, self.modes, Mode::Private(m)) {
                 ModeStatus::Set => self.saved_modes.insert(m.number(), true),
                 ModeStatus::Reset => self.saved_modes.insert(m.number(), false),
-                _ => continue,
+                ModeStatus::NotRecognized
+                | ModeStatus::PermanentlySet
+                | ModeStatus::PermanentlyReset => continue,
             };
         }
     }

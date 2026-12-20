@@ -101,7 +101,6 @@ impl ProgramKind {
             rex::Kind::Permission => ProgramKind::Permission,
             rex::Kind::Question => ProgramKind::Question,
             rex::Kind::Auth => ProgramKind::Auth,
-            _ => return None,
         })
     }
 }
@@ -210,7 +209,6 @@ impl<'a> Command<'a> {
             rex::State::Done => ProgramState::Done,
             rex::State::Blocked => ProgramState::Blocked,
             rex::State::Error => ProgramState::Error,
-            _ => return None,
         };
         Some(Report::Set {
             id: id.unwrap_or_default(),

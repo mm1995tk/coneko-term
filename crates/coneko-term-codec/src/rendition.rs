@@ -212,7 +212,6 @@ impl AttributeIter<'_> {
                 S::Background(c) => Attribute::Background(Colour::Indexed(u8::from(c))),
                 S::BackgroundT416 => Attribute::Background(self.colour(p)?),
                 S::DefaultBackground => Attribute::Background(Colour::Default),
-                _ => return None,
             });
         }
         if let Some(sgr) = xterm::Sgr::from_param(n) {
@@ -223,7 +222,6 @@ impl AttributeIter<'_> {
                 xterm::Sgr::BrightBackground(c) => {
                     Some(Attribute::Background(Colour::Indexed(BRIGHT + u8::from(c))))
                 }
-                _ => None,
             };
         }
         match kitty::Sgr::try_from(n).ok()? {
@@ -231,7 +229,6 @@ impl AttributeIter<'_> {
             kitty::Sgr::DefaultUnderlineColour => Some(Attribute::UnderlineColour(Colour::Default)),
             kitty::Sgr::NotBold => Some(Attribute::NotBold),
             kitty::Sgr::NotFaint => Some(Attribute::NotFaint),
-            _ => None,
         }
     }
 
@@ -244,7 +241,7 @@ impl AttributeIter<'_> {
                 Ok(ColourSpecification::Indexed) => sub.get(1).copied().and_then(indexed),
                 Ok(ColourSpecification::Direct) if sub.len() == 4 => rgb(sub[1], sub[2], sub[3]),
                 Ok(ColourSpecification::Direct) if sub.len() >= 5 => rgb(sub[2], sub[3], sub[4]),
-                _ => None,
+                Ok(ColourSpecification::Direct) | Err(_) => None,
             };
         }
         // `;` 形式。続くパラメーターの最初の値を読む
@@ -260,7 +257,7 @@ impl AttributeIter<'_> {
                 };
                 (colour, 4)
             }
-            _ => match self.rule {
+            Err(_) => match self.rule {
                 ColourRule::Sgr => (None, 1),
                 ColourRule::Decrara => (None, 0),
             },
@@ -299,7 +296,7 @@ fn underline_style(sub: Option<u32>) -> UnderlineStyle {
         Ok(kitty::UnderlineStyle::Curly) => UnderlineStyle::Curly,
         Ok(kitty::UnderlineStyle::Dotted) => UnderlineStyle::Dotted,
         Ok(kitty::UnderlineStyle::Dashed) => UnderlineStyle::Dashed,
-        _ => UnderlineStyle::Other(v),
+        Err(v) => UnderlineStyle::Other(v),
     }
 }
 

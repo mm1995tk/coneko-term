@@ -26,7 +26,6 @@ pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
         },
         &[HashFinal::INTERMEDIATE] => match HashFinal::try_from(final_byte).ok()? {
             HashFinal::Decaln => Some(Command::AlignmentTest),
-            _ => None,
         },
         _ => None,
     }

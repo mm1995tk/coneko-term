@@ -12,7 +12,6 @@ use crate::ecma48::{Colour, CsiKey};
 ///
 /// 1 つのキーを 1 つの variant にし、端末が受けるか送るかは型に持たせない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum ControlSequence {
     /// SCOSC（`CSI s`）。カーソルを保存する。元は SCO のコンソール（ANSI.SYS）。
     Scosc,
@@ -62,7 +61,6 @@ impl ControlSequence {
 
 number_enum! {
     /// DEC の私用のモード（`CSI ? Pm h` など）のうち、xterm の ctlseqs が決めたもの。
-    #[non_exhaustive]
     pub enum PrivateMode {
         /// 9。押したときだけマウスを報告する（X10）。
         X10Mouse = 9,
@@ -101,7 +99,6 @@ number_enum! {
 
 /// SGR のパラメーターのうち、xterm の ctlseqs が決めたもの。元は aixterm。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum Sgr {
     /// 90〜97。明るい字の色。
     BrightForeground(Colour),
@@ -132,7 +129,6 @@ impl Sgr {
 
 number_enum! {
     /// ED のパラメーターのうち、xterm の ctlseqs が決めたもの。
-    #[non_exhaustive]
     pub enum EraseInPage {
         /// 3。保存した行（スクロールバック）を消す。
         SavedLines = 3,
@@ -141,7 +137,6 @@ number_enum! {
 
 number_enum! {
     /// DECSCUSR のパラメーターのうち、xterm の ctlseqs が足したもの。
-    #[non_exhaustive]
     pub enum CursorStyle {
         /// 5。点滅する棒。
         BlinkingBar = 5,
@@ -155,7 +150,6 @@ number_enum! {
     ///
     /// 終わりは ECMA-48 の ST（[`crate::ecma48::C1::St`]）のほか、xterm の慣習で BEL
     /// （[`crate::ecma48::C0::Bel`]）も使う。
-    #[non_exhaustive]
     pub enum OperatingSystemCommand {
         /// 0。アイコン名と窓の題名を変える。
         IconNameAndWindowTitle = 0,
@@ -272,7 +266,6 @@ pub const MOUSE_OFFSET: u32 = 32;
 ///
 /// 受け取る制御機能とキーが重なる（マウスの既定の報告の `CSI M` は DL）ので、`from_key` は持たない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum Report {
     /// `CSI M Cb Cx Cy`。マウスの既定の書き方。後ろの 3 つはパラメーターではなく、値に
     /// [`MOUSE_OFFSET`] を足した 1 バイトずつ。
