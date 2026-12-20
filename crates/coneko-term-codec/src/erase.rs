@@ -115,3 +115,47 @@ pub fn from_csi<'a>(
     };
     Some(Command { function, params })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(action: u8, groups: &[&[u32]], expected: Function) {
+        let params = Params::from_groups(groups);
+        let cmd = from_csi(&params, b"", None, action).unwrap();
+        assert_eq!(cmd.function, expected, "{groups:?}");
+        assert_eq!(cmd.params, &params);
+    }
+
+    #[test]
+    fn erase_in_page_values() {
+        use InPage::*;
+        check(b'J', &[], Function::InPage(ToEnd));
+        for (n, scope) in [
+            (0, ToEnd),
+            (1, FromStart),
+            (2, All),
+            (3, SavedLines),
+            (22, ScrollbackThenAll),
+            (4, Other(4)),
+            (u32::MAX, Other(u32::MAX)),
+        ] {
+            check(b'J', &[&[n]], Function::InPage(scope));
+        }
+    }
+
+    #[test]
+    fn erase_in_line_values() {
+        use InLine::*;
+        check(b'K', &[], Function::InLine(ToEnd));
+        for (n, scope) in [
+            (0, ToEnd),
+            (1, FromStart),
+            (2, All),
+            (3, Other(3)),
+            (22, Other(22)),
+        ] {
+            check(b'K', &[&[n]], Function::InLine(scope));
+        }
+    }
+}

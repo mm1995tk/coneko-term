@@ -52,3 +52,35 @@ pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
         bell_terminated,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn prompt_text_is_after_first_separator() {
+        let text = |data: &'static [u8]| {
+            super::from_osc(data, true)
+                .expect("OSC 133")
+                .text()
+                .to_vec()
+        };
+        assert_eq!(text(b"133;A;x=1"), b"A;x=1");
+        assert_eq!(text(b"133;D;0"), b"D;0");
+        assert_eq!(text(b"133;"), b"");
+        assert_eq!(text(b"133"), b"");
+    }
+
+    #[test]
+    fn mark_uses_only_the_first_byte_after_the_separator() {
+        let cmd = super::from_osc(b"133;Ax", true).unwrap();
+        assert_eq!(cmd.mark, Some(super::PromptMark::PromptStart));
+    }
+
+    #[test]
+    fn unknown_prompt_marks_have_no_mark() {
+        for data in [&b"133;E"[..], b"133;a", b"133;", b"133"] {
+            let cmd = super::from_osc(data, true).unwrap();
+            assert_eq!(cmd.mark, None);
+            assert_eq!(cmd.data, data);
+        }
+    }
+}

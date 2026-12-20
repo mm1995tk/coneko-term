@@ -66,6 +66,18 @@ pub struct Params {
 }
 
 impl Params {
+    /// 単体テスト用。各スライスはセミコロンで区切った 1 欄で、欄内の値はコロン区切り。
+    #[cfg(test)]
+    pub(crate) fn from_groups(groups: &[&[u32]]) -> Self {
+        let mut params = Self::default();
+        for group in groups {
+            for (i, &value) in group.iter().enumerate() {
+                params.push(value, i != 0);
+            }
+        }
+        params
+    }
+
     /// パラメーターの数 (`;` で区切られたものの数)。
     pub fn len(&self) -> usize {
         self.sub.iter().filter(|s| !**s).count()

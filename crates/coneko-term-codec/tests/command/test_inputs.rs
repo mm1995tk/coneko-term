@@ -3,6 +3,27 @@
 /// 固定のバイト列。字・壊れた UTF-8・C0・ESC・CSI・OSC・DCS・APC・SOS と PM・CAN と SUB での取り消し・それらを混ぜた列。
 pub(crate) fn fixed() -> Vec<&'static [u8]> {
     vec![
+        // 個別の命令の値は各モジュールで検証する。ここでは境界値を含む入力を途中で切る。
+        b"abc",
+        b"\x1b]133;E\x07",
+        b"\x1b]133;a\x07",
+        b"\x1b]133;\x07",
+        b"\x1b]133\x07",
+        b"\x1b[J\x1b[0J\x1b[1J\x1b[2J\x1b[3J\x1b[22J\x1b[4J",
+        b"\x1b[K\x1b[0K\x1b[1K\x1b[2K\x1b[3K\x1b[22K",
+        b"\x1bH\x1b[g\x1b[0g\x1b[3g\x1b[1g\x1b[2g\x1b[4g\x1b[5g\x1b[99g\x1b[4294967295g\x1b[3;1g\x1b[0:3g\x1b[;3g",
+        b"\x1b[ q\x1b[0 q\x1b[1 q\x1b[2 q\x1b[3 q\x1b[4 q\x1b[5 q\x1b[6 q\x1b[7 q\x1b[99 q\x1b[4294967295 q\x1b[2;9 q\x1b[3:1 q\x1b[;2 q",
+        b"\x1b[>u\x1b[>1;2u\x1b[>3:5u\x1b[<u\x1b[<0u\x1b[<7u\x1b[=5u\x1b[=5;0u\x1b[=5;2u\x1b[=5:9;3:1u\x1b[=1;4u\x1b[=u\x1b[?u\x1b[?5u\x1b[>1 u\x1b[u\x1b[>4294967295u",
+        b"\x1b[m\x1b[;1m\x1b[38;9;1;4:7;21;4:0;4m",
+        b"\x1b[38:2::1:2:3;48;5;300;58;5;9;3m\x1b[91;107;59;39;49;221;222;99m",
+        b"\x1b[38:2:4:5:6;48:5:7;38;2;1;2m",
+        b"\x1b]133;A\x07",
+        b"\x1b]133;B\x1b\\",
+        b"\x1b]133;C\x07",
+        b"\x1b]133;D\x07",
+        b"\x1b]133;D;0\x07\x1b]133;A;aid=1;cl=m\x07",
+        b"\x1b]133;Ax\x07",
+        b"\x1b[r\x1b[0;0r\x1b[;r\x1b[3r\x1b[;4r\x1b[2;5r\x1b[5;2r\x1b[2;0r\x1b[2;99999999999r\x1b[2;5;7r\x1b[2:9;5:9r",
         b"",
         b"plain ASCII",
         "aé日😀".as_bytes(),

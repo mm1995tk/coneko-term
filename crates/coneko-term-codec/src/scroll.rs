@@ -88,3 +88,35 @@ pub fn from_csi<'a>(
     };
     Some(Command { function, params })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_region_values() {
+        type Case<'a> = (&'a [&'a [u32]], u32, Option<u32>);
+        let cases: &[Case<'_>] = &[
+            (&[], 1, None),
+            (&[&[0], &[0]], 1, None),
+            (&[&[3]], 3, None),
+            (&[&[0], &[4]], 1, Some(4)),
+            (&[&[2], &[5]], 2, Some(5)),
+            (&[&[5], &[2]], 5, Some(2)),
+            (&[&[2], &[0]], 2, None),
+            (&[&[2], &[u32::MAX]], 2, Some(u32::MAX)),
+            (&[&[2], &[5], &[7]], 2, Some(5)),
+            (&[&[2, 9], &[5, 9]], 2, Some(5)),
+        ];
+        for &(groups, top, bottom) in cases {
+            let params = Params::from_groups(groups);
+            let cmd = from_csi(&params, b"", None, b'r').unwrap();
+            assert_eq!(
+                cmd.function,
+                Function::SetRegion(Region { top, bottom }),
+                "{groups:?}"
+            );
+            assert_eq!(cmd.params, &params);
+        }
+    }
+}

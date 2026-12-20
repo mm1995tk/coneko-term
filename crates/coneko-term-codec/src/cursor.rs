@@ -418,4 +418,38 @@ mod tests {
             assert_eq!(one(input), Got::NotCursor, "{input:?}");
         }
     }
+
+    #[test]
+    fn cursor_style_values() {
+        use Shape::{Bar, Block, Underline};
+        let check = |groups: &[&[u32]], expected: Option<(Shape, bool)>| {
+            let params = Params::from_groups(groups);
+            let Some(Command::Style(style)) = from_csi(&params, b" ", None, b'q') else {
+                panic!("{groups:?}")
+            };
+            assert_eq!(
+                style.appearance,
+                expected.map(|(shape, blinking)| Appearance { shape, blinking })
+            );
+            assert_eq!(style.params, &params);
+        };
+        check(&[], Some((Block, true)));
+        for (n, shape, blink) in [
+            (0, Block, true),
+            (1, Block, true),
+            (2, Block, false),
+            (3, Underline, true),
+            (4, Underline, false),
+            (5, Bar, true),
+            (6, Bar, false),
+        ] {
+            check(&[&[n]], Some((shape, blink)));
+        }
+        for n in [7, 99, u32::MAX] {
+            check(&[&[n]], None);
+        }
+        check(&[&[2], &[9]], Some((Block, false)));
+        check(&[&[3, 1]], Some((Underline, true)));
+        check(&[&[0], &[2]], Some((Block, true)));
+    }
 }

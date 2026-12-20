@@ -326,3 +326,68 @@ impl Command<'_> {
         ControlSequence::Sgr.key()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rendition_attributes() {
+        use Attribute as A;
+        let check = |groups: &[&[u32]], expected: &[Attribute]| {
+            let params = Params::from_groups(groups);
+            let cmd = from_csi(&params, b"", None, b'm').unwrap();
+            assert_eq!(cmd.attributes().into_iter().collect::<Vec<_>>(), expected);
+            assert_eq!(cmd.params, &params);
+        };
+        check(&[], &[A::Reset]);
+        check(&[&[0], &[1]], &[A::Reset, A::Bold]);
+        // 38 の直後の未知の色形式を飛ばして、後続の属性を読み続ける。
+        check(
+            &[&[38], &[9], &[1], &[4, 7], &[21], &[4, 0], &[4]],
+            &[
+                A::Bold,
+                A::Underline(UnderlineStyle::Other(7)),
+                A::Underline(UnderlineStyle::Double),
+                A::Underline(UnderlineStyle::None),
+                A::Underline(UnderlineStyle::Single),
+            ],
+        );
+        check(
+            &[
+                &[38, 2, 0, 1, 2, 3],
+                &[48],
+                &[5],
+                &[300],
+                &[58],
+                &[5],
+                &[9],
+                &[3],
+            ],
+            &[
+                A::Foreground(Colour::Rgb(1, 2, 3)),
+                A::UnderlineColour(Colour::Indexed(9)),
+                A::Italic,
+            ],
+        );
+        check(
+            &[&[91], &[107], &[59], &[39], &[49], &[221], &[222], &[99]],
+            &[
+                A::Foreground(Colour::Indexed(9)),
+                A::Background(Colour::Indexed(15)),
+                A::UnderlineColour(Colour::Default),
+                A::Foreground(Colour::Default),
+                A::Background(Colour::Default),
+                A::NotBold,
+                A::NotFaint,
+            ],
+        );
+        check(
+            &[&[38, 2, 4, 5, 6], &[48, 5, 7], &[38], &[2], &[1], &[2]],
+            &[
+                A::Foreground(Colour::Rgb(4, 5, 6)),
+                A::Background(Colour::Indexed(7)),
+            ],
+        );
+    }
+}
