@@ -20,7 +20,7 @@ pub struct Command<'a> {
 impl<'a> Command<'a> {
     /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
     pub fn number(self) -> u32 {
-        KittyOsc::DragAndDrop.number()
+        u32::from(KittyOsc::DragAndDrop)
     }
 
     /// OSC の中身全部（`ESC ]` の後から終端の前まで）。
@@ -102,7 +102,7 @@ impl Meta {
                     m.kind_given = true;
                 }
                 Some(MetadataKey::More) => {
-                    m.more = osc::number(v.as_bytes()).and_then(More::from_number)
+                    m.more = osc::number(v.as_bytes()).and_then(|n| More::try_from(n).ok())
                         == Some(More::Remaining)
                 }
                 Some(MetadataKey::Id) => m.id = u32::try_from(int()?).ok()?,
@@ -137,7 +137,7 @@ impl Meta {
 
     /// `t=o` の `x`。申し出の切り替えでなければ `None`。
     pub fn offer_switch(&self) -> Option<OfferSwitch> {
-        OfferSwitch::from_number(u32::try_from(self.x?).ok()?)
+        OfferSwitch::try_from(u32::try_from(self.x?).ok()?).ok()
     }
 
     /// `o` をドロップの操作として読む（省略は 0）。知らない値なら `None`。
@@ -205,7 +205,7 @@ impl DropRequest {
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
-    (KittyOsc::from_number(number) == Some(KittyOsc::DragAndDrop)).then_some(Command {
+    (KittyOsc::try_from(number) == Ok(KittyOsc::DragAndDrop)).then_some(Command {
         data,
         terminator: Terminator::from_bell(bell_terminated),
     })

@@ -120,7 +120,7 @@ fn keyboard_sequences() {
     b.csi(set)
         .number(0)
         .byte(keyboard::FIELD_SEPARATOR)
-        .number(keyboard::SetMode::Replace.number())
+        .number(u32::from(keyboard::SetMode::Replace))
         .csi_end(set);
     assert_eq!(b.get(), b"\x1b[=0;1u");
 
@@ -133,7 +133,7 @@ fn keyboard_sequences() {
     b.csi(set)
         .number(all)
         .byte(keyboard::FIELD_SEPARATOR)
-        .number(keyboard::SetMode::Reset.number())
+        .number(u32::from(keyboard::SetMode::Reset))
         .csi_end(set);
     assert_eq!(b.get(), b"\x1b[=31;3u");
 
@@ -154,7 +154,7 @@ fn keyboard_sequences() {
         .byte(keyboard::FIELD_SEPARATOR)
         .number(keyboard::MODIFIER_CTRL + keyboard::MODIFIER_OFFSET)
         .byte(keyboard::SUBFIELD_SEPARATOR)
-        .number(keyboard::EventType::Release.number())
+        .number(u32::from(keyboard::EventType::Release))
         .csi_end(report);
     assert_eq!(b.get(), b"\x1b[97;5:3u");
 }
@@ -175,9 +175,9 @@ fn screen_sequences() {
     // `y:x` の組のカーソルを消す。
     let mut b = Buf::new();
     b.csi(cursors)
-        .number(multi_cursor::Command::Remove.number())
+        .number(u32::from(multi_cursor::Command::Remove))
         .byte(multi_cursor::FIELD_SEPARATOR)
-        .number(multi_cursor::CoordinateType::Points.number())
+        .number(u32::from(multi_cursor::CoordinateType::Points))
         .byte(multi_cursor::SUBFIELD_SEPARATOR)
         .number(1)
         .byte(multi_cursor::SUBFIELD_SEPARATOR)
@@ -188,20 +188,20 @@ fn screen_sequences() {
     // 画面全体の四角に縦棒のカーソルを置く。
     let mut b = Buf::new();
     b.csi(cursors)
-        .number(multi_cursor::Command::Beam.number())
+        .number(u32::from(multi_cursor::Command::Beam))
         .byte(multi_cursor::FIELD_SEPARATOR)
-        .number(multi_cursor::CoordinateType::Rectangles.number())
+        .number(u32::from(multi_cursor::CoordinateType::Rectangles))
         .csi_end(cursors);
     assert_eq!(b.get(), b"\x1b[>2;4 q");
 
     // 置いたカーソルの問い合わせへの返答。
     let mut b = Buf::new();
     b.csi(cursors)
-        .number(multi_cursor::Command::QueryCursors.number())
+        .number(u32::from(multi_cursor::Command::QueryCursors))
         .byte(multi_cursor::FIELD_SEPARATOR)
-        .number(multi_cursor::Command::FollowMain.number())
+        .number(u32::from(multi_cursor::Command::FollowMain))
         .byte(multi_cursor::SUBFIELD_SEPARATOR)
-        .number(multi_cursor::CoordinateType::Points.number())
+        .number(u32::from(multi_cursor::CoordinateType::Points))
         .byte(multi_cursor::SUBFIELD_SEPARATOR)
         .number(4)
         .byte(multi_cursor::SUBFIELD_SEPARATOR)
@@ -212,15 +212,15 @@ fn screen_sequences() {
     // 色の問い合わせへの返答。
     let mut b = Buf::new();
     b.csi(cursors)
-        .number(multi_cursor::Command::QueryColours.number())
+        .number(u32::from(multi_cursor::Command::QueryColours))
         .byte(multi_cursor::FIELD_SEPARATOR)
-        .number(multi_cursor::Command::TextColour.number())
+        .number(u32::from(multi_cursor::Command::TextColour))
         .byte(multi_cursor::SUBFIELD_SEPARATOR)
-        .number(multi_cursor::ColourSpace::Special.number())
+        .number(u32::from(multi_cursor::ColourSpace::Special))
         .byte(multi_cursor::FIELD_SEPARATOR)
-        .number(multi_cursor::Command::CursorColour.number())
+        .number(u32::from(multi_cursor::Command::CursorColour))
         .byte(multi_cursor::SUBFIELD_SEPARATOR)
-        .number(multi_cursor::ColourSpace::Indexed.number())
+        .number(u32::from(multi_cursor::ColourSpace::Indexed))
         .byte(multi_cursor::SUBFIELD_SEPARATOR)
         .number(3)
         .csi_end(cursors);
@@ -234,7 +234,7 @@ fn screen_sequences() {
 fn osc_sequences() {
     // OSC 21。
     let mut b = Buf::new();
-    b.osc(K::ColourControl.number())
+    b.osc(u32::from(K::ColourControl))
         .byte(colour::KEY_SEPARATOR)
         .str(colour::NamedColourKey::Foreground.name())
         .byte(colour::KEY_VALUE_SEPARATOR)
@@ -248,14 +248,14 @@ fn osc_sequences() {
 
     // OSC 22。
     let mut b = Buf::new();
-    b.osc(K::PointerShape.number())
+    b.osc(u32::from(K::PointerShape))
         .byte(b';')
         .byte(pointer_shape::Operation::Set.byte())
         .str(pointer_shape::Shape::Crosshair.name())
         .bel();
     assert_eq!(b.get(), b"\x1b]22;=crosshair\x07");
     let mut b = Buf::new();
-    b.osc(K::PointerShape.number())
+    b.osc(u32::from(K::PointerShape))
         .byte(b';')
         .byte(pointer_shape::Operation::Query.byte())
         .str(pointer_shape::Shape::Pointer.name())
@@ -264,7 +264,7 @@ fn osc_sequences() {
         .st();
     assert_eq!(b.get(), b"\x1b]22;?pointer,__current__\x1b\\");
     let mut b = Buf::new();
-    b.osc(K::PointerShape.number())
+    b.osc(u32::from(K::PointerShape))
         .byte(b';')
         .byte(pointer_shape::Support::Supported.byte())
         .byte(pointer_shape::NAME_SEPARATOR)
@@ -274,7 +274,7 @@ fn osc_sequences() {
 
     // OSC 66。
     let mut b = Buf::new();
-    b.osc(K::TextSizing.number())
+    b.osc(u32::from(K::TextSizing))
         .byte(text_sizing::METADATA_END)
         .byte(text_sizing::MetadataKey::Scale.byte())
         .byte(text_sizing::KEY_VALUE_SEPARATOR)
@@ -282,7 +282,7 @@ fn osc_sequences() {
         .byte(text_sizing::KEY_SEPARATOR)
         .byte(text_sizing::MetadataKey::VerticalAlignment.byte())
         .byte(text_sizing::KEY_VALUE_SEPARATOR)
-        .number(text_sizing::VerticalAlignment::Centre.number())
+        .number(u32::from(text_sizing::VerticalAlignment::Centre))
         .byte(text_sizing::METADATA_END)
         .byte(b'a')
         .bel();
@@ -290,7 +290,7 @@ fn osc_sequences() {
 
     // OSC 72。
     let mut b = Buf::new();
-    b.osc(K::DragAndDrop.number())
+    b.osc(u32::from(K::DragAndDrop))
         .byte(dnd::METADATA_END)
         .byte(dnd::MetadataKey::EventType.byte())
         .byte(dnd::KEY_VALUE_SEPARATOR)
@@ -298,7 +298,7 @@ fn osc_sequences() {
         .byte(dnd::KEY_SEPARATOR)
         .byte(dnd::MetadataKey::Operation.byte())
         .byte(dnd::KEY_VALUE_SEPARATOR)
-        .number(dnd::DropOperation::Copy.number())
+        .number(u32::from(dnd::DropOperation::Copy))
         .byte(dnd::METADATA_END)
         .str("text/plain")
         .byte(dnd::MIME_SEPARATOR)
@@ -308,7 +308,7 @@ fn osc_sequences() {
 
     // OSC 99。
     let mut b = Buf::new();
-    b.osc(K::Notification.number())
+    b.osc(u32::from(K::Notification))
         .byte(notification::METADATA_END)
         .byte(notification::MetadataKey::Identifier.byte())
         .byte(notification::KEY_VALUE_SEPARATOR)
@@ -322,7 +322,7 @@ fn osc_sequences() {
         .st();
     assert_eq!(b.get(), b"\x1b]99;i=1:p=title;hi\x1b\\");
     let mut b = Buf::new();
-    b.osc(K::Notification.number())
+    b.osc(u32::from(K::Notification))
         .byte(notification::METADATA_END)
         .byte(notification::MetadataKey::Actions.byte())
         .byte(notification::KEY_VALUE_SEPARATOR)
@@ -333,13 +333,13 @@ fn osc_sequences() {
         .byte(notification::KEY_SEPARATOR)
         .byte(notification::MetadataKey::Done.byte())
         .byte(notification::KEY_VALUE_SEPARATOR)
-        .number(notification::Done::Incomplete.number())
+        .number(u32::from(notification::Done::Incomplete))
         .byte(notification::METADATA_END)
         .str("x")
         .st();
     assert_eq!(b.get(), b"\x1b]99;a=report,-focus:d=0;x\x1b\\");
     let mut b = Buf::new();
-    b.osc(K::Notification.number())
+    b.osc(u32::from(K::Notification))
         .byte(notification::METADATA_END)
         .byte(notification::MetadataKey::Identifier.byte())
         .byte(notification::KEY_VALUE_SEPARATOR)
@@ -355,7 +355,7 @@ fn osc_sequences() {
 
     // OSC 5113。
     let mut b = Buf::new();
-    b.osc(K::FileTransfer.number())
+    b.osc(u32::from(K::FileTransfer))
         .byte(file_transfer::KEY_SEPARATOR)
         .str(file_transfer::Key::Action.name())
         .byte(file_transfer::KEY_VALUE_SEPARATOR)
@@ -373,7 +373,7 @@ fn osc_sequences() {
 
     // OSC 5522。
     let mut b = Buf::new();
-    b.osc(K::Clipboard.number())
+    b.osc(u32::from(K::Clipboard))
         .byte(clipboard::METADATA_END)
         .str(clipboard::MetadataKey::Type.name())
         .byte(clipboard::KEY_VALUE_SEPARATOR)
@@ -390,7 +390,7 @@ fn osc_sequences() {
         b"\x1b]5522;type=read:loc=primary;dGV4dC9wbGFpbg==\x1b\\"
     );
     let mut b = Buf::new();
-    b.osc(K::Clipboard.number())
+    b.osc(u32::from(K::Clipboard))
         .byte(clipboard::METADATA_END)
         .str(clipboard::MetadataKey::Type.name())
         .byte(clipboard::KEY_VALUE_SEPARATOR)
@@ -404,14 +404,14 @@ fn osc_sequences() {
 
     // OSC 30001・30101（本文なし）。
     let mut b = Buf::new();
-    b.osc(K::PushColours.number()).bel();
+    b.osc(u32::from(K::PushColours)).bel();
     assert_eq!(b.get(), b"\x1b]30001\x07");
     let mut b = Buf::new();
-    b.osc(K::PopColours.number()).st();
+    b.osc(u32::from(K::PopColours)).st();
     assert_eq!(b.get(), b"\x1b]30101\x1b\\");
 
     // OSC 7501。
-    let p = rex::OperatingSystemCommand::ProgramStatus.number();
+    let p = u32::from(rex::OperatingSystemCommand::ProgramStatus);
     let mut b = Buf::new();
     b.osc(p)
         .byte(b';')
@@ -455,7 +455,7 @@ fn osc_sequences() {
 fn dnd_sequences() {
     /// `OSC 72 ; t=字` まで。
     fn start(b: &mut Buf, event: dnd::EventType) {
-        b.osc(K::DragAndDrop.number())
+        b.osc(u32::from(K::DragAndDrop))
             .byte(dnd::METADATA_END)
             .byte(dnd::MetadataKey::EventType.byte())
             .byte(dnd::KEY_VALUE_SEPARATOR)
@@ -478,7 +478,7 @@ fn dnd_sequences() {
     key(
         &mut b,
         dnd::MetadataKey::X,
-        dnd::OfferEvent::Accepted.number() as i32,
+        u32::from(dnd::OfferEvent::Accepted) as i32,
     );
     key(&mut b, dnd::MetadataKey::Y, 0);
     b.st();
@@ -490,12 +490,12 @@ fn dnd_sequences() {
     key(
         &mut b,
         dnd::MetadataKey::X,
-        dnd::OfferEvent::Finished.number() as i32,
+        u32::from(dnd::OfferEvent::Finished) as i32,
     );
     key(
         &mut b,
         dnd::MetadataKey::Y,
-        dnd::FinishOutcome::Canceled.number() as i32,
+        u32::from(dnd::FinishOutcome::Canceled) as i32,
     );
     b.st();
     assert_eq!(b.get(), b"\x1b]72;t=e:x=4:y=1\x1b\\");
@@ -506,7 +506,7 @@ fn dnd_sequences() {
     key(
         &mut b,
         dnd::MetadataKey::X,
-        dnd::OfferSwitch::Enable.number() as i32,
+        u32::from(dnd::OfferSwitch::Enable) as i32,
     );
     b.byte(dnd::METADATA_END)
         .str(dnd::MACHINE_ID_VERSION)
@@ -584,18 +584,18 @@ fn same_value_in_different_contexts() {
     );
     // 色の種類の 2・5 は SGR の色の指定と同じだが、0・1 は追加のカーソルにしかない。
     assert_eq!(
-        t416::ColourSpecification::from_number(2),
-        Some(t416::ColourSpecification::Direct)
+        t416::ColourSpecification::try_from(2),
+        Ok(t416::ColourSpecification::Direct)
     );
     assert_eq!(
-        multi_cursor::ColourSpace::from_number(1),
-        Some(multi_cursor::ColourSpace::Special)
+        multi_cursor::ColourSpace::try_from(1),
+        Ok(multi_cursor::ColourSpace::Special)
     );
     // 52 は xterm の OSC で、kitty の番号ではない。5522 は kitty の OSC で、xterm の番号ではない。
-    assert_eq!(K::from_number(52), None);
-    assert_eq!(xterm::OperatingSystemCommand::from_number(5522), None);
+    assert_eq!(K::try_from(52), Err(52));
+    assert_eq!(xterm::OperatingSystemCommand::try_from(5522), Err(5522));
     // 7501 は Rex の番号で、kitty の番号ではない。
-    assert_eq!(K::from_number(7501), None);
+    assert_eq!(K::try_from(7501), Err(7501));
     // `o` は drag and drop ではキー、通知ではキー `o`（見せる時）。`i` はどちらでも識別子。
     assert_eq!(
         dnd::MetadataKey::from_byte(b'o'),

@@ -5,6 +5,7 @@ use crate::kitty::{
     pointer_shape, text_sizing,
 };
 use crate::rex;
+use crate::test_support::check_numbers;
 
 /// 全バイトで受理する集合と往復を確かめる。
 fn scan_bytes(expected: &[u8], from: fn(u8) -> Option<u8>) {
@@ -14,23 +15,6 @@ fn scan_bytes(expected: &[u8], from: fn(u8) -> Option<u8>) {
         if let Some(value) = value {
             assert_eq!(value, b);
         }
-    }
-}
-
-/// 小さい数の全域と、上位ビットを立てた数を調べる。
-fn scan_numbers(expected: &[u32], from: fn(u32) -> Option<u32>) {
-    for n in 0..=65535 {
-        let value = from(n);
-        assert_eq!(value.is_some(), expected.contains(&n), "{n}");
-        if let Some(value) = value {
-            assert_eq!(value, n);
-        }
-    }
-    assert_eq!(from(u32::MAX), None);
-    for &e in expected {
-        assert_eq!(from(e + 65536), None);
-        assert_eq!(from(e + 131072), None);
-        assert_eq!(from(u32::MAX - 65535 + e), None);
     }
 }
 
@@ -102,64 +86,25 @@ fn bytes_match_the_fixed_lists() {
 
 #[test]
 fn numbers_match_the_fixed_lists() {
-    scan_numbers(&[1, 2, 3], |n| {
-        keyboard::SetMode::from_number(n).map(keyboard::SetMode::number)
-    });
-    scan_numbers(&[1, 2, 3], |n| {
-        keyboard::EventType::from_number(n).map(keyboard::EventType::number)
-    });
-    scan_numbers(&[0, 1, 2, 3, 29, 30, 40, 100, 101], |n| {
-        multi_cursor::Command::from_number(n).map(multi_cursor::Command::number)
-    });
-    scan_numbers(&[0, 2, 4], |n| {
-        multi_cursor::CoordinateType::from_number(n).map(multi_cursor::CoordinateType::number)
-    });
-    scan_numbers(&[0, 1, 2, 5], |n| {
-        multi_cursor::ColourSpace::from_number(n).map(multi_cursor::ColourSpace::number)
-    });
-    scan_numbers(&[0, 1, 2], |n| {
-        text_sizing::VerticalAlignment::from_number(n).map(text_sizing::VerticalAlignment::number)
-    });
-    scan_numbers(&[0, 1, 2], |n| {
-        text_sizing::HorizontalAlignment::from_number(n)
-            .map(text_sizing::HorizontalAlignment::number)
-    });
-    scan_numbers(&[0, 1, 2], |n| {
-        notification::Urgency::from_number(n).map(notification::Urgency::number)
-    });
-    scan_numbers(&[0, 1], |n| {
-        notification::Encoding::from_number(n).map(notification::Encoding::number)
-    });
-    scan_numbers(&[0, 1], |n| {
-        notification::Done::from_number(n).map(notification::Done::number)
-    });
-    scan_numbers(&[0, 1], |n| {
-        notification::CloseReport::from_number(n).map(notification::CloseReport::number)
-    });
-    scan_numbers(&[0, 1, 2], |n| {
-        file_transfer::Quiet::from_number(n).map(file_transfer::Quiet::number)
-    });
-    scan_numbers(&[0, 1], |n| {
-        dnd::More::from_number(n).map(dnd::More::number)
-    });
-    scan_numbers(&[0, 1, 2], |n| {
-        dnd::DropOperation::from_number(n).map(dnd::DropOperation::number)
-    });
-    scan_numbers(&[1, 2, 3], |n| {
-        dnd::OfferedOperations::from_number(n).map(dnd::OfferedOperations::number)
-    });
-    scan_numbers(&[0, 24, 32, 100], |n| {
-        dnd::ImageFormat::from_number(n).map(dnd::ImageFormat::number)
-    });
-    scan_numbers(&[1, 2, 3, 4, 5], |n| {
-        dnd::OfferEvent::from_number(n).map(dnd::OfferEvent::number)
-    });
-    scan_numbers(&[0, 1], |n| {
-        dnd::FinishOutcome::from_number(n).map(dnd::FinishOutcome::number)
-    });
-    scan_numbers(&[1, 2], |n| {
-        dnd::OfferSwitch::from_number(n).map(dnd::OfferSwitch::number)
-    });
+    check_numbers::<keyboard::SetMode>(&[1, 2, 3]);
+    check_numbers::<keyboard::EventType>(&[1, 2, 3]);
+    check_numbers::<multi_cursor::Command>(&[0, 1, 2, 3, 29, 30, 40, 100, 101]);
+    check_numbers::<multi_cursor::CoordinateType>(&[0, 2, 4]);
+    check_numbers::<multi_cursor::ColourSpace>(&[0, 1, 2, 5]);
+    check_numbers::<text_sizing::VerticalAlignment>(&[0, 1, 2]);
+    check_numbers::<text_sizing::HorizontalAlignment>(&[0, 1, 2]);
+    check_numbers::<notification::Urgency>(&[0, 1, 2]);
+    check_numbers::<notification::Encoding>(&[0, 1]);
+    check_numbers::<notification::Done>(&[0, 1]);
+    check_numbers::<notification::CloseReport>(&[0, 1]);
+    check_numbers::<file_transfer::Quiet>(&[0, 1, 2]);
+    check_numbers::<dnd::More>(&[0, 1]);
+    check_numbers::<dnd::DropOperation>(&[0, 1, 2]);
+    check_numbers::<dnd::OfferedOperations>(&[1, 2, 3]);
+    check_numbers::<dnd::ImageFormat>(&[0, 24, 32, 100]);
+    check_numbers::<dnd::OfferEvent>(&[1, 2, 3, 4, 5]);
+    check_numbers::<dnd::FinishOutcome>(&[0, 1]);
+    check_numbers::<dnd::OfferSwitch>(&[1, 2]);
 }
 
 /// 名前を読む関数。

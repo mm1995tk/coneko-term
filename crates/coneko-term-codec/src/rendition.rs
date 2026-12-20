@@ -226,7 +226,7 @@ impl AttributeIter<'_> {
                 _ => None,
             };
         }
-        match kitty::Sgr::from_param(n)? {
+        match kitty::Sgr::try_from(n).ok()? {
             kitty::Sgr::UnderlineColour => Some(Attribute::UnderlineColour(self.colour(p)?)),
             kitty::Sgr::DefaultUnderlineColour => Some(Attribute::UnderlineColour(Colour::Default)),
             kitty::Sgr::NotBold => Some(Attribute::NotBold),
@@ -240,10 +240,10 @@ impl AttributeIter<'_> {
         if p.len() > 1 {
             // `:` 形式。続くパラメーターは読まない
             let sub = &p[1..];
-            return match ColourSpecification::from_number(sub[0]) {
-                Some(ColourSpecification::Indexed) => sub.get(1).copied().and_then(indexed),
-                Some(ColourSpecification::Direct) if sub.len() == 4 => rgb(sub[1], sub[2], sub[3]),
-                Some(ColourSpecification::Direct) if sub.len() >= 5 => rgb(sub[2], sub[3], sub[4]),
+            return match ColourSpecification::try_from(sub[0]) {
+                Ok(ColourSpecification::Indexed) => sub.get(1).copied().and_then(indexed),
+                Ok(ColourSpecification::Direct) if sub.len() == 4 => rgb(sub[1], sub[2], sub[3]),
+                Ok(ColourSpecification::Direct) if sub.len() >= 5 => rgb(sub[2], sub[3], sub[4]),
                 _ => None,
             };
         }
@@ -251,9 +251,9 @@ impl AttributeIter<'_> {
         let mut look = self.rest.clone();
         let mut next = || look.next().map(|q| q[0]);
         let space = next()?;
-        let (colour, used) = match ColourSpecification::from_number(space) {
-            Some(ColourSpecification::Indexed) => (next().and_then(indexed), 2),
-            Some(ColourSpecification::Direct) => {
+        let (colour, used) = match ColourSpecification::try_from(space) {
+            Ok(ColourSpecification::Indexed) => (next().and_then(indexed), 2),
+            Ok(ColourSpecification::Direct) => {
                 let colour = match (next(), next(), next()) {
                     (Some(r), Some(g), Some(b)) => rgb(r, g, b),
                     _ => None,
@@ -292,13 +292,13 @@ fn underline_style(sub: Option<u32>) -> UnderlineStyle {
     let Some(v) = sub else {
         return UnderlineStyle::Single;
     };
-    match kitty::UnderlineStyle::from_number(v) {
-        Some(kitty::UnderlineStyle::None) => UnderlineStyle::None,
-        Some(kitty::UnderlineStyle::Straight) => UnderlineStyle::Single,
-        Some(kitty::UnderlineStyle::Double) => UnderlineStyle::Double,
-        Some(kitty::UnderlineStyle::Curly) => UnderlineStyle::Curly,
-        Some(kitty::UnderlineStyle::Dotted) => UnderlineStyle::Dotted,
-        Some(kitty::UnderlineStyle::Dashed) => UnderlineStyle::Dashed,
+    match kitty::UnderlineStyle::try_from(v) {
+        Ok(kitty::UnderlineStyle::None) => UnderlineStyle::None,
+        Ok(kitty::UnderlineStyle::Straight) => UnderlineStyle::Single,
+        Ok(kitty::UnderlineStyle::Double) => UnderlineStyle::Double,
+        Ok(kitty::UnderlineStyle::Curly) => UnderlineStyle::Curly,
+        Ok(kitty::UnderlineStyle::Dotted) => UnderlineStyle::Dotted,
+        Ok(kitty::UnderlineStyle::Dashed) => UnderlineStyle::Dashed,
         _ => UnderlineStyle::Other(v),
     }
 }

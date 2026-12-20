@@ -34,7 +34,6 @@ number_enum! {
         /// 3。flags で立っているビットを下ろし、ほかはそのまま。
         Reset = 3,
     }
-    "変え方"
 }
 
 /// 修飾キーのビット shift。報告には、ビットの和に [`MODIFIER_OFFSET`] を足した値を書く。
@@ -67,5 +66,4 @@ number_enum! {
         /// 3。離した。
         Release = 3,
     }
-    "出来事"
 }

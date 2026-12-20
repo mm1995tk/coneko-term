@@ -286,7 +286,6 @@ number_enum! {
         /// 2。失敗の返事もしない。
         ReportNothing = 2,
     }
-    "抑え方"
 }
 
 number_enum! {
@@ -304,7 +303,6 @@ number_enum! {
         /// 100。PNG。幅と高さは PNG のデータから読む。
         Png = 100,
     }
-    "形式"
 }
 
 byte_enum! {
@@ -341,7 +339,6 @@ number_enum! {
         /// 1。続きの塊がある。
         Remaining = 1,
     }
-    "続きの有無"
 }
 
 number_enum! {
@@ -352,7 +349,6 @@ number_enum! {
         /// 1。動かさない。kitty 0.20.0 で追加。
         Stay = 1,
     }
-    "動かし方"
 }
 
 number_enum! {
@@ -363,7 +359,6 @@ number_enum! {
         /// 1。画面に置かず、Unicode placeholder（[`PLACEHOLDER`]）が引く仮の配置にする。kitty 0.28.0 で追加。
         Virtual = 1,
     }
-    "配置の種類"
 }
 
 number_enum! {
@@ -374,7 +369,6 @@ number_enum! {
         /// 1。上書きする。
         Overwrite = 1,
     }
-    "合わせ方"
 }
 
 number_enum! {
@@ -388,7 +382,6 @@ number_enum! {
         /// 3。動かす。
         Run = 3,
     }
-    "再生の状態"
 }
 
 byte_enum! {

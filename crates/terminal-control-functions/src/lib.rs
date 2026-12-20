@@ -60,7 +60,7 @@
 //! # OSC の番号の置き場
 //!
 //! OSC（`ESC ] Ps ; Pt ST`）の Ps の番号は、出典ごとの `OperatingSystemCommand`（[`xterm::OperatingSystemCommand`]・
-//! [`finalterm::OperatingSystemCommand`]・[`kitty::OperatingSystemCommand`]・[`rex::OperatingSystemCommand`]）に置き、`number` と `from_number` を持たせる。出典の違う型どうしで
+//! [`finalterm::OperatingSystemCommand`]・[`kitty::OperatingSystemCommand`]・[`rex::OperatingSystemCommand`]）に置き、`From` と `TryFrom` で `u32` と変換する。出典の違う型どうしで
 //! 番号が重ならないことをテストで確かめる。Pt の中の字の値（OSC 52 の [`xterm::Selection`]、OSC 133 の
 //! [`finalterm::PromptMark`]）は、コマンドごとの型にする。
 //!
@@ -102,8 +102,25 @@ mod tests;
 mod test_support {
     use crate::ecma48::CsiKey;
 
+    // 規格にある番号は往復し、規格にない番号もエラーから元の値を取り出せる。
+    pub(super) fn check_numbers<T: TryFrom<u32, Error = u32> + Into<u32>>(expected: &[u32]) {
+        check_number_set(
+            |n| match T::try_from(n) {
+                Ok(value) => {
+                    assert_eq!(value.into(), n);
+                    true
+                }
+                Err(value) => {
+                    assert_eq!(value, n);
+                    false
+                }
+            },
+            expected,
+        );
+    }
+
     // 16 ビットの全範囲に加え、上位ビットを切り捨てると既知の値になる入力も確認する。
-    pub(super) fn check_numbers(from: fn(u32) -> bool, expected: &[u32]) {
+    pub(super) fn check_number_set(from: fn(u32) -> bool, expected: &[u32]) {
         for n in 0..=65535 {
             assert_eq!(from(n), expected.contains(&n), "{n}");
         }

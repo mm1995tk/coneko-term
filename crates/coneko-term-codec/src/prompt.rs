@@ -22,7 +22,7 @@ pub struct Command<'a> {
 
 impl<'a> Command<'a> {
     /// OSC の番号（Ps）。133。
-    pub const NUMBER: u32 = OperatingSystemCommand::SemanticPrompt.number();
+    pub const NUMBER: u32 = OperatingSystemCommand::SemanticPrompt as u32;
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。印と追加のパラメーター（`D;0`・`A;aid=1` など）を含む。
     pub fn text(self) -> &'a [u8] {
@@ -41,8 +41,8 @@ impl<'a> Command<'a> {
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
     let number = crate::osc::number(&data[..end])?;
-    match OperatingSystemCommand::from_number(number) {
-        Some(OperatingSystemCommand::SemanticPrompt) => {}
+    match OperatingSystemCommand::try_from(number) {
+        Ok(OperatingSystemCommand::SemanticPrompt) => {}
         _ => return None,
     }
     let mark = data.get(end + 1).and_then(|&b| PromptMark::from_byte(b));

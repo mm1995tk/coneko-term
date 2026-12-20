@@ -10,27 +10,12 @@
 //! 上限は仕様が決めたもので、上限を超えた報告は全体を捨てる。端末はこれより低い上限を選んでよいが、
 //! 記録の数は [`MIN_RECORDS`] 以上を持つ。
 
-/// OSC の番号。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum OperatingSystemCommand {
-    /// 7501。プログラムの状態を報告する・問い合わせる。
-    ProgramStatus = 7501,
-}
-
-impl OperatingSystemCommand {
-    /// Ps の番号。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 番号に当たるコマンド。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            7501 => Some(Self::ProgramStatus),
-            _ => None,
-        }
+number_enum! {
+    /// OSC の番号。
+    #[non_exhaustive]
+    pub enum OperatingSystemCommand {
+        /// 7501。プログラムの状態を報告する・問い合わせる。
+        ProgramStatus = 7501,
     }
 }
 
@@ -162,12 +147,6 @@ mod tests {
     #[test]
     fn osc_numbers() {
         let numbers = [7501];
-        check_numbers(
-            |n| OperatingSystemCommand::from_number(n).is_some(),
-            &numbers,
-        );
-        for n in numbers {
-            assert_eq!(OperatingSystemCommand::from_number(n).unwrap().number(), n);
-        }
+        check_numbers::<OperatingSystemCommand>(&numbers);
     }
 }

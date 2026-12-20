@@ -6,6 +6,7 @@ use crate::kitty::graphics::{
     CursorMovement, Delete, DeleteKey, DeleteTarget, DisplayKey, Format, FrameKey, GeneralKey,
     ImageKey, Medium, More, PlacementKind, Quiet, TransmissionKey,
 };
+use crate::test_support::check_numbers;
 
 /// APC の 7 ビットの導入（`ESC _`）。APC は規格定義の crate にまだ無いので、固定の字で書く。
 const APC_FINAL: u8 = b'_';
@@ -359,53 +360,24 @@ fn same_key_means_different_things_by_context() {
     );
 }
 
-/// `from_number` が `Some` になる値を 0〜65535 と、定義した値 + 65536 などで確かめる。
-fn check_numbers<T: Copy + core::fmt::Debug + PartialEq>(
-    from: fn(u32) -> Option<T>,
-    to: fn(T) -> u32,
-    expected: &[u32],
-) {
-    for n in 0..=u16::MAX as u32 {
-        let v = from(n);
-        assert_eq!(v.is_some(), expected.contains(&n), "{n}");
-        if let Some(v) = v {
-            assert_eq!(to(v), n);
-        }
-    }
-    assert_eq!(from(u32::MAX), None);
-    for &n in expected {
-        assert_eq!(from(n + 65536), None);
-        assert_eq!(from(n + 131072), None);
-        assert_eq!(from(u32::MAX - 65535 + n), None);
-    }
-}
-
 #[test]
 fn numbers_match_the_fixed_lists() {
-    check_numbers(Quiet::from_number, Quiet::number, &[0, 1, 2]);
-    check_numbers(Format::from_number, Format::number, &[8, 16, 24, 32, 100]);
-    check_numbers(More::from_number, More::number, &[0, 1]);
-    check_numbers(CursorMovement::from_number, CursorMovement::number, &[0, 1]);
-    check_numbers(PlacementKind::from_number, PlacementKind::number, &[0, 1]);
-    check_numbers(
-        CompositionMode::from_number,
-        CompositionMode::number,
-        &[0, 1],
-    );
-    check_numbers(
-        AnimationState::from_number,
-        AnimationState::number,
-        &[1, 2, 3],
-    );
+    check_numbers::<Quiet>(&[0, 1, 2]);
+    check_numbers::<Format>(&[8, 16, 24, 32, 100]);
+    check_numbers::<More>(&[0, 1]);
+    check_numbers::<CursorMovement>(&[0, 1]);
+    check_numbers::<PlacementKind>(&[0, 1]);
+    check_numbers::<CompositionMode>(&[0, 1]);
+    check_numbers::<AnimationState>(&[1, 2, 3]);
 
-    assert_eq!(Format::Rgb.number(), 24);
-    assert_eq!(Format::Rgba.number(), 32);
-    assert_eq!(Format::Png.number(), 100);
-    assert_eq!(Quiet::ReportFailures.number(), 1);
-    assert_eq!(Quiet::ReportNothing.number(), 2);
-    assert_eq!(AnimationState::Stop.number(), 1);
-    assert_eq!(AnimationState::Loading.number(), 2);
-    assert_eq!(AnimationState::Run.number(), 3);
+    assert_eq!(u32::from(Format::Rgb), 24);
+    assert_eq!(u32::from(Format::Rgba), 32);
+    assert_eq!(u32::from(Format::Png), 100);
+    assert_eq!(u32::from(Quiet::ReportFailures), 1);
+    assert_eq!(u32::from(Quiet::ReportNothing), 2);
+    assert_eq!(u32::from(AnimationState::Stop), 1);
+    assert_eq!(u32::from(AnimationState::Loading), 2);
+    assert_eq!(u32::from(AnimationState::Run), 3);
     assert_eq!(graphics::INFINITE_LOOPS, 1);
     assert_eq!(graphics::USAGE_HINT_TRANSIENT, 1);
     assert_eq!(graphics::BELOW_BACKGROUND_Z_INDEX, i32::MIN / 2);
@@ -439,15 +411,12 @@ fn letters_match_the_fixed_lists() {
 
 #[test]
 fn same_value_means_different_things_by_context() {
-    assert_eq!(Quiet::from_number(1), Some(Quiet::ReportFailures));
-    assert_eq!(More::from_number(1), Some(More::Remaining));
-    assert_eq!(CursorMovement::from_number(1), Some(CursorMovement::Stay));
-    assert_eq!(PlacementKind::from_number(1), Some(PlacementKind::Virtual));
-    assert_eq!(
-        CompositionMode::from_number(1),
-        Some(CompositionMode::Overwrite)
-    );
-    assert_eq!(AnimationState::from_number(1), Some(AnimationState::Stop));
+    assert_eq!(Quiet::try_from(1), Ok(Quiet::ReportFailures));
+    assert_eq!(More::try_from(1), Ok(More::Remaining));
+    assert_eq!(CursorMovement::try_from(1), Ok(CursorMovement::Stay));
+    assert_eq!(PlacementKind::try_from(1), Ok(PlacementKind::Virtual));
+    assert_eq!(CompositionMode::try_from(1), Ok(CompositionMode::Overwrite));
+    assert_eq!(AnimationState::try_from(1), Ok(AnimationState::Stop));
 
     assert_eq!(Action::from_byte(b'c'), Some(Action::Compose));
     assert_eq!(DeleteTarget::from_byte(b'c'), Some(DeleteTarget::Cursor));

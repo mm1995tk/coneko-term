@@ -85,7 +85,7 @@ pub fn from_csi<'a>(
             flags: first_param(params),
             mode: match param(params, 1) {
                 None | Some(0) => SetMode::Replace,
-                Some(mode) => SetMode::from_number(mode)?,
+                Some(mode) => SetMode::try_from(mode).ok()?,
             },
         },
         ControlSequence::QueryKeyboardFlags => Function::Query,

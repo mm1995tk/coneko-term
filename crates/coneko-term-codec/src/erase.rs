@@ -63,7 +63,7 @@ pub enum InLine {
 
 impl InPage {
     fn from_number(n: u32) -> Self {
-        if let Some(e) = ecma48::EraseInPage::from_number(n) {
+        if let Ok(e) = ecma48::EraseInPage::try_from(n) {
             return match e {
                 ecma48::EraseInPage::ToEnd => Self::ToEnd,
                 ecma48::EraseInPage::FromStart => Self::FromStart,
@@ -71,10 +71,10 @@ impl InPage {
                 _ => Self::Other(n),
             };
         }
-        if let Some(xterm::EraseInPage::SavedLines) = xterm::EraseInPage::from_number(n) {
+        if let Ok(xterm::EraseInPage::SavedLines) = xterm::EraseInPage::try_from(n) {
             return Self::SavedLines;
         }
-        if let Some(kitty::EraseInPage::ScrollbackThenAll) = kitty::EraseInPage::from_number(n) {
+        if let Ok(kitty::EraseInPage::ScrollbackThenAll) = kitty::EraseInPage::try_from(n) {
             return Self::ScrollbackThenAll;
         }
         Self::Other(n)
@@ -83,10 +83,10 @@ impl InPage {
 
 impl InLine {
     fn from_number(n: u32) -> Self {
-        match ecma48::EraseInLine::from_number(n) {
-            Some(ecma48::EraseInLine::ToEnd) => Self::ToEnd,
-            Some(ecma48::EraseInLine::FromStart) => Self::FromStart,
-            Some(ecma48::EraseInLine::All) => Self::All,
+        match ecma48::EraseInLine::try_from(n) {
+            Ok(ecma48::EraseInLine::ToEnd) => Self::ToEnd,
+            Ok(ecma48::EraseInLine::FromStart) => Self::FromStart,
+            Ok(ecma48::EraseInLine::All) => Self::All,
             _ => Self::Other(n),
         }
     }

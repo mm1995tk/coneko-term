@@ -76,14 +76,14 @@ impl Report {
         let mut code = (u32::from(m.shift) * MOUSE_SHIFT)
             | (u32::from(m.meta) * MOUSE_META)
             | (u32::from(m.control) * MOUSE_CONTROL)
-            | self.button.number();
+            | u32::from(self.button);
         // ホイールは、起きたことを見ない
         if !is_wheel(self.button) {
             match (self.action, format) {
                 (Action::Motion, _) => code |= MOUSE_MOTION,
                 // 既定の書き方では、離したときはどのボタンかを伝えない。下位の 2 ビットを 3 にする
                 // （ボタン 8〜11 の 128 は残す）
-                (Action::Release, Format::Normal) => code |= Button::Release.number(),
+                (Action::Release, Format::Normal) => code |= u32::from(Button::Release),
                 _ => {}
             }
         }
@@ -132,7 +132,7 @@ pub fn write_report(out: &mut Vec<u8>, format: Format, report: &Report) -> bool 
 ///
 /// ボタンを押していない動き（3 + 32）に、窓から出たビット（128）を足す。位置は仕様で無視されるので 0。
 pub fn write_leave(out: &mut Vec<u8>) {
-    let code = MOUSE_LEAVE | MOUSE_MOTION | Button::Release.number();
+    let code = MOUSE_LEAVE | MOUSE_MOTION | u32::from(Button::Release);
     write_csi(out, Key::SgrMousePress.key(), [u64::from(code), 0, 0]);
 }
 

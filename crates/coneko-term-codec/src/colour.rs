@@ -54,9 +54,9 @@ impl Dynamic {
     /// 色を決める OSC の番号（10・11・12）。
     pub(crate) fn number(self) -> u32 {
         match self {
-            Dynamic::Foreground => XtermOsc::ChangeForegroundColour.number(),
-            Dynamic::Background => XtermOsc::ChangeBackgroundColour.number(),
-            Dynamic::Cursor => XtermOsc::ChangeCursorColour.number(),
+            Dynamic::Foreground => u32::from(XtermOsc::ChangeForegroundColour),
+            Dynamic::Background => u32::from(XtermOsc::ChangeBackgroundColour),
+            Dynamic::Cursor => u32::from(XtermOsc::ChangeCursorColour),
         }
     }
 
@@ -140,13 +140,17 @@ impl<'a> Command<'a> {
     /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
     pub fn number(self) -> u32 {
         match self.function {
-            Function::Palette => XtermOsc::ChangeColourNumber.number(),
+            Function::Palette => u32::from(XtermOsc::ChangeColourNumber),
             Function::Dynamic(d) => d.number(),
-            Function::ResetPalette => XtermOsc::ResetColourNumber.number(),
-            Function::ResetDynamic(Dynamic::Foreground) => XtermOsc::ResetForegroundColour.number(),
-            Function::ResetDynamic(Dynamic::Background) => XtermOsc::ResetBackgroundColour.number(),
-            Function::ResetDynamic(Dynamic::Cursor) => XtermOsc::ResetCursorColour.number(),
-            Function::Control => KittyOsc::ColourControl.number(),
+            Function::ResetPalette => u32::from(XtermOsc::ResetColourNumber),
+            Function::ResetDynamic(Dynamic::Foreground) => {
+                u32::from(XtermOsc::ResetForegroundColour)
+            }
+            Function::ResetDynamic(Dynamic::Background) => {
+                u32::from(XtermOsc::ResetBackgroundColour)
+            }
+            Function::ResetDynamic(Dynamic::Cursor) => u32::from(XtermOsc::ResetCursorColour),
+            Function::Control => u32::from(KittyOsc::ColourControl),
         }
     }
 
@@ -171,17 +175,17 @@ impl<'a> Command<'a> {
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let number = crate::osc::number(crate::osc::split(data).0)?;
-    let function = match XtermOsc::from_number(number) {
-        Some(XtermOsc::ChangeColourNumber) => Function::Palette,
-        Some(XtermOsc::ChangeForegroundColour) => Function::Dynamic(Dynamic::Foreground),
-        Some(XtermOsc::ChangeBackgroundColour) => Function::Dynamic(Dynamic::Background),
-        Some(XtermOsc::ChangeCursorColour) => Function::Dynamic(Dynamic::Cursor),
-        Some(XtermOsc::ResetColourNumber) => Function::ResetPalette,
-        Some(XtermOsc::ResetForegroundColour) => Function::ResetDynamic(Dynamic::Foreground),
-        Some(XtermOsc::ResetBackgroundColour) => Function::ResetDynamic(Dynamic::Background),
-        Some(XtermOsc::ResetCursorColour) => Function::ResetDynamic(Dynamic::Cursor),
-        _ => match KittyOsc::from_number(number) {
-            Some(KittyOsc::ColourControl) => Function::Control,
+    let function = match XtermOsc::try_from(number) {
+        Ok(XtermOsc::ChangeColourNumber) => Function::Palette,
+        Ok(XtermOsc::ChangeForegroundColour) => Function::Dynamic(Dynamic::Foreground),
+        Ok(XtermOsc::ChangeBackgroundColour) => Function::Dynamic(Dynamic::Background),
+        Ok(XtermOsc::ChangeCursorColour) => Function::Dynamic(Dynamic::Cursor),
+        Ok(XtermOsc::ResetColourNumber) => Function::ResetPalette,
+        Ok(XtermOsc::ResetForegroundColour) => Function::ResetDynamic(Dynamic::Foreground),
+        Ok(XtermOsc::ResetBackgroundColour) => Function::ResetDynamic(Dynamic::Background),
+        Ok(XtermOsc::ResetCursorColour) => Function::ResetDynamic(Dynamic::Cursor),
+        _ => match KittyOsc::try_from(number) {
+            Ok(KittyOsc::ColourControl) => Function::Control,
             _ => return None,
         },
     };

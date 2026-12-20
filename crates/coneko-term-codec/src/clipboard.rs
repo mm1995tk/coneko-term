@@ -110,8 +110,8 @@ impl<'a> Command<'a> {
     /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
     pub fn number(self) -> u32 {
         match self.function {
-            Function::Selection => XtermOsc::ManipulateSelectionData.number(),
-            Function::Kitty => KittyOsc::Clipboard.number(),
+            Function::Selection => u32::from(XtermOsc::ManipulateSelectionData),
+            Function::Kitty => u32::from(KittyOsc::Clipboard),
         }
     }
 
@@ -314,7 +314,7 @@ impl<'a> MimeTypes<'a> {
 /// `ESC ] 5522 ; 鍵 [: id=…] [; 中身] ESC \` を書く。`id` は取り除いてから書く。
 fn write_packet(out: &mut Vec<u8>, meta: &[(MetadataKey, &str)], id: &str, payload: &[u8]) {
     osc::write_start(out);
-    let _ = write!(out, "{}", KittyOsc::Clipboard.number());
+    let _ = write!(out, "{}", u32::from(KittyOsc::Clipboard));
     out.push(METADATA_END);
     for (i, (k, v)) in meta.iter().enumerate() {
         if i > 0 {
@@ -428,7 +428,7 @@ pub fn write_selection_reply(
     terminator: Terminator,
 ) {
     osc::write_start(out);
-    let _ = write!(out, "{}", XtermOsc::ManipulateSelectionData.number());
+    let _ = write!(out, "{}", u32::from(XtermOsc::ManipulateSelectionData));
     out.push(METADATA_END);
     out.extend_from_slice(selection);
     out.push(METADATA_END);
@@ -441,10 +441,10 @@ pub fn write_selection_reply(
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
-    let function = match XtermOsc::from_number(number) {
-        Some(XtermOsc::ManipulateSelectionData) => Function::Selection,
-        _ => match KittyOsc::from_number(number) {
-            Some(KittyOsc::Clipboard) => Function::Kitty,
+    let function = match XtermOsc::try_from(number) {
+        Ok(XtermOsc::ManipulateSelectionData) => Function::Selection,
+        _ => match KittyOsc::try_from(number) {
+            Ok(KittyOsc::Clipboard) => Function::Kitty,
             _ => return None,
         },
     };

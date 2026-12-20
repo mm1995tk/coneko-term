@@ -205,10 +205,10 @@ impl Mode {
 impl AnsiMode {
     /// 番号に当たるモード。定義に無い番号は `Other`。
     pub fn from_number(number: u32) -> AnsiMode {
-        if let Some(ecma48::Mode::Irm) = ecma48::Mode::from_number(number) {
+        if let Ok(ecma48::Mode::Irm) = ecma48::Mode::try_from(number) {
             return AnsiMode::Insert;
         }
-        if let Some(dec::Mode::Lnm) = dec::Mode::from_number(number) {
+        if let Ok(dec::Mode::Lnm) = dec::Mode::try_from(number) {
             return AnsiMode::LinefeedNewline;
         }
         AnsiMode::Other(number)
@@ -217,8 +217,8 @@ impl AnsiMode {
     /// 番号。
     pub fn number(self) -> u32 {
         match self {
-            AnsiMode::Insert => ecma48::Mode::Irm.number(),
-            AnsiMode::LinefeedNewline => dec::Mode::Lnm.number(),
+            AnsiMode::Insert => u32::from(ecma48::Mode::Irm),
+            AnsiMode::LinefeedNewline => u32::from(dec::Mode::Lnm),
             AnsiMode::Other(n) => n,
         }
     }
@@ -228,7 +228,7 @@ impl PrivateMode {
     /// 番号に当たるモード。定義に無い番号は `Other`。
     pub fn from_number(number: u32) -> PrivateMode {
         use PrivateMode as M;
-        if let Some(m) = dec::PrivateMode::from_number(number) {
+        if let Ok(m) = dec::PrivateMode::try_from(number) {
             return match m {
                 dec::PrivateMode::Decckm => M::CursorKeys,
                 dec::PrivateMode::Decom => M::Origin,
@@ -238,7 +238,7 @@ impl PrivateMode {
                 _ => M::Other(number),
             };
         }
-        if let Some(m) = xterm::PrivateMode::from_number(number) {
+        if let Ok(m) = xterm::PrivateMode::try_from(number) {
             use xterm::PrivateMode as X;
             return match m {
                 X::X10Mouse => M::X10Mouse,
@@ -260,14 +260,11 @@ impl PrivateMode {
                 _ => M::Other(number),
             };
         }
-        if let Some(contour::PrivateMode::SynchronizedOutput) =
-            contour::PrivateMode::from_number(number)
+        if let Ok(contour::PrivateMode::SynchronizedOutput) = contour::PrivateMode::try_from(number)
         {
             return M::SynchronizedOutput;
         }
-        if let Some(kitty::PrivateMode::ClipboardPasteEvents) =
-            kitty::PrivateMode::from_number(number)
-        {
+        if let Ok(kitty::PrivateMode::ClipboardPasteEvents) = kitty::PrivateMode::try_from(number) {
             return M::ClipboardPasteEvents;
         }
         M::Other(number)
@@ -278,29 +275,29 @@ impl PrivateMode {
         use xterm::PrivateMode as X;
         use PrivateMode as M;
         match self {
-            M::CursorKeys => dec::PrivateMode::Decckm.number(),
-            M::Origin => dec::PrivateMode::Decom.number(),
-            M::AutoWrap => dec::PrivateMode::Decawm.number(),
-            M::CursorVisible => dec::PrivateMode::Dectcem.number(),
-            M::Keypad => dec::PrivateMode::Decnkm.number(),
-            M::X10Mouse => X::X10Mouse.number(),
-            M::BlinkingCursor => X::BlinkingCursor.number(),
-            M::ReverseWraparound => X::ReverseWraparound.number(),
-            M::AlternateScreen => X::AlternateScreen.number(),
-            M::NormalMouse => X::NormalMouse.number(),
-            M::ButtonEventMouse => X::ButtonEventMouse.number(),
-            M::AnyEventMouse => X::AnyEventMouse.number(),
-            M::FocusEvent => X::FocusEvent.number(),
-            M::Utf8Mouse => X::Utf8Mouse.number(),
-            M::SgrMouse => X::SgrMouse.number(),
-            M::UrxvtMouse => X::UrxvtMouse.number(),
-            M::SgrPixelsMouse => X::SgrPixelsMouse.number(),
-            M::AlternateScreenClear => X::AlternateScreenClear.number(),
-            M::SaveCursor => X::SaveCursor.number(),
-            M::AlternateScreenSaveCursor => X::AlternateScreenSaveCursor.number(),
-            M::BracketedPaste => X::BracketedPaste.number(),
-            M::SynchronizedOutput => contour::PrivateMode::SynchronizedOutput.number(),
-            M::ClipboardPasteEvents => kitty::PrivateMode::ClipboardPasteEvents.number(),
+            M::CursorKeys => u32::from(dec::PrivateMode::Decckm),
+            M::Origin => u32::from(dec::PrivateMode::Decom),
+            M::AutoWrap => u32::from(dec::PrivateMode::Decawm),
+            M::CursorVisible => u32::from(dec::PrivateMode::Dectcem),
+            M::Keypad => u32::from(dec::PrivateMode::Decnkm),
+            M::X10Mouse => u32::from(X::X10Mouse),
+            M::BlinkingCursor => u32::from(X::BlinkingCursor),
+            M::ReverseWraparound => u32::from(X::ReverseWraparound),
+            M::AlternateScreen => u32::from(X::AlternateScreen),
+            M::NormalMouse => u32::from(X::NormalMouse),
+            M::ButtonEventMouse => u32::from(X::ButtonEventMouse),
+            M::AnyEventMouse => u32::from(X::AnyEventMouse),
+            M::FocusEvent => u32::from(X::FocusEvent),
+            M::Utf8Mouse => u32::from(X::Utf8Mouse),
+            M::SgrMouse => u32::from(X::SgrMouse),
+            M::UrxvtMouse => u32::from(X::UrxvtMouse),
+            M::SgrPixelsMouse => u32::from(X::SgrPixelsMouse),
+            M::AlternateScreenClear => u32::from(X::AlternateScreenClear),
+            M::SaveCursor => u32::from(X::SaveCursor),
+            M::AlternateScreenSaveCursor => u32::from(X::AlternateScreenSaveCursor),
+            M::BracketedPaste => u32::from(X::BracketedPaste),
+            M::SynchronizedOutput => u32::from(contour::PrivateMode::SynchronizedOutput),
+            M::ClipboardPasteEvents => u32::from(kitty::PrivateMode::ClipboardPasteEvents),
             M::Other(n) => n,
         }
     }

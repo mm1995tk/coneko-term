@@ -37,7 +37,6 @@ number_enum! {
         /// 101。色を問い合わせる。返答は `CSI > 101 ; 30:色 ; 40:色 SP q`。
         QueryColours = 101,
     }
-    "指定"
 }
 
 number_enum! {
@@ -51,7 +50,6 @@ number_enum! {
         /// 4。`上:左:下:右` の四角（端を含む。いくつでも）。数が無ければ画面全体。
         Rectangles = 4,
     }
-    "座標の種類"
 }
 
 number_enum! {
@@ -67,5 +65,4 @@ number_enum! {
         /// 5。色の表の番号（0〜255）が続く。
         Indexed = 5,
     }
-    "色の種類"
 }

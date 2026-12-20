@@ -167,12 +167,10 @@ impl Iterator for Targets<'_> {
             }
             let group = self.groups.next()?;
             let coords = &group[1..];
-            match CoordinateType::from_number(group[0]) {
-                Some(CoordinateType::MainCursor) => return Some(Target::MainCursor),
-                Some(CoordinateType::Rectangles) if coords.is_empty() => {
-                    return Some(Target::Screen)
-                }
-                Some(kind @ (CoordinateType::Points | CoordinateType::Rectangles)) => {
+            match CoordinateType::try_from(group[0]) {
+                Ok(CoordinateType::MainCursor) => return Some(Target::MainCursor),
+                Ok(CoordinateType::Rectangles) if coords.is_empty() => return Some(Target::Screen),
+                Ok(kind @ (CoordinateType::Points | CoordinateType::Rectangles)) => {
                     self.current = Some((kind, coords));
                 }
                 _ => {}
@@ -185,7 +183,7 @@ impl Iterator for Targets<'_> {
 fn colour(spec: &[u32]) -> Option<CursorColour> {
     let byte = |v: u32| u8::try_from(v).ok();
     let (&space, values) = spec.split_first()?;
-    match (ColourSpace::from_number(space)?, values) {
+    match (ColourSpace::try_from(space).ok()?, values) {
         (ColourSpace::Unset, []) => Some(CursorColour::Unset),
         (ColourSpace::Special, []) => Some(CursorColour::Special),
         (ColourSpace::Rgb, &[r, g, b]) => Some(CursorColour::Rgb(byte(r)?, byte(g)?, byte(b)?)),
@@ -220,7 +218,7 @@ pub fn from_csi<'a>(
             colour: params.get(1).and_then(colour)?,
         })
     };
-    let function = match Capability::from_number(first[0])? {
+    let function = match Capability::try_from(first[0]).ok()? {
         Capability::Remove => Function::Place(None),
         Capability::Block => Function::Place(Some(Shape::Block)),
         Capability::Beam => Function::Place(Some(Shape::Beam)),
@@ -238,10 +236,10 @@ pub fn from_csi<'a>(
 impl Shape {
     fn number(self) -> u32 {
         match self {
-            Shape::Block => Capability::Block.number(),
-            Shape::Beam => Capability::Beam.number(),
-            Shape::Underline => Capability::Underline.number(),
-            Shape::FollowMain => Capability::FollowMain.number(),
+            Shape::Block => u32::from(Capability::Block),
+            Shape::Beam => u32::from(Capability::Beam),
+            Shape::Underline => u32::from(Capability::Underline),
+            Shape::FollowMain => u32::from(Capability::FollowMain),
         }
     }
 }
@@ -255,7 +253,7 @@ impl CursorColour {
             CursorColour::Rgb(r, g, b) => (ColourSpace::Rgb, [r, g, b], 3),
             CursorColour::Indexed(i) => (ColourSpace::Indexed, [i, 0, 0], 1),
         };
-        std::iter::once(u64::from(space.number()))
+        std::iter::once(u64::from(u32::from(space)))
             .chain(values.into_iter().take(len).map(u64::from))
     }
 }
@@ -265,15 +263,15 @@ pub fn write_support(out: &mut Vec<u8>, supported: &[Capability]) {
     write_csi_groups(
         out,
         ControlSequence::MultipleCursors.key(),
-        supported.iter().map(|c| [u64::from(c.number())]),
+        supported.iter().map(|&c| [u64::from(u32::from(c))]),
     );
 }
 
 /// 置いたカーソルの問い合わせへの返答（`CSI > 100 ; 形:2:y:x ; … SP q`）を `out` の後ろに書く。
 /// `cursors` は `(形, 行, 列)` で、行と列は 1 から数える。
 pub fn write_cursors(out: &mut Vec<u8>, cursors: impl IntoIterator<Item = (Shape, usize, usize)>) {
-    let points = u64::from(CoordinateType::Points.number());
-    let head = Group::of(&[Capability::QueryCursors.number().into()]);
+    let points = u64::from(u32::from(CoordinateType::Points));
+    let head = Group::of(&[u32::from(Capability::QueryCursors).into()]);
     let cursors = cursors.into_iter().map(|(shape, row, column)| {
         Group::of(&[shape.number().into(), points, row as u64, column as u64])
     });
@@ -287,7 +285,7 @@ pub fn write_cursors(out: &mut Vec<u8>, cursors: impl IntoIterator<Item = (Shape
 /// 色の問い合わせへの返答（`CSI > 101 ; 30:色 ; 40:色 SP q`）を `out` の後ろに書く。
 pub fn write_colours(out: &mut Vec<u8>, text: CursorColour, cursor: CursorColour) {
     let field = |which: Capability, c: CursorColour| {
-        let mut g = Group::of(&[which.number().into()]);
+        let mut g = Group::of(&[u32::from(which).into()]);
         for v in c.values() {
             g.push(v);
         }
@@ -297,7 +295,7 @@ pub fn write_colours(out: &mut Vec<u8>, text: CursorColour, cursor: CursorColour
         out,
         ControlSequence::MultipleCursors.key(),
         [
-            Group::of(&[Capability::QueryColours.number().into()]),
+            Group::of(&[u32::from(Capability::QueryColours).into()]),
             field(Capability::TextColour, text),
             field(Capability::CursorColour, cursor),
         ],

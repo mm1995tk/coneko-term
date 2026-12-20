@@ -68,7 +68,7 @@ impl<'a> Command<'a> {
 
     /// 続きの塊があるか（`m=1`）。数として読めない値は 0（続きなし）とみなす。
     pub fn more(self) -> bool {
-        lenient(self.control, TransmissionKey::More.byte()) == More::Remaining.number()
+        lenient(self.control, TransmissionKey::More.byte()) == u32::from(More::Remaining)
     }
 
     /// 送り手が付けた返事の宛先（`i`・`I`・`p`・`q`）。読めない値は 0。

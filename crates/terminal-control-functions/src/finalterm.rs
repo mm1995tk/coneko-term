@@ -5,27 +5,12 @@
 //!
 //! シェルの状態（入力中かどうか）や行への印は持たない。
 
-/// OSC（`ESC ] Ps ; Pt ST`）の Ps のうち、FinalTerm が決めたもの。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum OperatingSystemCommand {
-    /// 133。プロンプトとコマンドの区切りの印（`133;印[;パラメーター]`）。印は [`PromptMark`]。
-    SemanticPrompt = 133,
-}
-
-impl OperatingSystemCommand {
-    /// Ps の番号。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 番号に当たるコマンド。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            133 => Some(Self::SemanticPrompt),
-            _ => None,
-        }
+number_enum! {
+    /// OSC（`ESC ] Ps ; Pt ST`）の Ps のうち、FinalTerm が決めたもの。
+    #[non_exhaustive]
+    pub enum OperatingSystemCommand {
+        /// 133。プロンプトとコマンドの区切りの印（`133;印[;パラメーター]`）。印は [`PromptMark`]。
+        SemanticPrompt = 133,
     }
 }
 
@@ -92,12 +77,6 @@ mod tests {
     #[test]
     fn osc_numbers() {
         let numbers = [133];
-        check_numbers(
-            |n| OperatingSystemCommand::from_number(n).is_some(),
-            &numbers,
-        );
-        for n in numbers {
-            assert_eq!(OperatingSystemCommand::from_number(n).unwrap().number(), n);
-        }
+        check_numbers::<OperatingSystemCommand>(&numbers);
     }
 }

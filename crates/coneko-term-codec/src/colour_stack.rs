@@ -60,8 +60,8 @@ impl Function {
     /// OSC の形の番号。OSC の形の無いもの（[`Function::Report`]）は `None`。
     pub const fn osc_number(self) -> Option<u32> {
         match self {
-            Function::Push { .. } => Some(OperatingSystemCommand::PushColours.number()),
-            Function::Pop { .. } => Some(OperatingSystemCommand::PopColours.number()),
+            Function::Push { .. } => Some(OperatingSystemCommand::PushColours as u32),
+            Function::Pop { .. } => Some(OperatingSystemCommand::PopColours as u32),
             Function::Report => None,
         }
     }
@@ -96,7 +96,7 @@ pub fn from_csi<'a>(
 /// （`;` の付いたもの、先頭に `0` の付いたものは `None`）。
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'static>> {
-    let function = match OperatingSystemCommand::from_number(crate::osc::number(data)?)? {
+    let function = match OperatingSystemCommand::try_from(crate::osc::number(data)?).ok()? {
         OperatingSystemCommand::PushColours => Function::Push { index: 0 },
         OperatingSystemCommand::PopColours => Function::Pop { index: 0 },
         _ => return None,

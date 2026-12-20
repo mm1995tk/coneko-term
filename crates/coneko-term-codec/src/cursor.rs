@@ -191,7 +191,7 @@ fn other_csi<'a>(params: &'a Params, key: CsiKey) -> Option<Command<'a>> {
 
 /// DECSCUSR のパラメーターに当たる形。定義に無い値なら `None`。
 fn appearance(n: u32) -> Option<Appearance> {
-    let (shape, blinking) = if let Some(style) = dec::CursorStyle::from_number(n) {
+    let (shape, blinking) = if let Ok(style) = dec::CursorStyle::try_from(n) {
         match style {
             dec::CursorStyle::Default | dec::CursorStyle::BlinkingBlock => (Shape::Block, true),
             dec::CursorStyle::SteadyBlock => (Shape::Block, false),
@@ -200,7 +200,7 @@ fn appearance(n: u32) -> Option<Appearance> {
             _ => return None,
         }
     } else {
-        match xterm::CursorStyle::from_number(n)? {
+        match xterm::CursorStyle::try_from(n).ok()? {
             xterm::CursorStyle::BlinkingBar => (Shape::Bar, true),
             xterm::CursorStyle::SteadyBar => (Shape::Bar, false),
             _ => return None,

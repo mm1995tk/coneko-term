@@ -113,12 +113,14 @@ pub fn from_csi<'a>(
             area: area(params),
             attributes: attributes(ColourRule::Decrara),
         },
-        ControlSequence::Decsace => Function::SelectExtent(
-            match AttributeChangeExtent::from_number(first_param(params))? {
-                AttributeChangeExtent::Default | AttributeChangeExtent::Stream => Extent::Stream,
-                AttributeChangeExtent::Rectangle => Extent::Rectangle,
-            },
-        ),
+        ControlSequence::Decsace => Function::SelectExtent(match AttributeChangeExtent::try_from(
+            first_param(params),
+        )
+        .ok()?
+        {
+            AttributeChangeExtent::Default | AttributeChangeExtent::Stream => Extent::Stream,
+            AttributeChangeExtent::Rectangle => Extent::Rectangle,
+        }),
         _ => return None,
     };
     Some(Command { function, params })

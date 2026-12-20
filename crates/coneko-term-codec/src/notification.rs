@@ -109,7 +109,7 @@ pub struct Command<'a> {
 
 impl<'a> Command<'a> {
     /// OSC の番号（Ps）。99。
-    pub const NUMBER: u32 = KittyOsc::Notification.number();
+    pub const NUMBER: u32 = KittyOsc::Notification as u32;
 
     /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
     pub fn number(self) -> u32 {
@@ -287,7 +287,7 @@ pub fn buttons(text: &str) -> impl Iterator<Item = &str> {
 /// 返答の始まり（`ESC ] 99 ;`）を書く。
 fn write_head(out: &mut Vec<u8>) {
     osc::write_start(out);
-    let _ = write!(out, "{}", KittyOsc::Notification.number());
+    let _ = write!(out, "{}", u32::from(KittyOsc::Notification));
     out.push(METADATA_END);
 }
 
@@ -441,8 +441,8 @@ pub fn write_alive_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str, ids: &[S]) 
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
-    match KittyOsc::from_number(number) {
-        Some(KittyOsc::Notification) => Some(Command {
+    match KittyOsc::try_from(number) {
+        Ok(KittyOsc::Notification) => Some(Command {
             data,
             terminator: Terminator::from_bell(bell_terminated),
         }),

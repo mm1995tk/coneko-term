@@ -40,8 +40,8 @@ impl Response<'_> {
             return;
         }
         let quiet = match self.body {
-            Ok(()) => t.quiet >= Quiet::ReportFailures.number(),
-            Err(_) => t.quiet >= Quiet::ReportNothing.number(),
+            Ok(()) => t.quiet >= u32::from(Quiet::ReportFailures),
+            Err(_) => t.quiet >= u32::from(Quiet::ReportNothing),
         };
         if quiet {
             return;
