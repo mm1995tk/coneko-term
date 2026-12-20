@@ -68,4 +68,27 @@ mod tests {
         assert_eq!(text(b"133;"), b"");
         assert_eq!(text(b"133"), b"");
     }
+
+    #[test]
+    fn prompt_marks() {
+        use super::PromptMark::*;
+        for (data, mark) in [
+            (&b"133;A"[..], PromptStart),
+            (b"133;B", CommandStart),
+            (b"133;C", CommandExecuted),
+            (b"133;D", CommandFinished),
+            (b"133;Ax", PromptStart),
+        ] {
+            assert_eq!(super::from_osc(data, true).unwrap().mark, Some(mark));
+        }
+    }
+
+    #[test]
+    fn unknown_prompt_marks_have_no_mark() {
+        for data in [&b"133;E"[..], b"133;a", b"133;", b"133"] {
+            let cmd = super::from_osc(data, true).unwrap();
+            assert_eq!(cmd.mark, None);
+            assert_eq!(cmd.data, data);
+        }
+    }
 }

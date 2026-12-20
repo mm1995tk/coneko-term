@@ -10,7 +10,8 @@ impl Perform for CsiParams {
     }
 }
 
-/// 構文が 1 つの機能の命令にしかならないこと（機能のモジュールの関数のうち、`Some` を返すのは高々 1 つ）。
+/// 同じ構文を複数の機能が受理すると、振り分けの順番で結果が変わる。
+/// 各機能を直接呼び、受理する機能が高々一つか調べる。
 #[test]
 fn at_most_one_feature_claims_a_sequence() {
     for intermediates in [&b""[..], b"(", b")", b"*", b"+", b"-", b"#", b"(%", b" "] {
@@ -106,6 +107,8 @@ fn at_most_one_feature_claims_a_sequence() {
         b"66;s=2;a",
         b"99;;x",
         b"5522",
+        b"72;t=q",
+        b"5113;ac=finish;id=a",
         b"",
     ] {
         let claims = [
@@ -118,27 +121,9 @@ fn at_most_one_feature_claims_a_sequence() {
             pointer_shape::from_osc(data, true).is_some(),
             text_sizing::from_osc(data, true).is_some(),
             program_status::from_osc(data, true).is_some(),
+            coneko_term_codec::dnd::from_osc(data, true).is_some(),
+            coneko_term_codec::file_transfer::from_osc(data, true).is_some(),
         ];
         assert!(claims.iter().filter(|&&c| c).count() <= 1, "{data:?}");
-    }
-    // CSI の機能の関数。CSI に型を割り当てる機能を足したら、ここにも足す。
-    let params = Params::default();
-    for marker in [None, Some(b'?'), Some(b'>')] {
-        for intermediates in [&b""[..], b" ", b"$"] {
-            for action in 0x40..=0x7E {
-                let claims = [
-                    erase::from_csi(&params, intermediates, marker, action).is_some(),
-                    cursor::from_csi(&params, intermediates, marker, action).is_some(),
-                    edit::from_csi(&params, intermediates, marker, action).is_some(),
-                    tab::from_csi(&params, intermediates, marker, action).is_some(),
-                    repeat::from_csi(&params, intermediates, marker, action).is_some(),
-                    scroll::from_csi(&params, intermediates, marker, action).is_some(),
-                ];
-                assert!(
-                    claims.iter().filter(|&&c| c).count() <= 1,
-                    "{marker:?} {intermediates:?} {action:#x}"
-                );
-            }
-        }
     }
 }

@@ -184,6 +184,7 @@ fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
         .collect()
 }
 
+/// UTF-8 や制御シーケンスの途中で入力が途切れても、一括で渡したときと同じ命令が同じ順で届く。
 #[test]
 fn fixed_inputs_are_split_invariant() {
     for input in test_inputs::fixed() {
@@ -191,8 +192,30 @@ fn fixed_inputs_are_split_invariant() {
     }
 }
 
-// 型を割り当てた命令を構文に戻せば（`syntax`）、Parser の結果と 1 対 1 で一致する。
-// 命令に型を割り当てる変更では、`syntax` にその命令の戻し方を足す。
+/// 回数の途中や区切り文字の直後で書き込みが途切れても、桁や引数の境界がずれない。
+/// 最大値を超える数も含め、分割した結果を一括入力と比較する。
+#[test]
+fn count_commands_are_split_invariant() {
+    for action in ['@', 'P', 'L', 'M', 'X', 'S', 'T', 'b'] {
+        for params in [
+            "",
+            "0",
+            ";",
+            "3",
+            "4294967295",
+            "99999999999",
+            "2;9",
+            "0;9",
+            "5:7",
+            ";5",
+        ] {
+            let input = format!("\x1b[{params}{action}");
+            decode_all_splits(input.as_bytes());
+        }
+    }
+}
+
+/// 型付き命令から元の構文を再構成し、同じ入力を Parser だけで読んだ結果と比べて情報の欠落を検出する。
 #[test]
 fn fixed_inputs_match_parser() {
     for input in test_inputs::fixed() {
@@ -203,6 +226,8 @@ fn fixed_inputs_match_parser() {
     }
 }
 
+/// 乱数で作った入力を途中で切り、分割による差と Parser との差を調べる。
+/// 次の入力に未完成の命令を持ち越す場合も比べる。
 #[test]
 fn random_inputs_match_parser_and_are_split_invariant() {
     let mut rng = test_inputs::XorShift(0x9E37_79B9_7F4A_7C15);

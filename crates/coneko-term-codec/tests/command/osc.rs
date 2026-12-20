@@ -1,5 +1,6 @@
 use super::*;
 
+/// 未対応の OSC でも BEL と ST のどちらで終わったかを残し、ST の直後の文字は別に渡す。
 #[test]
 fn osc_terminated_by_bel_and_st() {
     assert_eq!(
@@ -20,26 +21,8 @@ fn prompt(mark: Option<PromptMark>, data: &[u8], bell: bool) -> Ev {
     }
 }
 
-#[test]
-fn prompt_marks() {
-    assert_eq!(
-        decode_all_splits(b"\x1b]133;A\x07"),
-        vec![prompt(Some(PromptMark::PromptStart), b"133;A", true)]
-    );
-    assert_eq!(
-        decode_all_splits(b"\x1b]133;B\x1b\\"),
-        vec![prompt(Some(PromptMark::CommandStart), b"133;B", false)]
-    );
-    assert_eq!(
-        decode_all_splits(b"\x1b]133;C\x07"),
-        vec![prompt(Some(PromptMark::CommandExecuted), b"133;C", true)]
-    );
-    assert_eq!(
-        decode_all_splits(b"\x1b]133;D\x07"),
-        vec![prompt(Some(PromptMark::CommandFinished), b"133;D", true)]
-    );
-}
-
+/// 同じプロンプト開始命令を BEL と ST で続けて送る。
+/// 型付き命令になっても各終端の違いを区別できる。
 #[test]
 fn prompt_terminator_is_kept() {
     assert_eq!(
@@ -51,6 +34,7 @@ fn prompt_terminator_is_kept() {
     );
 }
 
+/// OSC 133 の印を認識した後も、終了コードやプロンプトの追加情報を元のバイト列のまま渡す。
 #[test]
 fn prompt_extra_params_are_kept_as_is() {
     let evs = decode_all_splits(b"\x1b]133;D;0\x07\x1b]133;A;aid=1;cl=m\x07");
@@ -61,29 +45,9 @@ fn prompt_extra_params_are_kept_as_is() {
             prompt(Some(PromptMark::PromptStart), b"133;A;aid=1;cl=m", true),
         ]
     );
-    // 印の後ろに `;` が無くても、最初の字で決める
-    assert_eq!(
-        decode_all_splits(b"\x1b]133;Ax\x07"),
-        vec![prompt(Some(PromptMark::PromptStart), b"133;Ax", true)]
-    );
 }
 
-#[test]
-fn unknown_prompt_marks_have_no_mark() {
-    for (input, data) in [
-        (&b"\x1b]133;E\x07"[..], &b"133;E"[..]),
-        (b"\x1b]133;a\x07", b"133;a"),
-        (b"\x1b]133;\x07", b"133;"),
-        (b"\x1b]133\x07", b"133"),
-    ] {
-        assert_eq!(
-            decode_all_splits(input),
-            vec![prompt(None, data, true)],
-            "{input:?}"
-        );
-    }
-}
-
+/// OSC 133 に似た番号や不正な番号をシェル連携の命令に誤分類せず、元のデータを返す。
 #[test]
 fn other_osc_numbers_stay_raw() {
     for data in [
@@ -108,6 +72,7 @@ fn other_osc_numbers_stay_raw() {
     }
 }
 
+/// パレット、既定色、個別の色の OSC を続けて読み、色の要求の種類と終端が各命令に対応するかを見る。
 #[test]
 fn colour_osc_is_typed() {
     use colour::{Dynamic, Function, Query, Request, Target, XtermTarget};
@@ -163,6 +128,7 @@ fn colour_osc_is_typed() {
     );
 }
 
+/// 色の番号に似ていても、先頭のゼロや不正な区切りがある OSC は生のまま渡す。
 #[test]
 fn other_colour_like_osc_stay_raw() {
     for data in [&b"0004;1;?"[..], b"04;?", b"4?", b"0104", b"13;?"] {
@@ -177,6 +143,8 @@ fn other_colour_like_osc_stay_raw() {
     }
 }
 
+/// クリップボードと通知を交互に送る。
+/// 番号、本文、終端が隣の命令と混ざらず、先頭にゼロのある番号は未解釈のまま届く。
 #[test]
 fn clipboard_and_notification_osc_are_typed() {
     let events = decode_all_splits(
@@ -204,6 +172,7 @@ fn clipboard_and_notification_osc_are_typed() {
     );
 }
 
+/// タイトル、ポインター、文字サイズ、進捗報告と未知の OSC を連続させ、各機能への振り分けと入力順を確認する。
 #[test]
 fn title_pointer_text_sizing_and_program_status_osc_are_typed() {
     let events = decode_all_splits(
@@ -258,6 +227,8 @@ fn title_pointer_text_sizing_and_program_status_osc_are_typed() {
     );
 }
 
+/// OSC 72 と 5113 を振り分ける。
+/// 番号を認識できても本文が空の場合と、番号自体を認識できない場合を区別する。
 #[test]
 fn drag_and_drop_and_file_transfer_osc_are_typed() {
     let events = decode_all_splits(

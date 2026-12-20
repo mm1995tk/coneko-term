@@ -4,6 +4,7 @@ fn report(query: Query, params: Vec<Vec<u32>>) -> Ev {
     Ev::Report { query, params }
 }
 
+/// 終端が同じ c でも、印 > の有無で端末属性の一次・二次問い合わせを区別し、元の引数も保持する。
 #[test]
 fn device_attributes_queries() {
     assert_eq!(
@@ -18,6 +19,7 @@ fn device_attributes_queries() {
     );
 }
 
+/// n で終わる問い合わせを、数値と印の組み合わせで端末状態・通常のカーソル位置・拡張カーソル位置に振り分ける。
 #[test]
 fn device_status_queries() {
     assert_eq!(
@@ -31,6 +33,8 @@ fn device_status_queries() {
     );
 }
 
+/// モード問い合わせの印と番号が欠けると、呼び出し側が別のモードに返答してしまう。
+/// 省略と最大値も含めて確認する。
 #[test]
 fn mode_queries_keep_the_number() {
     let mode = |kind, number| Query::Mode(ModeQuery { kind, number });
@@ -45,6 +49,7 @@ fn mode_queries_keep_the_number() {
     );
 }
 
+/// CSI と OSC のどちらで色を保存・復元しても同じ種類の操作になり、元の引数や終端も区別できる。
 #[test]
 fn colour_stack_commands() {
     assert_eq!(
@@ -74,6 +79,7 @@ fn colour_stack_commands() {
     );
 }
 
+/// 終端だけが問い合わせと一致しても、引数や印が未対応なら返答を促す命令にせず、生の CSI を渡す。
 #[test]
 fn other_queries_stay_raw() {
     for input in [

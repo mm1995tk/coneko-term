@@ -112,4 +112,67 @@ mod tests {
         super::write_flags(&mut out, 31);
         assert_eq!(out, b"\x1b[?0u\x1b[?31u");
     }
+
+    #[test]
+    fn keyboard_flags_and_counts() {
+        use super::{Function::*, SetMode};
+        use crate::parser::Params;
+        let check = |marker, groups: &[&[u32]], expected| {
+            let params = Params::from_groups(groups);
+            let cmd = super::from_csi(&params, b"", Some(marker), b'u').unwrap();
+            assert_eq!(cmd.function, expected);
+            assert_eq!(cmd.params, &params);
+        };
+        check(b'>', &[], Push { flags: 0 });
+        check(b'>', &[&[1], &[2]], Push { flags: 1 });
+        check(b'>', &[&[3, 5]], Push { flags: 3 });
+        check(b'>', &[&[u32::MAX]], Push { flags: u32::MAX });
+        check(b'<', &[], Pop { count: 1 });
+        check(b'<', &[&[0]], Pop { count: 1 });
+        check(b'<', &[&[7]], Pop { count: 7 });
+        check(
+            b'=',
+            &[],
+            Set {
+                flags: 0,
+                mode: SetMode::Replace,
+            },
+        );
+        check(
+            b'=',
+            &[&[5]],
+            Set {
+                flags: 5,
+                mode: SetMode::Replace,
+            },
+        );
+        check(
+            b'=',
+            &[&[5], &[0]],
+            Set {
+                flags: 5,
+                mode: SetMode::Replace,
+            },
+        );
+        check(
+            b'=',
+            &[&[5], &[2]],
+            Set {
+                flags: 5,
+                mode: SetMode::Set,
+            },
+        );
+        check(
+            b'=',
+            &[&[5, 9], &[3, 1]],
+            Set {
+                flags: 5,
+                mode: SetMode::Reset,
+            },
+        );
+        check(b'?', &[], Query);
+        check(b'?', &[&[5]], Query);
+        let invalid = Params::from_groups(&[&[1], &[4]]);
+        assert_eq!(super::from_csi(&invalid, b"", Some(b'='), b'u'), None);
+    }
 }

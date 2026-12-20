@@ -1,5 +1,10 @@
-//! 公開 API を使い、バイト列から型付き命令までの振る舞いを確かめる。
-//! 期待するバイト列は、実装とは独立したリテラルで書く。
+//! アプリが送ったバイト列を Decoder に渡し、Handler に届く命令の種類・順序・引数を確かめる。
+//! たとえば `CSI 2 J` が画面消去に振り分けられるところまでを扱う。画面の更新は端末本体のテストで扱う。
+//!
+//! 各機能の数値の解釈は src の単体テストで調べる。ここでは特に次の境界を検証する。
+//! - 各機能のテストでは、入力を分割しても命令の区切りや振り分けが変わらないか。
+//! - dispatch では、同じ構文を複数の機能が受理していないか。
+//! - parser_consistency では、命令に変換したときに Parser が読んだ情報が失われないか。
 
 mod controls;
 mod dispatch;
@@ -19,7 +24,7 @@ use coneko_term_codec::erase::{Function, InLine, InPage};
 use coneko_term_codec::mode::{AnsiMode, Keypad, Kind, Mode, PrivateMode};
 use coneko_term_codec::parser::{Params, Parser, Perform};
 use coneko_term_codec::prompt::PromptMark;
-use coneko_term_codec::rendition::{Attribute, Colour, UnderlineStyle};
+use coneko_term_codec::rendition::{Attribute, Colour};
 use coneko_term_codec::report::{self, ModeKind, ModeQuery, PositionForm, Query};
 use coneko_term_codec::{
     charset, clipboard, colour, cursor, edit, erase, index, keyboard, mode, multi_cursor,
@@ -30,6 +35,7 @@ use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
 use terminal_control_functions::{kitty, xterm};
 
+/// 命令が借用している引数や本文をコピーし、次の入力を処理した後でも命令列を比較できるようにする。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Ev {
     Print(char),

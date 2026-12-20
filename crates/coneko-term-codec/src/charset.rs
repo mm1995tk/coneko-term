@@ -59,3 +59,20 @@ pub fn from_control(byte: u8) -> Option<Command> {
         None => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn designated_charset() {
+        for (set, final_byte, expected) in [
+            (GraphicSet::G1, b'0', Some(Charset94::DecSpecialGraphics)),
+            (GraphicSet::G0, b'A', Some(Charset94::Uk)),
+            (GraphicSet::G0, b'B', Some(Charset94::Ascii)),
+            (GraphicSet::G0, b'C', None),
+        ] {
+            assert_eq!(Designation { set, final_byte }.charset(), expected);
+        }
+    }
+}

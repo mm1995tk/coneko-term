@@ -1,5 +1,7 @@
 use super::*;
 
+/// 同じ空白と q で終わる命令を、印 > の有無で追加カーソルと通常のカーソルに振り分ける。
+/// 解釈できない指定は生の CSI に残す。
 #[test]
 fn multi_cursor_commands() {
     use multi_cursor::{ColourTarget, CursorColour, Function as F, Shape, Target as T};
@@ -96,65 +98,36 @@ fn multi_cursor_commands() {
     );
 }
 
+/// u で終わる CSI を印で振り分ける。
+/// キーボード操作、未対応の指定、印のないカーソル復元を区別する。
 #[test]
 fn keyboard_commands() {
-    use keyboard::{Function as F, SetMode};
-    let k = |function, params| Ev::Keyboard { function, params };
+    use keyboard::Function as F;
     assert_eq!(
-        decode_all_splits(
-            b"\x1b[>u\x1b[>1;2u\x1b[>3:5u\x1b[<u\x1b[<0u\x1b[<7u\x1b[=5u\x1b[=5;0u\x1b[=5;2u\x1b[=5:9;3:1u\x1b[=1;4u\x1b[=u\x1b[?u\x1b[?5u\x1b[>1 u\x1b[u\x1b[>4294967295u"
-        ),
+        decode_all_splits(b"\x1b[>1;2u\x1b[<u\x1b[=5;2u\x1b[?u\x1b[=1;4u\x1b[>1 u\x1b[u"),
         vec![
-            k(F::Push { flags: 0 }, vec![]),
-            k(F::Push { flags: 1 }, ps(&[&[1], &[2]])),
-            k(F::Push { flags: 3 }, ps(&[&[3, 5]])),
-            k(F::Pop { count: 1 }, vec![]),
-            k(F::Pop { count: 1 }, ps(&[&[0]])),
-            k(F::Pop { count: 7 }, ps(&[&[7]])),
-            k(
-                F::Set {
+            Ev::Keyboard {
+                function: F::Push { flags: 1 },
+                params: ps(&[&[1], &[2]])
+            },
+            Ev::Keyboard {
+                function: F::Pop { count: 1 },
+                params: vec![]
+            },
+            Ev::Keyboard {
+                function: F::Set {
                     flags: 5,
-                    mode: SetMode::Replace
+                    mode: keyboard::SetMode::Set
                 },
-                ps(&[&[5]])
-            ),
-            k(
-                F::Set {
-                    flags: 5,
-                    mode: SetMode::Replace
-                },
-                ps(&[&[5], &[0]])
-            ),
-            k(
-                F::Set {
-                    flags: 5,
-                    mode: SetMode::Set
-                },
-                ps(&[&[5], &[2]])
-            ),
-            k(
-                F::Set {
-                    flags: 5,
-                    mode: SetMode::Reset
-                },
-                ps(&[&[5, 9], &[3, 1]])
-            ),
-            // 定義に無い mode は型にしない
+                params: ps(&[&[5], &[2]])
+            },
+            Ev::Keyboard {
+                function: F::Query,
+                params: vec![]
+            },
             raw_csi(&[&[1], &[4]], b"", Some(b'='), b'u'),
-            k(
-                F::Set {
-                    flags: 0,
-                    mode: SetMode::Replace
-                },
-                vec![]
-            ),
-            k(F::Query, vec![]),
-            k(F::Query, ps(&[&[5]])),
-            // 中間バイトが付いたものと、印の無い `CSI u`（SCORC）は別のもの
             raw_csi(&[&[1]], b" ", Some(b'>'), b'u'),
             Ev::Cursor(cursor::Command::RestoreSco),
-            // 対応しないビットも書かれたまま渡す（捨てるのは端末本体）
-            k(F::Push { flags: 4294967295 }, ps(&[&[4294967295]])),
         ]
     );
 }

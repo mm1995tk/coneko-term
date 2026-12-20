@@ -68,3 +68,24 @@ pub fn from_csi<'a>(
     };
     Some(Command { function, params })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn insert_and_delete_values() {
+        for (params, n) in crate::sequence::count_cases() {
+            for (action, expected) in [
+                (b'@', Function::InsertCharacters(n)),
+                (b'P', Function::DeleteCharacters(n)),
+                (b'L', Function::InsertLines(n)),
+                (b'M', Function::DeleteLines(n)),
+            ] {
+                let cmd = from_csi(&params, b"", None, action).unwrap();
+                assert_eq!(cmd.function, expected);
+                assert_eq!(cmd.params, &params);
+            }
+        }
+    }
+}

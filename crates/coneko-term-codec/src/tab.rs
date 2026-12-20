@@ -82,3 +82,30 @@ pub fn from_csi<'a>(
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_stop_commands() {
+        use Scope::*;
+        let check = |groups: &[&[u32]], expected| {
+            let params = Params::from_groups(groups);
+            let Some(Command::Clear(clear)) = from_csi(&params, b"", None, b'g') else {
+                panic!("{groups:?}")
+            };
+            assert_eq!(clear.scope, expected);
+            assert_eq!(clear.params, &params);
+        };
+        check(&[], AtCursor);
+        check(&[&[0]], AtCursor);
+        check(&[&[3]], All);
+        for n in [1, 2, 4, 5, 99, u32::MAX] {
+            check(&[&[n]], Other(n));
+        }
+        check(&[&[3], &[1]], All);
+        check(&[&[0, 3]], AtCursor);
+        check(&[&[0], &[3]], AtCursor);
+    }
+}

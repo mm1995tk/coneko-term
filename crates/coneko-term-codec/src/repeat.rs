@@ -40,3 +40,17 @@ pub fn from_csi<'a>(
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeat_values() {
+        for (params, n) in crate::sequence::count_cases() {
+            let cmd = from_csi(&params, b"", None, b'b').unwrap();
+            assert_eq!(cmd.count, n);
+            assert_eq!(cmd.params, &params);
+        }
+    }
+}

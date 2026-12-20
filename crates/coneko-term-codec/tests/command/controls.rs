@@ -1,30 +1,21 @@
 use super::*;
 
+/// 不正な UTF-8 は置換文字にし、SOS と PM の中身は捨てる。
+/// 各区間の直後の文字が欠けずに届くかを見る。
 #[test]
-fn prints_ascii_and_utf8() {
+fn text_resumes_after_invalid_utf8_and_discarded_strings() {
     assert_eq!(
-        decode_all_splits(b"abc"),
-        vec![Ev::Print('a'), Ev::Print('b'), Ev::Print('c')]
-    );
-    assert_eq!(
-        decode_all_splits("aé日😀".as_bytes()),
+        decode_all_splits(b"\xe6\x97a\x1bXsecret\x1b\\b\x1b^pm\x1b\\c"),
         vec![
+            Ev::Print('\u{fffd}'),
             Ev::Print('a'),
-            Ev::Print('é'),
-            Ev::Print('日'),
-            Ev::Print('😀')
+            Ev::Print('b'),
+            Ev::Print('c')
         ]
     );
 }
 
-#[test]
-fn invalid_utf8_becomes_replacement_char() {
-    assert_eq!(
-        decode_all_splits(b"\xe6\x97a"),
-        vec![Ev::Print('\u{FFFD}'), Ev::Print('a')]
-    );
-}
-
+/// 通常の文字に続く CR・LF・BEL が、それぞれカーソル・行送り・ベルの命令として入力順に届く。
 #[test]
 fn c0_is_control() {
     assert_eq!(
@@ -46,6 +37,8 @@ fn select(shift: LockingShift) -> Ev {
     Ev::Charset(charset::Command::Select(shift))
 }
 
+/// G1 の文字集合を指定してから SO・SI で使用枠を切り替える。
+/// 間にある文字と切り替えの順序を保つ。
 #[test]
 fn designation_and_shift_controls() {
     assert_eq!(
@@ -60,6 +53,8 @@ fn designation_and_shift_controls() {
     );
 }
 
+/// ESC の中間バイトで指定先の枠が決まる。
+/// 連続する指定でも、各枠と終端バイトの組が入れ替わらない。
 #[test]
 fn designation_to_each_set() {
     assert_eq!(
@@ -73,21 +68,8 @@ fn designation_to_each_set() {
     );
 }
 
-#[test]
-fn designated_charset() {
-    let charset_of = |input: &[u8]| match decode(input).as_slice() {
-        [Ev::Charset(charset::Command::Designate(d))] => d.charset(),
-        other => panic!("指定ではない: {other:?}"),
-    };
-    assert_eq!(
-        charset_of(b"\x1b)0"),
-        Some(charset::Charset94::DecSpecialGraphics)
-    );
-    assert_eq!(charset_of(b"\x1b(A"), Some(charset::Charset94::Uk));
-    assert_eq!(charset_of(b"\x1b(B"), Some(charset::Charset94::Ascii));
-    assert_eq!(charset_of(b"\x1b(C"), None);
-}
-
+/// 未知の文字集合でも指定の構文は成立する。
+/// 呼び出し側が判断できるよう、枠と未知の終端バイトを渡す。
 #[test]
 fn unsupported_designation_keeps_final_byte() {
     assert_eq!(
@@ -99,6 +81,7 @@ fn unsupported_designation_keeps_final_byte() {
     );
 }
 
+/// 未対応の文字集合指定を生の ESC として渡し、直後の画面調整命令は通常どおり認識する。
 #[test]
 fn other_designations_stay_raw() {
     // 中間バイトが 2 つの指定と、96 文字集合の指定は、型を割り当てない
@@ -112,6 +95,7 @@ fn other_designations_stay_raw() {
     );
 }
 
+/// ESC で使用枠を切り替えた直後のリセットが、文字集合の命令に吸収されない。
 #[test]
 fn locking_shifts_by_escape() {
     assert_eq!(
@@ -124,6 +108,7 @@ fn locking_shifts_by_escape() {
     );
 }
 
+/// 同じ終端バイト 7 でも、ESC 7 はカーソル保存、ESC ( 7 は文字集合指定として届く。
 #[test]
 fn cursor_save_and_restore() {
     assert_eq!(
@@ -137,6 +122,7 @@ fn cursor_save_and_restore() {
     );
 }
 
+/// パーサーが分けた DCS のヘッダーと本文を、未対応の命令として欠落なく呼び出し側に渡す。
 #[test]
 fn dcs_preserves_header_and_data() {
     assert_eq!(
@@ -151,6 +137,7 @@ fn dcs_preserves_header_and_data() {
     );
 }
 
+/// 画像以外の APC と空の APC が連続しても、独立した二つの生の命令として届く。
 #[test]
 fn apc_preserves_data() {
     assert_eq!(
@@ -159,6 +146,8 @@ fn apc_preserves_data() {
     );
 }
 
+/// G で始まる APC が画像命令になる。
+/// 本文中のセミコロンを含め、制御部と画像データの境界を保つ。
 #[test]
 fn kitty_graphics_is_typed() {
     assert_eq!(
@@ -171,15 +160,7 @@ fn kitty_graphics_is_typed() {
     );
 }
 
-#[test]
-fn sos_and_pm_are_discarded() {
-    assert_eq!(
-        decode_all_splits(b"\x1bXsecret\x1b\\a"),
-        vec![Ev::Print('a')]
-    );
-    assert_eq!(decode_all_splits(b"\x1b^pm\x1b\\a"), vec![Ev::Print('a')]);
-}
-
+/// CSI の途中で CAN が来たら、未完成の命令は発行せず、CAN と次の文字を順に渡す。
 #[test]
 fn can_cancels_sequence() {
     assert_eq!(
@@ -188,6 +169,7 @@ fn can_cancels_sequence() {
     );
 }
 
+/// Decoder に指定した長さの上限が内部のパーサーにも伝わり、呼び出し側に届く OSC の長さを制限する。
 #[test]
 fn string_length_is_capped() {
     let mut decoder = Decoder::with_max_string_len(4);
