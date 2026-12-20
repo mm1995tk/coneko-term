@@ -408,3 +408,207 @@ impl Report {
         CsiKey::new(marker, None, final_byte)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_numbers;
+
+    #[test]
+    fn control_sequence_keys() {
+        let cases = [
+            (ControlSequence::Scosc, CsiKey::new(None, None, b's')),
+            (ControlSequence::Scorc, CsiKey::new(None, None, b'u')),
+            (ControlSequence::Xtsave, CsiKey::new(Some(b'?'), None, b's')),
+            (
+                ControlSequence::Xtrestore,
+                CsiKey::new(Some(b'?'), None, b'r'),
+            ),
+            (
+                ControlSequence::Xtpushcolors,
+                CsiKey::new(None, Some(b'#'), b'P'),
+            ),
+            (
+                ControlSequence::Xtpopcolors,
+                CsiKey::new(None, Some(b'#'), b'Q'),
+            ),
+            (
+                ControlSequence::Xtreportcolors,
+                CsiKey::new(None, Some(b'#'), b'R'),
+            ),
+        ];
+        for (sequence, key) in cases {
+            assert_eq!(sequence.key(), key);
+            assert_eq!(ControlSequence::from_key(key), Some(sequence));
+        }
+        crate::test_support::check_csi_keys(
+            |key| ControlSequence::from_key(key).is_some(),
+            &cases.map(|(_, key)| key),
+        );
+    }
+
+    #[test]
+    fn parameter_values() {
+        check_numbers(
+            |n| PrivateMode::from_number(n).is_some(),
+            &[
+                9, 12, 45, 47, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 1047, 1048, 1049,
+                2004,
+            ],
+        );
+        check_numbers(
+            |n| Sgr::from_param(n).is_some(),
+            &[
+                90, 91, 92, 93, 94, 95, 96, 97, 100, 101, 102, 103, 104, 105, 106, 107,
+            ],
+        );
+        check_numbers(|n| EraseInPage::from_number(n).is_some(), &[3]);
+        check_numbers(|n| CursorStyle::from_number(n).is_some(), &[5, 6]);
+        assert_eq!(
+            PrivateMode::from_number(1049),
+            Some(PrivateMode::AlternateScreenSaveCursor)
+        );
+        assert_eq!(EraseInPage::from_number(3), Some(EraseInPage::SavedLines));
+        assert_eq!(CursorStyle::from_number(5), Some(CursorStyle::BlinkingBar));
+    }
+
+    #[test]
+    fn parameter_round_trip() {
+        for x in [
+            PrivateMode::X10Mouse,
+            PrivateMode::BlinkingCursor,
+            PrivateMode::ReverseWraparound,
+            PrivateMode::AlternateScreen,
+            PrivateMode::NormalMouse,
+            PrivateMode::ButtonEventMouse,
+            PrivateMode::AnyEventMouse,
+            PrivateMode::FocusEvent,
+            PrivateMode::Utf8Mouse,
+            PrivateMode::SgrMouse,
+            PrivateMode::UrxvtMouse,
+            PrivateMode::SgrPixelsMouse,
+            PrivateMode::AlternateScreenClear,
+            PrivateMode::SaveCursor,
+            PrivateMode::AlternateScreenSaveCursor,
+            PrivateMode::BracketedPaste,
+        ] {
+            assert_eq!(PrivateMode::from_number(x.number()), Some(x));
+        }
+        let x = EraseInPage::SavedLines;
+        assert_eq!(EraseInPage::from_number(x.number()), Some(x));
+
+        for x in [CursorStyle::BlinkingBar, CursorStyle::SteadyBar] {
+            assert_eq!(CursorStyle::from_number(x.number()), Some(x));
+        }
+    }
+
+    #[test]
+    fn bright_sgr_colours() {
+        assert_eq!(
+            Sgr::from_param(90),
+            Some(Sgr::BrightForeground(Colour::Black))
+        );
+        assert_eq!(
+            Sgr::from_param(107),
+            Some(Sgr::BrightBackground(Colour::White))
+        );
+        for colour in (0..8).map(|i| Colour::from_index(i).unwrap()) {
+            for x in [Sgr::BrightForeground(colour), Sgr::BrightBackground(colour)] {
+                assert_eq!(Sgr::from_param(x.param()), Some(x));
+            }
+        }
+    }
+
+    #[test]
+    fn mouse_buttons() {
+        let all = [
+            (MouseButton::Button1, 0),
+            (MouseButton::Button2, 1),
+            (MouseButton::Button3, 2),
+            (MouseButton::Release, 3),
+            (MouseButton::Button4, 64),
+            (MouseButton::Button5, 65),
+            (MouseButton::Button6, 66),
+            (MouseButton::Button7, 67),
+            (MouseButton::Button8, 128),
+            (MouseButton::Button9, 129),
+            (MouseButton::Button10, 130),
+            (MouseButton::Button11, 131),
+        ];
+        for (button, n) in all {
+            assert_eq!(button.number(), n);
+            assert_eq!(MouseButton::from_number(n), Some(button));
+        }
+        check_numbers(
+            |n| MouseButton::from_number(n).is_some(),
+            &[0, 1, 2, 3, 64, 65, 66, 67, 128, 129, 130, 131],
+        );
+    }
+
+    #[test]
+    fn mouse_bits() {
+        assert_eq!(MOUSE_SHIFT, 4);
+        assert_eq!(MOUSE_META, 8);
+        assert_eq!(MOUSE_CONTROL, 16);
+        assert_eq!(MOUSE_MOTION, 32);
+        assert_eq!(MOUSE_OFFSET, 32);
+        // ボタンの番号と重ならない
+        for bit in [MOUSE_SHIFT, MOUSE_META, MOUSE_CONTROL, MOUSE_MOTION] {
+            assert_eq!(bit & (3 | 64 | 128), 0);
+        }
+        // 既定の書き方で、ボタン 8 を離したときの Cb（131）にオフセットを足すと 163
+        assert_eq!(
+            (MouseButton::Button8.number() | MouseButton::Release.number()) + MOUSE_OFFSET,
+            163
+        );
+    }
+    #[test]
+    fn mouse_report_keys() {
+        assert_eq!(Report::Mouse.key(), CsiKey::new(None, None, b'M'));
+        assert_eq!(
+            Report::SgrMousePress.key(),
+            CsiKey::new(Some(b'<'), None, b'M')
+        );
+        assert_eq!(
+            Report::SgrMouseRelease.key(),
+            CsiKey::new(Some(b'<'), None, b'm')
+        );
+    }
+
+    #[test]
+    fn osc_numbers() {
+        let numbers = [0, 1, 2, 4, 10, 11, 12, 52, 104, 110, 111, 112];
+        check_numbers(
+            |n| OperatingSystemCommand::from_number(n).is_some(),
+            &numbers,
+        );
+        for n in numbers {
+            assert_eq!(OperatingSystemCommand::from_number(n).unwrap().number(), n);
+        }
+    }
+
+    #[test]
+    fn selection_bytes() {
+        // 問い合わせの字と、OSC 52 の選択の字。
+        assert_eq!(QUERY, 0x3F);
+        assert_eq!([Selection::Clipboard.byte(), b';', QUERY], *b"c;?");
+        for b in 0u8..=255 {
+            assert_eq!(
+                Selection::from_byte(b).is_some(),
+                b"cpqs01234567".contains(&b),
+                "{b:#04x}"
+            );
+        }
+        for &b in b"cpqs01234567" {
+            assert_eq!(Selection::from_byte(b).unwrap().byte(), b);
+        }
+        assert_eq!(Selection::CutBuffer0.byte(), b'0');
+    }
+
+    #[test]
+    fn reset_colour_numbers() {
+        assert_eq!(OperatingSystemCommand::ResetForegroundColour.number(), 110);
+        assert_eq!(OperatingSystemCommand::ResetBackgroundColour.number(), 111);
+        assert_eq!(OperatingSystemCommand::ResetCursorColour.number(), 112);
+    }
+}

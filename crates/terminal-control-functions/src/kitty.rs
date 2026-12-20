@@ -288,3 +288,101 @@ impl EraseInPage {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_numbers;
+
+    #[test]
+    fn control_sequence_keys() {
+        let cases = [
+            (
+                ControlSequence::MultipleCursors,
+                CsiKey::new(Some(b'>'), Some(b' '), b'q'),
+            ),
+            (
+                ControlSequence::Unscroll,
+                CsiKey::new(None, Some(b'+'), b'T'),
+            ),
+            (
+                ControlSequence::PushKeyboardFlags,
+                CsiKey::new(Some(b'>'), None, b'u'),
+            ),
+            (
+                ControlSequence::PopKeyboardFlags,
+                CsiKey::new(Some(b'<'), None, b'u'),
+            ),
+            (
+                ControlSequence::SetKeyboardFlags,
+                CsiKey::new(Some(b'='), None, b'u'),
+            ),
+            (
+                ControlSequence::QueryKeyboardFlags,
+                CsiKey::new(Some(b'?'), None, b'u'),
+            ),
+        ];
+        for (sequence, key) in cases {
+            assert_eq!(sequence.key(), key);
+            assert_eq!(ControlSequence::from_key(key), Some(sequence));
+        }
+        crate::test_support::check_csi_keys(
+            |key| ControlSequence::from_key(key).is_some(),
+            &cases.map(|(_, key)| key),
+        );
+    }
+
+    #[test]
+    fn parameter_values() {
+        check_numbers(|n| PrivateMode::from_number(n).is_some(), &[5522]);
+        check_numbers(|n| Sgr::from_param(n).is_some(), &[58, 59, 221, 222]);
+        check_numbers(
+            |n| UnderlineStyle::from_number(n).is_some(),
+            &[0, 1, 2, 3, 4, 5],
+        );
+        check_numbers(|n| EraseInPage::from_number(n).is_some(), &[22]);
+        assert_eq!(
+            EraseInPage::from_number(22),
+            Some(EraseInPage::ScrollbackThenAll)
+        );
+    }
+
+    #[test]
+    fn parameter_round_trip() {
+        let x = PrivateMode::ClipboardPasteEvents;
+        assert_eq!(PrivateMode::from_number(x.number()), Some(x));
+
+        for x in [
+            Sgr::UnderlineColour,
+            Sgr::DefaultUnderlineColour,
+            Sgr::NotBold,
+            Sgr::NotFaint,
+        ] {
+            assert_eq!(Sgr::from_param(x.param()), Some(x));
+        }
+        for x in [
+            UnderlineStyle::None,
+            UnderlineStyle::Straight,
+            UnderlineStyle::Double,
+            UnderlineStyle::Curly,
+            UnderlineStyle::Dotted,
+            UnderlineStyle::Dashed,
+        ] {
+            assert_eq!(UnderlineStyle::from_number(x.number()), Some(x));
+        }
+        let x = EraseInPage::ScrollbackThenAll;
+        assert_eq!(EraseInPage::from_number(x.number()), Some(x));
+    }
+
+    #[test]
+    fn osc_numbers() {
+        let numbers = [21, 22, 66, 72, 99, 5113, 5522, 30001, 30101];
+        check_numbers(
+            |n| OperatingSystemCommand::from_number(n).is_some(),
+            &numbers,
+        );
+        for n in numbers {
+            assert_eq!(OperatingSystemCommand::from_number(n).unwrap().number(), n);
+        }
+    }
+}

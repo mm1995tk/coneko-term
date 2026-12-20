@@ -376,3 +376,192 @@ impl AttributeChangeExtent {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecma48::C0;
+    use crate::test_support::check_numbers;
+
+    #[test]
+    fn esc_final_bytes() {
+        let cases = [
+            (b'7', EscFinal::Decsc),
+            (b'8', EscFinal::Decrc),
+            (b'=', EscFinal::Deckpam),
+            (b'>', EscFinal::Deckpnm),
+        ];
+        for (byte, value) in cases {
+            assert_eq!(value.byte(), byte);
+            assert!((0x30..=0x3F).contains(&byte));
+        }
+        for byte in 0..=u8::MAX {
+            let expected = cases
+                .iter()
+                .find(|(b, _)| *b == byte)
+                .map(|&(_, value)| value);
+            assert_eq!(EscFinal::from_byte(byte), expected, "{byte:#04x}");
+        }
+    }
+
+    #[test]
+    fn c1_bytes() {
+        assert_eq!(b"\x1bD", &[C0::Esc.byte(), C1::Ind.esc_final()]);
+        assert_eq!(C1::Ind.byte(), 0x84);
+        for b in 0u8..=255 {
+            assert_eq!(C1::from_byte(b).is_some(), b == 0x84);
+            assert_eq!(C1::from_esc_final(b).is_some(), b == b'D');
+        }
+        {
+            let x = C1::Ind;
+            assert!((0x40..=0x5F).contains(&x.esc_final()));
+            assert_eq!(C1::from_esc_final(x.esc_final()), Some(x));
+            assert_eq!(C1::from_byte(x.byte()), Some(x));
+        }
+    }
+
+    #[test]
+    fn screen_alignment_test() {
+        assert_eq!(
+            b"\x1b#8",
+            &[
+                C0::Esc.byte(),
+                HashFinal::INTERMEDIATE,
+                HashFinal::Decaln.byte(),
+            ]
+        );
+        for b in 0u8..=255 {
+            assert_eq!(HashFinal::from_byte(b).is_some(), b == b'8');
+        }
+        assert_eq!(
+            HashFinal::from_byte(HashFinal::Decaln.byte()),
+            Some(HashFinal::Decaln)
+        );
+    }
+
+    #[test]
+    fn control_sequence_keys() {
+        let cases = [
+            (ControlSequence::Decstbm, CsiKey::new(None, None, b'r')),
+            (ControlSequence::Decset, CsiKey::new(Some(b'?'), None, b'h')),
+            (ControlSequence::Decrst, CsiKey::new(Some(b'?'), None, b'l')),
+            (
+                ControlSequence::DecrqmAnsi,
+                CsiKey::new(None, Some(b'$'), b'p'),
+            ),
+            (
+                ControlSequence::DecrqmPrivate,
+                CsiKey::new(Some(b'?'), Some(b'$'), b'p'),
+            ),
+            (
+                ControlSequence::DecrpmAnsi,
+                CsiKey::new(None, Some(b'$'), b'y'),
+            ),
+            (
+                ControlSequence::DecrpmPrivate,
+                CsiKey::new(Some(b'?'), Some(b'$'), b'y'),
+            ),
+            (
+                ControlSequence::Decscusr,
+                CsiKey::new(None, Some(b' '), b'q'),
+            ),
+            (
+                ControlSequence::Deccara,
+                CsiKey::new(None, Some(b'$'), b'r'),
+            ),
+            (
+                ControlSequence::Decrara,
+                CsiKey::new(None, Some(b'$'), b't'),
+            ),
+            (
+                ControlSequence::Decsace,
+                CsiKey::new(None, Some(b'*'), b'x'),
+            ),
+            (
+                ControlSequence::SecondaryDa,
+                CsiKey::new(Some(b'>'), None, b'c'),
+            ),
+            (
+                ControlSequence::PrimaryDaReport,
+                CsiKey::new(Some(b'?'), None, b'c'),
+            ),
+            (
+                ControlSequence::PrivateDsr,
+                CsiKey::new(Some(b'?'), None, b'n'),
+            ),
+            (
+                ControlSequence::Decxcpr,
+                CsiKey::new(Some(b'?'), None, b'R'),
+            ),
+        ];
+        for (sequence, key) in cases {
+            assert_eq!(sequence.key(), key);
+            assert_eq!(ControlSequence::from_key(key), Some(sequence));
+        }
+        crate::test_support::check_csi_keys(
+            |key| ControlSequence::from_key(key).is_some(),
+            &cases.map(|(_, key)| key),
+        );
+    }
+
+    #[test]
+    fn parameter_values() {
+        check_numbers(|n| Mode::from_number(n).is_some(), &[20]);
+        check_numbers(
+            |n| PrivateMode::from_number(n).is_some(),
+            &[1, 6, 7, 25, 66],
+        );
+        check_numbers(|n| PrivateDeviceStatus::from_number(n).is_some(), &[6]);
+        check_numbers(|n| ModeStatus::from_number(n).is_some(), &[0, 1, 2, 3, 4]);
+        check_numbers(|n| CursorStyle::from_number(n).is_some(), &[0, 1, 2, 3, 4]);
+        check_numbers(
+            |n| AttributeChangeExtent::from_number(n).is_some(),
+            &[0, 1, 2],
+        );
+        assert_eq!(Mode::from_number(20), Some(Mode::Lnm));
+    }
+
+    #[test]
+    fn parameter_round_trip() {
+        let x = Mode::Lnm;
+        assert_eq!(Mode::from_number(x.number()), Some(x));
+
+        for x in [
+            PrivateMode::Decckm,
+            PrivateMode::Decom,
+            PrivateMode::Decawm,
+            PrivateMode::Dectcem,
+            PrivateMode::Decnkm,
+        ] {
+            assert_eq!(PrivateMode::from_number(x.number()), Some(x));
+        }
+        let x = PrivateDeviceStatus::ExtendedPositionRequest;
+        assert_eq!(PrivateDeviceStatus::from_number(x.number()), Some(x));
+
+        for x in [
+            ModeStatus::NotRecognized,
+            ModeStatus::Set,
+            ModeStatus::Reset,
+            ModeStatus::PermanentlySet,
+            ModeStatus::PermanentlyReset,
+        ] {
+            assert_eq!(ModeStatus::from_number(x.number()), Some(x));
+        }
+        for x in [
+            CursorStyle::Default,
+            CursorStyle::BlinkingBlock,
+            CursorStyle::SteadyBlock,
+            CursorStyle::BlinkingUnderline,
+            CursorStyle::SteadyUnderline,
+        ] {
+            assert_eq!(CursorStyle::from_number(x.number()), Some(x));
+        }
+        for x in [
+            AttributeChangeExtent::Default,
+            AttributeChangeExtent::Stream,
+            AttributeChangeExtent::Rectangle,
+        ] {
+            assert_eq!(AttributeChangeExtent::from_number(x.number()), Some(x));
+        }
+    }
+}
