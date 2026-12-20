@@ -1,52 +1,34 @@
-//! 復元の書き出しのテスト。期待するバイト列はリテラルで書き、テストする側のコードから作らない
-//! （規格の値を誤って変えたときに気づけるように）。書いたものを [`Decoder`] で読み戻し、同じ値の命令に
-//! なることも確かめる。
+//! 復元用に書き出した命令を公開 API の Decoder で読み戻す。
+//! 読み手と書き手が同時に変わっても規格とのずれを検出できるよう、出力バイト列も直接比較する。
 
-use super::*;
-use crate::colour::{Dynamic, Request, Target};
-use crate::command::{Command, Decoder, Handler};
-use crate::cursor;
-use crate::mode::{AnsiMode, PrivateMode};
-use crate::text_sizing::{HorizontalAlignment, VerticalAlignment};
+use coneko_term_codec::colour::{Dynamic, Request, Target, XtermTarget};
+use coneko_term_codec::command::{Command, Decoder, Handler};
+use coneko_term_codec::cursor::{self, Appearance, Shape};
+use coneko_term_codec::graphics::Format;
+use coneko_term_codec::keyboard;
+use coneko_term_codec::mode::{self, AnsiMode, Mode, PrivateMode};
+use coneko_term_codec::prompt::PromptMark;
+use coneko_term_codec::rendition::{Attribute, Colour, UnderlineStyle};
+use coneko_term_codec::restore::*;
+use coneko_term_codec::text_sizing::{HorizontalAlignment, SizedText, VerticalAlignment};
 
-/// 読み戻した命令の、比べる部分（`Debug` の書き方）。
-#[derive(Default)]
-struct Got(Vec<String>);
+struct Check<F>(F);
 
-impl Handler for Got {
+impl<F: FnMut(Command<'_>)> Handler for Check<F> {
     fn command(&mut self, command: Command<'_>) {
-        let s = match command {
-            Command::Cursor(cursor::Command::Move(m)) => format!("{:?}", m.motion),
-            Command::Cursor(cursor::Command::Style(s)) => format!("{:?}", s.appearance),
-            Command::Cursor(c) => format!("{c:?}"),
-            Command::Mode(crate::mode::Command::Set(m)) => {
-                format!("set {:?}", m.into_iter().collect::<Vec<_>>())
-            }
-            Command::Mode(crate::mode::Command::Reset(m)) => {
-                format!("reset {:?}", m.into_iter().collect::<Vec<_>>())
-            }
-            Command::Rendition(r) => {
-                format!("{:?}", r.attributes().into_iter().collect::<Vec<_>>())
-            }
-            Command::Keyboard(k) => format!("{:?}", k.function),
-            Command::TextSizing(t) => format!("{:?}", t.sized_text()),
-            Command::Prompt(p) => format!("{:?}", p.mark),
-            Command::Colour(c) => format!("{:?}", c.requests().collect::<Vec<_>>()),
-            Command::Graphics(g) => format!(
-                "G {} {}",
-                String::from_utf8_lossy(g.control()),
-                g.payload().map_or(0, <[u8]>::len)
-            ),
-            other => format!("{other:?}"),
-        };
-        self.0.push(s);
+        (self.0)(command);
     }
 }
 
-fn decode(bytes: &[u8]) -> Vec<String> {
-    let mut got = Got::default();
-    Decoder::new().advance(&mut got, bytes);
-    got.0
+fn check_one(bytes: &[u8], check: impl FnOnce(Command<'_>)) {
+    let mut pending = Some(check);
+    Decoder::new().advance(
+        &mut Check(|cmd: Command<'_>| {
+            pending.take().expect("余分な命令が届いた")(cmd);
+        }),
+        bytes,
+    );
+    assert!(pending.is_none(), "命令が届かなかった");
 }
 
 fn bytes(f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
@@ -55,15 +37,21 @@ fn bytes(f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     out
 }
 
+/// カーソル保存を読み戻し、リセットと改行の書き出しで CR と LF を区別する。
 #[test]
 fn reset_save_cursor_and_line_breaks() {
     assert_eq!(bytes(write_reset), b"\x1bc");
     assert_eq!(bytes(write_save_cursor), b"\x1b7");
     assert_eq!(bytes(write_line_break), b"\r\n");
     assert_eq!(bytes(write_line_feed), b"\n");
-    assert_eq!(decode(&bytes(write_save_cursor)), vec!["Save"]);
+    check_one(&bytes(write_save_cursor), |cmd| {
+        let Command::Cursor(cursor::Command::Save) = cmd else {
+            panic!("想定外の命令: {cmd:?}")
+        };
+    });
 }
 
+/// 位置指定と相対移動を読み戻し、行・列の順序と移動方向を確認する。
 #[test]
 fn motions() {
     let cases: [(Motion, &[u8], cursor::Motion); 4] = [
@@ -79,10 +67,16 @@ fn motions() {
     for (m, want, read) in cases {
         let b = bytes(|o| write_motion(o, m));
         assert_eq!(b, want, "{m:?}");
-        assert_eq!(decode(&b), vec![format!("{read:?}")]);
+        check_one(&b, |cmd| {
+            let Command::Cursor(cursor::Command::Move(movement)) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+            assert_eq!(movement.motion, read);
+        });
     }
 }
 
+/// ANSI と私用モードの区別、モード番号、設定と解除の向きが保たれる。
 #[test]
 fn modes() {
     let cases: [(Mode, bool, &[u8]); 5] = [
@@ -103,11 +97,18 @@ fn modes() {
     for (mode, on, want) in cases {
         let b = bytes(|o| write_mode(o, mode, on));
         assert_eq!(b, want, "{mode:?}");
-        let verb = if on { "set" } else { "reset" };
-        assert_eq!(decode(&b), vec![format!("{verb} [{mode:?}]")]);
+        check_one(&b, |cmd| {
+            let modes = match cmd {
+                Command::Mode(mode::Command::Set(m)) if on => m,
+                Command::Mode(mode::Command::Reset(m)) if !on => m,
+                _ => panic!("想定外の命令: {cmd:?}"),
+            };
+            assert!(modes.into_iter().eq([mode]));
+        });
     }
 }
 
+/// 複数の文字属性を一度に書き、下線の種類や色の引数が次の属性に混ざらないことを確かめる。
 #[test]
 fn rendition() {
     let attrs = [
@@ -134,7 +135,12 @@ fn rendition() {
         b,
         b"\x1b[0;1;2;3;5;7;8;9;4;4:2;4:3;4:4;4:5;38;5;1;48;2;1;2;3;58;5;200m"
     );
-    assert_eq!(decode(&b), vec![format!("{attrs:?}")]);
+    check_one(&b, |cmd| {
+        let Command::Rendition(r) = cmd else {
+            panic!("想定外の命令: {cmd:?}")
+        };
+        assert_eq!(r.attributes().into_iter().collect::<Vec<_>>(), attrs);
+    });
 
     let rest = [
         Attribute::RapidBlink,
@@ -159,9 +165,15 @@ fn rendition() {
         b,
         b"\x1b[6;22;221;222;23;24;25;27;28;29;4:0;4:9;58;2;9;8;7;39;49;59m"
     );
-    assert_eq!(decode(&b), vec![format!("{rest:?}")]);
+    check_one(&b, |cmd| {
+        let Command::Rendition(r) = cmd else {
+            panic!("想定外の命令: {cmd:?}")
+        };
+        assert_eq!(r.attributes().into_iter().collect::<Vec<_>>(), rest);
+    });
 }
 
+/// スクロール領域、タブ、消去の出力を確認し、カーソルの形と点滅を読み戻す。
 #[test]
 fn screen_controls() {
     assert_eq!(bytes(|o| write_scroll_region(o, 2, 5)), b"\x1b[2;5r");
@@ -179,17 +191,29 @@ fn screen_controls() {
         let appearance = Appearance { shape, blinking };
         let b = bytes(|o| write_cursor_style(o, appearance));
         assert_eq!(b, want);
-        assert_eq!(decode(&b), vec![format!("{:?}", Some(appearance))]);
+        check_one(&b, |cmd| {
+            let Command::Cursor(cursor::Command::Style(style)) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+            assert_eq!(style.appearance, Some(appearance));
+        });
     }
 }
 
+/// キーボードのフラグがスタックへの追加として読み戻せる。
 #[test]
 fn keyboard_push() {
     let b = bytes(|o| write_keyboard_push(o, 13));
     assert_eq!(b, b"\x1b[>13u");
-    assert_eq!(decode(&b), vec!["Push { flags: 13 }"]);
+    check_one(&b, |cmd| {
+        let Command::Keyboard(k) = cmd else {
+            panic!("想定外の命令: {cmd:?}")
+        };
+        assert_eq!(k.function, keyboard::Function::Push { flags: 13 });
+    });
 }
 
+/// パレットと前景・背景・カーソルの色を読み戻し、変更先と RGB 値を確認する。
 #[test]
 fn colours() {
     let cases: [(XtermTarget, Target, &[u8]); 4] = [
@@ -221,10 +245,16 @@ fn colours() {
             target: read,
             colour: [0x12, 0x34, 0xab],
         };
-        assert_eq!(decode(&b), vec![format!("{:?}", [request])]);
+        check_one(&b, |cmd| {
+            let Command::Colour(c) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+            assert_eq!(c.requests().collect::<Vec<_>>(), [request]);
+        });
     }
 }
 
+/// OSC 133 の終端が BEL であり、コマンドの開始・実行・終了を区別できる。
 #[test]
 fn prompt_marks() {
     for (mark, want) in [
@@ -234,10 +264,16 @@ fn prompt_marks() {
     ] {
         let b = bytes(|o| write_prompt_mark(o, mark));
         assert_eq!(b, want);
-        assert_eq!(decode(&b), vec![format!("{:?}", Some(mark))]);
+        check_one(&b, |cmd| {
+            let Command::Prompt(p) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+            assert_eq!(p.mark, Some(mark));
+        });
     }
 }
 
+/// 文字サイズの整数倍率と分数倍率を読み戻し、位置合わせと本文が保たれる。
 #[test]
 fn sized_text() {
     let whole = SizedText {
@@ -251,7 +287,12 @@ fn sized_text() {
     };
     let b = bytes(|o| write_sized_text(o, &whole));
     assert_eq!(b, b"\x1b]66;s=2:w=1;ab\x1b\\");
-    assert_eq!(decode(&b), vec![format!("{:?}", Some(whole))]);
+    check_one(&b, |cmd| {
+        let Command::TextSizing(t) = cmd else {
+            panic!("想定外の命令: {cmd:?}")
+        };
+        assert_eq!(t.sized_text(), Some(whole));
+    });
 
     let fraction = SizedText {
         scale: 1,
@@ -264,9 +305,15 @@ fn sized_text() {
     };
     let b = bytes(|o| write_sized_text(o, &fraction));
     assert_eq!(b, b"\x1b]66;s=1:w=1:n=1:d=3:v=1:h=2;x\x1b\\");
-    assert_eq!(decode(&b), vec![format!("{:?}", Some(fraction))]);
+    check_one(&b, |cmd| {
+        let Command::TextSizing(t) = cmd else {
+            panic!("想定外の命令: {cmd:?}")
+        };
+        assert_eq!(t.sized_text(), Some(fraction));
+    });
 }
 
+/// 画像が一つの APC に収まる場合の制御情報とデータを確認する。空の画像は出力しない。
 #[test]
 fn image_in_one_chunk() {
     let image = Image {
@@ -280,7 +327,13 @@ fn image_in_one_chunk() {
     };
     let b = bytes(|o| write_image(o, &image));
     assert_eq!(b, b"\x1b_Ga=t,i=7,f=24,I=3,o=z,s=2,v=1,q=2;AQIDBAUG\x1b\\");
-    assert_eq!(decode(&b), vec!["G a=t,i=7,f=24,I=3,o=z,s=2,v=1,q=2 8"]);
+    check_one(&b, |cmd| {
+        let Command::Graphics(g) = cmd else {
+            panic!("想定外の命令: {cmd:?}")
+        };
+        assert_eq!(g.control(), b"a=t,i=7,f=24,I=3,o=z,s=2,v=1,q=2");
+        assert_eq!(g.payload(), Some(b"AQIDBAUG".as_slice()));
+    });
 
     let plain = Image {
         number: None,
@@ -298,6 +351,7 @@ fn image_in_one_chunk() {
     assert_eq!(bytes(|o| write_image(o, &empty)), b"");
 }
 
+/// 画像の分割境界をまたいで読み戻し、最初の APC だけに画像情報が付き、最後に継続指定が解除されることを確認する。
 #[test]
 fn image_in_chunks() {
     // base64 で 4096 + 4096 + 4 字。
@@ -315,13 +369,28 @@ fn image_in_chunks() {
     let a = "A".repeat(4096);
     let want =
         format!("\x1b_Ga=t,i=1,f=32,q=2,m=1;{a}\x1b\\\x1b_Gm=1;{a}\x1b\\\x1b_Gm=0;AAAA\x1b\\");
-    assert_eq!(String::from_utf8(b.clone()).unwrap(), want);
+    assert_eq!(b, want.as_bytes());
+    let mut chunks = Vec::new();
+    Decoder::new().advance(
+        &mut Check(|cmd: Command<'_>| {
+            let Command::Graphics(g) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+            chunks.push((g.control().to_vec(), g.payload().unwrap().len()));
+        }),
+        &b,
+    );
     assert_eq!(
-        decode(&b),
-        vec!["G a=t,i=1,f=32,q=2,m=1 4096", "G m=1 4096", "G m=0 4"]
+        chunks,
+        [
+            (b"a=t,i=1,f=32,q=2,m=1".to_vec(), 4096),
+            (b"m=1".to_vec(), 4096),
+            (b"m=0".to_vec(), 4),
+        ]
     );
 }
 
+/// 画像の切り出し範囲や負の重なり順を確認し、通常配置と仮配置の出力を区別する。
 #[test]
 fn placements() {
     let p = Placement {
@@ -338,10 +407,16 @@ fn placements() {
         b,
         b"\x1b_Ga=p,i=7,p=1,x=3,y=4,w=10,h=12,X=2,Y=3,c=2,r=2,z=-1,C=1,q=2\x1b\\"
     );
-    assert_eq!(
-        decode(&b),
-        vec!["G a=p,i=7,p=1,x=3,y=4,w=10,h=12,X=2,Y=3,c=2,r=2,z=-1,C=1,q=2 0"]
-    );
+    check_one(&b, |cmd| {
+        let Command::Graphics(g) = cmd else {
+            panic!("想定外の命令: {cmd:?}")
+        };
+        assert_eq!(
+            g.control(),
+            b"a=p,i=7,p=1,x=3,y=4,w=10,h=12,X=2,Y=3,c=2,r=2,z=-1,C=1,q=2"
+        );
+        assert_eq!(g.payload(), None);
+    });
 
     let bare = Placement {
         image_id: 5,
