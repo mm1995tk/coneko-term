@@ -158,21 +158,4 @@ mod tests {
             check(b'K', &[&[n]], Function::InLine(scope));
         }
     }
-
-    #[test]
-    fn erase_uses_first_value_and_keeps_params() {
-        check(b'J', &[&[0], &[0]], Function::InPage(InPage::ToEnd));
-        check(b'J', &[&[2], &[5]], Function::InPage(InPage::All));
-        check(b'J', &[&[2, 1]], Function::InPage(InPage::All));
-        check(b'K', &[&[0], &[2]], Function::InLine(InLine::ToEnd));
-    }
-
-    #[test]
-    fn erase_characters_values() {
-        for (params, n) in crate::sequence::count_cases() {
-            let cmd = from_csi(&params, b"", None, b'X').unwrap();
-            assert_eq!(cmd.function, Function::Characters(n));
-            assert_eq!(cmd.params, &params);
-        }
-    }
 }

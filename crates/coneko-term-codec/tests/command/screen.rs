@@ -105,43 +105,49 @@ fn unscroll_commands() {
     );
 }
 
-/// 同じ回数を持つ編集・消去・スクロール・繰り返しを続けて送り、終端ごとに別の操作が順番に届くかを見る。
+/// 回数の書き方を変えながら複数の命令を続けて送る。省略と 0 は 1 回、
+/// 複数の値があれば先頭を回数として扱い、元の引数は命令ごとにそのまま残す。
 #[test]
 fn count_commands_route_by_final_byte() {
     use edit::Function as E;
     use scroll::Function as S;
-    let params = || ps(&[&[3]]);
     assert_eq!(
-        decode_all_splits(b"\x1b[3@\x1b[3P\x1b[3L\x1b[3M\x1b[3X\x1b[3S\x1b[3T\x1b[3b"),
+        decode_all_splits(
+            b"\x1b[@\x1b[0P\x1b[;L\x1b[0;9M\x1b[2;9X\x1b[5:7S\x1b[3T\x1b[4294967295b\x1b[;5b"
+        ),
         vec![
             Ev::Edit {
-                function: E::InsertCharacters(3),
-                params: params()
+                function: E::InsertCharacters(1),
+                params: ps(&[])
             },
             Ev::Edit {
-                function: E::DeleteCharacters(3),
-                params: params()
+                function: E::DeleteCharacters(1),
+                params: ps(&[&[0]])
             },
             Ev::Edit {
-                function: E::InsertLines(3),
-                params: params()
+                function: E::InsertLines(1),
+                params: ps(&[&[0], &[0]])
             },
             Ev::Edit {
-                function: E::DeleteLines(3),
-                params: params()
+                function: E::DeleteLines(1),
+                params: ps(&[&[0], &[9]])
             },
-            erase_ev(Function::Characters(3), &[&[3]]),
+            erase_ev(Function::Characters(2), &[&[2], &[9]]),
             Ev::Scroll {
-                function: S::Up(3),
-                params: params()
+                function: S::Up(5),
+                params: ps(&[&[5, 7]])
             },
             Ev::Scroll {
                 function: S::Down(3),
-                params: params()
+                params: ps(&[&[3]])
             },
             Ev::Repeat {
-                count: 3,
-                params: params()
+                count: u32::MAX,
+                params: ps(&[&[u32::MAX]])
+            },
+            Ev::Repeat {
+                count: 1,
+                params: ps(&[&[0], &[5]])
             },
         ]
     );

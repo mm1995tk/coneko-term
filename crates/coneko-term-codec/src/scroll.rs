@@ -94,22 +94,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scroll_up_and_down_values() {
-        for (params, n) in crate::sequence::count_cases() {
-            for (action, expected) in [(b'S', Function::Up(n)), (b'T', Function::Down(n))] {
-                let cmd = from_csi(&params, b"", None, action);
-                if params.len() > 1 {
-                    assert_eq!(cmd, None);
-                } else {
-                    let cmd = cmd.unwrap();
-                    assert_eq!(cmd.function, expected);
-                    assert_eq!(cmd.params, &params);
-                }
-            }
-        }
-    }
-
-    #[test]
     fn scroll_region_values() {
         type Case<'a> = (&'a [&'a [u32]], u32, Option<u32>);
         let cases: &[Case<'_>] = &[

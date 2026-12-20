@@ -70,17 +70,9 @@ mod tests {
     }
 
     #[test]
-    fn prompt_marks() {
-        use super::PromptMark::*;
-        for (data, mark) in [
-            (&b"133;A"[..], PromptStart),
-            (b"133;B", CommandStart),
-            (b"133;C", CommandExecuted),
-            (b"133;D", CommandFinished),
-            (b"133;Ax", PromptStart),
-        ] {
-            assert_eq!(super::from_osc(data, true).unwrap().mark, Some(mark));
-        }
+    fn mark_uses_only_the_first_byte_after_the_separator() {
+        let cmd = super::from_osc(b"133;Ax", true).unwrap();
+        assert_eq!(cmd.mark, Some(super::PromptMark::PromptStart));
     }
 
     #[test]

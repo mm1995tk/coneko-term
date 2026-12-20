@@ -94,22 +94,3 @@ pub(crate) fn count(params: &Params) -> u32 {
         n => n,
     }
 }
-
-/// 回数を取る CSI 命令の共通のテスト入力。元の欄を保持したまま先頭の値を回数に読み替える。
-#[cfg(test)]
-pub(crate) fn count_cases() -> impl Iterator<Item = (Params, u32)> {
-    const CASES: &[(&[&[u32]], u32)] = &[
-        (&[], 1),
-        (&[&[0]], 1),
-        (&[&[0], &[0]], 1),
-        (&[&[3]], 3),
-        (&[&[u32::MAX]], u32::MAX),
-        (&[&[2], &[9]], 2),
-        (&[&[0], &[9]], 1),
-        (&[&[5, 7]], 5),
-        (&[&[0], &[5]], 1),
-    ];
-    CASES
-        .iter()
-        .map(|&(groups, expected)| (Params::from_groups(groups), expected))
-}
