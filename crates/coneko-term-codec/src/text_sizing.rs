@@ -100,7 +100,7 @@ impl<'a> Command<'a> {
         {
             let (key, value) = pair.split_once(char::from(KEY_VALUE_SEPARATOR))?;
             let key = match key.as_bytes() {
-                &[b] => MetadataKey::from_byte(b),
+                &[b] => MetadataKey::try_from(b).ok(),
                 _ => None,
             };
             let Some(key) = key else { continue };

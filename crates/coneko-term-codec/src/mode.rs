@@ -332,8 +332,8 @@ impl Keypad {
     /// ESC の形の終端バイト。
     pub const fn final_byte(self) -> u8 {
         match self {
-            Keypad::Application => EscFinal::Deckpam.byte(),
-            Keypad::Numeric => EscFinal::Deckpnm.byte(),
+            Keypad::Application => EscFinal::Deckpam as u8,
+            Keypad::Numeric => EscFinal::Deckpnm as u8,
         }
     }
 }
@@ -382,7 +382,7 @@ pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command<'static>
     if !intermediates.is_empty() {
         return None;
     }
-    match EscFinal::from_byte(final_byte)? {
+    match EscFinal::try_from(final_byte).ok()? {
         EscFinal::Deckpam => Some(Command::Keypad(Keypad::Application)),
         EscFinal::Deckpnm => Some(Command::Keypad(Keypad::Numeric)),
         _ => None,

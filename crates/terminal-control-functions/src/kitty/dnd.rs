@@ -49,7 +49,6 @@ byte_enum! {
         /// `Y`。ピクセルの縦の位置。出来事によっては親のディレクトリの番号・画像の高さ。省略は 0。
         PixelY = b'Y',
     }
-    "キー"
 }
 
 byte_enum! {
@@ -83,7 +82,6 @@ byte_enum! {
         /// `q`。対応を問い合わせる。
         Query = b'q',
     }
-    "出来事"
 }
 
 number_enum! {
@@ -234,17 +232,13 @@ pub const URI_LIST_MIME: &str = "text/uri-list";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::check_bytes;
     use crate::test_support::check_numbers;
-    use crate::test_support::scan_bytes;
 
     #[test]
     fn bytes_match_the_fixed_lists() {
-        scan_bytes(b"tmioxyXY", |b| {
-            MetadataKey::from_byte(b).map(MetadataKey::byte)
-        });
-        scan_bytes(b"aAmMrRopPeEkq", |b| {
-            EventType::from_byte(b).map(EventType::byte)
-        });
+        check_bytes::<MetadataKey>(b"tmioxyXY");
+        check_bytes::<EventType>(b"aAmMrRopPeEkq");
     }
 
     #[test]

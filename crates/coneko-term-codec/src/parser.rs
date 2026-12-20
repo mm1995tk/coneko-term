@@ -29,10 +29,10 @@ use terminal_control_functions::ecma48::{
 };
 
 // 状態機械が使う、規格で決まるバイト。値は `terminal-control-functions` が持つ。
-const ESC: u8 = C0::Esc.byte();
-const CAN: u8 = C0::Can.byte();
-const SUB: u8 = C0::Sub.byte();
-const BEL: u8 = C0::Bel.byte();
+const ESC: u8 = C0::Esc as u8;
+const CAN: u8 = C0::Can as u8;
+const SUB: u8 = C0::Sub as u8;
+const BEL: u8 = C0::Bel as u8;
 /// `ESC` のあとの、シーケンスや制御文字列の始まりを表すバイト (7 ビットでの C1)。
 const ESC_CSI: u8 = C1::Csi.esc_final();
 const ESC_OSC: u8 = C1::Osc.esc_final();

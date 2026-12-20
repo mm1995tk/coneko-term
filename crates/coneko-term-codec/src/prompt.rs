@@ -45,7 +45,9 @@ pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
         Ok(OperatingSystemCommand::SemanticPrompt) => {}
         _ => return None,
     }
-    let mark = data.get(end + 1).and_then(|&b| PromptMark::from_byte(b));
+    let mark = data
+        .get(end + 1)
+        .and_then(|&b| PromptMark::try_from(b).ok());
     Some(Command {
         mark,
         data,

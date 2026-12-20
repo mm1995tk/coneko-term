@@ -47,7 +47,7 @@ impl Response<'_> {
             return;
         }
         let id = if t.id != 0 { t.id } else { self.assigned_id };
-        out.extend_from_slice(&[C0::Esc.byte(), C1::Apc.esc_final(), APC_IDENTIFIER]);
+        out.extend_from_slice(&[u8::from(C0::Esc), C1::Apc.esc_final(), APC_IDENTIFIER]);
         let mut first = true;
         for (key, value) in [
             (ImageKey::ImageId, id),
@@ -61,7 +61,7 @@ impl Response<'_> {
                 out.push(KEY_SEPARATOR);
             }
             first = false;
-            out.extend_from_slice(&[key.byte(), KEY_VALUE_SEPARATOR]);
+            out.extend_from_slice(&[u8::from(key), KEY_VALUE_SEPARATOR]);
             write_decimal(out, value.into());
         }
         out.push(CONTROL_DATA_END);
@@ -73,7 +73,7 @@ impl Response<'_> {
                 out.extend_from_slice(message.as_bytes());
             }
         }
-        out.extend_from_slice(&[C0::Esc.byte(), C1::St.esc_final()]);
+        out.extend_from_slice(&[u8::from(C0::Esc), C1::St.esc_final()]);
     }
 }
 

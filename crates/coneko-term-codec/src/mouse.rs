@@ -116,7 +116,7 @@ pub fn write_report(out: &mut Vec<u8>, format: Format, report: &Report) -> bool 
                 return false;
             };
             out.extend_from_slice(&[
-                C0::Esc.byte(),
+                u8::from(C0::Esc),
                 C1::Csi.esc_final(),
                 Key::Mouse.key().final_byte,
                 cb,

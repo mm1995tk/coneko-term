@@ -59,27 +59,27 @@ pub fn write_image(out: &mut Vec<u8>, image: &Image<'_>) {
         write_apc_start(out);
         let mut keys = Keys::new(out);
         if k == 0 {
-            keys.byte(GeneralKey::Action.byte(), Action::Transmit.byte());
-            keys.number(ImageKey::ImageId.byte(), image.id);
-            keys.number(TransmissionKey::Format.byte(), u32::from(image.format));
+            keys.byte(u8::from(GeneralKey::Action), u8::from(Action::Transmit));
+            keys.number(u8::from(ImageKey::ImageId), image.id);
+            keys.number(u8::from(TransmissionKey::Format), u32::from(image.format));
             if let Some(n) = image.number {
-                keys.number(ImageKey::ImageNumber.byte(), n);
+                keys.number(u8::from(ImageKey::ImageNumber), n);
             }
             if image.compressed {
                 keys.byte(
-                    TransmissionKey::Compression.byte(),
-                    Compression::Zlib.byte(),
+                    u8::from(TransmissionKey::Compression),
+                    u8::from(Compression::Zlib),
                 );
             }
-            keys.nonzero(TransmissionKey::Width.byte(), image.width);
-            keys.nonzero(TransmissionKey::Height.byte(), image.height);
-            keys.number(GeneralKey::Quiet.byte(), u32::from(Quiet::ReportNothing));
+            keys.nonzero(u8::from(TransmissionKey::Width), image.width);
+            keys.nonzero(u8::from(TransmissionKey::Height), image.height);
+            keys.number(u8::from(GeneralKey::Quiet), u32::from(Quiet::ReportNothing));
             if more {
-                keys.number(TransmissionKey::More.byte(), u32::from(More::Remaining));
+                keys.number(u8::from(TransmissionKey::More), u32::from(More::Remaining));
             }
         } else {
             let m = if more { More::Remaining } else { More::Last };
-            keys.number(TransmissionKey::More.byte(), u32::from(m));
+            keys.number(u8::from(TransmissionKey::More), u32::from(m));
         }
         out.push(CONTROL_DATA_END);
         out.extend_from_slice(chunk);
@@ -91,9 +91,9 @@ pub fn write_image(out: &mut Vec<u8>, image: &Image<'_>) {
 pub fn write_placement(out: &mut Vec<u8>, p: &Placement) {
     write_apc_start(out);
     let mut keys = Keys::new(out);
-    keys.byte(GeneralKey::Action.byte(), Action::Put.byte());
-    keys.number(ImageKey::ImageId.byte(), p.image_id);
-    keys.nonzero(ImageKey::PlacementId.byte(), p.placement_id);
+    keys.byte(u8::from(GeneralKey::Action), u8::from(Action::Put));
+    keys.number(u8::from(ImageKey::ImageId), p.image_id);
+    keys.nonzero(u8::from(ImageKey::PlacementId), p.placement_id);
     for (key, v) in [
         (DisplayKey::SourceLeft, p.source[0]),
         (DisplayKey::SourceTop, p.source[1]),
@@ -102,14 +102,14 @@ pub fn write_placement(out: &mut Vec<u8>, p: &Placement) {
         (DisplayKey::CellOffsetX, p.offset[0]),
         (DisplayKey::CellOffsetY, p.offset[1]),
     ] {
-        keys.nonzero(key.byte(), v);
+        keys.nonzero(u8::from(key), v);
     }
     if let Some((cols, rows)) = p.cells {
-        keys.number(DisplayKey::Columns.byte(), cols);
-        keys.number(DisplayKey::Rows.byte(), rows);
+        keys.number(u8::from(DisplayKey::Columns), cols);
+        keys.number(u8::from(DisplayKey::Rows), rows);
     }
     if p.z != 0 {
-        keys.key(DisplayKey::ZIndex.byte());
+        keys.key(u8::from(DisplayKey::ZIndex));
         if p.z < 0 {
             keys.out.push(b'-');
         }
@@ -117,24 +117,24 @@ pub fn write_placement(out: &mut Vec<u8>, p: &Placement) {
     }
     if p.virtual_placement {
         keys.number(
-            DisplayKey::PlacementKind.byte(),
+            u8::from(DisplayKey::PlacementKind),
             u32::from(PlacementKind::Virtual),
         );
     }
     keys.number(
-        DisplayKey::CursorMovement.byte(),
+        u8::from(DisplayKey::CursorMovement),
         u32::from(CursorMovement::Stay),
     );
-    keys.number(GeneralKey::Quiet.byte(), u32::from(Quiet::ReportNothing));
+    keys.number(u8::from(GeneralKey::Quiet), u32::from(Quiet::ReportNothing));
     write_st(out);
 }
 
 fn write_apc_start(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[C0::Esc.byte(), C1::Apc.esc_final(), APC_IDENTIFIER]);
+    out.extend_from_slice(&[u8::from(C0::Esc), C1::Apc.esc_final(), APC_IDENTIFIER]);
 }
 
 fn write_st(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[C0::Esc.byte(), C1::St.esc_final()]);
+    out.extend_from_slice(&[u8::from(C0::Esc), C1::St.esc_final()]);
 }
 
 /// kitty graphics の制御データの `キー=値` を `,` で区切って書く。

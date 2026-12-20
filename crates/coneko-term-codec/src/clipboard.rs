@@ -169,7 +169,7 @@ pub struct Selection<'a> {
 impl<'a> Selection<'a> {
     /// 読み取りの返答に書く `Pc`。`Pc` が空なら `c`（主のクリップボードを読んだので）。
     pub fn reply_selection(&self) -> &'a [u8] {
-        const CLIPBOARD: &[u8] = &[xterm::Selection::Clipboard.byte()];
+        const CLIPBOARD: &[u8] = &[xterm::Selection::Clipboard as u8];
         if self.selection.is_empty() {
             CLIPBOARD
         } else {
@@ -190,10 +190,10 @@ pub enum SelectionData<'a> {
 fn selection(rest: &[u8]) -> Option<Selection<'_>> {
     let sep = rest.iter().position(|&b| b == METADATA_END)?;
     let (pc, pd) = (&rest[..sep], &rest[sep + 1..]);
-    if !pc.iter().all(|&b| xterm::Selection::from_byte(b).is_some()) {
+    if !pc.iter().all(|&b| xterm::Selection::try_from(b).is_ok()) {
         return None;
     }
-    let has = |s: xterm::Selection| pc.contains(&s.byte());
+    let has = |s: xterm::Selection| pc.contains(&u8::from(s));
     let location = if pc.is_empty() || has(xterm::Selection::Clipboard) {
         Some(ClipboardLocation::Clipboard)
     } else if has(xterm::Selection::Primary) || has(xterm::Selection::Select) {

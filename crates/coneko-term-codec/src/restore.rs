@@ -58,7 +58,7 @@ pub enum Motion {
 
 /// RIS（`ESC c`）。
 pub fn write_reset(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[C0::Esc.byte(), IndependentControl::Ris.byte()]);
+    out.extend_from_slice(&[u8::from(C0::Esc), u8::from(IndependentControl::Ris)]);
 }
 
 /// カーソルを動かす。
@@ -77,17 +77,17 @@ pub fn write_motion(out: &mut Vec<u8>, motion: Motion) {
 
 /// DECSC（`ESC 7`）。
 pub fn write_save_cursor(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[C0::Esc.byte(), EscFinal::Decsc.byte()]);
+    out.extend_from_slice(&[u8::from(C0::Esc), u8::from(EscFinal::Decsc)]);
 }
 
 /// CR LF。
 pub fn write_line_break(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[C0::Cr.byte(), C0::Lf.byte()]);
+    out.extend_from_slice(&[u8::from(C0::Cr), u8::from(C0::Lf)]);
 }
 
 /// LF。
 pub fn write_line_feed(out: &mut Vec<u8>) {
-    out.push(C0::Lf.byte());
+    out.push(u8::from(C0::Lf));
 }
 
 /// モードを立てる（`on`）か下ろす。DEC の私用のモードは `CSI ? n h`・`CSI ? n l`、ANSI のモードは
@@ -106,7 +106,7 @@ pub fn write_mode(out: &mut Vec<u8>, mode: Mode, on: bool) {
 pub fn write_rendition(out: &mut Vec<u8>, attributes: impl IntoIterator<Item = Attribute>) {
     use ecma48::Sgr as S;
     let key = ControlSequence::Sgr.key();
-    out.extend_from_slice(&[C0::Esc.byte(), C1::Csi.esc_final()]);
+    out.extend_from_slice(&[u8::from(C0::Esc), C1::Csi.esc_final()]);
     for (i, a) in attributes.into_iter().enumerate() {
         if i > 0 {
             out.push(SEPARATOR);
@@ -227,7 +227,7 @@ pub fn write_clear_all_tabs(out: &mut Vec<u8>) {
 
 /// HTS（`ESC H`）。いまの列をタブ位置にする。
 pub fn write_tab_set(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[C0::Esc.byte(), C1::Hts.esc_final()]);
+    out.extend_from_slice(&[u8::from(C0::Esc), C1::Hts.esc_final()]);
 }
 
 /// ECH（`CSI n X`）。
@@ -289,7 +289,7 @@ fn hex2(v: u8) -> [u8; 2] {
 pub fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
     crate::osc::write_start(out);
     write_decimal(out, u64::from(u32::from(FinaltermOsc::SemanticPrompt)));
-    out.extend_from_slice(&[SEPARATOR, mark.byte()]);
+    out.extend_from_slice(&[SEPARATOR, u8::from(mark)]);
     crate::osc::Terminator::Bel.write(out);
 }
 
@@ -318,7 +318,7 @@ pub fn write_sized_text(out: &mut Vec<u8>, text: &SizedText<'_>) {
         if i > 0 {
             out.push(ts::KEY_SEPARATOR);
         }
-        out.extend_from_slice(&[key.byte(), ts::KEY_VALUE_SEPARATOR]);
+        out.extend_from_slice(&[u8::from(key), ts::KEY_VALUE_SEPARATOR]);
         write_decimal(out, u64::from(v));
     }
     out.push(ts::METADATA_END);

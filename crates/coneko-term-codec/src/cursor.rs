@@ -120,9 +120,9 @@ pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command<'static>
     if !intermediates.is_empty() {
         return None;
     }
-    match EscFinal::from_byte(final_byte) {
-        Some(EscFinal::Decsc) => Some(Command::Save),
-        Some(EscFinal::Decrc) => Some(Command::Restore),
+    match EscFinal::try_from(final_byte) {
+        Ok(EscFinal::Decsc) => Some(Command::Save),
+        Ok(EscFinal::Decrc) => Some(Command::Restore),
         _ => None,
     }
 }
@@ -212,7 +212,7 @@ fn appearance(n: u32) -> Option<Appearance> {
 /// C0 の制御をカーソルの命令にする（BS・HT・CR）。ほかの制御なら `None`。
 #[inline]
 pub fn from_control(byte: u8) -> Option<Command<'static>> {
-    match C0::from_byte(byte)? {
+    match C0::try_from(byte).ok()? {
         C0::Bs => Some(Command::Backspace),
         C0::Ht => Some(Command::Tab),
         C0::Cr => Some(Command::CarriageReturn),

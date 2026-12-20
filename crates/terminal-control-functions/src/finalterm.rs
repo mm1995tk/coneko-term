@@ -14,38 +14,20 @@ number_enum! {
     }
 }
 
-/// OSC 133 の最初の字（印）。
-///
-/// 印の後の追加のパラメーター（`D` の終了コード、`aid=` など）は定義しない。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-#[non_exhaustive]
-pub enum PromptMark {
-    /// `A`（FTCS_PROMPT）。シェルのプロンプトの始まりの直前。
-    PromptStart = b'A',
-    /// `B`（FTCS_COMMAND_START）。プロンプトの終わりの直後で、ユーザーが打つコマンドの前。
-    CommandStart = b'B',
-    /// `C`（FTCS_COMMAND_EXECUTED）。コマンドの出力の始まりの直前。
-    CommandExecuted = b'C',
-    /// `D`（FTCS_COMMAND_FINISHED）。コマンドの終わり。続けて終了コード（0〜255）を書くことがある。
-    CommandFinished = b'D',
-}
-
-impl PromptMark {
-    /// 印の字。
-    pub const fn byte(self) -> u8 {
-        self as u8
-    }
-
-    /// 字に当たる印。ここで定義していない値なら `None`。
-    pub const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            b'A' => Some(Self::PromptStart),
-            b'B' => Some(Self::CommandStart),
-            b'C' => Some(Self::CommandExecuted),
-            b'D' => Some(Self::CommandFinished),
-            _ => None,
-        }
+byte_enum! {
+    /// OSC 133 の最初の字（印）。
+    ///
+    /// 印の後の追加のパラメーター（`D` の終了コード、`aid=` など）は定義しない。
+    #[non_exhaustive]
+    pub enum PromptMark {
+        /// `A`（FTCS_PROMPT）。シェルのプロンプトの始まりの直前。
+        PromptStart = b'A',
+        /// `B`（FTCS_COMMAND_START）。プロンプトの終わりの直後で、ユーザーが打つコマンドの前。
+        CommandStart = b'B',
+        /// `C`（FTCS_COMMAND_EXECUTED）。コマンドの出力の始まりの直前。
+        CommandExecuted = b'C',
+        /// `D`（FTCS_COMMAND_FINISHED）。コマンドの終わり。続けて終了コード（0〜255）を書くことがある。
+        CommandFinished = b'D',
     }
 }
 
@@ -63,14 +45,18 @@ mod tests {
             (b'D', PromptMark::CommandFinished),
         ];
         for (byte, value) in cases {
-            assert_eq!(value.byte(), byte);
+            assert_eq!(u8::from(value), byte);
         }
         for byte in 0..=u8::MAX {
             let expected = cases
                 .iter()
                 .find(|(b, _)| *b == byte)
                 .map(|&(_, value)| value);
-            assert_eq!(PromptMark::from_byte(byte), expected, "{byte:#04x}");
+            assert_eq!(
+                PromptMark::try_from(byte),
+                expected.ok_or(byte),
+                "{byte:#04x}"
+            );
         }
     }
 

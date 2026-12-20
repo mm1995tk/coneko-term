@@ -20,11 +20,11 @@ pub enum Command {
 #[inline]
 pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
     match intermediates {
-        [] => match IndependentControl::from_byte(final_byte)? {
+        [] => match IndependentControl::try_from(final_byte).ok()? {
             IndependentControl::Ris => Some(Command::FullReset),
             _ => None,
         },
-        &[HashFinal::INTERMEDIATE] => match HashFinal::from_byte(final_byte)? {
+        &[HashFinal::INTERMEDIATE] => match HashFinal::try_from(final_byte).ok()? {
             HashFinal::Decaln => Some(Command::AlignmentTest),
             _ => None,
         },
@@ -35,7 +35,7 @@ pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
 /// C0 の制御を端末そのものへの命令にする（BEL）。ほかの制御なら `None`。
 #[inline]
 pub fn from_control(byte: u8) -> Option<Command> {
-    match C0::from_byte(byte)? {
+    match C0::try_from(byte).ok()? {
         C0::Bel => Some(Command::Bell),
         _ => None,
     }

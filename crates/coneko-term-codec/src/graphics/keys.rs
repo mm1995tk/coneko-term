@@ -9,10 +9,7 @@ use std::marker::PhantomData;
 use terminal_control_functions::kitty::graphics::{KEY_SEPARATOR, KEY_VALUE_SEPARATOR};
 
 /// キーの区分の型（[`TransmissionKey`] など）。この crate の外では実装できない。
-pub trait Key: Copy + sealed::Sealed {
-    /// キーの字。
-    fn byte(self) -> u8;
-}
+pub trait Key: Copy + Into<u8> + sealed::Sealed {}
 
 mod sealed {
     pub trait Sealed {}
@@ -21,11 +18,7 @@ mod sealed {
 macro_rules! key_category {
     ($($ty:ty),*) => {$(
         impl sealed::Sealed for $ty {}
-        impl Key for $ty {
-            fn byte(self) -> u8 {
-                <$ty>::byte(self)
-            }
-        }
+        impl Key for $ty {}
     )*};
 }
 
@@ -70,7 +63,7 @@ impl<'a, K: Key> Keys<'a, K> {
 
     /// 書かれたままの値。無ければ `None`。
     pub fn raw(self, key: K) -> Option<&'a [u8]> {
-        last(self.control, key.byte())
+        last(self.control, key.into())
     }
 
     /// 0 以上の数（10 進で 10 桁まで、u32 に収まるもの）。無ければ `Ok(None)`。
@@ -94,10 +87,10 @@ impl<'a, K: Key> Keys<'a, K> {
             .map(|n| T::try_from(n).map_or(Numbered::Other(n), Numbered::Known)))
     }
 
-    fn letter<T>(self, key: K, from: fn(u8) -> Option<T>) -> Result<Option<T>, InvalidValue> {
+    fn letter<T: TryFrom<u8>>(self, key: K) -> Result<Option<T>, InvalidValue> {
         match self.raw(key) {
             None => Ok(None),
-            Some(&[byte]) => from(byte).map(Some).ok_or(InvalidValue),
+            Some(&[byte]) => T::try_from(byte).map(Some).map_err(|_| InvalidValue),
             Some(_) => Err(InvalidValue),
         }
     }
@@ -106,12 +99,12 @@ impl<'a, K: Key> Keys<'a, K> {
 impl Keys<'_, TransmissionKey> {
     /// `t`。送り方。
     pub fn medium(self) -> Result<Option<Medium>, InvalidValue> {
-        self.letter(TransmissionKey::Medium, Medium::from_byte)
+        self.letter(TransmissionKey::Medium)
     }
 
     /// `o`。データの圧縮。
     pub fn compression(self) -> Result<Option<Compression>, InvalidValue> {
-        self.letter(TransmissionKey::Compression, Compression::from_byte)
+        self.letter(TransmissionKey::Compression)
     }
 
     /// `f`。データの形式。
@@ -161,7 +154,7 @@ impl Keys<'_, DeleteKey> {
                 target: DeleteTarget::All,
                 free: false,
             }),
-            Some(&[byte]) => Delete::from_byte(byte),
+            Some(&[byte]) => Delete::try_from(byte).ok(),
             Some(_) => None,
         }
     }

@@ -30,7 +30,6 @@ byte_enum! {
         /// `h`。分数の倍率のときの横の寄せ方（[`HorizontalAlignment`]）。省略は 0。
         HorizontalAlignment = b'h',
     }
-    "キー"
 }
 
 /// `s` の最小。
@@ -72,14 +71,12 @@ pub const MAX_TEXT_BYTES: usize = 4096;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::check_bytes;
     use crate::test_support::check_numbers;
-    use crate::test_support::scan_bytes;
 
     #[test]
     fn bytes_match_the_fixed_lists() {
-        scan_bytes(b"swndvh", |b| {
-            MetadataKey::from_byte(b).map(MetadataKey::byte)
-        });
+        check_bytes::<MetadataKey>(b"swndvh");
     }
 
     #[test]

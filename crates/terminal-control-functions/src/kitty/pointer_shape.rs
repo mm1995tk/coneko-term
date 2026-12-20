@@ -23,7 +23,6 @@ byte_enum! {
         /// `?`。対応といまの形を問い合わせる。
         Query = b'?',
     }
-    "操作"
 }
 
 name_enum! {
@@ -115,7 +114,6 @@ byte_enum! {
         /// `1`。対応する。
         Supported = b'1',
     }
-    "対応の有無"
 }
 
 /// `__current__` への返答で、積み重ねが空なことを表すもの。
@@ -127,13 +125,13 @@ pub const MIN_STACK_DEPTH: usize = 16;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::check_bytes;
     use crate::test_support::check_names;
-    use crate::test_support::scan_bytes;
 
     #[test]
     fn bytes_match_the_fixed_lists() {
-        scan_bytes(b"=><?", |b| Operation::from_byte(b).map(Operation::byte));
-        scan_bytes(b"01", |b| Support::from_byte(b).map(Support::byte));
+        check_bytes::<Operation>(b"=><?");
+        check_bytes::<Support>(b"01");
     }
 
     #[test]

@@ -29,8 +29,8 @@ pub struct Designation {
 
 impl Designation {
     /// 指定する文字集合。終端バイトが定義に無い値なら `None`（扱いは使う側が決める）。
-    pub const fn charset(self) -> Option<Charset94> {
-        Charset94::from_final(self.final_byte)
+    pub fn charset(self) -> Option<Charset94> {
+        Charset94::try_from(self.final_byte).ok()
     }
 }
 
@@ -41,10 +41,10 @@ impl Designation {
 #[inline]
 pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
     match intermediates {
-        [] => match IndependentControl::from_byte(final_byte) {
-            Some(control) => LockingShift::from_independent_control(control).map(Command::Select),
-            None => None,
-        },
+        [] => {
+            LockingShift::from_independent_control(IndependentControl::try_from(final_byte).ok()?)
+                .map(Command::Select)
+        }
         &[designator] => GraphicSet::from_designator_94(designator)
             .map(|set| Command::Designate(Designation { set, final_byte })),
         _ => None,
@@ -54,8 +54,5 @@ pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
 /// C0 の制御を文字集合の命令にする（SI・SO）。ほかの制御なら `None`。
 #[inline]
 pub fn from_control(byte: u8) -> Option<Command> {
-    match C0::from_byte(byte) {
-        Some(c0) => LockingShift::from_c0(c0).map(Command::Select),
-        None => None,
-    }
+    LockingShift::from_c0(C0::try_from(byte).ok()?).map(Command::Select)
 }
