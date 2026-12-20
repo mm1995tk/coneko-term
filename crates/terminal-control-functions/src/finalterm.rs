@@ -7,7 +7,6 @@
 
 number_enum! {
     /// OSC（`ESC ] Ps ; Pt ST`）の Ps のうち、FinalTerm が決めたもの。
-    #[non_exhaustive]
     pub enum OperatingSystemCommand {
         /// 133。プロンプトとコマンドの区切りの印（`133;印[;パラメーター]`）。印は [`PromptMark`]。
         SemanticPrompt = 133,
@@ -18,7 +17,6 @@ byte_enum! {
     /// OSC 133 の最初の字（印）。
     ///
     /// 印の後の追加のパラメーター（`D` の終了コード、`aid=` など）は定義しない。
-    #[non_exhaustive]
     pub enum PromptMark {
         /// `A`（FTCS_PROMPT）。シェルのプロンプトの始まりの直前。
         PromptStart = b'A',

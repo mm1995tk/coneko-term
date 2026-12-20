@@ -2,7 +2,6 @@
 
 number_enum! {
     /// DEC の私用のモード（`CSI ? Pm h` など）のうち、Contour の文書が決めたもの。
-    #[non_exhaustive]
     pub enum PrivateMode {
         /// 2026。出力を同期する（「Synchronized Output」）。立っている間、描画を止める。
         SynchronizedOutput = 2026,

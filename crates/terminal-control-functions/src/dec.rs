@@ -4,7 +4,6 @@ use crate::ecma48::CsiKey;
 
 byte_enum! {
     /// 中間バイトの無い `ESC Fp` の Fp（03/00〜03/15、ECMA-35 13.3.3 の私用）のうち、DEC が決めたもの。
-    #[non_exhaustive]
     pub enum EscFinal {
         /// DECSC（`ESC 7`）。カーソルと、それに付く状態（文字集合の指定と選択を含む）を保存する。
         Decsc = 0x37,
@@ -19,7 +18,6 @@ byte_enum! {
 
 byte_enum! {
     /// `ESC # F`（中間バイト `#`、02/03）の終端バイト F のうち、DEC が決めたもの。
-    #[non_exhaustive]
     pub enum HashFinal {
         /// DECALN（`ESC # 8`）。画面を `E` で埋める（画面の位置合わせの試験）。
         Decaln = 0x38,
@@ -35,7 +33,6 @@ byte_enum! {
     /// C1 制御文字のうち、ECMA-48 第 5 版に無く DEC が使い続けているもの。値は 8 ビットでの 1 バイトの表し方。
     ///
     /// 7 ビットでは `ESC Fe`（Fe = 値 − 0x40）で表す。
-    #[non_exhaustive]
     pub enum C1 {
         /// IND（INDEX、08/04 または `ESC D`）。ECMA-48 は第 5 版で削除した（付属書 F.8.2）。VT100 の手引きが定義する。
         Ind = 0x84,
@@ -61,7 +58,6 @@ impl C1 {
 ///
 /// 1 つのキーを 1 つの variant にし、端末が受けるか送るかは型に持たせない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum ControlSequence {
     /// DECSTBM（`CSI Pt;Pb r`）。上下のスクロール範囲を決める。
     Decstbm,
@@ -145,7 +141,6 @@ number_enum! {
     /// SM・RM の ANSI のモードのうち、ECMA-48 第 5 版に無く DEC が定義しているもの。
     ///
     /// ECMA-48 第 5 版にあるものは [`crate::ecma48::Mode`] に置く。
-    #[non_exhaustive]
     pub enum Mode {
         /// LNM（20）。LF・VT・FF で左端にも戻る。ECMA-48 は第 5 版で削除した（7.2 の 20、付属書 F.5.2）。
         /// VT100 の手引きが ANSI のモード 20 として定義する。
@@ -158,7 +153,6 @@ number_enum! {
     ///
     /// 同じ名前空間の、ほかの出典の値は [`crate::xterm::PrivateMode`]・[`crate::contour::PrivateMode`]・
     /// [`crate::kitty::PrivateMode`] に置く。
-    #[non_exhaustive]
     pub enum PrivateMode {
         /// DECCKM（1）。カーソルキーをアプリケーションの形にする。
         Decckm = 1,
@@ -175,7 +169,6 @@ number_enum! {
 
 number_enum! {
     /// DSR の DEC の私用の形（`CSI ? Ps n`）のパラメーター。
-    #[non_exhaustive]
     pub enum PrivateDeviceStatus {
         /// 6。カーソルの位置を DECXCPR で報告するよう要求する。
         ExtendedPositionRequest = 6,
@@ -202,7 +195,6 @@ number_enum! {
     /// DECSCUSR のパラメーターのうち、DEC（VT520）が決めたもの。
     ///
     /// 棒の形（5・6）は [`crate::xterm::CursorStyle`] に置く。
-    #[non_exhaustive]
     pub enum CursorStyle {
         /// 0。点滅するブロック（既定）。
         Default = 0,

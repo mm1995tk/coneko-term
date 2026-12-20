@@ -122,7 +122,7 @@ impl Notifications {
             PayloadType::Query => return Some(Output::Query(chunk.id.to_string())),
             PayloadType::Alive => return Some(Output::Alive(chunk.id.to_string())),
             // アイコンの画像は読まない。
-            _ => return None,
+            PayloadType::Icon => return None,
         };
         let idx = self.pending_for(chunk.id);
         let p = &mut self.pending[idx];

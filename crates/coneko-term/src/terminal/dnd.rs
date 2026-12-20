@@ -425,7 +425,7 @@ impl Dnd {
             Some(EventType::OfferEvent) => self.drag_data(&meta, payload, ended, out),
             Some(EventType::OfferError) => self.drag_error_from_client(&meta, payload, out),
             Some(EventType::RemoteData) => self.drag_entry(&meta, payload, ended, out),
-            _ => {}
+            Some(EventType::Dropped | EventType::RequestError | EventType::Query) | None => {}
         }
     }
 

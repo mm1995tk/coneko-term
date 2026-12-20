@@ -257,7 +257,6 @@ impl DragImageFormat {
                 ImageFormat::Rgb => DragImageFormat::Rgb,
                 ImageFormat::Rgba => DragImageFormat::Rgba,
                 ImageFormat::Png => DragImageFormat::Png,
-                _ => return None,
             },
         )
     }

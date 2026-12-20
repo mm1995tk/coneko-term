@@ -109,7 +109,7 @@ fn parse_command(
     }
     match t.keys.medium() {
         Ok(None) | Ok(Some(Medium::Direct)) => {}
-        Ok(Some(_)) => {
+        Ok(Some(Medium::File | Medium::TemporaryFile | Medium::SharedMemory)) => {
             return Err(fail((
                 "EBADF",
                 "this transmission medium is not supported, use t=d",
@@ -121,12 +121,13 @@ fn parse_command(
         Ok(None) | Ok(Some(Numbered::Known(Format::Rgba))) => ImageFormat::Rgba,
         Ok(Some(Numbered::Known(Format::Rgb))) => ImageFormat::Rgb,
         Ok(Some(Numbered::Known(Format::Png))) => ImageFormat::Png,
-        _ => return Err(fail((EINVAL, "unknown format"))),
+        Ok(Some(Numbered::Known(Format::Palette | Format::PaletteAlpha) | Numbered::Other(_)))
+        | Err(_) => return Err(fail((EINVAL, "unknown format"))),
     };
     let compressed = match t.keys.compression() {
         Ok(None) => false,
         Ok(Some(Compression::Zlib)) => true,
-        _ => return Err(fail((EINVAL, "unknown compression"))),
+        Err(_) => return Err(fail((EINVAL, "unknown compression"))),
     };
     let size = |key| {
         t.keys

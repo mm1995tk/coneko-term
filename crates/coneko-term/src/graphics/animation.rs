@@ -384,7 +384,7 @@ impl Graphics {
             Some(Numbered::Known(AnimationState::Loading)) => anim.state = PlayState::Loading,
             Some(Numbered::Known(AnimationState::Run)) => anim.state = PlayState::Running,
             // 規格に無い数（`s=0`・`s=7` など）と、無いときは変えない。
-            _ => {}
+            Some(Numbered::Other(_)) | None => {}
         }
         Ok(id)
     }

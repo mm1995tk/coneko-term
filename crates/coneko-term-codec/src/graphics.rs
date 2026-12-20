@@ -118,7 +118,6 @@ impl<'a> Command<'a> {
             Action::Delete => Request::Delete(Keys::new(control)),
             Action::Animate => Request::Animate(Keys::new(control)),
             Action::Compose => Request::Compose(Keys::new(control)),
-            _ => Request::Unknown,
         }
     }
 }

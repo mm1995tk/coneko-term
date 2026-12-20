@@ -27,7 +27,6 @@ byte_enum! {
 
 name_enum! {
     /// 形の名前（CSS の `cursor` の値）。
-    #[non_exhaustive]
     pub enum Shape {
         /// `alias`。
         Alias = "alias",

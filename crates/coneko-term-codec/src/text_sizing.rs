@@ -122,7 +122,6 @@ impl<'a> Command<'a> {
                 | MetadataKey::Width
                 | MetadataKey::Numerator
                 | MetadataKey::Denominator => return None,
-                _ => continue,
             }
         }
         if d != 0 && d <= n {

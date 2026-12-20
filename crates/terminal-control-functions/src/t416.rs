@@ -4,7 +4,6 @@
 
 number_enum! {
     /// SGR 38・48・58 に続く、色の指定の種類。T.416 は 0〜5 を決めている。ここでは端末が使う 2 と 5 だけを置く。
-    #[non_exhaustive]
     pub enum ColourSpecification {
         /// 2。RGB の直接の指定（`38:2:色空間:r:g:b`）。
         Direct = 2,

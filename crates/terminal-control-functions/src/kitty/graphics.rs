@@ -80,7 +80,6 @@ pub const PLACEHOLDER: char = '\u{10EEEE}';
 
 byte_enum! {
     /// 全体の区分のキー。どの動作でも使う。
-    #[non_exhaustive]
     pub enum GeneralKey {
         /// `a`。動作（[`Action`]）。既定は `t`。
         Action = b'a',
@@ -93,7 +92,6 @@ byte_enum! {
 
 byte_enum! {
     /// 画像と配置を指すキー。表では送信の区分にあるが、どの動作でも使うので分けている（モジュールの説明）。
-    #[non_exhaustive]
     pub enum ImageKey {
         /// `i`。画像の ID（0〜4294967295）。既定は 0。
         ImageId = b'i',
@@ -106,7 +104,6 @@ byte_enum! {
 
 byte_enum! {
     /// 画像の送信の区分のキー（`a=t`・`a=T`・`a=q`・`a=f`）。
-    #[non_exhaustive]
     pub enum TransmissionKey {
         /// `f`。データの形式（[`Format`]）。既定は 32。
         Format = b'f',
@@ -131,7 +128,6 @@ byte_enum! {
 
 byte_enum! {
     /// 表示の区分のキー（`a=T`・`a=p`）。
-    #[non_exhaustive]
     pub enum DisplayKey {
         /// `x`。画像のうち表示する部分の左端（画素）。既定は 0。
         SourceLeft = b'x',
@@ -168,7 +164,6 @@ byte_enum! {
 
 byte_enum! {
     /// コマの読み込みの区分のキー（`a=f`）。
-    #[non_exhaustive]
     pub enum FrameKey {
         /// `x`。コマのデータを書く場所の左端（画素）。既定は 0。
         Left = b'x',
@@ -189,7 +184,6 @@ byte_enum! {
 
 byte_enum! {
     /// コマの合成の区分のキー（`a=c`）。
-    #[non_exhaustive]
     pub enum CompositionKey {
         /// `c`。書き換えるコマ（1 始まり）。既定は 0。
         DestinationFrame = b'c',
@@ -214,7 +208,6 @@ byte_enum! {
 
 byte_enum! {
     /// アニメーションの操作の区分のキー（`a=a`）。
-    #[non_exhaustive]
     pub enum AnimationKey {
         /// `s`。再生の状態（[`AnimationState`]）。既定は 0。
         State = b's',
@@ -231,7 +224,6 @@ byte_enum! {
 
 byte_enum! {
     /// 削除の区分のキー（`a=d`）。表の削除の区分は `d` だけで、`x`・`y`・`z` の意味は `d` の値ごとに本文が決める。
-    #[non_exhaustive]
     pub enum DeleteKey {
         /// `d`。消すもの（[`Delete`]）。既定は `a`。
         Target = b'd',
@@ -246,7 +238,6 @@ byte_enum! {
 
 byte_enum! {
     /// `a` の値。動作。
-    #[non_exhaustive]
     pub enum Action {
         /// `t`。データを送るだけ。
         Transmit = b't',
@@ -281,7 +272,6 @@ number_enum! {
 
 number_enum! {
     /// `f` の値。データの形式。
-    #[non_exhaustive]
     pub enum Format {
         /// 8。1 画素 1 バイトのパレットの番号。不透明。kitty 0.50.0 で追加。
         Palette = 8,
@@ -298,7 +288,6 @@ number_enum! {
 
 byte_enum! {
     /// `t` の値。送り方。
-    #[non_exhaustive]
     pub enum Medium {
         /// `d`。命令の中に直接書く。
         Direct = b'd',
@@ -313,7 +302,6 @@ byte_enum! {
 
 byte_enum! {
     /// `o` の値。データの圧縮（base64 にする前にかける）。
-    #[non_exhaustive]
     pub enum Compression {
         /// `z`。zlib（RFC 1950）の deflate。
         Zlib = b'z',
@@ -362,7 +350,6 @@ number_enum! {
 
 number_enum! {
     /// アニメーションの操作の `s` の値。再生の状態。
-    #[non_exhaustive]
     pub enum AnimationState {
         /// 1。止める。
         Stop = 1,
@@ -375,7 +362,6 @@ number_enum! {
 
 byte_enum! {
     /// `d` の値の種類（小文字）。大文字か小文字か（データも捨てるか）は [`Delete`] が持つ。
-    #[non_exhaustive]
     pub enum DeleteTarget {
         /// `a`。画面に見えている配置すべて。
         All = b'a',

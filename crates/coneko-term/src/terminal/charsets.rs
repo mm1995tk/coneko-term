@@ -86,12 +86,12 @@ fn graphic_set_index(set: GraphicSet) -> usize {
 }
 
 impl Charset {
-    /// 指定の文字集合。定義に無いもの・まだ扱わないもの（`None` など）は ASCII として扱う。
+    /// 定義にない文字集合を指定されたときは ASCII として扱う。
     fn from_designated(charset: Option<Charset94>) -> Charset {
         match charset {
             Some(Charset94::DecSpecialGraphics) => Charset::DecSpecial,
             Some(Charset94::Uk) => Charset::Uk,
-            _ => Charset::Ascii,
+            Some(Charset94::Ascii) | None => Charset::Ascii,
         }
     }
 

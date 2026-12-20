@@ -16,7 +16,6 @@ pub const SUBFIELD_SEPARATOR: u8 = b':';
 
 number_enum! {
     /// 最初のパラメーター。形の指定・色の指定・問い合わせが同じ位置に入る。
-    #[non_exhaustive]
     pub enum Command {
         /// 0。続く座標のカーソルを消す。
         Remove = 0,
@@ -41,7 +40,6 @@ number_enum! {
 
 number_enum! {
     /// 座標の種類。
-    #[non_exhaustive]
     pub enum CoordinateType {
         /// 0。主のカーソルの位置。座標は続かない。
         MainCursor = 0,
@@ -54,7 +52,6 @@ number_enum! {
 
 number_enum! {
     /// 色の種類。SGR の色の指定（[`crate::t416::ColourSpecification`]）とは 0・1 の意味が違う。
-    #[non_exhaustive]
     pub enum ColourSpace {
         /// 0。主のカーソルと同じ。値は続かない。
         Unset = 0,

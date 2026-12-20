@@ -157,7 +157,7 @@ impl FileTransfer {
         match self.quiet_of(reply.id) {
             Quiet::Silent => return,
             Quiet::Errors if !is_error => return,
-            _ => {}
+            Quiet::Verbose | Quiet::Errors => {}
         }
         codec::write_status(out, reply);
     }

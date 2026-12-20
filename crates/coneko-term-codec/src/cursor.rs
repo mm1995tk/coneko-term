@@ -197,13 +197,11 @@ fn appearance(n: u32) -> Option<Appearance> {
             dec::CursorStyle::SteadyBlock => (Shape::Block, false),
             dec::CursorStyle::BlinkingUnderline => (Shape::Underline, true),
             dec::CursorStyle::SteadyUnderline => (Shape::Underline, false),
-            _ => return None,
         }
     } else {
         match xterm::CursorStyle::try_from(n).ok()? {
             xterm::CursorStyle::BlinkingBar => (Shape::Bar, true),
             xterm::CursorStyle::SteadyBar => (Shape::Bar, false),
-            _ => return None,
         }
     };
     Some(Appearance { shape, blinking })

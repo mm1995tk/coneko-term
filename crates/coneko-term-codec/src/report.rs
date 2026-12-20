@@ -105,7 +105,7 @@ pub fn from_csi<'a>(
             ecma48::ControlSequence::Dsr => match DeviceStatus::try_from(first()).ok()? {
                 DeviceStatus::StatusRequest => Query::DeviceStatus,
                 DeviceStatus::PositionRequest => Query::CursorPosition(PositionForm::Cpr),
-                _ => return None,
+                DeviceStatus::Ready => return None,
             },
             _ => return None,
         }
@@ -117,7 +117,6 @@ pub fn from_csi<'a>(
                     PrivateDeviceStatus::ExtendedPositionRequest => {
                         Query::CursorPosition(PositionForm::Decxcpr)
                     }
-                    _ => return None,
                 }
             }
             dec::ControlSequence::DecrqmAnsi => Query::Mode(ModeQuery {

@@ -40,7 +40,6 @@ pub mod text_sizing;
 /// 1 つのキーを 1 つの variant にし、端末が受けるか送るかは型に持たせない。`CSI > q` は xterm の
 /// XTVERSION で、kitty のものではない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum ControlSequence {
     /// `CSI > Ps ; … SP q`。追加のカーソルを置く・消す・色を決める・問い合わせる（[`multi_cursor`]）。
     /// 返答も同じキー。
@@ -91,7 +90,6 @@ impl ControlSequence {
 ///
 /// 受け取る制御機能とキーが重なる（キーの報告の `CSI u` は SCORC）ので、`from_key` は持たない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum Report {
     /// `CSI key:alternates ; modifiers:event ; text u`。キーの報告（[`keyboard`]）。
     ///
@@ -113,7 +111,6 @@ number_enum! {
     /// kitty が決めた OSC の番号。
     ///
     /// 終わりは ST のほか、xterm の慣習で BEL も使う。
-    #[non_exhaustive]
     pub enum OperatingSystemCommand {
         /// 21。色を決める・問い合わせる（[`colour`]）。
         ColourControl = 21,
@@ -147,7 +144,6 @@ pub const MOUSE_LEAVE: u32 = 128;
 
 number_enum! {
     /// DEC の私用のモード（`CSI ? Pm h` など）のうち、kitty が決めたもの。
-    #[non_exhaustive]
     pub enum PrivateMode {
         /// 5522。クリップボードの貼り付けをイベントとして受ける（kitty の文書「Copying all data types to the clipboard」）。
         ClipboardPasteEvents = 5522,
@@ -156,7 +152,6 @@ number_enum! {
 
 number_enum! {
     /// SGR のパラメーターのうち、kitty が決めたもの。
-    #[non_exhaustive]
     pub enum Sgr {
         /// 58。下線の色を決める（kitty の文書「Colored and styled underlines」）。続く値は
         /// [`crate::t416::ColourSpecification`]。
@@ -172,7 +167,6 @@ number_enum! {
 
 number_enum! {
     /// SGR 4 のサブパラメーター（`CSI 4:Ps m`）。下線の形（kitty の文書「Colored and styled underlines」）。
-    #[non_exhaustive]
     pub enum UnderlineStyle {
         /// 0。下線なし。
         None = 0,
@@ -191,7 +185,6 @@ number_enum! {
 
 number_enum! {
     /// ED のパラメーターのうち、kitty が決めたもの。
-    #[non_exhaustive]
     pub enum EraseInPage {
         /// 22。画面の内容をスクロールバックへ移してから、画面全体を消す（kitty の文書「Miscellaneous protocol extensions」）。
         ScrollbackThenAll = 22,

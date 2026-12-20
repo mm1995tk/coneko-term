@@ -247,7 +247,7 @@ fn packet(rest: &[u8]) -> Option<Packet<'_>> {
             Ok(MetadataKey::Identifier) => p.id = v,
             Ok(MetadataKey::Location) => p.location = location(v),
             Ok(MetadataKey::Mime) => p.mime = Some(v),
-            _ => {}
+            Ok(MetadataKey::Status | MetadataKey::Password | MetadataKey::Name) | Err(_) => {}
         }
     }
     Some(p)
@@ -260,7 +260,7 @@ fn location(loc: &str) -> Option<ClipboardLocation> {
     }
     match Location::try_from(loc.as_bytes()) {
         Ok(Location::Primary) => Some(ClipboardLocation::Primary),
-        _ => None,
+        Err(_) => None,
     }
 }
 

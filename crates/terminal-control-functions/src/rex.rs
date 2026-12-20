@@ -12,7 +12,6 @@
 
 number_enum! {
     /// OSC の番号。
-    #[non_exhaustive]
     pub enum OperatingSystemCommand {
         /// 7501。プログラムの状態を報告する・問い合わせる。
         ProgramStatus = 7501,
@@ -36,7 +35,6 @@ pub const QUERY: u8 = b'?';
 
 name_enum! {
     /// 報告のキー。仕様で、キーは英小文字だけ（[`MAX_KEY_BYTES`] まで）で、知らないキーは無視する。
-    #[non_exhaustive]
     pub enum Key {
         /// `state`。状態（[`State`]）。無くてはならない。
         State = "state",
@@ -69,7 +67,6 @@ name_enum! {
 
 name_enum! {
     /// `state` の値。仕様で、知らない値の報告は全体を捨てる。
-    #[non_exhaustive]
     pub enum State {
         /// `idle`。次の指示を待っている。
         Idle = "idle",
@@ -89,7 +86,6 @@ name_enum! {
 
 name_enum! {
     /// `kind` の値。仕様で、知らない値は無いものとして扱う。
-    #[non_exhaustive]
     pub enum Kind {
         /// `permission`。許可を待っている。
         Permission = "permission",

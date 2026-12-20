@@ -20,7 +20,6 @@ pub const ERROR_SEPARATOR: u8 = b':';
 
 name_enum! {
     /// キー（仕様の表の「serialized」の名前）。
-    #[non_exhaustive]
     pub enum Key {
         /// `ac`（action）。命令（[`Action`]）。
         Action = "ac",
@@ -58,7 +57,6 @@ name_enum! {
 
 name_enum! {
     /// `ac` の値。
-    #[non_exhaustive]
     pub enum Action {
         /// `send`。端末へファイルを送るセッションを始める。
         Send = "send",
@@ -131,7 +129,6 @@ number_enum! {
 
 name_enum! {
     /// `st` の値のうち、成功を表すもの。失敗は `CODE:message`。
-    #[non_exhaustive]
     pub enum Status {
         /// `OK`。成功した・受け付けた。
         Ok = "OK",

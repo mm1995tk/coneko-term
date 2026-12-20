@@ -25,7 +25,6 @@ pub const BUTTON_SEPARATOR: char = '\u{2028}';
 
 byte_enum! {
     /// メタデータのキー。
-    #[non_exhaustive]
     pub enum MetadataKey {
         /// `a`。押されたときの動き（[`Action`] を `,` で並べる）。省略は `focus`。
         Actions = b'a',
@@ -60,7 +59,6 @@ byte_enum! {
 
 name_enum! {
     /// `p` の値。ペイロードの種類。仕様で、知らない種類は無視する。
-    #[non_exhaustive]
     pub enum PayloadType {
         /// `title`。題名。
         Title = "title",
