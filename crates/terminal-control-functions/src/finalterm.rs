@@ -63,3 +63,41 @@ impl PromptMark {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_numbers;
+
+    #[test]
+    fn prompt_mark_bytes() {
+        let cases = [
+            (b'A', PromptMark::PromptStart),
+            (b'B', PromptMark::CommandStart),
+            (b'C', PromptMark::CommandExecuted),
+            (b'D', PromptMark::CommandFinished),
+        ];
+        for (byte, value) in cases {
+            assert_eq!(value.byte(), byte);
+        }
+        for byte in 0..=u8::MAX {
+            let expected = cases
+                .iter()
+                .find(|(b, _)| *b == byte)
+                .map(|&(_, value)| value);
+            assert_eq!(PromptMark::from_byte(byte), expected, "{byte:#04x}");
+        }
+    }
+
+    #[test]
+    fn osc_numbers() {
+        let numbers = [133];
+        check_numbers(
+            |n| OperatingSystemCommand::from_number(n).is_some(),
+            &numbers,
+        );
+        for n in numbers {
+            assert_eq!(OperatingSystemCommand::from_number(n).unwrap().number(), n);
+        }
+    }
+}

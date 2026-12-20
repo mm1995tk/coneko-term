@@ -153,3 +153,21 @@ pub const fn is_value_byte(byte: u8) -> bool {
 pub const fn is_segment_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'+' | b'-')
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_numbers;
+
+    #[test]
+    fn osc_numbers() {
+        let numbers = [7501];
+        check_numbers(
+            |n| OperatingSystemCommand::from_number(n).is_some(),
+            &numbers,
+        );
+        for n in numbers {
+            assert_eq!(OperatingSystemCommand::from_number(n).unwrap().number(), n);
+        }
+    }
+}

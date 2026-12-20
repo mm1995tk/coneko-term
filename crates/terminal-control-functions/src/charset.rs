@@ -32,3 +32,27 @@ impl Charset94 {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn charset94_bytes() {
+        let cases = [
+            (b'0', Charset94::DecSpecialGraphics),
+            (b'A', Charset94::Uk),
+            (b'B', Charset94::Ascii),
+        ];
+        for (byte, value) in cases {
+            assert_eq!(value.final_byte(), byte);
+        }
+        for byte in 0..=u8::MAX {
+            let expected = cases
+                .iter()
+                .find(|(b, _)| *b == byte)
+                .map(|&(_, value)| value);
+            assert_eq!(Charset94::from_final(byte), expected, "{byte:#04x}");
+        }
+    }
+}

@@ -23,3 +23,20 @@ impl PrivateMode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_numbers;
+
+    #[test]
+    fn parameter_values() {
+        check_numbers(|n| PrivateMode::from_number(n).is_some(), &[2026]);
+    }
+
+    #[test]
+    fn parameter_round_trip() {
+        let x = PrivateMode::SynchronizedOutput;
+        assert_eq!(PrivateMode::from_number(x.number()), Some(x));
+    }
+}

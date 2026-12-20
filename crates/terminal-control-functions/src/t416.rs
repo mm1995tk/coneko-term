@@ -28,3 +28,25 @@ impl ColourSpecification {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_numbers;
+
+    #[test]
+    fn parameter_values() {
+        check_numbers(|n| ColourSpecification::from_number(n).is_some(), &[2, 5]);
+        assert_eq!(
+            ColourSpecification::from_number(2),
+            Some(ColourSpecification::Direct)
+        );
+    }
+
+    #[test]
+    fn parameter_round_trip() {
+        for x in [ColourSpecification::Direct, ColourSpecification::Indexed] {
+            assert_eq!(ColourSpecification::from_number(x.number()), Some(x));
+        }
+    }
+}

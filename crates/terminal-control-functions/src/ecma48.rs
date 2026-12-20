@@ -748,3 +748,310 @@ impl DeviceStatus {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_numbers;
+
+    #[test]
+    fn c0_bytes() {
+        let cases = [
+            (0x07, C0::Bel),
+            (0x08, C0::Bs),
+            (0x09, C0::Ht),
+            (0x0A, C0::Lf),
+            (0x0B, C0::Vt),
+            (0x0C, C0::Ff),
+            (0x0D, C0::Cr),
+            (0x0E, C0::So),
+            (0x0F, C0::Si),
+            (0x18, C0::Can),
+            (0x1A, C0::Sub),
+            (0x1B, C0::Esc),
+        ];
+        for (byte, value) in cases {
+            assert_eq!(value.byte(), byte);
+            assert!((0x00..=0x1F).contains(&byte));
+        }
+        for byte in 0..=u8::MAX {
+            let expected = cases
+                .iter()
+                .find(|(b, _)| *b == byte)
+                .map(|&(_, value)| value);
+            assert_eq!(C0::from_byte(byte), expected, "{byte:#04x}");
+        }
+    }
+
+    #[test]
+    fn independent_control_bytes() {
+        let cases = [
+            (b'c', IndependentControl::Ris),
+            (b'n', IndependentControl::Ls2),
+            (b'o', IndependentControl::Ls3),
+        ];
+        for (byte, value) in cases {
+            assert_eq!(value.byte(), byte);
+            assert!((0x60..=0x7E).contains(&byte));
+        }
+        for byte in 0..=u8::MAX {
+            let expected = cases
+                .iter()
+                .find(|(b, _)| *b == byte)
+                .map(|&(_, value)| value);
+            assert_eq!(IndependentControl::from_byte(byte), expected, "{byte:#04x}");
+        }
+    }
+
+    /// VT パーサーの状態機械が使うバイトを、固定の値と比べる。
+    #[test]
+    fn parser_bytes() {
+        use super::{sequence_byte as sb, C1, DEL};
+        assert_eq!(
+            [
+                C0::Can.byte(),
+                C0::Sub.byte(),
+                C0::Esc.byte(),
+                C0::Bel.byte(),
+                DEL
+            ],
+            [0x18, 0x1A, 0x1B, 0x07, 0x7F]
+        );
+        // ESC のあとの終端バイト（7 ビットでの表し方）。
+        assert_eq!(
+            [
+                C1::Csi.esc_final(),
+                C1::Osc.esc_final(),
+                C1::Dcs.esc_final(),
+                C1::Apc.esc_final(),
+                C1::Sos.esc_final(),
+                C1::Pm.esc_final(),
+                C1::St.esc_final(),
+            ],
+            *b"[]P_X^\\"
+        );
+        // 8 ビットでの表し方。
+        assert_eq!(
+            [
+                C1::Dcs.byte(),
+                C1::Sos.byte(),
+                C1::Csi.byte(),
+                C1::Pm.byte(),
+                C1::Apc.byte()
+            ],
+            [0x90, 0x98, 0x9B, 0x9E, 0x9F]
+        );
+        assert_eq!(C1::from_byte(0x9B), Some(C1::Csi));
+        assert_eq!(C1::from_esc_final(b'['), Some(C1::Csi));
+        assert_eq!(C1::from_esc_final(b'\\'), Some(C1::St));
+        // バイトの範囲。
+        assert_eq!(
+            (sb::INTERMEDIATE_FIRST, sb::INTERMEDIATE_LAST),
+            (b' ', b'/')
+        );
+        assert_eq!((sb::PARAMETER_FIRST, sb::PARAMETER_LAST), (b'0', b'?'));
+        assert_eq!((sb::DIGIT_FIRST, sb::DIGIT_LAST), (b'0', b'9'));
+        assert_eq!((sb::SUB_SEPARATOR, sb::SEPARATOR), (b':', b';'));
+        assert_eq!((sb::PRIVATE_FIRST, sb::PRIVATE_LAST), (b'<', b'?'));
+        assert_eq!((sb::FINAL_FIRST, sb::FINAL_LAST), (b'@', b'~'));
+    }
+    #[test]
+    fn locking_shift() {
+        assert_eq!(LockingShift::from_c0(C0::Si), Some(LockingShift::Ls0));
+        assert_eq!(LockingShift::Ls0.invokes(), GraphicSet::G0);
+        assert_eq!(LockingShift::from_c0(C0::So), Some(LockingShift::Ls1));
+        assert_eq!(LockingShift::Ls1.invokes(), GraphicSet::G1);
+        assert_eq!(LockingShift::from_c0(C0::Esc), None);
+        assert_eq!(
+            LockingShift::from_independent_control(IndependentControl::Ls2),
+            Some(LockingShift::Ls2)
+        );
+        assert_eq!(LockingShift::Ls2.invokes(), GraphicSet::G2);
+        assert_eq!(
+            LockingShift::from_independent_control(IndependentControl::Ls3),
+            Some(LockingShift::Ls3)
+        );
+        assert_eq!(LockingShift::Ls3.invokes(), GraphicSet::G3);
+    }
+
+    #[test]
+    fn c1_bytes() {
+        assert_eq!(b"\x1bE", &[C0::Esc.byte(), C1::Nel.esc_final()]);
+        assert_eq!(b"\x1bH", &[C0::Esc.byte(), C1::Hts.esc_final()]);
+        assert_eq!(b"\x1bM", &[C0::Esc.byte(), C1::Ri.esc_final()]);
+        assert_eq!(b"\x1bc", &[C0::Esc.byte(), IndependentControl::Ris.byte()]);
+        assert_eq!(C1::Nel.byte(), 0x85);
+        assert_eq!(C1::Hts.byte(), 0x88);
+        assert_eq!(C1::Ri.byte(), 0x8D);
+        for b in 0u8..=255 {
+            assert_eq!(
+                C1::from_byte(b).is_some(),
+                [0x85, 0x88, 0x8D, 0x90, 0x98, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F].contains(&b)
+            );
+            assert_eq!(C1::from_esc_final(b).is_some(), b"EHMP[X\\]^_".contains(&b));
+        }
+        for x in [
+            C1::Nel,
+            C1::Hts,
+            C1::Ri,
+            C1::St,
+            C1::Osc,
+            C1::Dcs,
+            C1::Sos,
+            C1::Csi,
+            C1::Pm,
+            C1::Apc,
+        ] {
+            assert!((0x40..=0x5F).contains(&x.esc_final()));
+            assert_eq!(C1::from_esc_final(x.esc_final()), Some(x));
+            assert_eq!(C1::from_byte(x.byte()), Some(x));
+        }
+        // 8 ビットの OSC と ST。
+        assert_eq!(C1::Osc.byte(), 0x9D);
+        assert_eq!(C1::St.byte(), 0x9C);
+        assert_eq!(C1::Osc.esc_final(), b']');
+        assert_eq!(C1::St.esc_final(), b'\\');
+    }
+
+    #[test]
+    fn control_sequence_keys() {
+        let cases = [
+            (ControlSequence::Ich, CsiKey::new(None, None, b'@')),
+            (ControlSequence::Cuu, CsiKey::new(None, None, b'A')),
+            (ControlSequence::Cud, CsiKey::new(None, None, b'B')),
+            (ControlSequence::Cuf, CsiKey::new(None, None, b'C')),
+            (ControlSequence::Cub, CsiKey::new(None, None, b'D')),
+            (ControlSequence::Cnl, CsiKey::new(None, None, b'E')),
+            (ControlSequence::Cpl, CsiKey::new(None, None, b'F')),
+            (ControlSequence::Cha, CsiKey::new(None, None, b'G')),
+            (ControlSequence::Cup, CsiKey::new(None, None, b'H')),
+            (ControlSequence::Cht, CsiKey::new(None, None, b'I')),
+            (ControlSequence::Ed, CsiKey::new(None, None, b'J')),
+            (ControlSequence::El, CsiKey::new(None, None, b'K')),
+            (ControlSequence::Il, CsiKey::new(None, None, b'L')),
+            (ControlSequence::Dl, CsiKey::new(None, None, b'M')),
+            (ControlSequence::Dch, CsiKey::new(None, None, b'P')),
+            (ControlSequence::Cpr, CsiKey::new(None, None, b'R')),
+            (ControlSequence::Su, CsiKey::new(None, None, b'S')),
+            (ControlSequence::Sd, CsiKey::new(None, None, b'T')),
+            (ControlSequence::Ech, CsiKey::new(None, None, b'X')),
+            (ControlSequence::Cbt, CsiKey::new(None, None, b'Z')),
+            (ControlSequence::Hpa, CsiKey::new(None, None, b'`')),
+            (ControlSequence::Hpr, CsiKey::new(None, None, b'a')),
+            (ControlSequence::Rep, CsiKey::new(None, None, b'b')),
+            (ControlSequence::Da, CsiKey::new(None, None, b'c')),
+            (ControlSequence::Vpa, CsiKey::new(None, None, b'd')),
+            (ControlSequence::Vpr, CsiKey::new(None, None, b'e')),
+            (ControlSequence::Hvp, CsiKey::new(None, None, b'f')),
+            (ControlSequence::Tbc, CsiKey::new(None, None, b'g')),
+            (ControlSequence::Sm, CsiKey::new(None, None, b'h')),
+            (ControlSequence::Rm, CsiKey::new(None, None, b'l')),
+            (ControlSequence::Sgr, CsiKey::new(None, None, b'm')),
+            (ControlSequence::Dsr, CsiKey::new(None, None, b'n')),
+        ];
+        for (sequence, key) in cases {
+            assert_eq!(sequence.key(), key);
+            assert_eq!(ControlSequence::from_key(key), Some(sequence));
+        }
+        crate::test_support::check_csi_keys(
+            |key| ControlSequence::from_key(key).is_some(),
+            &cases.map(|(_, key)| key),
+        );
+    }
+
+    #[test]
+    fn parameter_values() {
+        check_numbers(|n| Mode::from_number(n).is_some(), &[4]);
+        check_numbers(
+            |n| Sgr::from_param(n).is_some(),
+            &[
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34,
+                35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+            ],
+        );
+        check_numbers(|n| EraseInPage::from_number(n).is_some(), &[0, 1, 2]);
+        check_numbers(|n| EraseInLine::from_number(n).is_some(), &[0, 1, 2]);
+        check_numbers(|n| TabulationClear::from_number(n).is_some(), &[0, 3]);
+        check_numbers(|n| DeviceStatus::from_number(n).is_some(), &[0, 5, 6]);
+        assert_eq!(Mode::from_number(4), Some(Mode::Irm));
+        assert_eq!(EraseInPage::from_number(2), Some(EraseInPage::All));
+        assert_eq!(Sgr::from_param(38), Some(Sgr::ForegroundT416));
+    }
+
+    #[test]
+    fn parameter_round_trip() {
+        let x = Mode::Irm;
+        assert_eq!(Mode::from_number(x.number()), Some(x));
+
+        for x in [
+            Sgr::Default,
+            Sgr::Bold,
+            Sgr::Faint,
+            Sgr::Italicized,
+            Sgr::SinglyUnderlined,
+            Sgr::SlowlyBlinking,
+            Sgr::RapidlyBlinking,
+            Sgr::NegativeImage,
+            Sgr::Concealed,
+            Sgr::CrossedOut,
+            Sgr::DoublyUnderlined,
+            Sgr::NormalIntensity,
+            Sgr::NotItalicized,
+            Sgr::NotUnderlined,
+            Sgr::Steady,
+            Sgr::PositiveImage,
+            Sgr::Revealed,
+            Sgr::NotCrossedOut,
+            Sgr::ForegroundT416,
+            Sgr::DefaultForeground,
+            Sgr::BackgroundT416,
+            Sgr::DefaultBackground,
+        ] {
+            assert_eq!(Sgr::from_param(x.param()), Some(x));
+        }
+        for x in [EraseInPage::ToEnd, EraseInPage::FromStart, EraseInPage::All] {
+            assert_eq!(EraseInPage::from_number(x.number()), Some(x));
+        }
+        for x in [EraseInLine::ToEnd, EraseInLine::FromStart, EraseInLine::All] {
+            assert_eq!(EraseInLine::from_number(x.number()), Some(x));
+        }
+        for x in [
+            TabulationClear::CharacterAtActivePosition,
+            TabulationClear::AllCharacter,
+        ] {
+            assert_eq!(TabulationClear::from_number(x.number()), Some(x));
+        }
+        for x in [
+            DeviceStatus::Ready,
+            DeviceStatus::StatusRequest,
+            DeviceStatus::PositionRequest,
+        ] {
+            assert_eq!(DeviceStatus::from_number(x.number()), Some(x));
+        }
+    }
+
+    #[test]
+    fn sgr_colours() {
+        assert_eq!(Sgr::from_param(31), Some(Sgr::Foreground(Colour::Red)));
+        assert_eq!(Sgr::from_param(47), Some(Sgr::Background(Colour::White)));
+        assert_eq!(Colour::from_index(8), None);
+        for i in 0..8u8 {
+            assert_eq!(Colour::from_index(i).unwrap().index(), i);
+        }
+        for colour in [
+            Colour::Black,
+            Colour::Red,
+            Colour::Green,
+            Colour::Yellow,
+            Colour::Blue,
+            Colour::Magenta,
+            Colour::Cyan,
+            Colour::White,
+        ] {
+            assert_eq!(Colour::from_index(colour.index()), Some(colour));
+            for x in [Sgr::Foreground(colour), Sgr::Background(colour)] {
+                assert_eq!(Sgr::from_param(x.param()), Some(x));
+            }
+        }
+    }
+}

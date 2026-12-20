@@ -35,3 +35,32 @@ impl GraphicSet {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graphic_set_bytes() {
+        let cases = [
+            (b'(', GraphicSet::G0),
+            (b')', GraphicSet::G1),
+            (b'*', GraphicSet::G2),
+            (b'+', GraphicSet::G3),
+        ];
+        for (byte, value) in cases {
+            assert_eq!(value.designator_94(), byte);
+        }
+        for byte in 0..=u8::MAX {
+            let expected = cases
+                .iter()
+                .find(|(b, _)| *b == byte)
+                .map(|&(_, value)| value);
+            assert_eq!(
+                GraphicSet::from_designator_94(byte),
+                expected,
+                "{byte:#04x}"
+            );
+        }
+    }
+}

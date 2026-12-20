@@ -97,3 +97,35 @@ pub mod xterm;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod test_support {
+    use crate::ecma48::CsiKey;
+
+    // 16 ビットの全範囲に加え、上位ビットを切り捨てると既知の値になる入力も確認する。
+    pub(super) fn check_numbers(from: fn(u32) -> bool, expected: &[u32]) {
+        for n in 0..=65535 {
+            assert_eq!(from(n), expected.contains(&n), "{n}");
+        }
+        assert!(!from(u32::MAX));
+        for &e in expected {
+            assert!(!from(e + 65536));
+            assert!(!from(e + 131072));
+            assert!(!from(u32::MAX - 65535 + e));
+        }
+    }
+
+    // 呼び出し元が固定値で確認したキー以外を受け付けていないことを確かめる。
+    pub(super) fn check_csi_keys(accepts: fn(CsiKey) -> bool, expected: &[CsiKey]) {
+        for marker in [None, Some(b'<'), Some(b'='), Some(b'>'), Some(b'?')] {
+            // 中間バイト無しと、0x20〜0x2F の 16 個。
+            for i in 0u8..=16 {
+                let intermediate = i.checked_sub(1).map(|d| 0x20 + d);
+                for final_byte in 0x40..=0x7E {
+                    let key = CsiKey::new(marker, intermediate, final_byte);
+                    assert_eq!(accepts(key), expected.contains(&key), "{key:?}");
+                }
+            }
+        }
+    }
+}
