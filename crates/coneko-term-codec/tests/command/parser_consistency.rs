@@ -1,0 +1,246 @@
+use super::*;
+
+#[derive(Default)]
+struct PerformRec(Vec<Ev>);
+
+impl Perform for PerformRec {
+    fn print(&mut self, c: char) {
+        self.0.push(Ev::Print(c));
+    }
+    fn execute(&mut self, byte: u8) {
+        self.0.push(Ev::Control(byte));
+    }
+    fn esc_dispatch(&mut self, inter: &[u8], byte: u8) {
+        self.0.push(Ev::Esc(inter.to_vec(), byte));
+    }
+    fn csi_dispatch(&mut self, params: &Params, inter: &[u8], marker: Option<u8>, action: u8) {
+        self.0.push(Ev::Csi {
+            params: groups(params),
+            inter: inter.to_vec(),
+            marker,
+            action,
+        });
+    }
+    fn osc_dispatch(&mut self, data: &[u8], bell: bool) {
+        self.0.push(Ev::Osc(data.to_vec(), bell));
+    }
+    fn dcs_dispatch(
+        &mut self,
+        params: &Params,
+        inter: &[u8],
+        marker: Option<u8>,
+        action: u8,
+        data: &[u8],
+    ) {
+        self.0.push(Ev::Dcs {
+            params: groups(params),
+            inter: inter.to_vec(),
+            marker,
+            action,
+            data: data.to_vec(),
+        });
+    }
+    fn apc_dispatch(&mut self, data: &[u8]) {
+        self.0.push(Ev::Apc(data.to_vec()));
+    }
+}
+
+/// キーとパラメーターから、パーサーが分けたときの CSI の構文に戻す。
+fn csi_syntax(key: CsiKey, params: Vec<Vec<u32>>) -> Ev {
+    Ev::Csi {
+        params,
+        inter: key.intermediate.into_iter().collect(),
+        marker: key.private_marker,
+        action: key.final_byte,
+    }
+}
+
+/// 型を割り当てた命令を、パーサーが分けたときの構文に戻す（[`Parser`] の結果と比べるため）。
+/// 値は規格定義の crate から作る（バイトのリテラルの期待値は、各機能のテストに書く）。
+/// 型を割り当てた命令は、元の構文に戻せる形（元の終端バイト・中身・パラメーター）を持つので、
+/// 戻したものはパーサーの結果と 1 対 1 で一致する。
+fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
+    evs.into_iter()
+        .map(|ev| match ev {
+            Ev::Charset(charset::Command::Designate(d)) => {
+                Ev::Esc(vec![d.set.designator_94()], d.final_byte)
+            }
+            Ev::Charset(charset::Command::Select(shift)) => match shift {
+                LockingShift::Ls0 => Ev::Control(C0::Si.byte()),
+                LockingShift::Ls1 => Ev::Control(C0::So.byte()),
+                LockingShift::Ls2 => Ev::Esc(vec![], IndependentControl::Ls2.byte()),
+                LockingShift::Ls3 => Ev::Esc(vec![], IndependentControl::Ls3.byte()),
+            },
+            Ev::Cursor(cursor::Command::Save) => Ev::Esc(vec![], EscFinal::Decsc.byte()),
+            Ev::Cursor(cursor::Command::Restore) => Ev::Esc(vec![], EscFinal::Decrc.byte()),
+            Ev::Cursor(cursor::Command::SaveSco) => {
+                csi_syntax(xterm::ControlSequence::Scosc.key(), vec![])
+            }
+            Ev::Cursor(cursor::Command::RestoreSco) => {
+                csi_syntax(xterm::ControlSequence::Scorc.key(), vec![])
+            }
+            Ev::CursorStyle { params, .. } => {
+                csi_syntax(dec::ControlSequence::Decscusr.key(), params)
+            }
+            Ev::Index(index::Command::Index) => Ev::Esc(vec![], dec::C1::Ind.esc_final()),
+            Ev::Index(index::Command::NextLine) => Ev::Esc(vec![], C1::Nel.esc_final()),
+            Ev::Index(index::Command::ReverseIndex) => Ev::Esc(vec![], C1::Ri.esc_final()),
+            Ev::Index(index::Command::LineFeed(c)) => Ev::Control(match c {
+                index::Control::Lf => C0::Lf.byte(),
+                index::Control::Vt => C0::Vt.byte(),
+                index::Control::Ff => C0::Ff.byte(),
+            }),
+            Ev::Tab { op: TabOp::Set, .. } => Ev::Esc(vec![], C1::Hts.esc_final()),
+            Ev::Tab { params, .. } => csi_syntax(ControlSequence::Tbc.key(), params),
+            Ev::Edit { function, params } => csi_syntax(function.key(), params),
+            Ev::Repeat { params, .. } => csi_syntax(ControlSequence::Rep.key(), params),
+            Ev::Terminal(terminal::Command::Bell) => Ev::Control(C0::Bel.byte()),
+            Ev::Terminal(terminal::Command::FullReset) => {
+                Ev::Esc(vec![], IndependentControl::Ris.byte())
+            }
+            Ev::Terminal(terminal::Command::AlignmentTest) => Ev::Esc(
+                vec![dec::HashFinal::INTERMEDIATE],
+                dec::HashFinal::Decaln.byte(),
+            ),
+            Ev::Cursor(cursor::Command::Backspace) => Ev::Control(C0::Bs.byte()),
+            Ev::Cursor(cursor::Command::Tab) => Ev::Control(C0::Ht.byte()),
+            Ev::Cursor(cursor::Command::CarriageReturn) => Ev::Control(C0::Cr.byte()),
+            Ev::CursorMove {
+                function, params, ..
+            } => Ev::Csi {
+                params,
+                inter: vec![],
+                marker: None,
+                action: function.key().final_byte,
+            },
+            Ev::Prompt { data, bell, .. } => Ev::Osc(data, bell),
+            Ev::Colour { data, bell, .. } => Ev::Osc(data, bell),
+            Ev::Clipboard { data, bell, .. } => Ev::Osc(data, bell),
+            Ev::Notification { data, bell, .. } => Ev::Osc(data, bell),
+            Ev::TypedOsc { data, bell, .. } => Ev::Osc(data, bell),
+            Ev::Erase { function, params } => Ev::Csi {
+                params,
+                inter: vec![],
+                marker: None,
+                action: match function {
+                    Function::InPage(_) => ControlSequence::Ed.key().final_byte,
+                    Function::InLine(_) => ControlSequence::El.key().final_byte,
+                    Function::Characters(_) => ControlSequence::Ech.key().final_byte,
+                },
+            },
+            Ev::Report { query, params } => csi_syntax(query.key(), params),
+            Ev::ColourStackCsi { function, params } => csi_syntax(function.csi_key(), params),
+            Ev::ColourStackOsc { function, bell } => {
+                let number = function.osc_number().expect("OSC の形のある操作");
+                Ev::Osc(number.to_string().into_bytes(), bell)
+            }
+            Ev::Rendition { params, .. } => csi_syntax(ControlSequence::Sgr.key(), params),
+            Ev::Rect { op, params } => csi_syntax(
+                match op {
+                    RectOp::Change(..) => dec::ControlSequence::Deccara.key(),
+                    RectOp::Reverse(..) => dec::ControlSequence::Decrara.key(),
+                    RectOp::Extent(_) => dec::ControlSequence::Decsace.key(),
+                },
+                params,
+            ),
+            Ev::Mode {
+                op: ModeOp::Keypad(k),
+                ..
+            } => Ev::Esc(
+                vec![],
+                match k {
+                    Keypad::Application => EscFinal::Deckpam.byte(),
+                    Keypad::Numeric => EscFinal::Deckpnm.byte(),
+                },
+            ),
+            Ev::Mode { op, params } => csi_syntax(
+                match op {
+                    ModeOp::Set(Kind::Ansi, _) => ControlSequence::Sm.key(),
+                    ModeOp::Reset(Kind::Ansi, _) => ControlSequence::Rm.key(),
+                    ModeOp::Set(Kind::Private, _) => dec::ControlSequence::Decset.key(),
+                    ModeOp::Reset(Kind::Private, _) => dec::ControlSequence::Decrst.key(),
+                    ModeOp::Save(_) => xterm::ControlSequence::Xtsave.key(),
+                    ModeOp::Restore(_) => xterm::ControlSequence::Xtrestore.key(),
+                    ModeOp::Keypad(_) => unreachable!(),
+                },
+                params,
+            ),
+            Ev::MultiCursor { params, .. } => {
+                csi_syntax(kitty::ControlSequence::MultipleCursors.key(), params)
+            }
+            Ev::Scroll { function, params } => csi_syntax(function.key(), params),
+            Ev::Keyboard { function, params } => csi_syntax(function.key(), params),
+            Ev::Graphics(control, payload) => {
+                let mut data = vec![b'G'];
+                data.extend(control);
+                if let Some(payload) = payload {
+                    data.push(b';');
+                    data.extend(payload);
+                }
+                Ev::Apc(data)
+            }
+            ev => ev,
+        })
+        .collect()
+}
+
+#[test]
+fn fixed_inputs_are_split_invariant() {
+    for input in test_inputs::fixed() {
+        decode_all_splits(input);
+    }
+}
+
+// 型を割り当てた命令を構文に戻せば（`syntax`）、Parser の結果と 1 対 1 で一致する。
+// 命令に型を割り当てる変更では、`syntax` にその命令の戻し方を足す。
+#[test]
+fn fixed_inputs_match_parser() {
+    for input in test_inputs::fixed() {
+        let mut parser = Parser::new();
+        let mut rec = PerformRec::default();
+        parser.advance(&mut rec, input);
+        assert_eq!(syntax(decode(input)), rec.0, "Parser と一致: {input:?}");
+    }
+}
+
+#[test]
+fn random_inputs_match_parser_and_are_split_invariant() {
+    let mut rng = test_inputs::XorShift(0x9E37_79B9_7F4A_7C15);
+    let mut decoder = Decoder::new();
+    let mut parser = Parser::new();
+    let mut rec = Rec::default();
+    let mut perform_rec = PerformRec::default();
+    for _ in 0..2000 {
+        let seed = rng.next();
+        let len = (rng.next() % 301) as usize;
+        let input = test_inputs::random(seed, len);
+        let cut = (rng.next() % (input.len() as u64 + 1)) as usize;
+
+        let whole = decode(&input);
+        let mut whole_parser = Parser::new();
+        let mut whole_rec = PerformRec::default();
+        whole_parser.advance(&mut whole_rec, &input);
+        assert_eq!(
+            syntax(whole.clone()),
+            whole_rec.0,
+            "Parser と一致: seed={seed:#x}"
+        );
+
+        let mut split = Decoder::new();
+        let mut split_rec = Rec::default();
+        split.advance(&mut split_rec, &input[..cut]);
+        split.advance(&mut split_rec, &input[cut..]);
+        assert_eq!(split_rec.0, whole, "{cut} で分割: seed={seed:#x}");
+
+        // 同じ Decoder と Parser を使い続け、前の入力の途中の状態も引き継ぐ。
+        decoder.advance(&mut rec, &input[..cut]);
+        decoder.advance(&mut rec, &input[cut..]);
+        parser.advance(&mut perform_rec, &input);
+        assert_eq!(
+            syntax(std::mem::take(&mut rec.0)),
+            perform_rec.0,
+            "状態を引き継ぐ: seed={seed:#x}"
+        );
+        perform_rec.0.clear();
+    }
+}

@@ -75,6 +75,3 @@ pub mod tab;
 pub mod terminal;
 pub mod text_sizing;
 pub mod title;
-
-#[cfg(test)]
-mod test_inputs;

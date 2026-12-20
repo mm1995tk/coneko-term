@@ -205,3 +205,83 @@ impl Reply<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ModeKind, ModeQuery, PositionForm};
+
+    fn written(reply: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+        let mut out = b"x".to_vec();
+        reply(&mut out);
+        // 前に書いてあるものは残す
+        assert_eq!(out[0], b'x');
+        out.split_off(1)
+    }
+
+    #[test]
+    fn report_replies() {
+        use super::{DeviceStatus, ModeStatus, Reply};
+        let cases: [(Reply, &[u8]); 9] = [
+            (Reply::PrimaryDeviceAttributes(&[1, 2]), b"\x1b[?1;2c"),
+            (Reply::PrimaryDeviceAttributes(&[]), b"\x1b[?c"),
+            (
+                Reply::SecondaryDeviceAttributes {
+                    terminal_type: 0,
+                    version: 276,
+                    rom: 0,
+                },
+                b"\x1b[>0;276;0c",
+            ),
+            (Reply::DeviceStatus(DeviceStatus::Ready), b"\x1b[0n"),
+            (
+                Reply::CursorPosition {
+                    form: PositionForm::Cpr,
+                    row: 3,
+                    column: 40,
+                },
+                b"\x1b[3;40R",
+            ),
+            (
+                Reply::CursorPosition {
+                    form: PositionForm::Decxcpr,
+                    row: 1,
+                    column: 1,
+                },
+                b"\x1b[?1;1R",
+            ),
+            (
+                Reply::Mode {
+                    query: ModeQuery {
+                        kind: ModeKind::Ansi,
+                        number: 0,
+                    },
+                    status: ModeStatus::NotRecognized,
+                },
+                b"\x1b[0;0$y",
+            ),
+            (
+                Reply::Mode {
+                    query: ModeQuery {
+                        kind: ModeKind::Private,
+                        number: 2004,
+                    },
+                    status: ModeStatus::Set,
+                },
+                b"\x1b[?2004;1$y",
+            ),
+            (
+                Reply::Mode {
+                    query: ModeQuery {
+                        kind: ModeKind::Private,
+                        number: u32::MAX,
+                    },
+                    status: ModeStatus::Reset,
+                },
+                b"\x1b[?4294967295;2$y",
+            ),
+        ];
+        for (reply, expected) in cases {
+            assert_eq!(written(|out| reply.write(out)), expected, "{reply:?}");
+        }
+    }
+}

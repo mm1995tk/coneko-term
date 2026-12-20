@@ -134,3 +134,87 @@ pub fn write_leave(out: &mut Vec<u8>) {
     let code = MOUSE_LEAVE | MOTION | Button::Release.number();
     write_csi(out, Key::SgrMousePress.key(), [u64::from(code), 0, 0]);
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn mouse_reports() {
+        use super::{Action, Button, Format, Modifiers, Report};
+        let r = |button, action, x, y| Report {
+            button,
+            action,
+            modifiers: Modifiers::default(),
+            x,
+            y,
+        };
+        let write = |format, report: Report| {
+            let mut out = Vec::new();
+            let ok = super::write_report(&mut out, format, &report);
+            assert_eq!(ok, !out.is_empty());
+            out
+        };
+        use Action::*;
+        use Button::{Button1, Button2, Button3, Button4, Button5, Button7, Button8, Button9};
+        use Format::*;
+        // 既定の書き方
+        assert_eq!(write(Normal, r(Button1, Press, 1, 1)), b"\x1b[M !!");
+        assert_eq!(write(Normal, r(Button3, Press, 10, 5)), b"\x1b[M\"*%");
+        assert_eq!(write(Normal, r(Button2, Release, 1, 1)), b"\x1b[M#!!");
+        // 離したときは下位の 2 ビットを 3 にし、128 は残す
+        assert_eq!(write(Normal, r(Button8, Release, 1, 1)), b"\x1b[M\xa3!!");
+        assert_eq!(write(Normal, r(Button9, Release, 1, 1)), b"\x1b[M\xa3!!");
+        assert_eq!(write(Normal, r(Button9, Press, 1, 1)), b"\x1b[M\xa1!!");
+        assert_eq!(
+            write(Normal, r(Button::Release, Motion, 4, 2)),
+            b"\x1b[MC$\""
+        );
+        assert_eq!(write(Normal, r(Button5, Release, 1, 1)), b"\x1b[Ma!!");
+        // 1 バイトに収まる最後の位置は 223。あふれる値も書かない
+        assert_eq!(
+            write(Normal, r(Button1, Press, 223, 223)),
+            b"\x1b[M \xff\xff"
+        );
+        assert_eq!(write(Normal, r(Button1, Press, 224, 1)), b"");
+        assert_eq!(write(Normal, r(Button1, Press, 1, 224)), b"");
+        assert_eq!(write(Normal, r(Button1, Press, u64::MAX - 31, 1)), b"");
+        assert_eq!(write(Normal, r(Button1, Press, u64::MAX, 1)), b"");
+        // SGR
+        assert_eq!(write(Sgr, r(Button1, Press, 5, 3)), b"\x1b[<0;5;3M");
+        assert_eq!(write(Sgr, r(Button3, Release, 5, 3)), b"\x1b[<2;5;3m");
+        assert_eq!(write(Sgr, r(Button9, Release, 1, 1)), b"\x1b[<129;1;1m");
+        assert_eq!(write(Sgr, r(Button1, Motion, 4, 2)), b"\x1b[<32;4;2M");
+        assert_eq!(
+            write(Sgr, r(Button::Release, Motion, 4, 2)),
+            b"\x1b[<35;4;2M"
+        );
+        // ホイールは、起きたことを見ない
+        assert_eq!(write(Sgr, r(Button4, Release, 1, 1)), b"\x1b[<64;1;1M");
+        assert_eq!(write(Sgr, r(Button7, Motion, 1, 1)), b"\x1b[<67;1;1M");
+        assert_eq!(
+            write(Sgr, r(Button1, Press, 0, u64::MAX)),
+            b"\x1b[<0;0;18446744073709551615M"
+        );
+        // 修飾キー
+        let mut m = r(Button8, Motion, 3, 2);
+        m.modifiers = Modifiers {
+            shift: true,
+            meta: true,
+            control: true,
+        };
+        assert_eq!(write(Sgr, m), b"\x1b[<188;3;2M");
+        assert_eq!(write(Normal, m), b"\x1b[M\xdc#\"");
+        m.modifiers = Modifiers {
+            shift: false,
+            meta: true,
+            control: false,
+        };
+        assert_eq!(write(Sgr, m), b"\x1b[<168;3;2M");
+    }
+
+    #[test]
+    fn mouse_leave_report() {
+        let mut out = Vec::new();
+        super::write_leave(&mut out);
+        assert_eq!(out, b"\x1b[<163;0;0M");
+    }
+}

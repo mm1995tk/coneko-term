@@ -391,3 +391,55 @@ pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command<'static>
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{AnsiMode, Kind, Mode, PrivateMode};
+
+    /// モードの番号の表。番号はリテラルで書く（規格の値を誤って変えたら見つけられるように）。
+    #[test]
+    fn mode_numbers() {
+        use PrivateMode as P;
+        let private = [
+            (1, P::CursorKeys),
+            (6, P::Origin),
+            (7, P::AutoWrap),
+            (9, P::X10Mouse),
+            (12, P::BlinkingCursor),
+            (25, P::CursorVisible),
+            (45, P::ReverseWraparound),
+            (47, P::AlternateScreen),
+            (66, P::Keypad),
+            (1000, P::NormalMouse),
+            (1002, P::ButtonEventMouse),
+            (1003, P::AnyEventMouse),
+            (1004, P::FocusEvent),
+            (1005, P::Utf8Mouse),
+            (1006, P::SgrMouse),
+            (1015, P::UrxvtMouse),
+            (1016, P::SgrPixelsMouse),
+            (1047, P::AlternateScreenClear),
+            (1048, P::SaveCursor),
+            (1049, P::AlternateScreenSaveCursor),
+            (2004, P::BracketedPaste),
+            (2026, P::SynchronizedOutput),
+            (5522, P::ClipboardPasteEvents),
+        ];
+        for (n, m) in private {
+            assert_eq!(P::from_number(n), m, "{n}");
+            assert_eq!(m.number(), n, "{m:?}");
+            assert_eq!(Mode::from_number(Kind::Private, n), Mode::Private(m));
+        }
+        for (n, m) in [(4, AnsiMode::Insert), (20, AnsiMode::LinefeedNewline)] {
+            assert_eq!(AnsiMode::from_number(n), m);
+            assert_eq!(m.number(), n);
+        }
+        for n in [0, 2, 4, 20, 1001, 4294967295] {
+            assert_eq!(P::from_number(n), P::Other(n));
+            assert_eq!(P::Other(n).number(), n);
+        }
+        for n in [0, 1, 25, 4294967295] {
+            assert_eq!(AnsiMode::from_number(n), AnsiMode::Other(n));
+        }
+    }
+}

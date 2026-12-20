@@ -102,3 +102,14 @@ pub fn write_flags(out: &mut Vec<u8>, flags: u32) {
         [u64::from(flags)],
     );
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn keyboard_flags_reply() {
+        let mut out = Vec::new();
+        super::write_flags(&mut out, 0);
+        super::write_flags(&mut out, 31);
+        assert_eq!(out, b"\x1b[?0u\x1b[?31u");
+    }
+}

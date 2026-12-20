@@ -52,3 +52,20 @@ pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
         bell_terminated,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn prompt_text_is_after_first_separator() {
+        let text = |data: &'static [u8]| {
+            super::from_osc(data, true)
+                .expect("OSC 133")
+                .text()
+                .to_vec()
+        };
+        assert_eq!(text(b"133;A;x=1"), b"A;x=1");
+        assert_eq!(text(b"133;D;0"), b"D;0");
+        assert_eq!(text(b"133;"), b"");
+        assert_eq!(text(b"133"), b"");
+    }
+}

@@ -446,4 +446,29 @@ fn apc(data: &[u8]) -> Command<'_> {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::Raw;
+
+    #[test]
+    fn raw_osc_ident_reads_the_number_like_register_osc() {
+        let osc = |data: &'static [u8]| Raw::Osc {
+            data,
+            bell_terminated: true,
+        };
+        assert_eq!(osc(b"777;a;b").osc_ident(), Some((777, &b"a;b"[..])));
+        assert_eq!(osc(b"777").osc_ident(), Some((777, &b""[..])));
+        assert_eq!(osc(b"777;").osc_ident(), Some((777, &b""[..])));
+        // 型を割り当てる OSC と違い、先頭の 0 を許す
+        assert_eq!(osc(b"07;x").osc_ident(), Some((7, &b"x"[..])));
+        assert_eq!(
+            osc(b"4294967295;x").osc_ident(),
+            Some((u32::MAX, &b"x"[..]))
+        );
+        assert_eq!(osc(b"4294967296;x").osc_ident(), None);
+        assert_eq!(osc(b";x").osc_ident(), None);
+        assert_eq!(osc(b"").osc_ident(), None);
+        assert_eq!(osc(b"+7;x").osc_ident(), None);
+        assert_eq!(osc(b"7a;x").osc_ident(), None);
+        assert_eq!(Raw::Apc { data: b"7;x" }.osc_ident(), None);
+    }
+}

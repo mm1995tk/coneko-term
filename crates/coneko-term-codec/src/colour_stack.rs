@@ -126,3 +126,24 @@ impl Reply {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rejects_other_osc_numbers_and_extra_parameters() {
+        for data in [&b"30001;x"[..], b"030001", b"30101;", b"3000", b"30002"] {
+            assert_eq!(super::from_osc(data, true), None, "{data:?}");
+        }
+    }
+
+    #[test]
+    fn colour_stack_reply() {
+        let reply = super::Reply {
+            index: 2,
+            count: 10,
+        };
+        let mut out = b"x".to_vec();
+        reply.write(&mut out);
+        assert_eq!(out, b"x\x1b[2;10#Q");
+    }
+}

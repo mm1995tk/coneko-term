@@ -333,3 +333,45 @@ impl AsRef<[u64]> for Group {
         &self.values[..self.len]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn multi_cursor_replies() {
+        use super::{Capability as C, CursorColour, Shape};
+        let mut out = Vec::new();
+        super::write_support(
+            &mut out,
+            &[
+                C::Block,
+                C::Beam,
+                C::Underline,
+                C::FollowMain,
+                C::TextColour,
+                C::CursorColour,
+                C::QueryCursors,
+                C::QueryColours,
+            ],
+        );
+        assert_eq!(out, b"\x1b[>1;2;3;29;30;40;100;101 q");
+        out.clear();
+        super::write_cursors(&mut out, [(Shape::Block, 1, 2), (Shape::FollowMain, 3, 4)]);
+        assert_eq!(out, b"\x1b[>100;1:2:1:2;29:2:3:4 q");
+        out.clear();
+        super::write_cursors(&mut out, [(Shape::Beam, 1, 1), (Shape::Underline, 2, 2)]);
+        assert_eq!(out, b"\x1b[>100;2:2:1:1;3:2:2:2 q");
+        out.clear();
+        super::write_cursors(&mut out, []);
+        assert_eq!(out, b"\x1b[>100 q");
+        out.clear();
+        super::write_colours(
+            &mut out,
+            CursorColour::Rgb(1, 2, 3),
+            CursorColour::Indexed(9),
+        );
+        assert_eq!(out, b"\x1b[>101;30:2:1:2:3;40:5:9 q");
+        out.clear();
+        super::write_colours(&mut out, CursorColour::Special, CursorColour::Unset);
+        assert_eq!(out, b"\x1b[>101;30:1;40:0 q");
+    }
+}
