@@ -8,14 +8,16 @@
 //! ここは、中身を要求（[`Request`]）に分けることと、色の値を渡されたときの返答のバイト列を書くことだけをする。
 //! 色の積み重ね（`CSI # P`・`CSI # Q`・`CSI # R`、OSC 30001・30101）はまだ扱わない。
 
-use std::io::Write as _;
+mod reply;
+mod request;
+mod spec;
 
-use terminal_control_functions::kitty::colour::{
-    ColourKey, NamedColourKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, QUERY,
-    TRANSPARENT_BACKGROUND_COUNT, TRANSPARENT_BACKGROUND_PREFIX, UNKNOWN_KEY,
-};
+pub use reply::{write_query_reply, ControlReply};
+pub use request::{Query, Request, Requests};
+pub use spec::parse_spec;
+
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
-use terminal_control_functions::xterm::{self, OperatingSystemCommand as XtermOsc};
+use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
 
 /// 色（赤・緑・青、各 8 ビット）。
 pub type Rgb = [u8; 3];
@@ -162,184 +164,6 @@ impl<'a> Command<'a> {
     pub fn terminator(self) -> Terminator {
         self.terminator
     }
-
-    /// 中身を要求に分けて、前から 1 つずつ出す。ためない。
-    pub fn requests(self) -> Requests<'a> {
-        // `;` の無い OSC 4・10〜12・21 は、`text` が空なので何も出さない
-        let text = self.text();
-        let state = match self.function {
-            Function::Palette => State::Palette(Items::new(text)),
-            Function::Dynamic(d) => State::Dynamic(Items::new(text), Some(d)),
-            // 番号が無ければ（`104`・`104;`）、256 色すべて
-            Function::ResetPalette if text.is_empty() => State::One(Some(Request::ResetPalette)),
-            Function::ResetPalette => State::ResetPalette(Items::new(text)),
-            // 後ろに何があっても戻す
-            Function::ResetDynamic(d) => State::One(Some(Request::Reset { target: d.into() })),
-            Function::Control => State::Control(Items::new(text)),
-        };
-        Requests { state }
-    }
-}
-
-/// OSC の中身から読んだ要求 1 つ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Request<'a> {
-    /// 色を決める。読めない色の指定は出さない。
-    Set {
-        /// 決める色。
-        target: Target,
-        /// 色の値。
-        colour: Rgb,
-    },
-    /// 色を問い合わせる。
-    Query(Query<'a>),
-    /// 既定の色に戻す（OSC 104 の番号・110〜112、OSC 21 の `=` の無いキー）。
-    Reset {
-        /// 戻す色。
-        target: Target,
-    },
-    /// 256 色すべてを既定に戻す（OSC 104 の中身が空のとき）。
-    ResetPalette,
-    /// 動的な色にする（OSC 21 の空の値）。動的にできない色かどうかは、端末本体が決める。
-    Dynamic {
-        /// 動的にする色。
-        target: Target,
-    },
-    /// OSC 21 の知らないキー。返答は [`ControlReply::unknown`]。
-    Unknown {
-        /// 書かれたままのキー。
-        key: &'a [u8],
-    },
-}
-
-/// 色の問い合わせ。返答の形が xterm と kitty で違う。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Query<'a> {
-    /// xterm（OSC 4・10〜12）。問い合わせ 1 つに返答 1 つ（[`write_query_reply`]）。
-    Xterm(XtermTarget),
-    /// kitty（OSC 21）。返答は 1 つの OSC 21 にまとめる（[`ControlReply::colour`]）。
-    Control {
-        /// 問い合わせた色。
-        target: Target,
-        /// 書かれたままのキー（`007` なら `007=` で返す）。
-        key: &'a [u8],
-    },
-}
-
-/// [`Command::requests`] の出す要求の並び。
-#[derive(Debug, Clone)]
-pub struct Requests<'a> {
-    state: State<'a>,
-}
-
-#[derive(Debug, Clone)]
-enum State<'a> {
-    Palette(Items<'a>),
-    /// 次の指定が当たる色。`None` なら終わり。
-    Dynamic(Items<'a>, Option<Dynamic>),
-    ResetPalette(Items<'a>),
-    Control(Items<'a>),
-    One(Option<Request<'static>>),
-}
-
-impl<'a> Iterator for Requests<'a> {
-    type Item = Request<'a>;
-
-    fn next(&mut self) -> Option<Request<'a>> {
-        match &mut self.state {
-            State::One(r) => r.take(),
-            State::Palette(items) => loop {
-                // `番号;色` の組。どちらかが無ければ（最後の余り）終わり
-                let (index, spec) = (items.next()?, items.next()?);
-                let Some(i) = parse_index(index) else {
-                    continue;
-                };
-                if spec == [xterm::QUERY] {
-                    return Some(Request::Query(Query::Xterm(XtermTarget::Palette(i))));
-                }
-                if let Some(colour) = parse_spec(spec) {
-                    return Some(Request::Set {
-                        target: Target::Palette(i),
-                        colour,
-                    });
-                }
-            },
-            State::Dynamic(items, next) => loop {
-                let d = (*next)?;
-                let spec = items.next()?;
-                *next = d.next();
-                if spec == [xterm::QUERY] {
-                    return Some(Request::Query(Query::Xterm(XtermTarget::Dynamic(d))));
-                }
-                if let Some(colour) = parse_spec(spec) {
-                    return Some(Request::Set {
-                        target: d.into(),
-                        colour,
-                    });
-                }
-            },
-            State::ResetPalette(items) => loop {
-                if let Some(i) = parse_index(items.next()?) {
-                    return Some(Request::Reset {
-                        target: Target::Palette(i),
-                    });
-                }
-            },
-            State::Control(items) => loop {
-                let item = items.next()?;
-                if item.is_empty() {
-                    continue;
-                }
-                let (key, value) = match item.iter().position(|&b| b == KEY_VALUE_SEPARATOR) {
-                    Some(eq) => (&item[..eq], Some(&item[eq + 1..])),
-                    None => (item, None),
-                };
-                let Some(target) = control_target(key) else {
-                    return Some(Request::Unknown { key });
-                };
-                match value {
-                    None => return Some(Request::Reset { target }),
-                    Some([QUERY]) => return Some(Request::Query(Query::Control { target, key })),
-                    Some([]) => return Some(Request::Dynamic { target }),
-                    Some(spec) => {
-                        if let Some(colour) = parse_spec(spec) {
-                            return Some(Request::Set { target, colour });
-                        }
-                    }
-                }
-            },
-        }
-    }
-}
-
-/// `;` で区切った項目を前から 1 つずつ出す（`str::split` と同じく、空の中身からは空の項目を 1 つ出す）。
-#[derive(Debug, Clone)]
-struct Items<'a> {
-    rest: Option<&'a [u8]>,
-}
-
-impl<'a> Items<'a> {
-    fn new(text: &'a [u8]) -> Self {
-        Items { rest: Some(text) }
-    }
-}
-
-impl<'a> Iterator for Items<'a> {
-    type Item = &'a [u8];
-
-    fn next(&mut self) -> Option<&'a [u8]> {
-        let rest = self.rest?;
-        match rest.iter().position(|&b| b == KEY_SEPARATOR) {
-            Some(sep) => {
-                self.rest = Some(&rest[sep + 1..]);
-                Some(&rest[..sep])
-            }
-            None => {
-                self.rest = None;
-                Some(rest)
-            }
-        }
-    }
 }
 
 /// OSC の中身を色の命令にする。Ps（最初の `;` の前）がちょうど `4`・`10`・`11`・`12`・`104`・`110`・
@@ -368,300 +192,58 @@ pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     })
 }
 
-/// OSC 4・104 の色の番号。10 進の 0〜255 で、先頭の `+` を 1 つまで受ける（Rust の `str::parse::<u8>` と同じ）。
-fn parse_index(s: &[u8]) -> Option<u8> {
-    let digits = s.strip_prefix(b"+").unwrap_or(s);
-    if digits.is_empty() {
-        return None;
-    }
-    let mut n: u32 = 0;
-    for &b in digits {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        n = n * 10 + u32::from(b - b'0');
-        if n > u32::from(u8::MAX) {
-            return None;
-        }
-    }
-    Some(n as u8)
-}
-
-/// OSC 21 のキーを読む。規格の定義（[`ColourKey::from_bytes`]）に無いものでも、
-/// `transparent_background_color+N` は今までどおり受ける。
-fn control_target(key: &[u8]) -> Option<Target> {
-    match ColourKey::from_bytes(key) {
-        Some(ColourKey::Named(named)) => match named {
-            NamedColourKey::Foreground => Some(Target::Foreground),
-            NamedColourKey::Background => Some(Target::Background),
-            NamedColourKey::SelectionBackground => Some(Target::SelectionBackground),
-            NamedColourKey::SelectionForeground => Some(Target::SelectionForeground),
-            NamedColourKey::Cursor => Some(Target::Cursor),
-            NamedColourKey::CursorText => Some(Target::CursorText),
-            NamedColourKey::VisualBell => Some(Target::VisualBell),
-            _ => None,
-        },
-        Some(ColourKey::Palette(i)) => Some(Target::Palette(i)),
-        Some(ColourKey::TransparentBackground(n)) => Some(Target::TransparentBackground(n)),
-        Some(_) => None,
-        None => {
-            let n = key.strip_prefix(TRANSPARENT_BACKGROUND_PREFIX.as_bytes())?;
-            if !n.starts_with(b"+") {
-                return None;
-            }
-            let n = parse_index(n)?;
-            (1..=TRANSPARENT_BACKGROUND_COUNT)
-                .contains(&n)
-                .then_some(Target::TransparentBackground(n))
-        }
-    }
-}
-
-/// 色の値の書き方（`rgb:`・`#`・`rgbi:`・名前。`@不透明度` は読み捨てる）を RGB にする。読めなければ `None`。
-///
-/// - `rgb:r/g/b`: 1〜4 桁の 16 進数を、桁の数の最大値に対する割合で 8 ビットにする。
-/// - `#rgb`（3・6・9・12 桁）: 書いた桁を 16 ビットの値の上位ビットとして読む（`#3a7` は `#3000a0007000`）。
-/// - `rgbi:r/g/b`: 0〜1 の実数（範囲の外は切り詰める。NaN は読めない）。
-/// - 名前: X11 の色の一部。
-///
-/// 大文字小文字は区別しない。`@` の後ろが数として読めなければ、全体を読めないとする。
-pub fn parse_spec(spec: &[u8]) -> Option<Rgb> {
-    let s = match spec.iter().position(|&b| b == b'@') {
-        Some(at) => {
-            std::str::from_utf8(&spec[at + 1..])
-                .ok()?
-                .parse::<f64>()
-                .ok()?;
-            &spec[..at]
-        }
-        None => spec,
-    };
-    if let Some(rest) = strip_prefix_ignore_case(s, b"rgb:") {
-        let mut it = rest.split(|&b| b == b'/');
-        let (r, g, b) = (it.next()?, it.next()?, it.next()?);
-        if it.next().is_some() {
-            return None;
-        }
-        return Some([scale_hex(r)?, scale_hex(g)?, scale_hex(b)?]);
-    }
-    if let Some(rest) = s.strip_prefix(b"#") {
-        let n = rest.len();
-        if n == 0 || n % 3 != 0 || n > 12 {
-            return None;
-        }
-        let d = n / 3;
-        return Some([
-            top_byte(&rest[..d])?,
-            top_byte(&rest[d..2 * d])?,
-            top_byte(&rest[2 * d..])?,
-        ]);
-    }
-    if let Some(rest) = strip_prefix_ignore_case(s, b"rgbi:") {
-        let mut it = rest.split(|&b| b == b'/');
-        let mut out = [0u8; 3];
-        for o in &mut out {
-            let v: f64 = std::str::from_utf8(it.next()?).ok()?.parse().ok()?;
-            if v.is_nan() {
-                return None;
-            }
-            *o = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        }
-        return it.next().is_none().then_some(out);
-    }
-    NAMES
-        .iter()
-        .find(|(n, _)| n.as_bytes().eq_ignore_ascii_case(s))
-        .map(|(_, c)| *c)
-}
-
-fn strip_prefix_ignore_case<'a>(s: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
-    let (head, rest) = s.split_at_checked(prefix.len())?;
-    head.eq_ignore_ascii_case(prefix).then_some(rest)
-}
-
-/// 1 から 4 桁の 16 進数を、16 ビットの値の上位 8 ビットにする（足りない桁は下に 0）。
-fn top_byte(s: &[u8]) -> Option<u8> {
-    let v = hex(s)? << (16 - 4 * s.len());
-    Some((v >> 8) as u8)
-}
-
-/// 1 から 4 桁の 16 進数を 8 ビットにする。
-fn scale_hex(s: &[u8]) -> Option<u8> {
-    let v = hex(s)?;
-    let max = (1u32 << (4 * s.len())) - 1;
-    Some(((v * 255 + max / 2) / max) as u8)
-}
-
-/// 1 から 4 桁の 16 進数。
-fn hex(s: &[u8]) -> Option<u32> {
-    if s.is_empty() || s.len() > 4 {
-        return None;
-    }
-    s.iter().try_fold(0u32, |v, &b| {
-        let d = (b as char).to_digit(16)?;
-        Some(v << 4 | d)
-    })
-}
-
-/// 受け付ける色の名前（X11 の色の一部。大文字小文字は区別しない）。
-const NAMES: &[(&str, Rgb)] = &[
-    ("black", [0, 0, 0]),
-    ("white", [255, 255, 255]),
-    ("red", [255, 0, 0]),
-    ("green", [0, 255, 0]),
-    ("blue", [0, 0, 255]),
-    ("yellow", [255, 255, 0]),
-    ("cyan", [0, 255, 255]),
-    ("magenta", [255, 0, 255]),
-    ("gray", [190, 190, 190]),
-    ("grey", [190, 190, 190]),
-    ("orange", [255, 165, 0]),
-    ("purple", [160, 32, 240]),
-    ("brown", [165, 42, 42]),
-    ("pink", [255, 192, 203]),
-    ("navy", [0, 0, 128]),
-    ("gold", [255, 215, 0]),
-    ("maroon", [176, 48, 96]),
-];
-
-/// xterm の問い合わせ（OSC 4・10〜12）への返答 1 つを `out` の後ろに書く。
-///
-/// 形は `ESC ] 4 ; 番号 ; rgb:rrrr/gggg/bbbb` か `ESC ] 10 ; rgb:…`（11・12 も同じ）で、終わりは `terminator`。
-/// 色は 16 ビットずつ書く（xterm.js と同じ書き方）。
-pub fn write_query_reply(
-    out: &mut Vec<u8>,
-    target: XtermTarget,
-    colour: Rgb,
-    terminator: Terminator,
-) {
-    write_osc_start(out);
-    // Vec への書き込みは失敗しない
-    let _ = match target {
-        XtermTarget::Palette(i) => write!(out, "{};{i};", XtermOsc::ChangeColourNumber.number()),
-        XtermTarget::Dynamic(d) => write!(out, "{};", d.number()),
-    };
-    let [r, g, b] = colour.map(|c| u16::from(c) * 0x101);
-    let _ = write!(out, "rgb:{r:04x}/{g:04x}/{b:04x}");
-    terminator.write(out);
-}
-
-fn write_osc_start(out: &mut Vec<u8>) {
-    crate::osc::write_start(out);
-}
-
-/// OSC 21 の返答を 1 つにまとめて、`out` の後ろに書く。
-///
-/// 形は `ESC ] 21 ; キー=色 ; unknown=… ST`。項目が 1 つも無ければ何も書かない。
-#[derive(Debug)]
-pub struct ControlReply<'o> {
-    out: &'o mut Vec<u8>,
-    items: usize,
-}
-
-impl<'o> ControlReply<'o> {
-    /// `out` の後ろに書く返答を始める。
-    pub fn new(out: &'o mut Vec<u8>) -> Self {
-        ControlReply { out, items: 0 }
-    }
-
-    fn item(&mut self) {
-        if self.items == 0 {
-            write_osc_start(self.out);
-            let _ = write!(self.out, "{};", KittyOsc::ColourControl.number());
-        } else {
-            self.out.push(KEY_SEPARATOR);
-        }
-        self.items += 1;
-    }
-
-    /// 問い合わせへの返答。`key=rgb:rr/gg/bb`、動的な色（`None`）なら `key=`。
-    pub fn colour(&mut self, key: &[u8], colour: Option<Rgb>) {
-        self.item();
-        self.out.extend_from_slice(key);
-        self.out.push(KEY_VALUE_SEPARATOR);
-        if let Some([r, g, b]) = colour {
-            let _ = write!(self.out, "rgb:{r:02x}/{g:02x}/{b:02x}");
-        }
-    }
-
-    /// 知らないキーへの返答。`unknown=` の後ろに、キーを詰め物なしの base64 にしたものを書く。
-    ///
-    /// キーの壊れた UTF-8 は、置き換えの字（U+FFFD）にしてから base64 にする。
-    pub fn unknown(&mut self, key: &[u8]) {
-        self.item();
-        self.out.extend_from_slice(UNKNOWN_KEY.as_bytes());
-        self.out.push(KEY_VALUE_SEPARATOR);
-        let mut b64 = Base64::new(self.out);
-        for chunk in key.utf8_chunks() {
-            b64.extend(chunk.valid().as_bytes());
-            if !chunk.invalid().is_empty() {
-                b64.extend(
-                    char::REPLACEMENT_CHARACTER
-                        .encode_utf8(&mut [0; 4])
-                        .as_bytes(),
-                );
-            }
-        }
-        b64.finish();
-    }
-
-    /// 返答を終える。項目が 1 つでもあれば終わりを書いて真を返し、無ければ何も書かずに偽を返す。
-    pub fn finish(self, terminator: Terminator) -> bool {
-        if self.items == 0 {
-            return false;
-        }
-        terminator.write(self.out);
-        true
-    }
-}
-
-/// 詰め物なしの base64 を、確保せずに書く。
-struct Base64<'o> {
-    out: &'o mut Vec<u8>,
-    buf: [u8; 3],
-    len: usize,
-}
-
-impl<'o> Base64<'o> {
-    const TABLE: &'static [u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-    fn new(out: &'o mut Vec<u8>) -> Self {
-        Base64 {
-            out,
-            buf: [0; 3],
-            len: 0,
-        }
-    }
-
-    fn extend(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.buf[self.len] = b;
-            self.len += 1;
-            if self.len == 3 {
-                self.flush();
-            }
-        }
-    }
-
-    fn flush(&mut self) {
-        let n = self.buf[..self.len]
-            .iter()
-            .enumerate()
-            .fold(0u32, |a, (i, &b)| a | u32::from(b) << (16 - 8 * i));
-        for i in 0..=self.len {
-            self.out
-                .push(Self::TABLE[(n >> (18 - 6 * i) & 63) as usize]);
-        }
-        self.len = 0;
-    }
-
-    fn finish(mut self) {
-        if self.len > 0 {
-            self.flush();
-        }
-    }
-}
-
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_and_functions() {
+        for (data, function, number) in [
+            (&b"4;1;?"[..], Function::Palette, 4),
+            (b"10;?", Function::Dynamic(Dynamic::Foreground), 10),
+            (b"11;?", Function::Dynamic(Dynamic::Background), 11),
+            (b"12;?", Function::Dynamic(Dynamic::Cursor), 12),
+            (b"104", Function::ResetPalette, 104),
+            (b"110", Function::ResetDynamic(Dynamic::Foreground), 110),
+            (b"111;", Function::ResetDynamic(Dynamic::Background), 111),
+            (b"112;x", Function::ResetDynamic(Dynamic::Cursor), 112),
+            (b"21;foreground=?", Function::Control, 21),
+        ] {
+            let c = from_osc(data, false).expect("色の OSC");
+            assert_eq!(c.function(), function, "{data:?}");
+            assert_eq!(c.number(), number, "{data:?}");
+            assert_eq!(c.data(), data);
+            assert_eq!(c.terminator(), Terminator::St);
+        }
+        assert_eq!(from_osc(b"4", true).unwrap().terminator(), Terminator::Bel);
+    }
+
+    #[test]
+    fn other_numbers_are_not_colours() {
+        for data in [
+            &b"0004;?"[..],
+            b"04;1;?",
+            b"4?",
+            b"40;?",
+            b"013;?",
+            b"13;?",
+            b"113",
+            b"021;x",
+            b"22;x",
+            b"30001",
+            b"133;A",
+            b";4",
+            b"",
+        ] {
+            assert!(from_osc(data, true).is_none(), "{data:?}");
+        }
+    }
+
+    #[test]
+    fn text_is_after_the_first_separator() {
+        let text = |data: &'static [u8]| from_osc(data, true).unwrap().text();
+        assert_eq!(text(b"4;1;?"), b"1;?");
+        assert_eq!(text(b"104;"), b"");
+        assert_eq!(text(b"104"), b"");
+    }
+}
