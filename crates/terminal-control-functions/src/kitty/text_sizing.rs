@@ -68,3 +68,35 @@ number_enum! {
 
 /// 1 つの列で書ける字のバイト数（UTF-8）の上限。長い字は列を分けて送る。
 pub const MAX_TEXT_BYTES: usize = 4096;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_numbers;
+    use crate::test_support::scan_bytes;
+
+    #[test]
+    fn bytes_match_the_fixed_lists() {
+        scan_bytes(b"swndvh", |b| {
+            MetadataKey::from_byte(b).map(MetadataKey::byte)
+        });
+    }
+
+    #[test]
+    fn numbers_match_the_fixed_lists() {
+        check_numbers::<VerticalAlignment>(&[0, 1, 2]);
+        check_numbers::<HorizontalAlignment>(&[0, 1, 2]);
+    }
+
+    #[test]
+    fn spec_constants() {
+        assert_eq!(METADATA_END, b';');
+        assert_eq!(KEY_SEPARATOR, b':');
+        assert_eq!(KEY_VALUE_SEPARATOR, b'=');
+        assert_eq!(MIN_SCALE, 1);
+        assert_eq!(MAX_SCALE, 7);
+        assert_eq!(MAX_WIDTH, 7);
+        assert_eq!(MAX_FRACTION, 15);
+        assert_eq!(MAX_TEXT_BYTES, 4096);
+    }
+}

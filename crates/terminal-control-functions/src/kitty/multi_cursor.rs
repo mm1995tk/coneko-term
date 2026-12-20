@@ -66,3 +66,22 @@ number_enum! {
         Indexed = 5,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_numbers;
+
+    #[test]
+    fn numbers_match_the_fixed_lists() {
+        check_numbers::<Command>(&[0, 1, 2, 3, 29, 30, 40, 100, 101]);
+        check_numbers::<CoordinateType>(&[0, 2, 4]);
+        check_numbers::<ColourSpace>(&[0, 1, 2, 5]);
+    }
+
+    #[test]
+    fn spec_constants() {
+        assert_eq!(FIELD_SEPARATOR, b';');
+        assert_eq!(SUBFIELD_SEPARATOR, b':');
+    }
+}

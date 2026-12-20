@@ -779,3 +779,301 @@ pub const fn diacritic_number(c: char) -> Option<u32> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_numbers;
+
+    /// 字の集合を作る関数。
+    type Group = fn() -> [bool; 256];
+
+    /// `from_byte` が `Some` になる字を 0x00〜0xFF で集め、往復を確かめる。
+    fn bytes_of<T: Copy>(from: fn(u8) -> Option<T>, to: fn(T) -> u8) -> [bool; 256] {
+        let mut defined = [false; 256];
+        for b in 0..=u8::MAX {
+            if let Some(v) = from(b) {
+                assert_eq!(to(v), b);
+                defined[b as usize] = true;
+            }
+        }
+        defined
+    }
+
+    fn set(bytes: &[u8]) -> [bool; 256] {
+        let mut s = [false; 256];
+        for &b in bytes {
+            assert!(!s[b as usize], "duplicate {}", b as char);
+            s[b as usize] = true;
+        }
+        s
+    }
+
+    const GENERAL: &[u8] = b"aqe";
+    const IMAGE: &[u8] = b"iIp";
+    const TRANSMISSION: &[u8] = b"ftsvSOomN";
+    const DISPLAY: &[u8] = b"xywhXYcrCUzPQHV";
+    const FRAME: &[u8] = b"xycrzXY";
+    const COMPOSITION: &[u8] = b"crxywhXYC";
+    const ANIMATION: &[u8] = b"srzcv";
+    const DELETE: &[u8] = b"dxyz";
+
+    fn general() -> [bool; 256] {
+        bytes_of(GeneralKey::from_byte, GeneralKey::byte)
+    }
+    fn image() -> [bool; 256] {
+        bytes_of(ImageKey::from_byte, ImageKey::byte)
+    }
+    fn transmission() -> [bool; 256] {
+        bytes_of(TransmissionKey::from_byte, TransmissionKey::byte)
+    }
+    fn display() -> [bool; 256] {
+        bytes_of(DisplayKey::from_byte, DisplayKey::byte)
+    }
+    fn frame() -> [bool; 256] {
+        bytes_of(FrameKey::from_byte, FrameKey::byte)
+    }
+    fn composition() -> [bool; 256] {
+        bytes_of(CompositionKey::from_byte, CompositionKey::byte)
+    }
+    fn animation() -> [bool; 256] {
+        bytes_of(AnimationKey::from_byte, AnimationKey::byte)
+    }
+    fn delete() -> [bool; 256] {
+        bytes_of(DeleteKey::from_byte, DeleteKey::byte)
+    }
+
+    #[test]
+    fn keys_match_the_fixed_lists() {
+        assert_eq!(general(), set(GENERAL));
+        assert_eq!(image(), set(IMAGE));
+        assert_eq!(transmission(), set(TRANSMISSION));
+        assert_eq!(display(), set(DISPLAY));
+        assert_eq!(frame(), set(FRAME));
+        assert_eq!(composition(), set(COMPOSITION));
+        assert_eq!(animation(), set(ANIMATION));
+        assert_eq!(delete(), set(DELETE));
+    }
+
+    #[test]
+    fn keys_used_by_one_action_do_not_overlap() {
+        // 動作ごとに使う区分（モジュールの説明の表）。
+        let groups: &[(&[u8], &[Group])] = &[
+            (b"tq", &[general, image, transmission]),
+            (b"T", &[general, image, transmission, display]),
+            (b"p", &[general, image, display]),
+            (b"f", &[general, image, transmission, frame]),
+            (b"c", &[general, image, composition]),
+            (b"a", &[general, image, animation]),
+            (b"d", &[general, image, delete]),
+        ];
+        let mut actions = [false; 256];
+        for &(names, sets) in groups {
+            for &name in names {
+                assert!(Action::from_byte(name).is_some());
+                actions[name as usize] = true;
+            }
+            let mut seen = [false; 256];
+            for group in sets {
+                for (b, &defined) in group().iter().enumerate() {
+                    if defined {
+                        assert!(!seen[b], "{} in a={:?}", b as u8 as char, names);
+                        seen[b] = true;
+                    }
+                }
+            }
+        }
+        // 8 種の動作がどれも一覧にある。
+        assert_eq!(actions, bytes_of(Action::from_byte, Action::byte));
+    }
+
+    #[test]
+    fn image_keys_are_not_in_other_groups() {
+        for &b in IMAGE {
+            for group in [
+                general,
+                transmission,
+                display,
+                frame,
+                composition,
+                animation,
+                delete,
+            ] {
+                assert!(!group()[b as usize], "{}", b as char);
+            }
+        }
+    }
+
+    #[test]
+    fn same_key_means_different_things_by_context() {
+        assert_eq!(DisplayKey::from_byte(b'c'), Some(DisplayKey::Columns));
+        assert_eq!(FrameKey::from_byte(b'c'), Some(FrameKey::BaseFrame));
+        assert_eq!(
+            CompositionKey::from_byte(b'c'),
+            Some(CompositionKey::DestinationFrame)
+        );
+        assert_eq!(
+            AnimationKey::from_byte(b'c'),
+            Some(AnimationKey::CurrentFrame)
+        );
+
+        assert_eq!(DisplayKey::from_byte(b'r'), Some(DisplayKey::Rows));
+        assert_eq!(FrameKey::from_byte(b'r'), Some(FrameKey::EditedFrame));
+        assert_eq!(
+            CompositionKey::from_byte(b'r'),
+            Some(CompositionKey::SourceFrame)
+        );
+        assert_eq!(AnimationKey::from_byte(b'r'), Some(AnimationKey::Frame));
+
+        assert_eq!(
+            TransmissionKey::from_byte(b's'),
+            Some(TransmissionKey::Width)
+        );
+        assert_eq!(AnimationKey::from_byte(b's'), Some(AnimationKey::State));
+        assert_eq!(
+            TransmissionKey::from_byte(b'v'),
+            Some(TransmissionKey::Height)
+        );
+        assert_eq!(AnimationKey::from_byte(b'v'), Some(AnimationKey::Loops));
+
+        assert_eq!(DisplayKey::from_byte(b'x'), Some(DisplayKey::SourceLeft));
+        assert_eq!(FrameKey::from_byte(b'x'), Some(FrameKey::Left));
+        assert_eq!(
+            CompositionKey::from_byte(b'x'),
+            Some(CompositionKey::DestinationLeft)
+        );
+        assert_eq!(DeleteKey::from_byte(b'x'), Some(DeleteKey::X));
+
+        assert_eq!(DisplayKey::from_byte(b'X'), Some(DisplayKey::CellOffsetX));
+        assert_eq!(FrameKey::from_byte(b'X'), Some(FrameKey::CompositionMode));
+        assert_eq!(
+            CompositionKey::from_byte(b'X'),
+            Some(CompositionKey::SourceLeft)
+        );
+        assert_eq!(DisplayKey::from_byte(b'Y'), Some(DisplayKey::CellOffsetY));
+        assert_eq!(FrameKey::from_byte(b'Y'), Some(FrameKey::BackgroundColour));
+
+        assert_eq!(
+            DisplayKey::from_byte(b'C'),
+            Some(DisplayKey::CursorMovement)
+        );
+        assert_eq!(
+            CompositionKey::from_byte(b'C'),
+            Some(CompositionKey::CompositionMode)
+        );
+
+        assert_eq!(DisplayKey::from_byte(b'z'), Some(DisplayKey::ZIndex));
+        assert_eq!(FrameKey::from_byte(b'z'), Some(FrameKey::Gap));
+        assert_eq!(AnimationKey::from_byte(b'z'), Some(AnimationKey::Gap));
+        assert_eq!(DeleteKey::from_byte(b'z'), Some(DeleteKey::Z));
+
+        // `q` は全体の区分の返事の抑え方で、`Q` は表示の区分の親の配置。
+        assert_eq!(GeneralKey::from_byte(b'q'), Some(GeneralKey::Quiet));
+        assert_eq!(
+            DisplayKey::from_byte(b'Q'),
+            Some(DisplayKey::ParentPlacementId)
+        );
+    }
+
+    #[test]
+    fn numbers_match_the_fixed_lists() {
+        check_numbers::<Quiet>(&[0, 1, 2]);
+        check_numbers::<Format>(&[8, 16, 24, 32, 100]);
+        check_numbers::<More>(&[0, 1]);
+        check_numbers::<CursorMovement>(&[0, 1]);
+        check_numbers::<PlacementKind>(&[0, 1]);
+        check_numbers::<CompositionMode>(&[0, 1]);
+        check_numbers::<AnimationState>(&[1, 2, 3]);
+
+        assert_eq!(u32::from(Format::Rgb), 24);
+        assert_eq!(u32::from(Format::Rgba), 32);
+        assert_eq!(u32::from(Format::Png), 100);
+        assert_eq!(u32::from(Quiet::ReportFailures), 1);
+        assert_eq!(u32::from(Quiet::ReportNothing), 2);
+        assert_eq!(u32::from(AnimationState::Stop), 1);
+        assert_eq!(u32::from(AnimationState::Loading), 2);
+        assert_eq!(u32::from(AnimationState::Run), 3);
+        assert_eq!(INFINITE_LOOPS, 1);
+        assert_eq!(USAGE_HINT_TRANSIENT, 1);
+        assert_eq!(BELOW_BACKGROUND_Z_INDEX, i32::MIN / 2);
+    }
+
+    #[test]
+    fn letters_match_the_fixed_lists() {
+        assert_eq!(bytes_of(Action::from_byte, Action::byte), set(b"tTqpdfac"));
+        assert_eq!(bytes_of(Medium::from_byte, Medium::byte), set(b"dfts"));
+        assert_eq!(
+            bytes_of(Compression::from_byte, Compression::byte),
+            set(b"z")
+        );
+        assert_eq!(
+            bytes_of(DeleteTarget::from_byte, DeleteTarget::byte),
+            set(b"aincfpqrxyz")
+        );
+        assert_eq!(
+            bytes_of(Delete::from_byte, Delete::byte),
+            set(b"aAiInNcCfFpPqQrRxXyYzZ")
+        );
+        for b in 0..=u8::MAX {
+            if let Some(d) = Delete::from_byte(b) {
+                assert_eq!(d.free, b.is_ascii_uppercase());
+                assert_eq!(d.target.byte(), b.to_ascii_lowercase());
+            }
+        }
+        assert_eq!(APC_IDENTIFIER, b'G');
+        assert_eq!(OK, b"OK");
+    }
+
+    #[test]
+    fn same_value_means_different_things_by_context() {
+        assert_eq!(Quiet::try_from(1), Ok(Quiet::ReportFailures));
+        assert_eq!(More::try_from(1), Ok(More::Remaining));
+        assert_eq!(CursorMovement::try_from(1), Ok(CursorMovement::Stay));
+        assert_eq!(PlacementKind::try_from(1), Ok(PlacementKind::Virtual));
+        assert_eq!(CompositionMode::try_from(1), Ok(CompositionMode::Overwrite));
+        assert_eq!(AnimationState::try_from(1), Ok(AnimationState::Stop));
+
+        assert_eq!(Action::from_byte(b'c'), Some(Action::Compose));
+        assert_eq!(DeleteTarget::from_byte(b'c'), Some(DeleteTarget::Cursor));
+        assert_eq!(Action::from_byte(b'f'), Some(Action::Frame));
+        assert_eq!(Medium::from_byte(b'f'), Some(Medium::File));
+        assert_eq!(DeleteTarget::from_byte(b'f'), Some(DeleteTarget::Frames));
+        assert_eq!(Action::from_byte(b't'), Some(Action::Transmit));
+        assert_eq!(Medium::from_byte(b't'), Some(Medium::TemporaryFile));
+        // `T` は動作では送って表示するで、`d=` には無い。
+        assert_eq!(Action::from_byte(b'T'), Some(Action::TransmitAndDisplay));
+        assert_eq!(Delete::from_byte(b'T'), None);
+    }
+
+    #[test]
+    fn placeholder_and_diacritics() {
+        assert_eq!(PLACEHOLDER as u32, 0x10EEEE);
+        let table = &ROW_COLUMN_DIACRITICS;
+        assert_eq!(table.len(), 297);
+        // 字の小さい順で、重複が無い（二分探索の前提）。
+        assert!(table.windows(2).all(|w| w[0] < w[1]));
+        // kitty の `rowcolumn-diacritics.txt` の固定の値。
+        let fixed: &[(u32, u32)] = &[
+            (0, 0x0305),
+            (1, 0x030D),
+            (2, 0x030E),
+            (99, 0x074A),
+            (295, 0x1D243),
+            (296, 0x1D244),
+        ];
+        for &(n, c) in fixed {
+            assert_eq!(diacritic(n).map(|c| c as u32), Some(c));
+        }
+        // 表の全部の字の符号位置の和。表の値が 1 つでも変われば変わる。
+        assert_eq!(table.iter().map(|&c| c as u32).sum::<u32>(), 4_545_336);
+        for (n, &c) in table.iter().enumerate() {
+            assert_eq!(diacritic(n as u32), Some(c));
+            assert_eq!(diacritic_number(c), Some(n as u32));
+        }
+        assert_eq!(diacritic(297), None);
+        assert_eq!(diacritic(u32::MAX), None);
+        assert_eq!(diacritic_number('a'), None);
+        assert_eq!(diacritic_number(PLACEHOLDER), None);
+        assert_eq!(diacritic_number('\u{0306}'), None);
+    }
+}

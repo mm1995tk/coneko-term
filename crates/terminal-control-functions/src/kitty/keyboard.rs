@@ -67,3 +67,60 @@ number_enum! {
         Release = 3,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_numbers;
+
+    #[test]
+    fn numbers_match_the_fixed_lists() {
+        check_numbers::<SetMode>(&[1, 2, 3]);
+        check_numbers::<EventType>(&[1, 2, 3]);
+    }
+
+    #[test]
+    fn spec_constants() {
+        assert_eq!(FIELD_SEPARATOR, b';');
+        assert_eq!(SUBFIELD_SEPARATOR, b':');
+        assert_eq!(DISAMBIGUATE_ESCAPE_CODES, 1);
+        assert_eq!(REPORT_EVENT_TYPES, 2);
+        assert_eq!(REPORT_ALTERNATE_KEYS, 4);
+        assert_eq!(REPORT_ALL_KEYS_AS_ESCAPE_CODES, 8);
+        assert_eq!(REPORT_ASSOCIATED_TEXT, 16);
+        assert_eq!(MODIFIER_SHIFT, 1);
+        assert_eq!(MODIFIER_ALT, 2);
+        assert_eq!(MODIFIER_CTRL, 4);
+        assert_eq!(MODIFIER_SUPER, 8);
+        assert_eq!(MODIFIER_HYPER, 16);
+        assert_eq!(MODIFIER_META, 32);
+        assert_eq!(MODIFIER_CAPS_LOCK, 64);
+        assert_eq!(MODIFIER_NUM_LOCK, 128);
+        assert_eq!(MODIFIER_OFFSET, 1);
+
+        // 和と OR が等しく、ビットが重ならない。
+        let flags = [
+            DISAMBIGUATE_ESCAPE_CODES,
+            REPORT_EVENT_TYPES,
+            REPORT_ALTERNATE_KEYS,
+            REPORT_ALL_KEYS_AS_ESCAPE_CODES,
+            REPORT_ASSOCIATED_TEXT,
+        ];
+        let flags_or = flags.iter().fold(0, |bits, &flag| bits | flag);
+        assert_eq!(flags_or, 31);
+        assert_eq!(flags.iter().sum::<u32>(), flags_or);
+        let modifiers = [
+            MODIFIER_SHIFT,
+            MODIFIER_ALT,
+            MODIFIER_CTRL,
+            MODIFIER_SUPER,
+            MODIFIER_HYPER,
+            MODIFIER_META,
+            MODIFIER_CAPS_LOCK,
+            MODIFIER_NUM_LOCK,
+        ];
+        let modifiers_or = modifiers.iter().fold(0, |bits, &bit| bits | bit);
+        assert_eq!(modifiers_or, 255);
+        assert_eq!(modifiers.iter().sum::<u32>(), modifiers_or);
+    }
+}

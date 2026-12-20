@@ -46,6 +46,11 @@ fn input_reports_share_keys_with_commands() {
 #[test]
 fn mouse_leave_shares_extended_button_bit() {
     assert_eq!(kitty::MOUSE_LEAVE, u32::from(xterm::MouseButton::Button8));
+    // ボタンを押さずに窓から出たときは、移動と退出のビットを両方立てる。
+    assert_eq!(
+        kitty::MOUSE_LEAVE | xterm::MOUSE_MOTION | u32::from(xterm::MouseButton::Release),
+        163
+    );
 }
 
 // 同じ機能で別の規格が同じパラメーターを受け付けると、命令の解釈が処理順に依存する。

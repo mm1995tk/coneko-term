@@ -123,3 +123,68 @@ pub const NO_SHAPE: &str = "0";
 
 /// 積み重ねの深さの下限。端末はこれ以上の深さを持ち、あふれたら一番下を捨てる。
 pub const MIN_STACK_DEPTH: usize = 16;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_names;
+    use crate::test_support::scan_bytes;
+
+    #[test]
+    fn bytes_match_the_fixed_lists() {
+        scan_bytes(b"=><?", |b| Operation::from_byte(b).map(Operation::byte));
+        scan_bytes(b"01", |b| Support::from_byte(b).map(Support::byte));
+    }
+
+    #[test]
+    fn names_match_the_fixed_lists() {
+        check_names(
+            &[
+                "alias",
+                "cell",
+                "copy",
+                "crosshair",
+                "default",
+                "e-resize",
+                "ew-resize",
+                "grab",
+                "grabbing",
+                "help",
+                "move",
+                "n-resize",
+                "ne-resize",
+                "nesw-resize",
+                "no-drop",
+                "not-allowed",
+                "ns-resize",
+                "nw-resize",
+                "nwse-resize",
+                "pointer",
+                "progress",
+                "s-resize",
+                "se-resize",
+                "sw-resize",
+                "text",
+                "vertical-text",
+                "w-resize",
+                "wait",
+                "zoom-in",
+                "zoom-out",
+            ],
+            &["auto", "none", "hand", "e_resize"],
+            |b| Shape::try_from(b).map(Shape::name),
+        );
+        check_names(
+            &["__current__", "__default__", "__grabbed__"],
+            &["current", "__Current__", "__active__"],
+            |b| QueryName::try_from(b).map(QueryName::name),
+        );
+    }
+
+    #[test]
+    fn spec_constants() {
+        assert_eq!(NAME_SEPARATOR, b',');
+        assert_eq!(NO_SHAPE, "0");
+        assert_eq!(MIN_STACK_DEPTH, 16);
+    }
+}

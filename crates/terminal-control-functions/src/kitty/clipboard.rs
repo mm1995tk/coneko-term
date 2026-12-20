@@ -113,3 +113,58 @@ pub const MIN_WRITE_CAPACITY: usize = 64 * 1024 * 1024;
 pub const fn is_identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'+' | b'.')
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_names;
+
+    #[test]
+    fn names_match_the_fixed_lists() {
+        check_names(
+            &["type", "status", "mime", "loc", "pw", "name", "id"],
+            &["location", "password", "identifier"],
+            |b| MetadataKey::try_from(b).map(MetadataKey::name),
+        );
+        check_names(
+            &["read", "write", "wdata", "walias"],
+            &["data", "alias", "rdata"],
+            |b| Type::try_from(b).map(Type::name),
+        );
+        check_names(
+            &["primary"],
+            &["clipboard", "secondary", "selection"],
+            |b| Location::try_from(b).map(Location::name),
+        );
+        check_names(
+            &[
+                "OK", "DATA", "DONE", "ENOSYS", "EPERM", "EBUSY", "EIO", "EINVAL", "EFBIG",
+            ],
+            &["ok", "ERROR", "ENOENT"],
+            |b| Status::try_from(b).map(Status::name),
+        );
+    }
+
+    #[test]
+    fn spec_constants() {
+        assert_eq!(METADATA_END, b';');
+        assert_eq!(KEY_SEPARATOR, b':');
+        assert_eq!(KEY_VALUE_SEPARATOR, b'=');
+        assert_eq!(MIME_SEPARATOR, b' ');
+        assert_eq!(LIST_MIME_TYPES, ".");
+        assert_eq!(PASTE_EVENT_NAME, "Paste event");
+        assert_eq!(MAX_CHUNK_BYTES, 4096);
+        assert_eq!(MIN_WRITE_CAPACITY, 67108864);
+    }
+
+    #[test]
+    fn byte_predicates_match_literal_sets() {
+        for b in 0..=u8::MAX {
+            assert_eq!(
+                is_identifier_byte(b),
+                b.is_ascii_alphanumeric() || b"_-+.".contains(&b),
+                "{b}"
+            );
+        }
+    }
+}

@@ -200,6 +200,7 @@ number_enum! {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use crate::test_support::check_numbers;
 
@@ -284,5 +285,10 @@ mod tests {
     fn osc_numbers() {
         let numbers = [21, 22, 66, 72, 99, 5113, 5522, 30001, 30101];
         check_numbers::<OperatingSystemCommand>(&numbers);
+    }
+
+    #[test]
+    fn mouse_leave_bit() {
+        assert_eq!(MOUSE_LEAVE, 128);
     }
 }
