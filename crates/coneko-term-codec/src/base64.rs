@@ -7,7 +7,8 @@
 //! - [`decode_chunked`]: 塊ごとの詰め物（途中の `=`）を受け、最後の詰め物を省いてもよい読み方（kitty の OSC 99）。
 //! - [`decode_trailing_padding`]: 詰め物を省いてよく、末尾の `=` が多くても受ける読み方（kitty の OSC 72）。
 
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+pub(crate) const ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// 詰め物の字。
 const PAD: u8 = b'=';

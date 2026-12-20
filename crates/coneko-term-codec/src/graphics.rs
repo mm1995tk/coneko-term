@@ -417,6 +417,17 @@ pub struct Base64Decoder {
     invalid: bool,
 }
 
+/// 4 文字をまとめて検査する。1 文字でも表に無いときは上位ビットが立つ。
+const BASE64_VALUES: [u8; 256] = {
+    let mut values = [u8::MAX; 256];
+    let mut i = 0;
+    while i < crate::base64::ALPHABET.len() {
+        values[crate::base64::ALPHABET[i] as usize] = i as u8;
+        i += 1;
+    }
+    values
+};
+
 impl Base64Decoder {
     /// 塊を足す。
     pub fn push(&mut self, src: &[u8]) {
@@ -425,24 +436,49 @@ impl Base64Decoder {
             return;
         }
         self.out.reserve(src.len() / 4 * 3 + 3);
-        for &c in src {
-            let v = match c {
-                b'A'..=b'Z' => c - b'A',
-                b'a'..=b'z' => c - b'a' + 26,
-                b'0'..=b'9' => c - b'0' + 52,
-                b'+' => 62,
-                b'/' => 63,
-                b'=' => {
-                    self.padded = true;
-                    continue;
+
+        // 前の塊の端数を先に処理し、4 文字の境界まで進める。
+        let prefix = ((4 - self.symbols % 4) % 4).min(src.len());
+        let (head, mut rest) = src.split_at(prefix);
+        self.push_partial(head);
+        if self.invalid {
+            return;
+        }
+
+        if !self.padded {
+            while let [a, b, c, d, tail @ ..] = rest {
+                let a = BASE64_VALUES[*a as usize];
+                let b = BASE64_VALUES[*b as usize];
+                let c = BASE64_VALUES[*c as usize];
+                let d = BASE64_VALUES[*d as usize];
+                if (a | b | c | d) >= 64 {
+                    break;
                 }
-                _ => return self.fail(),
-            } as u32;
-            if self.padded {
+                self.out.extend_from_slice(&[
+                    (a << 2) | (b >> 4),
+                    (b << 4) | (c >> 2),
+                    (c << 6) | d,
+                ]);
+                rest = tail;
+            }
+        }
+        self.symbols += src.len() - prefix - rest.len();
+        self.push_partial(rest);
+    }
+
+    /// 端数と、詰め物か不正な字を含む残りの部分を 1 文字ずつ処理する。
+    fn push_partial(&mut self, src: &[u8]) {
+        for &c in src {
+            if c == b'=' {
+                self.padded = true;
+                continue;
+            }
+            let v = BASE64_VALUES[c as usize];
+            if self.padded || v >= 64 {
                 return self.fail();
             }
             self.symbols += 1;
-            self.acc = (self.acc << 6) | v;
+            self.acc = (self.acc << 6) | u32::from(v);
             self.bits += 6;
             if self.bits >= 8 {
                 self.bits -= 8;
