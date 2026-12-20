@@ -372,6 +372,34 @@ fn base64_fixed_values() {
 }
 
 #[test]
+fn every_byte_in_each_position_of_a_group() {
+    // 先頭の塊の端数を処理してから、中央の 4 文字に入る。
+    for pos in 4..8 {
+        for byte in 0..=255 {
+            let mut input = *b"QUJDabcd+/09";
+            input[pos] = byte;
+            let mut decoder = Base64Decoder::default();
+            decoder.push(&input[..1]);
+            decoder.push(&input[1..]);
+            assert_eq!(decoder.finish(), decode_whole(&input), "{pos} {byte}");
+        }
+    }
+}
+
+#[test]
+fn multiple_groups_between_partial_groups() {
+    let input = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/QQ==";
+    for size in 1..=input.len() {
+        let mut decoder = Base64Decoder::default();
+        for chunk in input.chunks(size) {
+            decoder.push(chunk);
+        }
+        assert_eq!(decoder.len(), input.len());
+        assert_eq!(decoder.finish(), decode_whole(input), "chunk size {size}");
+    }
+}
+
+#[test]
 fn any_split_decodes_to_the_same_bytes_as_the_whole() {
     let inputs: [&[u8]; 14] = [
         b"",
