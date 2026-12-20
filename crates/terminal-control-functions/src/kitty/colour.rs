@@ -63,51 +63,39 @@ pub enum ColourKey {
     TransparentBackground(u8),
 }
 
-impl ColourKey {
-    /// キーの字の並びに当たるキー。ここで定義していないキーなら `None`。
+impl<'a> TryFrom<&'a [u8]> for ColourKey {
+    type Error = &'a [u8];
+
+    /// OSC 21 のキーを読む。定義にないキーなら元のバイト列を返す。
     ///
     /// 番号は 10 進の数字だけの並びで、0 を前に付けたもの（`007`・`transparent_background_color01` など）も、
     /// 値が範囲の中なら受ける。符号（`+`）は受けない。
-    pub const fn from_bytes(key: &[u8]) -> Option<Self> {
-        if let Some(named) = NamedColourKey::from_name(key) {
-            return Some(Self::Named(named));
+    fn try_from(key: &'a [u8]) -> Result<Self, Self::Error> {
+        if let Ok(named) = NamedColourKey::try_from(key) {
+            return Ok(Self::Named(named));
         }
         if let Some(index) = decimal_u8(key) {
-            return Some(Self::Palette(index));
+            return Ok(Self::Palette(index));
         }
-        let prefix = TRANSPARENT_BACKGROUND_PREFIX.as_bytes();
-        let Some((head, number)) = key.split_at_checked(prefix.len()) else {
-            return None;
-        };
-        if !crate::macros::bytes_eq(head, prefix) {
-            return None;
-        }
-        match decimal_u8(number) {
-            Some(n) if n >= 1 && n <= TRANSPARENT_BACKGROUND_COUNT => {
-                Some(Self::TransparentBackground(n))
-            }
-            _ => None,
-        }
+        key.strip_prefix(TRANSPARENT_BACKGROUND_PREFIX.as_bytes())
+            .and_then(decimal_u8)
+            .filter(|n| (1..=TRANSPARENT_BACKGROUND_COUNT).contains(n))
+            .map(Self::TransparentBackground)
+            .ok_or(key)
     }
 }
 
 /// 10 進の数字だけの並びを読む。空、数字以外を含む、255 を超えるなら `None`。
-const fn decimal_u8(digits: &[u8]) -> Option<u8> {
+fn decimal_u8(digits: &[u8]) -> Option<u8> {
     if digits.is_empty() {
         return None;
     }
-    let mut value: u32 = 0;
-    let mut i = 0;
-    while i < digits.len() {
-        let d = digits[i];
-        if !d.is_ascii_digit() {
+    let mut value = 0u8;
+    for &digit in digits {
+        if !digit.is_ascii_digit() {
             return None;
         }
-        value = value * 10 + (d - b'0') as u32;
-        if value > MAX_PALETTE_INDEX as u32 {
-            return None;
-        }
-        i += 1;
+        value = value.checked_mul(10)?.checked_add(digit - b'0')?;
     }
-    Some(value as u8)
+    Some(value)
 }

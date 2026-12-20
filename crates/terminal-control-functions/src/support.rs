@@ -1,6 +1,6 @@
 //! 同じ形の値の型を作るマクロ。crate の中だけで使う。
 //!
-//! 手で書き写すと variant と `from_*` の `match` が食い違いうるので、1 つの一覧から両方を作る。
+//! 手で書き写すと variant と変換の処理 が食い違いうるので、1 つの一覧から両方を作る。
 
 /// 1 字で表すキーまたは値の型を作る。`byte()` と `from_byte()` を持たせる。
 macro_rules! byte_enum {
@@ -64,7 +64,7 @@ macro_rules! number_enum {
     };
 }
 
-/// 語（ASCII の字の並び）で表すキーまたは値の型を作る。`name()` と `from_name()` を持たせる。
+/// 語（ASCII の字の並び）で表すキーまたは値の型を作る。`name()` と `TryFrom<&[u8]>` を持たせる。
 /// 大文字と小文字は区別する。
 macro_rules! name_enum {
     (
@@ -85,31 +85,20 @@ macro_rules! name_enum {
                     $(Self::$variant => $word,)*
                 }
             }
+        }
 
-            #[doc = concat!("語に当たる", $what, "。ここで定義していない語なら `None`。")]
-            pub const fn from_name(name: &[u8]) -> Option<Self> {
+        impl<'a> TryFrom<&'a [u8]> for $name {
+            type Error = &'a [u8];
+
+            #[doc = concat!("語に当たる", $what, "。定義にない語なら元のバイト列を返す。")]
+            fn try_from(name: &'a [u8]) -> Result<Self, &'a [u8]> {
                 $(
-                    if $crate::macros::bytes_eq(name, $word.as_bytes()) {
-                        return Some(Self::$variant);
+                    if name == $word.as_bytes() {
+                        return Ok(Self::$variant);
                     }
                 )*
-                None
+                Err(name)
             }
         }
     };
-}
-
-/// 2 つのバイト列が等しいか（`const fn` で比べるため）。
-pub(crate) const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
 }

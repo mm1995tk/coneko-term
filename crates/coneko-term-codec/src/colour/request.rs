@@ -206,11 +206,11 @@ fn parse_index(s: &[u8]) -> Option<u8> {
     Some(n as u8)
 }
 
-/// OSC 21 のキーを読む。規格の定義（[`ColourKey::from_bytes`]）に無いものでも、
+/// OSC 21 のキーを読む。規格の定義（[`ColourKey::try_from`]）に無いものでも、
 /// `transparent_background_color+N` は今までどおり受ける。
 fn control_target(key: &[u8]) -> Option<Target> {
-    match ColourKey::from_bytes(key) {
-        Some(ColourKey::Named(named)) => match named {
+    match ColourKey::try_from(key) {
+        Ok(ColourKey::Named(named)) => match named {
             NamedColourKey::Foreground => Some(Target::Foreground),
             NamedColourKey::Background => Some(Target::Background),
             NamedColourKey::SelectionBackground => Some(Target::SelectionBackground),
@@ -220,10 +220,10 @@ fn control_target(key: &[u8]) -> Option<Target> {
             NamedColourKey::VisualBell => Some(Target::VisualBell),
             _ => None,
         },
-        Some(ColourKey::Palette(i)) => Some(Target::Palette(i)),
-        Some(ColourKey::TransparentBackground(n)) => Some(Target::TransparentBackground(n)),
-        Some(_) => None,
-        None => {
+        Ok(ColourKey::Palette(i)) => Some(Target::Palette(i)),
+        Ok(ColourKey::TransparentBackground(n)) => Some(Target::TransparentBackground(n)),
+        Ok(_) => None,
+        Err(key) => {
             let n = key.strip_prefix(TRANSPARENT_BACKGROUND_PREFIX.as_bytes())?;
             if !n.starts_with(b"+") {
                 return None;

@@ -38,10 +38,10 @@ impl Actions {
                 Some(name) => (false, name),
                 None => (true, t),
             };
-            match Action::from_name(name.as_bytes()) {
-                Some(Action::Focus) => a.focus = on,
-                Some(Action::Report) => a.report = on,
-                None => {}
+            match Action::try_from(name.as_bytes()) {
+                Ok(Action::Focus) => a.focus = on,
+                Ok(Action::Report) => a.report = on,
+                Err(_) => {}
             }
         }
         a
@@ -71,7 +71,7 @@ pub enum When {
 
 impl When {
     fn parse(v: &str) -> Option<When> {
-        Some(match Occasion::from_name(v.as_bytes())? {
+        Some(match Occasion::try_from(v.as_bytes()).ok()? {
             Occasion::Always => When::Always,
             Occasion::Unfocused => When::Unfocused,
             Occasion::Invisible => When::Invisible,
@@ -243,7 +243,9 @@ fn chunk(rest: &[u8]) -> Option<Chunk<'_>> {
                 c.id = v;
             }
             MetadataKey::Done => c.done = flag(v).unwrap_or(c.done),
-            MetadataKey::PayloadType => c.payload_type = PayloadType::from_name(v.as_bytes())?,
+            MetadataKey::PayloadType => {
+                c.payload_type = PayloadType::try_from(v.as_bytes()).ok()?
+            }
             MetadataKey::Encoding => c.base64 = flag(v).or(c.base64),
             MetadataKey::Actions => c.actions = Some(Actions::parse(v)),
             MetadataKey::Occasion => c.when = When::parse(v).or(c.when),

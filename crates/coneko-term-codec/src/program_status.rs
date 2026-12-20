@@ -97,7 +97,7 @@ impl ProgramKind {
     }
 
     fn parse(s: &str) -> Option<ProgramKind> {
-        Some(match rex::Kind::from_name(s.as_bytes())? {
+        Some(match rex::Kind::try_from(s.as_bytes()).ok()? {
             rex::Kind::Permission => ProgramKind::Permission,
             rex::Kind::Question => ProgramKind::Question,
             rex::Kind::Auth => ProgramKind::Auth,
@@ -198,7 +198,7 @@ impl<'a> Command<'a> {
             Some(_) => return None,
             None => None,
         };
-        let state = rex::State::from_name(pairs.get(Key::State)?.as_bytes())?;
+        let state = rex::State::try_from(pairs.get(Key::State)?.as_bytes()).ok()?;
         let state = match state {
             rex::State::Clear => {
                 // 他の対も、上限と文字列は確かめる。

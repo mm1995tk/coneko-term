@@ -35,13 +35,14 @@ fn scan_numbers(expected: &[u32], from: fn(u32) -> Option<u32>) {
 }
 
 /// 名前の往復・重複・紛らわしい変形を調べる。
-fn check_names(expected: &[&str], from: fn(&[u8]) -> Option<&'static str>) {
-    assert_eq!(from(b""), None);
+fn check_names(expected: &[&str], from: NameParser) {
+    assert_eq!(from(b""), Err(b"".as_slice()));
+    assert_eq!(from(b"\xff"), Err(b"\xff".as_slice()));
     for (i, &word) in expected.iter().enumerate() {
         let bytes = word.as_bytes();
         assert!(!bytes.is_empty());
         assert!(bytes.len() < 64);
-        assert_eq!(from(bytes), Some(word));
+        assert_eq!(from(bytes), Ok(word));
 
         for &other in &expected[i + 1..] {
             assert_ne!(word, other);
@@ -56,16 +57,24 @@ fn check_names(expected: &[&str], from: fn(&[u8]) -> Option<&'static str>) {
             } else {
                 bytes[0].to_ascii_lowercase()
             };
-            assert_eq!(from(&buffer[..bytes.len()]), None, "{word}");
+            assert_eq!(
+                from(&buffer[..bytes.len()]),
+                Err(&buffer[..bytes.len()]),
+                "{word}"
+            );
             buffer[0] = bytes[0];
         }
         // 最後の 1 字を落とした語は、それ自体が一覧にあるとき（file transfer の `prm` と `pr`）を除いて読まない。
         let shorter = &bytes[..bytes.len() - 1];
         if !expected.iter().any(|w| w.as_bytes() == shorter) {
-            assert_eq!(from(shorter), None, "{word}");
+            assert_eq!(from(shorter), Err(shorter), "{word}");
         }
         buffer[bytes.len()] = b'x';
-        assert_eq!(from(&buffer[..bytes.len() + 1]), None, "{word}");
+        assert_eq!(
+            from(&buffer[..bytes.len() + 1]),
+            Err(&buffer[..bytes.len() + 1]),
+            "{word}"
+        );
     }
 }
 
@@ -154,7 +163,7 @@ fn numbers_match_the_fixed_lists() {
 }
 
 /// 名前を読む関数。
-type NameParser = fn(&[u8]) -> Option<&'static str>;
+type NameParser = fn(&[u8]) -> Result<&'static str, &[u8]>;
 
 /// 固定の名前・類似語・変換関数。
 type NameCase<'a> = (&'a [&'a str], &'a [&'a str], NameParser);
@@ -173,7 +182,7 @@ fn names_match_the_fixed_lists() {
                 "visual_bell",
             ],
             &["Foreground", "fg", "transparent_background_color"],
-            |b| colour::NamedColourKey::from_name(b).map(colour::NamedColourKey::name),
+            |b| colour::NamedColourKey::try_from(b).map(colour::NamedColourKey::name),
         ),
         (
             &[
@@ -209,49 +218,49 @@ fn names_match_the_fixed_lists() {
                 "zoom-out",
             ],
             &["auto", "none", "hand", "e_resize"],
-            |b| pointer_shape::Shape::from_name(b).map(pointer_shape::Shape::name),
+            |b| pointer_shape::Shape::try_from(b).map(pointer_shape::Shape::name),
         ),
         (
             &["__current__", "__default__", "__grabbed__"],
             &["current", "__Current__", "__active__"],
-            |b| pointer_shape::QueryName::from_name(b).map(pointer_shape::QueryName::name),
+            |b| pointer_shape::QueryName::try_from(b).map(pointer_shape::QueryName::name),
         ),
         (
             &["title", "body", "close", "icon", "?", "alive", "buttons"],
             &["query", "button", "message"],
-            |b| notification::PayloadType::from_name(b).map(notification::PayloadType::name),
+            |b| notification::PayloadType::try_from(b).map(notification::PayloadType::name),
         ),
         (
             &["report", "focus"],
             &["activate", "none", "dismiss"],
-            |b| notification::Action::from_name(b).map(notification::Action::name),
+            |b| notification::Action::try_from(b).map(notification::Action::name),
         ),
         (
             &["always", "unfocused", "invisible"],
             &["never", "focused", "visible"],
-            |b| notification::Occasion::from_name(b).map(notification::Occasion::name),
+            |b| notification::Occasion::try_from(b).map(notification::Occasion::name),
         ),
         (
             &["type", "status", "mime", "loc", "pw", "name", "id"],
             &["location", "password", "identifier"],
-            |b| clipboard::MetadataKey::from_name(b).map(clipboard::MetadataKey::name),
+            |b| clipboard::MetadataKey::try_from(b).map(clipboard::MetadataKey::name),
         ),
         (
             &["read", "write", "wdata", "walias"],
             &["data", "alias", "rdata"],
-            |b| clipboard::Type::from_name(b).map(clipboard::Type::name),
+            |b| clipboard::Type::try_from(b).map(clipboard::Type::name),
         ),
         (
             &["primary"],
             &["clipboard", "secondary", "selection"],
-            |b| clipboard::Location::from_name(b).map(clipboard::Location::name),
+            |b| clipboard::Location::try_from(b).map(clipboard::Location::name),
         ),
         (
             &[
                 "OK", "DATA", "DONE", "ENOSYS", "EPERM", "EBUSY", "EIO", "EINVAL", "EFBIG",
             ],
             &["ok", "ERROR", "ENOENT"],
-            |b| clipboard::Status::from_name(b).map(clipboard::Status::name),
+            |b| clipboard::Status::try_from(b).map(clipboard::Status::name),
         ),
         (
             &[
@@ -259,54 +268,54 @@ fn names_match_the_fixed_lists() {
                 "pr", "d",
             ],
             &["action", "size", "mtime"],
-            |b| file_transfer::Key::from_name(b).map(file_transfer::Key::name),
+            |b| file_transfer::Key::try_from(b).map(file_transfer::Key::name),
         ),
         (
             &[
                 "send", "file", "data", "end_data", "receive", "cancel", "status", "finish",
             ],
             &["end", "end-data", "recv"],
-            |b| file_transfer::Action::from_name(b).map(file_transfer::Action::name),
+            |b| file_transfer::Action::try_from(b).map(file_transfer::Action::name),
         ),
         (&["none", "zlib"], &["gzip", "deflate", "raw"], |b| {
-            file_transfer::Compression::from_name(b).map(file_transfer::Compression::name)
+            file_transfer::Compression::try_from(b).map(file_transfer::Compression::name)
         }),
         (
             &["regular", "directory", "symlink", "link"],
             &["file", "dir", "hardlink"],
-            |b| file_transfer::FileType::from_name(b).map(file_transfer::FileType::name),
+            |b| file_transfer::FileType::try_from(b).map(file_transfer::FileType::name),
         ),
         (&["simple", "rsync"], &["direct", "delta", "stream"], |b| {
-            file_transfer::TransmissionType::from_name(b).map(file_transfer::TransmissionType::name)
+            file_transfer::TransmissionType::try_from(b).map(file_transfer::TransmissionType::name)
         }),
         (
             &["OK", "STARTED", "PROGRESS", "CANCELED"],
             &["CANCELLED", "DONE", "ERROR"],
-            |b| file_transfer::Status::from_name(b).map(file_transfer::Status::name),
+            |b| file_transfer::Status::try_from(b).map(file_transfer::Status::name),
         ),
         (
             &["state", "id", "kind", "progress", "app", "title", "msg"],
             &["status", "message", "application"],
-            |b| rex::Key::from_name(b).map(rex::Key::name),
+            |b| rex::Key::try_from(b).map(rex::Key::name),
         ),
         (&["states", "kinds"], &["state", "kind", "apps"], |b| {
-            rex::ReplyKey::from_name(b).map(rex::ReplyKey::name)
+            rex::ReplyKey::try_from(b).map(rex::ReplyKey::name)
         }),
         (
             &["idle", "working", "done", "blocked", "error", "clear"],
             &["running", "finished", "waiting"],
-            |b| rex::State::from_name(b).map(rex::State::name),
+            |b| rex::State::try_from(b).map(rex::State::name),
         ),
         (
             &["permission", "question", "auth"],
             &["authentication", "approval", "prompt"],
-            |b| rex::Kind::from_name(b).map(rex::Kind::name),
+            |b| rex::Kind::try_from(b).map(rex::Kind::name),
         ),
     ];
     for &(expected, near_misses, from) in cases {
         check_names(expected, from);
         for &word in near_misses {
-            assert_eq!(from(word.as_bytes()), None, "{word}");
+            assert_eq!(from(word.as_bytes()), Err(word.as_bytes()), "{word}");
         }
     }
 }
@@ -355,7 +364,7 @@ fn colour_keys_match_literal_values() {
         ),
     ];
     for &(bytes, expected) in cases {
-        assert_eq!(ColourKey::from_bytes(bytes), Some(expected), "{bytes:?}");
+        assert_eq!(ColourKey::try_from(bytes), Ok(expected), "{bytes:?}");
     }
 
     let invalid: &[&[u8]] = &[
@@ -373,9 +382,11 @@ fn colour_keys_match_literal_values() {
         b"transparent_background_color",
         b"transparent_background_color+1",
         b"Transparent_background_color1",
+        b"transparent_background_color\xff",
+        b"foreground\xff",
     ];
     for &bytes in invalid {
-        assert_eq!(ColourKey::from_bytes(bytes), None, "{bytes:?}");
+        assert_eq!(ColourKey::try_from(bytes), Err(bytes), "{bytes:?}");
     }
 
     for n in 0u32..=999 {
@@ -396,7 +407,7 @@ fn colour_keys_match_literal_values() {
         } else {
             None
         };
-        assert_eq!(ColourKey::from_bytes(&digits[start..]), expected, "{n}");
+        assert_eq!(ColourKey::try_from(&digits[start..]).ok(), expected, "{n}");
     }
 }
 

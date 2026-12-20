@@ -118,7 +118,7 @@ impl Iterator for ShapeIter<'_> {
     fn next(&mut self) -> Option<Shape> {
         self.0
             .by_ref()
-            .find_map(|n| Shape::from_name(n.trim().as_bytes()))
+            .find_map(|n| Shape::try_from(n.trim().as_bytes()).ok())
     }
 }
 
@@ -146,9 +146,9 @@ impl Iterator for QueryIter<'_> {
 
     fn next(&mut self) -> Option<QueryItem> {
         let n = self.0.next()?.as_bytes();
-        Some(match QueryName::from_name(n) {
-            Some(q) => QueryItem::Name(q),
-            None => QueryItem::Shape(Shape::from_name(n)),
+        Some(match QueryName::try_from(n) {
+            Ok(q) => QueryItem::Name(q),
+            Err(n) => QueryItem::Shape(Shape::try_from(n).ok()),
         })
     }
 }
