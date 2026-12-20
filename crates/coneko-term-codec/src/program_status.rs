@@ -151,7 +151,7 @@ pub struct Status<'a> {
 
 impl<'a> Command<'a> {
     /// OSC の番号（Ps）。7501。
-    pub const NUMBER: u32 = rex::OperatingSystemCommand::ProgramStatus.number();
+    pub const NUMBER: u32 = rex::OperatingSystemCommand::ProgramStatus as u32;
 
     /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
     pub fn number(self) -> u32 {
@@ -395,8 +395,8 @@ pub fn write_query_reply(out: &mut Vec<u8>, terminator: Terminator) {
 /// （読めないことは [`Command::report`] が表す）。
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
-    match rex::OperatingSystemCommand::from_number(osc::number(osc::split(data).0)?) {
-        Some(rex::OperatingSystemCommand::ProgramStatus) => Some(Command {
+    match rex::OperatingSystemCommand::try_from(osc::number(osc::split(data).0)?) {
+        Ok(rex::OperatingSystemCommand::ProgramStatus) => Some(Command {
             data,
             terminator: Terminator::from_bell(bell_terminated),
         }),

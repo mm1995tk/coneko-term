@@ -102,7 +102,7 @@ pub fn from_csi<'a>(
     let query = if let Some(function) = ecma48::ControlSequence::from_key(key) {
         match function {
             ecma48::ControlSequence::Da if first() == 0 => Query::PrimaryDeviceAttributes,
-            ecma48::ControlSequence::Dsr => match DeviceStatus::from_number(first())? {
+            ecma48::ControlSequence::Dsr => match DeviceStatus::try_from(first()).ok()? {
                 DeviceStatus::StatusRequest => Query::DeviceStatus,
                 DeviceStatus::PositionRequest => Query::CursorPosition(PositionForm::Cpr),
                 _ => return None,
@@ -112,12 +112,14 @@ pub fn from_csi<'a>(
     } else {
         match dec::ControlSequence::from_key(key)? {
             dec::ControlSequence::SecondaryDa if first() == 0 => Query::SecondaryDeviceAttributes,
-            dec::ControlSequence::PrivateDsr => match PrivateDeviceStatus::from_number(first())? {
-                PrivateDeviceStatus::ExtendedPositionRequest => {
-                    Query::CursorPosition(PositionForm::Decxcpr)
+            dec::ControlSequence::PrivateDsr => {
+                match PrivateDeviceStatus::try_from(first()).ok()? {
+                    PrivateDeviceStatus::ExtendedPositionRequest => {
+                        Query::CursorPosition(PositionForm::Decxcpr)
+                    }
+                    _ => return None,
                 }
-                _ => return None,
-            },
+            }
             dec::ControlSequence::DecrqmAnsi => Query::Mode(ModeQuery {
                 kind: ModeKind::Ansi,
                 number: first(),
@@ -186,7 +188,7 @@ impl Reply<'_> {
             Reply::DeviceStatus(status) => write_csi(
                 out,
                 ecma48::ControlSequence::Dsr.key(),
-                [status.number().into()],
+                [u32::from(status).into()],
             ),
             Reply::CursorPosition { form, row, column } => {
                 let key = match form {
@@ -200,7 +202,7 @@ impl Reply<'_> {
                     ModeKind::Ansi => dec::ControlSequence::DecrpmAnsi.key(),
                     ModeKind::Private => dec::ControlSequence::DecrpmPrivate.key(),
                 };
-                write_csi(out, key, [query.number.into(), status.number().into()]);
+                write_csi(out, key, [query.number.into(), u32::from(status).into()]);
             }
         }
     }

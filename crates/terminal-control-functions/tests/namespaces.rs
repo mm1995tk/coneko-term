@@ -45,7 +45,7 @@ fn input_reports_share_keys_with_commands() {
 // kitty のウィンドウ退出を示すビットは xterm の拡張ボタン番号にも使われる。
 #[test]
 fn mouse_leave_shares_extended_button_bit() {
-    assert_eq!(kitty::MOUSE_LEAVE, xterm::MouseButton::Button8.number());
+    assert_eq!(kitty::MOUSE_LEAVE, u32::from(xterm::MouseButton::Button8));
 }
 
 // 同じ機能で別の規格が同じパラメーターを受け付けると、命令の解釈が処理順に依存する。
@@ -53,32 +53,30 @@ fn mouse_leave_shares_extended_button_bit() {
 fn no_overlap_within_namespace() {
     for n in 0..=65535 {
         assert!(
-            ecma48::Mode::from_number(n).is_some() as u8
-                + dec::Mode::from_number(n).is_some() as u8
-                <= 1
+            ecma48::Mode::try_from(n).is_ok() as u8 + dec::Mode::try_from(n).is_ok() as u8 <= 1
         );
         assert!(
-            dec::PrivateMode::from_number(n).is_some() as u8
-                + xterm::PrivateMode::from_number(n).is_some() as u8
-                + contour::PrivateMode::from_number(n).is_some() as u8
-                + kitty::PrivateMode::from_number(n).is_some() as u8
+            dec::PrivateMode::try_from(n).is_ok() as u8
+                + xterm::PrivateMode::try_from(n).is_ok() as u8
+                + contour::PrivateMode::try_from(n).is_ok() as u8
+                + kitty::PrivateMode::try_from(n).is_ok() as u8
                 <= 1
         );
         assert!(
             ecma48::Sgr::from_param(n).is_some() as u8
                 + xterm::Sgr::from_param(n).is_some() as u8
-                + kitty::Sgr::from_param(n).is_some() as u8
+                + kitty::Sgr::try_from(n).is_ok() as u8
                 <= 1
         );
         assert!(
-            ecma48::EraseInPage::from_number(n).is_some() as u8
-                + xterm::EraseInPage::from_number(n).is_some() as u8
-                + kitty::EraseInPage::from_number(n).is_some() as u8
+            ecma48::EraseInPage::try_from(n).is_ok() as u8
+                + xterm::EraseInPage::try_from(n).is_ok() as u8
+                + kitty::EraseInPage::try_from(n).is_ok() as u8
                 <= 1
         );
         assert!(
-            dec::CursorStyle::from_number(n).is_some() as u8
-                + xterm::CursorStyle::from_number(n).is_some() as u8
+            dec::CursorStyle::try_from(n).is_ok() as u8
+                + xterm::CursorStyle::try_from(n).is_ok() as u8
                 <= 1
         );
     }
@@ -89,10 +87,10 @@ fn no_overlap_within_namespace() {
 fn osc_numbers_do_not_overlap() {
     for n in 0..=65535u32 {
         let found = [
-            xterm::OperatingSystemCommand::from_number(n).is_some(),
-            finalterm::OperatingSystemCommand::from_number(n).is_some(),
-            kitty::OperatingSystemCommand::from_number(n).is_some(),
-            rex::OperatingSystemCommand::from_number(n).is_some(),
+            xterm::OperatingSystemCommand::try_from(n).is_ok(),
+            finalterm::OperatingSystemCommand::try_from(n).is_ok(),
+            kitty::OperatingSystemCommand::try_from(n).is_ok(),
+            rex::OperatingSystemCommand::try_from(n).is_ok(),
         ];
         assert!(found.iter().filter(|&&f| f).count() <= 1, "{n}");
     }
@@ -122,34 +120,31 @@ fn context_distinguishes_same_byte() {
 // 同じ番号や終端バイトでも、機能や私用の印、中間バイトが異なれば意味が変わる。
 #[test]
 fn control_sequences_distinguish_context() {
-    assert_eq!(ecma48::Mode::from_number(4), Some(ecma48::Mode::Irm));
+    assert_eq!(ecma48::Mode::try_from(4), Ok(ecma48::Mode::Irm));
     assert_eq!(
         ecma48::Sgr::from_param(4),
         Some(ecma48::Sgr::SinglyUnderlined)
     );
-    assert_eq!(dec::PrivateMode::from_number(4), None);
-    assert_eq!(xterm::PrivateMode::from_number(4), None);
+    assert_eq!(dec::PrivateMode::try_from(4), Err(4));
+    assert_eq!(xterm::PrivateMode::try_from(4), Err(4));
 
+    assert_eq!(dec::PrivateMode::try_from(6), Ok(dec::PrivateMode::Decom));
     assert_eq!(
-        dec::PrivateMode::from_number(6),
-        Some(dec::PrivateMode::Decom)
-    );
-    assert_eq!(
-        ecma48::DeviceStatus::from_number(6),
-        Some(ecma48::DeviceStatus::PositionRequest)
+        ecma48::DeviceStatus::try_from(6),
+        Ok(ecma48::DeviceStatus::PositionRequest)
     );
     assert_eq!(
         ecma48::Sgr::from_param(6),
         Some(ecma48::Sgr::RapidlyBlinking)
     );
     assert_eq!(
-        dec::PrivateDeviceStatus::from_number(6),
-        Some(dec::PrivateDeviceStatus::ExtendedPositionRequest)
+        dec::PrivateDeviceStatus::try_from(6),
+        Ok(dec::PrivateDeviceStatus::ExtendedPositionRequest)
     );
 
     assert_eq!(
-        xterm::PrivateMode::from_number(47),
-        Some(xterm::PrivateMode::AlternateScreen)
+        xterm::PrivateMode::try_from(47),
+        Ok(xterm::PrivateMode::AlternateScreen)
     );
     assert_eq!(
         ecma48::Sgr::from_param(47),
@@ -202,8 +197,8 @@ fn osc_values_distinguish_context() {
     assert_eq!(xterm::Selection::from_byte(b'A'), None);
     // `4` は OSC 番号では色の番号の変更、SGR では下線、OSC 52 では cut buffer 4。
     assert_eq!(
-        xterm::OperatingSystemCommand::from_number(4),
-        Some(xterm::OperatingSystemCommand::ChangeColourNumber)
+        xterm::OperatingSystemCommand::try_from(4),
+        Ok(xterm::OperatingSystemCommand::ChangeColourNumber)
     );
     assert_eq!(
         ecma48::Sgr::from_param(4),
@@ -217,5 +212,5 @@ fn osc_values_distinguish_context() {
     assert_eq!(xterm::Selection::from_byte(xterm::QUERY), None);
     assert_eq!(finalterm::PromptMark::from_byte(xterm::QUERY), None);
     // 133 は xterm の番号ではない。
-    assert_eq!(xterm::OperatingSystemCommand::from_number(133), None);
+    assert_eq!(xterm::OperatingSystemCommand::try_from(133), Err(133));
 }

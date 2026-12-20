@@ -61,7 +61,7 @@ pub fn write_image(out: &mut Vec<u8>, image: &Image<'_>) {
         if k == 0 {
             keys.byte(GeneralKey::Action.byte(), Action::Transmit.byte());
             keys.number(ImageKey::ImageId.byte(), image.id);
-            keys.number(TransmissionKey::Format.byte(), image.format.number());
+            keys.number(TransmissionKey::Format.byte(), u32::from(image.format));
             if let Some(n) = image.number {
                 keys.number(ImageKey::ImageNumber.byte(), n);
             }
@@ -73,13 +73,13 @@ pub fn write_image(out: &mut Vec<u8>, image: &Image<'_>) {
             }
             keys.nonzero(TransmissionKey::Width.byte(), image.width);
             keys.nonzero(TransmissionKey::Height.byte(), image.height);
-            keys.number(GeneralKey::Quiet.byte(), Quiet::ReportNothing.number());
+            keys.number(GeneralKey::Quiet.byte(), u32::from(Quiet::ReportNothing));
             if more {
-                keys.number(TransmissionKey::More.byte(), More::Remaining.number());
+                keys.number(TransmissionKey::More.byte(), u32::from(More::Remaining));
             }
         } else {
             let m = if more { More::Remaining } else { More::Last };
-            keys.number(TransmissionKey::More.byte(), m.number());
+            keys.number(TransmissionKey::More.byte(), u32::from(m));
         }
         out.push(CONTROL_DATA_END);
         out.extend_from_slice(chunk);
@@ -118,14 +118,14 @@ pub fn write_placement(out: &mut Vec<u8>, p: &Placement) {
     if p.virtual_placement {
         keys.number(
             DisplayKey::PlacementKind.byte(),
-            PlacementKind::Virtual.number(),
+            u32::from(PlacementKind::Virtual),
         );
     }
     keys.number(
         DisplayKey::CursorMovement.byte(),
-        CursorMovement::Stay.number(),
+        u32::from(CursorMovement::Stay),
     );
-    keys.number(GeneralKey::Quiet.byte(), Quiet::ReportNothing.number());
+    keys.number(GeneralKey::Quiet.byte(), u32::from(Quiet::ReportNothing));
     write_st(out);
 }
 

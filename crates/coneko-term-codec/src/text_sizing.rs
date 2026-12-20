@@ -54,7 +54,7 @@ pub struct SizedText<'a> {
 
 impl<'a> Command<'a> {
     /// OSC の番号（Ps）。66。
-    pub const NUMBER: u32 = KittyOsc::TextSizing.number();
+    pub const NUMBER: u32 = KittyOsc::TextSizing as u32;
 
     /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
     pub fn number(self) -> u32 {
@@ -113,10 +113,10 @@ impl<'a> Command<'a> {
                 MetadataKey::Numerator if within(0, MAX_FRACTION) => n = value,
                 MetadataKey::Denominator if within(0, MAX_FRACTION) => d = value,
                 MetadataKey::VerticalAlignment => {
-                    v = VerticalAlignment::from_number(u32::from(value))?
+                    v = VerticalAlignment::try_from(u32::from(value)).ok()?
                 }
                 MetadataKey::HorizontalAlignment => {
-                    h = HorizontalAlignment::from_number(u32::from(value))?
+                    h = HorizontalAlignment::try_from(u32::from(value)).ok()?
                 }
                 MetadataKey::Scale
                 | MetadataKey::Width
@@ -150,8 +150,8 @@ impl<'a> Command<'a> {
 /// （読めないことは [`Command::sized_text`] が表す）。
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
-    match KittyOsc::from_number(osc::number(osc::split(data).0)?) {
-        Some(KittyOsc::TextSizing) => Some(Command {
+    match KittyOsc::try_from(osc::number(osc::split(data).0)?) {
+        Ok(KittyOsc::TextSizing) => Some(Command {
             data,
             terminator: Terminator::from_bell(bell_terminated),
         }),

@@ -145,7 +145,7 @@ impl FileTransfer {
     pub(super) fn command(&mut self, command: Command<'_>) -> Option<Event> {
         let ev = event(command.request()?)?;
         if let FileTransferEvent::Send(s) | FileTransferEvent::Receive(s) = &ev {
-            let quiet = Quiet::from_number(u32::from(s.quiet)).unwrap_or(Quiet::Verbose);
+            let quiet = Quiet::try_from(u32::from(s.quiet)).unwrap_or(Quiet::Verbose);
             self.remember(&s.id, quiet);
         }
         Some(Event::FileTransfer(Box::new(ev)))
@@ -176,7 +176,7 @@ fn start(s: codec::Start<'_>) -> Option<FileTransferStart> {
     Some(FileTransferStart {
         id: s.id.to_string(),
         bypass,
-        quiet: s.quiet.number() as u8,
+        quiet: u32::from(s.quiet) as u8,
         paths: s.paths,
     })
 }

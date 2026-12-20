@@ -425,29 +425,14 @@ impl ControlSequence {
     }
 }
 
-/// SM・RM のモード（ECMA-48 7.2、8.3.106、8.3.125）のうち、ECMA-48 第 5 版にあるもの。
-///
-/// 同じ名前空間の、第 5 版で削除された LNM（20）は [`crate::dec::Mode`] に置く。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum Mode {
-    /// IRM（INSERTION REPLACEMENT MODE、4、ECMA-48 7.2.10）。
-    Irm = 4,
-}
-
-impl Mode {
-    /// モードの番号。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 番号に当たるモード。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            4 => Some(Self::Irm),
-            _ => None,
-        }
+number_enum! {
+    /// SM・RM のモード（ECMA-48 7.2、8.3.106、8.3.125）のうち、ECMA-48 第 5 版にあるもの。
+    ///
+    /// 同じ名前空間の、第 5 版で削除された LNM（20）は [`crate::dec::Mode`] に置く。
+    #[non_exhaustive]
+    pub enum Mode {
+        /// IRM（INSERTION REPLACEMENT MODE、4、ECMA-48 7.2.10）。
+        Irm = 4,
     }
 }
 
@@ -630,122 +615,55 @@ impl Sgr {
     }
 }
 
-/// ED のパラメーター（ECMA-48 8.3.39）のうち、ECMA-48 で決まるもの。
-///
-/// 同じ名前空間の、ほかの出典の値は [`crate::xterm::EraseInPage`]・[`crate::kitty::EraseInPage`] に置く。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum EraseInPage {
-    /// 0。今の位置から画面の終わりまで。
-    ToEnd = 0,
-    /// 1。画面の始めから今の位置まで（今の位置を含む）。
-    FromStart = 1,
-    /// 2。画面全体。
-    All = 2,
-}
-
-impl EraseInPage {
-    /// パラメーターの値。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 値に当たる範囲。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            0 => Some(Self::ToEnd),
-            1 => Some(Self::FromStart),
-            2 => Some(Self::All),
-            _ => None,
-        }
+number_enum! {
+    /// ED のパラメーター（ECMA-48 8.3.39）のうち、ECMA-48 で決まるもの。
+    ///
+    /// 同じ名前空間の、ほかの出典の値は [`crate::xterm::EraseInPage`]・[`crate::kitty::EraseInPage`] に置く。
+    #[non_exhaustive]
+    pub enum EraseInPage {
+        /// 0。今の位置から画面の終わりまで。
+        ToEnd = 0,
+        /// 1。画面の始めから今の位置まで（今の位置を含む）。
+        FromStart = 1,
+        /// 2。画面全体。
+        All = 2,
     }
 }
 
-/// EL のパラメーター（ECMA-48 8.3.41）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum EraseInLine {
-    /// 0。今の位置から行の終わりまで。
-    ToEnd = 0,
-    /// 1。行の始めから今の位置まで（今の位置を含む）。
-    FromStart = 1,
-    /// 2。行全体。
-    All = 2,
-}
-
-impl EraseInLine {
-    /// パラメーターの値。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 値に当たる範囲。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            0 => Some(Self::ToEnd),
-            1 => Some(Self::FromStart),
-            2 => Some(Self::All),
-            _ => None,
-        }
+number_enum! {
+    /// EL のパラメーター（ECMA-48 8.3.41）。
+    #[non_exhaustive]
+    pub enum EraseInLine {
+        /// 0。今の位置から行の終わりまで。
+        ToEnd = 0,
+        /// 1。行の始めから今の位置まで（今の位置を含む）。
+        FromStart = 1,
+        /// 2。行全体。
+        All = 2,
     }
 }
 
-/// TBC のパラメーター（ECMA-48 8.3.154）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum TabulationClear {
-    /// 0。今の位置の文字タブを消す。
-    CharacterAtActivePosition = 0,
-    /// 3。すべての文字タブを消す。
-    AllCharacter = 3,
-}
-
-impl TabulationClear {
-    /// パラメーターの値。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 値に当たる消し方。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            0 => Some(Self::CharacterAtActivePosition),
-            3 => Some(Self::AllCharacter),
-            _ => None,
-        }
+number_enum! {
+    /// TBC のパラメーター（ECMA-48 8.3.154）。
+    #[non_exhaustive]
+    pub enum TabulationClear {
+        /// 0。今の位置の文字タブを消す。
+        CharacterAtActivePosition = 0,
+        /// 3。すべての文字タブを消す。
+        AllCharacter = 3,
     }
 }
 
-/// DSR のパラメーター（ECMA-48 8.3.35）。報告と要求が同じ名前空間に入る。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum DeviceStatus {
-    /// 0。準備ができていて、異常は無い（報告）。
-    Ready = 0,
-    /// 5。DSR を要求する。
-    StatusRequest = 5,
-    /// 6。今の位置を CPR で報告するよう要求する。
-    PositionRequest = 6,
-}
-
-impl DeviceStatus {
-    /// パラメーターの値。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 値に当たる状態。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            0 => Some(Self::Ready),
-            5 => Some(Self::StatusRequest),
-            6 => Some(Self::PositionRequest),
-            _ => None,
-        }
+number_enum! {
+    /// DSR のパラメーター（ECMA-48 8.3.35）。報告と要求が同じ名前空間に入る。
+    #[non_exhaustive]
+    pub enum DeviceStatus {
+        /// 0。準備ができていて、異常は無い（報告）。
+        Ready = 0,
+        /// 5。DSR を要求する。
+        StatusRequest = 5,
+        /// 6。今の位置を CPR で報告するよう要求する。
+        PositionRequest = 6,
     }
 }
 
@@ -961,27 +879,27 @@ mod tests {
 
     #[test]
     fn parameter_values() {
-        check_numbers(|n| Mode::from_number(n).is_some(), &[4]);
-        check_numbers(
+        check_numbers::<Mode>(&[4]);
+        crate::test_support::check_number_set(
             |n| Sgr::from_param(n).is_some(),
             &[
                 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34,
                 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
             ],
         );
-        check_numbers(|n| EraseInPage::from_number(n).is_some(), &[0, 1, 2]);
-        check_numbers(|n| EraseInLine::from_number(n).is_some(), &[0, 1, 2]);
-        check_numbers(|n| TabulationClear::from_number(n).is_some(), &[0, 3]);
-        check_numbers(|n| DeviceStatus::from_number(n).is_some(), &[0, 5, 6]);
-        assert_eq!(Mode::from_number(4), Some(Mode::Irm));
-        assert_eq!(EraseInPage::from_number(2), Some(EraseInPage::All));
+        check_numbers::<EraseInPage>(&[0, 1, 2]);
+        check_numbers::<EraseInLine>(&[0, 1, 2]);
+        check_numbers::<TabulationClear>(&[0, 3]);
+        check_numbers::<DeviceStatus>(&[0, 5, 6]);
+        assert_eq!(Mode::try_from(4), Ok(Mode::Irm));
+        assert_eq!(EraseInPage::try_from(2), Ok(EraseInPage::All));
         assert_eq!(Sgr::from_param(38), Some(Sgr::ForegroundT416));
     }
 
     #[test]
     fn parameter_round_trip() {
         let x = Mode::Irm;
-        assert_eq!(Mode::from_number(x.number()), Some(x));
+        assert_eq!(Mode::try_from(u32::from(x)), Ok(x));
 
         for x in [
             Sgr::Default,
@@ -1010,23 +928,23 @@ mod tests {
             assert_eq!(Sgr::from_param(x.param()), Some(x));
         }
         for x in [EraseInPage::ToEnd, EraseInPage::FromStart, EraseInPage::All] {
-            assert_eq!(EraseInPage::from_number(x.number()), Some(x));
+            assert_eq!(EraseInPage::try_from(u32::from(x)), Ok(x));
         }
         for x in [EraseInLine::ToEnd, EraseInLine::FromStart, EraseInLine::All] {
-            assert_eq!(EraseInLine::from_number(x.number()), Some(x));
+            assert_eq!(EraseInLine::try_from(u32::from(x)), Ok(x));
         }
         for x in [
             TabulationClear::CharacterAtActivePosition,
             TabulationClear::AllCharacter,
         ] {
-            assert_eq!(TabulationClear::from_number(x.number()), Some(x));
+            assert_eq!(TabulationClear::try_from(u32::from(x)), Ok(x));
         }
         for x in [
             DeviceStatus::Ready,
             DeviceStatus::StatusRequest,
             DeviceStatus::PositionRequest,
         ] {
-            assert_eq!(DeviceStatus::from_number(x.number()), Some(x));
+            assert_eq!(DeviceStatus::try_from(u32::from(x)), Ok(x));
         }
     }
 

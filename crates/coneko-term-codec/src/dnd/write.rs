@@ -50,14 +50,14 @@ fn packet(
     payload: &[u8],
 ) {
     osc::write_start(out);
-    let _ = write!(out, "{}", KittyOsc::DragAndDrop.number());
+    let _ = write!(out, "{}", u32::from(KittyOsc::DragAndDrop));
     out.push(METADATA_END);
     out.push(MetadataKey::EventType.byte());
     out.push(KEY_VALUE_SEPARATOR);
     out.push(kind.byte());
     keys(out);
     if let Some(more) = more {
-        key(out, MetadataKey::More, more.number().into());
+        key(out, MetadataKey::More, u32::from(more).into());
     }
     if id != 0 {
         key(out, MetadataKey::Id, id.into());
@@ -274,7 +274,7 @@ pub fn write_drag_notice(out: &mut Vec<u8>, notice: DragNotice, id: u32) {
                 OfferEvent::ActionChanged,
                 Some((
                     MetadataKey::Operation,
-                    i64::from(op.map_or(DropOperation::None.number(), DndOperation::number)),
+                    i64::from(op.map_or(u32::from(DropOperation::None), DndOperation::number)),
                 )),
             ),
             DragNotice::Dropped => (OfferEvent::Dropped, None),
@@ -286,7 +286,7 @@ pub fn write_drag_notice(out: &mut Vec<u8>, notice: DragNotice, id: u32) {
                 };
                 (
                     OfferEvent::Finished,
-                    Some((MetadataKey::Y, i64::from(outcome.number()))),
+                    Some((MetadataKey::Y, i64::from(u32::from(outcome)))),
                 )
             }
             DragNotice::DataRequest(i) => (
@@ -294,7 +294,7 @@ pub fn write_drag_notice(out: &mut Vec<u8>, notice: DragNotice, id: u32) {
                 Some((MetadataKey::Y, i64::from(i))),
             ),
         };
-        key(out, MetadataKey::X, event.number().into());
+        key(out, MetadataKey::X, u32::from(event).into());
         if let Some((k, v)) = rest {
             key(out, k, v);
         }

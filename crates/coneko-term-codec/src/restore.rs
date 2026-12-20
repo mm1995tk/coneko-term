@@ -123,8 +123,8 @@ pub fn write_rendition(out: &mut Vec<u8>, attributes: impl IntoIterator<Item = A
             Attribute::Conceal => n(S::Concealed),
             Attribute::CrossedOut => n(S::CrossedOut),
             Attribute::NormalIntensity => n(S::NormalIntensity),
-            Attribute::NotBold => u64::from(kitty::Sgr::NotBold.param()),
-            Attribute::NotFaint => u64::from(kitty::Sgr::NotFaint.param()),
+            Attribute::NotBold => u64::from(u32::from(kitty::Sgr::NotBold)),
+            Attribute::NotFaint => u64::from(u32::from(kitty::Sgr::NotFaint)),
             Attribute::NotItalic => n(S::NotItalicized),
             Attribute::NotUnderlined => n(S::NotUnderlined),
             Attribute::NotBlinking => n(S::Steady),
@@ -150,8 +150,8 @@ pub fn write_rendition(out: &mut Vec<u8>, attributes: impl IntoIterator<Item = A
             Attribute::UnderlineColour(c) => {
                 write_colour_attribute(
                     out,
-                    u64::from(kitty::Sgr::UnderlineColour.param()),
-                    u64::from(kitty::Sgr::DefaultUnderlineColour.param()),
+                    u64::from(u32::from(kitty::Sgr::UnderlineColour)),
+                    u64::from(u32::from(kitty::Sgr::DefaultUnderlineColour)),
                     c,
                 );
                 continue;
@@ -167,11 +167,11 @@ fn underline_number(style: UnderlineStyle) -> Option<u32> {
     use kitty::UnderlineStyle as K;
     Some(match style {
         UnderlineStyle::Single => return None,
-        UnderlineStyle::None => K::None.number(),
-        UnderlineStyle::Double => K::Double.number(),
-        UnderlineStyle::Curly => K::Curly.number(),
-        UnderlineStyle::Dotted => K::Dotted.number(),
-        UnderlineStyle::Dashed => K::Dashed.number(),
+        UnderlineStyle::None => u32::from(K::None),
+        UnderlineStyle::Double => u32::from(K::Double),
+        UnderlineStyle::Curly => u32::from(K::Curly),
+        UnderlineStyle::Dotted => u32::from(K::Dotted),
+        UnderlineStyle::Dashed => u32::from(K::Dashed),
         UnderlineStyle::Other(v) => v,
     })
 }
@@ -183,7 +183,7 @@ fn write_colour_attribute(out: &mut Vec<u8>, set: u64, default: u64, colour: Col
         Colour::Indexed(i) => {
             for v in [
                 set,
-                u64::from(ColourSpecification::Indexed.number()),
+                u64::from(u32::from(ColourSpecification::Indexed)),
                 u64::from(i),
             ] {
                 write_decimal(out, v);
@@ -194,7 +194,7 @@ fn write_colour_attribute(out: &mut Vec<u8>, set: u64, default: u64, colour: Col
         Colour::Rgb(r, g, b) => {
             for v in [
                 set,
-                u64::from(ColourSpecification::Direct.number()),
+                u64::from(u32::from(ColourSpecification::Direct)),
                 u64::from(r),
                 u64::from(g),
                 u64::from(b),
@@ -221,7 +221,7 @@ pub fn write_clear_all_tabs(out: &mut Vec<u8>) {
     write_csi(
         out,
         ControlSequence::Tbc.key(),
-        [u64::from(TabulationClear::AllCharacter.number())],
+        [u64::from(u32::from(TabulationClear::AllCharacter))],
     );
 }
 
@@ -238,12 +238,12 @@ pub fn write_erase_characters(out: &mut Vec<u8>, n: u32) {
 /// DECSCUSR（`CSI n SP q`、1〜6）。
 pub fn write_cursor_style(out: &mut Vec<u8>, appearance: Appearance) {
     let n = match (appearance.shape, appearance.blinking) {
-        (Shape::Block, true) => dec::CursorStyle::BlinkingBlock.number(),
-        (Shape::Block, false) => dec::CursorStyle::SteadyBlock.number(),
-        (Shape::Underline, true) => dec::CursorStyle::BlinkingUnderline.number(),
-        (Shape::Underline, false) => dec::CursorStyle::SteadyUnderline.number(),
-        (Shape::Bar, true) => xterm::CursorStyle::BlinkingBar.number(),
-        (Shape::Bar, false) => xterm::CursorStyle::SteadyBar.number(),
+        (Shape::Block, true) => u32::from(dec::CursorStyle::BlinkingBlock),
+        (Shape::Block, false) => u32::from(dec::CursorStyle::SteadyBlock),
+        (Shape::Underline, true) => u32::from(dec::CursorStyle::BlinkingUnderline),
+        (Shape::Underline, false) => u32::from(dec::CursorStyle::SteadyUnderline),
+        (Shape::Bar, true) => u32::from(xterm::CursorStyle::BlinkingBar),
+        (Shape::Bar, false) => u32::from(xterm::CursorStyle::SteadyBar),
     };
     write_csi(out, dec::ControlSequence::Decscusr.key(), [u64::from(n)]);
 }
@@ -262,7 +262,7 @@ pub fn write_colour(out: &mut Vec<u8>, target: XtermTarget, colour: Rgb) {
     crate::osc::write_start(out);
     match target {
         XtermTarget::Palette(i) => {
-            write_decimal(out, u64::from(XtermOsc::ChangeColourNumber.number()));
+            write_decimal(out, u64::from(u32::from(XtermOsc::ChangeColourNumber)));
             out.push(SEPARATOR);
             write_decimal(out, u64::from(i));
         }
@@ -288,7 +288,7 @@ fn hex2(v: u8) -> [u8; 2] {
 /// シェル連携の印（`OSC 133 ; 印 BEL`）。
 pub fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
     crate::osc::write_start(out);
-    write_decimal(out, u64::from(FinaltermOsc::SemanticPrompt.number()));
+    write_decimal(out, u64::from(u32::from(FinaltermOsc::SemanticPrompt)));
     out.extend_from_slice(&[SEPARATOR, mark.byte()]);
     crate::osc::Terminator::Bel.write(out);
 }
@@ -297,13 +297,13 @@ pub fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
 /// キーは書かない。
 pub fn write_sized_text(out: &mut Vec<u8>, text: &SizedText<'_>) {
     crate::osc::write_start(out);
-    write_decimal(out, u64::from(KittyOsc::TextSizing.number()));
+    write_decimal(out, u64::from(u32::from(KittyOsc::TextSizing)));
     out.push(SEPARATOR);
     let fraction = [
         (MetadataKey::Numerator, u32::from(text.numerator)),
         (MetadataKey::Denominator, u32::from(text.denominator)),
-        (MetadataKey::VerticalAlignment, text.vertical.number()),
-        (MetadataKey::HorizontalAlignment, text.horizontal.number()),
+        (MetadataKey::VerticalAlignment, u32::from(text.vertical)),
+        (MetadataKey::HorizontalAlignment, u32::from(text.horizontal)),
     ];
     let size = [
         (MetadataKey::Scale, u32::from(text.scale)),

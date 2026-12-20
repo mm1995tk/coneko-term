@@ -185,195 +185,91 @@ impl ControlSequence {
     }
 }
 
-/// SM・RM の ANSI のモードのうち、ECMA-48 第 5 版に無く DEC が定義しているもの。
-///
-/// ECMA-48 第 5 版にあるものは [`crate::ecma48::Mode`] に置く。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum Mode {
-    /// LNM（20）。LF・VT・FF で左端にも戻る。ECMA-48 は第 5 版で削除した（7.2 の 20、付属書 F.5.2）。
-    /// VT100 の手引きが ANSI のモード 20 として定義する。
-    Lnm = 20,
-}
-
-impl Mode {
-    /// モードの番号。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 番号に当たるモード。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            20 => Some(Self::Lnm),
-            _ => None,
-        }
+number_enum! {
+    /// SM・RM の ANSI のモードのうち、ECMA-48 第 5 版に無く DEC が定義しているもの。
+    ///
+    /// ECMA-48 第 5 版にあるものは [`crate::ecma48::Mode`] に置く。
+    #[non_exhaustive]
+    pub enum Mode {
+        /// LNM（20）。LF・VT・FF で左端にも戻る。ECMA-48 は第 5 版で削除した（7.2 の 20、付属書 F.5.2）。
+        /// VT100 の手引きが ANSI のモード 20 として定義する。
+        Lnm = 20,
     }
 }
 
-/// DEC の私用のモード（`CSI ? Pm h` など）のうち、DEC が決めたもの。
-///
-/// 同じ名前空間の、ほかの出典の値は [`crate::xterm::PrivateMode`]・[`crate::contour::PrivateMode`]・
-/// [`crate::kitty::PrivateMode`] に置く。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum PrivateMode {
-    /// DECCKM（1）。カーソルキーをアプリケーションの形にする。
-    Decckm = 1,
-    /// DECOM（6）。カーソルの位置をスクロール範囲の左上から数える。
-    Decom = 6,
-    /// DECAWM（7）。右端で自動で折り返す。
-    Decawm = 7,
-    /// DECTCEM（25）。カーソルを表示する。
-    Dectcem = 25,
-    /// DECNKM（66）。キーパッドをアプリケーションの形にする（`ESC =`・`ESC >` と同じ状態）。
-    Decnkm = 66,
-}
-
-impl PrivateMode {
-    /// モードの番号。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 番号に当たるモード。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            1 => Some(Self::Decckm),
-            6 => Some(Self::Decom),
-            7 => Some(Self::Decawm),
-            25 => Some(Self::Dectcem),
-            66 => Some(Self::Decnkm),
-            _ => None,
-        }
+number_enum! {
+    /// DEC の私用のモード（`CSI ? Pm h` など）のうち、DEC が決めたもの。
+    ///
+    /// 同じ名前空間の、ほかの出典の値は [`crate::xterm::PrivateMode`]・[`crate::contour::PrivateMode`]・
+    /// [`crate::kitty::PrivateMode`] に置く。
+    #[non_exhaustive]
+    pub enum PrivateMode {
+        /// DECCKM（1）。カーソルキーをアプリケーションの形にする。
+        Decckm = 1,
+        /// DECOM（6）。カーソルの位置をスクロール範囲の左上から数える。
+        Decom = 6,
+        /// DECAWM（7）。右端で自動で折り返す。
+        Decawm = 7,
+        /// DECTCEM（25）。カーソルを表示する。
+        Dectcem = 25,
+        /// DECNKM（66）。キーパッドをアプリケーションの形にする（`ESC =`・`ESC >` と同じ状態）。
+        Decnkm = 66,
     }
 }
 
-/// DSR の DEC の私用の形（`CSI ? Ps n`）のパラメーター。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum PrivateDeviceStatus {
-    /// 6。カーソルの位置を DECXCPR で報告するよう要求する。
-    ExtendedPositionRequest = 6,
-}
-
-impl PrivateDeviceStatus {
-    /// パラメーターの値。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 値に当たる要求。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            6 => Some(Self::ExtendedPositionRequest),
-            _ => None,
-        }
+number_enum! {
+    /// DSR の DEC の私用の形（`CSI ? Ps n`）のパラメーター。
+    #[non_exhaustive]
+    pub enum PrivateDeviceStatus {
+        /// 6。カーソルの位置を DECXCPR で報告するよう要求する。
+        ExtendedPositionRequest = 6,
     }
 }
 
-/// DECRPM で報告するモードの状態。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-pub enum ModeStatus {
-    /// 0。そのモードを知らない。
-    NotRecognized = 0,
-    /// 1。立っている。
-    Set = 1,
-    /// 2。下りている。
-    Reset = 2,
-    /// 3。立ったままで変えられない。
-    PermanentlySet = 3,
-    /// 4。下りたままで変えられない。
-    PermanentlyReset = 4,
-}
-
-impl ModeStatus {
-    /// パラメーターの値。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 値に当たる状態。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            0 => Some(Self::NotRecognized),
-            1 => Some(Self::Set),
-            2 => Some(Self::Reset),
-            3 => Some(Self::PermanentlySet),
-            4 => Some(Self::PermanentlyReset),
-            _ => None,
-        }
+number_enum! {
+    /// DECRPM で報告するモードの状態。
+    pub enum ModeStatus {
+        /// 0。そのモードを知らない。
+        NotRecognized = 0,
+        /// 1。立っている。
+        Set = 1,
+        /// 2。下りている。
+        Reset = 2,
+        /// 3。立ったままで変えられない。
+        PermanentlySet = 3,
+        /// 4。下りたままで変えられない。
+        PermanentlyReset = 4,
     }
 }
 
-/// DECSCUSR のパラメーターのうち、DEC（VT520）が決めたもの。
-///
-/// 棒の形（5・6）は [`crate::xterm::CursorStyle`] に置く。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum CursorStyle {
-    /// 0。点滅するブロック（既定）。
-    Default = 0,
-    /// 1。点滅するブロック。
-    BlinkingBlock = 1,
-    /// 2。点滅しないブロック。
-    SteadyBlock = 2,
-    /// 3。点滅する下線。
-    BlinkingUnderline = 3,
-    /// 4。点滅しない下線。
-    SteadyUnderline = 4,
-}
-
-impl CursorStyle {
-    /// パラメーターの値。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 値に当たる形。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            0 => Some(Self::Default),
-            1 => Some(Self::BlinkingBlock),
-            2 => Some(Self::SteadyBlock),
-            3 => Some(Self::BlinkingUnderline),
-            4 => Some(Self::SteadyUnderline),
-            _ => None,
-        }
+number_enum! {
+    /// DECSCUSR のパラメーターのうち、DEC（VT520）が決めたもの。
+    ///
+    /// 棒の形（5・6）は [`crate::xterm::CursorStyle`] に置く。
+    #[non_exhaustive]
+    pub enum CursorStyle {
+        /// 0。点滅するブロック（既定）。
+        Default = 0,
+        /// 1。点滅するブロック。
+        BlinkingBlock = 1,
+        /// 2。点滅しないブロック。
+        SteadyBlock = 2,
+        /// 3。点滅する下線。
+        BlinkingUnderline = 3,
+        /// 4。点滅しない下線。
+        SteadyUnderline = 4,
     }
 }
 
-/// DECSACE のパラメーター。DECCARA・DECRARA が属性を変える範囲の形。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-pub enum AttributeChangeExtent {
-    /// 0。流れ（既定。1 と同じ）。
-    Default = 0,
-    /// 1。流れ。始めの位置から終わりの位置まで、行をまたいで続ける。
-    Stream = 1,
-    /// 2。矩形。
-    Rectangle = 2,
-}
-
-impl AttributeChangeExtent {
-    /// パラメーターの値。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 値に当たる形。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            0 => Some(Self::Default),
-            1 => Some(Self::Stream),
-            2 => Some(Self::Rectangle),
-            _ => None,
-        }
+number_enum! {
+    /// DECSACE のパラメーター。DECCARA・DECRARA が属性を変える範囲の形。
+    pub enum AttributeChangeExtent {
+        /// 0。流れ（既定。1 と同じ）。
+        Default = 0,
+        /// 1。流れ。始めの位置から終わりの位置まで、行をまたいで続ける。
+        Stream = 1,
+        /// 2。矩形。
+        Rectangle = 2,
     }
 }
 
@@ -506,25 +402,19 @@ mod tests {
 
     #[test]
     fn parameter_values() {
-        check_numbers(|n| Mode::from_number(n).is_some(), &[20]);
-        check_numbers(
-            |n| PrivateMode::from_number(n).is_some(),
-            &[1, 6, 7, 25, 66],
-        );
-        check_numbers(|n| PrivateDeviceStatus::from_number(n).is_some(), &[6]);
-        check_numbers(|n| ModeStatus::from_number(n).is_some(), &[0, 1, 2, 3, 4]);
-        check_numbers(|n| CursorStyle::from_number(n).is_some(), &[0, 1, 2, 3, 4]);
-        check_numbers(
-            |n| AttributeChangeExtent::from_number(n).is_some(),
-            &[0, 1, 2],
-        );
-        assert_eq!(Mode::from_number(20), Some(Mode::Lnm));
+        check_numbers::<Mode>(&[20]);
+        check_numbers::<PrivateMode>(&[1, 6, 7, 25, 66]);
+        check_numbers::<PrivateDeviceStatus>(&[6]);
+        check_numbers::<ModeStatus>(&[0, 1, 2, 3, 4]);
+        check_numbers::<CursorStyle>(&[0, 1, 2, 3, 4]);
+        check_numbers::<AttributeChangeExtent>(&[0, 1, 2]);
+        assert_eq!(Mode::try_from(20), Ok(Mode::Lnm));
     }
 
     #[test]
     fn parameter_round_trip() {
         let x = Mode::Lnm;
-        assert_eq!(Mode::from_number(x.number()), Some(x));
+        assert_eq!(Mode::try_from(u32::from(x)), Ok(x));
 
         for x in [
             PrivateMode::Decckm,
@@ -533,10 +423,10 @@ mod tests {
             PrivateMode::Dectcem,
             PrivateMode::Decnkm,
         ] {
-            assert_eq!(PrivateMode::from_number(x.number()), Some(x));
+            assert_eq!(PrivateMode::try_from(u32::from(x)), Ok(x));
         }
         let x = PrivateDeviceStatus::ExtendedPositionRequest;
-        assert_eq!(PrivateDeviceStatus::from_number(x.number()), Some(x));
+        assert_eq!(PrivateDeviceStatus::try_from(u32::from(x)), Ok(x));
 
         for x in [
             ModeStatus::NotRecognized,
@@ -545,7 +435,7 @@ mod tests {
             ModeStatus::PermanentlySet,
             ModeStatus::PermanentlyReset,
         ] {
-            assert_eq!(ModeStatus::from_number(x.number()), Some(x));
+            assert_eq!(ModeStatus::try_from(u32::from(x)), Ok(x));
         }
         for x in [
             CursorStyle::Default,
@@ -554,14 +444,14 @@ mod tests {
             CursorStyle::BlinkingUnderline,
             CursorStyle::SteadyUnderline,
         ] {
-            assert_eq!(CursorStyle::from_number(x.number()), Some(x));
+            assert_eq!(CursorStyle::try_from(u32::from(x)), Ok(x));
         }
         for x in [
             AttributeChangeExtent::Default,
             AttributeChangeExtent::Stream,
             AttributeChangeExtent::Rectangle,
         ] {
-            assert_eq!(AttributeChangeExtent::from_number(x.number()), Some(x));
+            assert_eq!(AttributeChangeExtent::try_from(u32::from(x)), Ok(x));
         }
     }
 }

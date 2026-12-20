@@ -88,14 +88,10 @@ impl<'a, K: Key> Keys<'a, K> {
             .transpose()
     }
 
-    fn numbered<T>(
-        self,
-        key: K,
-        from: fn(u32) -> Option<T>,
-    ) -> Result<Option<Numbered<T>>, InvalidValue> {
+    fn numbered<T: TryFrom<u32>>(self, key: K) -> Result<Option<Numbered<T>>, InvalidValue> {
         Ok(self
             .number(key)?
-            .map(|n| from(n).map_or(Numbered::Other(n), Numbered::Known)))
+            .map(|n| T::try_from(n).map_or(Numbered::Other(n), Numbered::Known)))
     }
 
     fn letter<T>(self, key: K, from: fn(u8) -> Option<T>) -> Result<Option<T>, InvalidValue> {
@@ -120,43 +116,40 @@ impl Keys<'_, TransmissionKey> {
 
     /// `f`。データの形式。
     pub fn format(self) -> Result<Option<Numbered<Format>>, InvalidValue> {
-        self.numbered(TransmissionKey::Format, Format::from_number)
+        self.numbered(TransmissionKey::Format)
     }
 }
 
 impl Keys<'_, DisplayKey> {
     /// `C`。カーソルの動かし方。
     pub fn cursor_movement(self) -> Result<Option<Numbered<CursorMovement>>, InvalidValue> {
-        self.numbered(DisplayKey::CursorMovement, CursorMovement::from_number)
+        self.numbered(DisplayKey::CursorMovement)
     }
 
     /// `U`。配置の種類。
     pub fn placement_kind(self) -> Result<Option<Numbered<PlacementKind>>, InvalidValue> {
-        self.numbered(DisplayKey::PlacementKind, PlacementKind::from_number)
+        self.numbered(DisplayKey::PlacementKind)
     }
 }
 
 impl Keys<'_, FrameKey> {
     /// `X`。画素の合わせ方。
     pub fn composition_mode(self) -> Result<Option<Numbered<CompositionMode>>, InvalidValue> {
-        self.numbered(FrameKey::CompositionMode, CompositionMode::from_number)
+        self.numbered(FrameKey::CompositionMode)
     }
 }
 
 impl Keys<'_, CompositionKey> {
     /// `C`。画素の合わせ方。
     pub fn composition_mode(self) -> Result<Option<Numbered<CompositionMode>>, InvalidValue> {
-        self.numbered(
-            CompositionKey::CompositionMode,
-            CompositionMode::from_number,
-        )
+        self.numbered(CompositionKey::CompositionMode)
     }
 }
 
 impl Keys<'_, AnimationKey> {
     /// `s`。再生の状態。
     pub fn state(self) -> Result<Option<Numbered<AnimationState>>, InvalidValue> {
-        self.numbered(AnimationKey::State, AnimationState::from_number)
+        self.numbered(AnimationKey::State)
     }
 }
 

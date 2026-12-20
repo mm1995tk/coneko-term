@@ -62,11 +62,11 @@ impl KeyboardFlagStack {
     pub fn modify(&mut self, flags: u32, mode: u32) {
         let flags = flags & SUPPORTED;
         let cur = self.flags();
-        let new = match SetMode::from_number(mode) {
-            Some(SetMode::Replace) => flags,
-            Some(SetMode::Set) => cur | flags,
-            Some(SetMode::Reset) => cur & !flags,
-            None => return,
+        let new = match SetMode::try_from(mode) {
+            Ok(SetMode::Replace) => flags,
+            Ok(SetMode::Set) => cur | flags,
+            Ok(SetMode::Reset) => cur & !flags,
+            Err(_) => return,
         };
         match self.stack.last_mut() {
             Some(top) => *top = new,
@@ -84,7 +84,7 @@ pub(super) fn keyboard(
     match command.function {
         Function::Push { flags } => stack.push(flags),
         Function::Pop { count } => stack.pop(count as usize),
-        Function::Set { flags, mode } => stack.modify(flags, mode.number()),
+        Function::Set { flags, mode } => stack.modify(flags, u32::from(mode)),
         Function::Query => {
             let flags = stack.flags();
             sink.reply_with(|out| keyboard::write_flags(out, flags));

@@ -118,7 +118,6 @@ number_enum! {
         /// 2。重大。
         Critical = 2,
     }
-    "急ぎ具合"
 }
 
 number_enum! {
@@ -129,7 +128,6 @@ number_enum! {
         /// 1。base64 の UTF-8。
         Base64 = 1,
     }
-    "書き方"
 }
 
 number_enum! {
@@ -140,7 +138,6 @@ number_enum! {
         /// 1。これで終わり。
         Complete = 1,
     }
-    "塊の終わりの印"
 }
 
 number_enum! {
@@ -151,7 +148,6 @@ number_enum! {
         /// 1。知らせる。
         On = 1,
     }
-    "閉じたことの知らせ"
 }
 
 /// `w` の最小。

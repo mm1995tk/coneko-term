@@ -40,9 +40,9 @@ pub enum Scope {
 
 impl Scope {
     fn from_number(n: u32) -> Self {
-        match ecma48::TabulationClear::from_number(n) {
-            Some(ecma48::TabulationClear::CharacterAtActivePosition) => Self::AtCursor,
-            Some(ecma48::TabulationClear::AllCharacter) => Self::All,
+        match ecma48::TabulationClear::try_from(n) {
+            Ok(ecma48::TabulationClear::CharacterAtActivePosition) => Self::AtCursor,
+            Ok(ecma48::TabulationClear::AllCharacter) => Self::All,
             _ => Self::Other(n),
         }
     }

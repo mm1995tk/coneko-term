@@ -19,7 +19,7 @@ pub fn write_query_reply(
     write_osc_start(out);
     // Vec への書き込みは失敗しない
     let _ = match target {
-        XtermTarget::Palette(i) => write!(out, "{};{i};", XtermOsc::ChangeColourNumber.number()),
+        XtermTarget::Palette(i) => write!(out, "{};{i};", u32::from(XtermOsc::ChangeColourNumber)),
         XtermTarget::Dynamic(d) => write!(out, "{};", d.number()),
     };
     let [r, g, b] = colour.map(|c| u16::from(c) * 0x101);
@@ -49,7 +49,7 @@ impl<'o> ControlReply<'o> {
     fn item(&mut self) {
         if self.items == 0 {
             write_osc_start(self.out);
-            let _ = write!(self.out, "{};", KittyOsc::ColourControl.number());
+            let _ = write!(self.out, "{};", u32::from(KittyOsc::ColourControl));
         } else {
             self.out.push(KEY_SEPARATOR);
         }

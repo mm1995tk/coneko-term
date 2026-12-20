@@ -27,7 +27,7 @@ impl Function {
             Function::IconName => XtermOsc::IconName,
             Function::WindowTitle => XtermOsc::WindowTitle,
         }
-        .number()
+        .into()
     }
 }
 
@@ -76,7 +76,7 @@ impl<'a> Command<'a> {
 /// （`02` のような先頭が `0` の 2 桁以上のものも `None`）。
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
-    let function = match XtermOsc::from_number(osc::number(osc::split(data).0)?)? {
+    let function = match XtermOsc::try_from(osc::number(osc::split(data).0)?).ok()? {
         XtermOsc::IconNameAndWindowTitle => Function::IconNameAndWindowTitle,
         XtermOsc::IconName => Function::IconName,
         XtermOsc::WindowTitle => Function::WindowTitle,

@@ -109,54 +109,31 @@ impl Report {
     }
 }
 
-/// kitty が決めた OSC の番号。
-///
-/// 終わりは ST のほか、xterm の慣習で BEL も使う。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum OperatingSystemCommand {
-    /// 21。色を決める・問い合わせる（[`colour`]）。
-    ColourControl = 21,
-    /// 22。マウスのポインターの形を決める・問い合わせる（[`pointer_shape`]）。
-    PointerShape = 22,
-    /// 66。大きさを変えた字を書く（[`text_sizing`]）。
-    TextSizing = 66,
-    /// 72。ドラッグとドロップ（[`dnd`]）。
-    DragAndDrop = 72,
-    /// 99。デスクトップの通知（[`notification`]）。
-    Notification = 99,
-    /// 5113。ファイルの転送（[`file_transfer`]）。
-    FileTransfer = 5113,
-    /// 5522。クリップボード（[`clipboard`]）。
-    Clipboard = 5522,
-    /// 30001。色を積む（kitty の文書「Saving and restoring colors」）。本文は持たない。xterm の
-    /// XTPUSHCOLORS（[`crate::xterm::ControlSequence::Xtpushcolors`]）と同じ働き。
-    PushColours = 30001,
-    /// 30101。積んだ色を戻す（同上）。本文は持たない。xterm の XTPOPCOLORS と同じ働き。
-    PopColours = 30101,
-}
-
-impl OperatingSystemCommand {
-    /// Ps の番号。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 番号に当たるコマンド。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            21 => Some(Self::ColourControl),
-            22 => Some(Self::PointerShape),
-            66 => Some(Self::TextSizing),
-            72 => Some(Self::DragAndDrop),
-            99 => Some(Self::Notification),
-            5113 => Some(Self::FileTransfer),
-            5522 => Some(Self::Clipboard),
-            30001 => Some(Self::PushColours),
-            30101 => Some(Self::PopColours),
-            _ => None,
-        }
+number_enum! {
+    /// kitty が決めた OSC の番号。
+    ///
+    /// 終わりは ST のほか、xterm の慣習で BEL も使う。
+    #[non_exhaustive]
+    pub enum OperatingSystemCommand {
+        /// 21。色を決める・問い合わせる（[`colour`]）。
+        ColourControl = 21,
+        /// 22。マウスのポインターの形を決める・問い合わせる（[`pointer_shape`]）。
+        PointerShape = 22,
+        /// 66。大きさを変えた字を書く（[`text_sizing`]）。
+        TextSizing = 66,
+        /// 72。ドラッグとドロップ（[`dnd`]）。
+        DragAndDrop = 72,
+        /// 99。デスクトップの通知（[`notification`]）。
+        Notification = 99,
+        /// 5113。ファイルの転送（[`file_transfer`]）。
+        FileTransfer = 5113,
+        /// 5522。クリップボード（[`clipboard`]）。
+        Clipboard = 5522,
+        /// 30001。色を積む（kitty の文書「Saving and restoring colors」）。本文は持たない。xterm の
+        /// XTPUSHCOLORS（[`crate::xterm::ControlSequence::Xtpushcolors`]）と同じ働き。
+        PushColours = 30001,
+        /// 30101。積んだ色を戻す（同上）。本文は持たない。xterm の XTPOPCOLORS と同じ働き。
+        PopColours = 30101,
     }
 }
 
@@ -168,124 +145,56 @@ impl OperatingSystemCommand {
 /// 8〜11 のビットと同じ値。
 pub const MOUSE_LEAVE: u32 = 128;
 
-/// DEC の私用のモード（`CSI ? Pm h` など）のうち、kitty が決めたもの。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum PrivateMode {
-    /// 5522。クリップボードの貼り付けをイベントとして受ける（kitty の文書「Copying all data types to the clipboard」）。
-    ClipboardPasteEvents = 5522,
-}
-
-impl PrivateMode {
-    /// モードの番号。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 番号に当たるモード。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            5522 => Some(Self::ClipboardPasteEvents),
-            _ => None,
-        }
+number_enum! {
+    /// DEC の私用のモード（`CSI ? Pm h` など）のうち、kitty が決めたもの。
+    #[non_exhaustive]
+    pub enum PrivateMode {
+        /// 5522。クリップボードの貼り付けをイベントとして受ける（kitty の文書「Copying all data types to the clipboard」）。
+        ClipboardPasteEvents = 5522,
     }
 }
 
-/// SGR のパラメーターのうち、kitty が決めたもの。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum Sgr {
-    /// 58。下線の色を決める（kitty の文書「Colored and styled underlines」）。続く値は
-    /// [`crate::t416::ColourSpecification`]。
-    UnderlineColour = 58,
-    /// 59。下線の色を既定に戻す（同上）。
-    DefaultUnderlineColour = 59,
-    /// 221。太字だけをやめる（kitty の文書「Miscellaneous protocol extensions」）。
-    NotBold = 221,
-    /// 222。薄くするのだけをやめる（同上）。
-    NotFaint = 222,
-}
-
-impl Sgr {
-    /// パラメーターの値。
-    pub const fn param(self) -> u32 {
-        self as u32
-    }
-
-    /// パラメーターの値に当たる属性。ここで定義していない値なら `None`。
-    pub const fn from_param(param: u32) -> Option<Self> {
-        match param {
-            58 => Some(Self::UnderlineColour),
-            59 => Some(Self::DefaultUnderlineColour),
-            221 => Some(Self::NotBold),
-            222 => Some(Self::NotFaint),
-            _ => None,
-        }
+number_enum! {
+    /// SGR のパラメーターのうち、kitty が決めたもの。
+    #[non_exhaustive]
+    pub enum Sgr {
+        /// 58。下線の色を決める（kitty の文書「Colored and styled underlines」）。続く値は
+        /// [`crate::t416::ColourSpecification`]。
+        UnderlineColour = 58,
+        /// 59。下線の色を既定に戻す（同上）。
+        DefaultUnderlineColour = 59,
+        /// 221。太字だけをやめる（kitty の文書「Miscellaneous protocol extensions」）。
+        NotBold = 221,
+        /// 222。薄くするのだけをやめる（同上）。
+        NotFaint = 222,
     }
 }
 
-/// SGR 4 のサブパラメーター（`CSI 4:Ps m`）。下線の形（kitty の文書「Colored and styled underlines」）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum UnderlineStyle {
-    /// 0。下線なし。
-    None = 0,
-    /// 1。1 本線。
-    Straight = 1,
-    /// 2。二重線。
-    Double = 2,
-    /// 3。波線。
-    Curly = 3,
-    /// 4。点線。
-    Dotted = 4,
-    /// 5。破線。
-    Dashed = 5,
-}
-
-impl UnderlineStyle {
-    /// サブパラメーターの値。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 値に当たる形。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            0 => Some(Self::None),
-            1 => Some(Self::Straight),
-            2 => Some(Self::Double),
-            3 => Some(Self::Curly),
-            4 => Some(Self::Dotted),
-            5 => Some(Self::Dashed),
-            _ => None,
-        }
+number_enum! {
+    /// SGR 4 のサブパラメーター（`CSI 4:Ps m`）。下線の形（kitty の文書「Colored and styled underlines」）。
+    #[non_exhaustive]
+    pub enum UnderlineStyle {
+        /// 0。下線なし。
+        None = 0,
+        /// 1。1 本線。
+        Straight = 1,
+        /// 2。二重線。
+        Double = 2,
+        /// 3。波線。
+        Curly = 3,
+        /// 4。点線。
+        Dotted = 4,
+        /// 5。破線。
+        Dashed = 5,
     }
 }
 
-/// ED のパラメーターのうち、kitty が決めたもの。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum EraseInPage {
-    /// 22。画面の内容をスクロールバックへ移してから、画面全体を消す（kitty の文書「Miscellaneous protocol extensions」）。
-    ScrollbackThenAll = 22,
-}
-
-impl EraseInPage {
-    /// パラメーターの値。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 値に当たる範囲。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            22 => Some(Self::ScrollbackThenAll),
-            _ => None,
-        }
+number_enum! {
+    /// ED のパラメーターのうち、kitty が決めたもの。
+    #[non_exhaustive]
+    pub enum EraseInPage {
+        /// 22。画面の内容をスクロールバックへ移してから、画面全体を消す（kitty の文書「Miscellaneous protocol extensions」）。
+        ScrollbackThenAll = 22,
     }
 }
 
@@ -334,23 +243,20 @@ mod tests {
 
     #[test]
     fn parameter_values() {
-        check_numbers(|n| PrivateMode::from_number(n).is_some(), &[5522]);
-        check_numbers(|n| Sgr::from_param(n).is_some(), &[58, 59, 221, 222]);
-        check_numbers(
-            |n| UnderlineStyle::from_number(n).is_some(),
-            &[0, 1, 2, 3, 4, 5],
-        );
-        check_numbers(|n| EraseInPage::from_number(n).is_some(), &[22]);
+        check_numbers::<PrivateMode>(&[5522]);
+        check_numbers::<Sgr>(&[58, 59, 221, 222]);
+        check_numbers::<UnderlineStyle>(&[0, 1, 2, 3, 4, 5]);
+        check_numbers::<EraseInPage>(&[22]);
         assert_eq!(
-            EraseInPage::from_number(22),
-            Some(EraseInPage::ScrollbackThenAll)
+            EraseInPage::try_from(22),
+            Ok(EraseInPage::ScrollbackThenAll)
         );
     }
 
     #[test]
     fn parameter_round_trip() {
         let x = PrivateMode::ClipboardPasteEvents;
-        assert_eq!(PrivateMode::from_number(x.number()), Some(x));
+        assert_eq!(PrivateMode::try_from(u32::from(x)), Ok(x));
 
         for x in [
             Sgr::UnderlineColour,
@@ -358,7 +264,7 @@ mod tests {
             Sgr::NotBold,
             Sgr::NotFaint,
         ] {
-            assert_eq!(Sgr::from_param(x.param()), Some(x));
+            assert_eq!(Sgr::try_from(u32::from(x)), Ok(x));
         }
         for x in [
             UnderlineStyle::None,
@@ -368,21 +274,15 @@ mod tests {
             UnderlineStyle::Dotted,
             UnderlineStyle::Dashed,
         ] {
-            assert_eq!(UnderlineStyle::from_number(x.number()), Some(x));
+            assert_eq!(UnderlineStyle::try_from(u32::from(x)), Ok(x));
         }
         let x = EraseInPage::ScrollbackThenAll;
-        assert_eq!(EraseInPage::from_number(x.number()), Some(x));
+        assert_eq!(EraseInPage::try_from(u32::from(x)), Ok(x));
     }
 
     #[test]
     fn osc_numbers() {
         let numbers = [21, 22, 66, 72, 99, 5113, 5522, 30001, 30101];
-        check_numbers(
-            |n| OperatingSystemCommand::from_number(n).is_some(),
-            &numbers,
-        );
-        for n in numbers {
-            assert_eq!(OperatingSystemCommand::from_number(n).unwrap().number(), n);
-        }
+        check_numbers::<OperatingSystemCommand>(&numbers);
     }
 }

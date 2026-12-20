@@ -60,72 +60,42 @@ impl ControlSequence {
     }
 }
 
-/// DEC の私用のモード（`CSI ? Pm h` など）のうち、xterm の ctlseqs が決めたもの。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum PrivateMode {
-    /// 9。押したときだけマウスを報告する（X10）。
-    X10Mouse = 9,
-    /// 12。カーソルを点滅させる。元は AT&T 610。
-    BlinkingCursor = 12,
-    /// 45。逆向きの折り返し（XTREVWRAP）。DEC では同じ番号が DECGPCS。
-    ReverseWraparound = 45,
-    /// 47。代替画面を使う。DEC では同じ番号が DECGRPM。
-    AlternateScreen = 47,
-    /// 1000。押したときと離したときにマウスを報告する。
-    NormalMouse = 1000,
-    /// 1002。押したままの動きもマウスを報告する。
-    ButtonEventMouse = 1002,
-    /// 1003。すべての動きでマウスを報告する。
-    AnyEventMouse = 1003,
-    /// 1004。フォーカスの出入りを報告する。
-    FocusEvent = 1004,
-    /// 1005。マウスの報告を UTF-8 で書く。
-    Utf8Mouse = 1005,
-    /// 1006。マウスの報告を SGR の形で書く。
-    SgrMouse = 1006,
-    /// 1015。マウスの報告を urxvt の形で書く。元は urxvt。
-    UrxvtMouse = 1015,
-    /// 1016。マウスの報告をピクセル単位の SGR の形で書く。
-    SgrPixelsMouse = 1016,
-    /// 1047。代替画面を使う（戻るときに消す）。
-    AlternateScreenClear = 1047,
-    /// 1048。DECSC と同じくカーソルを保存する（下ろすと戻す）。
-    SaveCursor = 1048,
-    /// 1049。カーソルを保存して、消した代替画面に移る。
-    AlternateScreenSaveCursor = 1049,
-    /// 2004。貼り付けを括る（bracketed paste）。
-    BracketedPaste = 2004,
-}
-
-impl PrivateMode {
-    /// モードの番号。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 番号に当たるモード。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            9 => Some(Self::X10Mouse),
-            12 => Some(Self::BlinkingCursor),
-            45 => Some(Self::ReverseWraparound),
-            47 => Some(Self::AlternateScreen),
-            1000 => Some(Self::NormalMouse),
-            1002 => Some(Self::ButtonEventMouse),
-            1003 => Some(Self::AnyEventMouse),
-            1004 => Some(Self::FocusEvent),
-            1005 => Some(Self::Utf8Mouse),
-            1006 => Some(Self::SgrMouse),
-            1015 => Some(Self::UrxvtMouse),
-            1016 => Some(Self::SgrPixelsMouse),
-            1047 => Some(Self::AlternateScreenClear),
-            1048 => Some(Self::SaveCursor),
-            1049 => Some(Self::AlternateScreenSaveCursor),
-            2004 => Some(Self::BracketedPaste),
-            _ => None,
-        }
+number_enum! {
+    /// DEC の私用のモード（`CSI ? Pm h` など）のうち、xterm の ctlseqs が決めたもの。
+    #[non_exhaustive]
+    pub enum PrivateMode {
+        /// 9。押したときだけマウスを報告する（X10）。
+        X10Mouse = 9,
+        /// 12。カーソルを点滅させる。元は AT&T 610。
+        BlinkingCursor = 12,
+        /// 45。逆向きの折り返し（XTREVWRAP）。DEC では同じ番号が DECGPCS。
+        ReverseWraparound = 45,
+        /// 47。代替画面を使う。DEC では同じ番号が DECGRPM。
+        AlternateScreen = 47,
+        /// 1000。押したときと離したときにマウスを報告する。
+        NormalMouse = 1000,
+        /// 1002。押したままの動きもマウスを報告する。
+        ButtonEventMouse = 1002,
+        /// 1003。すべての動きでマウスを報告する。
+        AnyEventMouse = 1003,
+        /// 1004。フォーカスの出入りを報告する。
+        FocusEvent = 1004,
+        /// 1005。マウスの報告を UTF-8 で書く。
+        Utf8Mouse = 1005,
+        /// 1006。マウスの報告を SGR の形で書く。
+        SgrMouse = 1006,
+        /// 1015。マウスの報告を urxvt の形で書く。元は urxvt。
+        UrxvtMouse = 1015,
+        /// 1016。マウスの報告をピクセル単位の SGR の形で書く。
+        SgrPixelsMouse = 1016,
+        /// 1047。代替画面を使う（戻るときに消す）。
+        AlternateScreenClear = 1047,
+        /// 1048。DECSC と同じくカーソルを保存する（下ろすと戻す）。
+        SaveCursor = 1048,
+        /// 1049。カーソルを保存して、消した代替画面に移る。
+        AlternateScreenSaveCursor = 1049,
+        /// 2004。貼り付けを括る（bracketed paste）。
+        BracketedPaste = 2004,
     }
 }
 
@@ -160,114 +130,57 @@ impl Sgr {
     }
 }
 
-/// ED のパラメーターのうち、xterm の ctlseqs が決めたもの。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum EraseInPage {
-    /// 3。保存した行（スクロールバック）を消す。
-    SavedLines = 3,
-}
-
-impl EraseInPage {
-    /// パラメーターの値。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 値に当たる範囲。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            3 => Some(Self::SavedLines),
-            _ => None,
-        }
+number_enum! {
+    /// ED のパラメーターのうち、xterm の ctlseqs が決めたもの。
+    #[non_exhaustive]
+    pub enum EraseInPage {
+        /// 3。保存した行（スクロールバック）を消す。
+        SavedLines = 3,
     }
 }
 
-/// DECSCUSR のパラメーターのうち、xterm の ctlseqs が足したもの。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum CursorStyle {
-    /// 5。点滅する棒。
-    BlinkingBar = 5,
-    /// 6。点滅しない棒。
-    SteadyBar = 6,
-}
-
-impl CursorStyle {
-    /// パラメーターの値。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 値に当たる形。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            5 => Some(Self::BlinkingBar),
-            6 => Some(Self::SteadyBar),
-            _ => None,
-        }
+number_enum! {
+    /// DECSCUSR のパラメーターのうち、xterm の ctlseqs が足したもの。
+    #[non_exhaustive]
+    pub enum CursorStyle {
+        /// 5。点滅する棒。
+        BlinkingBar = 5,
+        /// 6。点滅しない棒。
+        SteadyBar = 6,
     }
 }
 
-/// OSC（`ESC ] Ps ; Pt ST`）の Ps のうち、xterm の ctlseqs が決めたもの。
-///
-/// 終わりは ECMA-48 の ST（[`crate::ecma48::C1::St`]）のほか、xterm の慣習で BEL
-/// （[`crate::ecma48::C0::Bel`]）も使う。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
-#[non_exhaustive]
-pub enum OperatingSystemCommand {
-    /// 0。アイコン名と窓の題名を変える。
-    IconNameAndWindowTitle = 0,
-    /// 1。アイコン名を変える。
-    IconName = 1,
-    /// 2。窓の題名を変える。
-    WindowTitle = 2,
-    /// 4。色の番号の色を変える（`4;c;spec`）。spec が [`QUERY`] なら問い合わせ。
-    ChangeColourNumber = 4,
-    /// 10。文字の前景の色を変える。続く指定は次の番号（11・12…）の色に当たる。
-    ChangeForegroundColour = 10,
-    /// 11。文字の背景の色を変える。続く指定は次の番号の色に当たる。
-    ChangeBackgroundColour = 11,
-    /// 12。カーソルの色を変える。続く指定は次の番号の色に当たる。
-    ChangeCursorColour = 12,
-    /// 52。選択（クリップボードなど）のデータを書く・問い合わせる（`52;Pc;Pd`）。Pc は [`Selection`]。
-    ManipulateSelectionData = 52,
-    /// 104。色の番号の色を既定に戻す。番号が無ければすべて。
-    ResetColourNumber = 104,
-    /// 110。文字の前景の色を既定に戻す。
-    ResetForegroundColour = 110,
-    /// 111。文字の背景の色を既定に戻す。
-    ResetBackgroundColour = 111,
-    /// 112。カーソルの色を既定に戻す。
-    ResetCursorColour = 112,
-}
-
-impl OperatingSystemCommand {
-    /// Ps の番号。
-    pub const fn number(self) -> u32 {
-        self as u32
-    }
-
-    /// 番号に当たるコマンド。ここで定義していない値なら `None`。
-    pub const fn from_number(number: u32) -> Option<Self> {
-        match number {
-            0 => Some(Self::IconNameAndWindowTitle),
-            1 => Some(Self::IconName),
-            2 => Some(Self::WindowTitle),
-            4 => Some(Self::ChangeColourNumber),
-            10 => Some(Self::ChangeForegroundColour),
-            11 => Some(Self::ChangeBackgroundColour),
-            12 => Some(Self::ChangeCursorColour),
-            52 => Some(Self::ManipulateSelectionData),
-            104 => Some(Self::ResetColourNumber),
-            110 => Some(Self::ResetForegroundColour),
-            111 => Some(Self::ResetBackgroundColour),
-            112 => Some(Self::ResetCursorColour),
-            _ => None,
-        }
+number_enum! {
+    /// OSC（`ESC ] Ps ; Pt ST`）の Ps のうち、xterm の ctlseqs が決めたもの。
+    ///
+    /// 終わりは ECMA-48 の ST（[`crate::ecma48::C1::St`]）のほか、xterm の慣習で BEL
+    /// （[`crate::ecma48::C0::Bel`]）も使う。
+    #[non_exhaustive]
+    pub enum OperatingSystemCommand {
+        /// 0。アイコン名と窓の題名を変える。
+        IconNameAndWindowTitle = 0,
+        /// 1。アイコン名を変える。
+        IconName = 1,
+        /// 2。窓の題名を変える。
+        WindowTitle = 2,
+        /// 4。色の番号の色を変える（`4;c;spec`）。spec が [`QUERY`] なら問い合わせ。
+        ChangeColourNumber = 4,
+        /// 10。文字の前景の色を変える。続く指定は次の番号（11・12…）の色に当たる。
+        ChangeForegroundColour = 10,
+        /// 11。文字の背景の色を変える。続く指定は次の番号の色に当たる。
+        ChangeBackgroundColour = 11,
+        /// 12。カーソルの色を変える。続く指定は次の番号の色に当たる。
+        ChangeCursorColour = 12,
+        /// 52。選択（クリップボードなど）のデータを書く・問い合わせる（`52;Pc;Pd`）。Pc は [`Selection`]。
+        ManipulateSelectionData = 52,
+        /// 104。色の番号の色を既定に戻す。番号が無ければすべて。
+        ResetColourNumber = 104,
+        /// 110。文字の前景の色を既定に戻す。
+        ResetForegroundColour = 110,
+        /// 111。文字の背景の色を既定に戻す。
+        ResetBackgroundColour = 111,
+        /// 112。カーソルの色を既定に戻す。
+        ResetCursorColour = 112,
     }
 }
 
@@ -367,7 +280,6 @@ number_enum! {
         /// 131。ボタン 11。
         Button11 = 131,
     }
-    "ボタン"
 }
 
 /// Cb の修飾キーのビット shift。
@@ -449,27 +361,23 @@ mod tests {
 
     #[test]
     fn parameter_values() {
-        check_numbers(
-            |n| PrivateMode::from_number(n).is_some(),
-            &[
-                9, 12, 45, 47, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 1047, 1048, 1049,
-                2004,
-            ],
-        );
-        check_numbers(
+        check_numbers::<PrivateMode>(&[
+            9, 12, 45, 47, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 1047, 1048, 1049, 2004,
+        ]);
+        crate::test_support::check_number_set(
             |n| Sgr::from_param(n).is_some(),
             &[
                 90, 91, 92, 93, 94, 95, 96, 97, 100, 101, 102, 103, 104, 105, 106, 107,
             ],
         );
-        check_numbers(|n| EraseInPage::from_number(n).is_some(), &[3]);
-        check_numbers(|n| CursorStyle::from_number(n).is_some(), &[5, 6]);
+        check_numbers::<EraseInPage>(&[3]);
+        check_numbers::<CursorStyle>(&[5, 6]);
         assert_eq!(
-            PrivateMode::from_number(1049),
-            Some(PrivateMode::AlternateScreenSaveCursor)
+            PrivateMode::try_from(1049),
+            Ok(PrivateMode::AlternateScreenSaveCursor)
         );
-        assert_eq!(EraseInPage::from_number(3), Some(EraseInPage::SavedLines));
-        assert_eq!(CursorStyle::from_number(5), Some(CursorStyle::BlinkingBar));
+        assert_eq!(EraseInPage::try_from(3), Ok(EraseInPage::SavedLines));
+        assert_eq!(CursorStyle::try_from(5), Ok(CursorStyle::BlinkingBar));
     }
 
     #[test]
@@ -492,13 +400,13 @@ mod tests {
             PrivateMode::AlternateScreenSaveCursor,
             PrivateMode::BracketedPaste,
         ] {
-            assert_eq!(PrivateMode::from_number(x.number()), Some(x));
+            assert_eq!(PrivateMode::try_from(u32::from(x)), Ok(x));
         }
         let x = EraseInPage::SavedLines;
-        assert_eq!(EraseInPage::from_number(x.number()), Some(x));
+        assert_eq!(EraseInPage::try_from(u32::from(x)), Ok(x));
 
         for x in [CursorStyle::BlinkingBar, CursorStyle::SteadyBar] {
-            assert_eq!(CursorStyle::from_number(x.number()), Some(x));
+            assert_eq!(CursorStyle::try_from(u32::from(x)), Ok(x));
         }
     }
 
@@ -536,13 +444,10 @@ mod tests {
             (MouseButton::Button11, 131),
         ];
         for (button, n) in all {
-            assert_eq!(button.number(), n);
-            assert_eq!(MouseButton::from_number(n), Some(button));
+            assert_eq!(u32::from(button), n);
+            assert_eq!(MouseButton::try_from(n), Ok(button));
         }
-        check_numbers(
-            |n| MouseButton::from_number(n).is_some(),
-            &[0, 1, 2, 3, 64, 65, 66, 67, 128, 129, 130, 131],
-        );
+        check_numbers::<MouseButton>(&[0, 1, 2, 3, 64, 65, 66, 67, 128, 129, 130, 131]);
     }
 
     #[test]
@@ -558,7 +463,7 @@ mod tests {
         }
         // 既定の書き方で、ボタン 8 を離したときの Cb（131）にオフセットを足すと 163
         assert_eq!(
-            (MouseButton::Button8.number() | MouseButton::Release.number()) + MOUSE_OFFSET,
+            (u32::from(MouseButton::Button8) | u32::from(MouseButton::Release)) + MOUSE_OFFSET,
             163
         );
     }
@@ -578,13 +483,7 @@ mod tests {
     #[test]
     fn osc_numbers() {
         let numbers = [0, 1, 2, 4, 10, 11, 12, 52, 104, 110, 111, 112];
-        check_numbers(
-            |n| OperatingSystemCommand::from_number(n).is_some(),
-            &numbers,
-        );
-        for n in numbers {
-            assert_eq!(OperatingSystemCommand::from_number(n).unwrap().number(), n);
-        }
+        check_numbers::<OperatingSystemCommand>(&numbers);
     }
 
     #[test]
@@ -607,8 +506,14 @@ mod tests {
 
     #[test]
     fn reset_colour_numbers() {
-        assert_eq!(OperatingSystemCommand::ResetForegroundColour.number(), 110);
-        assert_eq!(OperatingSystemCommand::ResetBackgroundColour.number(), 111);
-        assert_eq!(OperatingSystemCommand::ResetCursorColour.number(), 112);
+        assert_eq!(
+            u32::from(OperatingSystemCommand::ResetForegroundColour),
+            110
+        );
+        assert_eq!(
+            u32::from(OperatingSystemCommand::ResetBackgroundColour),
+            111
+        );
+        assert_eq!(u32::from(OperatingSystemCommand::ResetCursorColour), 112);
     }
 }

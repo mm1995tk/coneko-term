@@ -71,14 +71,14 @@ pub enum DndOperation {
 impl DndOperation {
     fn number(self) -> u32 {
         match self {
-            DndOperation::Copy => DropOperation::Copy.number(),
-            DndOperation::Move => DropOperation::Move.number(),
+            DndOperation::Copy => u32::from(DropOperation::Copy),
+            DndOperation::Move => u32::from(DropOperation::Move),
         }
     }
 
     /// `o` の値から。0（断った・決めていない）は `Some(None)`、知らない値は `None`。
     pub fn from_code(code: i32) -> Option<Option<DndOperation>> {
-        match DropOperation::from_number(u32::try_from(code).ok()?)? {
+        match DropOperation::try_from(u32::try_from(code).ok()?).ok()? {
             DropOperation::None => Some(None),
             DropOperation::Copy => Some(Some(DndOperation::Copy)),
             DropOperation::Move => Some(Some(DndOperation::Move)),
@@ -98,7 +98,7 @@ pub struct DndOperations {
 impl DndOperations {
     /// 仕様の数（1・2・3）から。0 や知らない値は `None`。
     pub fn from_bits(bits: u8) -> Option<DndOperations> {
-        Some(match OfferedOperations::from_number(u32::from(bits))? {
+        Some(match OfferedOperations::try_from(u32::from(bits)).ok()? {
             OfferedOperations::Copy => DndOperations {
                 copy: true,
                 r#move: false,
@@ -117,12 +117,12 @@ impl DndOperations {
     /// 仕様の数（1・2・3、どちらも許さないなら 0）。
     pub fn bits(self) -> u8 {
         let copy = if self.copy {
-            OfferedOperations::Copy.number()
+            u32::from(OfferedOperations::Copy)
         } else {
             0
         };
         let r#move = if self.r#move {
-            OfferedOperations::Move.number()
+            u32::from(OfferedOperations::Move)
         } else {
             0
         };
@@ -252,7 +252,7 @@ impl DragImageFormat {
     /// `y` の値から（省略は 0、字）。知らない値は `None`。
     pub fn from_code(code: Option<i32>) -> Option<DragImageFormat> {
         Some(
-            match ImageFormat::from_number(u32::try_from(code.unwrap_or(0)).ok()?)? {
+            match ImageFormat::try_from(u32::try_from(code.unwrap_or(0)).ok()?).ok()? {
                 ImageFormat::Text => DragImageFormat::Text,
                 ImageFormat::Rgb => DragImageFormat::Rgb,
                 ImageFormat::Rgba => DragImageFormat::Rgba,

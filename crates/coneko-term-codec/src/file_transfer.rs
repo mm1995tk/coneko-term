@@ -167,7 +167,7 @@ pub struct Command<'a> {
 impl<'a> Command<'a> {
     /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
     pub fn number(self) -> u32 {
-        KittyOsc::FileTransfer.number()
+        u32::from(KittyOsc::FileTransfer)
     }
 
     /// OSC の中身全部（`ESC ]` の後から終端の前まで）。
@@ -364,7 +364,7 @@ impl<'a> Fields<'a> {
     fn start(&self, id: &'a str) -> Option<Start<'a>> {
         let quiet = match self.q {
             None => Quiet::Verbose,
-            Some(q) => Quiet::from_number(osc::number(q.as_bytes())?)?,
+            Some(q) => Quiet::try_from(osc::number(q.as_bytes())?).ok()?,
         };
         Some(Start {
             id,
@@ -428,7 +428,7 @@ struct Packet<'o> {
 impl<'o> Packet<'o> {
     fn new(out: &'o mut Vec<u8>, action: Action, id: &str) -> Packet<'o> {
         osc::write_start(out);
-        let _ = write!(out, "{}", KittyOsc::FileTransfer.number());
+        let _ = write!(out, "{}", u32::from(KittyOsc::FileTransfer));
         let mut p = Packet { out };
         p.raw(Key::Action, action.name().as_bytes());
         p.safe(Key::Id, Some(id));
@@ -571,7 +571,7 @@ pub fn write_data(out: &mut Vec<u8>, id: &str, file_id: &str, bytes: &[u8], last
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
-    (KittyOsc::from_number(number) == Some(KittyOsc::FileTransfer)).then_some(Command {
+    (KittyOsc::try_from(number) == Ok(KittyOsc::FileTransfer)).then_some(Command {
         data,
         terminator: Terminator::from_bell(bell_terminated),
     })

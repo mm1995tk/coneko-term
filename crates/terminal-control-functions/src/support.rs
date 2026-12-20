@@ -33,12 +33,11 @@ macro_rules! byte_enum {
     };
 }
 
-/// 数で表す値の型を作る。`number()` と `from_number()` を持たせる。
+/// 数で表す値の型と、u32 との双方向の変換を作る。
 macro_rules! number_enum {
     (
         $(#[$meta:meta])*
         pub enum $name:ident { $($(#[$vmeta:meta])* $variant:ident = $number:literal,)* }
-        $what:literal
     ) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -47,17 +46,19 @@ macro_rules! number_enum {
             $($(#[$vmeta])* $variant = $number,)*
         }
 
-        impl $name {
-            #[doc = concat!($what, "の値。")]
-            pub const fn number(self) -> u32 {
-                self as u32
+        impl From<$name> for u32 {
+            fn from(value: $name) -> Self {
+                value as u32
             }
+        }
 
-            #[doc = concat!("値に当たる", $what, "。ここで定義していない値なら `None`。")]
-            pub const fn from_number(number: u32) -> Option<Self> {
+        impl TryFrom<u32> for $name {
+            type Error = u32;
+
+            fn try_from(number: u32) -> Result<Self, Self::Error> {
                 match number {
-                    $($number => Some(Self::$variant),)*
-                    _ => None,
+                    $($number => Ok(Self::$variant),)*
+                    _ => Err(number),
                 }
             }
         }

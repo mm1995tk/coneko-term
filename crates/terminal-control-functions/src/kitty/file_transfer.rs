@@ -127,7 +127,6 @@ number_enum! {
         /// 2。誤りも省く。
         Silent = 2,
     }
-    "返答の抑え方"
 }
 
 name_enum! {

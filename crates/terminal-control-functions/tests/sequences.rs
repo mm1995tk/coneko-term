@@ -174,64 +174,69 @@ fn osc_sequences() {
     use finalterm::PromptMark as M;
     use xterm::OperatingSystemCommand as X;
     let cases: &[(u32, &[u8], End, &[u8])] = &[
-        (X::WindowTitle.number(), b"u", End::Bel, b"\x1b]2;u\x07"),
-        (X::IconName.number(), b"icon", End::St, b"\x1b]1;icon\x1b\\"),
+        (u32::from(X::WindowTitle), b"u", End::Bel, b"\x1b]2;u\x07"),
         (
-            X::IconNameAndWindowTitle.number(),
+            u32::from(X::IconName),
+            b"icon",
+            End::St,
+            b"\x1b]1;icon\x1b\\",
+        ),
+        (
+            u32::from(X::IconNameAndWindowTitle),
             b"title",
             End::Bel,
             b"\x1b]0;title\x07",
         ),
         (
-            X::ChangeColourNumber.number(),
+            u32::from(X::ChangeColourNumber),
             b"1;?",
             End::Bel,
             b"\x1b]4;1;?\x07",
         ),
         (
-            X::ChangeColourNumber.number(),
+            u32::from(X::ChangeColourNumber),
             b"1;?",
             End::St,
             b"\x1b]4;1;?\x1b\\",
         ),
         (
-            X::ChangeForegroundColour.number(),
+            u32::from(X::ChangeForegroundColour),
             b"?;?",
             End::Bel,
             b"\x1b]10;?;?\x07",
         ),
         (
-            X::ChangeBackgroundColour.number(),
+            u32::from(X::ChangeBackgroundColour),
             b"?",
             End::St,
             b"\x1b]11;?\x1b\\",
         ),
         (
-            X::ChangeCursorColour.number(),
+            u32::from(X::ChangeCursorColour),
             b"?",
             End::Bel,
             b"\x1b]12;?\x07",
         ),
         (
-            X::ResetColourNumber.number(),
+            u32::from(X::ResetColourNumber),
             b"1",
             End::Bel,
             b"\x1b]104;1\x07",
         ),
         (
-            X::ManipulateSelectionData.number(),
+            u32::from(X::ManipulateSelectionData),
             b"c;aGk=",
             End::Bel,
             b"\x1b]52;c;aGk=\x07",
         ),
         (
-            finalterm::OperatingSystemCommand::SemanticPrompt.number(),
+            u32::from(finalterm::OperatingSystemCommand::SemanticPrompt),
             &[M::PromptStart.byte()],
             End::Bel,
             b"\x1b]133;A\x07",
         ),
         (
-            finalterm::OperatingSystemCommand::SemanticPrompt.number(),
+            u32::from(finalterm::OperatingSystemCommand::SemanticPrompt),
             &[M::CommandExecuted.byte()],
             End::St,
             b"\x1b]133;C\x1b\\",
@@ -251,7 +256,7 @@ fn osc_sequences() {
 
     // 本文を省略した場合は区切りのセミコロンも省く。
     let mut bytes = vec![C0::Esc.byte(), C1::Osc.esc_final()];
-    bytes.extend_from_slice(X::ResetForegroundColour.number().to_string().as_bytes());
+    bytes.extend_from_slice(u32::from(X::ResetForegroundColour).to_string().as_bytes());
     bytes.push(C0::Bel.byte());
     assert_eq!(bytes, b"\x1b]110\x07");
 }
