@@ -161,3 +161,72 @@ pub const fn is_safe_string_byte(byte: u8) -> bool {
 
 /// 整数のキー（`mod`・`prm`・`sz`）で「指定なし」を表す値。省略したときもこの値として読む。
 pub const UNSPECIFIED: i64 = -1;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_names;
+    use crate::test_support::check_numbers;
+
+    #[test]
+    fn numbers_match_the_fixed_lists() {
+        check_numbers::<Quiet>(&[0, 1, 2]);
+    }
+
+    #[test]
+    fn names_match_the_fixed_lists() {
+        check_names(
+            &[
+                "ac", "zip", "ft", "tt", "id", "fid", "pw", "q", "mod", "prm", "sz", "n", "st",
+                "pr", "d",
+            ],
+            &["action", "size", "mtime"],
+            |b| Key::try_from(b).map(Key::name),
+        );
+        check_names(
+            &[
+                "send", "file", "data", "end_data", "receive", "cancel", "status", "finish",
+            ],
+            &["end", "end-data", "recv"],
+            |b| Action::try_from(b).map(Action::name),
+        );
+        check_names(&["none", "zlib"], &["gzip", "deflate", "raw"], |b| {
+            Compression::try_from(b).map(Compression::name)
+        });
+        check_names(
+            &["regular", "directory", "symlink", "link"],
+            &["file", "dir", "hardlink"],
+            |b| FileType::try_from(b).map(FileType::name),
+        );
+        check_names(&["simple", "rsync"], &["direct", "delta", "stream"], |b| {
+            TransmissionType::try_from(b).map(TransmissionType::name)
+        });
+        check_names(
+            &["OK", "STARTED", "PROGRESS", "CANCELED"],
+            &["CANCELLED", "DONE", "ERROR"],
+            |b| Status::try_from(b).map(Status::name),
+        );
+    }
+
+    #[test]
+    fn spec_constants() {
+        assert_eq!(KEY_SEPARATOR, b';');
+        assert_eq!(KEY_VALUE_SEPARATOR, b'=');
+        assert_eq!(ERROR_SEPARATOR, b':');
+        assert_eq!(MAX_CHUNK_BYTES, 4096);
+        assert_eq!(MAX_PATH_COMPONENT_BYTES, 255);
+        assert_eq!(MAX_PATH_BYTES, 4096);
+        assert_eq!(UNSPECIFIED, -1);
+    }
+
+    #[test]
+    fn byte_predicates_match_literal_sets() {
+        for b in 0..=u8::MAX {
+            assert_eq!(
+                is_safe_string_byte(b),
+                b.is_ascii_alphanumeric() || b"_:./@-".contains(&b),
+                "{b}"
+            );
+        }
+    }
+}

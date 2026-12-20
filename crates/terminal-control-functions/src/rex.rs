@@ -142,11 +142,72 @@ pub const fn is_segment_byte(byte: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::check_names;
     use crate::test_support::check_numbers;
 
     #[test]
     fn osc_numbers() {
         let numbers = [7501];
         check_numbers::<OperatingSystemCommand>(&numbers);
+    }
+
+    #[test]
+    fn names_match_the_fixed_lists() {
+        check_names(
+            &["state", "id", "kind", "progress", "app", "title", "msg"],
+            &["status", "message", "application"],
+            |b| Key::try_from(b).map(Key::name),
+        );
+        check_names(&["states", "kinds"], &["state", "kind", "apps"], |b| {
+            ReplyKey::try_from(b).map(ReplyKey::name)
+        });
+        check_names(
+            &["idle", "working", "done", "blocked", "error", "clear"],
+            &["running", "finished", "waiting"],
+            |b| State::try_from(b).map(State::name),
+        );
+        check_names(
+            &["permission", "question", "auth"],
+            &["authentication", "approval", "prompt"],
+            |b| Kind::try_from(b).map(Kind::name),
+        );
+    }
+
+    #[test]
+    fn spec_constants() {
+        assert_eq!(KEY_SEPARATOR, b':');
+        assert_eq!(KEY_VALUE_SEPARATOR, b'=');
+        assert_eq!(ID_SEGMENT_SEPARATOR, b'/');
+        assert_eq!(LIST_SEPARATOR, b',');
+        assert_eq!(QUERY, b'?');
+        assert_eq!(MAX_PROGRESS, 100);
+        assert_eq!(MAX_SEQUENCE_BYTES, 4096);
+        assert_eq!(MAX_KEY_BYTES, 16);
+        assert_eq!(MAX_MESSAGE_ENCODED_BYTES, 2732);
+        assert_eq!(MAX_MESSAGE_DECODED_BYTES, 2048);
+        assert_eq!(MAX_TITLE_ENCODED_BYTES, 256);
+        assert_eq!(MAX_TITLE_DECODED_BYTES, 192);
+        assert_eq!(MAX_APP_BYTES, 32);
+        assert_eq!(MAX_ID_BYTES, 128);
+        assert_eq!(MAX_ID_SEGMENT_BYTES, 32);
+        assert_eq!(MAX_ID_DEPTH, 8);
+        assert_eq!(MAX_RECORDS, 256);
+        assert_eq!(MIN_RECORDS, 64);
+    }
+
+    #[test]
+    fn byte_predicates_match_literal_sets() {
+        for b in 0..=u8::MAX {
+            assert_eq!(
+                is_value_byte(b),
+                b.is_ascii_alphanumeric() || b"_.,+/=-".contains(&b),
+                "{b}"
+            );
+            assert_eq!(
+                is_segment_byte(b),
+                b.is_ascii_alphanumeric() || b"_.+-".contains(&b),
+                "{b}"
+            );
+        }
     }
 }

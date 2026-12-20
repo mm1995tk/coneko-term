@@ -230,3 +230,57 @@ pub const REMOTE_SOURCE_X: i32 = 1;
 
 /// ファイルの一覧の MIME の種類。遠くの機械からのドロップで、項目を 1 つずつ頼める（`t=r` の `y`）のはこの種類だけ。
 pub const URI_LIST_MIME: &str = "text/uri-list";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_numbers;
+    use crate::test_support::scan_bytes;
+
+    #[test]
+    fn bytes_match_the_fixed_lists() {
+        scan_bytes(b"tmioxyXY", |b| {
+            MetadataKey::from_byte(b).map(MetadataKey::byte)
+        });
+        scan_bytes(b"aAmMrRopPeEkq", |b| {
+            EventType::from_byte(b).map(EventType::byte)
+        });
+    }
+
+    #[test]
+    fn numbers_match_the_fixed_lists() {
+        check_numbers::<More>(&[0, 1]);
+        check_numbers::<DropOperation>(&[0, 1, 2]);
+        check_numbers::<OfferedOperations>(&[1, 2, 3]);
+        check_numbers::<ImageFormat>(&[0, 24, 32, 100]);
+        check_numbers::<OfferEvent>(&[1, 2, 3, 4, 5]);
+        check_numbers::<FinishOutcome>(&[0, 1]);
+        check_numbers::<OfferSwitch>(&[1, 2]);
+    }
+
+    #[test]
+    fn spec_constants() {
+        assert_eq!(METADATA_END, b';');
+        assert_eq!(KEY_SEPARATOR, b':');
+        assert_eq!(KEY_VALUE_SEPARATOR, b'=');
+        assert_eq!(MIME_SEPARATOR, b' ');
+        assert_eq!(OPACITY_SCALE, 1024);
+        assert_eq!(START_DRAG_X, -1);
+        assert_eq!(MAX_CHUNK_ENCODED_BYTES, 4096);
+        assert_eq!(MIN_PRESENT_CAPACITY, 67108864);
+        assert_eq!(ERROR_SEPARATOR, b':');
+        assert_eq!(ERROR_UNKNOWN, "EUNKNOWN");
+        assert_eq!(STATUS_OK, "OK");
+        assert_eq!(CANCEL_DRAG_Y, -1);
+        assert_eq!(LEFT_WINDOW, -1);
+        assert_eq!(ACCEPT_MACHINE_ID_X, 1);
+        assert_eq!(ENTRY_FILE, 0);
+        assert_eq!(ENTRY_SYMLINK, 1);
+        assert_eq!(ENTRY_SEPARATOR, 0x00);
+        assert_eq!(REMOTE_SOURCE_X, 1);
+        assert_eq!(URI_LIST_MIME, "text/uri-list");
+        assert_eq!(MACHINE_ID_VERSION, "1");
+        assert_eq!(MACHINE_ID_VERSION_SEPARATOR, b':');
+        assert_eq!(MACHINE_ID_HMAC_KEY, b"tty-dnd-protocol-machine-id");
+    }
+}

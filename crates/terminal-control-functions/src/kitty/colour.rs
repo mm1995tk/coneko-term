@@ -99,3 +99,129 @@ fn decimal_u8(digits: &[u8]) -> Option<u8> {
     }
     Some(value)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_names;
+
+    #[test]
+    fn names_match_the_fixed_lists() {
+        check_names(
+            &[
+                "foreground",
+                "background",
+                "selection_background",
+                "selection_foreground",
+                "cursor",
+                "cursor_text",
+                "visual_bell",
+            ],
+            &["Foreground", "fg", "transparent_background_color"],
+            |b| NamedColourKey::try_from(b).map(NamedColourKey::name),
+        );
+    }
+
+    #[test]
+    fn spec_constants() {
+        assert_eq!(KEY_SEPARATOR, b';');
+        assert_eq!(KEY_VALUE_SEPARATOR, b'=');
+        assert_eq!(QUERY, b'?');
+        assert_eq!(UNKNOWN_KEY, "unknown");
+        assert_eq!(MAX_PALETTE_INDEX, 255);
+        assert_eq!(
+            TRANSPARENT_BACKGROUND_PREFIX,
+            "transparent_background_color"
+        );
+        assert_eq!(TRANSPARENT_BACKGROUND_COUNT, 7);
+    }
+
+    #[test]
+    fn colour_keys_match_literal_values() {
+        let cases: &[(&[u8], ColourKey)] = &[
+            (b"foreground", ColourKey::Named(NamedColourKey::Foreground)),
+            (b"0", ColourKey::Palette(0)),
+            (b"255", ColourKey::Palette(255)),
+            (b"007", ColourKey::Palette(7)),
+            (b"0000000000255", ColourKey::Palette(255)),
+            (
+                b"transparent_background_color1",
+                ColourKey::TransparentBackground(1),
+            ),
+            (
+                b"transparent_background_color2",
+                ColourKey::TransparentBackground(2),
+            ),
+            (
+                b"transparent_background_color3",
+                ColourKey::TransparentBackground(3),
+            ),
+            (
+                b"transparent_background_color4",
+                ColourKey::TransparentBackground(4),
+            ),
+            (
+                b"transparent_background_color5",
+                ColourKey::TransparentBackground(5),
+            ),
+            (
+                b"transparent_background_color6",
+                ColourKey::TransparentBackground(6),
+            ),
+            (
+                b"transparent_background_color7",
+                ColourKey::TransparentBackground(7),
+            ),
+            (
+                b"transparent_background_color01",
+                ColourKey::TransparentBackground(1),
+            ),
+        ];
+        for &(bytes, expected) in cases {
+            assert_eq!(ColourKey::try_from(bytes), Ok(expected), "{bytes:?}");
+        }
+
+        let invalid: &[&[u8]] = &[
+            b"256",
+            b"1000",
+            b"",
+            b"-1",
+            b"+1",
+            b" 1",
+            b"1 ",
+            b"0x1",
+            b"99999999999999999999",
+            b"transparent_background_color0",
+            b"transparent_background_color8",
+            b"transparent_background_color",
+            b"transparent_background_color+1",
+            b"Transparent_background_color1",
+            b"transparent_background_color\xff",
+            b"foreground\xff",
+        ];
+        for &bytes in invalid {
+            assert_eq!(ColourKey::try_from(bytes), Err(bytes), "{bytes:?}");
+        }
+
+        for n in 0u32..=999 {
+            // 末尾から書き、先頭のゼロを付けない。
+            let mut digits = [0; 3];
+            let mut start = digits.len();
+            let mut remaining = n;
+            loop {
+                start -= 1;
+                digits[start] = b'0' + (remaining % 10) as u8;
+                remaining /= 10;
+                if remaining == 0 {
+                    break;
+                }
+            }
+            let expected = if n <= 255 {
+                Some(ColourKey::Palette(n as u8))
+            } else {
+                None
+            };
+            assert_eq!(ColourKey::try_from(&digits[start..]).ok(), expected, "{n}");
+        }
+    }
+}

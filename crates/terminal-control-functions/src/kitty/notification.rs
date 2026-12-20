@@ -176,3 +176,73 @@ pub const MAX_PAYLOAD_ENCODED_BYTES: usize = 4096;
 pub const fn is_identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'+' | b'.')
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::check_names;
+    use crate::test_support::check_numbers;
+    use crate::test_support::scan_bytes;
+
+    #[test]
+    fn bytes_match_the_fixed_lists() {
+        scan_bytes(b"acdefginopstuw", |b| {
+            MetadataKey::from_byte(b).map(MetadataKey::byte)
+        });
+    }
+
+    #[test]
+    fn numbers_match_the_fixed_lists() {
+        check_numbers::<Urgency>(&[0, 1, 2]);
+        check_numbers::<Encoding>(&[0, 1]);
+        check_numbers::<Done>(&[0, 1]);
+        check_numbers::<CloseReport>(&[0, 1]);
+    }
+
+    #[test]
+    fn names_match_the_fixed_lists() {
+        check_names(
+            &["title", "body", "close", "icon", "?", "alive", "buttons"],
+            &["query", "button", "message"],
+            |b| PayloadType::try_from(b).map(PayloadType::name),
+        );
+        check_names(
+            &["report", "focus"],
+            &["activate", "none", "dismiss"],
+            |b| Action::try_from(b).map(Action::name),
+        );
+        check_names(
+            &["always", "unfocused", "invisible"],
+            &["never", "focused", "visible"],
+            |b| Occasion::try_from(b).map(Occasion::name),
+        );
+    }
+
+    #[test]
+    fn spec_constants() {
+        assert_eq!(METADATA_END, b';');
+        assert_eq!(KEY_SEPARATOR, b':');
+        assert_eq!(KEY_VALUE_SEPARATOR, b'=');
+        assert_eq!(LIST_SEPARATOR, b',');
+        assert_eq!(BUTTON_SEPARATOR, '\u{2028}');
+        assert_eq!(ACTION_DISABLE, b'-');
+        assert_eq!(MIN_TIMEOUT, -1);
+        assert_eq!(TIMEOUT_SYSTEM, -1);
+        assert_eq!(TIMEOUT_NEVER, 0);
+        assert_eq!(RESERVED_IDENTIFIER, "0");
+        assert_eq!(UNTRACKED, "untracked");
+        assert_eq!(MAX_PAYLOAD_DECODED_BYTES, 2048);
+        assert_eq!(MAX_PAYLOAD_ENCODED_BYTES, 4096);
+    }
+
+    #[test]
+    fn byte_predicates_match_literal_sets() {
+        for b in 0..=u8::MAX {
+            assert_eq!(
+                is_identifier_byte(b),
+                b.is_ascii_alphanumeric() || b"_-+.".contains(&b),
+                "{b}"
+            );
+        }
+    }
+}

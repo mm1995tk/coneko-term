@@ -96,9 +96,6 @@ pub mod t416;
 pub mod xterm;
 
 #[cfg(test)]
-mod tests;
-
-#[cfg(test)]
 mod test_support {
     use crate::ecma48::CsiKey;
 
@@ -143,6 +140,68 @@ mod test_support {
                     assert_eq!(accepts(key), expected.contains(&key), "{key:?}");
                 }
             }
+        }
+    }
+
+    /// 全バイトで受理する集合と往復を確かめる。
+    pub(super) fn scan_bytes(expected: &[u8], from: fn(u8) -> Option<u8>) {
+        for b in 0..=255 {
+            let value = from(b);
+            assert_eq!(value.is_some(), expected.contains(&b), "{b}");
+            if let Some(value) = value {
+                assert_eq!(value, b);
+            }
+        }
+    }
+
+    /// 名前の往復・重複・紛らわしい変形を調べる。
+    pub(super) fn check_names(
+        expected: &[&str],
+        near_misses: &[&str],
+        from: fn(&[u8]) -> Result<&'static str, &[u8]>,
+    ) {
+        for &word in near_misses {
+            assert_eq!(from(word.as_bytes()), Err(word.as_bytes()), "{word}");
+        }
+        assert_eq!(from(b""), Err(b"".as_slice()));
+        assert_eq!(from(b"\xff"), Err(b"\xff".as_slice()));
+        for (i, &word) in expected.iter().enumerate() {
+            let bytes = word.as_bytes();
+            assert!(!bytes.is_empty());
+            assert!(bytes.len() < 64);
+            assert_eq!(from(bytes), Ok(word));
+
+            for &other in &expected[i + 1..] {
+                assert_ne!(word, other);
+                assert_ne!(from(bytes), from(other.as_bytes()));
+            }
+
+            let mut buffer = [0; 64];
+            buffer[..bytes.len()].copy_from_slice(bytes);
+            if bytes[0].is_ascii_alphabetic() {
+                buffer[0] = if bytes[0].is_ascii_lowercase() {
+                    bytes[0].to_ascii_uppercase()
+                } else {
+                    bytes[0].to_ascii_lowercase()
+                };
+                assert_eq!(
+                    from(&buffer[..bytes.len()]),
+                    Err(&buffer[..bytes.len()]),
+                    "{word}"
+                );
+                buffer[0] = bytes[0];
+            }
+            // 最後の 1 字を落とした語は、それ自体が一覧にあるとき（file transfer の `prm` と `pr`）を除いて読まない。
+            let shorter = &bytes[..bytes.len() - 1];
+            if !expected.iter().any(|w| w.as_bytes() == shorter) {
+                assert_eq!(from(shorter), Err(shorter), "{word}");
+            }
+            buffer[bytes.len()] = b'x';
+            assert_eq!(
+                from(&buffer[..bytes.len() + 1]),
+                Err(&buffer[..bytes.len() + 1]),
+                "{word}"
+            );
         }
     }
 }
