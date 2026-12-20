@@ -48,7 +48,7 @@ pub enum FileType {
 
 impl FileType {
     fn parse(s: &str) -> Option<FileType> {
-        Some(match SpecFileType::from_name(s.as_bytes())? {
+        Some(match SpecFileType::try_from(s.as_bytes()).ok()? {
             SpecFileType::Regular => FileType::Regular,
             SpecFileType::Directory => FileType::Directory,
             SpecFileType::Symlink => FileType::Symlink,
@@ -191,7 +191,7 @@ impl<'a> Command<'a> {
         let sep = self.data.iter().position(|&b| b == KEY_SEPARATOR)?;
         let f = Fields::parse(std::str::from_utf8(&self.data[sep + 1..]).ok()?);
         let id = safe_id(f.id)?;
-        Some(match Action::from_name(f.ac?.as_bytes())? {
+        Some(match Action::try_from(f.ac?.as_bytes()).ok()? {
             Action::Send => Request::Send(f.start(id)?),
             Action::Receive => Request::Receive(f.start(id)?),
             Action::File => Request::File(f.file(id)?),
@@ -339,21 +339,21 @@ impl<'a> Fields<'a> {
             let Some((k, v)) = kv.split_once(KEY_VALUE_SEPARATOR as char) else {
                 continue;
             };
-            let slot = match Key::from_name(k.as_bytes()) {
-                Some(Key::Action) => &mut f.ac,
-                Some(Key::Compression) => &mut f.zip,
-                Some(Key::FileType) => &mut f.ft,
-                Some(Key::TransmissionType) => &mut f.tt,
-                Some(Key::Id) => &mut f.id,
-                Some(Key::FileId) => &mut f.fid,
-                Some(Key::Bypass) => &mut f.pw,
-                Some(Key::Quiet) => &mut f.q,
-                Some(Key::ModificationTime) => &mut f.mtime,
-                Some(Key::Permissions) => &mut f.prm,
-                Some(Key::Size) => &mut f.sz,
-                Some(Key::Name) => &mut f.n,
-                Some(Key::Parent) => &mut f.pr,
-                Some(Key::Data) => &mut f.d,
+            let slot = match Key::try_from(k.as_bytes()) {
+                Ok(Key::Action) => &mut f.ac,
+                Ok(Key::Compression) => &mut f.zip,
+                Ok(Key::FileType) => &mut f.ft,
+                Ok(Key::TransmissionType) => &mut f.tt,
+                Ok(Key::Id) => &mut f.id,
+                Ok(Key::FileId) => &mut f.fid,
+                Ok(Key::Bypass) => &mut f.pw,
+                Ok(Key::Quiet) => &mut f.q,
+                Ok(Key::ModificationTime) => &mut f.mtime,
+                Ok(Key::Permissions) => &mut f.prm,
+                Ok(Key::Size) => &mut f.sz,
+                Ok(Key::Name) => &mut f.n,
+                Ok(Key::Parent) => &mut f.pr,
+                Ok(Key::Data) => &mut f.d,
                 _ => continue,
             };
             *slot = Some(v);
@@ -389,14 +389,14 @@ impl<'a> Fields<'a> {
             },
             compression: match self.zip {
                 None => FileCompression::None,
-                Some(s) => match Compression::from_name(s.as_bytes())? {
+                Some(s) => match Compression::try_from(s.as_bytes()).ok()? {
                     Compression::None => FileCompression::None,
                     Compression::Zlib => FileCompression::Zlib,
                 },
             },
             transmission: match self.tt {
                 None => FileTransmission::Simple,
-                Some(s) => match TransmissionType::from_name(s.as_bytes())? {
+                Some(s) => match TransmissionType::try_from(s.as_bytes()).ok()? {
                     TransmissionType::Simple => FileTransmission::Simple,
                     TransmissionType::Rsync => FileTransmission::Rsync,
                 },

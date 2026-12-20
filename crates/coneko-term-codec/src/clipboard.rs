@@ -242,11 +242,11 @@ fn packet(rest: &[u8]) -> Option<Packet<'_>> {
         let Some((k, v)) = kv.split_once(KEY_VALUE_SEPARATOR as char) else {
             continue;
         };
-        match MetadataKey::from_name(k.as_bytes()) {
-            Some(MetadataKey::Type) => p.kind = Type::from_name(v.as_bytes()),
-            Some(MetadataKey::Identifier) => p.id = v,
-            Some(MetadataKey::Location) => p.location = location(v),
-            Some(MetadataKey::Mime) => p.mime = Some(v),
+        match MetadataKey::try_from(k.as_bytes()) {
+            Ok(MetadataKey::Type) => p.kind = Type::try_from(v.as_bytes()).ok(),
+            Ok(MetadataKey::Identifier) => p.id = v,
+            Ok(MetadataKey::Location) => p.location = location(v),
+            Ok(MetadataKey::Mime) => p.mime = Some(v),
             _ => {}
         }
     }
@@ -258,8 +258,8 @@ fn location(loc: &str) -> Option<ClipboardLocation> {
     if loc.is_empty() {
         return Some(ClipboardLocation::Clipboard);
     }
-    match Location::from_name(loc.as_bytes()) {
-        Some(Location::Primary) => Some(ClipboardLocation::Primary),
+    match Location::try_from(loc.as_bytes()) {
+        Ok(Location::Primary) => Some(ClipboardLocation::Primary),
         _ => None,
     }
 }

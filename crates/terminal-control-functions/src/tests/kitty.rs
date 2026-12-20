@@ -617,18 +617,21 @@ fn same_value_in_different_contexts() {
     assert_eq!(dnd::MetadataKey::from_byte(b'd'), None);
     // `OK` はクリップボードと file transfer の両方にあるが、`DONE` はクリップボードだけ。
     assert_eq!(
-        clipboard::Status::from_name(b"OK"),
-        Some(clipboard::Status::Ok)
+        clipboard::Status::try_from(b"OK".as_slice()),
+        Ok(clipboard::Status::Ok)
     );
     assert_eq!(
-        file_transfer::Status::from_name(b"OK"),
-        Some(file_transfer::Status::Ok)
+        file_transfer::Status::try_from(b"OK".as_slice()),
+        Ok(file_transfer::Status::Ok)
     );
-    assert_eq!(file_transfer::Status::from_name(b"DONE"), None);
+    assert_eq!(
+        file_transfer::Status::try_from(b"DONE".as_slice()),
+        Err(b"DONE".as_slice())
+    );
     // `?` は通知ではペイロードの種類で、OSC 21 と OSC 22 と OSC 7501 では問い合わせの字。
     assert_eq!(
-        notification::PayloadType::from_name(b"?"),
-        Some(notification::PayloadType::Query)
+        notification::PayloadType::try_from(b"?".as_slice()),
+        Ok(notification::PayloadType::Query)
     );
     assert_eq!(colour::QUERY, b'?');
     assert_eq!(pointer_shape::Operation::Query.byte(), b'?');
