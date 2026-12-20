@@ -23,8 +23,9 @@ let
     doCheck = false;
     buildPhase = ''
       runHook preBuild
-      cargo build --frozen --release --target wasm32-unknown-unknown -p coneko-term-wasm
-      wasm-bindgen --target web --out-dir out \
+      # WASM のサイズを抑える。配布用ではデバッグ用の関数名も取り除く。
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo build --frozen --release --target wasm32-unknown-unknown -p coneko-term-wasm
+      wasm-bindgen --target web --remove-name-section --out-dir out \
         target/wasm32-unknown-unknown/release/coneko_term_wasm.wasm
       runHook postBuild
     '';
