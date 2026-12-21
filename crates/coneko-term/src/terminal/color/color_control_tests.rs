@@ -51,8 +51,8 @@ fn set_then_reset_and_dynamic() {
     );
     assert_eq!(t.colors().selection_foreground, Some([0x10, 0x20, 0x30]));
     assert_eq!(t.colors().palette[7], [0x11, 0x22, 0x33]);
-    assert!(t.take_colors_changed());
-    assert!(!t.take_colors_changed());
+    assert!(t.take_color_changes().any());
+    assert!(!t.take_color_changes().any());
     // 空の値は動的。キーだけを送ると既定に戻る。
     w(&mut t, "\x1b]21;selection_foreground=;7\x07");
     assert_eq!(t.colors().selection_foreground, None);
@@ -200,12 +200,12 @@ fn ris_restores_colors_and_clears_stack() {
 fn set_theme_resets_colors() {
     let mut t = term();
     w(&mut t, "\x1b]21;foreground=red\x07");
-    t.take_colors_changed();
+    t.take_color_changes().any();
     t.set_theme(Theme {
         foreground: [1, 2, 3],
         ..Theme::default()
     });
-    assert!(t.take_colors_changed());
+    assert!(t.take_color_changes().any());
     assert_eq!(t.colors().foreground, [1, 2, 3]);
 }
 
@@ -253,7 +253,7 @@ fn osc_10_to_12_continue_to_the_next_number_and_stop_at_12() {
 fn osc_colors_without_separator_do_nothing() {
     let mut t = term();
     w(&mut t, "\x1b]10;#010203\x07\x1b]4;1;#010203\x07");
-    t.take_colors_changed();
+    t.take_color_changes().any();
     let before = t.colors().clone();
     w(
         &mut t,
@@ -261,7 +261,7 @@ fn osc_colors_without_separator_do_nothing() {
     );
     w(&mut t, "\x1b]4;\x07\x1b]10;\x07\x1b]21;\x07\x1b]21;;;\x07");
     assert_eq!(t.colors(), &before);
-    assert!(!t.take_colors_changed());
+    assert!(!t.take_color_changes().any());
     assert!(out(&mut t).is_empty());
 }
 
@@ -282,10 +282,10 @@ fn osc_104_without_numbers_resets_the_whole_palette() {
 fn osc_104_with_unreadable_numbers_changes_nothing() {
     let mut t = term();
     w(&mut t, "\x1b]4;1;#010203\x07");
-    t.take_colors_changed();
+    t.take_color_changes().any();
     w(&mut t, "\x1b]104;;\x07\x1b]104;x\x07\x1b]104;256\x07");
     assert_eq!(t.colors(), &defaults_with(|c| c.palette[1] = [1, 2, 3]));
-    assert!(!t.take_colors_changed());
+    assert!(!t.take_color_changes().any());
 }
 
 #[test]
@@ -416,18 +416,18 @@ fn osc_4_replies_are_dropped_one_by_one_when_the_budget_runs_out() {
 fn reset_with_theme_colors_does_not_report_a_change() {
     let mut t = term();
     w(&mut t, "\x1bc");
-    assert!(!t.take_colors_changed());
+    assert!(!t.take_color_changes().any());
     t.reset();
-    assert!(!t.take_colors_changed());
+    assert!(!t.take_color_changes().any());
 }
 
 #[test]
 fn terminal_reset_restores_colors_and_clears_stack() {
     let mut t = term();
     w(&mut t, "\x1b]21;foreground=red\x07\x1b[#P");
-    t.take_colors_changed();
+    t.take_color_changes().any();
     t.reset();
-    assert!(t.take_colors_changed());
+    assert!(t.take_color_changes().any());
     assert_eq!(t.colors(), &Colors::from_theme(&Theme::default()));
     w(&mut t, "\x1b[#R");
     assert_eq!(out(&mut t), "\x1b[0;0#Q");
@@ -439,31 +439,31 @@ fn change_and_restore_in_one_osc_does_not_report_a_change() {
     // キーだけは既定（テーマの色）に戻す
     w(&mut t, "\x1b]21;foreground=red;foreground\x07");
     assert_eq!(t.colors(), &Colors::from_theme(&Theme::default()));
-    assert!(!t.take_colors_changed());
+    assert!(!t.take_color_changes().any());
     // 空の値は動的（`None`）に戻す
     w(
         &mut t,
         "\x1b]21;selection_foreground=#102030;selection_foreground=\x07",
     );
     assert_eq!(t.colors().selection_foreground, None);
-    assert!(!t.take_colors_changed());
+    assert!(!t.take_color_changes().any());
 }
 
 #[test]
 fn pop_of_the_same_colors_does_not_report_a_change() {
     let mut t = term();
     w(&mut t, "\x1b]21;foreground=red\x07\x1b[#P");
-    t.take_colors_changed();
+    t.take_color_changes().any();
     w(&mut t, "\x1b[#Q");
     assert_eq!(t.colors().foreground, [0xff, 0, 0]);
-    assert!(!t.take_colors_changed());
+    assert!(!t.take_color_changes().any());
 }
 
 #[test]
 fn set_theme_reports_a_change_even_with_the_same_theme() {
     let mut t = term();
     t.set_theme(Theme::default());
-    assert!(t.take_colors_changed());
+    assert!(t.take_color_changes().any());
 }
 
 #[test]
@@ -475,10 +475,10 @@ fn set_theme_keeps_the_stack() {
         ..Theme::default()
     });
     assert_eq!(t.colors().foreground, [1, 2, 3]);
-    t.take_colors_changed();
+    t.take_color_changes().any();
     w(&mut t, "\x1b[#Q");
     assert_eq!(t.colors().foreground, [0xff, 0, 0]);
-    assert!(t.take_colors_changed());
+    assert!(t.take_color_changes().any());
 }
 
 /// 256 色すべてを OSC 4 で問い合わせ、返事の色を番号の順に並べる。
@@ -577,7 +577,7 @@ fn osc_10_alone_does_not_report_a_palette_change() {
     assert_eq!(t.take_color_changes(), ColorChanges::default());
     // 古い API は、どちらかが変わったかを返して両方の印を消す
     w(&mut t, "\x1b]4;3;#010203\x07");
-    assert!(t.take_colors_changed());
+    assert!(t.take_color_changes().any());
     assert_eq!(t.take_color_changes(), ColorChanges::default());
 }
 

@@ -1,9 +1,10 @@
-//! `coneko_term::parser` の公開のパスとメソッドが、利用者の側から今までどおり使えること。
+//! 低水準のパーサー（`coneko_term_codec::support::parser`）を、端末本体の利用者の側から使えること。
 //!
-//! パーサーの中身はコーデックの crate に移したが、本体はここにある名前を再公開している。名前が消えたり
-//! 型が変わったりすると、このテストがコンパイルで落ちる。
+//! 本体は、このパーサーを再公開しない（`coneko_term::parser` は廃止した）。低水準のパーサーが要る利用者は、
+//! コーデックの crate から直に使う。ここでは、そのパスで名前が引けることと、読み分けた結果が
+//! 再公開していたときと変わらないことを確かめる。期待値は、再公開を廃止する前のものをそのまま使う。
 
-use coneko_term::parser::{
+use coneko_term_codec::support::parser::{
     Params, ParamsIter, Parser, Perform, DEFAULT_MAX_STRING_LEN, MAX_INTERMEDIATES, MAX_PARAMS,
 };
 

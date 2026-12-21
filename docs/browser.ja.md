@@ -86,4 +86,4 @@ Shift を押していれば、報告せずに選択します。報告が無効�
 - kitty keyboard protocol が有効なとき（アプリがフラグを立てたとき）は、仕様どおり `CSI ... u` で送ります。フラグ 2 のため `KeyHandler` は `keyup` も受けますが、離すを送るのは、押したのを送ったキーだけです（IME の変換を確定する Enter が、押していないのに離すだけ送られることはありません）。変換中の動きは変わらず、エスケープコードにせず、確定した字はそのままの文字で送ります。ベースのレイアウトのキー（フラグ 4）は `KeyboardEvent.code` から決めます（PC-101 の US 配列を基準にします）。
 - `attachCustomKeyEventHandler(fn)` はキーのイベントを先に見ます。`false` を返したキーは処理しません。`scrollOnUserInput`（既定は true）は、入力したら一番下へ戻します。
 
-[プロトコルの対応状況と制限](protocol-support.ja.md) · [Rust の構成](architecture.ja.md)
+[プロトコルの対応状況と制限](protocol-support.ja.md) · [Rust の構成](architecture.ja.md) · [v0.2.5 からの移行](migration.ja.md)

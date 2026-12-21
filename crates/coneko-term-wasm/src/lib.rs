@@ -1674,16 +1674,6 @@ impl WasmTerminal {
         self.term.screen().is_alt_screen()
     }
 
-    /// bracketed paste が有効か（`CSI ? 2004 h`）。
-    pub fn bracketed_paste(&self) -> bool {
-        self.term.modes().bracketed_paste
-    }
-
-    /// アプリケーションカーソルキーか（`CSI ? 1 h`）。
-    pub fn application_cursor_keys(&self) -> bool {
-        self.term.modes().application_cursor_keys
-    }
-
     /// いまの画面の kitty keyboard protocol のフラグ（`CSI ? u` で答える値）。
     /// 1 が立っていれば disambiguate escape codes。
     pub fn keyboard_flags(&self) -> u32 {

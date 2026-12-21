@@ -1,0 +1,165 @@
+# Migrating from v0.2.5
+
+[README](../README.md) · [日本語](migration.ja.md)
+
+After v0.2.5 (commit `6989d99`), `main` changed the public API of the Rust crate `coneko-term` and of the npm package `coneko-term`. Input (keys, paste, the wheel), the 256-color palette, URLs, selection and the default answers to unhandled requests moved into the Rust core, so a browser and a native application get the same results. The bytes exchanged with the PTY and the contents of the screen did not change.
+
+If you only put a `Terminal` on a page with `open()` and use `write` and `onData` (npm), or only use `Terminal::write` and read the screen (Rust), you have nothing to change.
+
+## Initialization
+
+### npm
+
+Create `new Terminal()` after `await init()`. The order is the same as in v0.2.5, but fewer things work before `init()`.
+
+```ts
+import { init, Terminal } from "coneko-term";
+
+await init(); // loads the WebAssembly; in Node.js, pass the bytes of the .wasm
+const term = new Terminal({ cols: 80, rows: 24 });
+term.onData((bytes) => pty.write(bytes)); // keys, paste, mouse reports, replies to queries
+pty.onData((bytes) => term.write(bytes)); // the output of the PTY, to the screen
+term.open(document.getElementById("terminal"));
+```
+
+`pty` stands for a transport supplied by your app. [`test/quick-start.test.ts`](../test/quick-start.test.ts) runs the same flow without a DOM, as part of `npm test`.
+
+These worked before `init()` in v0.2.5 and now work only after it. The computation moved from TypeScript to Rust (WASM), and no TypeScript implementation is kept just to run before `init()`.
+
+| Worked before `init()` in v0.2.5 | Now (after `await init()`) |
+| --- | --- |
+| `new Palette(16 colors, …)` (TypeScript computed the other 240) | `new Palette(themePalette(16 colors), …)`. `Palette` takes exactly 256 colors, and `themePalette()` can only be called after `init()` |
+| `evaluateKeyboardEvent(…)` | `term.encodeKey(keyEventFromDom(…))` |
+| `bracketTextForPaste(…)`, `prepareTextForTerminal(…)` | `term.paste(text)` |
+| `new SelectionModel(host)` | `getSelectionRange()`, `getSelection()` and so on of `Terminal` |
+
+If you build a `Palette` when a module is loaded (at the top level), passing the colors through `themePalette()` is not enough: move the construction after `await init()`. `keyEventFromDom`, the constants and the types still work before `init()`.
+
+### Rust
+
+There is nothing to initialize. Call `Terminal::new(rows, cols)`. Pass input in and take the bytes for the PTY out like this:
+
+```rust
+use coneko_term::keyboard::{Key, KeyEvent};
+use coneko_term::Terminal;
+
+let mut terminal = Terminal::new(24, 80);
+terminal.write(b"\x1b[?1h"); // bytes read from the PTY (here, the command that turns DECCKM on)
+terminal.report_key(&KeyEvent::press(Key::Up));
+assert_eq!(terminal.take_output(), b"\x1bOA"); // bytes to write to the PTY
+```
+
+[`crates/coneko-term/examples/pty_input.rs`](../crates/coneko-term/examples/pty_input.rs) goes on to paste, the wheel and answering events (`cargo run -p coneko-term --example pty_input`). It depends on no DOM, WASM or GUI toolkit.
+
+## Changes in the npm package
+
+### Removed
+
+| v0.2.5 | Now | Why |
+| --- | --- | --- |
+| `new Palette(ansi16, fg, bg, cursor)` | `new Palette(themePalette(ansi16), fg, bg, cursor)` | The default 256 colors are computed in Rust only. Passing 16 colors throws instead of silently changing what is drawn |
+| `evaluateKeyboardEvent(ev, applicationCursorMode, isMac, macOptionIsMeta, kittyFlags, eventType)` | `term.encodeKey(keyEventFromDom(ev, kind, { isMac, macOptionIsMeta }))` | The Rust core chooses the form. The terminal reads its own modes and flags |
+| Types `KeyResult`, `KeyResultType`, `KeyEventType` | Type `KeyEncoding` (`form` and `data`), `KeyEvent["kind"]` | Same as above |
+| `KeyHandlerHost.applicationCursorKeys()` | Implement `KeyHandlerHost.encodeKey(event)` (`(event) => term.encodeKey(event)`) | Same as above |
+| `KeyHandlerHost.send(data: string)` | `send(data: string \| Uint8Array)` | The bytes of a key arrive as a `Uint8Array`. `term.input` takes both |
+| `bracketTextForPaste`, `prepareTextForTerminal` | `term.paste(text)` | The newline conversion and the bracketing moved to Rust |
+| `SelectionModel`, `SelectionHost` | `getSelectionRange`, `getSelection`, `hasSelection`, `selectAll`, `clearSelection`, `copySelection` and `onSelectionChange` of `Terminal` | The state of the selection moved to Rust. These seven did not change in shape or behavior |
+| `Terminal.bracketedPaste` | `term.paste(text)` | The terminal decides whether to bracket, so nothing outside needs to read the mode |
+| `Terminal.applicationCursorKeys` | `term.encodeKey(event)` | The terminal chooses the form, so nothing outside needs to read the mode |
+
+The npm package has no function that builds the bytes of a key or a paste without a terminal. If you need one, use `coneko_term::keyboard::encode` and `coneko_term_codec::command::input::paste::write` in Rust.
+
+### Added and unchanged
+
+- Added: `themePalette`, `keyEventFromDom`, `Terminal.encodeKey`, the types `KeyEvent`, `Key`, `KeypadKey`, `ModifierKey`, `KeyEncoding` and `KeyPlatform`, and the eight modifier bit constants (`KEY_MODIFIER_SHIFT` and so on).
+- Unchanged: `init`, `version`, the other methods and events of `Terminal` (`write`, `input`, `onData`, `handleMouse`, `handleWheel`, `getVisibleUrls`, `onUrlClick`, `keyboardFlags` and so on), `CanvasRenderer`, `ImageCache`, `KeyHandler`, `CompositionHelper`, the `KITTY_*` constants, and the types `BufferPosition`, `SelectionRange` and `SelectionKind`.
+- The WASM bindings (`WasmTerminal` and so on) are still not part of the public API of the npm package.
+
+### Example: sending a key yourself
+
+```ts
+// v0.2.5
+const r = evaluateKeyboardEvent(ev, term.applicationCursorKeys, isMac, macOptionIsMeta, term.keyboardFlags, 1);
+if (r.key) term.input(r.key);
+
+// now
+const event = keyEventFromDom(ev, "press", { isMac, macOptionIsMeta });
+if (event) {
+  const { form, data } = term.encodeKey(event);
+  if (form !== "none") term.input(data);
+}
+```
+
+For a character with no modifier or only Shift, `form` is `"text"` and `data` holds the character. The caller decides whether to send it on keydown or leave it to keypress and input (`KeyHandler` makes this decision for you).
+
+### Example: paste
+
+```ts
+// v0.2.5
+term.input(bracketTextForPaste(prepareTextForTerminal(text), term.bracketedPaste));
+
+// now
+term.paste(text);
+```
+
+## Changes in the Rust crate
+
+### Removed
+
+| v0.2.5 | Now | Why |
+| --- | --- | --- |
+| `coneko_term::parser::{Parser, Perform, Params, …}` | `coneko_term_codec::support::parser::{…}` (add `coneko-term-codec` as a dependency, at the same version as `coneko-term`) | The module only re-exported these names, and the core does not use this parser. The names and the behavior are the same |
+| `Terminal::take_colors_changed()` | `Terminal::take_color_changes().any()` | It was a one-line forward to the newer method, which reports the 256-color palette and the other colors separately |
+| `Terminal::application_keypad()` | `Terminal::modes().application_keypad` | There were two ways to read the same value |
+| `terminal::KeyboardFlagStack`, `terminal::DISAMBIGUATE`, `terminal::KEYBOARD_STACK_DEPTH` | `Terminal::keyboard_flags()` for the current flags; `coneko_term_codec::command::input::keyboard::DISAMBIGUATE_ESCAPE_CODES` and so on for the values | They are types of the internal state of the terminal, and nothing outside could act on them |
+
+No other public path or name moved (`coneko_term::{Terminal, Event, version}`, and the types and functions of `screen`, `mouse`, `selection`, `graphics` and `terminal`). The functions of `selection` (`total_rows`, `line_range`, `word_at`, `char_span`, `text`) and `Pos` work as before.
+
+### Added
+
+| Purpose | API |
+| --- | --- |
+| Send a key | `keyboard::{KeyEvent, Key, Modifiers, …}`, `Terminal::report_key` (queues the bytes), `Terminal::encode_key` (look at the bytes before deciding), `keyboard::encode` (without a terminal) |
+| Paste | `Terminal::paste` |
+| Send the wheel | `Terminal::report_wheel`, `Terminal::wheel_action`, `mouse::WheelAction`, `MouseButton::is_wheel` |
+| Build the 256-color palette; tell which colors changed | `Theme::palette_table`, `Terminal::take_color_changes`, `terminal::ColorChanges` |
+| Find URLs on the screen | `urls::{url_at, urls_around, urls_in_rows, FoundUrl, UrlSegment}` |
+| Keep the state of a selection | `selection::{Selection, SelectionKind, CellSide, SelectionRange}`; one per view |
+| Answer requests you do not handle | `Terminal::decline`, `Event::unhandled_reply`, `Terminal::send_unhandled_reply`, `terminal::UnhandledReply` |
+
+Bytes your application builds itself, such as text committed by an IME, still go to the same outlet through `Terminal::queue_output`. Operating-system actions (opening a URL, reading the clipboard) and deciding whether to allow them stay in your application.
+
+## Migrating kisui-terminal
+
+In kisui-terminal, the GUI uses the npm package and the terminal emulator uses the Rust crate. The migration is tracked in [kisui-terminal #724](https://github.com/mm1995tk/kisui-terminal/issues/724).
+
+### Finding the uses
+
+Run these in the kisui-terminal repository to see whether it uses a removed name. If they print nothing, there is nothing to rewrite.
+
+```sh
+# GUI (npm)
+grep -rnE "evaluateKeyboardEvent|bracketTextForPaste|prepareTextForTerminal|SelectionModel|SelectionHost|KeyResult|KeyEventType|applicationCursorKeys|bracketedPaste|new Palette\(" --include='*.ts' --include='*.tsx' --include='*.vue' .
+# emulator (Rust)
+grep -rnE "coneko_term::parser|take_colors_changed|application_keypad\(\)|KeyboardFlagStack|KEYBOARD_STACK_DEPTH|terminal::DISAMBIGUATE" --include='*.rs' .
+```
+
+### GUI (npm)
+
+- Rewrite the names found as in the table under "Changes in the npm package".
+- If `new Palette(` is found, check that it gets 256 colors and that it runs after `await init()` (see "Initialization").
+- If you implement `KeyHandlerHost` yourself, remove `applicationCursorKeys()`, add `encodeKey(event)`, and let `send` take a `Uint8Array` too.
+
+### Emulator (Rust)
+
+- `Terminal` (`new`, `write`, `resize`, `serialize`, `take_output`, `take_events`, `modes`), the screen (`Terminal::screen`, `screen::{Screen, Line, Cell, Cursor}`), and the functions of `selection` with `Pos` need no rewriting.
+- Rewrite the names found as in the table under "Changes in the Rust crate".
+- The bytes `Terminal::serialize` writes, and the screen restored from them, are the same as in v0.2.5 (`crates/coneko-term/tests/public_api_compat.rs` checks this). A server and a GUI that are briefly on different versions still reproduce the screen.
+- Moving to the new API (`Selection`, `urls`, `Terminal::paste` and so on) is optional.
+
+### Release timing and automatic updates
+
+- The next release contains breaking changes. Run `release.yml` with `bump` set to `minor` (0.3.0). If it goes out as a `patch` (0.2.6), users who wrote `^0.2.5` or `0.2` pick it up through `npm update`, `cargo update` or a regenerated lock file before they have migrated.
+- crates.io and npm get the same version from the same workflow, but from separate jobs, so the two appear at different times. If only one job fails, only the other registry has the new version.
+- Automatic dependency updates in kisui-terminal (Dependabot and the like) open separate pull requests for npm and for crates.io. The rewrites of the GUI and of the emulator are independent, so each builds alone, but check screen reproduction and reconnection (kisui-terminal #724) with both updated. If automatic merging is on, make sure the update to 0.3.0 is not merged automatically.
+- To stay on v0.2.5 until the migration is done, keep the version range at `0.2` in `package.json` and `Cargo.toml`.

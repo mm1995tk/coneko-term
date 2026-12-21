@@ -1065,11 +1065,6 @@ export class Terminal {
     return this.core.is_alt_screen();
   }
 
-  /** bracketed paste（2004）が有効か。 */
-  get bracketedPaste(): boolean {
-    return this.core.bracketed_paste();
-  }
-
   /**
    * kitty keyboard protocol のいまのフラグ（アプリが `CSI > u` などで決める）。
    * ビットは 1 disambiguate、2 report event types、4 report alternate keys、
@@ -1077,11 +1072,6 @@ export class Terminal {
    */
   get keyboardFlags(): number {
     return this.core.keyboard_flags();
-  }
-
-  /** アプリケーションカーソルキー（DECCKM）か。矢印・Home・End の送り方が変わる。 */
-  get applicationCursorKeys(): boolean {
-    return this.core.application_cursor_keys();
   }
 
   /**
