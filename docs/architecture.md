@@ -1,0 +1,61 @@
+# How a terminal write reaches the screen
+
+[README](../README.md) · [日本語](architecture.ja.md)
+
+Follow a single write, `term.write("A\x1b[2CB")`. On a blank line, it draws `A`, advances the cursor by two more columns and draws `B`. The two columns between them stay blank.
+
+| Step | Responsibility |
+| --- | --- |
+| 1. [TypeScript](../src/terminal.ts) | Queue the input and pass it to the [WASM bindings](../crates/coneko-term-wasm/README.md) in slices. |
+| 2. [Rust terminal](../crates/coneko-term/src/terminal.rs) | `Terminal::run` drives the decoder and supplies the terminal state as its handler. |
+| 3. [Codec](../crates/coneko-term-codec/src/command.rs) | `support::parser` recognizes characters and control sequences. `command::Decoder` delivers typed commands to the handler. |
+| 4. [Execution](../crates/coneko-term/src/terminal/dispatch.rs) | `State` applies each command to the screen and cursor. A cursor movement changes where the next character lands. |
+| 5. [Canvas](../src/renderer.ts) | The browser draws changed rows using system fonts. |
+
+The dependency order is `coneko-term-wasm → coneko-term → coneko-term-codec → terminal-control-functions`. The leaf crate supplies protocol constants and types. It never sees terminal state. The Rust core has no browser dependency, so a native renderer such as one built on wgpu could use it, too.
+
+`command::Command` describes incoming commands. For outgoing data, the core calls the codec’s writers to build replies, mouse reports or sequences for saving the screen. The host owns the PTY and transport. See [browser integration](browser.md) and [protocol support](protocol-support.md).
+
+## Writing with a work budget (Rust crate)
+
+`Terminal::write(bytes)` in the crate returns after it has processed all the bytes. To process output a little at a time on a thread that has other things to do, use `Terminal::write_budgeted(bytes, budget)`, which limits the work of one call. Work counts the bytes read (1 each) and the cells and lines moved, and so on. The call returns when the work reaches `budget`, and gives the number of bytes it processed. Call it again with the rest.
+
+```rust
+let mut rest: &[u8] = &bytes;
+while !rest.is_empty() || term.write_pending() {
+    let read = term.write_budgeted(rest, 16 * 1024);
+    rest = &rest[read..];
+    // do other work here
+}
+```
+
+One call takes at least one step (one byte, or one character) even when `budget` is 0. The work goes over `budget` by at most one step, and the size of a step is set by the size of the screen and the number of scrollback rows (the byte that ends a collected string costs in proportion to the length of that string).
+
+REP and OSC 66 write their characters one at a time after the sequence has been read, and a kitty graphics placement that moves the cursor down feeds its lines a screen at a time. While characters or lines are left, `write_pending()` is `true` and no more bytes are read (a call with an empty slice does more of them). `write` finishes them first, `reset` and RIS drop them, and `resize` keeps them (the lines left are fed on the resized screen, as that many line feeds). `serialize` does not include them. However the calls are cut, the screen is the same as after one `write`.
+
+## Saving the screen state (Rust crate)
+
+`Terminal::serialize(max_scrollback)` in the crate returns bytes that, written to a new `Terminal` of the same size, give the same screen. It is the same idea as xterm.js's `SerializeAddon`: a server can keep a headless `Terminal`, and a client that connects later gets the state instead of a replay of the old output (a replay answers old queries such as DECRQM a second time, and the answers reach the shell as input).
+
+```rust
+let bytes = term.serialize(5000); // the newest 5000 scrollback rows
+let mut other = coneko_term::Terminal::new(rows, cols);
+other.write(&bytes);
+assert!(other.take_output().is_empty()); // the bytes contain no queries
+```
+
+| Restored state | Details |
+| --- | --- |
+| Screens | Visible content and the newest `max_scrollback` rows of the main screen, including characters, SGR and wrapped lines. If the alternate screen is active, both screens are saved. |
+| Cursor and layout | Position, pending wrap, shape, blinking, visibility, DECSC-saved cursor, scroll region and tab stops. |
+| Input and modes | Both kitty keyboard flag stacks, DEC modes including mouse reporting, bracketed paste, focus reports, DECCKM, DECOM and auto-wrap, plus IRM and LNM. Shell input marks use OSC 133. |
+| Colors | Foreground, background, cursor and palette changes relative to `Theme`. Both terminals must use the same theme. |
+| Graphics | Images and placements on the saved screens and scrollback, including Unicode placeholders. Image IDs and numbers are preserved. |
+
+Only images that a written placement uses are sent, up to 32 MiB of image data in total, counted after base64 encoding (placements on the alternate screen and the visible main screen first, then Unicode placeholder placements, then the scrollback from the newest row); animations come back as their first frame.
+
+Not included: character sets (G0 to G3), modes saved with `CSI ? s`, extra cursors, the color stack, colors only OSC 21 changes, the title, and the half-finished state of notifications, clipboard, drag and drop and file transfer. The wrapped flag of the last scrollback row is not kept, and OSC 66 text taller than one row is not written inside the scrollback. The npm package does not expose this yet.
+
+## Compatibility goals
+
+The first target is the GUI of [shijimi-editor](https://github.com/mm1995tk/shijimi-editor). The reference for replacing xterm.js is its [6.0.0 feature table](https://xtermjs.org/docs/api/vtfeatures/) and source. The longer-term goal is to cover all 14 [kitty protocol extensions](https://sw.kovidgoyal.net/kitty/protocol-extensions/). coneko-term is independent of kitty.
