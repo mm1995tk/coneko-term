@@ -327,6 +327,17 @@ number_enum! {
 /// [`TildeKey`] の終端。
 pub const TILDE_KEY_FINAL: u8 = b'~';
 
+number_enum! {
+    /// bracketed paste（[`PrivateMode::BracketedPaste`]）で貼り付けを囲む印 `CSI n ~` の n
+    /// （ctlseqs の「Bracketed Paste Mode」）。終端は [`TILDE_KEY_FINAL`]。
+    pub enum PasteMarker {
+        /// 200。貼り付けの始まり。
+        Start = 200,
+        /// 201。貼り付けの終わり。
+        End = 201,
+    }
+}
+
 /// Shift+Tab の終端（`CSI Z`）。
 pub const BACK_TAB_FINAL: u8 = b'Z';
 
@@ -416,6 +427,7 @@ mod tests {
                 90, 91, 92, 93, 94, 95, 96, 97, 100, 101, 102, 103, 104, 105, 106, 107,
             ],
         );
+        check_numbers::<PasteMarker>(&[200, 201]);
         check_numbers::<EraseInPage>(&[3]);
         check_numbers::<CursorStyle>(&[5, 6]);
         assert_eq!(

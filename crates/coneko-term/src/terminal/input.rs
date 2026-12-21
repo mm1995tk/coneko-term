@@ -1,7 +1,7 @@
 //! 入力の状態と報告: kitty keyboard protocol のフラグ（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）と、
-//! マウスの報告（DECSET 9・1000・1002・1003 と、書き方の 1005・1006・1015・1016）。
+//! マウスの報告（DECSET 9・1000・1002・1003 と、書き方の 1005・1006・1015・1016）、貼り付け（DECSET 2004）。
 //!
-//! コーデックの `coneko_term_codec::command::input`（`keyboard`・`mouse`）に対応する。命令の読み分けと
+//! コーデックの `coneko_term_codec::command::input`（`keyboard`・`mouse`・`paste`）に対応する。命令の読み分けと
 //! 報告や返答のバイト列はコーデックが受け持ち、ここは端末の状態に応じて何を覚え、何を報告するかを決める。
 //! キー入力とマウスのイベントの型は crate 直下の [`crate::keyboard`]・[`crate::mouse`] にある。
 //!
@@ -12,8 +12,10 @@
 //! - [`kitty_keyboard`] は、フラグの積み重ね（[`KeyboardFlagStack`](kitty_keyboard::KeyboardFlagStack)）と
 //!   命令の実行。
 //! - [`mouse_report`] は、マウスの報告の公開 API（`Terminal::report_mouse` など）と、重複を見分ける印。
+//! - [`paste`] は、貼り付けの公開 API（`Terminal::paste`）。bracketed paste（DECSET 2004）に応じて囲む。
 
 #[cfg(test)]
 mod keyboard_mouse_tests;
 pub(super) mod kitty_keyboard;
 pub(super) mod mouse_report;
+pub(super) mod paste;
