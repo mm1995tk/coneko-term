@@ -2,6 +2,7 @@
 //! 仕様: <https://sw.kovidgoyal.net/kitty/misc-protocol/>
 
 use super::*;
+use crate::mouse::{MouseAction, MouseButton, MouseEvent};
 use crate::screen::cell::AttrFlags;
 use crate::screen::Content;
 

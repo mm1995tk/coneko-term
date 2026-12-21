@@ -6,6 +6,7 @@
 //! 空なら、使う形は呼ぶ側（ブラウザー）の自由。マウスの報告が有効かどうかには関わらない。
 
 use super::state::Sink;
+use super::Terminal;
 use coneko_term_codec::command::window::pointer_shape::{
     self as codec, Answer, QueryItem, QueryName, Request, Shape, Support,
 };
@@ -97,5 +98,17 @@ pub(super) fn osc(
         let mut reply = Vec::new();
         codec::write_query_reply(&mut reply, answers, command.terminator());
         sink.reply_bytes(&reply);
+    }
+}
+
+// ---- 呼ぶ側の API ----
+
+impl Terminal {
+    /// OSC 22 で決まった、いまのポインターの形（CSS の `cursor` の値）。今の画面のもので、
+    /// 決まっていなければ `None`（形は呼ぶ側の自由）。
+    pub fn pointer_shape(&self) -> Option<&'static str> {
+        self.state
+            .pointer_shapes
+            .current(self.state.screen.is_alt_screen())
     }
 }

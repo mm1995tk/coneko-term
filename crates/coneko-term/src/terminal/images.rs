@@ -1,11 +1,13 @@
 //! kitty graphics（APC `G`）の命令の実行。画像の持ち方と命令の読み方は [`crate::graphics`] にある。ここは、
-//! 画像の側が頼んだ仕事（配置を画面に置く・消す・行を送る）を画面に当てる。
+//! 画像の側が頼んだ仕事（配置を画面に置く・消す・行を送る）を画面に当てる。呼ぶ側が画像と配置を引く・
+//! アニメーションを進める・容量の上限とセルの大きさを変える公開 API（`impl Terminal`）もここに置く。
 
 use super::outbox::Outbox;
 use super::pending::Pending;
 use super::state::Sink;
 use super::work_meter::WorkMeter;
-use crate::graphics::{DeleteSpec, DeleteTarget, Effect, Graphics, Placement};
+use super::Terminal;
+use crate::graphics::{DeleteSpec, DeleteTarget, Effect, Graphics, Image, PlacedImage, Placement};
 use crate::screen::Screen;
 use coneko_term_codec::command::graphics;
 
@@ -119,5 +121,78 @@ pub(super) fn drop_removed_images(graphics: &mut Graphics, screen: &mut Screen) 
     let removed = graphics.take_removed();
     if !removed.is_empty() {
         screen.drop_image_placements(&removed);
+    }
+}
+
+// ---- 呼ぶ側の API（画像の参照・アニメーション・容量・セルの大きさ）----
+
+impl Terminal {
+    /// 受け取った画像を ID で引く（kitty graphics の `i=`）。
+    pub fn image(&self, id: u32) -> Option<&Image> {
+        self.state.graphics.get(id)
+    }
+
+    /// 受け取った画像を番号で引く（`I=`）。同じ番号の画像が複数あるときは、いちばん新しいもの。
+    pub fn image_by_number(&self, number: u32) -> Option<&Image> {
+        self.state.graphics.get_by_number(number)
+    }
+
+    /// 持っている画像を古い順に。
+    pub fn images(&self) -> impl Iterator<Item = &Image> {
+        self.state.graphics.iter()
+    }
+
+    /// 持っている画像のバイト列の合計。
+    pub fn image_bytes(&self) -> usize {
+        self.state.graphics.bytes()
+    }
+
+    /// 画像 `id` のいまのコマの表示時間が過ぎたと知らせ、次のコマへ進める。進んだら `true`。
+    /// 止まっているとき、画像が無いとき、最後のコマで次を待つときは `false`。
+    /// 時計は持たないので、いつ呼ぶかは呼ぶ側が決める（表示時間は [`crate::graphics::Animation::gaps`]）。
+    pub fn animation_step(&mut self, id: u32) -> bool {
+        self.state.graphics.step_animation(id)
+    }
+
+    /// 画像の合計の大きさの上限（バイト）。既定は [`crate::graphics::DEFAULT_QUOTA`]。
+    pub fn image_quota(&self) -> usize {
+        self.state.graphics.quota()
+    }
+
+    /// 画像の合計の大きさの上限を変える。超えている分は、古い画像から捨てる。
+    pub fn set_image_quota(&mut self, bytes: usize) {
+        self.state.graphics.set_quota(bytes);
+        drop_removed_images(&mut self.state.graphics, &mut self.state.screen);
+    }
+
+    /// 画面に置いてある画像の配置を、上の行から順に。今の画面（主画面か代替画面）のもので、
+    /// スクロールバックの中のものも含む。
+    pub fn placements(&self) -> Vec<PlacedImage> {
+        let mut out: Vec<PlacedImage> = self
+            .state
+            .screen
+            .placements()
+            .into_iter()
+            .map(|(row, p)| PlacedImage {
+                row,
+                placement: p.clone(),
+            })
+            .collect();
+        out.extend(crate::graphics::derive_placeholders(
+            &self.state.graphics,
+            self.state.screen.rows_with_index(),
+        ));
+        out
+    }
+
+    /// セルの大きさ（画素。幅, 高さ）。
+    pub fn cell_size(&self) -> (u32, u32) {
+        self.state.graphics.cell_size()
+    }
+
+    /// セルの大きさを教える。`c`・`r` が無い画像の配置の大きさを決めるのに使う。0 は無視する。
+    /// 既定は [`crate::graphics::DEFAULT_CELL_SIZE`]。
+    pub fn set_cell_size(&mut self, width: u32, height: u32) {
+        self.state.graphics.set_cell_size(width, height);
     }
 }

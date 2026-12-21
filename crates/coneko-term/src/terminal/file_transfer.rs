@@ -34,6 +34,7 @@ pub use coneko_term_codec::command::transfer::file_transfer::{
 
 use super::outbox::Outbox;
 use super::Event;
+use super::Terminal;
 
 /// quiet を覚えるセッションの数の上限。
 const MAX_SESSIONS: usize = 32;
@@ -215,6 +216,119 @@ fn event(request: Request<'_>) -> Option<FileTransferEvent> {
 pub(super) fn osc(file_transfer: &mut FileTransfer, outbox: &mut Outbox, command: Command<'_>) {
     if let Some(ev) = file_transfer.command(command) {
         outbox.push_event(ev);
+    }
+}
+
+// ---- 呼ぶ側の API（ファイル転送の命令への答え）----
+
+impl Terminal {
+    /// ファイル転送のセッションの始まり（[`FileTransferEvent::Send`]・[`FileTransferEvent::Receive`]）を
+    /// 許す（`status=OK`）。`file_id` が `Some` なら、そのファイル（ディレクトリ）の受け付け。
+    /// `size` は書き終えたバイト数（`end_data` のあと）、`name` は受け取りの一覧の終わりに付ける
+    /// ホームディレクトリ。`q` に従って、省くことがある。
+    pub fn file_transfer_ok(
+        &mut self,
+        id: &str,
+        file_id: Option<&str>,
+        size: Option<u64>,
+        name: Option<&str>,
+    ) {
+        self.file_transfer_status(codec::StatusReply {
+            id,
+            file_id,
+            status: codec::ReplyStatus::Success(codec::Status::Ok),
+            size,
+            rsync: false,
+            name,
+        });
+    }
+
+    /// ファイルを受け付けた（`status=STARTED`）。`rsync` は、署名を送れる（`tt=rsync`）とき。
+    pub fn file_transfer_started(&mut self, id: &str, file_id: &str, rsync: bool) {
+        self.file_transfer_status(codec::StatusReply {
+            id,
+            file_id: Some(file_id),
+            status: codec::ReplyStatus::Success(codec::Status::Started),
+            size: None,
+            rsync,
+            name: None,
+        });
+    }
+
+    /// データのパケットを書いた（`status=PROGRESS`）。`written` は、ここまでに書いたバイト数。
+    pub fn file_transfer_progress(&mut self, id: &str, file_id: &str, written: u64) {
+        self.file_transfer_status(codec::StatusReply {
+            id,
+            file_id: Some(file_id),
+            status: codec::ReplyStatus::Success(codec::Status::Progress),
+            size: Some(written),
+            rsync: false,
+            name: None,
+        });
+    }
+
+    /// エラーで答える。`file_id` が `None` ならセッション全体のエラー（`finish` のときなど）。
+    /// `message` は省いてよい。
+    pub fn file_transfer_error(
+        &mut self,
+        id: &str,
+        file_id: Option<&str>,
+        error: FileTransferError,
+        message: &str,
+    ) {
+        self.file_transfer_status(codec::StatusReply {
+            id,
+            file_id,
+            status: codec::ReplyStatus::Error(error, message),
+            size: None,
+            rsync: false,
+            name: None,
+        });
+    }
+
+    /// セッションの始まりを断る（`status=EPERM:User refused the transfer`）。
+    pub fn file_transfer_refuse(&mut self, id: &str) {
+        self.file_transfer_error(
+            id,
+            None,
+            FileTransferError::Eperm,
+            "User refused the transfer",
+        );
+    }
+
+    /// 取り消し（[`FileTransferEvent::Cancel`]）に答える（`status=CANCELED`）。
+    pub fn file_transfer_canceled(&mut self, id: &str) {
+        self.file_transfer_status(codec::StatusReply {
+            id,
+            file_id: None,
+            status: codec::ReplyStatus::Success(codec::Status::Canceled),
+            size: None,
+            rsync: false,
+            name: None,
+        });
+    }
+
+    /// 受け取りの一覧に項目を 1 つ足す（`ac=file`）。全部並べたら、`file_transfer_ok` に `name`
+    /// （ホームディレクトリ）を付けて終える。
+    pub fn file_transfer_listing(&mut self, id: &str, entry: &FileTransferListing) {
+        self.state
+            .outbox
+            .send_with(|out| codec::write_listing(out, id, entry));
+    }
+
+    /// 受け取るファイルのデータを送る（`ac=data`、4096 バイトごとのパケット）。`last` が真なら、
+    /// 最後のパケットを `end_data` にする（`bytes` が空でも `end_data` を 1 つ送る）。圧縮と rsync の
+    /// 差分は、呼ぶ側が作ったバイト列をそのまま渡す。
+    pub fn file_transfer_data(&mut self, id: &str, file_id: &str, bytes: &[u8], last: bool) {
+        self.state
+            .outbox
+            .send_with(|out| codec::write_data(out, id, file_id, bytes, last));
+    }
+
+    fn file_transfer_status(&mut self, reply: codec::StatusReply) {
+        self.state
+            .outbox
+            .send_with(|out| self.state.file_transfer.status(out, &reply));
     }
 }
 
