@@ -37,10 +37,6 @@ pub struct Colors {
 impl Colors {
     /// テーマの色から作る。
     pub fn from_theme(theme: &Theme) -> Colors {
-        let mut palette = [[0; 3]; 256];
-        for (i, c) in palette.iter_mut().enumerate() {
-            *c = theme.palette(i as u8);
-        }
         Colors {
             foreground: theme.foreground,
             background: theme.background,
@@ -50,8 +46,60 @@ impl Colors {
             selection_foreground: None,
             visual_bell: None,
             transparent: [None; 7],
-            palette,
+            palette: theme.palette_table(),
         }
+    }
+
+    /// `other` に入れ替えたら、どの色が変わるか。
+    fn changes_to(&self, other: &Colors) -> ColorChanges {
+        // 色を足したときに比べ忘れないよう、全部の項目を名前で取り出す
+        let Colors {
+            foreground,
+            background,
+            cursor,
+            cursor_text,
+            selection_background,
+            selection_foreground,
+            visual_bell,
+            transparent,
+            palette,
+        } = self;
+        ColorChanges {
+            colors: *foreground != other.foreground
+                || *background != other.background
+                || *cursor != other.cursor
+                || *cursor_text != other.cursor_text
+                || *selection_background != other.selection_background
+                || *selection_foreground != other.selection_foreground
+                || *visual_bell != other.visual_bell
+                || *transparent != other.transparent,
+            palette: *palette != other.palette,
+        }
+    }
+}
+
+/// 前に取り出してから変わった色。[`Terminal::take_color_changes`] が返す。
+///
+/// 256 色の表は大きく、変わることも稀なので、それ以外の色と分けて知らせる。描画する側は、
+/// `palette` が立ったときだけ 256 色の表を読み直せばよい。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ColorChanges {
+    /// 256 色の表のほかの色（文字・背景・カーソル・カーソルの下の字・選択範囲・ビジュアルベル・
+    /// 透明にする背景の色）が変わった。
+    pub colors: bool,
+    /// 256 色の表（[`Colors::palette`]）が変わった。
+    pub palette: bool,
+}
+
+impl ColorChanges {
+    /// どれかが変わったか。
+    pub fn any(self) -> bool {
+        self.colors || self.palette
+    }
+
+    fn merge(&mut self, other: ColorChanges) {
+        self.colors |= other.colors;
+        self.palette |= other.palette;
     }
 }
 
@@ -116,8 +164,8 @@ pub(in crate::terminal) struct ColorState {
     colors: Colors,
     /// 色の積み重ね（XTPUSHCOLORS・OSC 30001）。
     stack: ColorStack,
-    /// 色が変わって、呼ぶ側がまだ見ていない。
-    changed: bool,
+    /// 変わって、呼ぶ側がまだ見ていない色。
+    changed: ColorChanges,
 }
 
 impl Default for ColorState {
@@ -127,7 +175,7 @@ impl Default for ColorState {
             colors: Colors::from_theme(&theme),
             theme,
             stack: ColorStack::default(),
-            changed: false,
+            changed: ColorChanges::default(),
         }
     }
 }
@@ -143,8 +191,8 @@ impl ColorState {
         &self.colors
     }
 
-    /// 前に呼んでから色が変わったか。呼ぶと印を消す。
-    pub(in crate::terminal) fn take_changed(&mut self) -> bool {
+    /// 前に呼んでから変わった色。呼ぶと印を消す。
+    pub(in crate::terminal) fn take_changed(&mut self) -> ColorChanges {
         std::mem::take(&mut self.changed)
     }
 
@@ -152,7 +200,10 @@ impl ColorState {
     pub(in crate::terminal) fn set_theme(&mut self, theme: Theme) {
         self.colors = Colors::from_theme(&theme);
         self.theme = theme;
-        self.changed = true;
+        self.changed = ColorChanges {
+            colors: true,
+            palette: true,
+        };
     }
 
     /// いまの色を積む（XTPUSHCOLORS）。`n` は [`ColorStack::push`] と同じ。
@@ -192,11 +243,12 @@ impl ColorState {
         self.replace(edit.colors);
     }
 
-    /// 色を入れ替える。変わったときだけ変更の印を立てる。
+    /// 色を入れ替える。変わったときだけ、変わった側（256 色の表か、それ以外か）の印を立てる。
     fn replace(&mut self, colors: Colors) {
-        if self.colors != colors {
+        let changes = self.colors.changes_to(&colors);
+        if changes.any() {
             self.colors = colors;
-            self.changed = true;
+            self.changed.merge(changes);
         }
     }
 }
@@ -336,8 +388,17 @@ impl Terminal {
         self.state.colours.colors()
     }
 
-    /// 前に呼んでから色が変わったか。呼ぶと印を消す。
+    /// 前に呼んでから色が変わったか。呼ぶと印を消す（256 色の表の印も、それ以外の印も）。
+    ///
+    /// どの色が変わったかを分けて知りたいときは [`Terminal::take_color_changes`] を使う。
     pub fn take_colors_changed(&mut self) -> bool {
+        self.take_color_changes().any()
+    }
+
+    /// 前に呼んでから変わった色（256 色の表か、それ以外か）。呼ぶと両方の印を消す。
+    /// プログラムが OSC 4・10・11・12・21 などで変えたとき、テーマを変えたとき（両方）、
+    /// 積み重ねから戻したとき、RIS で戻したときに立つ。前と同じ値を書いただけなら立たない。
+    pub fn take_color_changes(&mut self) -> ColorChanges {
         self.state.colours.take_changed()
     }
 

@@ -37,6 +37,14 @@ The scrollbar is 14 CSS pixels wide by default. Pass `scrollbarWidth` to `new Te
 
 Drawing uses Canvas 2D with the browser's fonts (fallback fonts work for CJK), is crisp at any `devicePixelRatio`, and is batched with `requestAnimationFrame`: only changed rows are redrawn. `viewportY`, `scrollLines(n)`, `scrollToTop()`, `scrollToBottom()`, `scrollToLine(n)` and `onScroll` move the viewport into the scrollback; at the bottom it follows new output. Try it with `npm run build && node demo/serve.mjs` (open `/demo/`).
 
+The 256-color palette (the 16 theme colors, the 6x6x6 cube and the 24 grays) is computed by the Rust core, and `Terminal` reads it only when a program changes it (OSC 4, OSC 104 and so on). To draw with `CanvasRenderer` without a `Terminal`, build a `Palette` from all 256 colors with `themePalette()` after `await init()`:
+
+```ts
+const palette = new Palette(themePalette(ansi16), "#ffffff", "#000000", "#ffffff");
+```
+
+`themePalette(ansi16)` takes the 16 theme colors (`#rgb` or `#rrggbb`; omit it for the default theme) and throws for any other count or format. `new Palette(...)` throws unless it gets exactly 256 colors; earlier versions accepted 16 and computed the rest in TypeScript, so pass the 16 colors through `themePalette()` when you upgrade.
+
 ## URLs and shell input lines
 
 URLs on screen: `http://` and `https://` URLs (also ones wrapped over several rows; text up to the first space, non-ASCII character or URL-unsafe symbol, minus trailing `.,;:!?*` and unmatched closing brackets) get an undercurl while the mouse is over them (not on URLs the mouse is not over; as in kitty). If a URL wraps over several rows, the whole URL gets it whichever row the mouse is on. Turn it off with `underlineUrls: false` (or `term.underlineUrls = false` later); the default is `true`, which now means "only under the mouse".

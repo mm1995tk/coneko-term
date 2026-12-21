@@ -19,6 +19,13 @@ import {
 } from "./input.js";
 import { bracketTextForPaste, prepareTextForTerminal } from "./keyboard.js";
 import {
+  ANSI_NAMES,
+  DEFAULT_THEME,
+  paletteFromBytes,
+  parseColor,
+  rgbHex,
+} from "./color.js";
+import {
   CanvasRenderer,
   Palette,
   Scrollbar,
@@ -788,25 +795,6 @@ export interface SizedInfo {
   readonly horizontal: number;
 }
 
-const ANSI_NAMES = [
-  "black",
-  "red",
-  "green",
-  "yellow",
-  "blue",
-  "magenta",
-  "cyan",
-  "white",
-  "brightBlack",
-  "brightRed",
-  "brightGreen",
-  "brightYellow",
-  "brightBlue",
-  "brightMagenta",
-  "brightCyan",
-  "brightWhite",
-] as const;
-
 /** ホイールのイベントがこれだけ（ミリ秒）空いたら、一続きの動きが終わったとみなす。 */
 const WHEEL_GESTURE_GAP_MS = 150;
 /** 反対の軸の量が今の軸の量のこの倍より大きいイベントを、「反対の軸がはっきり大きい」とみなす。 */
@@ -815,29 +803,6 @@ const WHEEL_SWITCH_RATIO = 2;
 const WHEEL_SWITCH_COUNT = 3;
 const DEFAULT_FONT_FAMILY = "monospace";
 const DEFAULT_FONT_SIZE = 15;
-
-// xterm.js 6.0.0 の既定のテーマ（Rust の本体の既定と同じ）
-const DEFAULT_THEME: Required<Omit<Theme, "selectionBackground">> = {
-  foreground: "#ffffff",
-  background: "#000000",
-  cursor: "#ffffff",
-  black: "#2e3436",
-  red: "#cc0000",
-  green: "#4e9a06",
-  yellow: "#c4a000",
-  blue: "#3465a4",
-  magenta: "#75507b",
-  cyan: "#06989a",
-  white: "#d3d7cf",
-  brightBlack: "#555753",
-  brightRed: "#ef2929",
-  brightGreen: "#8ae234",
-  brightYellow: "#fce94f",
-  brightBlue: "#729fcf",
-  brightMagenta: "#ad7fa8",
-  brightCyan: "#34e2e2",
-  brightWhite: "#eeeeec",
-};
 
 /** xterm.js 6.0.0 の選択範囲の既定の色（白の 30%）。 */
 const DEFAULT_SELECTION = "#ffffff4d";
@@ -853,20 +818,6 @@ function parseSelectionColor(value: string): string {
     );
   }
   return v;
-}
-
-function parseColor(value: string): [number, number, number] {
-  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim());
-  if (!m) {
-    throw new Error(`coneko-term: unsupported color "${value}" (use #rgb or #rrggbb)`);
-  }
-  let h = m[1];
-  if (h.length === 3) h = [...h].map((c) => c + c).join("");
-  return [
-    parseInt(h.slice(0, 2), 16),
-    parseInt(h.slice(2, 4), 16),
-    parseInt(h.slice(4, 6), 16),
-  ];
 }
 
 /**
@@ -897,8 +848,9 @@ const sleep0 = () => new Promise<void>((r) => setTimeout(r, 0));
 export class Terminal {
   readonly options: Readonly<TerminalOptions>;
   // 注: `syncColors` が、プログラムが OSC で変えた文字・背景・カーソルの色もここへ書く（「いまの色」）。
-  private resolvedTheme: Required<Omit<Theme, "selectionBackground">> =
-    DEFAULT_THEME;
+  private resolvedTheme: Required<Omit<Theme, "selectionBackground">> = {
+    ...DEFAULT_THEME,
+  };
   private renderer?: CanvasRenderer;
   private scrollbar?: Scrollbar;
   private focused = false;
@@ -911,8 +863,9 @@ export class Terminal {
   private selectionColor = DEFAULT_SELECTION;
   /** `theme.selectionBackground` で決めた選択範囲の色（プログラムが OSC 21 で変える前の色）。 */
   private configuredSelection = DEFAULT_SELECTION;
-  /** プログラムが OSC で変えた 256 色の表と、カーソルの下の字の色（変えていなければ `undefined`）。`open` の前の変更も、ここに残って最初の描画に入る。 */
-  private colorTable?: string[];
+  /** 描画に使う 256 色の表。テーマを決めたときと、プログラムが OSC 4・104 などで表を変えたときに本体から読む。 */
+  private colorTable: string[] = [];
+  /** プログラムが OSC で決めたカーソルの下の字の色（決めていなければ `undefined`）。`open` の前の変更も、ここに残って最初の描画に入る。 */
   private cursorTextColor?: string;
   private selection: SelectionModel;
   private selectionListeners = new Set<() => void>();
@@ -1024,7 +977,8 @@ export class Terminal {
       Uint8Array.from(parseColor(t.cursor)),
       ansi,
     );
-    // テーマの設定は描画の色にもう入っているので、「色が変わった」印は消す
+    // 256 色の表は本体がテーマから作る。テーマの設定は描画の色にもう入っているので、「色が変わった」印は消す
+    this.colorTable = paletteFromBytes(this.core.palette());
     this.core.colors_changed();
   }
 
@@ -1181,21 +1135,21 @@ export class Terminal {
    * 選択範囲の背景は、字が見えるように設定済みの色と同じ透明度（`4d`）にする。
    */
   private syncColors(): void {
-    if (!this.core.colors_changed()) return;
-    const b = this.core.colors();
-    const hex = (o: number) =>
-      `#${[b[o], b[o + 1], b[o + 2]].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
-    const t = this.resolvedTheme;
-    t.foreground = hex(0);
-    t.background = hex(3);
-    t.cursor = hex(6);
-    const ansi: string[] = [];
-    for (let i = 0; i < 256; i++) ansi.push(hex(21 + i * 3));
-    this.selectionColor =
-      b[13] === 1 ? `${hex(14)}4d` : this.configuredSelection;
-    this.colorTable = ansi;
-    this.cursorTextColor = b[9] === 1 ? hex(10) : undefined;
-    if (this.element) this.element.style.background = t.background;
+    const changed = this.core.colors_changed();
+    if (changed === 0) return;
+    // ビット 1: 256 色の表のほかの色、ビット 2: 256 色の表
+    if (changed & 1) {
+      const b = this.core.colors();
+      const t = this.resolvedTheme;
+      t.foreground = rgbHex(b, 0);
+      t.background = rgbHex(b, 3);
+      t.cursor = rgbHex(b, 6);
+      this.selectionColor =
+        b[13] === 1 ? `${rgbHex(b, 14)}4d` : this.configuredSelection;
+      this.cursorTextColor = b[9] === 1 ? rgbHex(b, 10) : undefined;
+      if (this.element) this.element.style.background = t.background;
+    }
+    if (changed & 2) this.colorTable = paletteFromBytes(this.core.palette());
     this.renderer?.setOptions(this.renderOptions());
   }
 
@@ -2257,7 +2211,7 @@ export class Terminal {
       fontSize: this.fontSize,
       lineHeight: this.options.lineHeight ?? 1,
       palette: new Palette(
-        this.colorTable ?? ANSI_NAMES.map((n) => t[n]),
+        this.colorTable,
         t.foreground,
         t.background,
         t.cursor,

@@ -10,6 +10,7 @@ import {
   resolveScrollbarWidth,
   SCROLLBAR_WIDTH,
   Terminal,
+  themePalette,
 } from "../dist/index.js";
 import {
   cellWidthFor,
@@ -96,22 +97,18 @@ test("fit before open leaves the size as it is", () => {
 
 // ---- palette
 
-test("palette: 16 colors from the theme, then the 256-color cube and grays", () => {
+test("palette: resolves color words, bold 0-7 become 8-15", () => {
   const ansi = Array.from({ length: 16 }, (_, i) => `#0000${i.toString(16)}0`);
-  const p = new Palette(ansi, "#fff", "#000", "#abc");
+  const p = new Palette(themePalette(ansi), "#fff", "#000", "#abc");
   assert.equal(p.get(1), "#000010");
-  assert.equal(p.get(16), "#000000");
-  assert.equal(p.get(21), "#0000ff");
   assert.equal(p.get(196), "#ff0000");
-  assert.equal(p.get(231), "#ffffff");
-  assert.equal(p.get(232), "#080808");
-  assert.equal(p.get(255), "#eeeeee");
   const word = (kind: number, v: number) => ((kind << 24) | v) >>> 0;
   assert.equal(p.resolve(0, false), "#fff");
   assert.equal(p.resolve(0, true), "#000");
   assert.equal(p.resolve(word(2, 0x123456), false), "#123456");
   assert.equal(p.resolve(word(2, 0x000056), false), "#000056");
   assert.equal(p.resolve(word(1, 2), false), p.get(2));
+  assert.equal(p.resolve(word(1, 200), false), p.get(200));
   // 太字の 0 から 7 は明るい色
   assert.equal(p.resolve(word(1, 2), false, true), p.get(10));
   assert.equal(p.resolve(word(1, 12), false, true), p.get(12));
@@ -233,7 +230,7 @@ function setup(
     cancelFrame: () => {},
   };
   const palette = new Palette(
-    Array.from({ length: 16 }, () => "#111111"),
+    themePalette(Array.from({ length: 16 }, () => "#111111")),
     "#ffffff",
     "#000000",
     "#00ff00",

@@ -47,7 +47,7 @@ impl Default for Theme {
 }
 
 impl Theme {
-    /// パレットの `index` 番目の色。
+    /// パレットの `index` 番目の色。256 色の既定の色の計算は、ここだけにある。
     pub fn palette(&self, index: u8) -> Rgb {
         const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
         match index {
@@ -61,5 +61,10 @@ impl Theme {
                 [v, v, v]
             }
         }
+    }
+
+    /// 256 色の表（[`Theme::palette`] を 0 番から 255 番まで並べたもの）。
+    pub fn palette_table(&self) -> [Rgb; 256] {
+        std::array::from_fn(|i| self.palette(i as u8))
     }
 }

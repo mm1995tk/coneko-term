@@ -127,26 +127,13 @@ export function wideGlyphScale(natural: number, span: number): number {
 /** 字の中ほどの高さ（ベースラインからの、字の大きさに対する比）。大きくした字は、ここが動かないよう下げる。 */
 const GLYPH_MIDDLE = 0.38;
 
-/** 256 色のうち、16 から 255 の色（6x6x6 の立方体と 24 段階の灰色）。 */
-function extendedPaletteColor(index: number): string {
-  let r: number, g: number, b: number;
-  if (index < 232) {
-    const i = index - 16;
-    const level = (n: number) => (n === 0 ? 0 : 55 + n * 40);
-    r = level(Math.floor(i / 36));
-    g = level(Math.floor(i / 6) % 6);
-    b = level(i % 6);
-  } else {
-    r = g = b = 8 + (index - 232) * 10;
-  }
-  const hex = (n: number) => n.toString(16).padStart(2, "0");
-  return `#${hex(r)}${hex(g)}${hex(b)}`;
-}
-
 /** 色の語（`RowView.cells` の色の並び）から作る、描画に使う色の表。 */
 export class Palette {
   private colors: string[];
-  /** `ansi` は先頭の 16 色か、256 色すべて。 */
+  /**
+   * `ansi` は 256 色すべて（パレットの 0〜255 番の CSS の色）。テーマの 16 色から作るときは
+   * `themePalette(ansi16)` を通す。256 個でなければ例外。
+   */
   constructor(
     ansi: readonly string[],
     readonly foreground: string,
@@ -157,8 +144,12 @@ export class Palette {
     /** ブロックカーソルの下の字の色。省略したら背景の色。 */
     readonly cursorText: string = background,
   ) {
+    if (ansi.length !== 256) {
+      throw new Error(
+        `coneko-term: Palette needs all 256 colors, got ${ansi.length} (build them from the 16 theme colors with themePalette())`,
+      );
+    }
     this.colors = [...ansi];
-    for (let i = ansi.length; i < 256; i++) this.colors.push(extendedPaletteColor(i));
   }
 
   /** パレットの `index` 番の色。 */

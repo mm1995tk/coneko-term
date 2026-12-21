@@ -37,6 +37,14 @@ term.onCellSizeChange(() => term.fit()); // フォントを読み終えた、dev
 
 描画は Canvas 2D で、字はブラウザーのフォントで描きます（日本語は fallback で描けます）。`devicePixelRatio` が高くてもにじまず、`requestAnimationFrame` でまとめて、変わった行だけを描き直します。`viewportY`、`scrollLines(n)`、`scrollToTop()`、`scrollToBottom()`、`scrollToLine(n)`、`onScroll` でスクロールバックを見る位置を動かせます。一番下を見ているときは新しい出力に付いていきます。`npm run build && node demo/serve.mjs` のあと `/demo/` を開くと試せます。
 
+256 色の表（テーマの 16 色、6x6x6 の立方体、24 段階の灰色）は Rust の本体が計算し、`Terminal` はプログラムが表を変えたとき（OSC 4・OSC 104 など）だけ読み直します。`Terminal` を使わずに `CanvasRenderer` で描くときは、`await init()` の後に `themePalette()` で 256 色を作って `Palette` に渡します。
+
+```ts
+const palette = new Palette(themePalette(ansi16), "#ffffff", "#000000", "#ffffff");
+```
+
+`themePalette(ansi16)` はテーマの 16 色（`#rgb` か `#rrggbb`。省くと既定のテーマ）を受け取り、数や形が違えば例外を投げます。`new Palette(...)` は 256 色でなければ例外を投げます。前の版は 16 色を受け取って残りを TypeScript で計算していたので、更新するときは 16 色を `themePalette()` に通してから渡してください。
+
 ## URL とシェル入力行
 
 画面の URL: `http://` と `https://` の URL（複数の行に折り返したものも）に、マウスを乗せている間だけ波線を引きます（乗せていない URL には引きません。kitty と同じ）。折り返した URL は、どの行に乗せても URL 全体に引きます。URL は最初の空白・ASCII 以外の字・URL に使わない記号までで、末尾の `.,;:!?*` と対応する開きの無い閉じ括弧は外します。`underlineUrls: false`（あとからは `term.underlineUrls = false`）で波線を消せます。既定の `true` は「マウスを乗せたときだけ」の意味です。
