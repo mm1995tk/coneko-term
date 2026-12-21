@@ -1,8 +1,11 @@
 //! 1 枚分の画面（行の並びとカーソルなど）。主画面と代替画面で 1 つずつ持つ。
 //!
-//! ここには [`Buffer`] と [`Line`] のデータの定義と、行の読み書き・字の書き込み・セルの消去や挿入・
-//! 大きさの変更などの基本の操作を置く。ほかは担当ごとの子モジュールにある。
+//! ここには [`Buffer`] と [`Line`] のデータの定義と、行の読み書き・セルの消去や挿入・大きさの変更などの
+//! 基本の操作を置く。ほかは担当ごとの子モジュールにある。
 //!
+//! - `print`: 字を 1 つ書く（ふつうの字・全角の字・結合文字・ZWJ でつなぐ字、行末での折り返し）。
+//! - `sized`: 複数のセルにまたがる字（OSC 66）を置く処理と、上書き・消去・スクロール・大きさの変更で
+//!   欠けた字を見つけて残りを消す処理。セルを上書きする前の後始末（全角の字の相方も消す）もここにある。
 //! - `scroll`: 範囲を上下へ送る処理と、スクロールバック（履歴）の更新（押し出した行を残す・上限を
 //!   超えた分を捨てる・kitty の unscrolling で戻す・全部捨てる）。
 //! - `feed`: 行送りを何回もする手続きを、仕事量が画面の大きさまでの歩みに区切って進める（[`Feed`]）。
@@ -10,25 +13,28 @@
 //! - `reflow`: 列の数が変わったときに、折り返した行を組み直す。
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 
-use unicode_width::UnicodeWidthStr;
-
-use super::cell::{Attrs, Cell, Content, SizedBlock, MAX_SCALE};
+use super::cell::{Attrs, Cell, Content};
 use crate::graphics::Placement;
 use crate::work;
 
 mod feed;
 mod gaps;
+mod print;
 mod reflow;
 mod scroll;
+mod sized;
 
 #[cfg(test)]
 mod feed_tests;
 #[cfg(test)]
+mod print_tests;
+#[cfg(test)]
 mod scroll_reference;
 #[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod sized_tests;
 
 pub(crate) use feed::Feed;
 
@@ -374,394 +380,6 @@ impl Buffer {
     pub fn mark_prompt_start(&mut self) {
         let y = self.cursor.y;
         self.line_mut(y).prompt = true;
-    }
-
-    /// 結合文字をつける先のセルの x。
-    fn combine_target(&self) -> Option<usize> {
-        let x = if self.cursor.pending_wrap {
-            self.cursor.x
-        } else {
-            self.cursor.x.checked_sub(1)?
-        };
-        let line = self.line(self.cursor.y);
-        let x = if line.cells[x].is_wide_tail() {
-            x.checked_sub(1)?
-        } else {
-            x
-        };
-        (!line.cells[x].is_empty()).then_some(x)
-    }
-
-    /// 直前のセルに字を足す。足せなかったら（直前のセルが無い・上限に達している）false。
-    fn append_to_previous(&mut self, c: char) -> bool {
-        let Some(tx) = self.combine_target() else {
-            return false;
-        };
-        let (y, cols) = (self.cursor.y, self.cols);
-        if self.line(y).cells[tx].is_sized() {
-            return false;
-        }
-        let line = self.line_mut(y);
-        if !line.cells[tx].push_char(c) {
-            return false;
-        }
-        // 絵文字の異体字選択子などで、字が 2 セルぶんになるときは右へ広げる
-        let cell = &line.cells[tx];
-        if cell.width == 1 && tx + 1 < cols && UnicodeWidthStr::width(cell.text().as_str()) == 2 {
-            let attrs = cell.attrs;
-            line.clear_overlap(tx + 1);
-            line.cells[tx].width = 2;
-            line.cells[tx + 1] = Cell::wide_tail(attrs);
-            if !self.cursor.pending_wrap {
-                if tx + 2 >= self.cols {
-                    self.cursor.x = self.cols - 1;
-                    self.cursor.pending_wrap = true;
-                } else {
-                    self.cursor.x = tx + 2;
-                }
-            }
-        }
-        true
-    }
-
-    fn previous_ends_with_zwj(&self) -> bool {
-        let Some(tx) = self.combine_target() else {
-            return false;
-        };
-        matches!(&self.line(self.cursor.y).cells[tx].content,
-            Content::Cluster(s) if s.ends_with('\u{200D}'))
-    }
-
-    /// 字を 1 つ書く。`width` は字の幅（0 は結合文字）。
-    pub fn print(&mut self, c: char, width: usize, pen: &Attrs, wraparound: bool) {
-        self.charge(1);
-        if width == 0 {
-            self.append_to_previous(c);
-            return;
-        }
-        // ZWJ のあとの幅のある字は前の字につなぐ。つなげないときは、普通の字として書く。
-        if self.previous_ends_with_zwj() && self.append_to_previous(c) {
-            return;
-        }
-        if self.cursor.pending_wrap {
-            if wraparound {
-                self.wrap_to_next_line(pen);
-            } else {
-                self.cursor.pending_wrap = false;
-            }
-        }
-        self.skip_block_tails(pen);
-        if width == 2 && self.cursor.x + 1 >= self.cols {
-            // 行末に全角の字が入りきらない（xterm.js と同じ）
-            if self.cols < 2 {
-                return;
-            }
-            if wraparound {
-                let (x, y) = (self.cursor.x, self.cursor.y);
-                self.prepare_overwrite(y, x);
-                self.line_mut(y).cells[x] = Cell::default();
-                self.wrap_to_next_line(pen);
-            } else {
-                self.cursor.x = self.cols - 2;
-            }
-        }
-        let (x, y) = (self.cursor.x, self.cursor.y);
-        self.prepare_overwrite(y, x);
-        if width == 2 {
-            self.prepare_overwrite(y, x + 1);
-        }
-        let line = self.line_mut(y);
-        line.cells[x] = Cell {
-            content: Content::Char(c),
-            width: width as u8,
-            attrs: *pen,
-        };
-        if width == 2 {
-            line.cells[x + 1] = Cell::wide_tail(*pen);
-        }
-        if x + width >= self.cols {
-            self.cursor.x = self.cols - 1;
-            self.cursor.pending_wrap = true;
-        } else {
-            self.cursor.x = x + width;
-        }
-    }
-
-    // ---- 複数のセルにまたがる字（OSC 66） ----
-
-    /// 行 `y` の `x` のセルを上書きする前の後始末。複数のセルにまたがる字なら全体を消し、
-    /// 全角の字なら相方を消す。
-    fn prepare_overwrite(&mut self, y: usize, x: usize) {
-        if self.line(y).sized {
-            self.clear_sized_at(y, x);
-        }
-        self.line_mut(y).clear_overlap(x);
-    }
-
-    /// 行 `y` の `x` 列から右に、複数のセルにまたがる字があれば全体を消す。
-    fn clear_sized_from(&mut self, y: usize, x: usize) {
-        if self.line(y).sized {
-            self.charge_cells(self.cols - x);
-            for x in x..self.cols {
-                let tall = matches!(&self.line(y).cells[x].content,
-                    Content::Sized { block, .. } if block.scale > 1);
-                if tall {
-                    self.clear_sized_at(y, x);
-                }
-            }
-        }
-    }
-
-    /// 行 `y` の `x` のセルが複数のセルにまたがる字の一部なら、その字を全部のセルから消す。
-    fn clear_sized_at(&mut self, y: usize, x: usize) {
-        let i = self.idx(y);
-        self.clear_sized_abs(i, x);
-    }
-
-    /// `lines` の `i` 番目の行の `x` のセルについて `clear_sized_at` と同じことをする。
-    fn clear_sized_abs(&mut self, i: usize, x: usize) {
-        let Content::Sized { block, dx, dy } = &self.lines[i].cells[x].content else {
-            return;
-        };
-        let block = Arc::clone(block);
-        let oi = i as isize - isize::from(*dy);
-        let ox = x as isize - isize::from(*dx);
-        self.work = self
-            .work
-            .saturating_add(u64::from(block.scale) * u64::from(block.cols));
-        for r in 0..isize::from(block.scale) {
-            for c in 0..isize::from(block.cols) {
-                let (li, cx) = (oi + r, ox + c);
-                if li < 0 || cx < 0 || li as usize >= self.lines.len() {
-                    continue;
-                }
-                let line = &mut self.lines[li as usize];
-                let Some(cell) = line.cells.get_mut(cx as usize) else {
-                    continue;
-                };
-                if matches!(&cell.content, Content::Sized { block: b, .. } if Arc::ptr_eq(b, &block))
-                {
-                    *cell = Cell::default();
-                    line.dirty = true;
-                }
-            }
-        }
-    }
-
-    /// カーソルが、複数のセルにまたがる字の 2 行目より下の行の上にあるとき、その行のぶんを
-    /// 飛び越える（OSC 66 の仕様。DECAWM に関わらず、行末まで飛び越えたら折り返す）。
-    fn skip_block_tails(&mut self, pen: &Attrs) {
-        // 1 回ごとに右へ進むか次の行へ移るので終わる。念のための上限。
-        for _ in 0..self.cols * usize::from(MAX_SCALE) {
-            let (x, y) = (self.cursor.x, self.cursor.y);
-            if self.cursor.pending_wrap || !self.line(y).sized {
-                return;
-            }
-            self.charge(1);
-            let Content::Sized { block, dx, dy } = &self.line(y).cells[x].content else {
-                return;
-            };
-            if *dy == 0 {
-                return;
-            }
-            let nx = x + usize::from(block.cols - dx);
-            if nx < self.cols {
-                self.cursor.x = nx;
-            } else {
-                self.cursor.x = self.cols - 1;
-                self.cursor.pending_wrap = true;
-                self.wrap_to_next_line(pen);
-            }
-        }
-    }
-
-    /// 複数のセルにまたがる字を、カーソルの位置に書く。入りきらない字は捨てる。
-    /// 書いたあと、カーソルは同じ行の右へ動く。
-    pub fn print_sized(&mut self, block: SizedBlock, pen: &Attrs, wraparound: bool) {
-        self.charge(1);
-        let (cols, rows) = (usize::from(block.cols), usize::from(block.scale));
-        if cols == 0 || cols > self.cols || rows > self.rows {
-            return;
-        }
-        if self.cursor.pending_wrap {
-            if wraparound {
-                self.wrap_to_next_line(pen);
-            } else {
-                self.cursor.pending_wrap = false;
-            }
-        }
-        self.skip_block_tails(pen);
-        if self.cursor.x + cols > self.cols {
-            if wraparound {
-                self.wrap_to_next_line(pen);
-                self.skip_block_tails(pen);
-            }
-            self.cursor.x = self.cursor.x.min(self.cols - cols);
-        }
-        // 下に収まらなければ、範囲をスクロールして場所を作る
-        let y = self.cursor.y;
-        let (top, bottom) = if (self.scroll_top..=self.scroll_bottom).contains(&y) {
-            (self.scroll_top, self.scroll_bottom)
-        } else {
-            (0, self.rows - 1)
-        };
-        if y + rows - 1 > bottom {
-            if rows > bottom - top + 1 {
-                return;
-            }
-            let n = y + rows - 1 - bottom;
-            self.scroll_up(top, bottom, n, pen);
-            self.cursor.y -= n;
-        }
-        let (x0, y0) = (self.cursor.x, self.cursor.y);
-        let block = Arc::new(block);
-        self.charge(rows * cols);
-        for r in 0..rows {
-            for c in 0..cols {
-                self.prepare_overwrite(y0 + r, x0 + c);
-            }
-            let line = self.line_mut(y0 + r);
-            line.sized = true;
-            for c in 0..cols {
-                line.cells[x0 + c] = Cell {
-                    content: Content::Sized {
-                        block: Arc::clone(&block),
-                        dx: c as u8,
-                        dy: r as u8,
-                    },
-                    width: if r == 0 && c == 0 { cols as u8 } else { 0 },
-                    attrs: *pen,
-                };
-            }
-        }
-        if x0 + cols >= self.cols {
-            self.cursor.x = self.cols - 1;
-            self.cursor.pending_wrap = true;
-        } else {
-            self.cursor.x = x0 + cols;
-        }
-    }
-
-    /// `top..=bottom` の行（見えている画面の行番号）とその近くで、欠けた複数のセルにまたがる字を
-    /// 消す。スクロールや行の挿入・削除などで四角が切れたときに呼ぶ。
-    fn repair_sized(&mut self, top: usize, bottom: usize) {
-        let lo = self.idx(top).saturating_sub(usize::from(MAX_SCALE));
-        let hi = (self.idx(bottom) + usize::from(MAX_SCALE)).min(self.lines.len() - 1);
-        self.repair_sized_abs(lo, hi);
-    }
-
-    /// 行 `y` の、切れた 1 行の四角を消す（ICH・DCH のあと）。
-    fn repair_line_sized(&mut self, y: usize) {
-        let i = self.idx(y);
-        self.repair_sized_abs(i, i);
-    }
-
-    /// 先頭の行を捨てて、四角の上の行だけがなくなったかもしれないとき、残りの欠片を消す。
-    fn repair_sized_top(&mut self) {
-        let hi = usize::from(MAX_SCALE).min(self.lines.len() - 1);
-        self.repair_sized_abs(0, hi);
-    }
-
-    fn repair_sized_abs(&mut self, lo: usize, hi: usize) {
-        self.charge_cells(hi + 1 - lo);
-        for i in lo..=hi {
-            if !self.lines[i].sized {
-                continue;
-            }
-            let mut checked = self.cols;
-            let mut any = false;
-            for x in 0..self.cols.min(self.lines[i].cells.len()) {
-                if self.lines[i].cells[x].is_sized() {
-                    checked += self.sized_check_cost(i, x);
-                    if self.sized_intact(i, x) {
-                        any = true;
-                    } else {
-                        self.clear_sized_abs(i, x);
-                        // 同じ行の隣のセルも消えているかもしれない
-                    }
-                }
-            }
-            self.lines[i].sized = any;
-            self.charge_cells(checked);
-        }
-    }
-
-    /// [`Buffer::sized_intact`] が調べるセルの数。四角の左上のセルは四角の全部、ほかは左上の 1 つ。
-    fn sized_check_cost(&self, i: usize, x: usize) -> usize {
-        match &self.lines[i].cells[x].content {
-            Content::Sized {
-                block,
-                dx: 0,
-                dy: 0,
-            } => usize::from(block.scale) * usize::from(block.cols),
-            _ => 1,
-        }
-    }
-
-    /// `lines` の `i` 番目の行の `x` のセルが、欠けていない四角の一部か。
-    fn sized_intact(&self, i: usize, x: usize) -> bool {
-        let Content::Sized { block, dx, dy } = &self.lines[i].cells[x].content else {
-            return true;
-        };
-        let (oi, ox) = (i as isize - isize::from(*dy), x as isize - isize::from(*dx));
-        let at = |r: isize, c: isize| -> Option<&Content> {
-            let (li, cx) = (oi + r, ox + c);
-            if li < 0 || cx < 0 {
-                return None;
-            }
-            self.lines
-                .get(li as usize)?
-                .cells
-                .get(cx as usize)
-                .map(|cell| &cell.content)
-        };
-        let ok = |r: isize, c: isize| {
-            matches!(at(r, c), Some(Content::Sized { block: b, dx, dy })
-                if Arc::ptr_eq(b, block) && isize::from(*dx) == c && isize::from(*dy) == r)
-        };
-        if *dx == 0 && *dy == 0 {
-            (0..isize::from(block.scale)).all(|r| (0..isize::from(block.cols)).all(|c| ok(r, c)))
-        } else {
-            ok(0, 0)
-        }
-    }
-
-    /// 複数のセルにまたがる字を、ふつうの大きさの字に戻す。列の数を変えるときに、四角が組み直しで
-    /// 崩れないよう先に呼ぶ。字は左上のセルに残し、ほかのセルは空にする。
-    fn degrade_sized(&mut self) {
-        for line in &mut self.lines {
-            if !line.sized {
-                continue;
-            }
-            line.sized = false;
-            for x in 0..line.cells.len() {
-                let Content::Sized { block, dx, dy } = line.cells[x].content.clone() else {
-                    continue;
-                };
-                let attrs = line.cells[x].attrs;
-                if dx != 0 || dy != 0 {
-                    line.cells[x] = Cell::blank(attrs);
-                    continue;
-                }
-                let width = UnicodeWidthStr::width(&*block.text)
-                    .clamp(1, 2)
-                    .min(usize::from(block.cols));
-                let mut chars = block.text.chars();
-                let content = match (chars.next(), chars.next()) {
-                    (Some(c), None) => Content::Char(c),
-                    _ => Content::Cluster(block.text.clone()),
-                };
-                line.cells[x] = Cell {
-                    content,
-                    width: width as u8,
-                    attrs,
-                };
-                if width == 2 && x + 1 < line.cells.len() {
-                    line.cells[x + 1] = Cell::wide_tail(attrs);
-                }
-            }
-            line.dirty = true;
-        }
     }
 
     /// 行 `y` の `x0..x1` のセルを消す。背景色は `pen` のものを使う。
