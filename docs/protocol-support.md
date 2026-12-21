@@ -7,7 +7,7 @@ This guide covers the `main` branch. For the JavaScript API, see [browser integr
 | Task | coneko-term | Host application |
 | --- | --- | --- |
 | Run a command | Interpret bytes, update cells, emit input and replies. | Start the program and connect its PTY. |
-| Display media | Track placements, decode images in the browser, draw frames. | Set resource limits and provide a rendering environment. |
+| Display images and animations | Track placements, decode images in the browser, draw frames. | Set resource limits and provide a rendering environment. |
 | Access the desktop | Decode requests and encode responses. | Decide permissions and handle files, the clipboard, drag and drop and notifications. |
 | Show program status | Maintain records from the shell. | Choose which records to display and how. |
 
