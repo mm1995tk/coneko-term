@@ -2,7 +2,8 @@
 //! （[`Terminal::serialize`]）。
 //!
 //! ここは、画面から何をどの順で書くか、書くか書かないか（テーマから変わった色だけ、など）、属性の差分、
-//! 画像の選び方を決める。命令 1 つずつのバイト列は、コーデックの `coneko_term_codec::restore` で書く。
+//! 画像の選び方を決める。画像と配置は [`coneko_term_codec::command::graphics`] で、
+//! ほかの命令は [`coneko_term_codec::restore`] で書き出す。
 //!
 //! 書き出すもの:
 //!
@@ -67,7 +68,7 @@ use crate::graphics::{Image, ImageFormat, Placement};
 use crate::screen::cell::{AttrFlags, Attrs, Cell, Color, Content, SizedBlock, UnderlineStyle};
 use crate::screen::{Align, Buffer, CursorShape, Line};
 use coneko_term_codec::command::colour::{Dynamic, XtermTarget};
-use coneko_term_codec::command::graphics::Format;
+use coneko_term_codec::command::graphics::{self, Format};
 use coneko_term_codec::command::mode::{AnsiMode, Mode, PrivateMode};
 use coneko_term_codec::command::screen::cursor::{Appearance, Shape};
 use coneko_term_codec::command::shell::prompt::PromptMark;
@@ -272,9 +273,9 @@ impl Out {
             ImageFormat::Rgba => Format::Rgba,
             ImageFormat::Png => Format::Png,
         };
-        restore::write_image(
+        graphics::write_image(
             &mut self.buf,
-            &restore::Image {
+            &graphics::Image {
                 id: image.id,
                 number: image.number,
                 format,
@@ -291,9 +292,9 @@ impl Out {
     fn place(&mut self, p: &Placement, virtual_placement: bool) {
         // 画素のままの配置は、書かれる側のセルの大きさでセルの数を決め直す。
         let cells = (virtual_placement || !p.native_size).then_some((p.cols, p.rows));
-        restore::write_placement(
+        graphics::write_placement(
             &mut self.buf,
-            &restore::Placement {
+            &graphics::Placement {
                 image_id: p.image_id,
                 placement_id: p.placement_id,
                 source: [p.src_x, p.src_y, p.src_w, p.src_h],

@@ -9,16 +9,11 @@
 //! - SGR の色は `38;5;n`・`48;2;r;g;b` の `;` の形で書く（`30`〜`37` などの短い形は使わない）。下線の形は
 //!   `4:n`（1 本線は `4`）。
 //! - OSC 4・10〜12・66 の終わりは ST、OSC 133 の終わりは BEL。
-//! - kitty graphics は、返事をさせない（`q=2`）。配置はカーソルを動かさない（`C=1`）。
 //!
 //! 書けない値は、引数の型で受けない（[`Motion`] は CUP・CHA・CUU・CUD の 4 つだけ、色は
 //! [`XtermTarget`] だけ）。
 //!
 //! 値の定義は `terminal-control-functions` のものを使う。
-
-mod graphics;
-
-pub use graphics::{write_image, write_placement, Image, Placement, IMAGE_CHUNK};
 
 use crate::command::colour::{Rgb, XtermTarget};
 use crate::command::mode::{Kind, Mode};

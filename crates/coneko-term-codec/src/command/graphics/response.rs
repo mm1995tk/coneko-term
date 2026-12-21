@@ -1,11 +1,8 @@
 //! 画像命令への返信の宛先と、成功・失敗の書き出し。
 
+use super::encode::Apc;
 use super::{ImageKey, Quiet};
-use crate::support::sequence::write_decimal;
-use terminal_control_functions::ecma48::{C0, C1};
-use terminal_control_functions::kitty::graphics::{
-    APC_IDENTIFIER, CONTROL_DATA_END, ERROR_SEPARATOR, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, OK,
-};
+use terminal_control_functions::kitty::graphics::{ERROR_SEPARATOR, OK};
 
 /// 送り手が付けた返事の宛先。読めない値は 0。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -47,24 +44,11 @@ impl Response<'_> {
             return;
         }
         let id = if t.id != 0 { t.id } else { self.assigned_id };
-        out.extend_from_slice(&[u8::from(C0::Esc), C1::Apc.esc_final(), APC_IDENTIFIER]);
-        let mut first = true;
-        for (key, value) in [
-            (ImageKey::ImageId, id),
-            (ImageKey::ImageNumber, t.number),
-            (ImageKey::PlacementId, t.placement),
-        ] {
-            if value == 0 {
-                continue;
-            }
-            if !first {
-                out.push(KEY_SEPARATOR);
-            }
-            first = false;
-            out.extend_from_slice(&[u8::from(key), KEY_VALUE_SEPARATOR]);
-            write_decimal(out, value.into());
-        }
-        out.push(CONTROL_DATA_END);
+        let mut apc = Apc::start(out);
+        apc.nonzero(u8::from(ImageKey::ImageId), id);
+        apc.nonzero(u8::from(ImageKey::ImageNumber), t.number);
+        apc.nonzero(u8::from(ImageKey::PlacementId), t.placement);
+        let out = apc.payload();
         match self.body {
             Ok(()) => out.extend_from_slice(OK),
             Err((code, message)) => {
@@ -73,7 +57,7 @@ impl Response<'_> {
                 out.extend_from_slice(message.as_bytes());
             }
         }
-        out.extend_from_slice(&[u8::from(C0::Esc), C1::St.esc_final()]);
+        apc.finish();
     }
 }
 
