@@ -1,8 +1,7 @@
 //! kitty の形式（kitty の文書「Comprehensive keyboard handling in terminals」）でのキーの書き出し。
 //!
 //! 形は `CSI key:shifted:base ; modifiers:event ; text final`。終端は `u` か、矢印・Home・F5 などでは xterm の
-//! 従来の終端（`~`・`A`〜`D`・`H`・`F`・`P`・`Q`・`S`）。ブラウザー版の `src/kitty-keyboard.ts` の
-//! `formatKittyKey` と同じバイト列を書く。
+//! 従来の終端（`~`・`A`〜`D`・`H`・`F`・`P`・`Q`・`S`）。
 //!
 //! どのキーを kitty の形式で送るか（kitty のフラグ 1 と 8）は呼ぶ側が決める。ここは、渡されたキー入力を
 //! [`KittyFields`] の欄を付けて書くだけ。
@@ -41,8 +40,8 @@ pub struct KittyFields {
     pub text: bool,
     /// 修飾キーの欄に、ロックの状態（[`Modifiers::CAPS_LOCK`]・[`Modifiers::NUM_LOCK`]）のビットを書く。
     ///
-    /// `false` なら、[`KeyEvent::modifiers`] にロックのビットがあっても落として書く。ブラウザー版の
-    /// `src/kitty-keyboard.ts` は修飾キーを Shift・Alt・Control・Super からしか作らず、ロックのビットを書かないので、
+    /// `false` なら、[`KeyEvent::modifiers`] にロックのビットがあっても落として書く。ブラウザーの入力
+    /// （npm パッケージの `keyEventFromDom`）は修飾キーを Shift・Alt・Control・Super からしか作らず、ロックのビットを渡さないので、
     /// [`KittyFields::from_flags`] はいつも `false` にして、いまのバイト列を保つ。
     ///
     /// kitty の文書の「Modifiers」の節は、ロックの修飾キーを、字を作るキーには報告せず、全キーをエスケープコードで
@@ -96,7 +95,7 @@ impl KittyKey {
 /// - [`Key::Unidentified`] は番号 0（文書の「Text as code points」）。
 /// - テンキーの移動キーは、本体側のキーと区別して 57417 以降の番号。本体側の矢印として書くかは呼ぶ側が
 ///   キーを替えて決める。
-/// - テンキーの真ん中のキーは `57427 u`。文書の表は `1 E` か `57427 ~` と書くが、ブラウザー版の TypeScript と
+/// - テンキーの真ん中のキーは `57427 u`。文書の表は `1 E` か `57427 ~` と書くが、Rust に移す前の TypeScript の実装と
 ///   同じバイト列にしている。
 pub const fn kitty_key(key: Key) -> KittyKey {
     let functional = match key {
@@ -449,9 +448,6 @@ mod tests {
 
     /// フラグ 2 が無いとき、繰り返しは押したときと同じ、離したときは書かない。
     ///
-    /// ブラウザー版の `evaluateKeyboardEvent` は、フラグ 2 が無いと離したときも押したときとして書く
-    /// （`test/keyboard.test.ts` の「kitty flags: eventType is ignored without flag 2」）が、これは `KeyHandler` が
-    /// フラグ 2 の無いときに keyup で呼ばないことに頼っていて、端末から見たバイト列は変わらない。
     #[test]
     fn without_event_types() {
         let a = KeyEvent::press(Key::Char('a'));
@@ -585,11 +581,11 @@ mod tests {
         );
     }
 
-    /// どのキーか分からない入力。字があればキーの番号 0 で書く（kitty の文書の「Text as code points」。ブラウザー版の
-    /// `src/kitty-keyboard.ts` と同じバイト列）。字が無ければ書かない。
+    /// どのキーか分からない入力。字があればキーの番号 0 で書く（kitty の文書の「Text as code points」）。
+    /// 字が無ければ書かない。
     #[test]
     fn unidentified() {
-        // 同「kitty flags 2|4|8|16 together」: 字の無い Unidentified は押しても離しても書かない。
+        // 字の無い Unidentified は押しても離しても書かない。
         let none = KeyEvent::press(Key::Unidentified);
         assert_eq!(kitty(none, 2 | 4 | 8 | 16), None);
         assert_eq!(kitty(none.with_kind(RELEASE), 2 | 4 | 8 | 16), None);
@@ -723,7 +719,6 @@ mod tests {
     }
 
     /// ロックの欄が無効なら（フラグから作ったときはいつも）、Caps Lock と Num Lock のビットを書かない。
-    /// ブラウザー版の `src/kitty-keyboard.ts` と同じバイト列。
     #[test]
     fn lock_bits_are_dropped() {
         let caps = Modifiers::CAPS_LOCK;

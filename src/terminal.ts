@@ -1,5 +1,6 @@
 import { WasmTerminal, type WasmEvent, type WasmUrls } from "./wasm/coneko_term_wasm.js";
 import { getMemory } from "./memory.js";
+import { encodeKeyWith, type KeyEncoding, type KeyEvent } from "./key-event.js";
 import {
   SelectionModel,
   type SelectionHost,
@@ -1326,10 +1327,20 @@ export class Terminal {
   }
 
   /**
+   * キー入力を、端末のいまのモードに応じて PTY へ送るバイト列にする。送りはしない（送るときは
+   * `data` を `input` に渡す）。形は Rust 本体（`Terminal::encode_key`）が、いまの DECCKM と、いまの画面
+   * （主画面・代替画面）の kitty keyboard protocol のフラグを読んで選ぶ。キー入力は `keyEventFromDom` で
+   * DOM のイベントから作れる。IME で確定した字は、キー入力ではないので、字のまま `input` に渡す。
+   */
+  encodeKey(event: KeyEvent): KeyEncoding {
+    return encodeKeyWith(this.core, event);
+  }
+
+  /**
    * ユーザーの入力（キー・変換の確定・貼り付け）を出口から出す。`scrollOnUserInput` が false でなく、
    * さかのぼって見ていたら、一番下へ戻す。
    */
-  private sendUserInput(data: string): void {
+  private sendUserInput(data: string | Uint8Array): void {
     if (this.disposed || data.length === 0) return;
     if (this.options.scrollOnUserInput !== false) this.scrollToBottom();
     this.input(data);
@@ -2074,7 +2085,7 @@ export class Terminal {
     return new KeyHandler(
       {
         send: (data) => this.sendUserInput(data),
-        applicationCursorKeys: () => this.applicationCursorKeys,
+        encodeKey: (event) => this.encodeKey(event),
         keyboardFlags: () => this.keyboardFlags,
         scrollPages: (n) => this.scrollLines(n * (this.rows - 1)),
         scrollToBottom: () => {

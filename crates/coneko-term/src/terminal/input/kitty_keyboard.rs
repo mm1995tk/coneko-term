@@ -1,8 +1,8 @@
 //! kitty keyboard protocol のモードのフラグ（<https://sw.kovidgoyal.net/kitty/keyboard-protocol/>）。
 //!
 //! フラグは積み重ね（スタック）で持つ。いまのフラグは一番上の値で、空なら 0。主画面と
-//! 代替画面で別々のスタックを持つ（仕様どおり）。キーのエンコードは呼ぶ側（TypeScript）が
-//! このフラグを読んで決める。
+//! 代替画面で別々のスタックを持つ（仕様どおり）。キー入力をどの形で送るかは、
+//! [`crate::keyboard::encode`] がこのフラグを読んで決める。
 //!
 //! 命令の読み分け（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）と、問い合わせの返答のバイト列は
 //! コーデック（`coneko_term_codec::command::input::keyboard`）が受け持つ。ここはフラグの積み重ねを持ち、
