@@ -388,13 +388,6 @@ impl Terminal {
         self.state.colours.colors()
     }
 
-    /// 前に呼んでから色が変わったか。呼ぶと印を消す（256 色の表の印も、それ以外の印も）。
-    ///
-    /// どの色が変わったかを分けて知りたいときは [`Terminal::take_color_changes`] を使う。
-    pub fn take_colors_changed(&mut self) -> bool {
-        self.take_color_changes().any()
-    }
-
     /// 前に呼んでから変わった色（256 色の表か、それ以外か）。呼ぶと両方の印を消す。
     /// プログラムが OSC 4・10・11・12・21 などで変えたとき、テーマを変えたとき（両方）、
     /// 積み重ねから戻したとき、RIS で戻したときに立つ。前と同じ値を書いただけなら立たない。

@@ -11,9 +11,6 @@
 use crate::terminal::state::Sink;
 use coneko_term_codec::command::input::keyboard::{self, Function, SetMode};
 
-/// フラグ 1。disambiguate escape codes。
-pub const DISAMBIGUATE: u32 = keyboard::DISAMBIGUATE_ESCAPE_CODES;
-
 /// 対応しているフラグ（1・2・4・8・16）。ほかのビットは捨てる（アプリに、効いていないフラグを
 /// 効いていると思わせないため）。
 const SUPPORTED: u32 = keyboard::DISAMBIGUATE_ESCAPE_CODES
@@ -24,11 +21,11 @@ const SUPPORTED: u32 = keyboard::DISAMBIGUATE_ESCAPE_CODES
 
 /// スタックの深さの上限。超えたら古いものを捨てる。仕様は「適切な上限を置け」とだけ言い、
 /// 値は決めていない（kitty 本体は 8）。ここでは 100 にした。
-pub const MAX_DEPTH: usize = 100;
+pub(crate) const MAX_DEPTH: usize = 100;
 
 /// フラグのスタック 1 つ分。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct KeyboardFlagStack {
+pub(crate) struct KeyboardFlagStack {
     stack: Vec<u32>,
 }
 

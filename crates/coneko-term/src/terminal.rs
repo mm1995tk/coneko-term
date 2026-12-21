@@ -100,9 +100,6 @@ mod work_meter;
 
 pub use color::color_control::{ColorChanges, Colors};
 pub use color::theme::{Rgb, Theme};
-pub use input::kitty_keyboard::{
-    KeyboardFlagStack, DISAMBIGUATE, MAX_DEPTH as KEYBOARD_STACK_DEPTH,
-};
 pub use modes::{Modes, MouseEncoding, MouseProtocol};
 pub use shell::program_status::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
 pub use transfer::clipboard::{
@@ -345,11 +342,6 @@ impl Terminal {
     /// 溜まったイベントを古い順に取り出す。
     pub fn take_events(&mut self) -> Vec<Event> {
         self.state.outbox.take_events()
-    }
-
-    /// アプリケーションキーパッドか（`ESC =` と `CSI ? 66 h` で真、`ESC >` と `CSI ? 66 l` で偽）。
-    pub fn application_keypad(&self) -> bool {
-        self.state.modes.application_keypad
     }
 
     /// モードの状態。

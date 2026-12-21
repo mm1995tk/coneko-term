@@ -2,6 +2,7 @@
 //! マウスの報告（境目の入力・窓から出たことの報告）のテスト。
 
 use crate::mouse::{encode, MouseAction, MouseButton, MouseEvent};
+use crate::terminal::input::kitty_keyboard::MAX_DEPTH as KEYBOARD_STACK_DEPTH;
 use crate::terminal::*;
 
 fn term() -> Terminal {

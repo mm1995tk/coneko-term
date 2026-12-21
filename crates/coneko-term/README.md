@@ -54,6 +54,31 @@ fn main() {
 Use `urls::urls_in_rows` to list the URLs in a range of rows, such as the
 rows on screen.
 
+## Send input to the PTY
+
+Pass keys, pastes and wheel motion to the terminal, and it chooses the bytes
+from its current modes. Take them with `take_output` and write them to the
+PTY. Nothing needs to be initialized first.
+
+```rust
+use coneko_term::keyboard::{Key, KeyEvent};
+use coneko_term::Terminal;
+
+fn main() {
+    let mut terminal = Terminal::new(24, 80);
+    terminal.write(b"\x1b[?1h"); // the program turned application cursor keys on
+    terminal.report_key(&KeyEvent::press(Key::Up));
+    terminal.paste("ls\n");
+    assert_eq!(terminal.take_output(), b"\x1bOAls\r"); // bytes for the PTY
+}
+```
+
+`examples/pty_input.rs` in the source tree goes on to the wheel and to
+answering requests from the program
+(`cargo run -p coneko-term --example pty_input`). If you are upgrading from
+v0.2.5, see the
+[migration guide](https://github.com/mm1995tk/coneko-term/blob/main/docs/migration.md).
+
 ## Where it fits
 
 In this source tree, `coneko-term-codec` decodes the byte stream and

@@ -72,6 +72,7 @@ The Rust crates and guides below describe the `main` branch. Published versions 
 - [Browser API](https://github.com/mm1995tk/coneko-term/blob/main/docs/browser.md) covers rendering, URLs, selection, input and host integration.
 - [Architecture](https://github.com/mm1995tk/coneko-term/blob/main/docs/architecture.md) follows the data through the crates and explains work budgets and saving a screen.
 - [Protocol support](https://github.com/mm1995tk/coneko-term/blob/main/docs/protocol-support.md) lists features, limits, unsupported cases and host responsibilities.
+- [Migrating from v0.2.5](https://github.com/mm1995tk/coneko-term/blob/main/docs/migration.md) maps the removed Rust and npm API to its replacements, with the initialization steps and examples.
 
 ## Development
 

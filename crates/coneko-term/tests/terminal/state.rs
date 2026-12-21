@@ -57,9 +57,9 @@ fn reset_restores_initial_state() {
 fn keypad_mode() {
     let mut t = term(2, 5);
     w(&mut t, "\x1b=");
-    assert!(t.application_keypad());
+    assert!(t.modes().application_keypad);
     w(&mut t, "\x1b>");
-    assert!(!t.application_keypad());
+    assert!(!t.modes().application_keypad);
 }
 
 fn ris(t: &mut Terminal) {

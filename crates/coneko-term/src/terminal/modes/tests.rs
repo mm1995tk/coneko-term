@@ -45,9 +45,9 @@ fn decckm_and_decnkm() {
     w(&mut t, "\x1b[?1l");
     assert!(!t.modes().application_cursor_keys);
     w(&mut t, "\x1b[?66h");
-    assert!(t.application_keypad());
+    assert!(t.modes().application_keypad);
     w(&mut t, "\x1b[?66l");
-    assert!(!t.application_keypad());
+    assert!(!t.modes().application_keypad);
     w(&mut t, "\x1b=");
     assert!(t.modes().application_keypad);
 }

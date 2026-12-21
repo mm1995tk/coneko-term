@@ -86,4 +86,4 @@ The ends of a dragged range fall between characters, by which half of a characte
 - With the kitty keyboard protocol on (flags set by the app), keys go out as `CSI ... u` as the spec says. `KeyHandler` also listens to `keyup` for flag 2: a release is sent only for a key whose press it sent, so the Enter that ends an IME conversion does not produce a stray release. While converting, nothing changes: no escape codes, and the confirmed text is sent as plain text. Where the key is on the layout (flag 4) comes from `KeyboardEvent.code`, assuming a US PC-101 base layout.
 - `attachCustomKeyEventHandler(fn)` sees key events first; return `false` to skip a key. `scrollOnUserInput` (default true) returns to the bottom when you type.
 
-[Protocol support and limits](protocol-support.md) · [Rust architecture](architecture.md)
+[Protocol support and limits](protocol-support.md) · [Rust architecture](architecture.md) · [Migrating from v0.2.5](migration.md)

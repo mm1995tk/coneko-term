@@ -1,0 +1,165 @@
+# v0.2.5 からの移行
+
+[README](../README.ja.md) · [English](migration.md)
+
+v0.2.5（コミット `6989d99`）より後の main で、Rust の crate `coneko-term` と npm のパッケージ `coneko-term` の公開 API を変えました。入力（キー・貼り付け・ホイール）、256 色の表、URL、選択、未処理の要求への既定の応答を Rust 本体に移し、ブラウザーとネイティブのアプリが同じ結果を得られるようにしたためです。端末が PTY とやり取りするバイト列と画面の内容は変えていません。
+
+`Terminal` を `open()` でページに置き、`write` と `onData` だけを使っている npm の利用者と、`Terminal::write` と画面の読み出しだけを使っている Rust の利用者は、何も変えなくて構いません。
+
+## 初期化手順
+
+### npm
+
+`await init()` を済ませてから `new Terminal()` を作ります。順番は v0.2.5 と同じですが、`init()` の前に使えるものが減りました。
+
+```ts
+import { init, Terminal } from "coneko-term";
+
+await init(); // WebAssembly を読み込む。Node.js では .wasm のバイト列を渡す
+const term = new Terminal({ cols: 80, rows: 24 });
+term.onData((bytes) => pty.write(bytes)); // キー・貼り付け・マウスの報告・問い合わせへの返事
+pty.onData((bytes) => term.write(bytes)); // PTY の出力を画面へ
+term.open(document.getElementById("terminal"));
+```
+
+`pty` はアプリが用意する通信経路です。DOM を使わずに同じ流れを通す例は [`test/quick-start.test.ts`](../test/quick-start.test.ts) にあり、`npm test` で実行されます。
+
+v0.2.5 では `init()` の前でも使えて、今は `init()` の後でしか使えないものは次のとおりです。計算が TypeScript から Rust（WASM）に移ったためで、`init()` の前に動かすための TypeScript の実装は残していません。
+
+| v0.2.5 で `init()` の前に使えたもの | 今の書き方（`await init()` の後） |
+| --- | --- |
+| `new Palette(16 色, …)`（残りの 240 色は TypeScript が計算） | `new Palette(themePalette(16 色), …)`。`Palette` は 256 色だけを受け、`themePalette()` は `init()` の後でしか呼べません |
+| `evaluateKeyboardEvent(…)` | `term.encodeKey(keyEventFromDom(…))` |
+| `bracketTextForPaste(…)`・`prepareTextForTerminal(…)` | `term.paste(text)` |
+| `new SelectionModel(host)` | `Terminal` の `getSelectionRange()`・`getSelection()` など |
+
+モジュールの読み込み時（トップレベル）に `Palette` を作っている場合は、表を `themePalette()` に通すだけでなく、作る場所を `await init()` の後へ移してください。`keyEventFromDom` と、定数・型は、今も `init()` の前に使えます。
+
+### Rust
+
+初期化は要りません。`Terminal::new(rows, cols)` をそのまま呼べます。入力を渡して PTY へ送るバイト列を取り出す流れは次のとおりです。
+
+```rust
+use coneko_term::keyboard::{Key, KeyEvent};
+use coneko_term::Terminal;
+
+let mut terminal = Terminal::new(24, 80);
+terminal.write(b"\x1b[?1h"); // PTY から読んだバイト列（ここでは DECCKM を有効にする命令）
+terminal.report_key(&KeyEvent::press(Key::Up));
+assert_eq!(terminal.take_output(), b"\x1bOA"); // PTY に書くバイト列
+```
+
+貼り付け・ホイール・イベントへの返事まで通す例は [`crates/coneko-term/examples/pty_input.rs`](../crates/coneko-term/examples/pty_input.rs) にあります（`cargo run -p coneko-term --example pty_input`）。DOM・WASM・GUI の部品には依存しません。
+
+## npm の変更
+
+### 廃止したもの
+
+| v0.2.5 | 今 | 理由 |
+| --- | --- | --- |
+| `new Palette(ansi16, fg, bg, cursor)` | `new Palette(themePalette(ansi16), fg, bg, cursor)` | 256 色の既定の色の計算を Rust に集めました。16 色を渡すと、表示が黙って変わる代わりに例外になります |
+| `evaluateKeyboardEvent(ev, applicationCursorMode, isMac, macOptionIsMeta, kittyFlags, eventType)` | `term.encodeKey(keyEventFromDom(ev, kind, { isMac, macOptionIsMeta }))` | どの形で送るかを Rust 本体が決めます。モードとフラグは端末が読みます |
+| 型 `KeyResult`・`KeyResultType`・`KeyEventType` | 型 `KeyEncoding`（`form` と `data`）、`KeyEvent["kind"]` | 上と同じ |
+| `KeyHandlerHost.applicationCursorKeys()` | `KeyHandlerHost.encodeKey(event)` を実装する（`(event) => term.encodeKey(event)`） | 上と同じ |
+| `KeyHandlerHost.send(data: string)` | `send(data: string \| Uint8Array)` | キーのバイト列は `Uint8Array` で渡ります。`term.input` はどちらも受けます |
+| `bracketTextForPaste`・`prepareTextForTerminal` | `term.paste(text)` | 改行の変換と囲みを Rust に移しました |
+| `SelectionModel`・`SelectionHost` | `Terminal` の `getSelectionRange`・`getSelection`・`hasSelection`・`selectAll`・`clearSelection`・`copySelection`・`onSelectionChange` | 選択の状態を Rust に移しました。この 7 つの形と挙動は変えていません |
+| `Terminal.bracketedPaste` | `term.paste(text)` | 囲むかどうかは端末が決めるので、外から読む必要がありません |
+| `Terminal.applicationCursorKeys` | `term.encodeKey(event)` | 形は端末が決めるので、外から読む必要がありません |
+
+端末を持たずにキーや貼り付けのバイト列だけを作る関数は、npm にはありません。要る場合は Rust の `coneko_term::keyboard::encode` と `coneko_term_codec::command::input::paste::write` を使います。
+
+### 足したもの・変えていないもの
+
+- 足したもの: `themePalette`、`keyEventFromDom`、`Terminal.encodeKey`、型 `KeyEvent`・`Key`・`KeypadKey`・`ModifierKey`・`KeyEncoding`・`KeyPlatform`、修飾キーのビットの定数 `KEY_MODIFIER_SHIFT` など 8 つ。
+- 変えていないもの: `init`、`version`、`Terminal` のそのほかのメソッドとイベント（`write`・`input`・`onData`・`handleMouse`・`handleWheel`・`getVisibleUrls`・`onUrlClick`・`keyboardFlags` など）、`CanvasRenderer`、`ImageCache`、`KeyHandler`・`CompositionHelper`、`KITTY_*` の定数、型 `BufferPosition`・`SelectionRange`・`SelectionKind`。
+- WASM バインディング（`WasmTerminal` など）は、今までどおり npm の公開 API ではありません。
+
+### 例: キー入力を自分で送る
+
+```ts
+// v0.2.5
+const r = evaluateKeyboardEvent(ev, term.applicationCursorKeys, isMac, macOptionIsMeta, term.keyboardFlags, 1);
+if (r.key) term.input(r.key);
+
+// 今
+const event = keyEventFromDom(ev, "press", { isMac, macOptionIsMeta });
+if (event) {
+  const { form, data } = term.encodeKey(event);
+  if (form !== "none") term.input(data);
+}
+```
+
+修飾キーが無いか Shift だけの字は、`form` が `"text"` で `data` にその字が入ります。keydown で送るか、keypress・input に任せるかは呼ぶ側が決めます（`KeyHandler` を使えば、この判断は要りません）。
+
+### 例: 貼り付け
+
+```ts
+// v0.2.5
+term.input(bracketTextForPaste(prepareTextForTerminal(text), term.bracketedPaste));
+
+// 今
+term.paste(text);
+```
+
+## Rust の変更
+
+### 廃止したもの
+
+| v0.2.5 | 今 | 理由 |
+| --- | --- | --- |
+| `coneko_term::parser::{Parser, Perform, Params, …}` | `coneko_term_codec::support::parser::{…}`（`coneko-term-codec` を依存に足す。版は `coneko-term` と同じ） | 再公開だけのモジュールでした。端末本体はこのパーサーを使っていません。名前と振る舞いは同じです |
+| `Terminal::take_colors_changed()` | `Terminal::take_color_changes().any()` | 256 色の表とそれ以外を分けて返す新しいメソッドへの、1 行の転送でした |
+| `Terminal::application_keypad()` | `Terminal::modes().application_keypad` | 同じ値を読む道が 2 本ありました |
+| `terminal::KeyboardFlagStack`・`terminal::DISAMBIGUATE`・`terminal::KEYBOARD_STACK_DEPTH` | いまのフラグは `Terminal::keyboard_flags()`。フラグの値は `coneko_term_codec::command::input::keyboard::DISAMBIGUATE_ESCAPE_CODES` など | 端末の内部の状態の型で、外から操作する入口がありませんでした |
+
+このほかの公開のパスと名前（`coneko_term::{Terminal, Event, version}`、`screen`・`mouse`・`selection`・`graphics`・`terminal` の型と関数）は動かしていません。`selection` の関数（`total_rows`・`line_range`・`word_at`・`char_span`・`text`）と `Pos` も今までどおり使えます。
+
+### 足したもの
+
+| 目的 | API |
+| --- | --- |
+| キー入力を送る | `keyboard::{KeyEvent, Key, Modifiers, …}`、`Terminal::report_key`（出口に入れる）、`Terminal::encode_key`（バイト列を見てから決める）、`keyboard::encode`（端末を持たずに使う） |
+| 貼り付ける | `Terminal::paste` |
+| ホイールを送る | `Terminal::report_wheel`、`Terminal::wheel_action`、`mouse::WheelAction`、`MouseButton::is_wheel` |
+| 256 色の表を作る・色の変化を分けて知る | `Theme::palette_table`、`Terminal::take_color_changes`、`terminal::ColorChanges` |
+| 画面の URL を探す | `urls::{url_at, urls_around, urls_in_rows, FoundUrl, UrlSegment}` |
+| 選択の状態を持つ | `selection::{Selection, SelectionKind, CellSide, SelectionRange}`。ビューごとに 1 つ持てます |
+| 扱わない要求に既定の返事を送る | `Terminal::decline`、`Event::unhandled_reply`、`Terminal::send_unhandled_reply`、`terminal::UnhandledReply` |
+
+IME で確定した字など、アプリが作ったバイト列は、今までどおり `Terminal::queue_output` で同じ出口に入れます。URL を開く・クリップボードを読むなどの OS の操作と、許すかどうかの判断は、アプリの側に残ります。
+
+## kisui-terminal の移行
+
+kisui-terminal は、GUI が npm のパッケージを、端末のエミュレーターが Rust の crate を使います。移行は [kisui-terminal #724](https://github.com/mm1995tk/kisui-terminal/issues/724) で行います。
+
+### 使っている所の探し方
+
+廃止した名前を使っているかは、kisui-terminal のリポジトリで次を実行すると分かります。何も出なければ、書き換えは要りません。
+
+```sh
+# GUI（npm）
+grep -rnE "evaluateKeyboardEvent|bracketTextForPaste|prepareTextForTerminal|SelectionModel|SelectionHost|KeyResult|KeyEventType|applicationCursorKeys|bracketedPaste|new Palette\(" --include='*.ts' --include='*.tsx' --include='*.vue' .
+# エミュレーター（Rust）
+grep -rnE "coneko_term::parser|take_colors_changed|application_keypad\(\)|KeyboardFlagStack|KEYBOARD_STACK_DEPTH|terminal::DISAMBIGUATE" --include='*.rs' .
+```
+
+### GUI（npm）
+
+- 出た名前を、上の「npm の変更」の表のとおりに書き換えます。
+- `new Palette(` が出た場合は、256 色を渡しているか、`await init()` の後で作っているかを確かめます（「初期化手順」の節）。
+- `KeyHandlerHost` を自分で実装している場合は、`applicationCursorKeys()` を消して `encodeKey(event)` を足し、`send` が `Uint8Array` も受けるようにします。
+
+### エミュレーター（Rust）
+
+- `Terminal`（`new`・`write`・`resize`・`serialize`・`take_output`・`take_events`・`modes`）、画面（`Terminal::screen`、`screen::{Screen, Line, Cell, Cursor}`）、`selection` の関数と `Pos` は、書き換えなしで使えます。
+- 出た名前を、上の「Rust の変更」の表のとおりに書き換えます。
+- `Terminal::serialize` が書き出すバイト列と、それを書き戻した画面は、v0.2.5 と同じです（`crates/coneko-term/tests/public_api_compat.rs` が確かめています）。サーバーと GUI の版が一時的に違っても、画面の再現には影響しません。
+- 新しい API（`Selection`・`urls`・`Terminal::paste` など）へ移るかどうかは任意です。
+
+### 公開のタイミングと自動更新の注意
+
+- 次のリリースは破壊的変更を含みます。`release.yml` の入力 `bump` は `minor`（0.3.0）にしてください。`patch`（0.2.6）で出すと、`^0.2.5` や `0.2` と書いている利用側が、`npm update`・`cargo update` や lock ファイルの作り直しで、移行の前に新しい版を取り込みます。
+- crates.io と npm には同じ版が同じワークフローで出ますが、ジョブは別なので、載る時刻はずれます。片方のジョブだけが落ちて、もう片方だけが先に出ていることもあります。
+- kisui-terminal の依存の自動更新（Dependabot など）は、npm と crates.io で別々の PR になります。GUI とエミュレーターの書き換えはそれぞれの PR に閉じているので、片方ずつでもビルドはできますが、画面の再現と再接続の確認（kisui-terminal #724）は両方をそろえてから行ってください。自動マージを有効にしている場合は、0.3.0 への更新が自動で入らないことを確かめておきます。
+- 移行が済むまで v0.2.5 に留める場合は、`package.json` と `Cargo.toml` の版の範囲を `0.2` のままにします。
