@@ -622,7 +622,6 @@ impl WasmEvent {
     }
 }
 
-/// ターミナル。
 /// 見つけた URL の一覧（`url_at` と `urls_in_rows` が返す）。読み終えたら `free` する。
 #[wasm_bindgen]
 pub struct WasmUrls {
@@ -668,6 +667,7 @@ impl WasmUrls {
     }
 }
 
+/// ターミナル。
 #[wasm_bindgen]
 pub struct WasmTerminal {
     term: Terminal,
