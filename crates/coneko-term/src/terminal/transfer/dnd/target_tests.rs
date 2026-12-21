@@ -1,0 +1,476 @@
+//! ドロップを受ける側（[`DropTarget`]）の単体テスト。
+//!
+//! `Terminal` を通さず、型を直に動かして、出したバイト列・イベント・状態を見る。パケットは仕様の形の
+//! 文字列からコーデックで読み、分けて送られないもの（`m=1` を含まないもの）だけを渡す。分けて送られる
+//! パケットの組み立てを通す検査は、共通側を通す結合テスト（`tests/dnd.rs`）に置く。
+
+use coneko_term_codec::command::transfer::dnd as codec;
+
+use super::target::{DropTarget, MAX_PENDING};
+use super::*;
+use crate::terminal::transfer::clipboard;
+
+/// 受ける側の型と、それが出したバイト列とイベント。
+#[derive(Default)]
+struct H {
+    t: DropTarget,
+    out: Vec<u8>,
+    events: Vec<DndEvent>,
+}
+
+impl H {
+    /// プログラムからのパケット 1 つ（分けて送られないもの）を渡す。
+    fn send(&mut self, meta: &str, payload: &str) {
+        let data = format!("72;{meta};{payload}");
+        let packet = codec::from_osc(data.as_bytes(), false)
+            .and_then(|c| c.packet())
+            .expect("読めるパケット");
+        assert!(
+            !packet.meta.more,
+            "分けて送られるパケットは結合テストで扱う"
+        );
+        self.t.process(
+            &packet.meta,
+            packet.payload,
+            &mut self.out,
+            &mut self.events,
+        );
+    }
+
+    fn out(&mut self) -> String {
+        String::from_utf8(std::mem::take(&mut self.out)).unwrap()
+    }
+
+    fn dnd(&mut self) -> Vec<DndEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    fn accepting(&self) -> bool {
+        self.t.accepting()
+    }
+
+    fn mimes(&self) -> &[String] {
+        self.t.mimes()
+    }
+
+    fn machine_id(&self) -> Option<&str> {
+        self.t.machine_id()
+    }
+
+    fn drop_move(&mut self, loc: DndLocation, mimes: &[String], allowed: DndOperations) -> bool {
+        self.t.drop_move(&mut self.out, loc, mimes, allowed)
+    }
+
+    fn drop_leave(&mut self) -> bool {
+        self.t.drop_leave(&mut self.out)
+    }
+
+    fn drop_drop(
+        &mut self,
+        loc: DndLocation,
+        mimes: &[String],
+        allowed: DndOperations,
+        from_self: bool,
+    ) -> bool {
+        self.t
+            .drop_drop(&mut self.out, loc, mimes, allowed, from_self)
+    }
+
+    fn drop_data_reply(&mut self, req: &DropRequest, form: DropForm, data: &[u8]) {
+        self.t.drop_data_reply(&mut self.out, req, form, data);
+    }
+
+    fn drop_error_reply(&mut self, req: &DropRequest, e: DndError, description: &str) {
+        self.t.drop_error_reply(&mut self.out, req, e, description);
+    }
+}
+
+fn b64(s: &[u8]) -> String {
+    clipboard::encode_base64(s)
+}
+
+fn loc(x: i32, y: i32) -> DndLocation {
+    DndLocation {
+        x,
+        y,
+        pixel_x: x * 10 + 3,
+        pixel_y: y * 20 + 5,
+    }
+}
+
+const BOTH: DndOperations = DndOperations {
+    copy: true,
+    r#move: true,
+};
+
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
+
+#[test]
+fn accept_and_stop() {
+    let mut t = H::default();
+    assert!(!t.accepting());
+    t.send("t=a", "text/plain application/x-private");
+    assert!(t.accepting());
+    assert_eq!(t.mimes(), ["text/plain", "application/x-private"]);
+    t.send("t=A", "");
+    assert!(!t.accepting());
+    assert_eq!(
+        t.dnd(),
+        vec![
+            DndEvent::DropEnabled {
+                mimes: s(&["text/plain", "application/x-private"])
+            },
+            DndEvent::DropDisabled
+        ]
+    );
+    // 受け付けていない間は何も出ない。
+    assert!(!t.drop_move(loc(1, 2), &s(&["text/plain"]), BOTH));
+    assert_eq!(t.out(), "");
+}
+
+#[test]
+fn move_events_send_the_mime_list_only_when_it_changes() {
+    let mut t = H::default();
+    t.send("t=a", "");
+    assert!(t.drop_move(loc(3, 4), &s(&["text/plain", "text/uri-list"]), BOTH));
+    assert_eq!(
+        t.out(),
+        "\x1b]72;t=m:x=3:y=4:X=33:Y=85:o=3;text/plain text/uri-list\x1b\\"
+    );
+    t.drop_move(loc(4, 4), &s(&["text/plain", "text/uri-list"]), BOTH);
+    assert_eq!(t.out(), "\x1b]72;t=m:x=4:y=4:X=43:Y=85:o=3\x1b\\");
+    t.drop_move(
+        loc(4, 4),
+        &s(&["text/plain"]),
+        DndOperations::from_bits(1).unwrap(),
+    );
+    assert_eq!(
+        t.out(),
+        "\x1b]72;t=m:x=4:y=4:X=43:Y=85:o=1;text/plain\x1b\\"
+    );
+}
+
+#[test]
+fn leaving_sends_minus_one_and_the_list_is_sent_again_next_time() {
+    let mut t = H::default();
+    t.send("t=a", "");
+    assert!(!t.drop_leave());
+    t.drop_move(loc(0, 0), &s(&["text/plain"]), BOTH);
+    t.out();
+    assert!(t.drop_leave());
+    assert_eq!(t.out(), "\x1b]72;t=m:x=-1:y=-1:X=0:Y=0:o=0\x1b\\");
+    t.drop_move(loc(0, 0), &s(&["text/plain"]), BOTH);
+    assert!(t.out().ends_with(";text/plain\x1b\\"));
+    // 負の位置の移動は出さない。
+    assert!(!t.drop_move(loc(-1, 0), &s(&[]), BOTH));
+}
+
+#[test]
+fn response_to_a_move_becomes_an_event() {
+    let mut t = H::default();
+    t.send("t=a", "");
+    // ドラッグが無いうちの答えは捨てる。
+    t.send("t=m:o=1", "text/plain");
+    assert!(t.dnd().len() == 1);
+    t.drop_move(loc(0, 0), &s(&["text/plain", "text/uri-list"]), BOTH);
+    t.send("t=m:o=1", "text/uri-list text/plain");
+    t.send("t=m:o=2", "");
+    t.send("t=m:o=0", "");
+    t.send("t=m:o=9", "");
+    assert_eq!(
+        t.dnd(),
+        vec![
+            DndEvent::DropResponse {
+                operation: Some(DndOperation::Copy),
+                mimes: Some(s(&["text/uri-list", "text/plain"]))
+            },
+            DndEvent::DropResponse {
+                operation: Some(DndOperation::Move),
+                mimes: None
+            },
+            DndEvent::DropResponse {
+                operation: None,
+                mimes: None
+            },
+        ]
+    );
+}
+
+fn dropped(t: &mut H, mimes: &[&str], from_self: bool) {
+    t.send("t=a", "");
+    t.drop_move(loc(1, 1), &s(mimes), BOTH);
+    assert!(t.drop_drop(loc(2, 3), &s(mimes), BOTH, from_self));
+    t.dnd();
+    t.out();
+}
+
+#[test]
+fn drop_sends_the_full_list_and_requests_become_events() {
+    let mut t = H::default();
+    t.send("t=a", "");
+    t.drop_move(loc(1, 1), &s(&["text/plain"]), BOTH);
+    t.dnd();
+    t.out();
+    // 空の一覧のドロップは出さない。
+    assert!(!t.drop_drop(loc(2, 3), &[], BOTH, false));
+    assert!(t.drop_drop(loc(2, 3), &s(&["text/plain", "text/uri-list"]), BOTH, false));
+    assert_eq!(
+        t.out(),
+        "\x1b]72;t=M:x=2:y=3:X=23:Y=65:o=3;text/plain text/uri-list\x1b\\"
+    );
+    // ドロップのあとの移動は、新しいドラッグ。
+    t.send("t=r:x=2", "");
+    t.send("t=r:x=1", "");
+    assert_eq!(
+        t.dnd(),
+        vec![
+            DndEvent::DropRequest(DropRequest::Data { index: 2 }),
+            DndEvent::DropRequest(DropRequest::Data { index: 1 })
+        ]
+    );
+}
+
+#[test]
+fn data_before_the_drop_is_refused_with_eperm() {
+    let mut t = H::default();
+    t.send("t=a", "");
+    t.dnd();
+    t.drop_move(loc(1, 1), &s(&["text/plain"]), BOTH);
+    t.out();
+    t.send("t=r:x=1", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=1;EPERM\x1b\\");
+    assert!(t.dnd().is_empty());
+    // ドロップのあとなら通る。
+    t.drop_drop(loc(1, 1), &s(&["text/plain"]), BOTH, false);
+    t.out();
+    t.send("t=r:x=1", "");
+    assert_eq!(t.dnd().len(), 1);
+}
+
+#[test]
+fn out_of_range_index_is_enoent() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/plain"], false);
+    t.send("t=r:x=2", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=2;ENOENT\x1b\\");
+    t.send("t=r:x=0", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=0;ENOENT\x1b\\");
+}
+
+#[test]
+fn data_reply_is_chunked_and_ends_with_an_empty_packet() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/plain"], false);
+    t.send("t=r:x=1", "");
+    let req = match t.dnd().remove(0) {
+        DndEvent::DropRequest(r) => r,
+        e => panic!("{e:?}"),
+    };
+    t.drop_data_reply(&req, DropForm::Mime { remote: false }, b"hello");
+    assert_eq!(
+        t.out(),
+        format!(
+            "\x1b]72;t=r:x=1:m=1;{}\x1b\\\x1b]72;t=r:x=1:m=0\x1b\\",
+            b64(b"hello")
+        )
+    );
+    // 4096 バイトを超えたら分ける。
+    t.send("t=r:x=1", "");
+    t.dnd();
+    let big = vec![b'a'; 3072 + 10];
+    t.drop_data_reply(&req, DropForm::Mime { remote: false }, &big);
+    let o = t.out();
+    let packets: Vec<&str> = o.split("\x1b\\").filter(|p| !p.is_empty()).collect();
+    assert_eq!(packets.len(), 3);
+    assert!(packets[0].starts_with("\x1b]72;t=r:x=1:m=1;"));
+    assert_eq!(packets[0].split(';').next_back().unwrap().len(), 4096);
+    assert!(packets[1].starts_with("\x1b]72;t=r:x=1:m=1;"));
+    assert_eq!(packets[2], "\x1b]72;t=r:x=1:m=0");
+}
+
+#[test]
+fn error_reply_has_a_posix_name_and_a_description() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/plain"], false);
+    t.send("t=r:x=1", "");
+    let DndEvent::DropRequest(req) = t.dnd().remove(0) else {
+        panic!()
+    };
+    t.drop_error_reply(&req, DndError::Eio, "disk\x1b gone");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=1;EIO:disk gone\x1b\\");
+}
+
+#[test]
+fn finishing_the_drop_ends_it() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/plain"], false);
+    t.send("t=r:o=1", "");
+    assert_eq!(
+        t.dnd(),
+        vec![DndEvent::DropFinished {
+            operation: Some(DndOperation::Copy)
+        }]
+    );
+    // 終わったあとの頼みは断る。
+    t.send("t=r:x=1", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=1;EPERM\x1b\\");
+    // `o` が無ければ取り消し。
+    dropped(&mut t, &["text/plain"], false);
+    t.send("t=r", "");
+    assert_eq!(t.dnd(), vec![DndEvent::DropFinished { operation: None }]);
+}
+
+#[test]
+fn leaving_without_a_drop_discards_the_session() {
+    let mut t = H::default();
+    t.send("t=a", "");
+    t.drop_move(loc(1, 1), &s(&["text/plain"]), BOTH);
+    t.drop_leave();
+    t.out();
+    t.send("t=r:x=1", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=1;EPERM\x1b\\");
+}
+
+#[test]
+fn machine_id_is_kept() {
+    let mut t = H::default();
+    t.send("t=a", "");
+    t.send("t=a:x=1", "1:abcdef0123");
+    assert_eq!(t.machine_id(), Some("1:abcdef0123"));
+    // 字が不正なら捨てる。
+    t.send("t=a:x=1", "bad id");
+    assert_eq!(t.machine_id(), Some("1:abcdef0123"));
+}
+
+#[test]
+fn remote_drop_of_files_and_directories() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/plain", "text/uri-list"], false);
+    // text/uri-list を先に頼まないと EINVAL。
+    t.send("t=r:x=2:y=1", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=2:y=1;EINVAL\x1b\\");
+    t.send("t=r:x=2", "");
+    let DndEvent::DropRequest(list) = t.dnd().remove(0) else {
+        panic!()
+    };
+    t.drop_data_reply(
+        &list,
+        DropForm::Mime { remote: true },
+        b"file:///a\r\nfile:///d/\r\n",
+    );
+    assert!(t.out().starts_with("\x1b]72;t=r:x=2:X=1:m=1;"));
+    // text/plain の項目は指せない。
+    t.send("t=r:x=1:y=1", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=1:y=1;EINVAL\x1b\\");
+    // ファイル、シンボリックリンク。
+    t.send("t=r:x=2:y=1", "");
+    t.send("t=r:x=2:y=2", "");
+    let reqs: Vec<_> = t
+        .dnd()
+        .into_iter()
+        .map(|e| match e {
+            DndEvent::DropRequest(r) => r,
+            e => panic!("{e:?}"),
+        })
+        .collect();
+    assert_eq!(
+        reqs,
+        vec![
+            DropRequest::Entry {
+                index: 2,
+                sub_index: 1
+            },
+            DropRequest::Entry {
+                index: 2,
+                sub_index: 2
+            }
+        ]
+    );
+    t.drop_data_reply(&reqs[0], DropForm::File, b"abc");
+    assert_eq!(
+        t.out(),
+        format!(
+            "\x1b]72;t=r:x=2:y=1:m=1;{}\x1b\\\x1b]72;t=r:x=2:y=1:m=0\x1b\\",
+            b64(b"abc")
+        )
+    );
+    // ディレクトリ: X=handle で、中の項目の一覧を返す。
+    t.drop_data_reply(&reqs[1], DropForm::Directory(5), b"a.txt\0sub\0");
+    assert!(t.out().starts_with("\x1b]72;t=r:x=2:y=2:X=5:m=1;"));
+    t.send("t=r:Y=5:x=1", "");
+    t.send("t=r:Y=5:x=2", "");
+    let reqs: Vec<_> = t
+        .dnd()
+        .into_iter()
+        .map(|e| match e {
+            DndEvent::DropRequest(r) => r,
+            e => panic!("{e:?}"),
+        })
+        .collect();
+    assert_eq!(
+        reqs,
+        vec![
+            DropRequest::DirEntry {
+                handle: 5,
+                index: 1
+            },
+            DropRequest::DirEntry {
+                handle: 5,
+                index: 2
+            }
+        ]
+    );
+    t.drop_data_reply(&reqs[0], DropForm::Symlink, b"../target");
+    assert!(t.out().starts_with("\x1b]72;t=r:Y=5:x=1:X=1:m=1;"));
+    t.drop_error_reply(&reqs[1], DndError::Enoent, "");
+    assert_eq!(t.out(), "\x1b]72;t=R:Y=5:x=2;ENOENT\x1b\\");
+    // ディレクトリを閉じると handle は無効になる。
+    t.send("t=r:Y=5", "");
+    assert_eq!(
+        t.dnd(),
+        vec![DndEvent::DropRequest(DropRequest::DirClose { handle: 5 })]
+    );
+    t.send("t=r:Y=5:x=1", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:Y=5:x=1;EINVAL\x1b\\");
+    t.send("t=r:Y=9", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:Y=9;EINVAL\x1b\\");
+}
+
+#[test]
+fn files_cannot_be_read_when_the_drag_started_in_this_window() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/uri-list"], true);
+    t.send("t=r:x=1", "");
+    t.dnd();
+    t.send("t=r:x=1:y=1", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=1:y=1;EPERM\x1b\\");
+}
+
+#[test]
+fn too_many_requests_end_the_drop_with_emfile() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/plain"], false);
+    for _ in 0..MAX_PENDING {
+        t.send("t=r:x=1", "");
+    }
+    assert_eq!(t.dnd().len(), MAX_PENDING);
+    t.send("t=r:x=1", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=1;EMFILE\x1b\\");
+    assert_eq!(t.dnd(), vec![DndEvent::DropFinished { operation: None }]);
+}
+
+#[test]
+fn disabling_during_a_drop_finishes_it() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/plain"], false);
+    t.send("t=A", "");
+    assert_eq!(
+        t.dnd(),
+        vec![
+            DndEvent::DropFinished { operation: None },
+            DndEvent::DropDisabled
+        ]
+    );
+}

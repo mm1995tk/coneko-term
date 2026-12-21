@@ -53,7 +53,11 @@
 //! 失敗と、リセット）は、ここが呼ぶ順を決める。
 
 pub(in crate::terminal) mod source;
+#[cfg(test)]
+mod source_tests;
 pub(in crate::terminal) mod target;
+#[cfg(test)]
+mod target_tests;
 
 use crate::terminal::outbox::Outbox;
 use crate::terminal::state::Sink;

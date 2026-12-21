@@ -16,6 +16,4 @@ pub(super) mod clipboard;
 pub(super) mod dnd;
 #[cfg(test)]
 mod dnd_file_transfer_tests;
-#[cfg(test)]
-mod dnd_tests;
 pub(super) mod file_transfer;
