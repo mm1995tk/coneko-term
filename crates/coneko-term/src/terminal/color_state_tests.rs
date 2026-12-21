@@ -2,7 +2,7 @@
 
 use super::color_control::{ColorState, Colors};
 use super::theme::Theme;
-use coneko_term_codec::colour::Target;
+use coneko_term_codec::command::colour::Target;
 
 const RED: [u8; 3] = [0xff, 0, 0];
 

@@ -1,16 +1,18 @@
 //! 復元用に書き出した命令を公開 API の Decoder で読み戻す。
 //! 読み手と書き手が同時に変わっても規格とのずれを検出できるよう、出力バイト列も直接比較する。
 
-use coneko_term_codec::colour::{Dynamic, Request, Target, XtermTarget};
+use coneko_term_codec::command::colour::{Dynamic, Request, Target, XtermTarget};
+use coneko_term_codec::command::graphics::Format;
+use coneko_term_codec::command::screen::cursor::{self, Appearance, Shape};
+use coneko_term_codec::command::text::rendition::{Attribute, Colour, UnderlineStyle};
+use coneko_term_codec::command::text::text_sizing::{
+    HorizontalAlignment, SizedText, VerticalAlignment,
+};
 use coneko_term_codec::command::{Command, Decoder, Handler};
-use coneko_term_codec::cursor::{self, Appearance, Shape};
-use coneko_term_codec::graphics::Format;
 use coneko_term_codec::keyboard;
 use coneko_term_codec::mode::{self, AnsiMode, Mode, PrivateMode};
 use coneko_term_codec::prompt::PromptMark;
-use coneko_term_codec::rendition::{Attribute, Colour, UnderlineStyle};
 use coneko_term_codec::restore::*;
-use coneko_term_codec::text_sizing::{HorizontalAlignment, SizedText, VerticalAlignment};
 
 struct Check<F>(F);
 

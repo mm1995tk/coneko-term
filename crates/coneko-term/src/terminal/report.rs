@@ -1,6 +1,6 @@
 //! 問い合わせ（DA・DSR・DECRQM）と色の積み上げ（`CSI #` の 3 つ、OSC 30001・30101）の実行。
 //!
-//! 命令の読み分けと返答のバイト列はコーデック（`coneko_term_codec::report`・`colour_stack`）が受け持つ。
+//! 命令の読み分けと返答のバイト列はコーデック（`coneko_term_codec::report`・`coneko_term_codec::command::colour::stack`）が受け持つ。
 //! ここは返答に入れる値（名乗る属性、カーソルの位置、モードの状態、色の積み具合）を決め、返答の残り枠
 //! （[`Sink::reply_with`]）に通す。色の積み上げの OSC の形を呼ぶ側へ転送するかは、振り分け
 //! （[`super::dispatch`]）が決める。
@@ -10,7 +10,7 @@ use super::modes::mode_status;
 use super::state::Sink;
 use super::Modes;
 use crate::screen::Screen;
-use coneko_term_codec::colour_stack::{self, Function};
+use coneko_term_codec::command::colour::stack::{self as colour_stack, Function};
 use coneko_term_codec::mode::Mode;
 use coneko_term_codec::report::{self, DeviceStatus, PositionForm, Query, Reply};
 

@@ -6,11 +6,12 @@
 //!
 //! 今の色・既定の色（テーマ）・色の変化の通知、呼ぶ側が OSC を拾うかどうかの登録は端末本体が持つ。
 //! ここは、中身を要求（[`Request`]）に分けることと、色の値を渡されたときの返答のバイト列を書くことだけをする。
-//! 色の積み重ね（`CSI # P`・`CSI # Q`・`CSI # R`、OSC 30001・30101）はまだ扱わない。
+//! 色の積み重ね（`CSI # P`・`CSI # Q`・`CSI # R`、OSC 30001・30101）は [`stack`] で扱う。
 
 mod reply;
 mod request;
 mod spec;
+pub mod stack;
 
 pub use reply::{write_query_reply, ControlReply};
 pub use request::{Query, Request, Requests};

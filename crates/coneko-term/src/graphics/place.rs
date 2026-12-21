@@ -2,7 +2,7 @@
 
 use super::protocol::{send, Fail, EINVAL};
 use super::{Graphics, Image, Placement};
-use coneko_term_codec::graphics::{
+use coneko_term_codec::command::graphics::{
     CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey, Keys, Numbered,
     PlacementKind, Target,
 };

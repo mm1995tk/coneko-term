@@ -7,7 +7,7 @@ use super::erase_plan;
 use super::work_meter::WorkMeter;
 use crate::screen::Screen;
 use crate::work;
-use coneko_term_codec::erase;
+use coneko_term_codec::command::screen::erase;
 
 /// ED・EL・ECH。追加のカーソルを消した数を、仕事量（`work`）に数える。
 pub(super) fn erase(screen: &mut Screen, work: &mut WorkMeter, command: erase::Command<'_>) {

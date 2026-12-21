@@ -3,7 +3,7 @@
 //! 指定・選択の命令を受け取って状態を変え、書く字を GL の文字集合で変換する。変換は読み取り専用で、
 //! 画面を用意せずに確かめられる。
 
-use coneko_term_codec::charset::{self, Charset94, GraphicSet};
+use coneko_term_codec::command::text::charset::{self, Charset94, GraphicSet};
 
 /// 文字集合の状態。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

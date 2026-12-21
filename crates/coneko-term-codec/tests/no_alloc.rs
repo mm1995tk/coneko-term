@@ -4,8 +4,9 @@
 //! ほかのスレッドの確保が混ざらないよう、数えるのは、スレッドごとの印を立てている間の、そのスレッドの
 //! 確保だけにする。
 
+use coneko_term_codec::command::{graphics, text::rect};
 use coneko_term_codec::command::{Command, Decoder, Handler};
-use coneko_term_codec::{graphics, mode, pointer_shape, rect};
+use coneko_term_codec::{mode, pointer_shape};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 

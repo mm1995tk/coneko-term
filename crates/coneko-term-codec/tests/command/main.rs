@@ -16,20 +16,23 @@ mod rendition_and_modes;
 mod screen;
 mod test_inputs;
 
-use coneko_term_codec::charset::{Designation, GraphicSet, LockingShift};
-use coneko_term_codec::colour_stack::{self, Function as StackFunction};
+use coneko_term_codec::command::colour;
+use coneko_term_codec::command::colour::stack::Function as StackFunction;
+use coneko_term_codec::command::screen::cursor::{Appearance, Motion};
+use coneko_term_codec::command::screen::erase::{Function, InLine, InPage};
+use coneko_term_codec::command::screen::{
+    cursor, edit, erase, index, multi_cursor, repeat, scroll, tab,
+};
+use coneko_term_codec::command::text::charset::{Designation, GraphicSet, LockingShift};
+use coneko_term_codec::command::text::rendition::{Attribute, Colour};
+use coneko_term_codec::command::text::{charset, rect, rendition, text_sizing};
 use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
-use coneko_term_codec::cursor::{Appearance, Motion};
-use coneko_term_codec::erase::{Function, InLine, InPage};
 use coneko_term_codec::mode::{AnsiMode, Keypad, Kind, Mode, PrivateMode};
 use coneko_term_codec::prompt::PromptMark;
-use coneko_term_codec::rendition::{Attribute, Colour};
 use coneko_term_codec::report::{self, ModeKind, ModeQuery, PositionForm, Query};
 use coneko_term_codec::support::parser::{Params, Parser, Perform};
 use coneko_term_codec::{
-    charset, clipboard, colour, cursor, edit, erase, index, keyboard, mode, multi_cursor,
-    notification, pointer_shape, program_status, prompt, rect, rendition, repeat, scroll, tab,
-    terminal, text_sizing, title,
+    clipboard, keyboard, mode, notification, pointer_shape, program_status, prompt, terminal, title,
 };
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
@@ -307,11 +310,11 @@ impl Handler for Rec {
                 params: groups(c.params),
             },
             Command::ColourStack(c) => match c.syntax {
-                colour_stack::Syntax::Csi(params) => Ev::ColourStackCsi {
+                colour::stack::Syntax::Csi(params) => Ev::ColourStackCsi {
                     function: c.function,
                     params: groups(params),
                 },
-                colour_stack::Syntax::Osc { bell_terminated } => Ev::ColourStackOsc {
+                colour::stack::Syntax::Osc { bell_terminated } => Ev::ColourStackOsc {
                     function: c.function,
                     bell: bell_terminated,
                 },

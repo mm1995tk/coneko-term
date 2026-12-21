@@ -11,9 +11,9 @@
 use super::{Graphics, PlacedImage, Placement};
 use crate::screen::{Cell, Color, Content};
 
-use coneko_term_codec::graphics::diacritic_number;
+use coneko_term_codec::command::graphics::diacritic_number;
 /// placeholder の字。値は外部規格の定義（kitty graphics）のものを、コーデックから再公開する。
-pub use coneko_term_codec::graphics::PLACEHOLDER;
+pub use coneko_term_codec::command::graphics::PLACEHOLDER;
 
 /// 色が表す番号。既定の色は番号を持たない。
 fn color_number(c: Color) -> Option<u32> {

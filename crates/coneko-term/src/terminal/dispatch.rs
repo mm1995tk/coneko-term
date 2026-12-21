@@ -39,7 +39,7 @@ use super::{
     sgr, text_sizing, title,
 };
 use crate::work;
-use coneko_term_codec::colour_stack::Syntax;
+use coneko_term_codec::command::colour::stack::Syntax;
 use coneko_term_codec::command::{Command, Handler, Raw};
 use coneko_term_codec::prompt::Command as Prompt;
 use coneko_term_codec::terminal as terminal_codec;

@@ -1,14 +1,14 @@
 //! 色の表（OSC 4・10・11・12・104・110〜112 と kitty の OSC 21 で読み書きする色）と、色の積み重ね
 //! （XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS・OSC 30001・OSC 30101）。
 //!
-//! OSC の中身の読み方と返答のバイト列は、コーデック（`coneko_term_codec::colour`）が受け持つ。
+//! OSC の中身の読み方と返答のバイト列は、コーデック（`coneko_term_codec::command::colour`）が受け持つ。
 //!
 //! 色の表（[`Colors`]）は 1 つで、OSC 4・10・11・12 と OSC 21 のどちらで書いても、もう一方から読める。
 //! 既定の色は [`Theme`] が持つ。
 
 use super::state::Sink;
 use super::theme::{Rgb, Theme};
-use coneko_term_codec::colour::{self, ControlReply, Query, Request, Target};
+use coneko_term_codec::command::colour::{self, ControlReply, Query, Request, Target};
 
 /// いまの色。描画はこれを使う。
 #[derive(Clone, Debug, PartialEq, Eq)]

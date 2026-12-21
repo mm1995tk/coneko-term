@@ -54,7 +54,7 @@ fn at_most_one_feature_claims_a_sequence() {
                     let claims = [
                         erase::from_csi(p, intermediates, marker, action).is_some(),
                         report::from_csi(p, intermediates, marker, action).is_some(),
-                        colour_stack::from_csi(p, intermediates, marker, action).is_some(),
+                        colour::stack::from_csi(p, intermediates, marker, action).is_some(),
                         cursor::from_csi(p, intermediates, marker, action).is_some(),
                         rendition::from_csi(p, intermediates, marker, action).is_some(),
                         rect::from_csi(p, intermediates, marker, action).is_some(),
@@ -114,7 +114,7 @@ fn at_most_one_feature_claims_a_sequence() {
         let claims = [
             prompt::from_osc(data, true).is_some(),
             colour::from_osc(data, true).is_some(),
-            colour_stack::from_osc(data, true).is_some(),
+            colour::stack::from_osc(data, true).is_some(),
             clipboard::from_osc(data, true).is_some(),
             notification::from_osc(data, true).is_some(),
             title::from_osc(data, true).is_some(),

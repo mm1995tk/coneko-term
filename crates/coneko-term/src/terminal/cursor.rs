@@ -7,7 +7,7 @@ use super::charsets::Charsets;
 use super::cursor_move;
 use super::Modes;
 use crate::screen::{CursorShape, Screen};
-use coneko_term_codec::cursor::{self, Motion};
+use coneko_term_codec::command::screen::cursor::{self, Motion};
 
 /// カーソルの命令。
 pub(super) fn cursor(

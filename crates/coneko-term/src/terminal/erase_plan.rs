@@ -6,7 +6,7 @@
 //! 消す仕事量（カーソル・背景色・画像配置・追加カーソル）は、計画の中身から決まる。
 
 use crate::screen::Screen;
-use coneko_term_codec::erase::{InLine, InPage};
+use coneko_term_codec::command::screen::erase::{InLine, InPage};
 
 /// 1 行の中で消す桁の範囲 `x0..x1`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

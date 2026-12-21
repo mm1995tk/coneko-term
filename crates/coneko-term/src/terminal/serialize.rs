@@ -66,14 +66,16 @@ use super::{MouseEncoding, MouseProtocol, Terminal};
 use crate::graphics::{Image, ImageFormat, Placement};
 use crate::screen::cell::{AttrFlags, Attrs, Cell, Color, Content, SizedBlock, UnderlineStyle};
 use crate::screen::{Align, Buffer, CursorShape, Line};
-use coneko_term_codec::colour::{Dynamic, XtermTarget};
-use coneko_term_codec::cursor::{Appearance, Shape};
-use coneko_term_codec::graphics::Format;
+use coneko_term_codec::command::colour::{Dynamic, XtermTarget};
+use coneko_term_codec::command::graphics::Format;
+use coneko_term_codec::command::screen::cursor::{Appearance, Shape};
+use coneko_term_codec::command::text::rendition::{self, Attribute};
+use coneko_term_codec::command::text::text_sizing::{
+    HorizontalAlignment, SizedText, VerticalAlignment,
+};
 use coneko_term_codec::mode::{AnsiMode, Mode, PrivateMode};
 use coneko_term_codec::prompt::PromptMark;
-use coneko_term_codec::rendition::{self, Attribute};
 use coneko_term_codec::restore::{self, Motion};
-use coneko_term_codec::text_sizing::{HorizontalAlignment, SizedText, VerticalAlignment};
 
 /// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの
 /// 約 4/3 倍）で数える。

@@ -1,11 +1,11 @@
-//! APC `G` の命令の実行。命令の読み取りと返事の書き出しには [`coneko_term_codec::graphics`] を、
+//! APC `G` の命令の実行。命令の読み取りと返事の書き出しには [`coneko_term_codec::command::graphics`] を、
 //! ペイロードの逐次復号には [`Base64Decoder`] を使う。省略時の値・対応しない値の扱い・誤りの符号と文言・
 //! 分割送信の続き・画像の保持はここで決める。
 
 use super::animation::{self, FrameKeys};
 use super::place::{self, Effect, PlaceKeys};
 use super::{Graphics, Image, ImageFormat};
-use coneko_term_codec::graphics::{
+use coneko_term_codec::command::graphics::{
     Command as Apc, Compression, DisplayKey, Format, FrameKey, ImageKey, Keys, Medium, Numbered,
     Request, Response, Target, TransmissionKey,
 };

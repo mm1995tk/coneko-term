@@ -99,7 +99,7 @@ fn all_keys_round_trip() {
 
 #[test]
 fn color_formats() {
-    let parse_color = |s: &str| coneko_term_codec::colour::parse_spec(s.as_bytes());
+    let parse_color = |s: &str| coneko_term_codec::command::colour::parse_spec(s.as_bytes());
     assert_eq!(parse_color("rgb:ff/80/00"), Some([255, 128, 0]));
     assert_eq!(parse_color("rgb:ffff/0000/8080"), Some([255, 0, 128]));
     assert_eq!(parse_color("#abc"), Some([0xa0, 0xb0, 0xc0]));

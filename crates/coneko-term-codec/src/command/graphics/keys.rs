@@ -195,7 +195,7 @@ fn signed(v: &[u8]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graphics::{cmd, Request};
+    use crate::command::graphics::{cmd, Request};
 
     #[test]
     fn keys_are_read_by_category() {
