@@ -226,8 +226,14 @@ impl Selection {
                 (if e < r.start { r.end } else { r.start }, e)
             }
             None => {
-                // `range` は空の範囲を返さないので、`end.col` は 1 以上
-                let last = Pos::new(r.end.row, r.end.col.saturating_sub(1));
+                // 最後のセルは `end` の 1 つ前。字の切れ目で選んだ範囲は終わりが行の頭
+                // （列 0）になることがあり、そのときは前の行の最後の列。`range` は空の
+                // 範囲を返さないので、終わりが列 0 なら `end.row` は 1 以上
+                let last = if r.end.col == 0 {
+                    Pos::new(r.end.row - 1, screen.cols().saturating_sub(1))
+                } else {
+                    Pos::new(r.end.row, r.end.col - 1)
+                };
                 (if p < r.start { last } else { r.start }, p)
             }
         };
@@ -555,6 +561,21 @@ mod tests {
         assert_eq!(sel.text(s), "234567");
         sel.extend_to(s, p(0, 0), Some(CellSide::Left));
         assert_eq!(sel.text(s), "01234567");
+    }
+
+    #[test]
+    fn extend_to_before_a_selection_that_ends_at_the_head_of_a_row() {
+        let t = term(3, 10, "0123456789abcdefghij");
+        let s = t.screen();
+        let mut sel = Selection::new();
+        // 字の切れ目で選ぶと、終わりが次の行の頭（列 0）になる
+        sel.start(s, SelectionKind::Cell, p(0, 5), Some(CellSide::Left));
+        sel.extend(s, p(1, 0), Some(CellSide::Left));
+        assert_eq!(range(&sel, s), Some((p(0, 5), p(1, 0))));
+        assert_eq!(sel.text(s), "56789");
+        // 左右の無い Shift を押したクリックで前へ広げても、終わりは動かない
+        sel.extend_to(s, p(0, 2), None);
+        assert_eq!(sel.text(s), "23456789");
     }
 
     #[test]
