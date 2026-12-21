@@ -59,33 +59,33 @@
 //! 問い合わせ（DA・DSR・DECRQM・`CSI ? u` など、返事を求めるシーケンス）は入れない。
 //! 書き出したバイト列は、先頭の RIS で書かれる側を初期状態に戻してから状態を作るので、
 //! 新しい `Terminal` に書いても [`Terminal::take_output`] は空のまま。
+//!
+//! # 担当
+//!
+//! この親は、書く順番（初期化・画像のデータ・主画面・代替画面・色・モード・カーソル）と、1 枚の画面の
+//! 書き方（scrollback・見えている行・タブ位置・スクロール範囲・保存したカーソル・カーソル）を持つ。
+//!
+//! - [`images`] は、書き出す画像の選び方（容量の上限）と、画像のデータ・配置の書き方。
+//! - [`lines`] は、行のセルと折り返しのつながり・複数のセルにまたがる字の書き方。
+//! - [`attrs`] は、字の属性（SGR）の差分と、テーマから変わった色の書き方。
+
+mod attrs;
+mod images;
+mod lines;
 
 use std::collections::HashSet;
 
 use super::{MouseEncoding, MouseProtocol, Terminal};
-use crate::graphics::{Image, ImageFormat, Placement};
-use crate::screen::cell::{AttrFlags, Attrs, Cell, Color, Content, SizedBlock, UnderlineStyle};
-use crate::screen::{Align, Buffer, CursorShape, Line};
-use coneko_term_codec::command::colour::{self, Dynamic, XtermTarget};
-use coneko_term_codec::command::graphics::{self, Format};
+use crate::screen::cell::{Attrs, Content};
+use crate::screen::{Buffer, CursorShape, Line};
 use coneko_term_codec::command::input::keyboard;
 use coneko_term_codec::command::mode::{self, AnsiMode, Mode, PrivateMode};
 use coneko_term_codec::command::screen::cursor::{self, Appearance, RestoreMotion, Shape};
 use coneko_term_codec::command::screen::{erase, index, scroll, tab};
 use coneko_term_codec::command::shell::prompt::{self, PromptMark};
 use coneko_term_codec::command::terminal;
-use coneko_term_codec::command::text::rendition::{self, Attribute};
-use coneko_term_codec::command::text::text_sizing::{
-    self, HorizontalAlignment, SizedText, VerticalAlignment,
-};
 
-/// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの
-/// 約 4/3 倍）で数える。
-///
-/// 32 MiB にするのは、kisui-terminal がこの書き出しをさらに base64 にして JSON で窓へ送るため。
-/// つなぎ直すたびに窓へ流れる量を 50 MiB 前後に抑える。kisui-terminal がターミナルに出す画像は
-/// 1 枚 16 MiB まで（base64 で約 21 MiB）なので、その 1 枚は必ず入る。
-pub const MAX_IMAGE_BASE64_LEN: usize = 32 * 1024 * 1024;
+pub(super) use images::MAX_IMAGE_BASE64_LEN;
 
 impl Terminal {
     /// [`Terminal::serialize`] の、画像のデータの上限（base64 にしたあとの字数）を決められるもの。
@@ -99,7 +99,7 @@ impl Terminal {
         let (primary, alt) = screen.buffers();
         let alt_active = screen.is_alt_screen();
         let mut out = Out {
-            images: self.images_to_write(max_scrollback, image_base64_limit),
+            images: images::select(screen, &st.graphics, max_scrollback, image_base64_limit),
             ..Out::default()
         };
 
@@ -200,56 +200,6 @@ impl Terminal {
     }
 }
 
-impl Terminal {
-    /// 書き出す画像の ID。書き出す配置が使う画像を、代替画面と主画面の見えている画面の下から上へ、
-    /// 仮の配置、主画面の scrollback の新しい行から古い行へ、の順に選び、データの合計（base64 にしたあとの
-    /// 字数）が `base64_limit` を超える画像は飛ばす。
-    fn images_to_write(&self, max_scrollback: usize, base64_limit: usize) -> HashSet<u32> {
-        let st = &self.state;
-        let (primary, alt) = st.screen.buffers();
-        let ids = |lines: &[&Line]| -> Vec<u32> {
-            lines
-                .iter()
-                .rev()
-                .flat_map(|l| l.placements.iter().map(|p| p.image_id))
-                .collect()
-        };
-        let total = primary.scrollback_len();
-        let scrollback: Vec<&Line> = primary
-            .all_lines()
-            .skip(total - total.min(max_scrollback))
-            .take(total.min(max_scrollback))
-            .collect();
-        let visible: Vec<&Line> = primary.all_lines().skip(total).collect();
-        let mut wanted: Vec<u32> = Vec::new();
-        if st.screen.is_alt_screen() {
-            wanted.extend(ids(&alt.lines.iter().collect::<Vec<_>>()));
-        }
-        wanted.extend(ids(&visible));
-        wanted.extend(st.graphics.virtuals().iter().map(|v| v.image_id));
-        wanted.extend(ids(&scrollback));
-
-        let mut chosen = HashSet::new();
-        let mut base64_len = 0usize;
-        for id in wanted {
-            if id == 0 || chosen.contains(&id) {
-                continue;
-            }
-            let Some(image) = st.graphics.get(id) else {
-                continue;
-            };
-            // base64 にしたあとの字数。
-            let n = image.data.len().div_ceil(3) * 4;
-            if base64_len + n > base64_limit {
-                continue;
-            }
-            base64_len += n;
-            chosen.insert(id);
-        }
-        chosen
-    }
-}
-
 /// 出力と、いま書き手に効いている属性。命令のバイト列は [`coneko_term_codec::command`] の各機能が書き出す。
 #[derive(Default)]
 struct Out {
@@ -265,88 +215,7 @@ struct Out {
 fn num(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
-
 impl Out {
-    /// 画像のデータを送る（`a=t`。返事はさせない）。
-    fn transmit(&mut self, image: &Image) {
-        let format = match image.format {
-            ImageFormat::Rgb => Format::Rgb,
-            ImageFormat::Rgba => Format::Rgba,
-            ImageFormat::Png => Format::Png,
-        };
-        graphics::write_image(
-            &mut self.buf,
-            &graphics::Image {
-                id: image.id,
-                number: image.number,
-                format,
-                compressed: image.compressed,
-                width: image.width,
-                height: image.height,
-                data: &image.data,
-            },
-        );
-    }
-
-    /// 配置を、いまのカーソルの位置に置く（`a=p`。カーソルは動かさず、返事はさせない）。
-    /// `virtual_placement` なら、`U=1` の仮の配置にする。
-    fn place(&mut self, p: &Placement, virtual_placement: bool) {
-        // 画素のままの配置は、書かれる側のセルの大きさでセルの数を決め直す。
-        let cells = (virtual_placement || !p.native_size).then_some((p.cols, p.rows));
-        graphics::write_placement(
-            &mut self.buf,
-            &graphics::Placement {
-                image_id: p.image_id,
-                placement_id: p.placement_id,
-                source: [p.src_x, p.src_y, p.src_w, p.src_h],
-                offset: [p.offset_x, p.offset_y],
-                cells,
-                z: p.z,
-                virtual_placement,
-            },
-        );
-    }
-
-    /// 行 `lines` に付いた配置を置く。`absolute` なら行 `j` は画面の `j` 行目。そうでなければ、
-    /// カーソルは最後の行（`last`）にいて、行 `j` はその `last - j` 行上（`rows` 行より上は届かない）。
-    fn line_placements(
-        &mut self,
-        lines: &[&Line],
-        from: usize,
-        last: usize,
-        absolute: bool,
-        rows: usize,
-    ) {
-        for (j, line) in lines.iter().enumerate().take(last + 1).skip(from) {
-            let ps: Vec<&Placement> = line
-                .placements
-                .iter()
-                .filter(|p| self.images.contains(&p.image_id))
-                .collect();
-            if ps.is_empty() {
-                continue;
-            }
-            let up = last - j;
-            if !absolute && up >= rows {
-                continue;
-            }
-            if !absolute && up > 0 {
-                cursor::write_motion(&mut self.buf, RestoreMotion::Up(num(up)));
-            }
-            for p in ps {
-                if absolute {
-                    self.cup(p.col, j);
-                } else {
-                    self.cha(p.col);
-                }
-                self.place(p, false);
-            }
-            if !absolute && up > 0 {
-                cursor::write_motion(&mut self.buf, RestoreMotion::Down(num(up)));
-            }
-        }
-    }
-
     /// 次に書く字が、シェルの入力の行になるかどうかを、書かれる側に伝える。
     fn input_state(&mut self, on: bool) {
         if self.shell_input != on {
@@ -381,58 +250,6 @@ impl Out {
     fn keyboard_stack(&mut self, entries: &[u32]) {
         for &f in entries {
             keyboard::write_keyboard_push(&mut self.buf, f);
-        }
-    }
-
-    /// 属性を `a` にする。いまと同じなら何も書かない。既定に戻してから、既定でない属性を並べる。
-    fn set_pen(&mut self, a: Attrs) {
-        if a == self.pen {
-            return;
-        }
-        self.pen = a;
-        let f = a.flags;
-        let flag = |flag: AttrFlags, attribute: Attribute| f.contains(flag).then_some(attribute);
-        let underline = match a.underline.style {
-            UnderlineStyle::None => None,
-            UnderlineStyle::Single => Some(rendition::UnderlineStyle::Single),
-            UnderlineStyle::Double => Some(rendition::UnderlineStyle::Double),
-            UnderlineStyle::Curly => Some(rendition::UnderlineStyle::Curly),
-            UnderlineStyle::Dotted => Some(rendition::UnderlineStyle::Dotted),
-            UnderlineStyle::Dashed => Some(rendition::UnderlineStyle::Dashed),
-        };
-        let attributes = [
-            Some(Attribute::Reset),
-            flag(AttrFlags::BOLD, Attribute::Bold),
-            flag(AttrFlags::DIM, Attribute::Faint),
-            flag(AttrFlags::ITALIC, Attribute::Italic),
-            flag(AttrFlags::BLINK, Attribute::SlowBlink),
-            flag(AttrFlags::INVERSE, Attribute::Inverse),
-            flag(AttrFlags::INVISIBLE, Attribute::Conceal),
-            flag(AttrFlags::STRIKETHROUGH, Attribute::CrossedOut),
-            underline.map(Attribute::Underline),
-            colour(a.fg).map(Attribute::Foreground),
-            colour(a.bg).map(Attribute::Background),
-            colour(a.underline.color).map(Attribute::UnderlineColour),
-        ];
-        rendition::write_rendition(&mut self.buf, attributes.into_iter().flatten());
-    }
-
-    /// 文字・背景・カーソルの色とパレットのうち、テーマから変わっているもの。
-    fn colors(&mut self, cur: &super::Colors, theme: &super::Theme) {
-        let base = super::Colors::from_theme(theme);
-        for (d, a, b) in [
-            (Dynamic::Foreground, cur.foreground, base.foreground),
-            (Dynamic::Background, cur.background, base.background),
-            (Dynamic::Cursor, cur.cursor, base.cursor),
-        ] {
-            if a != b {
-                colour::write_colour(&mut self.buf, XtermTarget::Dynamic(d), a);
-            }
-        }
-        for ((i, a), b) in (0..=u8::MAX).zip(&cur.palette).zip(&base.palette) {
-            if a != b {
-                colour::write_colour(&mut self.buf, XtermTarget::Palette(i), *a);
-            }
         }
     }
 
@@ -517,187 +334,5 @@ impl Out {
             self.buf.push(b' ');
             erase::write_erase_characters(&mut self.buf, 1);
         }
-    }
-
-    fn text(&mut self, cell: &Cell) {
-        match &cell.content {
-            Content::Char(c) if !c.is_control() => {
-                self.buf
-                    .extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
-            }
-            Content::Cluster(s) => self.buf.extend_from_slice(s.as_bytes()),
-            _ => {}
-        }
-    }
-
-    /// 行を上から順に書く。`absolute` が真なら各行の頭へ CUP で行く（見えている画面）。
-    /// 偽なら CR LF でつなぐ（最初の行は、カーソルがいるところから。画面は `rows` 行）。
-    /// 行に付いた画像の配置も置く。
-    fn rows(&mut self, lines: &[&Line], cols: usize, rows: usize, absolute: bool) {
-        // 前の行が折り返していて、続きの行がその続きから書けるとき、行の頭へ行かずにそのまま書く。
-        let mut carry = false;
-        // 折り返しでつながっている行の、最初の行。
-        let mut start = 0;
-        for (i, line) in lines.iter().enumerate() {
-            if !carry {
-                start = i;
-                if absolute {
-                    self.cup(0, i);
-                } else if i > 0 {
-                    self.set_pen(Attrs::default());
-                    index::write_line_break(&mut self.buf);
-                }
-            }
-            self.input_state(line.is_input());
-            let cx = self.row(line.cells(), absolute);
-            carry = self.carry(line, lines.get(i + 1), cx, cols, absolute);
-            if !carry {
-                // 配置を置くとカーソルが動き、折り返し待ちが消えるので、つながりを書き終えてから置く。
-                self.line_placements(lines, start, i, absolute, rows);
-            }
-        }
-    }
-
-    /// 書き終えた行 `line`（カーソルは列 `cx`）の次の行 `next` を、行の頭へ行かずにそのまま
-    /// 書けるか。書けるならそのための位置へカーソルを置く。
-    fn carry(
-        &mut self,
-        line: &Line,
-        next: Option<&&Line>,
-        cx: usize,
-        cols: usize,
-        absolute: bool,
-    ) -> bool {
-        let Some(next) = next else { return false };
-        if !line.is_wrapped() {
-            return false;
-        }
-        let first = &next.cells()[0];
-        if cx == cols && starts_text(first, absolute) {
-            true
-        } else if cx < cols
-            && is_plain_blank(&line.cells()[cols - 1])
-            && first.is_wide()
-            && matches!(first.content, Content::Char(_))
-        {
-            // 全角の字が入りきらずに折り返した行。右端で次の全角の字を書くと、折り返す。
-            self.cha(cols - 1);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// 1 行のセルを書く。書き終えたときのカーソルの列を返す（行の幅と同じなら、折り返し待ち）。
-    fn row(&mut self, cells: &[Cell], allow_tall: bool) -> usize {
-        let cols = cells.len();
-        let Some(last) = cells.iter().rposition(|c| !is_plain_blank(c)) else {
-            return 0;
-        };
-        let mut cx = 0usize;
-        let mut x = 0usize;
-        while x <= last {
-            let cell = &cells[x];
-            match &cell.content {
-                Content::Empty => {
-                    let bg = cell.attrs.bg;
-                    let mut e = x;
-                    while e < last
-                        && cells[e + 1].content == Content::Empty
-                        && cells[e + 1].attrs.bg == bg
-                    {
-                        e += 1;
-                    }
-                    if bg != Color::Default {
-                        if cx != x {
-                            self.cha(x);
-                            cx = x;
-                        }
-                        self.set_pen(Attrs {
-                            bg,
-                            ..Attrs::default()
-                        });
-                        erase::write_erase_characters(&mut self.buf, num(e - x + 1));
-                    }
-                    x = e + 1;
-                    continue;
-                }
-                Content::WideTail => {}
-                Content::Sized {
-                    block,
-                    dx: 0,
-                    dy: 0,
-                } => {
-                    if block.scale == 1 || allow_tall {
-                        if cx != x {
-                            self.cha(x);
-                        }
-                        self.set_pen(cell.attrs);
-                        self.sized(block);
-                        cx = x + usize::from(block.cols);
-                    }
-                }
-                Content::Sized { .. } => {}
-                Content::Char(_) | Content::Cluster(_) => {
-                    if cx != x {
-                        self.cha(x);
-                    }
-                    self.set_pen(cell.attrs);
-                    self.text(cell);
-                    cx = (x + usize::from(cell.width.max(1))).min(cols);
-                }
-            }
-            x += 1;
-        }
-        cx
-    }
-
-    /// OSC 66。
-    fn sized(&mut self, b: &SizedBlock) {
-        let text = SizedText {
-            scale: b.scale,
-            width: b.cols / b.scale.max(1),
-            numerator: b.numerator,
-            denominator: b.denominator,
-            vertical: match b.vertical {
-                Align::Start => VerticalAlignment::Top,
-                Align::End => VerticalAlignment::Bottom,
-                Align::Center => VerticalAlignment::Centre,
-            },
-            horizontal: match b.horizontal {
-                Align::Start => HorizontalAlignment::Left,
-                Align::End => HorizontalAlignment::Right,
-                Align::Center => HorizontalAlignment::Centre,
-            },
-            text: &b.text,
-        };
-        text_sizing::write_sized_text(&mut self.buf, &text);
-    }
-}
-
-/// 何も書かれておらず、背景色も既定のセル。
-fn is_plain_blank(c: &Cell) -> bool {
-    c.content == Content::Empty && c.attrs.bg == Color::Default
-}
-
-/// 折り返しの続きとして、字を書けるセルか。
-fn starts_text(c: &Cell, allow_tall: bool) -> bool {
-    match &c.content {
-        Content::Char(_) | Content::Cluster(_) => true,
-        Content::Sized {
-            block,
-            dx: 0,
-            dy: 0,
-        } => block.scale == 1 || allow_tall,
-        _ => false,
-    }
-}
-
-/// セルの色を、SGR の色にする。既定の色は `None`（既定に戻した後なので書かない）。
-fn colour(c: Color) -> Option<rendition::Colour> {
-    match c {
-        Color::Default => None,
-        Color::Palette(n) => Some(rendition::Colour::Indexed(n)),
-        Color::Rgb(r, g, b) => Some(rendition::Colour::Rgb(r, g, b)),
     }
 }
