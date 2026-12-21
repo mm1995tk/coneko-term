@@ -359,6 +359,12 @@ export class KeyHandler {
     ) {
       this.cancel(ev);
     }
+    // macOS 以外で Alt を押した dead key は、Alt つきのキーとして扱い（送るものは無い）、変換の途中の印を下ろす。
+    // 下ろさないと、既定の動きを止めて変換が始まらなかったとき、keypress・input が来ずに印が残り、
+    // 次の Enter・Esc・矢印などが送られない（xterm.js と同じ扱い）
+    if (form === "none" && !h.isMac && ev.altKey && !ev.metaKey && ev.key === "Dead") {
+      this.unprocessedDeadKey = false;
+    }
     if (form === "none") return true;
     if (form === "text") {
       // 字そのままを keydown で送るのは、1 字（UTF-16 の 1 単位）になるキーだけ。空白や、keyCode の無い字は
