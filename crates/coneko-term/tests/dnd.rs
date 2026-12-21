@@ -13,6 +13,7 @@
 
 use coneko_term::terminal::{
     DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragOffer,
+    DropForm, DropRequest,
 };
 use coneko_term::{Event, Terminal};
 use coneko_term_codec::support::base64;
@@ -396,4 +397,103 @@ fn too_much_presented_data_is_efbig() {
         }
     }
     assert_eq!(got, "\x1b]72;t=E;EFBIG\x1b\\");
+}
+
+// 受ける側の入口（移動・答え・ドロップ・データの頼みと答え・終わり）を `Terminal` の公開メソッドで
+// 一通り通す。単体テストは型を直に呼ぶので、入口から型へのつなぎはここで確かめる。
+#[test]
+fn full_drop_flow() {
+    let mut t = term();
+    send(&mut t, "t=a", "text/plain");
+    assert!(t.drop_accepting());
+    assert_eq!(t.drop_accepted_mimes(), ["text/plain"]);
+    assert!(t.drop_move(loc(1, 2), &s(&["text/plain"]), BOTH));
+    assert_eq!(
+        out(&mut t),
+        "\x1b]72;t=m:x=1:y=2:X=13:Y=45:o=3;text/plain\x1b\\"
+    );
+    send(&mut t, "t=m:o=1", "");
+    assert!(t.drop_drop(loc(1, 2), &s(&["text/plain"]), BOTH, false));
+    assert_eq!(
+        out(&mut t),
+        "\x1b]72;t=M:x=1:y=2:X=13:Y=45:o=3;text/plain\x1b\\"
+    );
+    send(&mut t, "t=r:x=1", "");
+    let events = dnd(&mut t);
+    assert_eq!(
+        events,
+        vec![
+            DndEvent::DropEnabled {
+                mimes: s(&["text/plain"])
+            },
+            DndEvent::DropResponse {
+                operation: Some(DndOperation::Copy),
+                mimes: None
+            },
+            DndEvent::DropRequest(DropRequest::Data { index: 1 }),
+        ]
+    );
+    t.drop_data_reply(
+        &DropRequest::Data { index: 1 },
+        DropForm::Mime { remote: false },
+        b"hi",
+    );
+    assert_eq!(
+        out(&mut t),
+        format!(
+            "\x1b]72;t=r:x=1:m=1;{}\x1b\\\x1b]72;t=r:x=1:m=0\x1b\\",
+            b64(b"hi")
+        )
+    );
+    send(&mut t, "t=r:o=1", "");
+    assert_eq!(
+        dnd(&mut t),
+        vec![DndEvent::DropFinished {
+            operation: Some(DndOperation::Copy)
+        }]
+    );
+    // 終わったあとの離脱は何もしない。
+    assert!(!t.drop_leave());
+    assert_eq!(out(&mut t), "");
+}
+
+// 受ける側と始める側を同時に使う。この窓から始めたドラッグをこの窓に落としても、両側の状態は互いに
+// 影響せず、イベントは起きた順に 1 本の列に並ぶ。
+#[test]
+fn both_sides_at_once() {
+    let mut t = term();
+    send(&mut t, "t=a", "");
+    start_drag(&mut t);
+    assert!(t.drag_started());
+    out(&mut t);
+    assert!(t.drop_move(loc(0, 0), &s(&["text/plain"]), BOTH));
+    assert!(t.drop_drop(loc(0, 0), &s(&["text/plain"]), BOTH, true));
+    assert!(t.drag_dropped());
+    out(&mut t);
+    send(&mut t, "t=r:x=1", "");
+    send(&mut t, "t=e:y=0", &b64(b"abc"));
+    send(&mut t, "t=e:y=0", "");
+    assert_eq!(
+        dnd(&mut t),
+        vec![
+            DndEvent::DropRequest(DropRequest::Data { index: 1 }),
+            DndEvent::DragData {
+                index: 0,
+                data: b"abc".to_vec()
+            },
+        ]
+    );
+    // 受ける側をやめても、始める側のドラッグは続く。
+    send(&mut t, "t=A", "");
+    assert_eq!(
+        dnd(&mut t),
+        vec![
+            DndEvent::DropFinished { operation: None },
+            DndEvent::DropDisabled
+        ]
+    );
+    assert!(t.drag_offers_enabled());
+    assert!(t.drag_finished(false));
+    assert_eq!(out(&mut t), "\x1b]72;t=e:x=4:y=0\x1b\\");
+    assert!(dnd(&mut t).is_empty());
 }

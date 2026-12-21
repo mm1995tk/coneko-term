@@ -83,6 +83,10 @@ impl H {
     fn drop_error_reply(&mut self, req: &DropRequest, e: DndError, description: &str) {
         self.t.drop_error_reply(&mut self.out, req, e, description);
     }
+
+    fn reset(&mut self) {
+        self.t.reset(&mut self.events);
+    }
 }
 
 fn b64(s: &[u8]) -> String {
@@ -473,4 +477,46 @@ fn disabling_during_a_drop_finishes_it() {
             DndEvent::DropDisabled
         ]
     );
+}
+
+#[test]
+fn a_new_move_during_a_drop_starts_a_new_drag() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/plain"], false);
+    // 前のドロップが終わらないまま新しいドラッグが入ってきたら、前のドロップは黙って捨てる。
+    assert!(t.drop_move(loc(1, 1), &s(&["text/plain"]), BOTH));
+    assert_eq!(
+        t.out(),
+        "\x1b]72;t=m:x=1:y=1:X=13:Y=25:o=3;text/plain\x1b\\"
+    );
+    assert!(t.dnd().is_empty());
+    // 前のドロップへの頼みと終わりは、ドロップの前のものとして断る。
+    t.send("t=r:x=1", "");
+    t.send("t=r:o=1", "");
+    assert_eq!(
+        t.out(),
+        "\x1b]72;t=R:x=1;EPERM\x1b\\\x1b]72;t=R;EPERM\x1b\\"
+    );
+    assert!(t.dnd().is_empty());
+}
+
+#[test]
+fn reset_during_a_drop_finishes_it_and_reports_disabled() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/plain"], false);
+    t.send("t=a:x=1", "1:abc");
+    t.reset();
+    assert_eq!(
+        t.dnd(),
+        vec![
+            DndEvent::DropFinished { operation: None },
+            DndEvent::DropDisabled
+        ]
+    );
+    assert!(!t.accepting());
+    assert_eq!(t.machine_id(), None);
+    assert_eq!(t.out(), "");
+    // 受け付けていなければ、何も知らせない。
+    t.reset();
+    assert!(t.dnd().is_empty());
 }

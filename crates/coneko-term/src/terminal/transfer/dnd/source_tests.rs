@@ -75,6 +75,10 @@ impl H {
     fn drag_finished(&mut self, canceled: bool) -> bool {
         self.t.drag_finished(&mut self.out, canceled)
     }
+
+    fn reset(&mut self) {
+        self.t.reset(&mut self.events);
+    }
 }
 
 fn b64(s: &[u8]) -> String {
@@ -372,4 +376,48 @@ fn offer_errors_tell_too_many_from_invalid() {
     t.out();
     t.send("t=o:o=1", &format!("text/plain {}", "x".repeat(300)));
     assert_eq!(t.out(), "\x1b]72;t=E;EINVAL\x1b\\");
+}
+
+#[test]
+fn error_while_building_discards_the_offer() {
+    let mut t = H::default();
+    enable_offers(&mut t);
+    t.drag_gesture(loc(0, 0));
+    t.out();
+    t.send("t=o:o=1", "text/plain");
+    // 始める前の `t=E` は、溜めている申し出を黙って捨てる。
+    t.send("t=E", "EIO");
+    assert_eq!(t.out(), "");
+    assert!(t.dnd().is_empty());
+    t.send("t=P:x=-1", "");
+    assert_eq!(t.out(), "\x1b]72;t=E;EPERM\x1b\\");
+    assert!(t.dnd().is_empty());
+}
+
+#[test]
+fn data_error_before_the_drag_started_is_einval_and_aborts() {
+    let mut t = H::default();
+    start_drag(&mut t);
+    // GUI の答えの前に、MIME の番号つきの `t=E` が来た。
+    t.send("t=E:y=0", "ENOENT");
+    assert_eq!(t.out(), "\x1b]72;t=E;EINVAL\x1b\\");
+    assert_eq!(t.dnd(), vec![DndEvent::DragCanceled]);
+    assert!(!t.drag_started());
+}
+
+#[test]
+fn reset_during_a_drag_reports_disabled() {
+    let mut t = H::default();
+    start_drag(&mut t);
+    t.drag_started();
+    t.out();
+    t.reset();
+    assert_eq!(t.dnd(), vec![DndEvent::DragDisabled]);
+    assert!(!t.enabled());
+    assert_eq!(t.machine_id(), None);
+    assert!(!t.drag_dropped());
+    assert_eq!(t.out(), "");
+    // 申し出ていなければ、何も知らせない。
+    t.reset();
+    assert!(t.dnd().is_empty());
 }
