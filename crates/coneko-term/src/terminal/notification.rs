@@ -21,6 +21,7 @@ use super::Event;
 use coneko_term_codec::command::window::notification::{self as codec, Chunk, PayloadType};
 use coneko_term_codec::support::base64;
 
+use super::Terminal;
 pub use coneko_term_codec::command::window::notification::{Actions, NotificationSupport, When};
 
 /// 1 つの通知の中身の大きさの上限（バイト）。超えた通知は捨てる。
@@ -285,6 +286,31 @@ pub(super) fn osc(
         None => return,
     };
     outbox.push_event(ev);
+}
+
+// ---- 呼ぶ側の API（通知への答え）----
+
+impl Terminal {
+    /// 通知（OSC 99）が押されたことを、アプリケーションへ返す。`button` はボタンの番号（1 始まり）。
+    /// 通知の `a` に `report` があるときだけ送ること。`i=` の無い通知には `i=0` で返す（仕様）。
+    pub fn notification_activated(&mut self, id: &str, button: Option<u32>) {
+        self.queue_output(&activated(id, button));
+    }
+
+    /// 通知が閉じられたことを、アプリケーションへ返す。通知の `c=1` のときだけ送ること。
+    pub fn notification_closed(&mut self, id: &str) {
+        self.queue_output(&closed(id));
+    }
+
+    /// `p=?` の問い合わせ（[`Event::NotificationQuery`]）に答える。
+    pub fn notification_query_reply(&mut self, id: &str, support: &NotificationSupport) {
+        self.queue_output(&query_reply(id, support));
+    }
+
+    /// `p=alive` の問い合わせ（[`Event::NotificationAlive`]）に答える。`ids` は生きている通知の `i=`。
+    pub fn notification_alive_reply(&mut self, id: &str, ids: &[String]) {
+        self.queue_output(&alive_reply(id, ids));
+    }
 }
 
 #[cfg(test)]

@@ -19,6 +19,7 @@
 use super::outbox::Outbox;
 use super::state::Sink;
 use super::Event;
+use super::Terminal;
 use coneko_term_codec::command::shell::program_status::{self as codec, ID_SEGMENT_SEPARATOR};
 pub use coneko_term_codec::command::shell::program_status::{ProgramKind, ProgramState};
 
@@ -194,4 +195,26 @@ pub(super) fn osc(records: &mut Records, mut sink: Sink<'_>, command: codec::Com
         None => return,
     };
     push_changes(sink.outbox, changes);
+}
+
+// ---- 呼ぶ側の API ----
+
+impl Terminal {
+    /// いま持っているプログラムの状態の記録（OSC 7501）。更新が古い順で、id は根の記録が空。
+    /// `app` は、報告に無ければ親の記録から引き継いだもの。
+    pub fn program_status(&self) -> Vec<(String, ProgramStatus)> {
+        self.state.program_status.all()
+    }
+
+    /// 動いている・待っている状態の記録（working・blocked・idle）を消す。プロセスが終わったときに呼ぶ
+    /// （シェルのプロンプトは OSC 133 の `A` で、ターミナルが自分で気づく）。
+    pub fn program_status_drop_running(&mut self) {
+        self.state.drop_running_program_status();
+    }
+
+    /// キーを押したことを知らせる。終わった・失敗した状態の記録（done・error）を消す
+    /// （窓がフォーカスを得たときは [`Terminal::set_focus`] が同じことをする）。
+    pub fn program_status_key_pressed(&mut self) {
+        self.state.drop_finished_program_status();
+    }
 }

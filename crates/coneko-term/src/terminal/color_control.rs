@@ -8,6 +8,7 @@
 
 use super::state::Sink;
 use super::theme::{Rgb, Theme};
+use super::Terminal;
 use coneko_term_codec::command::colour::{self, ControlReply, Query, Request, Target};
 
 /// いまの色。描画はこれを使う。
@@ -321,4 +322,28 @@ pub(super) fn colour(colours: &mut ColorState, mut sink: Sink<'_>, command: colo
         sink.reply_bytes(&control);
     }
     colours.commit(colors);
+}
+
+// ---- 呼ぶ側の API ----
+
+impl Terminal {
+    /// いまの色（プログラムが OSC 4・10・11・12・21 で変えたものを含む）。描画はこれを使う。
+    pub fn colors(&self) -> &Colors {
+        self.state.colours.colors()
+    }
+
+    /// 前に呼んでから色が変わったか。呼ぶと印を消す。
+    pub fn take_colors_changed(&mut self) -> bool {
+        self.state.colours.take_changed()
+    }
+
+    /// 色の既定になるテーマ。
+    pub fn theme(&self) -> &Theme {
+        self.state.colours.theme()
+    }
+
+    /// 色の問い合わせに返すテーマを変える。
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.state.colours.set_theme(theme);
+    }
 }
