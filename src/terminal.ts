@@ -1342,6 +1342,8 @@ export class Terminal {
     if (this.disposed) return;
     if (this.core.paste(this.encoder.encode(text))) {
       if (this.options.scrollOnUserInput !== false) this.scrollToBottom();
+      // scrollToBottom は onScroll の聞き手をその場で呼ぶ。聞き手が dispose したら、ここで止める。
+      if (this.disposed) return;
       this.flush();
     }
     if (this.textarea) this.textarea.value = "";
