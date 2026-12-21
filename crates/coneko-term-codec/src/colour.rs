@@ -22,7 +22,7 @@ use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
 /// 色（赤・緑・青、各 8 ビット）。
 pub type Rgb = [u8; 3];
 
-pub use crate::osc::Terminator;
+pub use crate::support::osc::Terminator;
 
 /// 色の OSC の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,7 +161,7 @@ impl<'a> Command<'a> {
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
     pub fn text(self) -> &'a [u8] {
-        crate::osc::split(self.data).1
+        crate::support::osc::split(self.data).1
     }
 
     /// OSC の終わり。
@@ -174,7 +174,7 @@ impl<'a> Command<'a> {
 /// `111`・`112`・`21` でなければ `None`（`0004` などは扱わない）。
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
-    let number = crate::osc::number(crate::osc::split(data).0)?;
+    let number = crate::support::osc::number(crate::support::osc::split(data).0)?;
     let function = match XtermOsc::try_from(number) {
         Ok(XtermOsc::ChangeColourNumber) => Function::Palette,
         Ok(XtermOsc::ChangeForegroundColour) => Function::Dynamic(Dynamic::Foreground),

@@ -5,8 +5,8 @@
 
 use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
 
-use crate::osc;
-pub use crate::osc::Terminator;
+use crate::support::osc;
+pub use crate::support::osc::Terminator;
 
 /// どの名前を変えるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

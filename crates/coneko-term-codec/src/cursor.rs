@@ -6,8 +6,8 @@
 
 pub use terminal_control_functions::ecma48::ControlSequence;
 
-use crate::parser::Params;
-use crate::sequence::{first_param, single_intermediate};
+use crate::support::parser::Params;
+use crate::support::sequence::{first_param, single_intermediate};
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{CsiKey, C0};
 use terminal_control_functions::xterm;

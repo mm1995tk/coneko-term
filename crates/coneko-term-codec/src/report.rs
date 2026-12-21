@@ -6,8 +6,8 @@
 pub use terminal_control_functions::dec::ModeStatus;
 pub use terminal_control_functions::ecma48::DeviceStatus;
 
-use crate::parser::Params;
-use crate::sequence::{first_param, single_intermediate, write_csi};
+use crate::support::parser::Params;
+use crate::support::sequence::{first_param, single_intermediate, write_csi};
 use terminal_control_functions::dec::{self, PrivateDeviceStatus};
 use terminal_control_functions::ecma48::{self, CsiKey};
 

@@ -14,8 +14,8 @@ use terminal_control_functions::kitty::text_sizing::{
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
-use crate::osc;
-pub use crate::osc::Terminator;
+use crate::support::osc;
+pub use crate::support::osc::Terminator;
 /// `v`・`h` の値（[`SizedText::vertical`]・[`SizedText::horizontal`]）。
 pub use terminal_control_functions::kitty::text_sizing::{HorizontalAlignment, VerticalAlignment};
 

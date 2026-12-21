@@ -8,18 +8,17 @@
 //!   区分は型で分かれているので、例えば `a=a` の `s`（再生の状態）を送信の `s`（幅）として読めない。
 //! - 値を数・符号つきの数・規格の値の型に読む。同じキーが何度あっても最後のものを使い、`key=value` の形で
 //!   ない欄は飛ばす。
-//! - ペイロードの base64 を、届いた塊ごとに戻す（[`Base64Decoder`]）。
 //! - 返事のバイト列を書く（[`Response`]）。
 //!
 //! 省略時の値、規格に無い数や対応しない値の扱い、誤りの符号と文言とその順番、分割送信の続きの状態、
 //! 画像の保持と配置は端末本体が持つ（規格の crate の説明のとおり、誤りの符号は端末が選ぶ）。
 //!
-//! 読み取りはどれも制御データのバイト列を後ろから走査するだけで、確保しない。
+//! 端末本体は [`Command::payload`] の各塊を [`crate::support::base64::Base64Decoder`] に渡して復号する。
+//! 命令の読み取りはどれも制御データのバイト列を後ろから走査するだけで、確保しない。
 
 mod keys;
 mod response;
 
-pub use crate::base64::decoder::Base64Decoder;
 pub use keys::{InvalidValue, Key, Keys, Numbered};
 pub use response::{Response, Target};
 pub use terminal_control_functions::kitty::graphics::{

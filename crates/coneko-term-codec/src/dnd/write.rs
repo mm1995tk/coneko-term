@@ -4,7 +4,7 @@ use super::{
     DndError, DndLocation, DndOperation, DndOperations, DragNotice, DropForm, DropRequest,
     EventType, RequestKeys, Terminator,
 };
-use crate::{base64, osc};
+use crate::support::{base64, osc};
 use std::io::Write as _;
 use terminal_control_functions::kitty::dnd::{
     DropOperation, FinishOutcome, MetadataKey, More, OfferEvent, ENTRY_SYMLINK, ERROR_SEPARATOR,

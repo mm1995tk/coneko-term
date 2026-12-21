@@ -3,7 +3,7 @@
 //! バイト列の構文解析、型付き命令への変換、返答や復元用のバイト列の生成を受け持つ。
 //! 画面の状態や描画には依存せず、命令を実行しない（実行は端末本体 `coneko-term` が受け持つ）。
 //!
-//! - [`parser`]: VT のパーサー。バイト列を、字と制御シーケンスに分ける。
+//! - [`support`] は VT の構文解析（[`support::parser`]）とペイロードの読み書き（[`support::base64`]）を提供する。
 //! - [`command`]: パーサーが分けたものを型付きの命令（[`command::Command`]）にして、1 つずつ渡す入口。
 //! - [`charset`] は、文字集合の指定と使用枠の選択の命令。
 //! - [`cursor`] は、カーソルの命令（保存と復元、移動と位置指定、形）。
@@ -34,14 +34,12 @@
 //! - [`dnd`] は、kitty のドラッグとドロップの命令（OSC 72）と、PTY へ出すパケットの書き出し。
 //! - [`file_transfer`] は、kitty のファイルの転送の命令（OSC 5113）と、返事の書き出し。
 //! - [`restore`] は、画面の復元（端末本体の `Terminal::serialize`）に使う命令の書き出し。
-//! - [`base64`] は、OSC の中身の base64 の読み書き。
 //!
 //! 守ること:
 //! - 依存してよいのは外部規格の定義 `terminal-control-functions` だけ。端末本体・WASM のバインディング・ブラウザーに依存しない。
 //! - 規格の値を自前で持たず、`terminal-control-functions` のものを使う。再公開するときは必要な型だけにし、crate を丸ごと再公開しない。
 #![warn(missing_docs)]
 
-pub mod base64;
 pub mod charset;
 pub mod clipboard;
 pub mod colour;
@@ -59,8 +57,6 @@ pub mod mode;
 pub mod mouse;
 pub mod multi_cursor;
 pub mod notification;
-mod osc;
-pub mod parser;
 pub mod pointer_shape;
 pub mod program_status;
 pub mod prompt;
@@ -70,7 +66,7 @@ pub mod repeat;
 pub mod report;
 pub mod restore;
 pub mod scroll;
-mod sequence;
+pub mod support;
 pub mod tab;
 pub mod terminal;
 pub mod text_sizing;

@@ -1,6 +1,6 @@
 //! 機能のモジュールが共有する、構文の読み方と返答の書き方。
 
-use crate::parser::Params;
+use super::parser::Params;
 use terminal_control_functions::ecma48::sequence_byte::{DIGIT_FIRST, SEPARATOR, SUB_SEPARATOR};
 use terminal_control_functions::ecma48::{CsiKey, C0, C1};
 

@@ -6,8 +6,8 @@
 use terminal_control_functions::kitty::pointer_shape::{Operation, NAME_SEPARATOR, NO_SHAPE};
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
-use crate::osc;
-pub use crate::osc::Terminator;
+use crate::support::osc;
+pub use crate::support::osc::Terminator;
 /// 形の名前・問い合わせの名前・対応の有無（[`Names`]・[`QueryItem`]・[`Answer`]）。
 pub use terminal_control_functions::kitty::pointer_shape::{QueryName, Shape, Support};
 

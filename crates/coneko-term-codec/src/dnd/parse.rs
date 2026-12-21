@@ -3,7 +3,7 @@
 use super::{
     DndOperation, DndOperations, DropRequest, EventType, OfferSwitch, RejectedRequest, Terminator,
 };
-use crate::osc;
+use crate::support::osc;
 use terminal_control_functions::kitty::dnd::{
     MetadataKey, More, ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
     METADATA_END, START_DRAG_X,

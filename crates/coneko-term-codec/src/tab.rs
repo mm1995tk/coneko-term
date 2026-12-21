@@ -3,8 +3,8 @@
 //! 構文だけで決まること（機能・消し方の値）をここで読む。タブ位置の持ち方と、初期のタブ位置は端末本体が決める。
 //! タブ位置への移動（HT・CHT・CBT）は [`crate::cursor`]。
 
-use crate::parser::Params;
-use crate::sequence::first_param;
+use crate::support::parser::Params;
+use crate::support::sequence::first_param;
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C1};
 
 /// タブ位置の命令。
