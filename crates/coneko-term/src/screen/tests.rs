@@ -125,6 +125,27 @@ fn emoji_variation_selector_and_zwj_widen_cell() {
     assert_eq!(cells[2].text(), "x");
 }
 
+/// 1 つのセルに足せる字は [`cell::MAX_CLUSTER_CHARS`] 個までで、それを越えた結合文字は捨て、次の字は次のセルに書く。
+#[test]
+fn combining_chars_in_one_cell_are_bounded() {
+    let mut s = Screen::new(2, 10);
+    s.print_str(&format!("a{}b", "\u{301}".repeat(10_000)));
+    let cells = s.row(0).cells();
+    assert_eq!(cells[0].text().chars().count(), cell::MAX_CLUSTER_CHARS);
+    assert_eq!(row_text(&s, 0).chars().last(), Some('b'));
+}
+
+/// ZWJ で終わるセルが上限に達していて字をつなげないときは、ZWJ のあとの字を普通の字として次のセルに書く。
+#[test]
+fn a_char_after_a_full_cell_ending_with_zwj_is_written() {
+    let mut s = Screen::new(2, 40);
+    // `a` と結合文字と ZWJ で、ちょうど上限の数になる
+    let full = format!("a{}\u{200D}", "\u{301}".repeat(cell::MAX_CLUSTER_CHARS - 2));
+    s.print_str(&format!("{full}hello"));
+    assert_eq!(s.row(0).cells()[0].text(), full);
+    assert!(row_text(&s, 0).ends_with("hello"), "{:?}", row_text(&s, 0));
+}
+
 #[test]
 fn wraps_at_end_of_line() {
     let mut s = Screen::new(3, 4);

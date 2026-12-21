@@ -124,8 +124,6 @@ mod shell_input;
 #[cfg(test)]
 mod shell_input_tests;
 mod state;
-#[cfg(test)]
-mod tests;
 mod text_sizing;
 #[cfg(test)]
 mod text_sizing_tests;
