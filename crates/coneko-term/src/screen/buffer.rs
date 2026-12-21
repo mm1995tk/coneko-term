@@ -1,4 +1,13 @@
 //! 1 枚分の画面（行の並びとカーソルなど）。主画面と代替画面で 1 つずつ持つ。
+//!
+//! ここには [`Buffer`] と [`Line`] のデータの定義と、行の読み書き・字の書き込み・セルの消去や挿入・
+//! 大きさの変更などの基本の操作を置く。ほかは担当ごとの子モジュールにある。
+//!
+//! - `scroll`: 範囲を上下へ送る処理と、スクロールバック（履歴）の更新（押し出した行を残す・上限を
+//!   超えた分を捨てる・kitty の unscrolling で戻す・全部捨てる）。
+//! - `feed`: 行送りを何回もする手続きを、仕事量が画面の大きさまでの歩みに区切って進める（[`Feed`]）。
+//! - `gaps`: スクロールバックの中の同じ空の行の並びを、行を作らずに数として持つ。
+//! - `reflow`: 列の数が変わったときに、折り返した行を組み直す。
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -9,10 +18,19 @@ use super::cell::{Attrs, Cell, Content, SizedBlock, MAX_SCALE};
 use crate::graphics::Placement;
 use crate::work;
 
+mod feed;
 mod gaps;
 mod reflow;
+mod scroll;
+
+#[cfg(test)]
+mod feed_tests;
+#[cfg(test)]
+mod scroll_reference;
 #[cfg(test)]
 mod scroll_tests;
+
+pub(crate) use feed::Feed;
 
 /// 行。
 #[derive(Clone, Debug)]
@@ -173,39 +191,6 @@ pub(crate) struct Buffer {
 
 /// 1 つの画面（主画面か代替画面）が持つ画像の配置の数の上限。超えたら古いもの（上の行から）を捨てる。
 pub const MAX_PLACEMENTS: usize = 4096;
-
-/// `index` を何回もする手続きの残り（[`Buffer::feed_start`]・[`Buffer::feed_step`]）。
-#[derive(Clone, Debug)]
-pub(crate) struct Feed {
-    /// あと何回 `index` をするか。
-    pub left: usize,
-    /// 今の画面の形（`shape`）のまま続けて送った行数。
-    real: usize,
-    shape: FeedShape,
-    /// 代替画面で始めたか（[`crate::screen::Screen`] が見る）。
-    pub alt: bool,
-}
-
-impl Feed {
-    /// 終わったか。
-    pub fn is_done(&self) -> bool {
-        self.left == 0
-    }
-
-    /// 続けて送った行数を 0 から数え直す（別の画面に移ったとき）。
-    pub fn restart(&mut self) {
-        self.real = 0;
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FeedShape {
-    rows: usize,
-    cols: usize,
-    top: usize,
-    bottom: usize,
-    max_scrollback: usize,
-}
 
 fn default_tabs(cols: usize) -> Vec<bool> {
     (0..cols).map(|x| x % 8 == 0 && x != 0).collect()
@@ -369,292 +354,6 @@ impl Buffer {
         Attrs {
             bg: pen.bg,
             ..Attrs::default()
-        }
-    }
-
-    /// `lines` の `t..=b` を `k` 行ぶん上へ回す（`t + k` 番目の行が `t` 番目に来る）。ほかの行は動かさない。
-    fn rotate_up(&mut self, t: usize, b: usize, k: usize) {
-        match k % (b - t + 1) {
-            0 => {}
-            1 => {
-                let line = self.lines.remove(t).expect("line in range");
-                self.lines.insert(b, line);
-            }
-            k => {
-                self.reverse(t, t + k - 1);
-                self.reverse(t + k, b);
-                self.reverse(t, b);
-            }
-        }
-    }
-
-    /// `lines` の `lo..=hi` の順を逆にする。
-    fn reverse(&mut self, mut lo: usize, mut hi: usize) {
-        while lo < hi {
-            self.lines.swap(lo, hi);
-            lo += 1;
-            hi -= 1;
-        }
-    }
-
-    /// 範囲 `top..=bottom` を送った仕事量を足す。`made` は作った空の行と捨てた行の数（桁数ずつ）、
-    /// `moved` は外して戻した行の数。終わりに範囲の全部の行に「変わった」の印を付ける分も足す。
-    /// 切れた四角を調べる分は [`Buffer::repair_sized_abs`] が足す。
-    fn charge_scroll(&mut self, top: usize, bottom: usize, made: usize, moved: usize) {
-        self.charge(made.saturating_mul(work::cells(self.cols)));
-        self.charge_cells(moved);
-        self.charge_cells(bottom - top + 1);
-    }
-
-    /// 範囲 `top..=bottom` を `n` 行ぶん上へ送る。`top == 0` なら、押し出された行は
-    /// スクロールバックに残る（xterm.js と同じ。下端が画面の下端でなくてもよい）。
-    pub fn scroll_up(&mut self, top: usize, bottom: usize, n: usize, pen: &Attrs) {
-        self.scroll_up_impl(top, bottom, n, pen, top == 0);
-    }
-
-    /// `scroll_up` と同じだが、押し出された行はスクロールバックに残さず捨てる（SU、DL）。
-    pub fn scroll_up_discard(&mut self, top: usize, bottom: usize, n: usize, pen: &Attrs) {
-        self.scroll_up_impl(top, bottom, n, pen, false);
-    }
-
-    /// `n` 行（範囲の高さまで）を、1 行ずつ送ったときと同じ並びになるよう、まとめて動かす。
-    /// 動かすのは範囲の上端（スクロールバックに残すときは下端のすぐ下）から後ろの行だけ。
-    fn scroll_up_impl(&mut self, top: usize, bottom: usize, n: usize, pen: &Attrs, history: bool) {
-        let n = n.min(bottom - top + 1);
-        let erase = Self::erase_attrs(pen);
-        if history && self.max_scrollback > 0 {
-            // 範囲の下端のすぐ下に空の行を入れ、上限を超えた分を先頭から捨てる。
-            let blanks = (0..n).map(|_| Line::blank(self.cols, erase));
-            let at = self.idx(bottom) + 1;
-            let moved = self.lines.len() - at;
-            if moved == 0 {
-                self.lines.extend(blanks);
-            } else {
-                let mut below = self.lines.split_off(at);
-                self.lines.extend(blanks);
-                self.lines.append(&mut below);
-            }
-            let excess = self
-                .total_lines()
-                .saturating_sub(self.rows + self.max_scrollback);
-            let (_, real, parts) = self.drop_front(excess, usize::MAX);
-            self.charge(parts);
-            self.charge_scroll(top, bottom, n + real, moved);
-            self.repair_sized_top();
-        } else {
-            // 範囲を `n` 行ぶん上へ回し、下の `n` 行を空の行にする。
-            let (t, b) = (self.idx(top), self.idx(bottom));
-            self.rotate_up(t, b, n);
-            for line in self.lines.range_mut(b + 1 - n..=b) {
-                *line = Line::blank(self.cols, erase);
-            }
-            self.charge_scroll(top, bottom, 2 * n, bottom - top + 1);
-        }
-        for y in top..=bottom {
-            self.line_mut(y);
-        }
-        self.repair_sized(top, bottom);
-    }
-
-    /// 範囲 `top..=bottom` を `n` 行ぶん下へ送る。
-    pub fn scroll_down(&mut self, top: usize, bottom: usize, n: usize, pen: &Attrs) {
-        let n = n.min(bottom - top + 1);
-        let erase = Self::erase_attrs(pen);
-        // 範囲を `n` 行ぶん下へ回し、上の `n` 行を空の行にする。
-        let (t, b) = (self.idx(top), self.idx(bottom));
-        let height = bottom - top + 1;
-        self.rotate_up(t, b, height - n);
-        for line in self.lines.range_mut(t..t + n) {
-            *line = Line::blank(self.cols, erase);
-        }
-        self.charge_scroll(top, bottom, 2 * n, height);
-        for y in top..=bottom {
-            self.line_mut(y);
-        }
-        self.repair_sized(top, bottom);
-    }
-
-    /// 範囲 `top..=bottom` を `n` 行ぶん下へ送り、上にできた空きにスクロールバックの最後の行から戻す
-    /// （kitty の unscrolling）。スクロールバックが足りない分は空の行。
-    pub fn unscroll(&mut self, top: usize, bottom: usize, n: usize, pen: &Attrs) {
-        let n = n.min(bottom - top + 1);
-        let erase = Self::erase_attrs(pen);
-        let back = n.min(self.scrollback_len());
-        // 戻す行が空の行の並びの中なら、その分を本物の行にする。
-        let made = self.materialize_last(self.rows + back);
-        self.charge(made.saturating_mul(work::cells(self.cols)));
-        // スクロールバックの最後の `back` 行から後ろを外し、
-        // 「範囲より上の行・空の行・戻す行・範囲の上の行・範囲より下の行」の順に戻す。
-        let start = self.lines.len() - self.rows - back;
-        let mut tail = self.lines.split_off(start);
-        let moved = tail.len();
-        let mut screen = tail.split_off(back);
-        let mut region = screen.split_off(top);
-        let mut rest = region.split_off(bottom - top + 1);
-        region.truncate(bottom - top + 1 - n);
-        for line in &mut tail {
-            line.dirty = true;
-        }
-        self.lines.append(&mut screen);
-        self.lines
-            .extend((0..n - back).map(|_| Line::blank(self.cols, erase)));
-        self.lines.append(&mut tail);
-        self.lines.append(&mut region);
-        self.lines.append(&mut rest);
-        self.charge_scroll(top, bottom, 2 * n, moved);
-        for y in top..=bottom {
-            self.line_mut(y);
-        }
-        self.repair_sized_top();
-        self.repair_sized(top, bottom);
-    }
-
-    /// 1 行下へ（LF）。範囲の下端ならスクロールする。
-    pub fn index(&mut self, pen: &Attrs) {
-        self.cursor.pending_wrap = false;
-        if self.cursor.y == self.scroll_bottom {
-            self.scroll_up(self.scroll_top, self.scroll_bottom, 1, pen);
-        } else if self.cursor.y + 1 < self.rows {
-            self.cursor.y += 1;
-        }
-    }
-
-    /// `index` を `n` 回する手続きを始める。スクロールしない所（カーソルを下げる所）だけをして、
-    /// 残り（[`Feed`]）を返す。残りは [`Buffer::feed_step`] で 1 歩ずつ進める。
-    pub fn feed_start(&mut self, n: usize) -> Feed {
-        let mut feed = Feed {
-            left: n,
-            real: 0,
-            shape: self.feed_shape(),
-            alt: false,
-        };
-        if n > 0 {
-            self.cursor.pending_wrap = false;
-            self.feed_cursor(&mut feed);
-        }
-        feed
-    }
-
-    /// [`Feed`] を 1 歩進める。カーソルが範囲の下端に無ければカーソルを下げ、下端にあれば範囲の高さ
-    /// までの行数を送る。スクロールバックに残す範囲が送り切って全部空の行になったら、そこからは
-    /// 空の行を作らず、スクロールバックの末尾の並びとして数える（1 歩の仕事は画面の大きさまで）。
-    /// 結果は、`index` を同じ回数したのと同じ。
-    pub fn feed_step(&mut self, feed: &mut Feed, pen: &Attrs) {
-        if feed.left == 0 {
-            return;
-        }
-        self.cursor.pending_wrap = false;
-        let shape = self.feed_shape();
-        if shape != feed.shape {
-            feed.shape = shape;
-            feed.real = 0;
-        }
-        if self.cursor.y != self.scroll_bottom {
-            self.feed_cursor(feed);
-            self.charge(1);
-            return;
-        }
-        let (top, bottom) = (self.scroll_top, self.scroll_bottom);
-        let history = top == 0 && self.max_scrollback > 0;
-        let k = if history && feed.real > bottom - top && self.region_is_blank(bottom, pen) {
-            self.feed_blank(feed.left, bottom, pen)
-        } else {
-            let k = feed.left.min(bottom - top + 1);
-            self.scroll_up(top, bottom, k, pen);
-            k
-        };
-        feed.left -= k;
-        feed.real = feed.real.saturating_add(k);
-        // 送り切った行は全部空の行になり、そこから先の行送りは、スクロールバックの上から捨てる行が
-        // 増えるだけ。その分は数として足して終える。
-        let limit = if history {
-            self.rows + self.max_scrollback
-        } else {
-            bottom - top + 1
-        };
-        if feed.left > 0 && feed.real >= limit {
-            if history {
-                self.trimmed += feed.left as u64;
-            }
-            feed.left = 0;
-            self.charge(1);
-        }
-    }
-
-    /// 範囲 `0..=bottom` の行が全部、`pen` で消した空の行と同じで、スクロールバックの最後の行が
-    /// 折り返していないか。そのとき、範囲を送ることは、スクロールバックの末尾に空の行を足すことと同じ。
-    fn region_is_blank(&mut self, bottom: usize, pen: &Attrs) -> bool {
-        self.charge_cells((bottom + 1).saturating_mul(self.cols));
-        let blank = Cell::blank(Self::erase_attrs(pen));
-        let blank_line = |l: &Line| {
-            !l.wrapped
-                && !l.input
-                && !l.prompt
-                && !l.sized
-                && l.placements.is_empty()
-                && l.cells.iter().all(|c| *c == blank)
-        };
-        (0..=bottom).all(|y| blank_line(self.line(y))) && !self.scrollback_ends_wrapped()
-    }
-
-    /// 範囲 `0..=bottom` が全部空の行のとき、IND を `left` 回まで（1 歩の仕事が画面の大きさで
-    /// 収まる回数まで）したのと同じにする。空の行は作らず、スクロールバックの末尾の並びとして数える。
-    /// した回数を返す。
-    fn feed_blank(&mut self, left: usize, bottom: usize, pen: &Attrs) -> usize {
-        let room = (self.rows + self.max_scrollback).saturating_sub(self.total_lines());
-        let need = left.saturating_sub(room);
-        let (dropped, real, parts) = self.drop_front(need, self.rows);
-        self.charge(parts);
-        self.charge(real.saturating_mul(work::cells(self.cols)));
-        if real > 0 {
-            self.repair_sized_top();
-        }
-        let k = (room + dropped).min(left);
-        self.push_blank_run(k, Self::erase_attrs(pen));
-        self.charge_cells(bottom + 1);
-        for y in 0..=bottom {
-            self.line_mut(y);
-        }
-        k
-    }
-
-    /// カーソルを、範囲の下端か画面の最後の行まで下げる（スクロールしない所）。
-    fn feed_cursor(&mut self, feed: &mut Feed) {
-        while feed.left > 0 && self.cursor.y != self.scroll_bottom {
-            if self.cursor.y + 1 >= self.rows {
-                // 範囲より下の最後の行: これ以上は動かない
-                feed.left = 0;
-                return;
-            }
-            let to = if self.cursor.y < self.scroll_bottom {
-                self.scroll_bottom
-            } else {
-                self.rows - 1
-            };
-            let k = feed.left.min(to - self.cursor.y);
-            self.cursor.y += k;
-            feed.left -= k;
-        }
-    }
-
-    /// 打ち切りの行数を決める画面の形。
-    fn feed_shape(&self) -> FeedShape {
-        FeedShape {
-            rows: self.rows,
-            cols: self.cols,
-            top: self.scroll_top,
-            bottom: self.scroll_bottom,
-            max_scrollback: self.max_scrollback,
-        }
-    }
-
-    /// 1 行上へ（RI）。範囲の上端ならスクロールする。
-    pub fn reverse_index(&mut self, pen: &Attrs) {
-        self.cursor.pending_wrap = false;
-        if self.cursor.y == self.scroll_top {
-            self.scroll_down(self.scroll_top, self.scroll_bottom, 1, pen);
-        } else if self.cursor.y > 0 {
-            self.cursor.y -= 1;
         }
     }
 
@@ -1143,15 +842,6 @@ impl Buffer {
             line.prompt = false;
         }
         self.repair_sized(0, self.rows - 1);
-    }
-
-    /// スクロールバックを捨てる。
-    pub fn clear_scrollback(&mut self) {
-        let n = self.scrollback_len();
-        let (_, real, parts) = self.drop_front(n, usize::MAX);
-        self.charge(parts);
-        self.charge_cells(real.saturating_mul(self.cols));
-        self.repair_sized_top();
     }
 
     /// 大きさを変える。主画面は折り返した行を組み直す（`reflow`）。代替画面は組み直さず、はみ出した
