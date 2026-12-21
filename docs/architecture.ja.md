@@ -1,0 +1,61 @@
+# 文字が画面に表示されるまで
+
+[README](../README.ja.md) · [English](architecture.md)
+
+空の行の先頭で `term.write("A\x1b[2CB")` を呼ぶと、`A` を書いてからカーソルがさらに右に 2 列進み、`B` が表示されます。間の 2 マスは空白のままです。
+
+| 順序 | 担当する処理 |
+| --- | --- |
+| 1. [TypeScript](../src/terminal.ts) | 入力をキューに入れ、[WASM バインディング](../crates/coneko-term-wasm/README.md)に少しずつ渡します。 |
+| 2. [Rust の端末本体](../crates/coneko-term/src/terminal.rs) | `Terminal::run` がデコーダーを動かし、命令の受け手として端末の状態を渡します。 |
+| 3. [コーデック](../crates/coneko-term-codec/src/command.rs) | `support::parser` が文字と制御シーケンスを読み分け、`command::Decoder` が型付きの命令を受け手に渡します。 |
+| 4. [命令の実行](../crates/coneko-term/src/terminal/dispatch.rs) | `State` が画面やカーソルの状態を更新します。カーソルの移動によって、次の文字が入る位置が変わります。 |
+| 5. [Canvas](../src/renderer.ts) | ブラウザーのフォントを使って、変化のあった行を描きます。 |
+
+Rust の依存方向は `coneko-term-wasm → coneko-term → coneko-term-codec → terminal-control-functions` です。末端のクレートは規格の定数や型を提供し、端末の状態を持ちません。Rust の本体はブラウザーに依存しないので、wgpu などを使ったネイティブの描画処理からも利用できます。
+
+`command::Command` は受信した命令を表します。端末が返答やマウスの報告、画面の保存用の命令を書き出すときは、本体からコーデックの書き出し関数を呼びます。PTY と通信経路の管理はアプリ側の担当です。[ブラウザーとの接続](browser.ja.md)と[プロトコルの対応状況](protocol-support.ja.md)も参照してください。
+
+## 仕事量を区切って書く（Rust の crate）
+
+crate の `Terminal::write(bytes)` は、渡したバイト列を全部処理してから戻ります。出力を、ほかの仕事と同じスレッドで少しずつ処理したいときは、`Terminal::write_budgeted(bytes, budget)` を使うと、1 回の呼び出しの仕事量を区切れます。仕事量は、読んだバイト（1 つで 1）と、動かしたセルや行の数などで数えます。`budget` に届いたら戻り、処理したバイト数を返します。残りは、続きから渡して呼び直します。
+
+```rust
+let mut rest: &[u8] = &bytes;
+while !rest.is_empty() || term.write_pending() {
+    let read = term.write_budgeted(rest, 16 * 1024);
+    rest = &rest[read..];
+    // ここでほかの仕事をする
+}
+```
+
+1 回の呼び出しは、`budget` が 0 でも 1 歩（1 バイト、または字 1 つ）は進みます。仕事量が `budget` を超える分は 1 歩ぶんまでで、1 歩の重さは画面の大きさとスクロールバックの行数で決まります（溜めた文字列を終えるバイトは、その文字列の長さに比例します）。
+
+REP と OSC 66 は、シーケンスを読み終えたあとに字を 1 つずつ書きます。カーソルを下げる kitty graphics の配置も、行送りを画面 1 つぶんずつします。書く字か送る行が残っている間は `write_pending()` が `true` で、次のバイトを読みません（空のバイト列を渡しても続きをします）。この残りは、`write` が先に済ませ、`reset` と RIS が捨て、`resize` は残します（送る行の残りは、大きさを変えた画面で、その回数の改行として送ります）。`serialize` には入りません。区切り方を変えても、`write` で 1 度に書いたのと同じ画面になります。
+
+## 画面の状態の書き出し（Rust の crate）
+
+crate の `Terminal::serialize(max_scrollback)` は、同じ大きさの新しい `Terminal` に書けば同じ画面になるバイト列を返します。xterm.js の `SerializeAddon` と同じ考え方です。サーバーが画面を持たない `Terminal` を動かしておき、あとから繋いだクライアントには、過去の出力を流し直す代わりにこの状態を渡せます（流し直すと、DECRQM などの昔の問い合わせにもう一度返事をしてしまい、その返事がシェルに入力として届きます）。
+
+```rust
+let bytes = term.serialize(5000); // scrollback は新しいほうから 5000 行
+let mut other = coneko_term::Terminal::new(rows, cols);
+other.write(&bytes);
+assert!(other.take_output().is_empty()); // 問い合わせは入っていない
+```
+
+| 復元するもの | 内容 |
+| --- | --- |
+| 画面 | 見えている画面と主画面の最新 `max_scrollback` 行。文字、SGR 属性、折り返した行のつながりを含みます。代替画面を表示中は主画面も保存します。 |
+| カーソルと配置 | 位置、折り返し待ち、形、点滅、表示、DECSC で保存したカーソル、スクロール範囲、タブ位置。 |
+| 入力とモード | 両画面の kitty keyboard フラグのスタック、マウス報告・bracketed paste・フォーカス報告・DECCKM・DECOM・自動折り返しなどの DEC モード、IRM、LNM。シェル入力の印には OSC 133 を使います。 |
+| 色 | `Theme` から変わった文字・背景・カーソルの色とパレット。両端末で同じテーマを使ってください。 |
+| 画像 | 保存する画面やスクロールバックにある画像と配置。Unicode placeholder の配置も含み、画像の ID と番号を保持します。 |
+
+送る画像は、書き出す配置が使っているものだけで、データの合計は base64 にしたあとの大きさで 32 MiB まで（代替画面と主画面の見えている画面の配置から、次に Unicode placeholder の配置、次に scrollback の新しい行から選びます）。アニメーションは 1 コマ目の止まった画像になります。
+
+含まないもの: 文字集合（G0〜G3）、`CSI ? s` で保存したモード、追加のカーソル、色の積み重ね、OSC 21 だけで変わる色、題名、通知・クリップボード・drag and drop・file transfer の途中の状態。scrollback の最後の行の「折り返している」印は残らず、scrollback の中では 1 行より高い OSC 66 の文字は書きません。npm 版にはまだ出していません。
+
+## 互換性の目標
+
+最初の目標は [shijimi-editor](https://github.com/mm1995tk/shijimi-editor) の GUI で xterm.js を置き換え、同じように操作できることです。[xterm.js 6.0.0 の対応表](https://xtermjs.org/docs/api/vtfeatures/)とそのソースを基準にします。その先に、[kitty のプロトコル拡張](https://sw.kovidgoyal.net/kitty/protocol-extensions/)の全 14 項目に対応することを目指しています。coneko-term は kitty とは独立したプロジェクトです。
