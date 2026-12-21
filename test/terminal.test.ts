@@ -839,6 +839,51 @@ test("file transfer (OSC 5113): cancel, and without a listener sessions are refu
   t.dispose();
 });
 
+test("with a listener, requests are not answered until the host answers", async () => {
+  const t = new Terminal();
+  const out: string[] = [];
+  t.onData((d) => out.push(dec.decode(d)));
+  const reads: { id: string }[] = [];
+  const transfers: FileTransferEvent[] = [];
+  t.onClipboardRead((r) => reads.push(r));
+  t.onFileTransfer((e) => transfers.push(e));
+  await write(
+    t,
+    `\x1b]5522;type=read:id=r;${b64("text/plain")}\x1b\\` +
+      osc5113("ac=send;id=a") +
+      osc5113("ac=cancel;id=c"),
+  );
+  // 聞き手がいれば、既定の応答は出さない（あとで答えるときに二重にしない）。
+  assert.deepEqual(out, []);
+  assert.equal(reads.length, 1);
+  assert.equal(transfers.length, 2);
+  t.replyClipboardReadError(reads[0]!.id, "EPERM");
+  t.refuseFileTransfer("a");
+  assert.equal(
+    out.join(""),
+    "\x1b]5522;type=read:status=EPERM:id=r\x1b\\" +
+      osc5113(`ac=status;id=a;st=${b64("EPERM:User refused the transfer")}`),
+  );
+  t.dispose();
+});
+
+test("file transfer (OSC 5113): without a listener, replies follow quiet", async () => {
+  const t = new Terminal();
+  const out: string[] = [];
+  t.onData((d) => out.push(dec.decode(d)));
+  await write(
+    t,
+    osc5113("ac=send;id=a;q=1") +
+      osc5113("ac=send;id=b;q=2") +
+      osc5113("ac=cancel;id=a"),
+  );
+  assert.equal(
+    out.join(""),
+    osc5113(`ac=status;id=a;st=${b64("EPERM:User refused the transfer")}`),
+  );
+  t.dispose();
+});
+
 test("answers without a listener stay within 16 times the asking sequence", async () => {
   const enc = new TextEncoder();
   const loc = { x: 0, y: 0, pixelX: 0, pixelY: 0 };

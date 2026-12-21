@@ -12,7 +12,7 @@ use coneko_term::terminal::{
     ClipboardWriteError, DndError, DndEvent, DndLocation, DndOperation, DndOperations,
     DragEntryForm, DragImageFormat, DropForm, DropRequest, FileCompression, FileTransferError,
     FileTransferEvent, FileTransferListing, FileTransmission, FileType, Notification,
-    NotificationSupport, Rgb, Theme, When,
+    NotificationSupport, Rgb, Theme, UnhandledReply, When,
 };
 use coneko_term::urls::{self, FoundUrl};
 use coneko_term::{Event, Terminal};
@@ -319,6 +319,8 @@ pub struct WasmEvent {
     clipboard_data: Vec<Vec<u8>>,
     dnd: DndPayload,
     ft: FtPayload,
+    /// ホストが処理しないときの既定の応答（[`WasmTerminal::decline`]）。答えを待たないイベントは `None`。
+    unhandled: Option<UnhandledReply>,
 }
 
 /// OSC 5113 のイベントの中身。`action` は 0 が send、1 が receive、2 が file、3 が data、4 が end_data、
@@ -411,6 +413,7 @@ impl WasmEvent {
             clipboard_data: Vec::new(),
             dnd: DndPayload::default(),
             ft: FtPayload::default(),
+            unhandled: None,
         }
     }
 
@@ -745,7 +748,9 @@ impl WasmTerminal {
 
     /// 次のイベントを取り出す。無ければ `undefined`。
     pub fn next_event(&mut self) -> Option<WasmEvent> {
-        self.events.pop_front().map(|e| match e {
+        let e = self.events.pop_front()?;
+        let unhandled = e.unhandled_reply();
+        let mut ev = match e {
             Event::Bell => WasmEvent::new(0, 0, Vec::new()),
             Event::Title(s) => WasmEvent::new(1, 0, s.into_bytes()),
             Event::IconName(s) => WasmEvent::new(2, 0, s.into_bytes()),
@@ -804,7 +809,20 @@ impl WasmTerminal {
                 ev
             }
             _ => WasmEvent::new(255, 0, Vec::new()),
-        })
+        };
+        ev.unhandled = unhandled;
+        Some(ev)
+    }
+
+    /// ホストが処理しないと決めたイベントに、既定の応答を返す（`Terminal::decline` と同じ）。
+    /// クリップボードの書き込み・読み取り、ドロップのデータの頼み、ドラッグを始める求めは `EPERM`
+    /// （OSC 52 の書き込みは返事無し、OSC 52 の読み取りは中身の無い返事）、ファイル転送の
+    /// `send`・`receive` は `EPERM`、`cancel` は `CANCELED`。ほかのイベントには何もしない。
+    /// イベントを取り出すだけでは答えないので、聞き手がいないときなどに明示して呼ぶ。
+    pub fn decline(&mut self, event: &WasmEvent) {
+        if let Some(reply) = &event.unhandled {
+            self.term.send_unhandled_reply(reply);
+        }
     }
 
     /// 通知が押されたことを返す。`button` は 0 なら通知そのもの、1 以上ならボタンの番号。

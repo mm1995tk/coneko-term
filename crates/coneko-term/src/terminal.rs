@@ -132,6 +132,7 @@ pub use transfer::file_transfer::{
     FileCompression, FileTransferData, FileTransferError, FileTransferEvent, FileTransferFile,
     FileTransferListing, FileTransferStart, FileTransmission, FileType,
 };
+pub use transfer::unhandled::UnhandledReply;
 pub use window::notification::{Actions, Notification, NotificationSupport, When};
 
 use crate::screen::Screen;
@@ -143,6 +144,9 @@ use pending::Pending;
 use state::State;
 
 /// ターミナルが外へ知らせること。
+///
+/// 答えを待つ要求（クリップボード・drag and drop・ファイル転送）をホストが処理しないときは、
+/// [`Terminal::decline`] で既定の応答（断る・取り消しを認める）を返す。取り出すだけでは何も返さない。
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
