@@ -39,3 +39,8 @@ pub fn from_control(byte: u8) -> Option<Command> {
         _ => None,
     }
 }
+
+/// RIS（`ESC c`）。
+pub fn write_reset(out: &mut Vec<u8>) {
+    out.extend_from_slice(&[u8::from(C0::Esc), u8::from(IndependentControl::Ris)]);
+}

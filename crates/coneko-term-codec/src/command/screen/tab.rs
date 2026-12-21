@@ -4,8 +4,8 @@
 //! タブ位置への移動（HT・CHT・CBT）は [`crate::command::screen::cursor`]。
 
 use crate::support::parser::Params;
-use crate::support::sequence::first_param;
-use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C1};
+use crate::support::sequence::{first_param, write_csi};
+use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C0, C1};
 
 /// タブ位置の命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +81,20 @@ pub fn from_csi<'a>(
         })),
         _ => None,
     }
+}
+
+/// TBC で、タブ位置を全部消す（`CSI 3 g`）。
+pub fn write_clear_all_tabs(out: &mut Vec<u8>) {
+    write_csi(
+        out,
+        ControlSequence::Tbc.key(),
+        [u64::from(u32::from(ecma48::TabulationClear::AllCharacter))],
+    );
+}
+
+/// HTS（`ESC H`）。いまの列をタブ位置にする。
+pub fn write_tab_set(out: &mut Vec<u8>) {
+    out.extend_from_slice(&[u8::from(C0::Esc), C1::Hts.esc_final()]);
 }
 
 #[cfg(test)]

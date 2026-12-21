@@ -5,7 +5,7 @@
 //!
 //! - [`support`] は VT の構文解析（[`support::parser`]）とペイロードの読み書き（[`support::base64`]）を提供する。
 //! - [`command`] は受信したバイト列を [`command::Command`] に変換し、送信用の返答や報告をバイト列に書き出す。
-//! - [`restore`] は、画面の復元（端末本体の `Terminal::serialize`）に使う命令の書き出し。
+//!   画面の復元に使う命令も機能ごとに書き出す。復元の対象と順序は端末本体の `Terminal::serialize` が決める。
 //!
 //! 守ること:
 //! - 依存してよいのは外部規格の定義 `terminal-control-functions` だけ。端末本体・WASM のバインディング・ブラウザーに依存しない。
@@ -13,5 +13,4 @@
 #![warn(missing_docs)]
 
 pub mod command;
-pub mod restore;
 pub mod support;

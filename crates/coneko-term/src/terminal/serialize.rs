@@ -2,8 +2,7 @@
 //! （[`Terminal::serialize`]）。
 //!
 //! ここは、画面から何をどの順で書くか、書くか書かないか（テーマから変わった色だけ、など）、属性の差分、
-//! 画像の選び方を決める。画像と配置は [`coneko_term_codec::command::graphics`] で、
-//! ほかの命令は [`coneko_term_codec::restore`] で書き出す。
+//! 画像の選び方を決める。各命令のバイト列は [`coneko_term_codec::command`] の各機能が書き出す。
 //!
 //! 書き出すもの:
 //!
@@ -67,16 +66,18 @@ use super::{MouseEncoding, MouseProtocol, Terminal};
 use crate::graphics::{Image, ImageFormat, Placement};
 use crate::screen::cell::{AttrFlags, Attrs, Cell, Color, Content, SizedBlock, UnderlineStyle};
 use crate::screen::{Align, Buffer, CursorShape, Line};
-use coneko_term_codec::command::colour::{Dynamic, XtermTarget};
+use coneko_term_codec::command::colour::{self, Dynamic, XtermTarget};
 use coneko_term_codec::command::graphics::{self, Format};
-use coneko_term_codec::command::mode::{AnsiMode, Mode, PrivateMode};
-use coneko_term_codec::command::screen::cursor::{Appearance, Shape};
-use coneko_term_codec::command::shell::prompt::PromptMark;
+use coneko_term_codec::command::input::keyboard;
+use coneko_term_codec::command::mode::{self, AnsiMode, Mode, PrivateMode};
+use coneko_term_codec::command::screen::cursor::{self, Appearance, RestoreMotion, Shape};
+use coneko_term_codec::command::screen::{erase, index, scroll, tab};
+use coneko_term_codec::command::shell::prompt::{self, PromptMark};
+use coneko_term_codec::command::terminal;
 use coneko_term_codec::command::text::rendition::{self, Attribute};
 use coneko_term_codec::command::text::text_sizing::{
-    HorizontalAlignment, SizedText, VerticalAlignment,
+    self, HorizontalAlignment, SizedText, VerticalAlignment,
 };
-use coneko_term_codec::restore::{self, Motion};
 
 /// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの
 /// 約 4/3 倍）で数える。
@@ -103,10 +104,10 @@ impl Terminal {
         };
 
         // 書かれる側を初期状態に戻す。
-        restore::write_reset(&mut out.buf);
+        terminal::write_reset(&mut out.buf);
         if st.shell_input.marks_output() {
             // 出力の始まりを出すシェルだと覚えさせる（A のプロンプトの印を、幅が変わったときの組み直しに使うため）
-            restore::write_prompt_mark(&mut out.buf, PromptMark::CommandExecuted);
+            prompt::write_prompt_mark(&mut out.buf, PromptMark::CommandExecuted);
         }
 
         // 画像のデータ（持っている順。書かれる側で、古いものから捨てる順が同じになる）と、仮の配置。
@@ -179,10 +180,10 @@ impl Terminal {
         );
 
         if screen.insert_mode {
-            restore::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::Insert), true);
+            mode::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::Insert), true);
         }
         if m.linefeed_newline {
-            restore::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::LinefeedNewline), true);
+            mode::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::LinefeedNewline), true);
         }
         let shape = match screen.cursor_shape {
             CursorShape::Block => Shape::Block,
@@ -193,7 +194,7 @@ impl Terminal {
             shape,
             blinking: screen.cursor_blinking,
         };
-        restore::write_cursor_style(&mut out.buf, appearance);
+        cursor::write_cursor_style(&mut out.buf, appearance);
         out.set_pen(screen.pen);
         out.buf
     }
@@ -249,7 +250,7 @@ impl Terminal {
     }
 }
 
-/// 出力と、いま書き手に効いている属性。命令のバイト列はコーデックの [`restore`] で書く。
+/// 出力と、いま書き手に効いている属性。命令のバイト列は [`coneko_term_codec::command`] の各機能が書き出す。
 #[derive(Default)]
 struct Out {
     buf: Vec<u8>,
@@ -330,7 +331,7 @@ impl Out {
                 continue;
             }
             if !absolute && up > 0 {
-                restore::write_motion(&mut self.buf, Motion::Up(num(up)));
+                cursor::write_motion(&mut self.buf, RestoreMotion::Up(num(up)));
             }
             for p in ps {
                 if absolute {
@@ -341,7 +342,7 @@ impl Out {
                 self.place(p, false);
             }
             if !absolute && up > 0 {
-                restore::write_motion(&mut self.buf, Motion::Down(num(up)));
+                cursor::write_motion(&mut self.buf, RestoreMotion::Down(num(up)));
             }
         }
     }
@@ -355,18 +356,18 @@ impl Out {
             } else {
                 PromptMark::CommandFinished
             };
-            restore::write_prompt_mark(&mut self.buf, mark);
+            prompt::write_prompt_mark(&mut self.buf, mark);
         }
     }
 
     fn mode(&mut self, mode: PrivateMode, on: bool) {
-        restore::write_mode(&mut self.buf, Mode::Private(mode), on);
+        mode::write_mode(&mut self.buf, Mode::Private(mode), on);
     }
 
     fn cup(&mut self, x: usize, y: usize) {
-        restore::write_motion(
+        cursor::write_motion(
             &mut self.buf,
-            Motion::Position {
+            RestoreMotion::Position {
                 row: num(y + 1),
                 column: num(x + 1),
             },
@@ -374,12 +375,12 @@ impl Out {
     }
 
     fn cha(&mut self, x: usize) {
-        restore::write_motion(&mut self.buf, Motion::Column(num(x + 1)));
+        cursor::write_motion(&mut self.buf, RestoreMotion::Column(num(x + 1)));
     }
 
     fn keyboard_stack(&mut self, entries: &[u32]) {
         for &f in entries {
-            restore::write_keyboard_push(&mut self.buf, f);
+            keyboard::write_keyboard_push(&mut self.buf, f);
         }
     }
 
@@ -413,7 +414,7 @@ impl Out {
             colour(a.bg).map(Attribute::Background),
             colour(a.underline.color).map(Attribute::UnderlineColour),
         ];
-        restore::write_rendition(&mut self.buf, attributes.into_iter().flatten());
+        rendition::write_rendition(&mut self.buf, attributes.into_iter().flatten());
     }
 
     /// 文字・背景・カーソルの色とパレットのうち、テーマから変わっているもの。
@@ -425,12 +426,12 @@ impl Out {
             (Dynamic::Cursor, cur.cursor, base.cursor),
         ] {
             if a != b {
-                restore::write_colour(&mut self.buf, XtermTarget::Dynamic(d), a);
+                colour::write_colour(&mut self.buf, XtermTarget::Dynamic(d), a);
             }
         }
         for ((i, a), b) in (0..=u8::MAX).zip(&cur.palette).zip(&base.palette) {
             if a != b {
-                restore::write_colour(&mut self.buf, XtermTarget::Palette(i), *a);
+                colour::write_colour(&mut self.buf, XtermTarget::Palette(i), *a);
             }
         }
     }
@@ -448,7 +449,7 @@ impl Out {
                 self.set_pen(Attrs::default());
                 self.cup(0, rows - 1);
                 for _ in 0..n.min(rows) {
-                    restore::write_line_feed(&mut self.buf);
+                    index::write_line_feed(&mut self.buf);
                 }
             }
         }
@@ -459,15 +460,15 @@ impl Out {
         // タブ位置が初めのままでなければ、置き直す。
         let default_tabs: Vec<bool> = (0..cols).map(|x| x % 8 == 0 && x != 0).collect();
         if buf.tabs != default_tabs {
-            restore::write_clear_all_tabs(&mut self.buf);
+            tab::write_clear_all_tabs(&mut self.buf);
             for (x, _) in buf.tabs.iter().enumerate().filter(|(_, &t)| t) {
                 self.cha(x);
-                restore::write_tab_set(&mut self.buf);
+                tab::write_tab_set(&mut self.buf);
             }
         }
         // スクロール範囲（決めるとカーソルが左上へ行く）。
         if (buf.scroll_top, buf.scroll_bottom) != (0, rows - 1) {
-            restore::write_scroll_region(
+            scroll::write_scroll_region(
                 &mut self.buf,
                 num(buf.scroll_top + 1),
                 num(buf.scroll_bottom + 1),
@@ -476,7 +477,7 @@ impl Out {
         if let Some(s) = buf.saved {
             self.place_cursor(buf, s.x, s.y, s.pending_wrap, false);
             self.set_pen(s.attrs);
-            restore::write_save_cursor(&mut self.buf);
+            cursor::write_save_cursor(&mut self.buf);
         }
         // 動いていない主画面のカーソル。動いている画面のカーソルは、最後に置き直す。
         self.place_cursor(
@@ -514,7 +515,7 @@ impl Out {
             // 空のセルは字を書けない。空白を書いてから ECH で消す（ECH は折り返し待ちを動かさない）。
             self.set_pen(cell.attrs);
             self.buf.push(b' ');
-            restore::write_erase_characters(&mut self.buf, 1);
+            erase::write_erase_characters(&mut self.buf, 1);
         }
     }
 
@@ -544,7 +545,7 @@ impl Out {
                     self.cup(0, i);
                 } else if i > 0 {
                     self.set_pen(Attrs::default());
-                    restore::write_line_break(&mut self.buf);
+                    index::write_line_break(&mut self.buf);
                 }
             }
             self.input_state(line.is_input());
@@ -616,7 +617,7 @@ impl Out {
                             bg,
                             ..Attrs::default()
                         });
-                        restore::write_erase_characters(&mut self.buf, num(e - x + 1));
+                        erase::write_erase_characters(&mut self.buf, num(e - x + 1));
                     }
                     x = e + 1;
                     continue;
@@ -670,7 +671,7 @@ impl Out {
             },
             text: &b.text,
         };
-        restore::write_sized_text(&mut self.buf, &text);
+        text_sizing::write_sized_text(&mut self.buf, &text);
     }
 }
 

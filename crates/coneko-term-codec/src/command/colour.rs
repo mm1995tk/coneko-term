@@ -5,7 +5,7 @@
 //! 色の値の書き方（`rgb:`・`#`・`rgbi:`・名前と、`@` の不透明度）はここで読む（[`parse_spec`]）。
 //!
 //! 今の色・既定の色（テーマ）・色の変化の通知、呼ぶ側が OSC を拾うかどうかの登録は端末本体が持つ。
-//! ここは、中身を要求（[`Request`]）に分けることと、色の値を渡されたときの返答のバイト列を書くことだけをする。
+//! ここでは要求（[`Request`]）を読み取り、問い合わせへの返答や色の復元用の命令（[`write_colour`]）を書き出す。
 //! 色の積み重ね（`CSI # P`・`CSI # Q`・`CSI # R`、OSC 30001・30101）は [`stack`] で扱う。
 
 mod reply;
@@ -17,6 +17,8 @@ pub use reply::{write_query_reply, ControlReply};
 pub use request::{Query, Request, Requests};
 pub use spec::parse_spec;
 
+use crate::support::sequence::write_decimal;
+use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
 
@@ -195,6 +197,34 @@ pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
         data,
         terminator: Terminator::from_bell(bell_terminated),
     })
+}
+
+/// 色を決める（`OSC 4 ; 番号 ; rgb:rr/gg/bb ST`・`OSC 10 ; rgb:rr/gg/bb ST` など）。色は 8 ビットずつ書く。
+pub fn write_colour(out: &mut Vec<u8>, target: XtermTarget, colour: Rgb) {
+    crate::support::osc::write_start(out);
+    match target {
+        XtermTarget::Palette(i) => {
+            write_decimal(out, u64::from(u32::from(XtermOsc::ChangeColourNumber)));
+            out.push(SEPARATOR);
+            write_decimal(out, u64::from(i));
+        }
+        XtermTarget::Dynamic(d) => write_decimal(out, u64::from(d.number())),
+    }
+    out.push(SEPARATOR);
+    out.extend_from_slice(b"rgb:");
+    for (i, c) in colour.into_iter().enumerate() {
+        if i > 0 {
+            out.push(b'/');
+        }
+        out.extend_from_slice(&hex2(c));
+    }
+    Terminator::St.write(out);
+}
+
+/// 2 桁の小文字の 16 進。
+fn hex2(v: u8) -> [u8; 2] {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    [DIGITS[usize::from(v >> 4)], DIGITS[usize::from(v & 15)]]
 }
 
 #[cfg(test)]

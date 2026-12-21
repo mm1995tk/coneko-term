@@ -56,3 +56,13 @@ pub fn from_control(byte: u8) -> Option<Command> {
         _ => None,
     }
 }
+
+/// CR LF。
+pub fn write_line_break(out: &mut Vec<u8>) {
+    out.extend_from_slice(&[u8::from(C0::Cr), u8::from(C0::Lf)]);
+}
+
+/// LF。
+pub fn write_line_feed(out: &mut Vec<u8>) {
+    out.push(u8::from(C0::Lf));
+}

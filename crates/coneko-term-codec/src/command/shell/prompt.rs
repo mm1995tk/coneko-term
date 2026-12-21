@@ -5,6 +5,8 @@
 
 pub use terminal_control_functions::finalterm::PromptMark;
 
+use crate::support::sequence::write_decimal;
+use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
 use terminal_control_functions::finalterm::OperatingSystemCommand;
 
 /// OSC 133 の命令 1 つ。
@@ -53,6 +55,17 @@ pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
         data,
         bell_terminated,
     })
+}
+
+/// シェル連携の印（`OSC 133 ; 印 BEL`）。
+pub fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
+    crate::support::osc::write_start(out);
+    write_decimal(
+        out,
+        u64::from(u32::from(OperatingSystemCommand::SemanticPrompt)),
+    );
+    out.extend_from_slice(&[SEPARATOR, u8::from(mark)]);
+    crate::support::osc::Terminator::Bel.write(out);
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 //! 省略の値・定義に無い値の扱いはここで決める。実際に消す範囲と、スクロールバック・画像の扱いは端末本体が持つ。
 
 use crate::support::parser::Params;
-use crate::support::sequence::count;
+use crate::support::sequence::{count, write_csi};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey};
 use terminal_control_functions::{kitty, xterm};
 
@@ -113,6 +113,11 @@ pub fn from_csi<'a>(
         _ => return None,
     };
     Some(Command { function, params })
+}
+
+/// ECH（`CSI n X`）。
+pub fn write_erase_characters(out: &mut Vec<u8>, n: u32) {
+    write_csi(out, ControlSequence::Ech.key(), [u64::from(n)]);
 }
 
 #[cfg(test)]

@@ -2,7 +2,8 @@
 //!
 //! キー・範囲・区切りの定義は `terminal-control-functions` の `kitty::text_sizing` のものを使う。
 //!
-//! ここは、メタデータと字を読み、規格の範囲に収まるかを確かめるところまでをする。字をどのセルにどう置くか
+//! 受信時はメタデータと字を読み、規格の範囲に収まるかを確かめる。復元時は [`write_sized_text`] が
+//! メタデータと字を書き出す。字をどのセルにどう置くか
 //! （ふつうの字として書くか、字の幅で四角に分けるか）は端末本体が決める。
 //!
 //! 知っているキーの値が範囲の外なら、列全体を捨てる（規格は決めていないので、描いてはいけないものを描くより
@@ -16,6 +17,8 @@ use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
 use crate::support::osc;
 pub use crate::support::osc::Terminator;
+use crate::support::sequence::write_decimal;
+use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
 /// `v`・`h` の値（[`SizedText::vertical`]・[`SizedText::horizontal`]）。
 pub use terminal_control_functions::kitty::text_sizing::{HorizontalAlignment, VerticalAlignment};
 
@@ -156,6 +159,39 @@ pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
         }),
         _ => None,
     }
+}
+
+/// kitty の字の大きさ（`OSC 66 ; s=…:w=…[:n=…:d=…:v=…:h=…] ; 字 ST`）。分母が 0 なら、分数の倍率の
+/// キーは書かない。
+pub fn write_sized_text(out: &mut Vec<u8>, text: &SizedText<'_>) {
+    osc::write_start(out);
+    write_decimal(out, u64::from(u32::from(KittyOsc::TextSizing)));
+    out.push(SEPARATOR);
+    let fraction = [
+        (MetadataKey::Numerator, u32::from(text.numerator)),
+        (MetadataKey::Denominator, u32::from(text.denominator)),
+        (MetadataKey::VerticalAlignment, u32::from(text.vertical)),
+        (MetadataKey::HorizontalAlignment, u32::from(text.horizontal)),
+    ];
+    let size = [
+        (MetadataKey::Scale, u32::from(text.scale)),
+        (MetadataKey::Width, u32::from(text.width)),
+    ];
+    let fraction = if text.denominator != 0 {
+        &fraction[..]
+    } else {
+        &[]
+    };
+    for (i, &(key, v)) in size.iter().chain(fraction).enumerate() {
+        if i > 0 {
+            out.push(KEY_SEPARATOR);
+        }
+        out.extend_from_slice(&[u8::from(key), KEY_VALUE_SEPARATOR]);
+        write_decimal(out, u64::from(v));
+    }
+    out.push(METADATA_END);
+    out.extend_from_slice(text.text.as_bytes());
+    Terminator::St.write(out);
 }
 
 #[cfg(test)]
