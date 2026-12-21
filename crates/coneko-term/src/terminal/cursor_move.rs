@@ -7,7 +7,7 @@
 //! 折り返し待ちは、移動先へ動かすと必ず解ける（[`Screen::set_cursor`]・[`Screen::carriage_return`]）。
 
 use crate::screen::Screen;
-use coneko_term_codec::cursor::Motion;
+use coneko_term_codec::command::screen::cursor::Motion;
 
 /// 移動先の計算が読む画面の情報とモード。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

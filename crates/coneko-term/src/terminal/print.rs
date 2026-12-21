@@ -6,7 +6,7 @@
 use super::charsets::Charsets;
 use super::pending::Pending;
 use super::text_writer::{LastChar, TextWriter};
-use coneko_term_codec::repeat;
+use coneko_term_codec::command::screen::repeat;
 
 /// REP の繰り返しの上限。
 const MAX_REPEAT: usize = 65535;

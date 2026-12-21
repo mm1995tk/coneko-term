@@ -1,7 +1,7 @@
 //! 文字集合の状態（`Charsets`）の動き。端末や画面を作らずに確かめる。
 
 use super::charsets::Charsets;
-use coneko_term_codec::charset::{Command, Designation, GraphicSet, LockingShift};
+use coneko_term_codec::command::text::charset::{Command, Designation, GraphicSet, LockingShift};
 
 fn designate(set: GraphicSet, final_byte: u8) -> Command {
     Command::Designate(Designation { set, final_byte })

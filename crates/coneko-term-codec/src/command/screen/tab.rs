@@ -1,7 +1,7 @@
 //! タブ位置の命令（HTS・TBC）。
 //!
 //! 構文だけで決まること（機能・消し方の値）をここで読む。タブ位置の持ち方と、初期のタブ位置は端末本体が決める。
-//! タブ位置への移動（HT・CHT・CBT）は [`crate::cursor`]。
+//! タブ位置への移動（HT・CHT・CBT）は [`crate::command::screen::cursor`]。
 
 use crate::support::parser::Params;
 use crate::support::sequence::first_param;

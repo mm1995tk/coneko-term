@@ -7,7 +7,7 @@ use super::cursor::home_cursor;
 use super::outbox::Outbox;
 use super::{Event, Modes};
 use crate::screen::Screen;
-use coneko_term_codec::{edit, index, scroll, tab};
+use coneko_term_codec::command::screen::{edit, index, scroll, tab};
 
 /// IND・NEL・RI と LF・VT・FF。LF・VT・FF で行頭へも動くかは、改行のモード（LNM）で決める。
 pub(super) fn index(screen: &mut Screen, modes: &Modes, command: index::Command) {

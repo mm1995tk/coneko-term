@@ -3,7 +3,7 @@
 //! 値の定義は `terminal-control-functions` の `dec` のものを使う。範囲を画面のどこに当てるか（原点モード・
 //! スクロール範囲・画面の大きさ）と、DECRARA でどの属性を反転するかは端末本体が決める。
 
-use crate::rendition::{Attributes, ColourRule};
+use crate::command::text::rendition::{Attributes, ColourRule};
 use crate::support::parser::Params;
 use crate::support::sequence::{first_param, param, single_intermediate};
 use terminal_control_functions::dec::{AttributeChangeExtent, ControlSequence};

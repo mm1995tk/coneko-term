@@ -9,11 +9,11 @@
 //! まだ型を割り当てていないシーケンスは、構文のまま [`Command::Raw`] で渡す。機能を 1 つ移すときは、
 //! どれも次の同じ形で足す。
 //!
-//! 1. この crate に機能のモジュールを作り、「構文 → `Option<型>`」の関数と型を置く
-//!    （例: `charset::from_esc(intermediates, final_byte) -> Option<charset::Command>`）。
+//! 1. 該当する機能のグループにモジュールを作り、「構文 → `Option<型>`」の関数と型を置く
+//!    （例: `text::charset::from_esc(intermediates, final_byte) -> Option<text::charset::Command>`）。
 //!    定義に無い入力は `None` を返す。
 //!    命令は、元の構文に戻せる形（元の終端バイト・中身・パラメーター）を持つ（テストで、パーサーの結果と 1 対 1 で比べるため）。
-//! 2. [`Command`] に、その機能の variant を 1 つ足す（例: `Charset(charset::Command)`）。
+//! 2. [`Command`] に、その機能の variant を 1 つ足す（例: `Charset(text::charset::Command)`）。
 //! 3. このモジュールの型を割り当てる関数（`control`・`esc`・`csi`・`osc`・`dcs`・`apc`）の先頭に、
 //!    「`Some` ならその variant を返す」行を 1 つ足す。`None` なら下へ進み、最後は [`Command::Control`] か
 //!    [`Command::Raw`] になる。
@@ -22,12 +22,18 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため（この crate の版は、本体から `=X.Y.Z` で固定されている）。
 
+pub mod colour;
+pub mod graphics;
+pub mod screen;
+pub mod text;
+
 use crate::support::parser::{Params, Parser, Perform};
 use crate::{
-    charset, clipboard, colour, colour_stack, cursor, dnd, edit, erase, file_transfer, graphics,
-    index, keyboard, mode, multi_cursor, notification, pointer_shape, program_status, prompt, rect,
-    rendition, repeat, report, scroll, tab, terminal, text_sizing, title,
+    clipboard, dnd, file_transfer, keyboard, mode, notification, pointer_shape, program_status,
+    prompt, report, terminal, title,
 };
+use screen::{cursor, edit, erase, index, multi_cursor, repeat, scroll, tab};
+use text::{charset, rect, rendition, text_sizing};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +66,7 @@ pub enum Command<'a> {
     /// 端末への問い合わせ（DA・DSR・DECRQM）。
     Report(report::Command<'a>),
     /// 色の積み上げ（XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS・OSC 30001・OSC 30101）。
-    ColourStack(colour_stack::Command<'a>),
+    ColourStack(colour::stack::Command<'a>),
     /// SGR（字の属性）。
     Rendition(rendition::Command<'a>),
     /// 矩形の範囲の属性（DECCARA・DECRARA・DECSACE）。
@@ -341,7 +347,7 @@ fn csi<'a>(
     if let Some(c) = report::from_csi(params, intermediates, marker, action) {
         return Command::Report(c);
     }
-    if let Some(c) = colour_stack::from_csi(params, intermediates, marker, action) {
+    if let Some(c) = colour::stack::from_csi(params, intermediates, marker, action) {
         return Command::ColourStack(c);
     }
     if let Some(c) = cursor::from_csi(params, intermediates, marker, action) {
@@ -387,7 +393,7 @@ fn osc(data: &[u8], bell_terminated: bool) -> Command<'_> {
     if let Some(c) = colour::from_osc(data, bell_terminated) {
         return Command::Colour(c);
     }
-    if let Some(c) = colour_stack::from_osc(data, bell_terminated) {
+    if let Some(c) = colour::stack::from_osc(data, bell_terminated) {
         return Command::ColourStack(c);
     }
     if let Some(c) = clipboard::from_osc(data, bell_terminated) {

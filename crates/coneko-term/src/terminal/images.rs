@@ -7,7 +7,7 @@ use super::state::Sink;
 use super::work_meter::WorkMeter;
 use crate::graphics::{DeleteSpec, DeleteTarget, Effect, Graphics, Placement};
 use crate::screen::Screen;
-use coneko_term_codec::graphics;
+use coneko_term_codec::command::graphics;
 
 /// 画像の命令が借りる状態。画像・画面・持ち越し（配置のあとの行送り）を書き、返事を出す。
 pub(super) struct Images<'a> {

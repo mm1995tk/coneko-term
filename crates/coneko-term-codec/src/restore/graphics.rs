@@ -1,6 +1,6 @@
 //! 画面の復元用に画像データと配置を kitty graphics の APC に書き出す。
 
-use crate::graphics::Format;
+use crate::command::graphics::Format;
 use crate::support::sequence::write_decimal;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::graphics::{
