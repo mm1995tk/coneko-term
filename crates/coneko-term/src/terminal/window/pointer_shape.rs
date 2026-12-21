@@ -5,14 +5,14 @@
 //! 主画面と代替画面で別々の積み重ねに持つことと、問い合わせに何を答えるかを決めることだけをする。
 //! 空なら、使う形は呼ぶ側（ブラウザー）の自由。マウスの報告が有効かどうかには関わらない。
 
-use super::state::Sink;
-use super::Terminal;
+use crate::terminal::state::Sink;
+use crate::terminal::Terminal;
 use coneko_term_codec::command::window::pointer_shape::{
     self as codec, Answer, QueryItem, QueryName, Request, Shape, Support,
 };
 
 /// 積み重ねの最大の長さ（仕様の下限は 16）。あふれたら一番下を捨てる。
-pub(super) const MAX_STACK: usize = 32;
+pub(in crate::terminal) const MAX_STACK: usize = 32;
 
 /// `__default__` に答える形。
 const DEFAULT_SHAPE: Shape = Shape::Text;
@@ -21,23 +21,27 @@ const GRABBED_SHAPE: Shape = Shape::Default;
 
 /// 主画面（0）と代替画面（1）の形の積み重ね。
 #[derive(Debug, Default)]
-pub(super) struct PointerShapes {
+pub(in crate::terminal) struct PointerShapes {
     stacks: [Vec<Shape>; 2],
 }
 
 impl PointerShapes {
     /// 両方の積み重ねを空にする。
-    pub(super) fn clear(&mut self) {
+    pub(in crate::terminal) fn clear(&mut self) {
         self.stacks = Default::default();
     }
 
     /// 画面 `alt` の今の形（積み重ねの一番上）。空なら `None`。
-    pub(super) fn current(&self, alt: bool) -> Option<&'static str> {
+    pub(in crate::terminal) fn current(&self, alt: bool) -> Option<&'static str> {
         self.stacks[usize::from(alt)].last().map(|s| s.name())
     }
 
     /// 画面 `alt` の積み重ねに、読んだ本文を当てる。問い合わせなら、名前ごとの答えを同じ順に返す。
-    pub(super) fn apply(&mut self, alt: bool, request: Request<'_>) -> Option<Vec<Answer>> {
+    pub(in crate::terminal) fn apply(
+        &mut self,
+        alt: bool,
+        request: Request<'_>,
+    ) -> Option<Vec<Answer>> {
         let stack = &mut self.stacks[usize::from(alt)];
         match request {
             Request::Set(names) => {
@@ -85,7 +89,7 @@ impl PointerShapes {
 }
 
 /// OSC 22。`alt` は今の画面が代替画面か。問い合わせには返事を出す。
-pub(super) fn osc(
+pub(in crate::terminal) fn osc(
     shapes: &mut PointerShapes,
     alt: bool,
     mut sink: Sink<'_>,

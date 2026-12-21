@@ -44,11 +44,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::outbox::Outbox;
-use super::state::Sink;
-use super::Event;
+use crate::terminal::outbox::Outbox;
+use crate::terminal::state::Sink;
+use crate::terminal::Event;
 
-use super::Terminal;
+use crate::terminal::Terminal;
 use coneko_term_codec::command::transfer::dnd::{
     self as codec, DragNotice, EventType, Meta, OfferSwitch, Packet, RejectedRequest, RequestKeys,
 };
@@ -58,7 +58,7 @@ pub use coneko_term_codec::command::transfer::dnd::{
 };
 
 /// 先に送るデータの合計の上限（バイト）。仕様は 64 MB 以上を受けることを求める。
-pub(super) const MAX_PRESENT_BYTES: usize = 64 * 1024 * 1024;
+pub(in crate::terminal) const MAX_PRESENT_BYTES: usize = 64 * 1024 * 1024;
 /// ドラッグの画像の合計の上限（バイト）。
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 /// 分けて送られるデータ 1 つの上限（base64 のまま、バイト）。
@@ -72,7 +72,7 @@ const MAX_MIME_LEN: usize = 255;
 /// 画像の数の上限。
 const MAX_IMAGES: usize = 16;
 /// 答え待ちのデータの頼みの数の上限。超えたら `EMFILE` でドロップを終わらせる（仕様）。
-pub(super) const MAX_PENDING: usize = 64;
+pub(in crate::terminal) const MAX_PENDING: usize = 64;
 /// 機械の ID の長さの上限。
 const MAX_MACHINE_ID: usize = 256;
 /// エラーの説明の長さの上限（字）。
@@ -268,7 +268,7 @@ struct ActiveDrag {
 
 /// OSC 72 の状態。
 #[derive(Debug, Default)]
-pub(super) struct Dnd {
+pub(in crate::terminal) struct Dnd {
     chain: Option<Chain>,
     events: Vec<DndEvent>,
     // 受ける側
@@ -343,12 +343,12 @@ fn chain_cap(meta: &Meta) -> usize {
 
 impl Dnd {
     /// 溜まったイベントを渡す。
-    pub(super) fn take_events(&mut self) -> Vec<DndEvent> {
+    pub(in crate::terminal) fn take_events(&mut self) -> Vec<DndEvent> {
         std::mem::take(&mut self.events)
     }
 
     /// 全部捨てる（リセット）。受け付けていた・申し出ていたなら、それを知らせる。
-    pub(super) fn reset(&mut self) {
+    pub(in crate::terminal) fn reset(&mut self) {
         let accepting = self.accepting;
         let offers = self.offers;
         let dropped = self.session.phase == Phase::Dropped;
@@ -369,7 +369,7 @@ impl Dnd {
     // ---- PTY から ----
 
     /// パケット 1 つを処理する。PTY への返事は `replies` に書く。
-    pub(super) fn packet(&mut self, packet: Packet<'_>, replies: &mut Vec<u8>) {
+    pub(in crate::terminal) fn packet(&mut self, packet: Packet<'_>, replies: &mut Vec<u8>) {
         let Packet { meta, payload } = packet;
         if meta.event_type() == Some(EventType::Query) {
             // 問い合わせは、分けて送られている途中でもよい。
@@ -590,19 +590,19 @@ impl Dnd {
 
     // ---- 受ける側: GUI から ----
 
-    pub(super) fn accepting(&self) -> bool {
+    pub(in crate::terminal) fn accepting(&self) -> bool {
         self.accepting
     }
 
-    pub(super) fn accept_mimes(&self) -> &[String] {
+    pub(in crate::terminal) fn accept_mimes(&self) -> &[String] {
         &self.accept_mimes
     }
 
-    pub(super) fn machine_id(&self) -> Option<&str> {
+    pub(in crate::terminal) fn machine_id(&self) -> Option<&str> {
         self.machine_id.as_deref()
     }
 
-    pub(super) fn drop_move(
+    pub(in crate::terminal) fn drop_move(
         &mut self,
         out: &mut Vec<u8>,
         loc: DndLocation,
@@ -628,7 +628,7 @@ impl Dnd {
         true
     }
 
-    pub(super) fn drop_leave(&mut self, out: &mut Vec<u8>) -> bool {
+    pub(in crate::terminal) fn drop_leave(&mut self, out: &mut Vec<u8>) -> bool {
         if !self.accepting || self.session.phase != Phase::Over {
             return false;
         }
@@ -644,7 +644,7 @@ impl Dnd {
         true
     }
 
-    pub(super) fn drop_drop(
+    pub(in crate::terminal) fn drop_drop(
         &mut self,
         out: &mut Vec<u8>,
         loc: DndLocation,
@@ -669,7 +669,7 @@ impl Dnd {
     }
 
     /// データの答え。ドロップの途中でなければ出さない。
-    pub(super) fn drop_data_reply(
+    pub(in crate::terminal) fn drop_data_reply(
         &mut self,
         out: &mut Vec<u8>,
         req: &DropRequest,
@@ -690,7 +690,7 @@ impl Dnd {
         codec::write_drop_data(out, req, form, self.accept_id, data);
     }
 
-    pub(super) fn drop_error_reply(
+    pub(in crate::terminal) fn drop_error_reply(
         &mut self,
         out: &mut Vec<u8>,
         req: &DropRequest,
@@ -1021,15 +1021,19 @@ impl Dnd {
 
     // ---- 始める側: GUI から ----
 
-    pub(super) fn offers_enabled(&self) -> bool {
+    pub(in crate::terminal) fn offers_enabled(&self) -> bool {
         self.offers
     }
 
-    pub(super) fn offer_machine_id(&self) -> Option<&str> {
+    pub(in crate::terminal) fn offer_machine_id(&self) -> Option<&str> {
         self.offer_machine_id.as_deref()
     }
 
-    pub(super) fn drag_gesture(&mut self, out: &mut Vec<u8>, loc: DndLocation) -> bool {
+    pub(in crate::terminal) fn drag_gesture(
+        &mut self,
+        out: &mut Vec<u8>,
+        loc: DndLocation,
+    ) -> bool {
         if !self.offers || !matches!(self.drag, Drag::Idle) || loc.x < 0 || loc.y < 0 {
             return false;
         }
@@ -1039,7 +1043,7 @@ impl Dnd {
     }
 
     /// `DragStart` への答え（成功）。
-    pub(super) fn drag_started(&mut self, out: &mut Vec<u8>) -> bool {
+    pub(in crate::terminal) fn drag_started(&mut self, out: &mut Vec<u8>) -> bool {
         let Drag::Starting { mimes, images } = self.drag else {
             return false;
         };
@@ -1053,7 +1057,12 @@ impl Dnd {
     }
 
     /// `DragStart` への答え（失敗）、またはドラッグを止める。`t=E` を出して、ドラッグを捨てる。
-    pub(super) fn drag_error(&mut self, out: &mut Vec<u8>, e: DndError, description: &str) -> bool {
+    pub(in crate::terminal) fn drag_error(
+        &mut self,
+        out: &mut Vec<u8>,
+        e: DndError,
+        description: &str,
+    ) -> bool {
         if matches!(self.drag, Drag::Idle) {
             return false;
         }
@@ -1072,19 +1081,23 @@ impl Dnd {
         matches!(self.drag, Drag::Active(_))
     }
 
-    pub(super) fn drag_accepted(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
+    pub(in crate::terminal) fn drag_accepted(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
         self.drag_notice(out, DragNotice::Accepted(index))
     }
 
-    pub(super) fn drag_action(&mut self, out: &mut Vec<u8>, op: Option<DndOperation>) -> bool {
+    pub(in crate::terminal) fn drag_action(
+        &mut self,
+        out: &mut Vec<u8>,
+        op: Option<DndOperation>,
+    ) -> bool {
         self.drag_notice(out, DragNotice::ActionChanged(op))
     }
 
-    pub(super) fn drag_dropped(&mut self, out: &mut Vec<u8>) -> bool {
+    pub(in crate::terminal) fn drag_dropped(&mut self, out: &mut Vec<u8>) -> bool {
         self.drag_notice(out, DragNotice::Dropped)
     }
 
-    pub(super) fn drag_finished(&mut self, out: &mut Vec<u8>, canceled: bool) -> bool {
+    pub(in crate::terminal) fn drag_finished(&mut self, out: &mut Vec<u8>, canceled: bool) -> bool {
         if !self.drag_notice(out, DragNotice::Finished { canceled }) {
             return false;
         }
@@ -1092,7 +1105,7 @@ impl Dnd {
         true
     }
 
-    pub(super) fn drag_data_request(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
+    pub(in crate::terminal) fn drag_data_request(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
         let Drag::Active(a) = &self.drag else {
             return false;
         };
@@ -1109,7 +1122,11 @@ impl Dnd {
     }
 
     /// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目を頼む。
-    pub(super) fn drag_entry_request(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
+    pub(in crate::terminal) fn drag_entry_request(
+        &mut self,
+        out: &mut Vec<u8>,
+        index: u32,
+    ) -> bool {
         if !self.drag_active() || index == 0 {
             return false;
         }
@@ -1120,7 +1137,7 @@ impl Dnd {
 
 /// OSC 72 の状態が溜めたイベントを、イベントの列へ移す。PTY へ出すバイト列は、`Dnd` のメソッドが
 /// 引数の領域に直に書く（呼ぶ側の公開のメソッドなら出力、PTY からの入力なら返事。[`osc`]）。
-pub(super) fn flush_events(dnd: &mut Dnd, outbox: &mut Outbox) {
+pub(in crate::terminal) fn flush_events(dnd: &mut Dnd, outbox: &mut Outbox) {
     for ev in dnd.take_events() {
         outbox.push_event(Event::Dnd(Box::new(ev)));
     }
@@ -1128,7 +1145,7 @@ pub(super) fn flush_events(dnd: &mut Dnd, outbox: &mut Outbox) {
 
 /// OSC 72。PTY からの入力で出た返事（問い合わせの返事・断り）は、ここで渡す領域に書かせ、返答の残り枠を通す。
 /// 1 回の入力で出た返事（パケットの並び）は、まとめて 1 つの返事として扱う。
-pub(super) fn osc(dnd: &mut Dnd, mut sink: Sink<'_>, command: codec::Command<'_>) {
+pub(in crate::terminal) fn osc(dnd: &mut Dnd, mut sink: Sink<'_>, command: codec::Command<'_>) {
     let Some(packet) = command.packet() else {
         return;
     };

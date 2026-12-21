@@ -4,7 +4,7 @@
 //! （[`TextWriter`]）。画面は書き、シェルの入力の状態は読むだけ、直前の字は書く。
 
 use crate::screen::Screen;
-use crate::terminal::shell_input::{LineMark, ShellInput};
+use crate::terminal::shell::shell_input::{LineMark, ShellInput};
 use unicode_width::UnicodeWidthChar;
 
 /// 直前に書いた字（REP で繰り返す）。

@@ -422,7 +422,7 @@ fn shell_output_lines_stay_output_after_a_write_back() {
 /// 生の RGB の画像（`w` x `h`、画素はすべて `seed`）を送る。`keys` は送る命令のキー（`a=` など）。
 fn rgb(t: &mut Terminal, keys: &str, w_: u32, h: u32, seed: u8) {
     let data = vec![seed; (w_ * h * 3) as usize];
-    let b64 = super::clipboard::encode_base64(&data);
+    let b64 = super::transfer::clipboard::encode_base64(&data);
     w(
         t,
         &format!("\x1b_G{keys},f=24,s={w_},v={h},q=2;{b64}\x1b\\"),

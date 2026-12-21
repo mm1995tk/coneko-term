@@ -43,19 +43,30 @@
 //!
 //! - このファイル: [`Terminal`] の定義、初期化、書き込みの繰り返し（入力処理）、リセット、画面・モード・
 //!   イベントの基本の読み書き、PTY への出力の取り出し、フォーカスの報告。
-//! - 機能ごとの公開 API は、その機能を受け持つファイルの `impl Terminal` に置く。通知は `notification.rs`、
-//!   クリップボードは `clipboard.rs`、drag and drop は `dnd.rs`、ファイル転送は `file_transfer.rs`、
-//!   画像は `images.rs`、ポインターの形は `pointer_shape.rs`、マウスの報告は `mouse_report.rs`、
-//!   プログラムの状態は `program_status.rs`、色は `color/color_control.rs`。
-//! - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。
+//! - 機能ごとの公開 API は、その機能を受け持つファイルの `impl Terminal` に置く。通知は `window/notification.rs`、
+//!   クリップボードは `transfer/clipboard.rs`、drag and drop は `transfer/dnd.rs`、ファイル転送は
+//!   `transfer/file_transfer.rs`、画像は `images.rs`、ポインターの形は `window/pointer_shape.rs`、マウスの報告は
+//!   `input/mouse_report.rs`、プログラムの状態は `shell/program_status.rs`、色は `color/color_control.rs`。
+//! - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。どの機能の状態も、端末本体が
+//!   `State` の項目として持つ。
 //! - `dispatch.rs`: コーデックの命令を 1 つずつ受け取り、仕事量を足し、OSC なら呼ぶ側への転送を確かめ、
 //!   読み書きする状態の項目だけを借りて個別の操作を呼ぶ。
-//! - 機能ごとのファイル（`modes.rs`・`report.rs`・`images.rs` など）と、機能ごとにまとめたモジュール: 個別の操作。
-//!   `State` 全体ではなく、引数の型に並べた項目だけを読み書きする。まとめたモジュールは次の 3 つ。
+//! - 機能ごとのファイルと、機能ごとにまとめたモジュール: 個別の操作。`State` 全体ではなく、引数の型に
+//!   並べた項目だけを読み書きする。
+//!   - 機能をまたぐ処理は、この直下のファイルに置く。モード（`modes.rs`）・問い合わせへの返事
+//!     （`report.rs`）・出口（`outbox.rs`）・書きかけの持ち越し（`pending.rs`）・仕事量（`work_meter.rs`）・
+//!     画像（`images.rs`）・書き出し（`serialize.rs`）。
+//!   - まとめたモジュールは次の 7 つ。`input`・`transfer`・`shell`・`window` は、コーデックの
+//!     `coneko_term_codec::command` の同じ名前のモジュールに対応する。
+//!
 //!   - `screen_ops`: 画面操作（カーソル・消去・行の操作・追加のカーソル・矩形の領域への属性）。
 //!     画面の状態そのものを持つ [`crate::screen`] に、命令を当てる側。
 //!   - `text`: 文字（字の書き込みと REP・文字集合・SGR・OSC 66）。
 //!   - `color`: 色（色の表と積み重ね・テーマ）。
+//!   - `input`: キーボード（kitty keyboard protocol のフラグ）とマウスの報告。
+//!   - `transfer`: クリップボード（OSC 52・5522）・drag and drop（OSC 72）・ファイル転送（OSC 5113）。
+//!   - `shell`: シェルの入力の状態・プロンプトの印（OSC 133）・プログラムの状態（OSC 7501）。
+//!   - `window`: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知（OSC 99）。
 
 #[cfg(test)]
 mod attribute_mode_tests;
@@ -67,39 +78,21 @@ mod budget_bench;
 mod budget_inputs;
 #[cfg(test)]
 mod budget_tests;
-mod clipboard;
 #[cfg(test)]
 mod clipboard_notification_tests;
 mod color;
 mod dispatch;
-mod dnd;
-#[cfg(test)]
-mod dnd_file_transfer_tests;
-#[cfg(test)]
-mod dnd_tests;
-mod file_transfer;
 #[cfg(test)]
 mod image_feed_tests;
 mod images;
-#[cfg(test)]
-mod keyboard_mouse_tests;
-mod kitty_keyboard;
+mod input;
 #[cfg(test)]
 mod misc_tests;
 #[cfg(test)]
 mod mode_tests;
 mod modes;
-mod mouse_report;
-mod notification;
 mod outbox;
 mod pending;
-mod pointer_shape;
-#[cfg(test)]
-mod pointer_shape_tests;
-mod program_status;
-#[cfg(test)]
-mod program_status_tests;
-mod prompt;
 #[cfg(test)]
 mod reply_budget_tests;
 mod report;
@@ -109,36 +102,37 @@ mod screen_ops;
 mod serialize;
 #[cfg(test)]
 mod serialize_tests;
-mod shell_input;
-#[cfg(test)]
-mod shell_input_tests;
+mod shell;
 mod state;
 mod text;
-mod title;
 #[cfg(test)]
 mod title_pointer_status_tests;
+mod transfer;
 #[cfg(test)]
 mod unscroll_tests;
+mod window;
 mod work_meter;
 
-pub use clipboard::{
+pub use color::color_control::Colors;
+pub use color::theme::{Rgb, Theme};
+pub use input::kitty_keyboard::{
+    KeyboardFlagStack, DISAMBIGUATE, MAX_DEPTH as KEYBOARD_STACK_DEPTH,
+};
+pub use modes::{Modes, MouseEncoding, MouseProtocol};
+pub use shell::program_status::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
+pub use transfer::clipboard::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
     ClipboardWriteError,
 };
-pub use color::color_control::Colors;
-pub use color::theme::{Rgb, Theme};
-pub use dnd::{
+pub use transfer::dnd::{
     DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
     DragImage, DragImageFormat, DragOffer, DropForm, DropRequest,
 };
-pub use file_transfer::{
+pub use transfer::file_transfer::{
     FileCompression, FileTransferData, FileTransferError, FileTransferEvent, FileTransferFile,
     FileTransferListing, FileTransferStart, FileTransmission, FileType,
 };
-pub use kitty_keyboard::{KeyboardFlagStack, DISAMBIGUATE, MAX_DEPTH as KEYBOARD_STACK_DEPTH};
-pub use modes::{Modes, MouseEncoding, MouseProtocol};
-pub use notification::{Actions, Notification, NotificationSupport, When};
-pub use program_status::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
+pub use window::notification::{Actions, Notification, NotificationSupport, When};
 
 use crate::screen::Screen;
 use coneko_term_codec::command::Decoder;
@@ -213,7 +207,7 @@ pub struct Terminal {
     decoder: Decoder,
     state: State,
     /// 直前に報告した動き。同じ位置の動きを続けて報告しないために覚える。
-    last_mouse_move: Option<mouse_report::MouseMoveKey>,
+    last_mouse_move: Option<input::mouse_report::MouseMoveKey>,
 }
 
 impl Terminal {

@@ -8,7 +8,7 @@
 //! コーデック（`coneko_term_codec::command::input::keyboard`）が受け持つ。ここはフラグの積み重ねを持ち、
 //! 対応しないビットを捨てる。
 
-use super::state::Sink;
+use crate::terminal::state::Sink;
 use coneko_term_codec::command::input::keyboard::{self, Function, SetMode};
 
 /// フラグ 1。disambiguate escape codes。
@@ -76,7 +76,7 @@ impl KeyboardFlagStack {
 }
 
 /// キーボードのフラグの命令を、今の画面の積み重ね（`stack`）に当てる。問い合わせには返事を出す。
-pub(super) fn keyboard(
+pub(in crate::terminal) fn keyboard(
     stack: &mut KeyboardFlagStack,
     mut sink: Sink<'_>,
     command: keyboard::Command<'_>,
