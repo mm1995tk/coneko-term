@@ -7,6 +7,8 @@ pub mod parser;
 
 pub mod mouse;
 
+pub mod keyboard;
+
 pub mod selection;
 
 pub mod graphics;
