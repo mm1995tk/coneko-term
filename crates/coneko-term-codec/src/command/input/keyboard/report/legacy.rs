@@ -1,0 +1,625 @@
+//! 従来の形式（xterm の ctlseqs の「PC-Style Function Keys」と制御文字）でのキーの書き出し。
+//!
+//! ブラウザー版の `src/keyboard.ts` の `evaluateKeyboardEvent`（xterm.js 6.0.0 と同じ）が kitty のフラグ 0 で
+//! 送るバイト列と同じものを書く。xterm.js の癖（Page Up・Page Down は Control のときだけ修飾キーの値を付ける、
+//! Insert は修飾キーの値を付けない など）も保つ。
+
+use super::super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, Modifiers};
+use super::Held;
+use crate::support::sequence::write_decimal;
+use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
+use terminal_control_functions::ecma48::{C0, C1, DEL, SS3};
+use terminal_control_functions::xterm::{
+    CursorKey, TildeKey, BACK_TAB_FINAL, KEY_MODIFIER_ALT, KEY_MODIFIER_CONTROL, KEY_MODIFIER_META,
+    KEY_MODIFIER_OFFSET, KEY_MODIFIER_SHIFT, TILDE_KEY_FINAL,
+};
+
+const ESC: u8 = C0::Esc as u8;
+
+/// 従来の形式の書き方の設定。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LegacyOptions {
+    /// アプリケーションカーソルキー（DECCKM）。修飾キーの無い矢印・Home・End を `SS3` で書く。
+    pub application_cursor_keys: bool,
+}
+
+/// キー入力を従来の形式で `out` の後ろに書く。書いたら `true`、このキー入力が従来の形式でバイト列を持たなければ
+/// 何も書かずに `false`。
+///
+/// ブラウザー版の `legacyKeyboardEvent`（`src/keyboard.ts`）が送るものと同じバイト列を書く。違いは 1 つで、
+/// 修飾キーが無いか Shift だけのときの字（字のキー・テンキーの数字と記号・[`Key::Unidentified`]）は、
+/// [`KeyEvent::text`] をそのまま書く。ブラウザーではこれらの字の一部（空白、2 つ以上の UTF-16 の単位になる字、
+/// どのキーか分からない字）を keydown ではなく keypress・input で送るが、端末が受け取るバイト列は同じ。
+/// そのため `false` を「従来の形式では送らない」と同じ意味で使えるのは、字を打たないキー（矢印・Home など）だけ。
+///
+/// `false` になるのは次のとき。
+///
+/// - 離したとき。繰り返しは押したときと同じに書く。
+/// - Super つきの矢印、Shift か Control つきの Insert、Shift つきの Page Up・Page Down（画面のスクロールは
+///   呼ぶ側が受け持つ）。
+/// - F13〜F35、Caps Lock などのロックのキー・Print Screen・Pause・メニューキー、修飾キー単独、テンキーの真ん中のキー。
+/// - 字のキーで、xterm.js が送らない組み合わせ（Super つき、Control だけで制御文字の表に無い字 など）。
+/// - 字を書く場面で [`KeyEvent::text`] が空のとき。
+///
+/// 修飾キーは Shift・Alt・Control・Super だけを xterm の値（Super は meta の 8）にし、Hyper・Meta とロックの状態は落とす。
+pub fn write_legacy(out: &mut Vec<u8>, event: &KeyEvent<'_>, options: LegacyOptions) -> bool {
+    if event.kind == KeyEventKind::Release {
+        return false;
+    }
+    let held = Held::of(event.modifiers);
+    let value = modifier_value(event.modifiers);
+    let app = options.application_cursor_keys;
+    match event.key {
+        Key::Escape => {
+            if held.alt {
+                out.push(ESC);
+            }
+            out.push(ESC);
+            true
+        }
+        Key::Enter | Key::Keypad(KeypadKey::Enter) => {
+            if held.alt {
+                out.push(ESC);
+            }
+            out.push(C0::Cr.into());
+            true
+        }
+        Key::Tab => {
+            if held.shift {
+                write_csi_final(out, BACK_TAB_FINAL);
+            } else {
+                out.push(C0::Ht.into());
+            }
+            true
+        }
+        Key::Backspace => {
+            if held.alt {
+                out.push(ESC);
+            }
+            out.push(if held.ctrl { C0::Bs.into() } else { DEL });
+            true
+        }
+        Key::Up | Key::Keypad(KeypadKey::Up) => arrow(out, CursorKey::Up, held, value, app),
+        Key::Down | Key::Keypad(KeypadKey::Down) => arrow(out, CursorKey::Down, held, value, app),
+        Key::Right | Key::Keypad(KeypadKey::Right) => {
+            arrow(out, CursorKey::Right, held, value, app)
+        }
+        Key::Left | Key::Keypad(KeypadKey::Left) => arrow(out, CursorKey::Left, held, value, app),
+        Key::Home | Key::Keypad(KeypadKey::Home) => {
+            write_cursor_key(out, CursorKey::Home, value, app);
+            true
+        }
+        Key::End | Key::Keypad(KeypadKey::End) => {
+            write_cursor_key(out, CursorKey::End, value, app);
+            true
+        }
+        Key::Insert | Key::Keypad(KeypadKey::Insert) => {
+            // Control・Shift つきはコピーと貼り付けに使われることがあるので送らない。修飾キーの値は付けない。
+            if held.shift || held.ctrl {
+                return false;
+            }
+            write_tilde_key(out, TildeKey::Insert, 0);
+            true
+        }
+        Key::Delete | Key::Keypad(KeypadKey::Delete) => {
+            write_tilde_key(out, TildeKey::Delete, value);
+            true
+        }
+        Key::PageUp | Key::Keypad(KeypadKey::PageUp) => page(out, TildeKey::PageUp, held, value),
+        Key::PageDown | Key::Keypad(KeypadKey::PageDown) => {
+            page(out, TildeKey::PageDown, held, value)
+        }
+        Key::Function(key) => function_key(out, key, value),
+        Key::Keypad(KeypadKey::Begin) => false,
+        Key::Keypad(_) | Key::Unidentified => {
+            !held.ctrl && !held.alt && !held.sup && write_text(out, event.text)
+        }
+        Key::Char(c) => char_key(out, event, c, held),
+        Key::CapsLock
+        | Key::ScrollLock
+        | Key::NumLock
+        | Key::PrintScreen
+        | Key::Pause
+        | Key::Menu
+        | Key::Modifier(_) => false,
+    }
+}
+
+/// xterm の修飾キーの値の和（Shift 1・Alt 2・Control 4・meta 8）。0 なら修飾キーが無い。
+fn modifier_value(modifiers: Modifiers) -> u32 {
+    let held = Held::of(modifiers);
+    u32::from(held.shift) * KEY_MODIFIER_SHIFT
+        + u32::from(held.alt) * KEY_MODIFIER_ALT
+        + u32::from(held.ctrl) * KEY_MODIFIER_CONTROL
+        + u32::from(held.sup) * KEY_MODIFIER_META
+}
+
+fn write_csi_final(out: &mut Vec<u8>, final_byte: u8) {
+    out.extend_from_slice(&[ESC, C1::Csi.esc_final(), final_byte]);
+}
+
+/// 矢印。Super つきは送らない。
+fn arrow(out: &mut Vec<u8>, key: CursorKey, held: Held, value: u32, app: bool) -> bool {
+    if held.sup {
+        return false;
+    }
+    write_cursor_key(out, key, value, app);
+    true
+}
+
+/// 修飾キーが無ければ、DECCKM で `SS3 final` か `CSI final`。あれば `CSI 1 ; m final`。
+fn write_cursor_key(out: &mut Vec<u8>, key: CursorKey, value: u32, ss3: bool) {
+    if value == 0 {
+        if ss3 {
+            out.extend_from_slice(&[ESC, SS3 - 0x40, key.into()]);
+        } else {
+            write_csi_final(out, key.into());
+        }
+        return;
+    }
+    out.extend_from_slice(&[ESC, C1::Csi.esc_final(), b'1', SEPARATOR]);
+    write_decimal(out, u64::from(value + KEY_MODIFIER_OFFSET));
+    out.push(key.into());
+}
+
+/// `CSI n ~`、修飾キーがあれば `CSI n ; m ~`。
+fn write_tilde_key(out: &mut Vec<u8>, key: TildeKey, value: u32) {
+    out.extend_from_slice(&[ESC, C1::Csi.esc_final()]);
+    write_decimal(out, u64::from(u32::from(key)));
+    if value != 0 {
+        out.push(SEPARATOR);
+        write_decimal(out, u64::from(value + KEY_MODIFIER_OFFSET));
+    }
+    out.push(TILDE_KEY_FINAL);
+}
+
+/// Page Up・Page Down。Shift つきは送らない（画面のスクロール）。修飾キーの値は Control のときだけ付ける。
+fn page(out: &mut Vec<u8>, key: TildeKey, held: Held, value: u32) -> bool {
+    if held.shift {
+        return false;
+    }
+    write_tilde_key(out, key, if held.ctrl { value } else { 0 });
+    true
+}
+
+/// F1〜F4 は `SS3 P`〜`SS3 S`（修飾キーつきは `CSI 1 ; m P`〜`S`）、F5〜F12 は `CSI n ~`。F13 以降は送らない。
+fn function_key(out: &mut Vec<u8>, key: FunctionKey, value: u32) -> bool {
+    let cursor = match key {
+        FunctionKey::F1 => Some(CursorKey::F1),
+        FunctionKey::F2 => Some(CursorKey::F2),
+        FunctionKey::F3 => Some(CursorKey::F3),
+        FunctionKey::F4 => Some(CursorKey::F4),
+        _ => None,
+    };
+    if let Some(cursor) = cursor {
+        write_cursor_key(out, cursor, value, true);
+        return true;
+    }
+    let tilde = match key {
+        FunctionKey::F5 => TildeKey::F5,
+        FunctionKey::F6 => TildeKey::F6,
+        FunctionKey::F7 => TildeKey::F7,
+        FunctionKey::F8 => TildeKey::F8,
+        FunctionKey::F9 => TildeKey::F9,
+        FunctionKey::F10 => TildeKey::F10,
+        FunctionKey::F11 => TildeKey::F11,
+        FunctionKey::F12 => TildeKey::F12,
+        _ => return false,
+    };
+    write_tilde_key(out, tilde, value);
+    true
+}
+
+/// 確定した字をそのまま書く。空なら書かない。
+fn write_text(out: &mut Vec<u8>, text: &str) -> bool {
+    out.extend_from_slice(text.as_bytes());
+    !text.is_empty()
+}
+
+/// 字のキー。xterm.js の `legacyKeyboardEvent` の字の分岐と同じ順で決める。
+fn char_key(out: &mut Vec<u8>, event: &KeyEvent<'_>, c: char, held: Held) -> bool {
+    let ascii = ascii_of(c, event.alternates.base_layout);
+    let byte = if held.ctrl && !held.shift && !held.alt && !held.sup {
+        ascii.and_then(control_byte)
+    } else if held.alt && !held.sup {
+        let Some(byte) = ascii.and_then(|a| alt_byte(a, held.ctrl, held.shift)) else {
+            return false;
+        };
+        out.extend_from_slice(&[ESC, byte]);
+        return true;
+    } else if !held.ctrl && !held.alt && !held.sup {
+        return write_text(out, event.text);
+    } else if held.ctrl {
+        // Control+Shift（と Super つき）: Shift をかけた字が `_` なら US、`@` なら NUL。
+        let shifted = if held.shift {
+            event
+                .alternates
+                .shifted
+                .or_else(|| ascii.and_then(us_shifted).map(char::from))
+        } else {
+            Some(c)
+        };
+        match shifted {
+            Some('_') => Some(0x1F),
+            Some('@') => Some(0x00),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    match byte {
+        Some(byte) => {
+            out.push(byte);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Control・Alt つきの字を決める ASCII の字。ブラウザーの `keyCode` に合わせる。
+///
+/// `keyCode` は、英字のキーではいまの配列の英字、数字の段では US 配列の数字、ほかの記号のキーではいまの配列の記号、
+/// ラテン文字でない配列の英字の位置では US 配列の英字になる。これに合わせ、次の順で引く。
+///
+/// 1. [`Key::Char`] が ASCII の英字なら、それ（小文字にそろえる）。
+/// 2. 標準の配列の字が ASCII の数字なら、それ（AZERTY の `&` のキーは `1`）。
+/// 3. [`Key::Char`] が ASCII なら、それ（Dvorak の `;` のキーは `;`）。
+/// 4. 標準の配列の字が ASCII なら、それ（ロシア語配列の `с` のキーは `c`）。
+fn ascii_of(c: char, base_layout: Option<char>) -> Option<u8> {
+    let ascii = |c: char| u8::try_from(c).ok().filter(u8::is_ascii);
+    let key = ascii(c);
+    let base = base_layout.and_then(ascii);
+    key.filter(u8::is_ascii_alphabetic)
+        .map(|a| a.to_ascii_lowercase())
+        .or(base.filter(u8::is_ascii_digit))
+        .or(key)
+        .or(base)
+}
+
+/// Control だけのときの制御文字。
+fn control_byte(a: u8) -> Option<u8> {
+    Some(match a {
+        b'a'..=b'z' => a - 0x60,
+        b' ' => 0x00,
+        // ESC・FS・GS・RS・US
+        b'3'..=b'7' => a - b'3' + ESC,
+        b'8' => DEL,
+        b'[' => ESC,
+        b'\\' => 0x1C,
+        b']' => 0x1D,
+        _ => return None,
+    })
+}
+
+/// Alt（Control の有無を問わない）のとき、ESC の後に書く字。
+fn alt_byte(a: u8, ctrl: bool, shift: bool) -> Option<u8> {
+    match a {
+        // 数字と記号は、Control があっても制御文字にしない。Shift は US 配列の Shift の字。
+        b'0'..=b'9'
+        | b';'
+        | b'='
+        | b','
+        | b'-'
+        | b'.'
+        | b'/'
+        | b'`'
+        | b'['
+        | b'\\'
+        | b']'
+        | b'\'' => Some(if shift { us_shifted(a)? } else { a }),
+        b'a'..=b'z' if ctrl => Some(a - 0x60),
+        b'a'..=b'z' if shift => Some(a.to_ascii_uppercase()),
+        b'a'..=b'z' => Some(a),
+        b' ' => Some(if ctrl { 0x00 } else { b' ' }),
+        _ => None,
+    }
+}
+
+/// US 配列で Shift をかけた字。
+fn us_shifted(a: u8) -> Option<u8> {
+    Some(match a {
+        b'a'..=b'z' => a.to_ascii_uppercase(),
+        b'0'..=b'9' => b")!@#$%^&*("[usize::from(a - b'0')],
+        b';' => b':',
+        b'=' => b'+',
+        b',' => b'<',
+        b'-' => b'_',
+        b'.' => b'>',
+        b'/' => b'?',
+        b'`' => b'~',
+        b'[' => b'{',
+        b'\\' => b'|',
+        b']' => b'}',
+        b'\'' => b'"',
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::key::{AlternateKeys, ModifierKey};
+    use super::*;
+
+    const SHIFT: Modifiers = Modifiers::SHIFT;
+    const ALT: Modifiers = Modifiers::ALT;
+    const CTRL: Modifiers = Modifiers::CTRL;
+    const SUPER: Modifiers = Modifiers::SUPER;
+
+    fn legacy(event: KeyEvent<'_>, app: bool) -> Option<Vec<u8>> {
+        let mut out = b"x".to_vec();
+        let wrote = write_legacy(
+            &mut out,
+            &event,
+            LegacyOptions {
+                application_cursor_keys: app,
+            },
+        );
+        assert_eq!(wrote, out.len() > 1, "{event:?}");
+        wrote.then(|| out[1..].to_vec())
+    }
+
+    fn key(event: KeyEvent<'_>) -> Option<Vec<u8>> {
+        legacy(event, false)
+    }
+
+    fn with(k: Key, m: Modifiers) -> KeyEvent<'static> {
+        KeyEvent::press(k).with_modifiers(m)
+    }
+
+    fn char_with(c: char, m: Modifiers) -> KeyEvent<'static> {
+        with(Key::Char(c), m)
+    }
+
+    fn bytes(s: &str) -> Option<Vec<u8>> {
+        Some(s.as_bytes().to_vec())
+    }
+
+    /// `test/keyboard.test.ts` の「keys: Enter, Backspace, Tab, Esc」。
+    #[test]
+    fn enter_backspace_tab_esc() {
+        assert_eq!(key(KeyEvent::press(Key::Enter)), bytes("\r"));
+        assert_eq!(key(with(Key::Enter, ALT)), bytes("\x1b\r"));
+        assert_eq!(key(KeyEvent::press(Key::Backspace)), bytes("\x7f"));
+        assert_eq!(key(with(Key::Backspace, CTRL)), bytes("\x08"));
+        assert_eq!(key(with(Key::Backspace, ALT)), bytes("\x1b\x7f"));
+        assert_eq!(key(KeyEvent::press(Key::Tab)), bytes("\t"));
+        assert_eq!(key(with(Key::Tab, SHIFT)), bytes("\x1b[Z"));
+        assert_eq!(key(KeyEvent::press(Key::Escape)), bytes("\x1b"));
+        assert_eq!(key(with(Key::Escape, ALT)), bytes("\x1b\x1b"));
+    }
+
+    /// 同「keys: arrows switch between CSI and SS3 with the cursor key mode」。
+    #[test]
+    fn arrows() {
+        for (k, l) in [
+            (Key::Up, "A"),
+            (Key::Down, "B"),
+            (Key::Right, "C"),
+            (Key::Left, "D"),
+        ] {
+            assert_eq!(key(KeyEvent::press(k)), bytes(&format!("\x1b[{l}")));
+            assert_eq!(
+                legacy(KeyEvent::press(k), true),
+                bytes(&format!("\x1bO{l}"))
+            );
+            assert_eq!(legacy(with(k, SHIFT), true), bytes(&format!("\x1b[1;2{l}")));
+            assert_eq!(key(with(k, ALT)), bytes(&format!("\x1b[1;3{l}")));
+            assert_eq!(key(with(k, CTRL)), bytes(&format!("\x1b[1;5{l}")));
+            assert_eq!(key(with(k, SHIFT | CTRL)), bytes(&format!("\x1b[1;6{l}")));
+            assert_eq!(key(with(k, SUPER)), None);
+        }
+    }
+
+    /// 同「keys: Home, End, Insert, Delete, PageUp, PageDown」。
+    #[test]
+    fn editing_keys() {
+        assert_eq!(key(KeyEvent::press(Key::Home)), bytes("\x1b[H"));
+        assert_eq!(legacy(KeyEvent::press(Key::Home), true), bytes("\x1bOH"));
+        assert_eq!(key(with(Key::Home, CTRL)), bytes("\x1b[1;5H"));
+        assert_eq!(key(KeyEvent::press(Key::End)), bytes("\x1b[F"));
+        assert_eq!(legacy(KeyEvent::press(Key::End), true), bytes("\x1bOF"));
+        assert_eq!(key(with(Key::End, SHIFT)), bytes("\x1b[1;2F"));
+        assert_eq!(key(KeyEvent::press(Key::Insert)), bytes("\x1b[2~"));
+        assert_eq!(key(with(Key::Insert, SHIFT)), None);
+        assert_eq!(key(with(Key::Insert, CTRL)), None);
+        assert_eq!(key(with(Key::Insert, ALT)), bytes("\x1b[2~"));
+        assert_eq!(key(KeyEvent::press(Key::Delete)), bytes("\x1b[3~"));
+        assert_eq!(key(with(Key::Delete, ALT)), bytes("\x1b[3;3~"));
+        assert_eq!(key(KeyEvent::press(Key::PageUp)), bytes("\x1b[5~"));
+        assert_eq!(key(KeyEvent::press(Key::PageDown)), bytes("\x1b[6~"));
+        assert_eq!(key(with(Key::PageUp, CTRL)), bytes("\x1b[5;5~"));
+        assert_eq!(key(with(Key::PageDown, CTRL)), bytes("\x1b[6;5~"));
+        assert_eq!(key(with(Key::PageUp, ALT)), bytes("\x1b[5~"));
+        // Shift+PageUp・PageDown は画面のスクロール（呼ぶ側）なので送らない。
+        assert_eq!(key(with(Key::PageUp, SHIFT)), None);
+        assert_eq!(key(with(Key::PageDown, SHIFT)), None);
+        // Super つきの Home・Delete は修飾キーの値 9 で書く。
+        assert_eq!(key(with(Key::Home, SUPER)), bytes("\x1b[1;9H"));
+        assert_eq!(key(with(Key::Delete, SUPER)), bytes("\x1b[3;9~"));
+    }
+
+    /// 同「keys: F1 to F12, with and without modifiers」。
+    #[test]
+    fn function_keys() {
+        let plain = [
+            "OP", "OQ", "OR", "OS", "[15~", "[17~", "[18~", "[19~", "[20~", "[21~", "[23~", "[24~",
+        ];
+        let shifted = [
+            "[1;2P", "[1;2Q", "[1;2R", "[1;2S", "[15;2~", "[17;2~", "[18;2~", "[19;2~", "[20;2~",
+            "[21;2~", "[23;2~", "[24;2~",
+        ];
+        for (i, (p, s)) in plain.iter().zip(shifted).enumerate() {
+            let f = Key::Function(FunctionKey::ALL[i]);
+            assert_eq!(key(KeyEvent::press(f)), bytes(&format!("\x1b{p}")));
+            // F1〜F4 は DECCKM に依らず SS3。
+            assert_eq!(legacy(KeyEvent::press(f), true), bytes(&format!("\x1b{p}")));
+            assert_eq!(key(with(f, SHIFT)), bytes(&format!("\x1b{s}")));
+        }
+        assert_eq!(
+            key(with(Key::Function(FunctionKey::F1), CTRL | ALT)),
+            bytes("\x1b[1;7P")
+        );
+        assert_eq!(
+            key(with(Key::Function(FunctionKey::F5), CTRL)),
+            bytes("\x1b[15;5~")
+        );
+        for f in &FunctionKey::ALL[12..] {
+            assert_eq!(key(KeyEvent::press(Key::Function(*f))), None);
+        }
+    }
+
+    /// 同「keys: Ctrl + letter, Alt as an ESC prefix, plain characters」。
+    #[test]
+    fn control_alt_and_plain_characters() {
+        assert_eq!(key(char_with('a', CTRL)), bytes("\x01"));
+        assert_eq!(key(char_with('c', CTRL)), bytes("\x03"));
+        assert_eq!(key(char_with('z', CTRL)), bytes("\x1a"));
+        assert_eq!(key(char_with(' ', CTRL)), bytes("\0"));
+        assert_eq!(key(char_with('3', CTRL)), bytes("\x1b"));
+        assert_eq!(key(char_with('4', CTRL)), bytes("\x1c"));
+        assert_eq!(key(char_with('5', CTRL)), bytes("\x1d"));
+        assert_eq!(key(char_with('6', CTRL)), bytes("\x1e"));
+        assert_eq!(key(char_with('7', CTRL)), bytes("\x1f"));
+        assert_eq!(key(char_with('8', CTRL)), bytes("\x7f"));
+        assert_eq!(key(char_with('[', CTRL)), bytes("\x1b"));
+        assert_eq!(key(char_with('\\', CTRL)), bytes("\x1c"));
+        assert_eq!(key(char_with(']', CTRL)), bytes("\x1d"));
+        assert_eq!(
+            key(char_with('2', CTRL | SHIFT).with_alternates(AlternateKeys::NONE.with_shifted('@'))),
+            bytes("\0")
+        );
+        assert_eq!(
+            key(char_with('-', CTRL | SHIFT).with_alternates(AlternateKeys::NONE.with_shifted('_'))),
+            bytes("\x1f")
+        );
+        // Shift をかけた字が無ければ、US 配列の Shift の字で決める。
+        assert_eq!(key(char_with('-', CTRL | SHIFT)), bytes("\x1f"));
+        assert_eq!(key(char_with('a', ALT)), bytes("\x1ba"));
+        assert_eq!(key(char_with('a', ALT | SHIFT)), bytes("\x1bA"));
+        assert_eq!(key(char_with('a', ALT | CTRL)), bytes("\x1b\x01"));
+        assert_eq!(key(char_with(' ', ALT)), bytes("\x1b "));
+        assert_eq!(key(char_with('1', ALT)), bytes("\x1b1"));
+        assert_eq!(key(char_with('1', ALT | SHIFT)), bytes("\x1b!"));
+        assert_eq!(key(char_with('.', ALT)), bytes("\x1b."));
+        assert_eq!(
+            key(KeyEvent::press(Key::Char('a')).with_text("a")),
+            bytes("a")
+        );
+        assert_eq!(key(char_with('a', SHIFT).with_text("A")), bytes("A"));
+        assert_eq!(
+            key(KeyEvent::press(Key::Char('1')).with_text("1")),
+            bytes("1")
+        );
+        // 1 字にならないキー（Num Lock、修飾キー単独）は送らない。
+        assert_eq!(key(KeyEvent::press(Key::NumLock)), None);
+        assert_eq!(
+            key(with(Key::Modifier(ModifierKey::LeftShift), SHIFT)),
+            None
+        );
+    }
+
+    /// `test/keyboard.test.ts` に無い組み合わせ。期待値は、いまの `src/keyboard.ts` に、ブラウザーが返す `keyCode` を
+    /// 渡したときのもの。
+    #[test]
+    fn control_alt_characters_by_key_code() {
+        // Control+Alt の空白と数字（数字と記号は Control があっても制御文字にしない）。
+        assert_eq!(key(char_with(' ', CTRL | ALT)), bytes("\x1b\0"));
+        assert_eq!(key(char_with('1', CTRL | ALT)), bytes("\x1b1"));
+        assert_eq!(key(char_with('1', CTRL | ALT | SHIFT)), bytes("\x1b!"));
+        assert_eq!(key(char_with('[', CTRL | ALT)), bytes("\x1b["));
+        // ロシア語配列の `с` のキー（keyCode 67）。
+        let cyrillic = |m| {
+            char_with('с', m)
+                .with_alternates(AlternateKeys::NONE.with_shifted('С').with_base_layout('c'))
+        };
+        assert_eq!(key(cyrillic(CTRL)), bytes("\x03"));
+        assert_eq!(key(cyrillic(ALT)), bytes("\x1bc"));
+        assert_eq!(key(cyrillic(ALT | SHIFT)), bytes("\x1bC"));
+        // AZERTY の `&` のキー（数字の段の 1、keyCode 49）と `-` のキー（keyCode 54）。
+        let azerty = |c, base, m| {
+            char_with(c, m).with_alternates(AlternateKeys::NONE.with_base_layout(base))
+        };
+        assert_eq!(key(azerty('&', '1', ALT)), bytes("\x1b1"));
+        assert_eq!(key(azerty('&', '1', CTRL)), None);
+        assert_eq!(key(azerty('-', '6', CTRL)), bytes("\x1e"));
+        // AZERTY の `,` のキー（US 配列の `m` の位置、keyCode 188）。
+        assert_eq!(key(azerty(',', 'm', CTRL)), None);
+        assert_eq!(key(azerty(',', 'm', ALT)), bytes("\x1b,"));
+        // AZERTY の英字は配列に従う（`a` のキーは US 配列の `q` の位置、keyCode 65）。
+        assert_eq!(key(azerty('a', 'q', CTRL)), bytes("\x01"));
+        // Dvorak の `;` のキー（US 配列の `z` の位置、keyCode 186）と `[` のキー（`-` の位置、keyCode 219）。
+        assert_eq!(key(azerty(';', 'z', CTRL)), None);
+        assert_eq!(key(azerty('[', '-', CTRL)), bytes("\x1b"));
+        assert_eq!(key(azerty(',', 'w', CTRL)), None);
+    }
+
+    /// xterm.js が送らない、字のキーの組み合わせ。
+    #[test]
+    fn characters_not_sent() {
+        assert_eq!(key(char_with('a', SUPER).with_text("a")), None);
+        assert_eq!(key(char_with('a', ALT | SUPER)), None);
+        assert_eq!(key(char_with('1', CTRL)), None);
+        assert_eq!(key(char_with('a', CTRL | SHIFT)), None);
+        assert_eq!(key(char_with('é', ALT)), None);
+        assert_eq!(key(KeyEvent::press(Key::Char('a'))), None);
+    }
+
+    /// テンキー。数字と記号は修飾キーが無いか Shift だけのときの字、移動キーと Enter は本体側の同じキー。
+    #[test]
+    fn keypad() {
+        let five = KeyEvent::press(Key::Keypad(KeypadKey::Digit5)).with_text("5");
+        assert_eq!(key(five), bytes("5"));
+        assert_eq!(key(five.with_modifiers(CTRL)), None);
+        assert_eq!(key(five.with_modifiers(ALT)), None);
+        assert_eq!(
+            key(KeyEvent::press(Key::Keypad(KeypadKey::Enter))),
+            bytes("\r")
+        );
+        assert_eq!(
+            legacy(KeyEvent::press(Key::Keypad(KeypadKey::Left)), true),
+            bytes("\x1bOD")
+        );
+        assert_eq!(
+            key(KeyEvent::press(Key::Keypad(KeypadKey::End))),
+            bytes("\x1b[F")
+        );
+        assert_eq!(key(KeyEvent::press(Key::Keypad(KeypadKey::Begin))), None);
+    }
+
+    /// 押す・繰り返し・離す。
+    #[test]
+    fn event_kinds() {
+        let up = KeyEvent::press(Key::Up);
+        assert_eq!(key(up.with_kind(KeyEventKind::Repeat)), bytes("\x1b[A"));
+        assert_eq!(key(up.with_kind(KeyEventKind::Release)), None);
+        let a = KeyEvent::press(Key::Char('a')).with_text("a");
+        assert_eq!(key(a.with_kind(KeyEventKind::Repeat)), bytes("a"));
+        assert_eq!(key(a.with_kind(KeyEventKind::Release)), None);
+    }
+
+    /// 修飾キーのうち、Hyper・Meta とロックの状態は従来の形式に無いので落とす。
+    #[test]
+    fn extra_modifiers_are_dropped() {
+        let m = Modifiers::HYPER | Modifiers::META | Modifiers::CAPS_LOCK | Modifiers::NUM_LOCK;
+        assert_eq!(key(with(Key::Up, m)), bytes("\x1b[A"));
+        assert_eq!(key(with(Key::Up, m | CTRL)), bytes("\x1b[1;5A"));
+        assert_eq!(key(char_with('a', m | CTRL)), bytes("\x01"));
+    }
+
+    /// どのキーか分からない字（IME の確定など）は、修飾キーが無いか Shift だけなら字をそのまま書く。
+    #[test]
+    fn unidentified_text() {
+        assert_eq!(key(KeyEvent::text_input("日本語")), bytes("日本語"));
+        assert_eq!(key(KeyEvent::text_input("")), None);
+        assert_eq!(key(KeyEvent::text_input("x").with_modifiers(CTRL)), None);
+        // 空白や、2 つ以上のコードポイントの字もそのまま書く。
+        assert_eq!(
+            key(KeyEvent::press(Key::Char(' ')).with_text(" ")),
+            bytes(" ")
+        );
+        assert_eq!(
+            key(KeyEvent::press(Key::Char('´')).with_text("´´")),
+            bytes("´´")
+        );
+    }
+}

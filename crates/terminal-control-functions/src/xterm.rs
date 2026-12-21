@@ -262,6 +262,85 @@ pub const MOUSE_MOTION: u32 = 32;
 /// 既定の書き方（`CSI M Cb Cx Cy`）で、Cb・Cx・Cy のそれぞれに足す数。足した値を 1 バイトで書く。
 pub const MOUSE_OFFSET: u32 = 32;
 
+byte_enum! {
+    /// キーの送り方（ctlseqs の「PC-Style Function Keys」）のうち、`SS3 final` か `CSI 1 ; m final` で送るキーの終端。
+    ///
+    /// 矢印・Home・End は、修飾キーが無ければアプリケーションカーソルキー（DECCKM）で `SS3 final`、
+    /// そうでなければ `CSI final`。F1〜F4 は、修飾キーが無ければ `SS3 final`。修飾キーがあれば、どれも
+    /// `CSI 1 ; m final`（m は [`KEY_MODIFIER_OFFSET`] と修飾キーの値の和）。SS3 は [`crate::ecma48::SS3`]。
+    pub enum CursorKey {
+        /// `A`。上矢印。
+        Up = b'A',
+        /// `B`。下矢印。
+        Down = b'B',
+        /// `C`。右矢印。
+        Right = b'C',
+        /// `D`。左矢印。
+        Left = b'D',
+        /// `H`。Home。
+        Home = b'H',
+        /// `F`。End。
+        End = b'F',
+        /// `P`。F1。
+        F1 = b'P',
+        /// `Q`。F2。
+        F2 = b'Q',
+        /// `R`。F3。
+        F3 = b'R',
+        /// `S`。F4。
+        F4 = b'S',
+    }
+}
+
+number_enum! {
+    /// キーの送り方（ctlseqs の「PC-Style Function Keys」）のうち、`CSI n ~` で送るキーの n。
+    ///
+    /// 修飾キーがあれば `CSI n ; m ~`（m は [`KEY_MODIFIER_OFFSET`] と修飾キーの値の和）。終端は [`TILDE_KEY_FINAL`]。
+    pub enum TildeKey {
+        /// 2。Insert。
+        Insert = 2,
+        /// 3。Delete。
+        Delete = 3,
+        /// 5。Page Up。
+        PageUp = 5,
+        /// 6。Page Down。
+        PageDown = 6,
+        /// 15。F5。
+        F5 = 15,
+        /// 17。F6。
+        F6 = 17,
+        /// 18。F7。
+        F7 = 18,
+        /// 19。F8。
+        F8 = 19,
+        /// 20。F9。
+        F9 = 20,
+        /// 21。F10。
+        F10 = 21,
+        /// 23。F11。
+        F11 = 23,
+        /// 24。F12。
+        F12 = 24,
+    }
+}
+
+/// [`TildeKey`] の終端。
+pub const TILDE_KEY_FINAL: u8 = b'~';
+
+/// Shift+Tab の終端（`CSI Z`）。
+pub const BACK_TAB_FINAL: u8 = b'Z';
+
+/// キーの修飾キーの値 shift。送る値は、修飾キーの値の和に [`KEY_MODIFIER_OFFSET`] を足したもの。
+pub const KEY_MODIFIER_SHIFT: u32 = 1;
+/// キーの修飾キーの値 alt。
+pub const KEY_MODIFIER_ALT: u32 = 2;
+/// キーの修飾キーの値 control。
+pub const KEY_MODIFIER_CONTROL: u32 = 4;
+/// キーの修飾キーの値 meta。
+pub const KEY_MODIFIER_META: u32 = 8;
+/// キーの修飾キーの値の和に足す数。
+pub const KEY_MODIFIER_OFFSET: u32 = 1;
+
 /// 端末が送る、端末の外の入力の報告のうち、xterm の ctlseqs が決めたもの（ボタン番号は [`MouseButton`]）。
 ///
 /// 受け取る制御機能とキーが重なる（マウスの既定の報告の `CSI M` は DL）ので、`from_key` は持たない。
@@ -434,6 +513,45 @@ mod tests {
             163
         );
     }
+    /// ctlseqs の「PC-Style Function Keys」の表と照らす。
+    #[test]
+    fn pc_style_function_keys() {
+        let cursor = [
+            (CursorKey::Up, b'A'),
+            (CursorKey::Down, b'B'),
+            (CursorKey::Right, b'C'),
+            (CursorKey::Left, b'D'),
+            (CursorKey::Home, b'H'),
+            (CursorKey::End, b'F'),
+            (CursorKey::F1, b'P'),
+            (CursorKey::F2, b'Q'),
+            (CursorKey::F3, b'R'),
+            (CursorKey::F4, b'S'),
+        ];
+        for (key, byte) in cursor {
+            assert_eq!(u8::from(key), byte);
+            assert_eq!(CursorKey::try_from(byte), Ok(key));
+        }
+        for b in 0u8..=255 {
+            assert_eq!(CursorKey::try_from(b).is_ok(), b"ABCDHFPQRS".contains(&b));
+        }
+        check_numbers::<TildeKey>(&[2, 3, 5, 6, 15, 17, 18, 19, 20, 21, 23, 24]);
+        assert_eq!(u32::from(TildeKey::F5), 15);
+        assert_eq!(u32::from(TildeKey::F11), 23);
+        assert_eq!(TILDE_KEY_FINAL, b'~');
+        assert_eq!(BACK_TAB_FINAL, b'Z');
+        assert_eq!(
+            [
+                KEY_MODIFIER_SHIFT,
+                KEY_MODIFIER_ALT,
+                KEY_MODIFIER_CONTROL,
+                KEY_MODIFIER_META,
+                KEY_MODIFIER_OFFSET
+            ],
+            [1, 2, 4, 8, 1]
+        );
+    }
+
     #[test]
     fn mouse_report_keys() {
         assert_eq!(Report::Mouse.key(), CsiKey::new(None, None, b'M'));
