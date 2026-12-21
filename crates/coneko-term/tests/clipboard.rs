@@ -1,0 +1,256 @@
+//! クリップボード（xterm の OSC 52・kitty の OSC 5522）の結合テスト。公開 API（[`Terminal::write`] と
+//! `clipboard_*_reply` のメソッド、イベント、PTY への出力）だけを使う。
+//!
+//! 組み立て・上限・場所の選び方は、それぞれの型を直に動かす単体テスト
+//! （`src/terminal/transfer/clipboard/osc52_tests.rs`・`osc5522_tests.rs`）で検査する。ここに置くのは、
+//! 端末への入力から呼ぶ側の答えまでを通さないと検査できないものに限る。各テストの頭のコメントに、
+//! ここに置く理由を書く。
+
+use coneko_term::terminal::{
+    ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWriteError,
+};
+use coneko_term::{Event, Terminal};
+use coneko_term_codec::support::base64;
+
+fn term() -> Terminal {
+    Terminal::new(5, 20)
+}
+
+fn events(t: &mut Terminal, input: &str) -> Vec<Event> {
+    t.write(input.as_bytes());
+    t.take_events()
+}
+
+fn b64(s: &str) -> String {
+    base64::encode(s.as_bytes())
+}
+
+fn text(data: &[u8]) -> ClipboardItem {
+    ClipboardItem {
+        mime: "text/plain".into(),
+        data: data.to_vec(),
+    }
+}
+
+/// OSC 5522 の書き込みを、イベントから呼ぶ側の答えまで通す。`id` が答えの返事に戻ることを確かめる。
+#[test]
+fn osc5522_write_is_answered_with_its_id() {
+    let mut t = term();
+    let ev = events(
+        &mut t,
+        &format!(
+            "\x1b]5522;type=write:id=w1\x1b\\\
+             \x1b]5522;type=wdata:mime={};{}\x1b\\\
+             \x1b]5522;type=wdata\x1b\\",
+            b64("text/plain"),
+            b64("hi")
+        ),
+    );
+    let [Event::ClipboardWrite(w)] = ev.as_slice() else {
+        panic!("expected one write, got {ev:?}");
+    };
+    assert_eq!(w.items, vec![text(b"hi")]);
+    assert!(t.take_output().is_empty());
+    let id = w.id.clone();
+    t.clipboard_write_reply(&id, Ok(()));
+    t.clipboard_write_reply(&id, Err(ClipboardWriteError::Eperm));
+    assert_eq!(
+        t.take_output(),
+        b"\x1b]5522;type=write:status=DONE:id=w1\x1b\\\
+          \x1b]5522;type=write:status=EPERM:id=w1\x1b\\"
+    );
+}
+
+/// 不正な書き込みへの端末自身の返事が、イベントを出さずに PTY への出力に届くこと（返事の出口を通す）。
+#[test]
+fn invalid_osc5522_write_is_answered_by_the_terminal() {
+    let mut t = term();
+    let ev = events(
+        &mut t,
+        &format!(
+            "\x1b]5522;type=write:id=w\x1b\\\
+             \x1b]5522;type=wdata:mime={};!!!!\x1b\\\
+             \x1b]5522;type=wdata\x1b\\",
+            b64("text/plain")
+        ),
+    );
+    assert!(ev.is_empty());
+    assert_eq!(
+        t.take_output(),
+        b"\x1b]5522;type=write:status=EINVAL:id=w\x1b\\"
+    );
+}
+
+/// OSC 5522 の読み取りの頼みに、3 つの答えのメソッドがそれぞれ OSC 5522 の形で返すこと。
+#[test]
+fn osc5522_reads_are_answered_in_the_osc5522_form() {
+    let mut t = term();
+    let ev = events(
+        &mut t,
+        &format!("\x1b]5522;type=read:id=r;{}\x1b\\", b64("text/plain")),
+    );
+    assert_eq!(
+        ev,
+        vec![Event::ClipboardRead {
+            id: "r".into(),
+            location: ClipboardLocation::Clipboard,
+            request: ClipboardReadRequest::Mimes(vec!["text/plain".into()]),
+        }]
+    );
+    t.clipboard_read_reply_data("r", &[text(b"hi")]);
+    assert_eq!(
+        t.take_output(),
+        format!(
+            "\x1b]5522;type=read:status=OK:id=r\x1b\\\
+             \x1b]5522;type=read:status=DATA:mime={}:id=r;aGk=\x1b\\\
+             \x1b]5522;type=read:status=DONE:id=r\x1b\\",
+            b64("text/plain")
+        )
+        .into_bytes()
+    );
+    t.clipboard_read_reply_types("r", &["text/plain".into()]);
+    assert_eq!(
+        t.take_output(),
+        format!(
+            "\x1b]5522;type=read:status=OK:id=r\x1b\\\
+             \x1b]5522;type=read:status=DATA:mime=Lg==:id=r;{}\x1b\\\
+             \x1b]5522;type=read:status=DONE:id=r\x1b\\",
+            b64("text/plain")
+        )
+        .into_bytes()
+    );
+    t.clipboard_read_reply_error("r", ClipboardReadError::Eperm);
+    assert_eq!(
+        t.take_output(),
+        b"\x1b]5522;type=read:status=EPERM:id=r\x1b\\"
+    );
+}
+
+/// OSC 52 の書き込みは `text/plain` のイベントになり、呼ぶ側が答えても何も出さないこと（`id` で
+/// OSC 52 と見分ける共通側の振り分けを通す）。
+#[test]
+fn osc52_write_becomes_a_text_plain_clipboard_write() {
+    let mut t = term();
+    let ev = events(&mut t, "\x1b]52;c;aGVsbG8g5pel5pys\x07");
+    let [Event::ClipboardWrite(w)] = ev.as_slice() else {
+        panic!("expected one write, got {ev:?}");
+    };
+    assert_eq!(w.location, ClipboardLocation::Clipboard);
+    assert_eq!(w.items, vec![text("hello 日本".as_bytes())]);
+    let id = w.id.clone();
+    t.clipboard_write_reply(&id, Ok(()));
+    t.clipboard_write_reply(&id, Err(ClipboardWriteError::Enosys));
+    assert_eq!(t.take_output(), b"");
+}
+
+/// OSC 52 の読み取りに、頼みと同じ場所と終わりの字で、`text/plain` の項目だけを入れて 1 度だけ答えること。
+#[test]
+fn osc52_read_is_answered_in_the_osc52_form() {
+    let mut t = term();
+    let ev = events(&mut t, "\x1b]52;c;?\x07");
+    let [Event::ClipboardRead {
+        id,
+        location,
+        request,
+    }] = ev.as_slice()
+    else {
+        panic!("expected one read, got {ev:?}");
+    };
+    assert_eq!(*location, ClipboardLocation::Clipboard);
+    assert_eq!(
+        *request,
+        ClipboardReadRequest::Mimes(vec!["text/plain".into()])
+    );
+    let id = id.clone();
+    t.clipboard_read_reply_data(
+        &id,
+        &[
+            ClipboardItem {
+                mime: "image/png".into(),
+                data: vec![1, 2],
+            },
+            ClipboardItem {
+                mime: "text/plain;charset=utf-8".into(),
+                data: b"ab".to_vec(),
+            },
+        ],
+    );
+    assert_eq!(t.take_output(), b"\x1b]52;c;YWI=\x07");
+    t.clipboard_read_reply_data(&id, &[text(b"x")]);
+    assert_eq!(t.take_output(), b"");
+}
+
+/// OSC 52 の読み取りを断った・失敗した・一覧で答えた・テキストが無いときは、どのメソッドでも中身の無い
+/// OSC 52 の返事になること。扱わない場所の読み取りには、イベントを出さず端末が答えること。
+#[test]
+fn osc52_refused_or_empty_reads_get_an_empty_reply() {
+    let mut t = term();
+    for e in [
+        ClipboardReadError::Eperm,
+        ClipboardReadError::Ebusy,
+        ClipboardReadError::Enosys,
+    ] {
+        let ev = events(&mut t, "\x1b]52;p;?\x1b\\");
+        let [Event::ClipboardRead { id, location, .. }] = ev.as_slice() else {
+            panic!("{ev:?}");
+        };
+        assert_eq!(*location, ClipboardLocation::Primary);
+        let id = id.clone();
+        t.clipboard_read_reply_error(&id, e);
+        assert_eq!(t.take_output(), b"\x1b]52;p;\x1b\\");
+    }
+    let read_id = |t: &mut Terminal| match events(t, "\x1b]52;;?\x07").as_slice() {
+        [Event::ClipboardRead { id, .. }] => id.clone(),
+        other => panic!("{other:?}"),
+    };
+    let id = read_id(&mut t);
+    t.clipboard_read_reply_data(&id, &[]);
+    assert_eq!(t.take_output(), b"\x1b]52;c;\x07");
+    let id = read_id(&mut t);
+    t.clipboard_read_reply_types(&id, &["text/plain".into()]);
+    assert_eq!(t.take_output(), b"\x1b]52;c;\x07");
+    // cut buffer だけの読み取りは、イベントにせず中身の無い返事。
+    assert!(events(&mut t, "\x1b]52;0;?\x07").is_empty());
+    assert_eq!(t.take_output(), b"\x1b]52;0;\x07");
+}
+
+/// OSC 52 の読み取りを待っていても、OSC 5522 の `id` への答えは OSC 5522 の形のままであること。
+#[test]
+fn osc5522_replies_are_unchanged_while_an_osc52_read_waits() {
+    let mut t = term();
+    t.write(b"\x1b]52;c;?\x07");
+    t.take_events();
+    t.clipboard_read_reply_error("r", ClipboardReadError::Eperm);
+    assert_eq!(
+        t.take_output(),
+        b"\x1b]5522;type=read:status=EPERM:id=r\x1b\\"
+    );
+}
+
+/// 端末のリセット（RIS）で、組み立て中の書き込みと答えを待つ読み取りを捨てること。
+#[test]
+fn reset_drops_pending_writes_and_reads() {
+    let mut t = term();
+    let ev = events(&mut t, "\x1b]52;c;?\x07\x1b]5522;type=write\x1b\\");
+    let [Event::ClipboardRead { id, .. }] = ev.as_slice() else {
+        panic!("{ev:?}");
+    };
+    let id = id.clone();
+    t.write(b"\x1bc");
+    t.take_events();
+    t.write(b"\x1b]5522;type=wdata\x1b\\");
+    assert!(t.take_events().is_empty());
+    t.clipboard_read_reply_data(&id, &[text(b"x")]);
+    assert_eq!(t.take_output(), b"");
+}
+
+/// DECRQM がモード 5522（貼り付けのイベント）を知っていること。モードは端末の状態を通して見る。
+#[test]
+fn mode_5522_is_known_to_decrqm() {
+    let mut t = term();
+    t.write(b"\x1b[?5522$p");
+    assert_eq!(t.take_output(), b"\x1b[?5522;2$y");
+    t.write(b"\x1b[?5522h\x1b[?5522$p");
+    assert!(t.modes().clipboard_paste_events);
+    assert_eq!(t.take_output(), b"\x1b[?5522;1$y");
+}
