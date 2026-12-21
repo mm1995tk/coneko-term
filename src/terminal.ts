@@ -818,6 +818,10 @@ const WHEEL_GESTURE_GAP_MS = 150;
 const WHEEL_SWITCH_RATIO = 2;
 /** 「反対の軸がはっきり大きい」イベントがこの回数続けて来たら、軸を切り替える。 */
 const WHEEL_SWITCH_COUNT = 3;
+/** `wheel_action`・`report_wheel`（Rust 本体の `WheelAction`）の番号: 端末もホストも扱わない。 */
+const WHEEL_NONE = 0;
+/** 同じく: 履歴の表示位置をホストが動かす（主画面で、マウスの報告が無効な縦の操作）。 */
+const WHEEL_SCROLLBACK = 3;
 const DEFAULT_FONT_FAMILY = "monospace";
 const DEFAULT_FONT_SIZE = 15;
 
@@ -2858,10 +2862,14 @@ export class Terminal {
   /**
    * ホイールのイベントを渡す。`open` した要素は、自分で DOM のイベントを受けて、これを呼ぶ。
    *
+   * 報告するか矢印キーにするか（端末のモードによる判断）とバイト列は、Rust 本体（`Terminal::report_wheel`）が
+   * 決める。ここは、ピクセルから行・列の数への換算と端数、軸の固定、履歴の表示位置を受け持つ。
+   *
    * - マウスの報告が有効なら、動かした行の数だけホイールとして報告する（1 行に満たない動きは
    *   次に回す。Shift つきでも報告する）。
    * - 代替画面でマウスの報告が無効なら、動かした行の数だけ上下の矢印キーを送る
-   *   （アプリケーションカーソルキーなら `ESC O A`、そうでなければ `ESC [ A`）。
+   *   （アプリケーションカーソルキーなら `ESC O A`、そうでなければ `ESC [ A`。kitty keyboard protocol の
+   *   フラグがあっても変わらない）。
    * - 通常の画面なら、表示位置を動かす。
    *
    * 何もしないのは、報告が無効で軸が横のとき、軸が縦で `deltaY` が 0 のとき、報告が無効で Shift つきの縦のとき。ブラウザーの既定の動きを
@@ -2879,31 +2887,27 @@ export class Terminal {
     const dx = ev.deltaX ?? 0;
     if (ev.deltaY === 0 && dx === 0) return false;
     const axis = this.wheelAxis(dx, ev.deltaY, ev.time ?? performance.now());
-    const reporting = this.core.mouse_reporting();
-    if (axis === "x") {
-      // 報告が無ければ、横には送る先が無い。ブラウザーの既定に任せる。
-      if (!reporting) return false;
-      this.reportWheel(ev, dx < 0 ? 8 : 9, this.wheelCols(ev, dx));
+    if (axis === "y" && ev.deltaY === 0) return false;
+    const button = axis === "x" ? (dx < 0 ? 8 : 9) : ev.deltaY < 0 ? 6 : 7;
+    // 行（列）の数を数える前に扱いを聞く。扱わない操作で端数を持ち越さないため。
+    const action = this.core.wheel_action(button, ev.shiftKey === true);
+    if (action === WHEEL_NONE) return false;
+    if (action === WHEEL_SCROLLBACK) {
+      const lines = ev.shiftKey ? 0 : this.wheelLines(ev);
+      if (this.scrollbackLength === 0) return false;
+      if (lines !== 0) this.scrollLines(lines);
       return true;
     }
-    if (ev.deltaY === 0) return false;
-    const up = ev.deltaY < 0;
-    if (reporting) {
-      // Shift つきでも報告するので、Shift は行の数に影響させない。
-      this.reportWheel(ev, up ? 6 : 7, this.wheelLines(ev));
-      return true;
-    }
-    const lines = ev.shiftKey ? 0 : this.wheelLines(ev);
-    if (this.core.is_alt_screen()) {
-      if (lines === 0) return false;
-      const key = up ? "A" : "B";
-      const seq = (this.core.application_cursor_keys() ? "\x1bO" : "\x1b[") + key;
-      this.input(seq.repeat(Math.abs(lines)));
-      return true;
-    }
-    if (this.scrollbackLength === 0) return false;
-    if (lines !== 0) this.scrollLines(lines);
-    return true;
+    // 報告は Shift つきでもするので、Shift は数に影響させない。
+    const n = Math.abs(axis === "x" ? this.wheelCols(ev, dx) : this.wheelLines(ev));
+    const col = clamp(Math.trunc(ev.col ?? 0), 0, this.cols - 1);
+    const row = clamp(Math.trunc(ev.row ?? 0), 0, this.rows - 1);
+    const x = Math.max(0, Math.floor(ev.x ?? 0));
+    const y = Math.max(0, Math.floor(ev.y ?? 0));
+    const mods = (ev.shiftKey ? 1 : 0) | (ev.altKey ? 2 : 0) | (ev.ctrlKey ? 4 : 0);
+    const done = this.core.report_wheel(button, n, col, row, x, y, mods);
+    this.flush();
+    return done !== WHEEL_NONE;
   }
 
   /**
@@ -2935,20 +2939,6 @@ export class Terminal {
       }
     }
     return this.wheelGesture!.axis;
-  }
-
-  /** ホイールを、`n` 回（符号は見ない）、`button`（6〜9）として報告する。 */
-  private reportWheel(ev: WheelInput, button: number, n: number): void {
-    const col = clamp(Math.trunc(ev.col ?? 0), 0, this.cols - 1);
-    const row = clamp(Math.trunc(ev.row ?? 0), 0, this.rows - 1);
-    const x = Math.max(0, Math.floor(ev.x ?? 0));
-    const y = Math.max(0, Math.floor(ev.y ?? 0));
-    const mods = (ev.shiftKey ? 1 : 0) | (ev.altKey ? 2 : 0) | (ev.ctrlKey ? 4 : 0);
-    let sent = false;
-    for (let i = 0; i < Math.abs(n); i++) {
-      sent = this.core.report_mouse(button, 0, col, row, x, y, mods) || sent;
-    }
-    if (sent) this.flush();
   }
 
   /** 横のホイールが動かす列の数（左が負）。`wheelLines` と同じ式で、セルの幅を使う。 */

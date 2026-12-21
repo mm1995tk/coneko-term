@@ -251,6 +251,67 @@ test("wheel: on the alternate screen, mouse reporting wins over arrow keys", asy
   t.dispose();
 });
 
+test("wheel: mouse reporting wins in every direction, on both screens", async () => {
+  for (const setup of ["\x1b[?1000h\x1b[?1006h", "\x1b[?1049h\x1b[?1000h\x1b[?1006h"]) {
+    const t = new Terminal({ cols: 20, rows: 5 });
+    const box = collect(t);
+    await write(t, setup);
+    assert.equal(t.handleWheel({ deltaY: -2, deltaMode: 1, col: 3, row: 2 }), true);
+    assert.equal(t.handleWheel({ deltaY: 0, deltaX: 1, deltaMode: 1, col: 3, row: 2, time: 1000 }), true);
+    // 横の動きは一続きの動きの間、軸を固定するので、間を空けて左へ
+    assert.equal(t.handleWheel({ deltaY: 0, deltaX: -1, deltaMode: 1, col: 3, row: 2, time: 2000 }), true);
+    // 1 つのイベントが 1 回の onData になる
+    assert.deepEqual(box.out, [
+      "\x1b[<64;4;3M\x1b[<64;4;3M",
+      "\x1b[<67;4;3M",
+      "\x1b[<66;4;3M",
+    ]);
+    t.dispose();
+  }
+});
+
+test("wheel: kitty keyboard flags do not change the arrow keys on the alternate screen", async () => {
+  const t = new Terminal({ cols: 10, rows: 3 });
+  const box = collect(t);
+  await write(t, "\x1b[?1049h\x1b[>31u");
+  assert.equal(t.handleWheel({ deltaY: -2, deltaMode: 1 }), true);
+  await write(t, "\x1b[?1h");
+  assert.equal(t.handleWheel({ deltaY: 1, deltaMode: 1 }), true);
+  assert.deepEqual(box.out, ["\x1b[A\x1b[A", "\x1bOB"]);
+  t.dispose();
+});
+
+test("wheel: on the alternate screen without reporting, Shift, sideways and zero lines are left to the page", async () => {
+  const t = new Terminal({ cols: 10, rows: 3 });
+  const box = collect(t);
+  await write(t, "\x1b[?1049h");
+  assert.equal(t.handleWheel({ deltaY: -2, deltaMode: 1, shiftKey: true }), false);
+  assert.equal(t.handleWheel({ deltaY: 0, deltaX: 3, deltaMode: 1, time: 1000 }), false);
+  // 1 行に満たない（描画が無いので 1 行は 1 ピクセル）
+  assert.equal(t.handleWheel({ deltaY: 0.4, deltaMode: 0, time: 2000 }), false);
+  assert.deepEqual(box.out, []);
+  // 端数は次に回る（0.4 + 0.7 で 1 行）
+  assert.equal(t.handleWheel({ deltaY: 0.7, deltaMode: 0, time: 2010 }), true);
+  assert.deepEqual(box.out, ["\x1b[B"]);
+  t.dispose();
+});
+
+test("wheel: the normal screen does not send anything, and leaves sideways to the page", async () => {
+  const t = new Terminal({ cols: 10, rows: 3 });
+  const box = collect(t);
+  await write(t, Array.from({ length: 10 }, (_, i) => `l${i}`).join("\r\n"));
+  const bottom = t.viewportY;
+  assert.equal(t.handleWheel({ deltaY: 0, deltaX: 3, deltaMode: 1, time: 1000 }), false);
+  // Shift つきは動かさないが、ページには渡さない
+  assert.equal(t.handleWheel({ deltaY: -2, deltaMode: 1, shiftKey: true, time: 2000 }), true);
+  assert.equal(t.viewportY, bottom);
+  // 1 行に満たない動きは動かさない
+  assert.equal(t.handleWheel({ deltaY: -0.5, deltaMode: 0, time: 2010 }), true);
+  assert.equal(t.viewportY, bottom);
+  assert.deepEqual(box.out, []);
+  t.dispose();
+});
+
 // ---- 選択
 
 /** 左ボタンで `(c0, r0)` から `(c1, r1)` までドラッグする。 */
