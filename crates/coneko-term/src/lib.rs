@@ -11,6 +11,8 @@ pub mod keyboard;
 
 pub mod selection;
 
+pub mod urls;
+
 pub mod graphics;
 
 pub mod terminal;

@@ -355,3 +355,15 @@ test("urls: a long tail of brackets and punctuation is trimmed quickly", async (
   assert.ok(took < 1000, `took ${took} ms`);
   t.dispose();
 });
+
+test("urls: shrinking the rows with the mouse over a URL does not throw", async () => {
+  const t = new Terminal({ cols: 40, rows: 10, scrollback: 0 });
+  await write(t, "\r\n".repeat(9) + "https://example.com");
+  hover(t, 3, 9);
+  assert.deepEqual(t.urlSpans(9), [[0, 19]]);
+  // マウスの位置は古い行数のまま残り、行の総数より下を指す
+  assert.doesNotThrow(() => t.resize(40, 3));
+  assert.doesNotThrow(() => t.getVisibleUrls());
+  for (let y = 0; y < 3; y++) assert.doesNotThrow(() => t.urlSpans(y));
+  t.dispose();
+});
