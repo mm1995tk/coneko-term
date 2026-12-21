@@ -10,7 +10,7 @@ use coneko_term::keyboard::{
 use coneko_term::mouse::{MouseAction, MouseButton, MouseEvent};
 use coneko_term::screen::cell::{Cell, Color, Content, UnderlineStyle};
 use coneko_term::screen::Line;
-use coneko_term::selection::{self, Pos};
+use coneko_term::selection::{CellSide, Pos, Selection, SelectionKind};
 use coneko_term::terminal::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest,
     ClipboardWriteError, DndError, DndEvent, DndLocation, DndOperation, DndOperations,
@@ -713,6 +713,116 @@ impl WasmEvent {
     /// OSC 72 のイベントの `index` 番目のバイト列。
     pub fn dnd_blob(&self, index: usize) -> Vec<u8> {
         self.dnd.blobs.get(index).cloned().unwrap_or_default()
+    }
+}
+
+/// 選択の状態（ビューごとに 1 つ持つ）。端末とは別のオブジェクトで、画面を読む操作のたびに
+/// 端末を渡す。使い終えたら `free` する。
+///
+/// 位置は、行の並び（スクロールバック + 画面）の行と列。選択の単位 `kind` は 0 がセル、
+/// 1 が単語、2 が行。セルの半分 `side` は 0 が指定なし、1 が左半分、2 が右半分。
+#[wasm_bindgen]
+pub struct WasmSelection {
+    selection: Selection,
+}
+
+fn cell_side(side: u8) -> Option<CellSide> {
+    match side {
+        1 => Some(CellSide::Left),
+        2 => Some(CellSide::Right),
+        _ => None,
+    }
+}
+
+impl Default for WasmSelection {
+    fn default() -> WasmSelection {
+        WasmSelection::new()
+    }
+}
+
+#[wasm_bindgen]
+impl WasmSelection {
+    /// 何も選んでいない状態。
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> WasmSelection {
+        WasmSelection {
+            selection: Selection::new(),
+        }
+    }
+
+    /// 単語の区切りの字を変える。
+    pub fn set_word_separators(&mut self, separators: &str) {
+        self.selection.set_word_separators(separators);
+    }
+
+    /// 行の並びが、選び始めたときから変わっていたら、選択を消す。書き込みと大きさの変更の
+    /// あとに呼ぶ。
+    pub fn sync(&mut self, term: &WasmTerminal) {
+        self.selection.sync(term.term.screen());
+    }
+
+    /// `row` 行 `col` 列から選び始める。
+    pub fn start(&mut self, term: &WasmTerminal, kind: u8, row: usize, col: usize, side: u8) {
+        let kind = match kind {
+            1 => SelectionKind::Word,
+            2 => SelectionKind::Line,
+            _ => SelectionKind::Cell,
+        };
+        self.selection.start(
+            term.term.screen(),
+            kind,
+            Pos::new(row, col),
+            cell_side(side),
+        );
+    }
+
+    /// ドラッグして `row` 行 `col` 列まで広げる。
+    pub fn extend(&mut self, term: &WasmTerminal, row: usize, col: usize, side: u8) {
+        self.selection
+            .extend(term.term.screen(), Pos::new(row, col), cell_side(side));
+    }
+
+    /// 今の選択を `row` 行 `col` 列まで広げる（Shift を押したクリック）。
+    pub fn extend_to(&mut self, term: &WasmTerminal, row: usize, col: usize, side: u8) {
+        self.selection
+            .extend_to(term.term.screen(), Pos::new(row, col), cell_side(side));
+    }
+
+    /// 全部を選ぶ。
+    pub fn select_all(&mut self, term: &WasmTerminal) {
+        self.selection.select_all(term.term.screen());
+    }
+
+    /// 選択を消す。
+    pub fn clear(&mut self) {
+        self.selection.clear();
+    }
+
+    /// 今の範囲 `[開始の行, 開始の列, 終わりの行, 終わりの列]`（終わりは含まない）。選択が
+    /// 無ければ空。
+    pub fn range(&self, term: &WasmTerminal) -> Vec<u32> {
+        match self.selection.range(term.term.screen()) {
+            Some(r) => vec![
+                r.start.row as u32,
+                r.start.col as u32,
+                r.end.row as u32,
+                r.end.col as u32,
+            ],
+            None => Vec::new(),
+        }
+    }
+
+    /// 選んだ字。折り返した行は改行を入れずにつなぐ。選択が無ければ空文字列。
+    pub fn text(&self, term: &WasmTerminal) -> String {
+        self.selection.text(term.term.screen())
+    }
+
+    /// 行の並びの `row` 行目のうち、選ばれている列 `[開始の列, 終わりの列)`。無ければ空。
+    pub fn columns_in_row(&self, term: &WasmTerminal, row: usize) -> Vec<u32> {
+        match self.selection.columns_in_row(term.term.screen(), row) {
+            Some((a, b)) => vec![a as u32, b as u32],
+            None => Vec::new(),
+        }
     }
 }
 
@@ -1537,24 +1647,6 @@ impl WasmTerminal {
         self.term.screen().scrollback_trimmed() as f64
     }
 
-    /// 行の並び（スクロールバック + 画面）の `row` 行 `col` 列の単語の範囲 `[開始の行, 開始の列, 終わりの行, 終わりの列]`（終わりは含まない）。
-    pub fn word_range(&self, row: usize, col: usize, separators: &str) -> Vec<u32> {
-        let (a, b) = selection::word_at(self.term.screen(), row, col, separators);
-        vec![a.row as u32, a.col as u32, b.row as u32, b.col as u32]
-    }
-
-    /// `row` 行目を含む、折り返しでつながった行全体の範囲。並びは `word_range` と同じ。
-    pub fn line_range(&self, row: usize) -> Vec<u32> {
-        let (a, b) = selection::line_range(self.term.screen(), row);
-        vec![a.row as u32, a.col as u32, b.row as u32, b.col as u32]
-    }
-
-    /// 行の並びの `row` 行 `col` 列のセルを含む字が占める列 `[開始の列, 終わりの列)`（全角の字なら 2 列）。
-    pub fn char_span(&self, row: usize, col: usize) -> Vec<u32> {
-        let (a, b) = selection::char_span(self.term.screen(), row, col);
-        vec![a as u32, b as u32]
-    }
-
     /// 行の並びの `row` 行 `col` 列のセルにかかる URL（0 個か 1 個）。区間は URL 全体。
     pub fn url_at(&self, row: usize, col: usize) -> WasmUrls {
         WasmUrls::new(
@@ -1567,15 +1659,6 @@ impl WasmTerminal {
     /// 行の並びの `[start, end)` 行にかかる URL。区間はその範囲の行だけ。
     pub fn urls_in_rows(&self, start: usize, end: usize) -> WasmUrls {
         WasmUrls::new(urls::urls_in_rows(self.term.screen(), start..end))
-    }
-
-    /// 範囲 `[開始, 終わり)` の字。折り返した行は改行を入れずにつなぐ。
-    pub fn selection_text(&self, row0: usize, col0: usize, row1: usize, col1: usize) -> String {
-        selection::text(
-            self.term.screen(),
-            Pos::new(row0, col0),
-            Pos::new(row1, col1),
-        )
     }
 
     /// 代替画面か。

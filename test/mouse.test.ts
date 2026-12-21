@@ -536,6 +536,55 @@ test("selection: cleared by resize, reset and a switch of screens", async () => 
   t.dispose();
 });
 
+test("selection: resizing back to the old size does not bring the selection back", async () => {
+  const t = new Terminal({ cols: 10, rows: 3 });
+  await write(t, "hello world, this wraps");
+  let changes = 0;
+  t.onSelectionChange(() => changes++);
+  drag(t, 0, 0, 3, 0);
+  assert.equal(changes, 1);
+  t.resize(12, 3);
+  assert.equal(t.hasSelection(), false);
+  assert.equal(changes, 2);
+  // 元の大きさに戻しても、選択は戻らず、知らせも出ない
+  t.resize(10, 3);
+  assert.equal(t.hasSelection(), false);
+  assert.equal(t.getSelectionRange(), undefined);
+  assert.equal(t.getSelection(), "");
+  assert.equal(t.selectionSpan(0), undefined);
+  assert.equal(changes, 2);
+  await write(t, "!");
+  assert.equal(t.hasSelection(), false);
+  assert.equal(changes, 2);
+  // 同じ大きさへの変更でも消える
+  drag(t, 0, 0, 3, 0);
+  assert.equal(changes, 3);
+  t.resize(10, 3);
+  assert.equal(t.hasSelection(), false);
+  assert.equal(changes, 4);
+  t.dispose();
+});
+
+test("selection: each Terminal keeps its own selection", async () => {
+  const a = new Terminal({ cols: 10, rows: 2 });
+  const b = new Terminal({ cols: 10, rows: 2, wordSeparator: " -" });
+  await write(a, "foo-bar");
+  await write(b, "foo-bar");
+  a.handleMouse(mouse("down", 1, 0, { clickCount: 2 }));
+  a.handleMouse(mouse("up", 1, 0, { clickCount: 2 }));
+  assert.equal(a.getSelection(), "foo-bar");
+  assert.equal(b.hasSelection(), false);
+  b.handleMouse(mouse("down", 1, 0, { clickCount: 2 }));
+  b.handleMouse(mouse("up", 1, 0, { clickCount: 2 }));
+  assert.equal(b.getSelection(), "foo");
+  a.clearSelection();
+  assert.equal(b.getSelection(), "foo");
+  a.dispose();
+  // 捨てたあとに消しても、例外にならない
+  a.clearSelection();
+  b.dispose();
+});
+
 test("selection: wide characters", async () => {
   const t = new Terminal({ cols: 10, rows: 2 });
   await write(t, "あいう えお");
