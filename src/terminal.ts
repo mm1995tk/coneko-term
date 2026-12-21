@@ -1,6 +1,5 @@
-import { WasmTerminal, type WasmEvent } from "./wasm/coneko_term_wasm.js";
+import { WasmTerminal, type WasmEvent, type WasmUrls } from "./wasm/coneko_term_wasm.js";
 import { getMemory } from "./memory.js";
-import { findUrlsAround, type FoundUrl } from "./links.js";
 import {
   SelectionModel,
   type SelectionHost,
@@ -102,6 +101,24 @@ export interface VisibleUrl {
   url: string;
   /** 見えている画面での区間。折り返した URL は行ごとに分かれ、画面の外の行は含まない。 */
   segments: { row: number; startCol: number; endCol: number }[];
+}
+
+/**
+ * WASM が返した URL の一覧を読み、`free` する。行は WASM が返したまま（通し番号）。
+ * `segments()` の並びは `[URL の番号, 行, 開始の列, 終わりの列]` の 4 つずつ。
+ */
+function readUrls(found: WasmUrls): VisibleUrl[] {
+  try {
+    const out: VisibleUrl[] = [];
+    for (let i = 0; i < found.count; i++) out.push({ url: found.url(i), segments: [] });
+    const segs = found.segments;
+    for (let o = 0; o < segs.length; o += 4) {
+      out[segs[o]].segments.push({ row: segs[o + 1], startCol: segs[o + 2], endCol: segs[o + 3] });
+    }
+    return out;
+  } finally {
+    found.free();
+  }
 }
 
 /** `Terminal.handleMouse` に渡すポインターのイベント。 */
@@ -2619,38 +2636,9 @@ export class Terminal {
     return i < sb ? this.readScrollbackRow(i) : this.readRow(i - sb);
   }
 
-  /** 見えている画面の `y` 行目にかかる URL（区間は通し番号の行で持つ）。 */
-  private urlsOnRow(y: number): FoundUrl[] {
-    const abs = this.viewportY + y;
-    const total = this.scrollbackLength + this.rows;
-    const found = findUrlsAround((i) => this.readAbsRow(i), total, abs);
-    // シェルが入力を受けている行（プロンプトと打っている途中のコマンド）の区間は URL に数えない
-    const inputRows = new Map<number, boolean>();
-    const onInput = (row: number): boolean => {
-      let v = inputRows.get(row);
-      if (v === undefined) {
-        v = this.readAbsRow(row).input;
-        inputRows.set(row, v);
-      }
-      return v;
-    };
-    const out: FoundUrl[] = [];
-    for (const u of found) {
-      const segments = u.segments.filter((s) => !onInput(s.row));
-      if (segments.length > 0) out.push({ ...u, segments });
-    }
-    return out;
-  }
-
-  /** 見えている画面の `(col, row)` にある URL。無ければ `undefined`。 */
-  private foundUrlAt(col: number, row: number): FoundUrl | undefined {
-    const abs = this.viewportY + row;
-    for (const u of this.urlsOnRow(row)) {
-      for (const s of u.segments) {
-        if (s.row === abs && col >= s.startCol && col < s.endCol) return u;
-      }
-    }
-    return undefined;
+  /** 見えている画面の `(col, row)` にある URL（区間は通し番号の行で持つ）。無ければ `undefined`。 */
+  private foundUrlAt(col: number, row: number): VisibleUrl | undefined {
+    return readUrls(this.core.url_at(this.viewportY + row, col))[0];
   }
 
   private urlAt(col: number, row: number): string | undefined {
@@ -2661,7 +2649,7 @@ export class Terminal {
    * マウスを乗せている URL（波線を引く URL）。クリックが URL にならないとき
    * （マウスの報告が有効で Shift を押していない、ボタンを押して選択などをしている最中）は無い。
    */
-  private hoveredUrl(): FoundUrl | undefined {
+  private hoveredUrl(): VisibleUrl | undefined {
     const h = this.hoverAt;
     if (!h || this.mouseOwner) return undefined;
     if (this.core.mouse_reporting() && !h.shift) return undefined;
@@ -2673,26 +2661,11 @@ export class Terminal {
    * 折り返した URL は 1 つにまとめ、行ごとの区間（`segments`）に分ける。
    */
   getVisibleUrls(): VisibleUrl[] {
-    const out: VisibleUrl[] = [];
-    const seen = new Set<string>();
     const base = this.viewportY;
-    for (let y = 0; y < this.rows; y++) {
-      for (const u of this.urlsOnRow(y)) {
-        const segments = u.segments
-          .filter((s) => s.row >= base && s.row < base + this.rows)
-          .map((s) => ({
-            row: s.row - base,
-            startCol: s.startCol,
-            endCol: s.endCol,
-          }));
-        if (segments.length === 0) continue;
-        const key = `${u.segments[0].row}:${u.segments[0].startCol}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push({ url: u.url, segments });
-      }
-    }
-    return out;
+    return readUrls(this.core.urls_in_rows(base, base + this.rows)).map((u) => ({
+      url: u.url,
+      segments: u.segments.map((s) => ({ ...s, row: s.row - base })),
+    }));
   }
 
   /**

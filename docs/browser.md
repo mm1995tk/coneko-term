@@ -57,6 +57,8 @@ Lines the shell is taking input on (the prompt and the command being typed, from
 
 While Cmd (`metaKey`) is held over a URL that a click would open, `term.hoveringUrl` is true and the element made by `open` gets `cursor: pointer` (this wins over OSC 22); if you do not use `open`, read `hoveringUrl` after each `handleMouse`. OSC 8 hyperlinks are not supported.
 
+URL detection (reading the cells, trimming the tail, leaving out input lines) runs in Rust, in `coneko_term::urls`, so a native application gets the same URLs. The undercurl, clicks and the pointer stay in TypeScript.
+
 ## Mouse and selection
 
 `open()` binds the mouse for you. When the app asks for mouse reporting (modes 9, 1000, 1002, 1003 with the default, SGR 1006 or SGR-pixels 1016 encoding), presses, releases, motion and the wheel go out through `onData` (the wheel sends one report per line scrolled; a move of less than a line sends none and carries over to the next), the same way as xterm.js 6.0.0 (the default encoding drops positions beyond column or row 223; 1005 and 1015 are treated as the default encoding, as xterm.js does not support them).
