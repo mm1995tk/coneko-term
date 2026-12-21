@@ -2,7 +2,9 @@
 //! 読み手と書き手が同時に変わっても規格とのずれを検出できるよう、出力バイト列も直接比較する。
 
 use coneko_term_codec::command::colour::{Dynamic, Request, Target, XtermTarget};
-use coneko_term_codec::command::graphics::Format;
+use coneko_term_codec::command::graphics::{
+    write_image, write_placement, Format, Image, Placement,
+};
 use coneko_term_codec::command::screen::cursor::{self, Appearance, Shape};
 use coneko_term_codec::command::text::rendition::{Attribute, Colour, UnderlineStyle};
 use coneko_term_codec::command::text::text_sizing::{

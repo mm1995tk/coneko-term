@@ -1,4 +1,4 @@
-//! kitty graphics protocol（APC `G`）の命令の読み取りと、返事の書き出し。
+//! kitty graphics protocol（APC `G`）の命令の読み取りと、返事や画像の書き出し。
 //!
 //! キーと値の定義は `terminal-control-functions` の `kitty::graphics` を使う。ここが受け持つのは構文と
 //! 値の型まで:
@@ -9,6 +9,8 @@
 //! - 値を数・符号つきの数・規格の値の型に読む。同じキーが何度あっても最後のものを使い、`key=value` の形で
 //!   ない欄は飛ばす。
 //! - 返事のバイト列を書く（[`Response`]）。
+//! - 画面の復元用に画像（[`write_image`]）と配置（[`write_placement`]）を書き出す。
+//!   どちらも返事を抑え（`q=2`）、配置ではカーソルを動かさない（`C=1`）。
 //!
 //! 省略時の値、規格に無い数や対応しない値の扱い、誤りの符号と文言とその順番、分割送信の続きの状態、
 //! 画像の保持と配置は端末本体が持つ（規格の crate の説明のとおり、誤りの符号は端末が選ぶ）。
@@ -16,9 +18,11 @@
 //! 端末本体は [`Command::payload`] の各塊を [`crate::support::base64::Base64Decoder`] に渡して復号する。
 //! 命令の読み取りはどれも制御データのバイト列を後ろから走査するだけで、確保しない。
 
+mod encode;
 mod keys;
 mod response;
 
+pub use encode::{write_image, write_placement, Image, Placement, IMAGE_CHUNK};
 pub use keys::{InvalidValue, Key, Keys, Numbered};
 pub use response::{Response, Target};
 pub use terminal_control_functions::kitty::graphics::{

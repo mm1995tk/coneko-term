@@ -1,6 +1,6 @@
-//! 画面の復元用に画像データと配置を kitty graphics の APC に書き出す。
+//! kitty graphics の APC の書き出しと、画面の復元用の画像・配置の送信。
 
-use crate::command::graphics::Format;
+use super::Format;
 use crate::support::sequence::write_decimal;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::graphics::{
@@ -53,47 +53,45 @@ pub struct Placement {
 /// `m=1` でつなぐ。データが空なら何も書かない。
 pub fn write_image(out: &mut Vec<u8>, image: &Image<'_>) {
     let data = crate::support::base64::encode(image.data);
-    let chunks: Vec<&[u8]> = data.as_bytes().chunks(IMAGE_CHUNK).collect();
-    for (k, chunk) in chunks.iter().enumerate() {
-        let more = k + 1 < chunks.len();
-        write_apc_start(out);
-        let mut keys = Keys::new(out);
+    let chunks = data.as_bytes().chunks(IMAGE_CHUNK);
+    let count = chunks.len();
+    for (k, chunk) in chunks.enumerate() {
+        let more = k + 1 < count;
+        let mut apc = Apc::start(out);
         if k == 0 {
-            keys.byte(u8::from(GeneralKey::Action), u8::from(Action::Transmit));
-            keys.number(u8::from(ImageKey::ImageId), image.id);
-            keys.number(u8::from(TransmissionKey::Format), u32::from(image.format));
+            apc.byte(u8::from(GeneralKey::Action), u8::from(Action::Transmit));
+            apc.number(u8::from(ImageKey::ImageId), image.id);
+            apc.number(u8::from(TransmissionKey::Format), u32::from(image.format));
             if let Some(n) = image.number {
-                keys.number(u8::from(ImageKey::ImageNumber), n);
+                apc.number(u8::from(ImageKey::ImageNumber), n);
             }
             if image.compressed {
-                keys.byte(
+                apc.byte(
                     u8::from(TransmissionKey::Compression),
                     u8::from(Compression::Zlib),
                 );
             }
-            keys.nonzero(u8::from(TransmissionKey::Width), image.width);
-            keys.nonzero(u8::from(TransmissionKey::Height), image.height);
-            keys.number(u8::from(GeneralKey::Quiet), u32::from(Quiet::ReportNothing));
+            apc.nonzero(u8::from(TransmissionKey::Width), image.width);
+            apc.nonzero(u8::from(TransmissionKey::Height), image.height);
+            apc.number(u8::from(GeneralKey::Quiet), u32::from(Quiet::ReportNothing));
             if more {
-                keys.number(u8::from(TransmissionKey::More), u32::from(More::Remaining));
+                apc.number(u8::from(TransmissionKey::More), u32::from(More::Remaining));
             }
         } else {
             let m = if more { More::Remaining } else { More::Last };
-            keys.number(u8::from(TransmissionKey::More), u32::from(m));
+            apc.number(u8::from(TransmissionKey::More), u32::from(m));
         }
-        out.push(CONTROL_DATA_END);
-        out.extend_from_slice(chunk);
-        write_st(out);
+        apc.payload().extend_from_slice(chunk);
+        apc.finish();
     }
 }
 
 /// 配置を、いまのカーソルの位置に置く（`a=p`。カーソルは動かさず、返事はさせない）。
 pub fn write_placement(out: &mut Vec<u8>, p: &Placement) {
-    write_apc_start(out);
-    let mut keys = Keys::new(out);
-    keys.byte(u8::from(GeneralKey::Action), u8::from(Action::Put));
-    keys.number(u8::from(ImageKey::ImageId), p.image_id);
-    keys.nonzero(u8::from(ImageKey::PlacementId), p.placement_id);
+    let mut apc = Apc::start(out);
+    apc.byte(u8::from(GeneralKey::Action), u8::from(Action::Put));
+    apc.number(u8::from(ImageKey::ImageId), p.image_id);
+    apc.nonzero(u8::from(ImageKey::PlacementId), p.placement_id);
     for (key, v) in [
         (DisplayKey::SourceLeft, p.source[0]),
         (DisplayKey::SourceTop, p.source[1]),
@@ -102,50 +100,53 @@ pub fn write_placement(out: &mut Vec<u8>, p: &Placement) {
         (DisplayKey::CellOffsetX, p.offset[0]),
         (DisplayKey::CellOffsetY, p.offset[1]),
     ] {
-        keys.nonzero(u8::from(key), v);
+        apc.nonzero(u8::from(key), v);
     }
     if let Some((cols, rows)) = p.cells {
-        keys.number(u8::from(DisplayKey::Columns), cols);
-        keys.number(u8::from(DisplayKey::Rows), rows);
+        apc.number(u8::from(DisplayKey::Columns), cols);
+        apc.number(u8::from(DisplayKey::Rows), rows);
     }
     if p.z != 0 {
-        keys.key(u8::from(DisplayKey::ZIndex));
+        apc.key(u8::from(DisplayKey::ZIndex));
         if p.z < 0 {
-            keys.out.push(b'-');
+            apc.out.push(b'-');
         }
-        write_decimal(keys.out, u64::from(p.z.unsigned_abs()));
+        write_decimal(apc.out, u64::from(p.z.unsigned_abs()));
     }
     if p.virtual_placement {
-        keys.number(
+        apc.number(
             u8::from(DisplayKey::PlacementKind),
             u32::from(PlacementKind::Virtual),
         );
     }
-    keys.number(
+    apc.number(
         u8::from(DisplayKey::CursorMovement),
         u32::from(CursorMovement::Stay),
     );
-    keys.number(u8::from(GeneralKey::Quiet), u32::from(Quiet::ReportNothing));
-    write_st(out);
+    apc.number(u8::from(GeneralKey::Quiet), u32::from(Quiet::ReportNothing));
+    apc.finish();
 }
 
-fn write_apc_start(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[u8::from(C0::Esc), C1::Apc.esc_final(), APC_IDENTIFIER]);
-}
-
-fn write_st(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[u8::from(C0::Esc), C1::St.esc_final()]);
-}
-
-/// kitty graphics の制御データの `キー=値` を `,` で区切って書く。
-struct Keys<'o> {
+/// APC の開始から終端まで、制御データの `キー=値` を `,` で区切って書く。
+pub(super) struct Apc<'o> {
     out: &'o mut Vec<u8>,
     first: bool,
 }
 
-impl<'o> Keys<'o> {
-    fn new(out: &'o mut Vec<u8>) -> Self {
-        Keys { out, first: true }
+impl<'o> Apc<'o> {
+    pub(super) fn start(out: &'o mut Vec<u8>) -> Self {
+        out.extend_from_slice(&[u8::from(C0::Esc), C1::Apc.esc_final(), APC_IDENTIFIER]);
+        Self { out, first: true }
+    }
+
+    pub(super) fn payload(&mut self) -> &mut Vec<u8> {
+        self.out.push(CONTROL_DATA_END);
+        self.out
+    }
+
+    pub(super) fn finish(self) {
+        self.out
+            .extend_from_slice(&[u8::from(C0::Esc), C1::St.esc_final()]);
     }
 
     fn key(&mut self, key: u8) {
@@ -161,7 +162,7 @@ impl<'o> Keys<'o> {
         write_decimal(self.out, u64::from(v));
     }
 
-    fn nonzero(&mut self, key: u8, v: u32) {
+    pub(super) fn nonzero(&mut self, key: u8, v: u32) {
         if v != 0 {
             self.number(key, v);
         }
