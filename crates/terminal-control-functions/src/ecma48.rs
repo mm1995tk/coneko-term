@@ -36,6 +36,12 @@ byte_enum! {
 /// ISO/IEC 646 の 6.5 で決まる。端末が読み捨てる字として使い続けるため、ここに置く。
 pub const DEL: u8 = 0x7F;
 
+/// SS3（SINGLE-SHIFT THREE、08/15 または `ESC O`、ECMA-48 8.3.142）。
+///
+/// 端末が受け取る制御機能としては扱わないので [`C1`] には入れない。xterm は、アプリケーションカーソルキーの
+/// 矢印・Home・End と、修飾キーの無い F1〜F4 の前に送る（[`crate::xterm::CursorKey`]）。
+pub const SS3: u8 = 0x8F;
+
 byte_enum! {
     /// C1 制御文字（ECMA-48 5.3）。値は 8 ビットでの 1 バイトの表し方。
     ///
@@ -699,6 +705,14 @@ mod tests {
             Some(LockingShift::Ls3)
         );
         assert_eq!(LockingShift::Ls3.invokes(), GraphicSet::G3);
+    }
+
+    /// SS3 は 08/15。7 ビットでは `ESC O`。受け取る制御機能の [`C1`] には入れない。
+    #[test]
+    fn ss3_byte() {
+        assert_eq!(super::SS3, 0x8F);
+        assert_eq!(super::SS3 - 0x40, b'O');
+        assert_eq!(C1::try_from(super::SS3), Err(super::SS3));
     }
 
     #[test]

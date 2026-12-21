@@ -2,11 +2,12 @@
 //!
 //! 値の定義は `terminal-control-functions` の `kitty::keyboard` と `kitty::ControlSequence` を使う。
 //! フラグの積み重ね（主画面と代替画面で別々）と、対応しないビットを捨てることは、端末本体が持つ。
-//! キーの報告の書き出しは、呼ぶ側（TypeScript）が受け持つので、ここには無い。
 //!
-//! [`key`] は、キー入力 1 つを表す型（DOM や GUI に依らない）。
+//! [`key`] は、キー入力 1 つを表す型（DOM や GUI に依らない）。[`report`] は、そのキー入力を PTY へ送るバイト列
+//! （従来の形式と kitty の形式）に書き出す。
 
 pub mod key;
+pub mod report;
 
 /// 一番上のフラグの変え方（`CSI = flags ; mode u` の mode）。
 pub use terminal_control_functions::kitty::keyboard::SetMode;

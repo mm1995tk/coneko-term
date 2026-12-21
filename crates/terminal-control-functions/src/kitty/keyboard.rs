@@ -5,7 +5,10 @@
 //! `QueryKeyboardFlags`、キーの報告は [`super::Report::Key`]。フラグは主画面と代替画面で別々の積み重ねに持つ
 //! （仕様）。積み重ねの深さの上限は、仕様が「適切な上限を置け」とだけ言い、数を決めていないので持たない。
 //!
-//! 機能キーの番号の表（私用領域の 57344 から始まるもの）は、Rust に使う所がまだ無いので持たない。
+//! キーの番号は、文書の「Functional key definitions」の表のうち、終端 `u` で報告するものを [`FunctionalKey`]、
+//! xterm の従来の終端（`~`・`A`〜`D`・`H`・`F`・`P`・`Q`・`S`）で報告するものを [`LegacyFinalKey`] に置く。
+//! 字を打つキーの番号は、修飾キーなしで出る字のコードポイント。どのキーか分からない字は [`UNIDENTIFIED_KEY`]。
+//! メディアキー（57428〜57440）は持たない。
 
 /// キーの報告の欄（キー・修飾キーと出来事・字）どうしの区切り。
 pub const FIELD_SEPARATOR: u8 = b';';
@@ -68,6 +71,286 @@ number_enum! {
     }
 }
 
+/// どのキーか分からない字だけの入力のキーの番号（文書の「Text as code points」。字を関連する字の欄に書く）。
+pub const UNIDENTIFIED_KEY: u32 = 0;
+
+number_enum! {
+    /// 終端 `u` で報告する機能キーの番号（文書の「Functional key definitions」）。
+    ///
+    /// Tab・Enter・Esc・Backspace は従来の制御文字の値、ほかは私用領域（57344〜63743）の値。
+    pub enum FunctionalKey {
+        /// 9。Tab。
+        Tab = 9,
+        /// 13。Enter。
+        Enter = 13,
+        /// 27。Esc。
+        Escape = 27,
+        /// 127。Backspace。
+        Backspace = 127,
+        /// 57358。Caps Lock。
+        CapsLock = 57358,
+        /// 57359。Scroll Lock。
+        ScrollLock = 57359,
+        /// 57360。Num Lock。
+        NumLock = 57360,
+        /// 57361。Print Screen。
+        PrintScreen = 57361,
+        /// 57362。Pause。
+        Pause = 57362,
+        /// 57363。メニューキー。
+        Menu = 57363,
+        /// 57376。F13。
+        F13 = 57376,
+        /// 57377。F14。
+        F14 = 57377,
+        /// 57378。F15。
+        F15 = 57378,
+        /// 57379。F16。
+        F16 = 57379,
+        /// 57380。F17。
+        F17 = 57380,
+        /// 57381。F18。
+        F18 = 57381,
+        /// 57382。F19。
+        F19 = 57382,
+        /// 57383。F20。
+        F20 = 57383,
+        /// 57384。F21。
+        F21 = 57384,
+        /// 57385。F22。
+        F22 = 57385,
+        /// 57386。F23。
+        F23 = 57386,
+        /// 57387。F24。
+        F24 = 57387,
+        /// 57388。F25。
+        F25 = 57388,
+        /// 57389。F26。
+        F26 = 57389,
+        /// 57390。F27。
+        F27 = 57390,
+        /// 57391。F28。
+        F28 = 57391,
+        /// 57392。F29。
+        F29 = 57392,
+        /// 57393。F30。
+        F30 = 57393,
+        /// 57394。F31。
+        F31 = 57394,
+        /// 57395。F32。
+        F32 = 57395,
+        /// 57396。F33。
+        F33 = 57396,
+        /// 57397。F34。
+        F34 = 57397,
+        /// 57398。F35。
+        F35 = 57398,
+        /// 57399。テンキーの 0。
+        Keypad0 = 57399,
+        /// 57400。テンキーの 1。
+        Keypad1 = 57400,
+        /// 57401。テンキーの 2。
+        Keypad2 = 57401,
+        /// 57402。テンキーの 3。
+        Keypad3 = 57402,
+        /// 57403。テンキーの 4。
+        Keypad4 = 57403,
+        /// 57404。テンキーの 5。
+        Keypad5 = 57404,
+        /// 57405。テンキーの 6。
+        Keypad6 = 57405,
+        /// 57406。テンキーの 7。
+        Keypad7 = 57406,
+        /// 57407。テンキーの 8。
+        Keypad8 = 57407,
+        /// 57408。テンキーの 9。
+        Keypad9 = 57408,
+        /// 57409。テンキーの小数点。
+        KeypadDecimal = 57409,
+        /// 57410。テンキーの `/`。
+        KeypadDivide = 57410,
+        /// 57411。テンキーの `*`。
+        KeypadMultiply = 57411,
+        /// 57412。テンキーの `-`。
+        KeypadSubtract = 57412,
+        /// 57413。テンキーの `+`。
+        KeypadAdd = 57413,
+        /// 57414。テンキーの Enter。
+        KeypadEnter = 57414,
+        /// 57415。テンキーの `=`。
+        KeypadEqual = 57415,
+        /// 57416。テンキーの区切り。
+        KeypadSeparator = 57416,
+        /// 57417。テンキーの左矢印。
+        KeypadLeft = 57417,
+        /// 57418。テンキーの右矢印。
+        KeypadRight = 57418,
+        /// 57419。テンキーの上矢印。
+        KeypadUp = 57419,
+        /// 57420。テンキーの下矢印。
+        KeypadDown = 57420,
+        /// 57421。テンキーの Page Up。
+        KeypadPageUp = 57421,
+        /// 57422。テンキーの Page Down。
+        KeypadPageDown = 57422,
+        /// 57423。テンキーの Home。
+        KeypadHome = 57423,
+        /// 57424。テンキーの End。
+        KeypadEnd = 57424,
+        /// 57425。テンキーの Insert。
+        KeypadInsert = 57425,
+        /// 57426。テンキーの Delete。
+        KeypadDelete = 57426,
+        /// 57427。テンキーの真ん中のキー。文書の表は `1 E` または `57427 ~` と書く。
+        KeypadBegin = 57427,
+        /// 57441。左の Shift。
+        LeftShift = 57441,
+        /// 57442。左の Control。
+        LeftControl = 57442,
+        /// 57443。左の Alt。
+        LeftAlt = 57443,
+        /// 57444。左の Super。
+        LeftSuper = 57444,
+        /// 57445。左の Hyper。
+        LeftHyper = 57445,
+        /// 57446。左の Meta。
+        LeftMeta = 57446,
+        /// 57447。右の Shift。
+        RightShift = 57447,
+        /// 57448。右の Control。
+        RightControl = 57448,
+        /// 57449。右の Alt。
+        RightAlt = 57449,
+        /// 57450。右の Super。
+        RightSuper = 57450,
+        /// 57451。右の Hyper。
+        RightHyper = 57451,
+        /// 57452。右の Meta。
+        RightMeta = 57452,
+        /// 57453。ISO Level 3 Shift（AltGr）。
+        IsoLevel3Shift = 57453,
+        /// 57454。ISO Level 5 Shift。
+        IsoLevel5Shift = 57454,
+    }
+}
+
+/// xterm の従来の終端で報告する機能キー（文書の「Functional key definitions」）。
+///
+/// 報告は `CSI number ; modifiers final`。終端が `~` でないキーは番号が 1 で、修飾キーの欄が要らないときは
+/// 番号も省く（`CSI A`）。Home・End・F1・F2・F4 は文書の表に `~` の形（7・8・11・12・14）もあるが、
+/// ここは表の最初の形を持つ。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[allow(missing_docs)] // 名前がそのままキーを表す。
+pub enum LegacyFinalKey {
+    Insert,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+}
+
+impl LegacyFinalKey {
+    /// すべてのキー。
+    pub const ALL: [Self; 22] = [
+        Self::Insert,
+        Self::Delete,
+        Self::Left,
+        Self::Right,
+        Self::Up,
+        Self::Down,
+        Self::PageUp,
+        Self::PageDown,
+        Self::Home,
+        Self::End,
+        Self::F1,
+        Self::F2,
+        Self::F3,
+        Self::F4,
+        Self::F5,
+        Self::F6,
+        Self::F7,
+        Self::F8,
+        Self::F9,
+        Self::F10,
+        Self::F11,
+        Self::F12,
+    ];
+
+    /// 報告の番号。
+    pub const fn number(self) -> u32 {
+        match self {
+            Self::Insert => 2,
+            Self::Delete => 3,
+            Self::PageUp => 5,
+            Self::PageDown => 6,
+            // F3 は、`CSI R` がカーソル位置の報告とぶつかるので `CSI 13 ~` だけを使う。
+            Self::F3 => 13,
+            Self::F5 => 15,
+            Self::F6 => 17,
+            Self::F7 => 18,
+            Self::F8 => 19,
+            Self::F9 => 20,
+            Self::F10 => 21,
+            Self::F11 => 23,
+            Self::F12 => 24,
+            Self::Left
+            | Self::Right
+            | Self::Up
+            | Self::Down
+            | Self::Home
+            | Self::End
+            | Self::F1
+            | Self::F2
+            | Self::F4 => 1,
+        }
+    }
+
+    /// 報告の終端。
+    pub const fn final_byte(self) -> u8 {
+        match self {
+            Self::Left => b'D',
+            Self::Right => b'C',
+            Self::Up => b'A',
+            Self::Down => b'B',
+            Self::Home => b'H',
+            Self::End => b'F',
+            Self::F1 => b'P',
+            Self::F2 => b'Q',
+            Self::F4 => b'S',
+            Self::Insert
+            | Self::Delete
+            | Self::PageUp
+            | Self::PageDown
+            | Self::F3
+            | Self::F5
+            | Self::F6
+            | Self::F7
+            | Self::F8
+            | Self::F9
+            | Self::F10
+            | Self::F11
+            | Self::F12 => b'~',
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +360,72 @@ mod tests {
     fn numbers_match_the_fixed_lists() {
         check_numbers::<SetMode>(&[1, 2, 3]);
         check_numbers::<EventType>(&[1, 2, 3]);
+    }
+
+    /// 文書の「Functional key definitions」の表と照らす。
+    #[test]
+    fn functional_key_numbers() {
+        let mut expected = [0u32; 4 + 6 + 52 + 14];
+        for (slot, n) in expected.iter_mut().zip(
+            [9, 13, 27, 127]
+                .into_iter()
+                .chain(57358..=57363)
+                .chain(57376..=57427)
+                .chain(57441..=57454),
+        ) {
+            *slot = n;
+        }
+        assert_eq!(expected[expected.len() - 1], 57454);
+        check_numbers::<FunctionalKey>(&expected);
+        assert_eq!(u32::from(FunctionalKey::CapsLock), 57358);
+        assert_eq!(u32::from(FunctionalKey::Menu), 57363);
+        assert_eq!(u32::from(FunctionalKey::F13), 57376);
+        assert_eq!(u32::from(FunctionalKey::F35), 57398);
+        assert_eq!(u32::from(FunctionalKey::Keypad0), 57399);
+        assert_eq!(u32::from(FunctionalKey::Keypad9), 57408);
+        assert_eq!(u32::from(FunctionalKey::KeypadSeparator), 57416);
+        assert_eq!(u32::from(FunctionalKey::KeypadLeft), 57417);
+        assert_eq!(u32::from(FunctionalKey::KeypadBegin), 57427);
+        assert_eq!(u32::from(FunctionalKey::LeftShift), 57441);
+        assert_eq!(u32::from(FunctionalKey::RightMeta), 57452);
+        assert_eq!(u32::from(FunctionalKey::IsoLevel5Shift), 57454);
+        assert_eq!(UNIDENTIFIED_KEY, 0);
+    }
+
+    #[test]
+    fn legacy_final_keys() {
+        let table = [
+            (LegacyFinalKey::Insert, 2, b'~'),
+            (LegacyFinalKey::Delete, 3, b'~'),
+            (LegacyFinalKey::Left, 1, b'D'),
+            (LegacyFinalKey::Right, 1, b'C'),
+            (LegacyFinalKey::Up, 1, b'A'),
+            (LegacyFinalKey::Down, 1, b'B'),
+            (LegacyFinalKey::PageUp, 5, b'~'),
+            (LegacyFinalKey::PageDown, 6, b'~'),
+            (LegacyFinalKey::Home, 1, b'H'),
+            (LegacyFinalKey::End, 1, b'F'),
+            (LegacyFinalKey::F1, 1, b'P'),
+            (LegacyFinalKey::F2, 1, b'Q'),
+            (LegacyFinalKey::F3, 13, b'~'),
+            (LegacyFinalKey::F4, 1, b'S'),
+            (LegacyFinalKey::F5, 15, b'~'),
+            (LegacyFinalKey::F6, 17, b'~'),
+            (LegacyFinalKey::F7, 18, b'~'),
+            (LegacyFinalKey::F8, 19, b'~'),
+            (LegacyFinalKey::F9, 20, b'~'),
+            (LegacyFinalKey::F10, 21, b'~'),
+            (LegacyFinalKey::F11, 23, b'~'),
+            (LegacyFinalKey::F12, 24, b'~'),
+        ];
+        assert_eq!(table.map(|(key, _, _)| key), LegacyFinalKey::ALL);
+        for (key, number, final_byte) in table {
+            assert_eq!(
+                (key.number(), key.final_byte()),
+                (number, final_byte),
+                "{key:?}"
+            );
+        }
     }
 
     #[test]
