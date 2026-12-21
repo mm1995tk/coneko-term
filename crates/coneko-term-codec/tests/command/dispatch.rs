@@ -121,8 +121,8 @@ fn at_most_one_feature_claims_a_sequence() {
             pointer_shape::from_osc(data, true).is_some(),
             text_sizing::from_osc(data, true).is_some(),
             program_status::from_osc(data, true).is_some(),
-            coneko_term_codec::dnd::from_osc(data, true).is_some(),
-            coneko_term_codec::file_transfer::from_osc(data, true).is_some(),
+            coneko_term_codec::command::transfer::dnd::from_osc(data, true).is_some(),
+            coneko_term_codec::command::transfer::file_transfer::from_osc(data, true).is_some(),
         ];
         assert!(claims.iter().filter(|&&c| c).count() <= 1, "{data:?}");
     }

@@ -44,8 +44,8 @@ pub enum PositionForm {
     Decxcpr,
 }
 
-/// モードの名前空間（[`crate::mode::Kind`] と同じ型）。
-pub use crate::mode::Kind as ModeKind;
+/// モードの名前空間（[`crate::command::mode::Kind`] と同じ型）。
+pub use crate::command::mode::Kind as ModeKind;
 
 /// DECRQM で問い合わせたモード。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

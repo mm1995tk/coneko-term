@@ -40,9 +40,9 @@ use super::{
 };
 use crate::work;
 use coneko_term_codec::command::colour::stack::Syntax;
+use coneko_term_codec::command::shell::prompt::Command as Prompt;
+use coneko_term_codec::command::terminal as terminal_codec;
 use coneko_term_codec::command::{Command, Handler, Raw};
-use coneko_term_codec::prompt::Command as Prompt;
-use coneko_term_codec::terminal as terminal_codec;
 
 /// OSC 133 の番号。
 const PROMPT: u32 = Prompt::NUMBER;

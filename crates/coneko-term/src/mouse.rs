@@ -7,12 +7,12 @@
 //!   xterm.js が対応しない UTF-8（1005）と urxvt（1015）は、既定の書き方として扱う。
 //! - 既定の書き方で 1 バイトに収まらない位置（列か行が 223 を超える）は送らない。
 //!
-//! 報告のバイト列（ボタンの番号・修飾キーと動きのビット・書き方）はコーデック（`coneko_term_codec::mouse`）が
+//! 報告のバイト列（ボタンの番号・修飾キーと動きのビット・書き方）はコーデック（`coneko_term_codec::command::input::mouse`）が
 //! 受け持つ。ここは、どのイベントを報告するか、どの書き方を使うか、位置をセルとピクセルのどちらで書くか、
 //! どのボタンをどの番号で送るかを決める。
 
 use crate::terminal::{MouseEncoding, MouseProtocol};
-use coneko_term_codec::mouse::{self, Action, Button, Format, Modifiers, Report};
+use coneko_term_codec::command::input::mouse::{self, Action, Button, Format, Modifiers, Report};
 
 /// マウスのボタン。ホイールもボタンの一種として扱う（xterm.js と同じ）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -69,13 +69,13 @@ use crate::screen::cell::{AttrFlags, Attrs, Cell, Color, Content, SizedBlock, Un
 use crate::screen::{Align, Buffer, CursorShape, Line};
 use coneko_term_codec::command::colour::{Dynamic, XtermTarget};
 use coneko_term_codec::command::graphics::{self, Format};
+use coneko_term_codec::command::mode::{AnsiMode, Mode, PrivateMode};
 use coneko_term_codec::command::screen::cursor::{Appearance, Shape};
+use coneko_term_codec::command::shell::prompt::PromptMark;
 use coneko_term_codec::command::text::rendition::{self, Attribute};
 use coneko_term_codec::command::text::text_sizing::{
     HorizontalAlignment, SizedText, VerticalAlignment,
 };
-use coneko_term_codec::mode::{AnsiMode, Mode, PrivateMode};
-use coneko_term_codec::prompt::PromptMark;
 use coneko_term_codec::restore::{self, Motion};
 
 /// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの

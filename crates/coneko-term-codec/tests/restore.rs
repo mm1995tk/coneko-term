@@ -5,15 +5,15 @@ use coneko_term_codec::command::colour::{Dynamic, Request, Target, XtermTarget};
 use coneko_term_codec::command::graphics::{
     write_image, write_placement, Format, Image, Placement,
 };
+use coneko_term_codec::command::input::keyboard;
+use coneko_term_codec::command::mode::{self, AnsiMode, Mode, PrivateMode};
 use coneko_term_codec::command::screen::cursor::{self, Appearance, Shape};
+use coneko_term_codec::command::shell::prompt::PromptMark;
 use coneko_term_codec::command::text::rendition::{Attribute, Colour, UnderlineStyle};
 use coneko_term_codec::command::text::text_sizing::{
     HorizontalAlignment, SizedText, VerticalAlignment,
 };
 use coneko_term_codec::command::{Command, Decoder, Handler};
-use coneko_term_codec::keyboard;
-use coneko_term_codec::mode::{self, AnsiMode, Mode, PrivateMode};
-use coneko_term_codec::prompt::PromptMark;
 use coneko_term_codec::restore::*;
 
 struct Check<F>(F);

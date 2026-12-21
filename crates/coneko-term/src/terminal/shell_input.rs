@@ -3,7 +3,7 @@
 //! 印を受け取って状態を進め、画面の行に付ける印（[`LineMark`]）を返す。画面には触らないので、
 //! 画面を用意せずに確かめられる。印を行に付けるのは呼ぶ側（[`super::text_writer`] と OSC 133 の処理）。
 
-use coneko_term_codec::prompt::PromptMark;
+use coneko_term_codec::command::shell::prompt::PromptMark;
 
 /// 画面の行に付ける印。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

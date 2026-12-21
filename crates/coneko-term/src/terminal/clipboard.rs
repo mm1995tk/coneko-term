@@ -3,7 +3,7 @@
 //! 仕様: <https://sw.kovidgoyal.net/kitty/clipboard/>
 //!
 //! 1 つの OSC を読むことと、PTY へ返す返事のバイト列を書くことは、コーデック
-//! （`coneko_term_codec::clipboard`）がする。ここでは、読んだパケットを組み立ててイベント
+//! （`coneko_term_codec::command::transfer::clipboard`）がする。ここでは、読んだパケットを組み立ててイベント
 //! （[`crate::Event::ClipboardWrite`]、[`crate::Event::ClipboardRead`]）にするところと、返事の形を選ぶところまでを
 //! 行う。OS のクリップボードにつなぐことと、読み取りを許すかどうかの判断は呼ぶ側（GUI）がする。
 //!
@@ -34,12 +34,12 @@
 //! - イベントの `id` は、ここで `osc52:` で始まる値を付ける（OSC 5522 の `id` には `:` が
 //!   入らないので、混ざらない）。答えの関数は、この `id` を見て返事の形を選ぶ。
 
-use coneko_term_codec::clipboard::{
+use coneko_term_codec::command::transfer::clipboard::{
     self as codec, Packet, Request, Selection, SelectionData, Terminator, Type,
 };
 use coneko_term_codec::support::base64;
 
-pub use coneko_term_codec::clipboard::{
+pub use coneko_term_codec::command::transfer::clipboard::{
     ClipboardLocation, ClipboardReadError, ClipboardWriteError,
 };
 
