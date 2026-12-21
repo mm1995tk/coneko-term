@@ -1,6 +1,6 @@
 //! OSC 21（kitty の color control）と色の積み重ねのテスト。
 
-use super::*;
+use crate::terminal::*;
 
 fn w(t: &mut Terminal, s: &str) {
     t.write(s.as_bytes());

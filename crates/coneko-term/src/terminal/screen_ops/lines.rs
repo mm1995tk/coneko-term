@@ -4,13 +4,13 @@
 //! どれも画面だけを書く（BEL は出口だけ）。モードは読むだけ。
 
 use super::cursor::home_cursor;
-use super::outbox::Outbox;
-use super::{Event, Modes};
 use crate::screen::Screen;
+use crate::terminal::outbox::Outbox;
+use crate::terminal::{Event, Modes};
 use coneko_term_codec::command::screen::{edit, index, scroll, tab};
 
 /// IND・NEL・RI と LF・VT・FF。LF・VT・FF で行頭へも動くかは、改行のモード（LNM）で決める。
-pub(super) fn index(screen: &mut Screen, modes: &Modes, command: index::Command) {
+pub(in crate::terminal) fn index(screen: &mut Screen, modes: &Modes, command: index::Command) {
     match command {
         index::Command::Index => screen.index(),
         index::Command::NextLine => {
@@ -28,7 +28,7 @@ pub(super) fn index(screen: &mut Screen, modes: &Modes, command: index::Command)
 }
 
 /// HTS・TBC。タブ位置は画面が持つ。
-pub(super) fn tab_stops(screen: &mut Screen, command: tab::Command<'_>) {
+pub(in crate::terminal) fn tab_stops(screen: &mut Screen, command: tab::Command<'_>) {
     match command {
         tab::Command::Set => screen.set_tab_stop(),
         tab::Command::Clear(clear) => match clear.scope {
@@ -40,7 +40,7 @@ pub(super) fn tab_stops(screen: &mut Screen, command: tab::Command<'_>) {
 }
 
 /// ICH・DCH・IL・DL。
-pub(super) fn edit(screen: &mut Screen, command: edit::Command<'_>) {
+pub(in crate::terminal) fn edit(screen: &mut Screen, command: edit::Command<'_>) {
     match command.function {
         edit::Function::InsertCharacters(n) => screen.insert_cells(n as usize),
         edit::Function::DeleteCharacters(n) => screen.delete_cells(n as usize),
@@ -50,7 +50,11 @@ pub(super) fn edit(screen: &mut Screen, command: edit::Command<'_>) {
 }
 
 /// SU・SD・DECSTBM と kitty の unscroll。スクロールの範囲は、ここで画面の大きさに合わせて決める。
-pub(super) fn scroll(screen: &mut Screen, modes: &Modes, command: scroll::Command<'_>) {
+pub(in crate::terminal) fn scroll(
+    screen: &mut Screen,
+    modes: &Modes,
+    command: scroll::Command<'_>,
+) {
     match command.function {
         scroll::Function::Up(n) => screen.scroll_up_discard(n as usize),
         scroll::Function::Down(n) => screen.scroll_down(n as usize),
@@ -72,11 +76,11 @@ fn set_scroll_region(screen: &mut Screen, modes: &Modes, region: scroll::Region)
 }
 
 /// BEL。
-pub(super) fn bell(outbox: &mut Outbox) {
+pub(in crate::terminal) fn bell(outbox: &mut Outbox) {
     outbox.push_event(Event::Bell);
 }
 
 /// DECALN。
-pub(super) fn alignment_test(screen: &mut Screen) {
+pub(in crate::terminal) fn alignment_test(screen: &mut Screen) {
     screen.fill_with('E');
 }

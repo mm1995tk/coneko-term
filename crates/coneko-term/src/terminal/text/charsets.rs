@@ -7,7 +7,7 @@ use coneko_term_codec::command::text::charset::{self, Charset94, GraphicSet};
 
 /// 文字集合の状態。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Charsets {
+pub(in crate::terminal) struct Charsets {
     /// 今の指定と選択。
     active: Shifts,
     /// DECSC で保存した組。保存が無ければ `None`。
@@ -34,7 +34,7 @@ impl Default for Shifts {
 
 impl Charsets {
     /// 指定（枠に文字集合を入れる）か選択（GL に呼び出す枠を変える）をする。
-    pub(super) fn apply(&mut self, command: charset::Command) {
+    pub(in crate::terminal) fn apply(&mut self, command: charset::Command) {
         match command {
             charset::Command::Designate(d) => {
                 self.active.sets[graphic_set_index(d.set)] = Charset::from_designated(d.charset());
@@ -44,22 +44,22 @@ impl Charsets {
     }
 
     /// 今の指定と選択を保存する（DECSC）。
-    pub(super) fn save(&mut self) {
+    pub(in crate::terminal) fn save(&mut self) {
         self.saved = Some(self.active);
     }
 
     /// 保存した指定と選択に戻す（DECRC）。保存が無ければ既定値に戻す。
-    pub(super) fn restore(&mut self) {
+    pub(in crate::terminal) fn restore(&mut self) {
         self.active = self.saved.unwrap_or_default();
     }
 
     /// 既定値に戻し、保存も消す（RIS）。
-    pub(super) fn reset(&mut self) {
+    pub(in crate::terminal) fn reset(&mut self) {
         *self = Charsets::default();
     }
 
     /// 書く字を GL の文字集合で変換する。ASCII でない字は変換しない。
-    pub(super) fn map(&self, c: char) -> char {
+    pub(in crate::terminal) fn map(&self, c: char) -> char {
         if c.is_ascii() {
             self.active.sets[graphic_set_index(self.active.gl)].map(c)
         } else {

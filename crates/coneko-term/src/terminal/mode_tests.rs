@@ -63,7 +63,7 @@ fn several_modes_in_one_sequence() {
 fn origin_mode_huge_row_stays_in_region() {
     let mut t = term(10, 10);
     w(&mut t, "\x1b[3;6r\x1b[?6h");
-    let limits = super::cursor::limits(&t.state.screen, &t.state.modes);
+    let limits = super::screen_ops::cursor::limits(&t.state.screen, &t.state.modes);
     assert_eq!(limits.row_from_param(usize::MAX), 5);
     w(&mut t, "\x1b[4294967295;1H");
     assert_eq!(pos(&t), (0, 5));

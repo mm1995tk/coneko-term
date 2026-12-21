@@ -5,26 +5,27 @@
 //! 範囲と属性の読み分けはコーデック（`coneko_term_codec::command::text::rect`）が受け持つ。ここは範囲を画面に当て
 //! （原点モード・スクロール範囲・画面の大きさ）、どの属性を反転するかを決める。
 
-use super::work_meter::WorkMeter;
-use super::{sgr, Modes};
 use crate::screen::cell::{AttrFlags, Attrs, UnderlineStyle};
 use crate::screen::Screen;
+use crate::terminal::text::sgr;
+use crate::terminal::work_meter::WorkMeter;
+use crate::terminal::Modes;
 use crate::work;
 use coneko_term_codec::command::text::rect::{self, Area, Extent, Function};
 use coneko_term_codec::command::text::rendition::{self, Attribute, Attributes};
 
 /// 矩形の領域の命令が借りる状態。画面と範囲の選び方（DECSACE）を書き、モードは読むだけ。属性を当てた
 /// セルの数を仕事量に数える。
-pub(super) struct RectArea<'a> {
-    pub(super) screen: &'a mut Screen,
-    pub(super) rect_extent: &'a mut bool,
-    pub(super) modes: &'a Modes,
-    pub(super) work: &'a mut WorkMeter,
+pub(in crate::terminal) struct RectArea<'a> {
+    pub(in crate::terminal) screen: &'a mut Screen,
+    pub(in crate::terminal) rect_extent: &'a mut bool,
+    pub(in crate::terminal) modes: &'a Modes,
+    pub(in crate::terminal) work: &'a mut WorkMeter,
 }
 
 impl RectArea<'_> {
     /// DECCARA・DECRARA・DECSACE。
-    pub(super) fn rect(&mut self, command: rect::Command<'_>) {
+    pub(in crate::terminal) fn rect(&mut self, command: rect::Command<'_>) {
         match command.function {
             Function::Change { area, attributes } => self.deccara(area, attributes, false),
             Function::Reverse { area, attributes } => self.deccara(area, attributes, true),

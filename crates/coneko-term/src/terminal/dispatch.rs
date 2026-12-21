@@ -32,11 +32,13 @@
 //! 範囲と順序を決める → `erase_plan::apply` が画面を消す → 消したセルの分を画面が数え、書き込みの
 //! 繰り返しが回収する。
 
+use super::color::color_control;
+use super::screen_ops::{cursor, erase, lines, multi_cursor, rect};
 use super::state::{forward_osc, sink, text_writer, State};
+use super::text::{print, sgr, text_sizing};
 use super::{
-    clipboard, color_control, cursor, dnd, erase, file_transfer, images, kitty_keyboard, lines,
-    modes, multi_cursor, notification, pointer_shape, print, program_status, prompt, rect, report,
-    sgr, text_sizing, title,
+    clipboard, dnd, file_transfer, images, kitty_keyboard, modes, notification, pointer_shape,
+    program_status, prompt, report, title,
 };
 use crate::work;
 use coneko_term_codec::command::colour::stack::Syntax;

@@ -1,7 +1,7 @@
 //! kitty の multiple cursors protocol の動き。
 
-use super::*;
 use crate::screen::{ExtraCursorColor, ExtraCursorShape};
+use crate::terminal::*;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)

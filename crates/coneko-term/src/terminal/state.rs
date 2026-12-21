@@ -4,9 +4,8 @@
 //! [`super::dispatch`]）。`State` 全体を受け取るのは、全部の項目を初期化する RIS（[`State::full_reset`]）と、
 //! 書き込みの繰り返し（[`super::Terminal`] の `run`）だけ。
 
-use super::charsets::Charsets;
 use super::clipboard;
-use super::color_control::ColorState;
+use super::color::color_control::ColorState;
 use super::dnd;
 use super::file_transfer;
 use super::kitty_keyboard::KeyboardFlagStack;
@@ -16,7 +15,8 @@ use super::pending::Pending;
 use super::pointer_shape;
 use super::program_status;
 use super::shell_input::ShellInput;
-use super::text_writer::{LastChar, TextWriter};
+use super::text::charsets::Charsets;
+use super::text::text_writer::{LastChar, TextWriter};
 use super::work_meter::WorkMeter;
 use super::{Event, Modes};
 use crate::graphics::Graphics;
@@ -89,7 +89,7 @@ pub(super) use sink;
 /// ほかの項目（文字集合）と同時に借りるため。
 macro_rules! text_writer {
     ($state:expr) => {
-        $crate::terminal::text_writer::TextWriter {
+        $crate::terminal::text::text_writer::TextWriter {
             screen: &mut $state.screen,
             shell: &$state.shell_input,
             last: &mut $state.last_char,

@@ -46,12 +46,16 @@
 //! - 機能ごとの公開 API は、その機能を受け持つファイルの `impl Terminal` に置く。通知は `notification.rs`、
 //!   クリップボードは `clipboard.rs`、drag and drop は `dnd.rs`、ファイル転送は `file_transfer.rs`、
 //!   画像は `images.rs`、ポインターの形は `pointer_shape.rs`、マウスの報告は `mouse_report.rs`、
-//!   プログラムの状態は `program_status.rs`、色は `color_control.rs`。
+//!   プログラムの状態は `program_status.rs`、色は `color/color_control.rs`。
 //! - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。
 //! - `dispatch.rs`: コーデックの命令を 1 つずつ受け取り、仕事量を足し、OSC なら呼ぶ側への転送を確かめ、
 //!   読み書きする状態の項目だけを借りて個別の操作を呼ぶ。
-//! - 機能ごとのファイル（`print.rs`・`cursor.rs`・`erase.rs`・`lines.rs`・`modes.rs` など）: 個別の操作。
-//!   `State` 全体ではなく、引数の型に並べた項目だけを読み書きする。
+//! - 機能ごとのファイル（`modes.rs`・`report.rs`・`images.rs` など）と、機能ごとにまとめたモジュール: 個別の操作。
+//!   `State` 全体ではなく、引数の型に並べた項目だけを読み書きする。まとめたモジュールは次の 3 つ。
+//!   - `screen_ops`: 画面操作（カーソル・消去・行の操作・追加のカーソル・矩形の領域への属性）。
+//!     画面の状態そのものを持つ [`crate::screen`] に、命令を当てる側。
+//!   - `text`: 文字（字の書き込みと REP・文字集合・SGR・OSC 66）。
+//!   - `color`: 色（色の表と積み重ね・テーマ）。
 
 #[cfg(test)]
 mod attribute_mode_tests;
@@ -63,29 +67,16 @@ mod budget_bench;
 mod budget_inputs;
 #[cfg(test)]
 mod budget_tests;
-mod charsets;
-#[cfg(test)]
-mod charsets_tests;
 mod clipboard;
 #[cfg(test)]
 mod clipboard_notification_tests;
-mod color_control;
-#[cfg(test)]
-mod color_control_tests;
-#[cfg(test)]
-mod color_state_tests;
-mod cursor;
-mod cursor_move;
-#[cfg(test)]
-mod cursor_tests;
+mod color;
 mod dispatch;
 mod dnd;
 #[cfg(test)]
 mod dnd_file_transfer_tests;
 #[cfg(test)]
 mod dnd_tests;
-mod erase;
-mod erase_plan;
 mod file_transfer;
 #[cfg(test)]
 mod image_feed_tests;
@@ -93,48 +84,36 @@ mod images;
 #[cfg(test)]
 mod keyboard_mouse_tests;
 mod kitty_keyboard;
-mod lines;
 #[cfg(test)]
 mod misc_tests;
 #[cfg(test)]
 mod mode_tests;
 mod modes;
 mod mouse_report;
-mod multi_cursor;
-#[cfg(test)]
-mod multi_cursor_tests;
 mod notification;
 mod outbox;
 mod pending;
 mod pointer_shape;
 #[cfg(test)]
 mod pointer_shape_tests;
-mod print;
 mod program_status;
 #[cfg(test)]
 mod program_status_tests;
 mod prompt;
-mod rect;
-#[cfg(test)]
-mod rect_tests;
 #[cfg(test)]
 mod reply_budget_tests;
 mod report;
 #[cfg(test)]
 mod report_tests;
+mod screen_ops;
 mod serialize;
 #[cfg(test)]
 mod serialize_tests;
-mod sgr;
 mod shell_input;
 #[cfg(test)]
 mod shell_input_tests;
 mod state;
-mod text_sizing;
-#[cfg(test)]
-mod text_sizing_tests;
-mod text_writer;
-mod theme;
+mod text;
 mod title;
 #[cfg(test)]
 mod title_pointer_status_tests;
@@ -146,7 +125,8 @@ pub use clipboard::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
     ClipboardWriteError,
 };
-pub use color_control::Colors;
+pub use color::color_control::Colors;
+pub use color::theme::{Rgb, Theme};
 pub use dnd::{
     DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
     DragImage, DragImageFormat, DragOffer, DropForm, DropRequest,
@@ -159,7 +139,6 @@ pub use kitty_keyboard::{KeyboardFlagStack, DISAMBIGUATE, MAX_DEPTH as KEYBOARD_
 pub use modes::{Modes, MouseEncoding, MouseProtocol};
 pub use notification::{Actions, Notification, NotificationSupport, When};
 pub use program_status::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
-pub use theme::{Rgb, Theme};
 
 use crate::screen::Screen;
 use coneko_term_codec::command::Decoder;

@@ -1,7 +1,7 @@
 //! DECCARA・DECRARA・DECSACE の動き。
 
-use super::*;
 use crate::screen::cell::{AttrFlags, Color, Content, UnderlineStyle};
+use crate::terminal::*;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)

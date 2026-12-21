@@ -5,8 +5,8 @@
 //!
 //! モードの切り替えと保存・復元の命令の実行（[`ModeSwitch::mode`]）もここに置く。
 
-use super::charsets::Charsets;
-use super::cursor::{home_cursor, restore_cursor, save_cursor};
+use super::screen_ops::cursor::{home_cursor, restore_cursor, save_cursor};
+use super::text::charsets::Charsets;
 use crate::screen::Screen;
 use coneko_term_codec::command::mode::{
     self, AnsiMode, Keypad, Mode, ModeStatus, PrivateMode, Selection,
