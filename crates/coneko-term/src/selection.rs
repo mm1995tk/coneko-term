@@ -4,8 +4,14 @@
 //! 一番古い行。代替画面ではスクロールバックが無いので、画面の 0 行目）での
 //! `(行, 列)`。範囲は `[start, end)`（`end` は含まない）。
 //!
-//! 選択の状態（どこからどこまでか、ドラッグ中か）は呼ぶ側が持つ。ここは、画面の中身を読んで
-//! 計算するだけ。xterm.js 6.0.0 の `SelectionService` に合わせてある。
+//! このファイルの関数は、画面の中身を読んで計算するだけで、状態を持たない。選択の状態
+//! （起点と終点、選択の単位、履歴から行が捨てられたときの補正）は [`Selection`] が持つ。
+//! [`Selection`] は端末の外にあり、ビューごとに持てる。xterm.js 6.0.0 の `SelectionService`
+//! に合わせてある。
+
+mod model;
+
+pub use model::{CellSide, Selection, SelectionKind, SelectionRange};
 
 use crate::screen::{Cell, Line, Screen};
 

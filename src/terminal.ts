@@ -1,9 +1,13 @@
-import { WasmTerminal, type WasmEvent, type WasmUrls } from "./wasm/coneko_term_wasm.js";
+import {
+  WasmSelection,
+  WasmTerminal,
+  type WasmEvent,
+  type WasmUrls,
+} from "./wasm/coneko_term_wasm.js";
 import { getMemory } from "./memory.js";
 import { encodeKeyWith, type KeyEncoding, type KeyEvent } from "./key-event.js";
 import {
-  SelectionModel,
-  type SelectionHost,
+  type SelectionKind,
   type SelectionRange,
 } from "./selection.js";
 import {
@@ -828,8 +832,18 @@ const DEFAULT_FONT_SIZE = 15;
 /** xterm.js 6.0.0 の選択範囲の既定の色（白の 30%）。 */
 const DEFAULT_SELECTION = "#ffffff4d";
 
-/** xterm.js 6.0.0 の `wordSeparator` の既定（Rust の本体の既定と同じ）。 */
-const DEFAULT_WORD_SEPARATOR = " ()[]{}',\"`";
+/** 選択の単位の番号（`WasmSelection.start` の `kind`）。 */
+const SELECTION_KIND: Record<SelectionKind, number> = { cell: 0, word: 1, line: 2 };
+
+/** セルの左右どちらの半分か（`WasmSelection` の `side`。0 は指定なし）。 */
+function cellSide(rightHalf: boolean | undefined): number {
+  return rightHalf === undefined ? 0 : rightHalf ? 2 : 1;
+}
+
+/** 行・列の番号を、WASM に渡せる 0 以上の整数にする（上限は Rust の側で画面に合わせる）。 */
+function cellIndex(n: number): number {
+  return Math.max(0, Math.min(0xffff_ffff, Math.trunc(n))) || 0;
+}
 
 function parseSelectionColor(value: string): string {
   const v = value.trim();
@@ -888,7 +902,8 @@ export class Terminal {
   private colorTable: string[] = [];
   /** プログラムが OSC で決めたカーソルの下の字の色（決めていなければ `undefined`）。`open` の前の変更も、ここに残って最初の描画に入る。 */
   private cursorTextColor?: string;
-  private selection: SelectionModel;
+  /** 選択の状態（Rust の `coneko_term::selection::Selection`）。この `Terminal` の表示が 1 つ持つ。 */
+  private selection: WasmSelection;
   private selectionListeners = new Set<() => void>();
   private urlUnderline = true;
   /** いま波線を引いている URL の目印。変わったら描き直す。 */
@@ -902,7 +917,6 @@ export class Terminal {
   private hoverAt?: { col: number; row: number; meta: boolean; shift: boolean };
   private lastSelectionKey = "";
   private lastTrimmed = 0;
-  private lastAlt = false;
   /** 押してから離すまで、マウスのイベントを受け持つもの。 */
   private mouseOwner?: "report" | "select";
   private reportButton = 0;
@@ -957,29 +971,12 @@ export class Terminal {
     this.wasm = new WasmTerminal(rows, cols, options.scrollback ?? 1000);
     this.core.set_cursor_blink(options.cursorBlink ?? false);
     this.applyTheme(options.theme ?? {});
-    this.selection = new SelectionModel(this.selectionHost());
-    this.lastAlt = this.core.is_alt_screen();
+    this.selection = new WasmSelection();
+    // 既定の区切り（xterm.js 6.0.0 の `wordSeparator` の既定）は Rust の本体が持つ
+    if (options.wordSeparator !== undefined) {
+      this.selection.set_word_separators(options.wordSeparator);
+    }
     this.lastTrimmed = this.core.scrollback_trimmed();
-  }
-
-  private selectionHost(): SelectionHost {
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const t = this;
-    return {
-      get cols() {
-        return t.cols;
-      },
-      totalRows: () => t.scrollbackLength + t.rows,
-      trimmed: () => t.core.scrollback_trimmed(),
-      wordRange: (row, col) =>
-        Array.from(t.core.word_range(row, col, t.wordSeparator)),
-      lineRange: (row) => Array.from(t.core.line_range(row)),
-      charSpan: (row, col) => Array.from(t.core.char_span(row, col)),
-    };
-  }
-
-  private get wordSeparator(): string {
-    return this.options.wordSeparator ?? DEFAULT_WORD_SEPARATOR;
   }
 
   private applyTheme(theme: Theme): void {
@@ -1876,6 +1873,7 @@ export class Terminal {
   reset(): void {
     this.queue.length = 0;
     this.core.reset();
+    // 初期状態に戻したことは、画面の大きさや種類からは分からないので、ここで消す
     this.selection.clear();
     this.syncSelection();
     this.viewOffset = 0;
@@ -1886,7 +1884,8 @@ export class Terminal {
   /** 大きさを変える。 */
   resize(cols: number, rows: number): void {
     this.core.resize(Math.max(1, rows), Math.max(1, cols));
-    // 折り返しの組み直しで行の位置が変わるので、選択は消す
+    // 折り返しの組み直しで行の位置が変わるので、選択は消す。同じ大きさでも消す（Rust の
+    // `Selection::sync` は大きさが変わったときだけ消すので、ここは自分で消す）
     this.selection.clear();
     this.syncSelection();
     this.lastScrollback = this.core.scrollback_len();
@@ -2540,7 +2539,7 @@ export class Terminal {
 
   /** 選択があるか。 */
   hasSelection(): boolean {
-    return this.selection.range() !== undefined;
+    return this.getSelectionRange() !== undefined;
   }
 
   /**
@@ -2548,7 +2547,12 @@ export class Terminal {
    * （代替画面では画面の 0 行目が 0）。選択が無ければ `undefined`。
    */
   getSelectionRange(): SelectionRange | undefined {
-    return this.selection.range();
+    const r = this.selection.range(this.core);
+    if (r.length < 4) return undefined;
+    return {
+      start: { row: r[0], col: r[1] },
+      end: { row: r[2], col: r[3] },
+    };
   }
 
   /**
@@ -2556,24 +2560,18 @@ export class Terminal {
    * 選択が無ければ空文字列。
    */
   getSelection(): string {
-    const r = this.selection.range();
-    if (!r) return "";
-    return this.core.selection_text(
-      r.start.row,
-      r.start.col,
-      r.end.row,
-      r.end.col,
-    );
+    return this.selection.text(this.core);
   }
 
   /** 全部（スクロールバックも）を選ぶ。 */
   selectAll(): void {
-    this.selection.selectAll();
+    this.selection.select_all(this.core);
     this.syncSelection();
   }
 
   /** 選択を消す。 */
   clearSelection(): void {
+    if (this.disposed) return;
     this.selection.clear();
     this.syncSelection();
   }
@@ -2593,13 +2591,11 @@ export class Terminal {
   private syncSelection(): void {
     if (this.disposed) return;
     const trimmed = this.core.scrollback_trimmed();
-    const alt = this.core.is_alt_screen();
-    // 主画面と代替画面は別の行の並びなので、切り替わったら選択は消す
-    if (alt !== this.lastAlt) this.selection.clear();
-    this.lastAlt = alt;
+    // 主画面と代替画面は別の行の並びなので、切り替わっていたら選択は消える
+    this.selection.sync(this.core);
     const moved = trimmed !== this.lastTrimmed;
     this.lastTrimmed = trimmed;
-    const r = this.selection.range();
+    const r = this.getSelectionRange();
     const key = r
       ? `${r.start.row}:${r.start.col}-${r.end.row}:${r.end.col}`
       : "";
@@ -2611,13 +2607,11 @@ export class Terminal {
 
   /** 表示位置を考えた、いま見えている `y` 行目の選択範囲 `[開始の列, 終わりの列)`（描画が使う）。 */
   selectionSpan(y: number): [number, number] | undefined {
-    const r = this.selection.range();
-    if (!r) return undefined;
-    const row = this.viewportY + y;
-    if (row < r.start.row || row > r.end.row) return undefined;
-    const c0 = row === r.start.row ? r.start.col : 0;
-    const c1 = row === r.end.row ? r.end.col : this.cols;
-    return c1 > c0 ? [c0, c1] : undefined;
+    const span = this.selection.columns_in_row(
+      this.core,
+      cellIndex(this.viewportY + y),
+    );
+    return span.length < 2 ? undefined : [span[0], span[1]];
   }
 
   // ---- URL
@@ -2790,15 +2784,20 @@ export class Terminal {
           },
         };
       }
-      const at = { row: this.viewportY + row, col };
-      if (shift && this.selection.range()) {
-        this.selection.extendSelection(at, rightHalf);
+      const atRow = cellIndex(this.viewportY + row);
+      const atCol = cellIndex(col);
+      const side = cellSide(rightHalf);
+      if (shift && this.hasSelection()) {
+        this.selection.extend_to(this.core, atRow, atCol, side);
       } else {
         const n = ((Math.max(1, ev.clickCount ?? 1) - 1) % 3) + 1;
+        const kind: SelectionKind = n === 1 ? "cell" : n === 2 ? "word" : "line";
         this.selection.start(
-          n === 1 ? "cell" : n === 2 ? "word" : "line",
-          at,
-          rightHalf,
+          this.core,
+          SELECTION_KIND[kind],
+          atRow,
+          atCol,
+          side,
         );
       }
       this.syncSelection();
@@ -2827,9 +2826,14 @@ export class Terminal {
         return true;
       }
       if (this.mouseOwner === "select") {
-        this.selection.extend({ row: this.viewportY + row, col }, rightHalf);
+        this.selection.extend(
+          this.core,
+          cellIndex(this.viewportY + row),
+          cellIndex(col),
+          cellSide(rightHalf),
+        );
         // ドラッグで選んだら URL のクリックではない（同じセルの中で 1 字を選んだときも）
-        if (this.selection.range()) this.urlDown = undefined;
+        if (this.hasSelection()) this.urlDown = undefined;
         this.syncSelection();
         return true;
       }
@@ -3164,6 +3168,7 @@ export class Terminal {
     this.dndListeners.clear();
     this.fileTransferListeners.clear();
     this.oscHandlers.clear();
+    this.selection.free();
     this.wasm.free();
   }
 }

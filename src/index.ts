@@ -98,9 +98,7 @@ export {
 } from "./images.js";
 
 export {
-  SelectionModel,
   type BufferPosition,
-  type SelectionHost,
   type SelectionKind,
   type SelectionRange,
 } from "./selection.js";
