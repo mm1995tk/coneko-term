@@ -1,5 +1,6 @@
 //! クリップボード（OSC 52・5522）と通知（OSC 99）の、分けた入力・端末の上限・登録した OSC への転送のテスト。
-//! 1 つの OSC の読み方と返答のバイト列は、コーデック（`coneko_term_codec::clipboard`・`notification`）のテストが確かめる。
+//! 1 つの OSC の読み方と返答のバイト列は、`coneko_term_codec::command` の
+//! `transfer::clipboard` と `window::notification` のテストが確かめる。
 
 use super::{ClipboardReadRequest, ClipboardWriteError, Event, Terminal};
 

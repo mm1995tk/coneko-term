@@ -1,4 +1,14 @@
-//! 型付きの命令を 1 つずつ渡す入口。
+//! 端末が受け取る命令の読み取りと、端末から送る返答や報告の書き出し。
+//!
+//! [`Command`] は受信した命令を表す。送信時は呼び出し側が各機能の書き出し関数に値を渡す。
+//! 例えばマウスの操作をアプリに報告するときは、端末本体が [`input::mouse::Report`] を組み立てて
+//! [`input::mouse::write_report`] を呼ぶ。送信専用のマウス報告は [`Command`] に含めない。
+//!
+//! - 画面操作は [`screen`]、文字は [`text`]、色は [`colour`]、画像は [`graphics`] で扱う。
+//! - キーボードとマウスは [`input`]、データの転送は [`transfer`]、シェル連携は [`shell`]、窓の操作と通知は [`window`] で扱う。
+//! - モードの切り替えや保存は [`mode`]、端末への問い合わせと返答は [`report`]、ベルやリセットは [`terminal`] で扱う。
+//!
+//! # 受信した命令の渡し方
 //!
 //! [`Decoder`] がバイト列を [`crate::support::parser::Parser`] で分け、分けたものを 1 つずつ [`Command`] にして、
 //! その場で [`Handler::command`] に渡す。命令をためる所は無い。[`Command`] はパーサーの持つ領域
@@ -24,16 +34,23 @@
 
 pub mod colour;
 pub mod graphics;
+pub mod input;
+pub mod mode;
+pub mod report;
 pub mod screen;
+pub mod shell;
+pub mod terminal;
 pub mod text;
+pub mod transfer;
+pub mod window;
 
 use crate::support::parser::{Params, Parser, Perform};
-use crate::{
-    clipboard, dnd, file_transfer, keyboard, mode, notification, pointer_shape, program_status,
-    prompt, report, terminal, title,
-};
+use input::keyboard;
 use screen::{cursor, edit, erase, index, multi_cursor, repeat, scroll, tab};
+use shell::{program_status, prompt};
 use text::{charset, rect, rendition, text_sizing};
+use transfer::{clipboard, dnd, file_transfer};
+use window::{notification, pointer_shape, title};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
