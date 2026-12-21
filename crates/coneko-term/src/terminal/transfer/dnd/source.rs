@@ -74,6 +74,74 @@ struct Builder {
     image_total: usize,
 }
 
+impl Builder {
+    /// 先に送るデータ（`x >= 0`）を、MIME の番号 `index` の枠につなぐ。合計が上限を超えたら `EFBIG`。
+    /// 誤りを返すとき、呼ぶ側はドラッグごと捨てるので、途中まで書き換えていてもよい。
+    fn present_data(&mut self, index: usize, bytes: Vec<u8>) -> Result<(), DndError> {
+        let slot = self.data.get_mut(index).ok_or(DndError::Einval)?;
+        // 空のパケットだけでも、空のデータとして枠を作る。
+        slot.get_or_insert_with(Vec::new).extend_from_slice(&bytes);
+        self.data_total += bytes.len();
+        if self.data_total > MAX_PRESENT_BYTES {
+            return Err(DndError::Efbig);
+        }
+        Ok(())
+    }
+
+    /// 画像（`x < 0`。`n` は `-x`）。溜めている途中の画像の続きか、次の画像。
+    /// 誤りを返すとき、呼ぶ側はドラッグごと捨てるので、途中まで書き換えていてもよい。
+    fn present_image(
+        &mut self,
+        n: usize,
+        meta: &Meta,
+        bytes: Vec<u8>,
+        ended: bool,
+    ) -> Result<(), DndError> {
+        self.image_total += bytes.len();
+        if self.image_total > MAX_IMAGE_BYTES {
+            return Err(DndError::Efbig);
+        }
+        if n != 0 && n == self.images.len() {
+            let img = &mut self.images[n - 1];
+            img.data.extend_from_slice(&bytes);
+            if ended && !DragSource::image_valid(img) {
+                return Err(DndError::Einval);
+            }
+            return Ok(());
+        }
+        if n != self.images.len() + 1
+            || self
+                .images
+                .last()
+                .is_some_and(|i| !DragSource::image_valid(i))
+        {
+            return Err(DndError::Einval);
+        }
+        if self.images.len() >= MAX_IMAGES {
+            return Err(DndError::Efbig);
+        }
+        let width = meta.pixel_x.and_then(|v| u32::try_from(v).ok());
+        let height = meta.pixel_y.and_then(|v| u32::try_from(v).ok());
+        let (Some(width), Some(height)) = (width, height) else {
+            return Err(DndError::Einval);
+        };
+        let format = DragImageFormat::from_code(meta.y).ok_or(DndError::Einval)?;
+        let opacity = codec::opacity(meta.operation).ok_or(DndError::Einval)?;
+        let img = DragImage {
+            format,
+            width,
+            height,
+            opacity,
+            data: bytes,
+        };
+        if ended && !DragSource::image_valid(&img) {
+            return Err(DndError::Einval);
+        }
+        self.images.push(img);
+        Ok(())
+    }
+}
+
 #[derive(Debug, Default)]
 enum Drag {
     #[default]
@@ -257,69 +325,14 @@ impl DragSource {
             return;
         };
         let idx = meta.x.unwrap_or(0);
-        if idx >= 0 {
-            let Some(slot) = b.data.get_mut(idx as usize) else {
-                self.fail(out, events, DndError::Einval);
-                return;
-            };
-            // 空のパケットだけでも、空のデータとして枠を作る。
-            slot.get_or_insert_with(Vec::new).extend_from_slice(&bytes);
-            b.data_total += bytes.len();
-            if b.data_total > MAX_PRESENT_BYTES {
-                self.fail(out, events, DndError::Efbig);
-            }
-            return;
-        }
-        // 画像: -1 から順に。溜めている途中の画像の続きか、次の画像。
-        let n = idx.unsigned_abs() as usize;
-        b.image_total += bytes.len();
-        if b.image_total > MAX_IMAGE_BYTES {
-            self.fail(out, events, DndError::Efbig);
-            return;
-        }
-        if n != 0 && n == b.images.len() {
-            let img = &mut b.images[n - 1];
-            img.data.extend_from_slice(&bytes);
-            if ended && !Self::image_valid(img) {
-                self.fail(out, events, DndError::Einval);
-            }
-            return;
-        }
-        if n != b.images.len() + 1 || b.images.last().is_some_and(|i| !Self::image_valid(i)) {
-            self.fail(out, events, DndError::Einval);
-            return;
-        }
-        if b.images.len() >= MAX_IMAGES {
-            self.fail(out, events, DndError::Efbig);
-            return;
-        }
-        let (Some(width), Some(height)) = (
-            meta.pixel_x.and_then(|v| u32::try_from(v).ok()),
-            meta.pixel_y.and_then(|v| u32::try_from(v).ok()),
-        ) else {
-            self.fail(out, events, DndError::Einval);
-            return;
+        let result = if idx >= 0 {
+            b.present_data(idx as usize, bytes)
+        } else {
+            b.present_image(idx.unsigned_abs() as usize, meta, bytes, ended)
         };
-        let Some(format) = DragImageFormat::from_code(meta.y) else {
-            self.fail(out, events, DndError::Einval);
-            return;
-        };
-        let Some(opacity) = codec::opacity(meta.operation) else {
-            self.fail(out, events, DndError::Einval);
-            return;
-        };
-        let img = DragImage {
-            format,
-            width,
-            height,
-            opacity,
-            data: bytes,
-        };
-        if ended && !Self::image_valid(&img) {
-            self.fail(out, events, DndError::Einval);
-            return;
+        if let Err(e) = result {
+            self.fail(out, events, e);
         }
-        b.images.push(img);
     }
 
     fn drag_command(&mut self, meta: &Meta, out: &mut Vec<u8>, events: &mut Vec<DndEvent>) {
