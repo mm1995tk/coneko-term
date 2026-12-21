@@ -428,10 +428,10 @@ fn files_cannot_be_read_when_the_drag_started_in_this_window() {
 fn too_many_requests_end_the_drop_with_emfile() {
     let mut t = term();
     dropped(&mut t, &["text/plain"], false);
-    for _ in 0..dnd::MAX_PENDING {
+    for _ in 0..dnd::target::MAX_PENDING {
         send(&mut t, "t=r:x=1", "");
     }
-    assert_eq!(dnd(&mut t).len(), dnd::MAX_PENDING);
+    assert_eq!(dnd(&mut t).len(), dnd::target::MAX_PENDING);
     send(&mut t, "t=r:x=1", "");
     assert_eq!(out(&mut t), "\x1b]72;t=R:x=1;EMFILE\x1b\\");
     assert_eq!(
@@ -771,7 +771,7 @@ fn too_much_presented_data_is_efbig() {
     out(&mut t);
     send(&mut t, "t=o:o=1", "text/plain");
     let chunk = b64(&vec![0u8; 3072]);
-    let n = dnd::MAX_PRESENT_BYTES / 3072 + 2;
+    let n = dnd::source::MAX_PRESENT_BYTES / 3072 + 2;
     let mut got = String::new();
     send(&mut t, "t=p:x=0:m=1", &chunk);
     for _ in 0..n {
