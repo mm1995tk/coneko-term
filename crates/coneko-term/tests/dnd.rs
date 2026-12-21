@@ -1,0 +1,499 @@
+//! kitty の drag and drop protocol（OSC 72）の結合テスト。公開 API（[`Terminal::write`] と
+//! `drop_*`・`drag_*` のメソッド、イベント）だけを使う。
+//!
+//! 受ける側と始める側の状態遷移は、それぞれの型を直に動かす単体テスト
+//! （`src/terminal/transfer/dnd/target_tests.rs`・`source_tests.rs`）で検査する。ここに置くのは、
+//! 片側の型だけでは検査できないものに限る。各テストの頭のコメントに、ここに置く理由を書く。
+//!
+//! - 共通側が受け持つもの: 問い合わせ（`t=q`）の返事、分けて送られるパケット（`m=1`）の組み立て、
+//!   知らない・壊れたパケットの扱い、リセット。
+//! - 分けて送られるパケットを片側の処理と一緒に検査するもの。片側のテストに見えても、組み立てを
+//!   通すためにここに置く。
+//! - `Terminal` の公開メソッドから型へのつなぎを、一通りの流れで確かめるもの。
+
+use coneko_term::terminal::{
+    DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragOffer,
+    DropForm, DropRequest,
+};
+use coneko_term::{Event, Terminal};
+use coneko_term_codec::support::base64;
+
+fn term() -> Terminal {
+    Terminal::new(10, 40)
+}
+
+fn send(t: &mut Terminal, meta: &str, payload: &str) {
+    let sep = if payload.is_empty() { "" } else { ";" };
+    t.write(format!("\x1b]72;{meta}{sep}{payload}\x1b\\").as_bytes());
+}
+
+fn out(t: &mut Terminal) -> String {
+    String::from_utf8(t.take_output()).unwrap()
+}
+
+fn dnd(t: &mut Terminal) -> Vec<DndEvent> {
+    t.take_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::Dnd(d) => Some(*d),
+            _ => None,
+        })
+        .collect()
+}
+
+fn b64(s: &[u8]) -> String {
+    base64::encode(s)
+}
+
+fn loc(x: i32, y: i32) -> DndLocation {
+    DndLocation {
+        x,
+        y,
+        pixel_x: x * 10 + 3,
+        pixel_y: y * 20 + 5,
+    }
+}
+
+const BOTH: DndOperations = DndOperations {
+    copy: true,
+    r#move: true,
+};
+
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
+
+fn enable_offers(t: &mut Terminal) {
+    send(t, "t=o:x=1", "1:machine");
+    assert_eq!(t.drag_machine_id(), Some("1:machine"));
+    dnd(t);
+}
+
+/// 身振りから `t=P:x=-1` まで。
+fn start_drag(t: &mut Terminal) -> Box<DragOffer> {
+    enable_offers(t);
+    assert!(t.drag_gesture(loc(5, 6)));
+    assert_eq!(out(t), "\x1b]72;t=o:x=5:y=6:X=53:Y=125\x1b\\");
+    send(t, "t=o:o=3", "text/plain text/uri-list");
+    send(t, "t=p:x=0", &b64(b"hello"));
+    send(t, "t=P:x=-1", "");
+    match dnd(t).remove(0) {
+        DndEvent::DragStart(o) => o,
+        e => panic!("{e:?}"),
+    }
+}
+
+// 問い合わせの返事は共通側が出し、ほかの返事（DA1）との順序は端末の返事の列で決まる。
+#[test]
+fn query_is_answered_before_da1() {
+    let mut t = term();
+    send(&mut t, "t=q:i=7", "");
+    t.write(b"\x1b[c");
+    assert_eq!(out(&mut t), "\x1b]72;t=q:i=7\x1b\\\x1b[?1;2c");
+    send(&mut t, "t=q", "");
+    assert_eq!(out(&mut t), "\x1b]72;t=q\x1b\\");
+}
+
+// 分けて送られる途中に問い合わせが割り込めることは、共通側の組み立てが受け持つ。
+#[test]
+fn query_is_answered_in_the_middle_of_a_chunked_transfer() {
+    let mut t = term();
+    send(&mut t, "t=a:m=1", "text/pl");
+    send(&mut t, "t=q", "");
+    send(&mut t, "m=0", "ain");
+    assert_eq!(out(&mut t), "\x1b]72;t=q\x1b\\");
+    assert_eq!(
+        dnd(&mut t),
+        vec![DndEvent::DropEnabled {
+            mimes: s(&["text/plain"])
+        }]
+    );
+}
+
+// 分けて送られる途中に別の種類が来たら途中のものを捨てることは、共通側の組み立てが受け持つ。
+#[test]
+fn another_kind_interrupting_a_chunked_transfer_drops_it() {
+    let mut t = term();
+    send(&mut t, "t=a:m=1", "text/pl");
+    send(&mut t, "t=A", "");
+    send(&mut t, "m=0", "ain");
+    // `t` の無いパケットは `t=a` の既定ではなく、続きでもないので、`t=a` として読まれる。
+    assert!(dnd(&mut t)
+        .iter()
+        .all(|e| !format!("{e:?}").contains("text/plain")));
+}
+
+// 知らない `t`・読めないパケットを捨てることは、コーデックと共通側の振り分けが受け持つ。
+#[test]
+fn unknown_and_invalid_packets_are_dropped() {
+    let mut t = term();
+    for (meta, payload) in [
+        ("t=Z", ""),
+        ("t=ab", ""),
+        ("t=r:x=abc", ""),
+        ("x=99999999999", ""),
+    ] {
+        send(&mut t, meta, payload);
+    }
+    assert!(dnd(&mut t).is_empty());
+    assert_eq!(out(&mut t), "");
+}
+
+// `i` の往復を、PTY からの返事と公開メソッドの出力の両方で、受ける側について確かめる。
+#[test]
+fn multiplexer_id_is_echoed() {
+    let mut t = term();
+    send(&mut t, "t=a:i=42", "");
+    t.drop_move(loc(0, 0), &s(&[]), BOTH);
+    assert_eq!(out(&mut t), "\x1b]72;t=m:x=0:y=0:X=3:Y=5:o=3:i=42\x1b\\");
+    t.drop_drop(loc(0, 0), &s(&["text/plain"]), BOTH, false);
+    out(&mut t);
+    send(&mut t, "t=r:x=5", "");
+    assert_eq!(out(&mut t), "\x1b]72;t=R:x=5:i=42;ENOENT\x1b\\");
+}
+
+// `i` の往復を、PTY からの返事と公開メソッドの出力の両方で、始める側について確かめる。
+#[test]
+fn multiplexer_id_is_echoed_on_the_drag_side() {
+    let mut t = term();
+    send(&mut t, "t=o:x=1:i=9", "");
+    t.drag_gesture(loc(0, 0));
+    assert_eq!(out(&mut t), "\x1b]72;t=o:x=0:y=0:X=3:Y=5:i=9\x1b\\");
+    send(&mut t, "t=P:x=-1", "");
+    assert_eq!(out(&mut t), "\x1b]72;t=E:i=9;EPERM\x1b\\");
+}
+
+// 長い MIME の一覧を分けて送ることを、公開メソッドの出力（PTY へ出るバイト列）で確かめる。
+#[test]
+fn long_mime_list_is_chunked() {
+    let mut t = term();
+    send(&mut t, "t=a", "");
+    let mimes: Vec<String> = (0..200)
+        .map(|i| format!("application/x-long-type-{i:04}"))
+        .collect();
+    t.drop_move(loc(0, 0), &mimes, BOTH);
+    let o = out(&mut t);
+    let packets: Vec<&str> = o.split("\x1b\\").filter(|p| !p.is_empty()).collect();
+    assert!(packets.len() > 1);
+    assert!(packets[0].contains(":m=1;"));
+    assert!(packets.last().unwrap().contains(":m=0;"));
+}
+
+// リセット（RIS）で両側が出すイベントの順序は、共通側が呼ぶ順で決まる。
+#[test]
+fn reset_reports_disabled_and_forgets() {
+    let mut t = term();
+    send(&mut t, "t=a", "");
+    send(&mut t, "t=o:x=1", "");
+    dnd(&mut t);
+    t.write(b"\x1bc");
+    assert_eq!(
+        dnd(&mut t),
+        vec![DndEvent::DropDisabled, DndEvent::DragDisabled]
+    );
+    assert!(!t.drop_accepting());
+    assert!(!t.drag_offers_enabled());
+}
+
+// 始める側の入口（申し出・身振り・開始・受け入れ・データの頼み・終わり）を `Terminal` の公開メソッドで一通り通す。`t=e:m=1` で分けて送られたデータの組み立ても通す。
+#[test]
+fn full_drag_flow() {
+    let mut t = term();
+    let o = start_drag(&mut t);
+    assert_eq!(
+        *o,
+        DragOffer {
+            operations: BOTH,
+            mimes: s(&["text/plain", "text/uri-list"]),
+            data: vec![Some(b"hello".to_vec()), None],
+            images: vec![],
+            image: None,
+            machine_id: Some("1:machine".to_string()),
+        }
+    );
+    assert_eq!(out(&mut t), "");
+    assert!(t.drag_started());
+    assert_eq!(out(&mut t), "\x1b]72;t=E;OK\x1b\\");
+    // 進み具合。
+    assert!(t.drag_accepted(1));
+    assert!(t.drag_action(Some(DndOperation::Move)));
+    assert!(t.drag_dropped());
+    assert!(t.drag_data_request(1));
+    assert!(!t.drag_data_request(2));
+    assert_eq!(
+        out(&mut t),
+        "\x1b]72;t=e:x=1:y=1\x1b\\\x1b]72;t=e:x=2:o=2\x1b\\\x1b]72;t=e:x=3\x1b\\\x1b]72;t=e:x=5:y=1\x1b\\"
+    );
+    // データ。
+    send(&mut t, "t=e:y=1:m=1", &b64(b"abc"));
+    send(&mut t, "t=e:y=1:m=0", "");
+    send(&mut t, "t=E:y=0", "ENOENT:gone");
+    assert_eq!(
+        dnd(&mut t),
+        vec![
+            DndEvent::DragData {
+                index: 1,
+                data: b"abc".to_vec()
+            },
+            DndEvent::DragDataError {
+                index: 0,
+                error: "ENOENT".to_string(),
+                description: "gone".to_string()
+            }
+        ]
+    );
+    assert!(t.drag_finished(false));
+    assert_eq!(out(&mut t), "\x1b]72;t=e:x=4:y=0\x1b\\");
+    // 終わったあとは何も出ない。
+    assert!(!t.drag_dropped());
+}
+
+// `t=p` を `m=1` で分けて送ったデータを、共通側の組み立てを通して確かめる。
+#[test]
+fn presented_data_can_be_chunked_and_empty() {
+    let mut t = term();
+    enable_offers(&mut t);
+    t.drag_gesture(loc(0, 0));
+    send(&mut t, "t=o:o=2", "text/plain text/uri-list");
+    let all = b64(b"hello world");
+    send(&mut t, "t=p:x=0:m=1", &all[..8]);
+    send(&mut t, "m=1", &all[8..]);
+    send(&mut t, "m=0", "");
+    send(&mut t, "t=p:x=1:m=0", "");
+    send(&mut t, "t=P:x=-1", "");
+    let o = match dnd(&mut t).remove(0) {
+        DndEvent::DragStart(o) => o,
+        e => panic!("{e:?}"),
+    };
+    assert_eq!(o.data, vec![Some(b"hello world".to_vec()), Some(vec![])]);
+    assert_eq!(
+        o.operations,
+        DndOperations {
+            copy: false,
+            r#move: true
+        }
+    );
+}
+
+// 最後のパケットが空ならデータの終わりの印、という判断は共通側の組み立てが渡す。
+#[test]
+fn kitten_style_end_of_data_is_an_empty_packet() {
+    let mut t = term();
+    enable_offers(&mut t);
+    t.drag_gesture(loc(0, 0));
+    out(&mut t);
+    send(&mut t, "t=o:o=1", "text/plain text/uri-list");
+    // データつきの `m=0` のあとに、空のパケット。先に送ったデータは消えない。
+    send(&mut t, "t=p:x=0:m=0", &b64(b"hello"));
+    send(&mut t, "t=p:x=0", "");
+    send(&mut t, "t=p:x=1:m=0", &b64(b"a"));
+    send(&mut t, "t=p:x=1:m=0", &b64(b"b"));
+    send(&mut t, "t=p:x=1", "");
+    // 画像も同じ。
+    send(&mut t, "t=p:x=-1:y=32:X=1:Y=1:m=0", &b64(&[1, 2, 3, 4]));
+    send(&mut t, "t=p:x=-1:y=32:X=1:Y=1", "");
+    send(&mut t, "t=P:x=-1", "");
+    assert_eq!(out(&mut t), "");
+    let DndEvent::DragStart(o) = dnd(&mut t).remove(0) else {
+        panic!()
+    };
+    assert_eq!(o.data, vec![Some(b"hello".to_vec()), Some(b"ab".to_vec())]);
+    assert_eq!(o.images.len(), 1);
+    assert_eq!(o.images[0].data, vec![1, 2, 3, 4]);
+    t.drag_started();
+    out(&mut t);
+    // `y` が無ければ 0。分けて来たデータは、空のパケットでそろう。
+    send(&mut t, "t=e:m=1", &b64(b"abc"));
+    send(&mut t, "t=e:m=0", &b64(b"def"));
+    send(&mut t, "t=e:y=1:m=0", &b64(b"x"));
+    assert!(dnd(&mut t).is_empty());
+    send(&mut t, "t=e", "");
+    send(&mut t, "t=e:y=1", "");
+    assert_eq!(
+        dnd(&mut t),
+        vec![
+            DndEvent::DragData {
+                index: 0,
+                data: b"abcdef".to_vec()
+            },
+            DndEvent::DragData {
+                index: 1,
+                data: b"x".to_vec()
+            },
+        ]
+    );
+    assert_eq!(out(&mut t), "");
+}
+
+// `t=k` を `m=1` で分けて送った項目を、共通側の組み立てを通して確かめる。
+#[test]
+fn remote_drag_entries() {
+    let mut t = term();
+    start_drag(&mut t);
+    t.drag_started();
+    out(&mut t);
+    assert!(t.drag_entry_request(1));
+    assert!(!t.drag_entry_request(0));
+    assert_eq!(out(&mut t), "\x1b]72;t=k:x=1\x1b\\");
+    send(&mut t, "t=k:x=1:m=1", &b64(b"ab"));
+    send(&mut t, "t=k:x=1:m=0", "");
+    send(&mut t, "t=k:x=2:X=1:m=0", &b64(b"../x"));
+    send(&mut t, "t=k:x=2:X=1", "");
+    send(&mut t, "t=k:x=3:X=7:m=0", &b64(b"a\0b\0"));
+    send(&mut t, "t=k:x=3:X=7", "");
+    send(&mut t, "t=k:x=3:Y=7:y=2:m=0", &b64(b"data"));
+    send(&mut t, "t=k:x=3:Y=7:y=2", "");
+    let key = |index, sub_index, parent| DragEntryKey {
+        index,
+        sub_index,
+        parent,
+    };
+    assert_eq!(
+        dnd(&mut t),
+        vec![
+            DndEvent::DragEntry {
+                key: key(1, 0, 0),
+                form: DragEntryForm::File,
+                data: b"ab".to_vec()
+            },
+            DndEvent::DragEntry {
+                key: key(2, 0, 0),
+                form: DragEntryForm::Symlink,
+                data: b"../x".to_vec()
+            },
+            DndEvent::DragEntry {
+                key: key(3, 0, 0),
+                form: DragEntryForm::Directory(7),
+                data: b"a\0b\0".to_vec()
+            },
+            DndEvent::DragEntry {
+                key: key(3, 2, 7),
+                form: DragEntryForm::File,
+                data: b"data".to_vec()
+            },
+        ]
+    );
+}
+
+// 分けて送られるデータが上限を超えたときに、共通側の組み立てが始める側のドラッグを `EFBIG` で失敗させる。
+#[test]
+fn too_much_presented_data_is_efbig() {
+    let mut t = term();
+    enable_offers(&mut t);
+    t.drag_gesture(loc(0, 0));
+    out(&mut t);
+    send(&mut t, "t=o:o=1", "text/plain");
+    let chunk = b64(&vec![0u8; 3072]);
+    // 実装の上限の定数には頼らない。仕様は 64 MB 以上を受けることを求めるので、それを少し超える
+    // 96 MB（3072 バイトの塊 32768 個）まで送っても `EFBIG` が出なければ失敗にする。
+    let n = 32_768;
+    let mut got = String::new();
+    send(&mut t, "t=p:x=0:m=1", &chunk);
+    for _ in 0..n {
+        send(&mut t, "m=1", &chunk);
+        got = out(&mut t);
+        if !got.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(got, "\x1b]72;t=E;EFBIG\x1b\\");
+}
+
+// 受ける側の入口（移動・答え・ドロップ・データの頼みと答え・終わり）を `Terminal` の公開メソッドで
+// 一通り通す。単体テストは型を直に呼ぶので、入口から型へのつなぎはここで確かめる。
+#[test]
+fn full_drop_flow() {
+    let mut t = term();
+    send(&mut t, "t=a", "text/plain");
+    assert!(t.drop_accepting());
+    assert_eq!(t.drop_accepted_mimes(), ["text/plain"]);
+    assert!(t.drop_move(loc(1, 2), &s(&["text/plain"]), BOTH));
+    assert_eq!(
+        out(&mut t),
+        "\x1b]72;t=m:x=1:y=2:X=13:Y=45:o=3;text/plain\x1b\\"
+    );
+    send(&mut t, "t=m:o=1", "");
+    assert!(t.drop_drop(loc(1, 2), &s(&["text/plain"]), BOTH, false));
+    assert_eq!(
+        out(&mut t),
+        "\x1b]72;t=M:x=1:y=2:X=13:Y=45:o=3;text/plain\x1b\\"
+    );
+    send(&mut t, "t=r:x=1", "");
+    let events = dnd(&mut t);
+    assert_eq!(
+        events,
+        vec![
+            DndEvent::DropEnabled {
+                mimes: s(&["text/plain"])
+            },
+            DndEvent::DropResponse {
+                operation: Some(DndOperation::Copy),
+                mimes: None
+            },
+            DndEvent::DropRequest(DropRequest::Data { index: 1 }),
+        ]
+    );
+    t.drop_data_reply(
+        &DropRequest::Data { index: 1 },
+        DropForm::Mime { remote: false },
+        b"hi",
+    );
+    assert_eq!(
+        out(&mut t),
+        format!(
+            "\x1b]72;t=r:x=1:m=1;{}\x1b\\\x1b]72;t=r:x=1:m=0\x1b\\",
+            b64(b"hi")
+        )
+    );
+    send(&mut t, "t=r:o=1", "");
+    assert_eq!(
+        dnd(&mut t),
+        vec![DndEvent::DropFinished {
+            operation: Some(DndOperation::Copy)
+        }]
+    );
+    // 終わったあとの離脱は何もしない。
+    assert!(!t.drop_leave());
+    assert_eq!(out(&mut t), "");
+}
+
+// 受ける側と始める側を同時に使う。この窓から始めたドラッグをこの窓に落としても、両側の状態は互いに
+// 影響せず、イベントは起きた順に 1 本の列に並ぶ。
+#[test]
+fn both_sides_at_once() {
+    let mut t = term();
+    send(&mut t, "t=a", "");
+    start_drag(&mut t);
+    assert!(t.drag_started());
+    out(&mut t);
+    assert!(t.drop_move(loc(0, 0), &s(&["text/plain"]), BOTH));
+    assert!(t.drop_drop(loc(0, 0), &s(&["text/plain"]), BOTH, true));
+    assert!(t.drag_dropped());
+    out(&mut t);
+    send(&mut t, "t=r:x=1", "");
+    send(&mut t, "t=e:y=0", &b64(b"abc"));
+    send(&mut t, "t=e:y=0", "");
+    assert_eq!(
+        dnd(&mut t),
+        vec![
+            DndEvent::DropRequest(DropRequest::Data { index: 1 }),
+            DndEvent::DragData {
+                index: 0,
+                data: b"abc".to_vec()
+            },
+        ]
+    );
+    // 受ける側をやめても、始める側のドラッグは続く。
+    send(&mut t, "t=A", "");
+    assert_eq!(
+        dnd(&mut t),
+        vec![
+            DndEvent::DropFinished { operation: None },
+            DndEvent::DropDisabled
+        ]
+    );
+    assert!(t.drag_offers_enabled());
+    assert!(t.drag_finished(false));
+    assert_eq!(out(&mut t), "\x1b]72;t=e:x=4:y=0\x1b\\");
+    assert!(dnd(&mut t).is_empty());
+}
