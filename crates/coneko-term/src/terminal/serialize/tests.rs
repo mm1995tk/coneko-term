@@ -1,5 +1,11 @@
-use super::*;
+//! 画面の書き出し（[`Terminal::serialize`]）のテスト。
+//!
+//! 書き出したバイト列を新しい端末に書き戻し、画面・履歴・カーソル・モード・色・画像が元と同じになることを
+//! 確かめる。決まった場面の書き出すバイト列のハッシュも固定する（`serialized_bytes_are_unchanged`）。
+//! 公開 API だけで書き戻しを確かめる結合テストは `tests/public_api_compat.rs` にある。
+
 use crate::screen::Buffer;
+use crate::terminal::*;
 
 const ROWS: usize = 6;
 const COLS: usize = 20;
@@ -422,7 +428,7 @@ fn shell_output_lines_stay_output_after_a_write_back() {
 /// 生の RGB の画像（`w` x `h`、画素はすべて `seed`）を送る。`keys` は送る命令のキー（`a=` など）。
 fn rgb(t: &mut Terminal, keys: &str, w_: u32, h: u32, seed: u8) {
     let data = vec![seed; (w_ * h * 3) as usize];
-    let b64 = super::transfer::clipboard::encode_base64(&data);
+    let b64 = crate::terminal::transfer::clipboard::encode_base64(&data);
     w(
         t,
         &format!("\x1b_G{keys},f=24,s={w_},v={h},q=2;{b64}\x1b\\"),
@@ -704,7 +710,7 @@ fn fixed_scrollback() -> Terminal {
     t
 }
 
-/// 画像: 分割して送る大きな画像・番号つきの画像・圧縮の印・画面と履歴の配置・仮の配置・代替画面の配置。
+/// 画像: 分割して送る大きな画像・番号つきの画像・画面と履歴の配置・仮の配置・代替画面の配置。
 fn fixed_images() -> Terminal {
     let mut t = term();
     // base64 で 4096 字を超える画像（分けて送る）。

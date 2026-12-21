@@ -13,6 +13,9 @@ use coneko_term_codec::command::mode::{
 };
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod tests;
+
 /// マウスの報告の種類（`CSI ? 9 h`、`1000`、`1002`、`1003`）。ここでは状態を持つだけで、
 /// 報告のバイト列を作るのは #10。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

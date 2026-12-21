@@ -15,6 +15,8 @@ pub(super) mod program_status;
 #[cfg(test)]
 mod program_status_tests;
 pub(super) mod prompt;
+#[cfg(test)]
+mod prompt_tests;
 pub(super) mod shell_input;
 #[cfg(test)]
 mod shell_input_tests;

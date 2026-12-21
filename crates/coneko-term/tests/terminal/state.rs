@@ -1,4 +1,4 @@
-//! 端末全体の状態の検査。入力の分割、更新した行、RIS と `reset`、キーパッドのモードを見る。
+//! 端末全体の状態の検査。入力の分割、更新した行、RIS と `reset`（REP の直前の字を忘れることを含む）、キーパッドのモードを見る。
 
 use super::*;
 use coneko_term::screen::cell::Color;
@@ -60,4 +60,20 @@ fn keypad_mode() {
     assert!(t.application_keypad());
     w(&mut t, "\x1b>");
     assert!(!t.application_keypad());
+}
+
+fn ris(t: &mut Terminal) {
+    w(t, "\x1bc");
+}
+
+/// RIS と [`Terminal::reset`] は、REP が繰り返す直前の字も忘れる。
+#[test]
+fn reset_forgets_the_char_to_repeat() {
+    for reset in [ris, Terminal::reset] {
+        let mut t = term(2, 10);
+        w(&mut t, "a");
+        reset(&mut t);
+        w(&mut t, "\x1b[3b");
+        assert_eq!(text(&t, 0), "");
+    }
 }

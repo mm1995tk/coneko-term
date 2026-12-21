@@ -1,6 +1,6 @@
 //! DECCARA・DECRARA・DECSACE の動き。
 
-use crate::screen::cell::{AttrFlags, Color, Content, UnderlineStyle};
+use crate::screen::cell::{AttrFlags, Attrs, Color, Content, UnderlineStyle};
 use crate::terminal::*;
 
 fn term(rows: usize, cols: usize) -> Terminal {
@@ -224,4 +224,89 @@ fn rows_are_marked_dirty() {
     t.screen_mut().take_dirty_rows();
     w(&mut t, "\x1b[2;1;2;3;41$r");
     assert_eq!(t.screen().dirty_rows(), vec![1]);
+}
+
+// ---- 省略・0・未対応の値・印や中間バイトの違い ----
+
+#[test]
+fn deccara_with_only_the_area_resets_attributes() {
+    let mut t = term(3, 5);
+    w(&mut t, "\x1b[1;4;31mabc\x1b[m");
+    w(&mut t, "\x1b[1;1;1;2$r");
+    assert_eq!(at(&t, 0, 0), Attrs::default());
+    assert_eq!(at(&t, 1, 0), Attrs::default());
+    assert!(at(&t, 2, 0).flags.contains(AttrFlags::BOLD));
+}
+
+#[test]
+fn deccara_zero_edges_mean_defaults() {
+    let mut t = term(3, 4);
+    w(&mut t, "\x1b[0;0;0;0;7$r");
+    for y in 0..3 {
+        for x in 0..4 {
+            assert!(at(&t, x, y).flags.contains(AttrFlags::INVERSE), "{x},{y}");
+        }
+    }
+}
+
+#[test]
+fn decrara_does_not_drop_an_unknown_colour_space() {
+    // DECRARA は `38;9` の 9 を読み捨てない（SGR とは違う）。9 も 1 も反転する
+    let mut t = term(2, 3);
+    w(&mut t, "\x1b[1;1;1;1;38;9;1$t");
+    let a = at(&t, 0, 0);
+    assert!(a.flags.contains(AttrFlags::STRIKETHROUGH));
+    assert!(a.flags.contains(AttrFlags::BOLD));
+    // `5;n`・`2;r;g;b` の続きは読み飛ばす
+    w(&mut t, "\x1b[1;2;1;2;48;5;7;38;2;1;2;3;9$t");
+    let b = at(&t, 1, 0);
+    assert!(!b.flags.contains(AttrFlags::INVERSE));
+    assert!(b.flags.contains(AttrFlags::STRIKETHROUGH));
+    assert_eq!(b.bg, Color::Default);
+}
+
+#[test]
+fn decrara_underline_styles() {
+    let mut t = term(2, 3);
+    w(
+        &mut t,
+        "\x1b[1;1;1;1;4:0$t\x1b[1;2;1;2;4:3$t\x1b[1;3;1;3;21$t",
+    );
+    assert_eq!(at(&t, 0, 0).underline.style, UnderlineStyle::Single);
+    assert_eq!(at(&t, 1, 0).underline.style, UnderlineStyle::Curly);
+    assert_eq!(at(&t, 2, 0).underline.style, UnderlineStyle::Double);
+    // 下線があれば消す
+    w(&mut t, "\x1b[1;1;1;3;4:2$t");
+    for x in 0..3 {
+        assert_eq!(at(&t, x, 0).underline.style, UnderlineStyle::None, "{x}");
+    }
+}
+
+#[test]
+fn decsace_unknown_value_keeps_the_extent() {
+    let mut t = term(3, 3);
+    w(&mut t, "\x1b[2*x\x1b[3*x\x1b[1;2;2;1;1$r");
+    // 矩形のまま（左が右より大きい矩形は何もしない）
+    for y in 0..3 {
+        for x in 0..3 {
+            assert!(!at(&t, x, y).flags.contains(AttrFlags::BOLD), "{x},{y}");
+        }
+    }
+    w(&mut t, "\x1b[1*x\x1b[1;2;2;1;1$r");
+    assert!(at(&t, 1, 0).flags.contains(AttrFlags::BOLD));
+    assert!(at(&t, 0, 1).flags.contains(AttrFlags::BOLD));
+}
+
+#[test]
+fn rect_with_marker_or_two_intermediates_does_nothing() {
+    let mut t = term(2, 2);
+    w(
+        &mut t,
+        "\x1b[?1;1;2;2;1$r\x1b[1;1;2;2;1!$r\x1b[>2*x\x1b[1;1;2;2;1$t\x1b[1;1;2;2;1$t",
+    );
+    for y in 0..2 {
+        for x in 0..2 {
+            assert_eq!(at(&t, x, y), Attrs::default(), "{x},{y}");
+        }
+    }
 }

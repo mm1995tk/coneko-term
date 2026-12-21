@@ -5,6 +5,9 @@ use super::State;
 use crate::screen::{Feed, SizedBlock};
 use std::collections::VecDeque;
 
+#[cfg(test)]
+mod image_feed_tests;
+
 /// 1 つのシーケンスがする仕事のうち、まだしていない分。字をたくさん書くシーケンス（REP・OSC 66）と、
 /// 行をたくさん送る画像の配置は、その場ではせずにここへ置き、書き込みの繰り返しが 1 歩ずつ進める。
 /// 残りがある間は、新しいバイトを読まない（だから、どこで区切っても最後の画面は同じになる）。

@@ -14,6 +14,9 @@ use coneko_term_codec::command::colour::stack::{self as colour_stack, Function};
 use coneko_term_codec::command::mode::Mode;
 use coneko_term_codec::command::report::{self, DeviceStatus, PositionForm, Query, Reply};
 
+#[cfg(test)]
+mod tests;
+
 /// Primary DA で名乗る属性。VT100 に Advanced Video Option を付けたもの（1 と 2）。
 const PRIMARY_DEVICE_ATTRIBUTES: &[u32] = &[1, 2];
 

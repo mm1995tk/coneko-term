@@ -72,6 +72,8 @@
 mod attrs;
 mod images;
 mod lines;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashSet;
 

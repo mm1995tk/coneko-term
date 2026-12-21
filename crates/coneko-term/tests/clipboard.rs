@@ -254,3 +254,67 @@ fn mode_5522_is_known_to_decrqm() {
     assert!(t.modes().clipboard_paste_events);
     assert_eq!(t.take_output(), b"\x1b[?5522;1$y");
 }
+
+/// 呼ぶ側が登録した OSC 52・5522 は、組み立てずにそのまま転送する。登録の判断は端末の入口でするので、
+/// クリップボードの型だけでは検査できない。
+#[test]
+fn registered_clipboard_oscs_are_forwarded_without_being_assembled() {
+    let mut t = term();
+    t.register_osc(5522);
+    t.register_osc(52);
+    let ev = events(
+        &mut t,
+        "\x1b]5522;type=write\x1b\\\x1b]5522;type=wdata:mime=YQ==;!!!!\x1b\\\x1b]52;c;?\x07",
+    );
+    assert_eq!(
+        ev,
+        vec![
+            Event::Osc {
+                ident: 5522,
+                data: b"type=write".to_vec()
+            },
+            Event::Osc {
+                ident: 5522,
+                data: b"type=wdata:mime=YQ==;!!!!".to_vec()
+            },
+            Event::Osc {
+                ident: 52,
+                data: b"c;?".to_vec()
+            },
+        ]
+    );
+    // 組み立てていないので、不正な書き込みの返事（EINVAL）も出ない
+    assert!(t.take_output().is_empty());
+    // 終わりのパケットが来ても、書き込みは始まっていない
+    assert_eq!(
+        events(&mut t, "\x1b]5522;type=wdata\x1b\\").len(),
+        1,
+        "転送だけ"
+    );
+}
+
+/// OSC 52 の読み取りは、端末が答えを待つものを 64 件まで覚え、超えたぶんは古いものから忘れる。読み取りの
+/// イベントは上限にかかわらずすべて出す。OSC 52 の `id` に書き込みの返事を渡しても何も出さない。イベントから
+/// 答えのメソッドまでを通して確かめるので、ここに置く（忘れる順は単体テストでも確かめる）。
+#[test]
+fn osc52_reads_waiting_for_an_answer_are_capped_at_64() {
+    let mut t = term();
+    let ids: Vec<String> = events(&mut t, &"\x1b]52;c;?\x07".repeat(65))
+        .into_iter()
+        .map(|e| match e {
+            Event::ClipboardRead { id, .. } => id,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(ids.len(), 65);
+    // いちばん古いものは忘れた
+    t.clipboard_read_reply_types(&ids[0], &[]);
+    assert!(t.take_output().is_empty());
+    t.clipboard_read_reply_types(&ids[1], &[]);
+    assert_eq!(t.take_output(), b"\x1b]52;c;\x07");
+    t.clipboard_write_reply(&ids[2], Err(ClipboardWriteError::Eperm));
+    assert!(
+        t.take_output().is_empty(),
+        "OSC 52 には書き込みの返事が無い"
+    );
+}

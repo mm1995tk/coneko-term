@@ -575,4 +575,69 @@ mod tests {
         };
         assert_eq!(n.title, "b");
     }
+
+    /// 同じ端末に書き足して、そのぶんのイベントを取り出す。
+    fn write_events(t: &mut Terminal, input: &str) -> Vec<Event> {
+        t.write(input.as_bytes());
+        t.take_events()
+    }
+
+    // ---- 分けて送る通知の組み立てと、端末が持つ上限 ----
+
+    #[test]
+    fn notifications_wait_for_the_last_chunk_and_registration_suppresses_them() {
+        let mut t = Terminal::new(5, 20);
+        assert!(write_events(&mut t, "\x1b]99;i=1:d=0;a\x1b\\").is_empty());
+        assert!(
+            write_events(&mut t, "\x1b]99;;\x1b\\").is_empty(),
+            "題名も本文も空"
+        );
+        assert_eq!(write_events(&mut t, "\x1b]99;i=1;b\x1b\\").len(), 1);
+        t.register_osc(99);
+        assert_eq!(
+            write_events(&mut t, "\x1b]99;i=2;c\x1b\\"),
+            vec![Event::Osc {
+                ident: 99,
+                data: b"i=2;c".to_vec()
+            }]
+        );
+    }
+
+    #[test]
+    fn notifications_being_assembled_are_capped_at_16() {
+        let mut t = Terminal::new(5, 20);
+        let mut input = String::new();
+        for i in 0..17 {
+            input += &format!("\x1b]99;i=n{i}:d=0;t{i}\x1b\\");
+        }
+        assert!(write_events(&mut t, &input).is_empty());
+        let title = |t: &mut Terminal, i: usize| match write_events(
+            t,
+            &format!("\x1b]99;i=n{i}:p=body;b\x1b\\"),
+        )
+        .as_slice()
+        {
+            [Event::Notification(n)] => n.title.clone(),
+            other => panic!("{other:?}"),
+        };
+        // 新しいものは残り、いちばん古いもの（n0）は捨てた
+        assert_eq!(title(&mut t, 16), "t16");
+        assert_eq!(title(&mut t, 0), "");
+    }
+
+    #[test]
+    fn notification_payload_is_capped_at_256_kib() {
+        let mut t = Terminal::new(5, 20);
+        let half = "x".repeat(128 * 1024);
+        let ev = write_events(
+            &mut t,
+            &format!("\x1b]99;i=a:d=0;{half}\x1b\\\x1b]99;i=a:p=body;{half}\x1b\\"),
+        );
+        assert_eq!(ev.len(), 1, "ちょうど 256 KiB は受ける");
+        let ev = write_events(
+            &mut t,
+            &format!("\x1b]99;i=a:d=0;{half}\x1b\\\x1b]99;i=a:p=body;{half}x\x1b\\"),
+        );
+        assert!(ev.is_empty(), "1 バイト超えは捨てる");
+    }
 }
