@@ -120,6 +120,7 @@ let
         ./tsconfig.json
         ./tsconfig.test.json
         ./src/animation.ts
+        ./src/color.ts
         ./src/images.ts
         ./src/index.ts
         ./src/input.ts

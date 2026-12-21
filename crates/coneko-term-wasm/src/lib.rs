@@ -35,9 +35,8 @@ pub fn theme_palette(ansi: &[u8]) -> Result<Vec<u8>, JsError> {
         )));
     }
     let mut theme = Theme::default();
-    for (c, rgb) in theme.ansi.iter_mut().zip(ansi.chunks_exact(3)) {
-        *c = [rgb[0], rgb[1], rgb[2]];
-    }
+    let (rgbs, _) = ansi.as_chunks::<3>();
+    theme.ansi.copy_from_slice(rgbs);
     Ok(palette_bytes(&theme.palette_table()))
 }
 
