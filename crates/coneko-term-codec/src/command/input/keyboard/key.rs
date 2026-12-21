@@ -10,7 +10,9 @@
 //!
 //! - **キーの決定**: DOM の `keyCode`・`code`・`key` や OS のキーコードから、[`Key`] と [`AlternateKeys`] を決める。
 //!   Shift をかけた字しか届かないときに、Shift なしの字へ戻すことも含む。
-//! - **IME**: 変換中のキーは渡さない。確定した文字列は [`KeyEvent::text_input`] で渡す。
+//! - **IME**: 変換中のキーは渡さない。IME で確定した文字列は、キー入力として渡さず、字のまま PTY へ送る
+//!   （kitty の形式を使うモードでも字のまま送るため）。[`KeyEvent::text_input`] は、どのキーか分からない字だけの
+//!   入力（絵文字のパネルなど）に使う。
 //! - **Option と AltGr**: macOS の Option や Windows の AltGr が字を作るのに使われたときは、
 //!   その修飾キーを [`KeyEvent::modifiers`] から外し、できた字を [`KeyEvent::text`] に入れる。
 //! - **ショートカット**: アプリが自分で処理するキー（コピー、画面のスクロールなど）は渡さない。
@@ -37,7 +39,7 @@
 //! let released = KeyEvent::press(Key::Up).with_kind(KeyEventKind::Release);
 //! assert_eq!(released.key, Key::Up);
 //!
-//! // IME で確定した文字列。
+//! // どのキーか分からない、字だけの入力。
 //! let committed = KeyEvent::text_input("日本語");
 //! assert_eq!(committed.key, Key::Unidentified);
 //! ```
@@ -65,7 +67,7 @@ pub struct KeyEvent<'a> {
     /// このキーで確定した字。無ければ空。
     ///
     /// 字を打つキーでは、修飾キーを反映した後の字（Shift+a なら `"A"`）を入れる。
-    /// 1 回のキーで 2 文字以上が確定する配列や、IME の確定文字列もそのまま入れられる。
+    /// 1 回のキーで 2 文字以上が確定する配列の字もそのまま入れられる。
     /// 矢印などの字を出さないキーと、離したときは空にする。
     pub text: &'a str,
 }
@@ -82,7 +84,7 @@ impl<'a> KeyEvent<'a> {
         }
     }
 
-    /// キーに結び付かない確定文字列の入力を作る（IME の確定など）。キーは [`Key::Unidentified`] になる。
+    /// キーに結び付かない、字だけの入力を作る（絵文字のパネルなど）。キーは [`Key::Unidentified`] になる。
     pub const fn text_input(text: &'a str) -> Self {
         Self::press(Key::Unidentified).with_text(text)
     }
@@ -181,7 +183,7 @@ pub enum Key {
     Keypad(KeypadKey),
     /// 修飾キーだけを押した・離した。
     Modifier(ModifierKey),
-    /// どのキーか分からない入力。確定した字だけが届いたときに使う。
+    /// どのキーか分からない入力。字だけが届いたときに使う。
     Unidentified,
 }
 

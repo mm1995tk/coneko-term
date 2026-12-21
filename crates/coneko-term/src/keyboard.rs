@@ -1,25 +1,74 @@
-//! キー入力。入力元（ブラウザーやネイティブのアプリ）が [`KeyEvent`] を組み立てて端末へ渡す。
+//! キー入力。入力元（ブラウザーやネイティブのアプリ）が [`KeyEvent`] を組み立てて端末へ渡し、端末が PTY へ送る
+//! バイト列にする。
 //!
-//! 型はコーデック（`coneko_term_codec::command::input::keyboard::key`）が定義し、ここで再公開する。
-//! 本体を使う側は、このモジュールだけを見ればよい。
+//! - 端末に渡す: [`Terminal::report_key`](crate::Terminal::report_key)。いまの DECCKM と、いまの画面（主画面・
+//!   代替画面）の kitty のフラグで形を選び、バイト列を [`Terminal::take_output`](crate::Terminal::take_output) の
+//!   出口に入れる。送る前にバイト列を見たいときは [`Terminal::encode_key`](crate::Terminal::encode_key)。
+//! - 端末なしで形を選ぶ: [`encode`] に [`KeyModes`] を渡す。
+//!
+//! 型はコーデック（`coneko_term_codec::command::input::keyboard::key`）が定義し、ここで再公開する。バイト列の
+//! 書き方（従来の形式の `write_legacy`、kitty の形式の `write_kitty`）もコーデックが受け持つ。ここは、端末の状態から
+//! どの形で送るか（送らない・従来の形式・kitty の形式）を決める。
 //!
 //! # 入力元が受け持つこと
 //!
 //! [`KeyEvent`] は DOM や GUI の型を含まない。次の処理は、[`KeyEvent`] を作る前に入力元が済ませる。
 //!
 //! - DOM の `keyCode`・`code`・`key` や OS のキーコードから、[`Key`] と [`AlternateKeys`] を決める。
-//! - IME の変換中のキーは渡さない。確定した文字列は [`KeyEvent::text_input`] で渡す。
+//! - IME の変換中のキーは渡さない。IME で確定した文字列は、キー入力として渡さず、字のまま
+//!   [`Terminal::queue_output`](crate::Terminal::queue_output) で送る（kitty のフラグがあっても字のまま送るため）。
+//!   [`KeyEvent::text_input`] は、どのキーか分からない字だけの入力（絵文字のパネルなど）に使う。
 //! - macOS の Option や Windows の AltGr が字を作るのに使われたときは、その修飾キーを
 //!   [`KeyEvent::modifiers`] から外し、できた字を [`KeyEvent::text`] に入れる。
 //! - アプリがショートカットとして処理するキーは渡さない。
+//! - 離したことを渡すのは、押したことを渡したキーだけにする（押したことを送っていないキーの解放だけが
+//!   送られないように）。
+//!
+//! # 形の選び方
+//!
+//! kitty のフラグは 1（disambiguate escape codes）・2（report event types）・4（report alternate keys）・
+//! 8（report all keys as escape codes）・16（report associated text）。
+//!
+//! 1. フラグ 1・2・8 のどれも無ければ、従来の形式。離したときは何も送らない。
+//! 2. フラグ 2 が無ければ、離したときは何も送らず、繰り返しは押したときと同じに扱う。
+//! 3. フラグ 8 が無ければ、テンキーの移動のキーと Enter は、本体側の同じキーとして扱う。
+//! 4. キーごとに、kitty の形式で送るかを決める。
+//!    - 修飾キー単独・ロックのキー・Print Screen・Pause・メニュー・F13 以降・テンキー: フラグ 8 のときだけ。
+//!      ただしテンキーの数字と記号を離したときは、フラグ 2 があれば kitty の形式。
+//!    - Esc: フラグ 1 か 8。
+//!    - Enter・Tab・Backspace: フラグ 8、またはフラグ 1 で修飾キーがあるとき。離したときはフラグ 8 のときだけ
+//!      （プログラムがフラグを戻さずに終わっても、シェルで `reset` と打てるように）。
+//!    - 矢印・Home・End・Insert・Delete・Page Up・Page Down・F1〜F12: 従来の形式でバイト列が無い組み合わせ
+//!      （Shift+Page Up、Control・Shift+Insert、Super+矢印）は、どのフラグでも送らない。押したときは、フラグ 8 か、
+//!      フラグ 1 の F3（従来の `CSI R` がカーソル位置の報告とぶつかる）のときだけ kitty の形式。繰り返しと解放は
+//!      kitty の形式。
+//!    - 字のキー（[`Key::Char`]）と、どのキーか分からない字（[`Key::Unidentified`]）: フラグ 8、またはフラグ 1 で
+//!      Alt・Control・Super・Hyper・Meta があるとき。字のキーを離したときは、フラグ 2 があれば kitty の形式
+//!      （押したときに字のまま送ったキーも、修飾キーを先に離したキーも、解放を送る）。
+//!    - どれにも当たらなければ、押下と繰り返しは従来の形式、解放は送らない。
+//! 5. kitty の形式に付ける欄は、フラグから決める（`KittyFields::from_flags`）。関連する字は、Alt・Control・
+//!    Super・Hyper・Meta があるときは付けない。Caps Lock・Num Lock の状態は、修飾キーの値に書かない。
 //!
 //! # 例
 //!
 //! ```
-//! use coneko_term::keyboard::{AlternateKeys, FunctionKey, Key, KeyEvent, KeyEventKind, Modifiers};
+//! use coneko_term::keyboard::{
+//!     encode, AlternateKeys, FunctionKey, Key, KeyEncoding, KeyEvent, KeyEventKind, KeyModes, Modifiers,
+//! };
+//! use coneko_term::Terminal;
 //!
-//! // 上矢印を押した。
+//! // 上矢印を押した。端末がアプリケーションカーソルキー（DECCKM）なら `SS3 A`。
 //! let up = KeyEvent::press(Key::Up);
+//! let mut term = Terminal::new(24, 80);
+//! term.write(b"\x1b[?1h");
+//! assert_eq!(term.report_key(&up), KeyEncoding::Legacy);
+//! assert_eq!(term.take_output(), b"\x1bOA");
+//! // 端末なしで、kitty のフラグ 1 のときの Control+a。
+//! let mut out = Vec::new();
+//! let ctrl_a = KeyEvent::press(Key::Char('a')).with_modifiers(Modifiers::CTRL);
+//! let modes = KeyModes { application_cursor_keys: false, kitty_flags: 1 };
+//! assert_eq!(encode(&mut out, &ctrl_a, modes), KeyEncoding::Kitty);
+//! assert_eq!(out, b"\x1b[97;5u");
 //! // Shift+F5 を押したままにした。
 //! let shift_f5 = KeyEvent::press(Key::Function(FunctionKey::F5))
 //!     .with_modifiers(Modifiers::SHIFT)
@@ -37,3 +86,279 @@
 pub use coneko_term_codec::command::input::keyboard::key::{
     AlternateKeys, FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey, Modifiers,
 };
+
+use coneko_term_codec::command::input::keyboard::report::{
+    is_legacy_text, write_kitty, write_legacy, KittyFields, LegacyOptions,
+};
+use coneko_term_codec::command::input::keyboard::{
+    DISAMBIGUATE_ESCAPE_CODES, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_EVENT_TYPES,
+};
+
+/// キー入力の形を選ぶのに読む端末の状態。値で受け取るので、端末が無くても [`encode`] を呼べる。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyModes {
+    /// アプリケーションカーソルキー（DECCKM、`CSI ? 1 h`）。
+    pub application_cursor_keys: bool,
+    /// いまの画面の kitty keyboard protocol のフラグ。
+    pub kitty_flags: u32,
+}
+
+/// キー入力をどの形で書いたか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeyEncoding {
+    /// 何も書かなかった。
+    None,
+    /// 従来の形式で、[`KeyEvent::text`] をそのまま書いた（修飾キーが無いか Shift だけの字）。
+    ///
+    /// ブラウザーは、この種類の字の一部を keydown ではなく keypress・input で送るので、ほかの従来の形式と分けている。
+    Text,
+    /// 従来の形式の、字そのまま以外（制御文字、`ESC` つきの字、`CSI`・`SS3` の列）。
+    Legacy,
+    /// kitty の形式。
+    Kitty,
+}
+
+/// キー入力を、端末の状態（`modes`）に応じた形で `out` の後ろに書く。何も書かなければ `out` を変えず、
+/// [`KeyEncoding::None`] を返す。形の選び方は、このモジュールの説明のとおり。
+pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEncoding {
+    let flags = modes.kitty_flags;
+    let options = LegacyOptions {
+        application_cursor_keys: modes.application_cursor_keys,
+    };
+    let legacy = |out: &mut Vec<u8>, event: &KeyEvent<'_>| {
+        if !write_legacy(out, event, options) {
+            KeyEncoding::None
+        } else if is_legacy_text(event) {
+            KeyEncoding::Text
+        } else {
+            KeyEncoding::Legacy
+        }
+    };
+    let all = flags & REPORT_ALL_KEYS_AS_ESCAPE_CODES != 0;
+    let disambiguate = all || flags & DISAMBIGUATE_ESCAPE_CODES != 0;
+    let event_types = flags & REPORT_EVENT_TYPES != 0;
+    if !disambiguate && !event_types {
+        return legacy(out, event);
+    }
+
+    let mut event = *event;
+    if !event_types {
+        match event.kind {
+            KeyEventKind::Release => return KeyEncoding::None,
+            KeyEventKind::Repeat => event.kind = KeyEventKind::Press,
+            KeyEventKind::Press => {}
+        }
+    }
+    if !all {
+        event.key = main_key_of_keypad(event.key);
+    }
+    let press = event.kind == KeyEventKind::Press;
+    let release = event.kind == KeyEventKind::Release;
+    let lock = Modifiers::CAPS_LOCK | Modifiers::NUM_LOCK;
+    let modified = !event.modifiers.difference(lock).is_empty();
+    // 字を作るのを妨げる修飾キー。
+    let command = !event
+        .modifiers
+        .difference(lock | Modifiers::SHIFT)
+        .is_empty();
+
+    let kitty = match event.key {
+        Key::Escape => disambiguate,
+        Key::Enter | Key::Tab | Key::Backspace => {
+            if release && !all {
+                return KeyEncoding::None;
+            }
+            all || (disambiguate && modified)
+        }
+        Key::Insert
+        | Key::Delete
+        | Key::Left
+        | Key::Right
+        | Key::Up
+        | Key::Down
+        | Key::PageUp
+        | Key::PageDown
+        | Key::Home
+        | Key::End
+        | Key::Function(_)
+            if !matches!(event.key, Key::Function(f) if f.number() > 12) =>
+        {
+            // 従来の形式でバイト列が無い組み合わせは、端末やアプリが自分で使うので、どのフラグでも送らない。
+            let start = out.len();
+            if !write_legacy(out, &event.with_kind(KeyEventKind::Press), options) {
+                return KeyEncoding::None;
+            }
+            let f3 = event.key == Key::Function(FunctionKey::F3);
+            if press && !all && !(f3 && disambiguate) {
+                return KeyEncoding::Legacy;
+            }
+            out.truncate(start);
+            true
+        }
+        Key::Char(_) => all || (disambiguate && command) || release,
+        Key::Unidentified => all || (disambiguate && command),
+        Key::Keypad(key) => all || (release && key != KeypadKey::Begin),
+        // 修飾キー単独・ロックのキー・Print Screen・Pause・メニュー・F13 以降（と、これから足されるキー）。
+        _ => {
+            if !all {
+                return KeyEncoding::None;
+            }
+            true
+        }
+    };
+    if !kitty {
+        return legacy(out, &event);
+    }
+    let mut fields = KittyFields::from_flags(flags);
+    fields.text &= !command;
+    if write_kitty(out, &event, fields) {
+        KeyEncoding::Kitty
+    } else {
+        KeyEncoding::None
+    }
+}
+
+/// テンキーの移動のキーと Enter を、本体側の同じキーにする。ほかのキーはそのまま。
+fn main_key_of_keypad(key: Key) -> Key {
+    let Key::Keypad(keypad) = key else {
+        return key;
+    };
+    match keypad {
+        KeypadKey::Enter => Key::Enter,
+        KeypadKey::Left => Key::Left,
+        KeypadKey::Right => Key::Right,
+        KeypadKey::Up => Key::Up,
+        KeypadKey::Down => Key::Down,
+        KeypadKey::PageUp => Key::PageUp,
+        KeypadKey::PageDown => Key::PageDown,
+        KeypadKey::Home => Key::Home,
+        KeypadKey::End => Key::End,
+        KeypadKey::Insert => Key::Insert,
+        KeypadKey::Delete => Key::Delete,
+        _ => key,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! 形の選び方の分岐。端末のモードとの組み合わせは `tests/key_report.rs` の表で確かめる。
+
+    use super::*;
+
+    fn enc(event: KeyEvent<'_>, flags: u32) -> (KeyEncoding, Vec<u8>) {
+        let mut out = b"x".to_vec();
+        let modes = KeyModes {
+            application_cursor_keys: false,
+            kitty_flags: flags,
+        };
+        let encoding = encode(&mut out, &event, modes);
+        // 何も書かないときは `out` を変えない。書くときは後ろに足す。
+        assert_eq!(encoding == KeyEncoding::None, out == b"x", "{event:?}");
+        (encoding, out[1..].to_vec())
+    }
+
+    fn kitty(s: &str) -> (KeyEncoding, Vec<u8>) {
+        (KeyEncoding::Kitty, s.as_bytes().to_vec())
+    }
+
+    fn legacy(s: &str) -> (KeyEncoding, Vec<u8>) {
+        (KeyEncoding::Legacy, s.as_bytes().to_vec())
+    }
+
+    const NONE: (KeyEncoding, Vec<u8>) = (KeyEncoding::None, Vec::new());
+    const RELEASE: KeyEventKind = KeyEventKind::Release;
+    const REPEAT: KeyEventKind = KeyEventKind::Repeat;
+
+    #[test]
+    fn without_flags_everything_is_legacy() {
+        // フラグ 4・16 だけでは、形は変わらない。
+        for flags in [0, 4, 16, 20] {
+            assert_eq!(enc(KeyEvent::press(Key::Escape), flags), legacy("\x1b"));
+            assert_eq!(
+                enc(KeyEvent::press(Key::Char('a')).with_text("a"), flags),
+                (KeyEncoding::Text, b"a".to_vec())
+            );
+            assert_eq!(
+                enc(KeyEvent::press(Key::Up).with_kind(RELEASE), flags),
+                NONE
+            );
+        }
+    }
+
+    #[test]
+    fn application_cursor_keys_only_change_the_legacy_form() {
+        let app = |flags| KeyModes {
+            application_cursor_keys: true,
+            kitty_flags: flags,
+        };
+        let mut out = Vec::new();
+        assert_eq!(
+            encode(&mut out, &KeyEvent::press(Key::Up), app(0)),
+            KeyEncoding::Legacy
+        );
+        assert_eq!(
+            encode(&mut out, &KeyEvent::press(Key::Up), app(8)),
+            KeyEncoding::Kitty
+        );
+        assert_eq!(out, b"\x1bOA\x1b[A");
+    }
+
+    #[test]
+    fn keys_without_legacy_bytes_are_never_sent() {
+        let shift_page_up = KeyEvent::press(Key::PageUp).with_modifiers(Modifiers::SHIFT);
+        let super_up = KeyEvent::press(Key::Up).with_modifiers(Modifiers::SUPER);
+        for flags in [1, 2, 8, 31] {
+            for kind in [KeyEventKind::Press, REPEAT, RELEASE] {
+                assert_eq!(enc(shift_page_up.with_kind(kind), flags), NONE);
+                assert_eq!(enc(super_up.with_kind(kind), flags), NONE);
+            }
+        }
+        // テンキーの Page Up は、フラグ 8 のときだけ別のキーとして送る。
+        let keypad =
+            KeyEvent::press(Key::Keypad(KeypadKey::PageUp)).with_modifiers(Modifiers::SHIFT);
+        assert_eq!(enc(keypad, 1), NONE);
+        assert_eq!(enc(keypad, 8), kitty("\x1b[57421;2u"));
+    }
+
+    #[test]
+    fn release_of_a_text_key_needs_only_flag_2() {
+        let a = KeyEvent::press(Key::Char('a')).with_kind(RELEASE);
+        assert_eq!(enc(a, 1), NONE);
+        assert_eq!(enc(a, 2), kitty("\x1b[97;1:3u"));
+        assert_eq!(enc(a, 3), kitty("\x1b[97;1:3u"));
+        // Enter・Tab・Backspace の解放はフラグ 8 のときだけ。どのキーか分からない字の解放は送らない。
+        for key in [Key::Enter, Key::Tab, Key::Backspace, Key::Unidentified] {
+            assert_eq!(enc(KeyEvent::press(key).with_kind(RELEASE), 3), NONE);
+        }
+        assert_eq!(
+            enc(KeyEvent::press(Key::Tab).with_kind(RELEASE), 10),
+            kitty("\x1b[9;1:3u")
+        );
+        assert_eq!(
+            enc(KeyEvent::press(Key::Unidentified).with_kind(RELEASE), 10),
+            NONE
+        );
+    }
+
+    #[test]
+    fn associated_text_needs_flags_8_and_16_and_no_command_modifier() {
+        let a = KeyEvent::press(Key::Char('a')).with_text("a");
+        assert_eq!(enc(a, 8), kitty("\x1b[97u"));
+        assert_eq!(enc(a, 24), kitty("\x1b[97;;97u"));
+        assert_eq!(
+            enc(a.with_modifiers(Modifiers::SHIFT).with_text("A"), 24),
+            kitty("\x1b[97;2;65u")
+        );
+        for m in [
+            Modifiers::CTRL,
+            Modifiers::ALT,
+            Modifiers::SUPER,
+            Modifiers::HYPER,
+            Modifiers::META,
+        ] {
+            let (encoding, bytes) = enc(a.with_modifiers(m), 24);
+            assert_eq!(encoding, KeyEncoding::Kitty);
+            assert!(bytes.ends_with(b"u") && !bytes.ends_with(b";97u"), "{m:?}");
+        }
+    }
+}

@@ -106,17 +106,28 @@ export {
 } from "./selection.js";
 
 export {
-  evaluateKeyboardEvent,
+  KEY_MODIFIER_ALT,
+  KEY_MODIFIER_CAPS_LOCK,
+  KEY_MODIFIER_CTRL,
+  KEY_MODIFIER_HYPER,
+  KEY_MODIFIER_META,
+  KEY_MODIFIER_NUM_LOCK,
+  KEY_MODIFIER_SHIFT,
+  KEY_MODIFIER_SUPER,
+  keyEventFromDom,
   KITTY_DISAMBIGUATE,
   KITTY_REPORT_ALL_KEYS,
   KITTY_REPORT_ALTERNATE_KEYS,
   KITTY_REPORT_EVENT_TYPES,
   KITTY_REPORT_TEXT,
+  type Key,
+  type KeyEncoding,
+  type KeyEvent,
   type KeyEventLike,
-  type KeyEventType,
-  type KeyResult,
-  type KeyResultType,
-} from "./keyboard.js";
+  type KeyPlatform,
+  type KeypadKey,
+  type ModifierKey,
+} from "./key-event.js";
 
 export {
   CompositionHelper,

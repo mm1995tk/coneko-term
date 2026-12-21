@@ -4,11 +4,12 @@
 // テストでも動かせる。
 
 import {
-  evaluateKeyboardEvent,
-  KITTY_REPORT_ALL_KEYS,
+  keyEventFromDom,
   KITTY_REPORT_EVENT_TYPES,
+  type KeyEncoding,
+  type KeyEvent,
   type KeyEventLike,
-} from "./keyboard.js";
+} from "./key-event.js";
 
 /** 位置と大きさを決めるのに使う `style` の部分。 */
 export interface StyleLike {
@@ -242,13 +243,16 @@ export class HostMoveWatcher {
   }
 }
 
-/** `KeyHandler` が読む、プラットフォームとモード。 */
+/** `KeyHandler` が読む、プラットフォームと端末。 */
 export interface KeyHandlerHost {
-  /** PTY へ送る（ユーザーが打った入力として）。 */
-  send(data: string): void;
-  /** DECCKM（#5）。 */
-  applicationCursorKeys(): boolean;
-  /** kitty keyboard protocol のいまのフラグ。 */
+  /** PTY へ送る（ユーザーが打った入力として）。キーのバイト列は `Uint8Array`、字は文字列で渡す。 */
+  send(data: string | Uint8Array): void;
+  /**
+   * キー入力を、端末のいまのモード（DECCKM と kitty のフラグ）に応じたバイト列にする。送りはしない。
+   * `Terminal` を使うなら `(event) => terminal.encodeKey(event)`。
+   */
+  encodeKey(event: KeyEvent): KeyEncoding;
+  /** kitty keyboard protocol のいまのフラグ。離したことを送るキーを覚えるかどうかに使う。 */
   keyboardFlags(): number;
   /** 表示位置を `n` ページ動かす（負で上）。 */
   scrollPages(n: number): void;
@@ -269,20 +273,22 @@ type KeyDownLike = KeyEventLike & {
   getModifierState?(key: string): boolean;
 };
 
+const NOT_ENCODED: KeyEncoding = { form: "none", data: new Uint8Array(0) };
+
 /**
- * `textarea` の `keydown`・`keypress`・`keyup`・`input` と変換のイベントを受けて、送る字を決める。
- * キーを送るバイト列は `evaluateKeyboardEvent`（xterm.js 6.0.0 と同じ）。
+ * `textarea` の `keydown`・`keypress`・`keyup`・`input` と変換のイベントを受けて、送るものを決める。
+ * キーを送るバイト列は、端末（`KeyHandlerHost.encodeKey`）が決める。ここは DOM に固有の決まり
+ * （IME、dead key、字を打つ Option・AltGr、字を keydown と keypress のどちらで送るか、離したことを送るキーの
+ * 記録、Shift+PageUp のスクロール）を受け持つ。xterm.js 6.0.0 の `CoreBrowserTerminal` と同じ流れ。
  */
 export class KeyHandler {
   private keyDownSeen = false;
   private keyPressHandled = false;
   private unprocessedDeadKey = false;
-  // keydown で `CSI` の形で送ったキー。離すを送るのは、これに入っているキーだけ。
-  // 変換の確定の Enter のように、押したのを送っていないキーの離すだけを送ってしまわないため
-  private readonly reported = new Set<string>();
-  // 字を打つキーの押すを keypress か input で送ったキー。フラグ 8 が無いと、押すは字のまま送るので
-  // `reported` に入らない。kitty は、この場合も離すを `CSI` の形で送る
-  private readonly textPressed = new Set<string>();
+  // 押したことを送ったキー。離したことを端末に渡すのは、これに入っているキーだけ。変換の確定の Enter のように、
+  // 押したのを送っていないキーの離すだけを送ってしまわないため。値は、字を打つキーとして覚えたか
+  // （押したことを字のまま keydown・keypress・input で送ったキー。kitty は、この場合も離すを `CSI` の形で送る）
+  private readonly pressed = new Map<string, boolean>();
   // 直近の keydown のキー（keypress・input の字を、どのキーが打ったか結びつける）。変換のキーと、macOS の Cmd を押したキーでは null
   private lastDown: string | null = null;
 
@@ -331,27 +337,35 @@ export class KeyHandler {
     }
 
     const flags = h.keyboardFlags();
-    const result = evaluateKeyboardEvent(
-      ev,
-      h.applicationCursorKeys(),
-      h.isMac,
-      h.macOptionIsMeta,
-      flags,
-      ev.repeat ? 2 : 1, // フラグ 2 が無ければ evaluateKeyboardEvent が無視する
-    );
+    const event = keyEventFromDom(ev, ev.repeat ? "repeat" : "press", h);
+    const { form, data } = event ? h.encodeKey(event) : NOT_ENCODED;
 
-    if (result.type === "pageUp" || result.type === "pageDown") {
-      h.scrollPages(result.type === "pageUp" ? -1 : 1);
+    // Shift+PageUp・PageDown は、端末が送らないとき（テンキーの Page Up を kitty の形式で送るとき以外）、
+    // 表示位置を 1 ページ動かす
+    if (form === "none" && ev.shiftKey && (ev.keyCode === 33 || ev.keyCode === 34)) {
+      h.scrollPages(ev.keyCode === 33 ? -1 : 1);
       this.cancel(ev);
       return false;
     }
     if (this.isThirdLevelShift(ev)) return true;
-    if (result.cancel) this.cancel(ev);
-    if (!result.key) return true;
-
-    // 大文字は keypress で処理する（CapsLock のとき小文字が打てない macOS の IME への対策）。
-    // kitty の `CSI` の形で送るキーは keypress を通らないので、ここで送る
-    if (result.key === ev.key && hasNoCommandModifier(ev) && ev.key.length === 1) {
+    // 送らないときも既定の動きを止めるキー: kitty の形式で送るキー、従来の形式の Tab（Shift なし）・Enter・Esc、
+    // macOS 以外の Alt+dead key（US 配列の Alt+N・E・U などが変換の途中の字になるのを止める。
+    // https://github.com/xtermjs/xterm.js/issues/3725 ）
+    if (
+      form === "kitty" ||
+      (form === "legacy" &&
+        (ev.keyCode === 13 || ev.keyCode === 27 || (ev.keyCode === 9 && !ev.shiftKey))) ||
+      isAltDeadKey(ev, h.isMac)
+    ) {
+      this.cancel(ev);
+    }
+    if (form === "none") return true;
+    if (form === "text") {
+      // 字そのままを keydown で送るのは、1 字（UTF-16 の 1 単位）になるキーだけ。空白や、keyCode の無い字は
+      // keypress・input に任せる
+      if (!(ev.keyCode >= 48 && ev.key.length === 1)) return true;
+      // 大文字は keypress で処理する（CapsLock のとき小文字が打てない macOS の IME への対策）。
+      // kitty の `CSI` の形で送るキーは keypress を通らないので、keydown で送る
       const c = ev.key.charCodeAt(0);
       if (c >= 65 && c <= 90) return true;
     }
@@ -361,37 +375,30 @@ export class KeyHandler {
     }
     // xterm.js と同じく、Ctrl+C と Enter のあとは `textarea` に字をためない
     if (
-      result.key === "\x03" ||
-      result.key === "\r" ||
+      (data.length === 1 && (data[0] === 0x03 || data[0] === 0x0d)) ||
       ev.keyCode === 13 ||
       (ev.ctrlKey && ev.keyCode === 67)
     ) {
       this.textarea.value = "";
     }
 
-    this.rememberPress(ev, result.key, flags);
-    h.send(result.key);
+    this.rememberPress(ev, flags);
+    h.send(data);
     this.cancel(ev);
     return false;
   }
 
-  /** 押すを送るキーを覚える（離すを送るため）。 */
-  private rememberPress(ev: KeyDownLike, key: string, flags: number): void {
-    // アプリケーションカーソルキーの `ESC O A` などもここに入れる
-    if (flags & KITTY_REPORT_EVENT_TYPES && (key.startsWith("\x1b[") || key.startsWith("\x1bO"))) {
-      this.reported.add(keyId(ev));
-    }
-    // keydown が字を送る場合（小文字、Ctrl+a の `\x01`、Alt+a の `ESC a` など）。
-    // kitty は、押すを従来の形で送ったキーも、離すは `CSI <code>;<mods>:3u` で送る
-    if (!ev.metaKey && [...ev.key].length === 1) {
-      this.textPressed.add(keyId(ev));
-    }
+  /** keydown で押したことを送ったキーを覚える（離したことを送るため）。 */
+  private rememberPress(ev: KeyDownLike, flags: number): void {
+    // 字を打つキー（小文字、Ctrl+a の `\x01`、Alt+a の `ESC a` など）は、押したときのフラグによらず覚える。
+    // ほかのキー（矢印、Esc、修飾キーだけ…）は、押したときに離したことを報告するフラグ（2）が有効だったものだけ
+    const text = !ev.metaKey && [...ev.key].length === 1;
+    if (text || flags & KITTY_REPORT_EVENT_TYPES) this.pressed.set(keyId(ev), text);
   }
 
   /** 押したままフォーカスを失うと keyup が来ないので、`textarea` の blur で呼ぶ。 */
   reset(): void {
-    this.reported.clear();
-    this.textPressed.clear();
+    this.pressed.clear();
   }
 
   keyUp(ev: KeyDownLike): void {
@@ -399,33 +406,36 @@ export class KeyHandler {
     const custom = this.host.customKeyHandler();
     if (custom && custom(ev as unknown as KeyboardEvent) === false) return;
     this.keyPressHandled = false;
-    // 離す（kitty のフラグ 2）。押したのを `CSI` の形か、字として（keypress・input で）送ったキーだけ
+    // 離す（kitty のフラグ 2）。押したことを送ったキーだけ。どの形で送るか・送らないかは端末が決める
     const id = keyId(ev);
-    const wasReported = this.reported.delete(id);
-    const wasText = this.textPressed.delete(id);
-    if (!wasReported && !wasText) return;
+    const wasText = this.pressed.get(id);
+    if (wasText === undefined) return;
+    this.pressed.delete(id);
     const h = this.host;
-    const flags = h.keyboardFlags();
-    if (!(flags & KITTY_REPORT_EVENT_TYPES)) return;
+    if (!(h.keyboardFlags() & KITTY_REPORT_EVENT_TYPES)) return;
     // 変換の途中の keyup は送らない（変換の動きは変えない）
     if (this.composition.isComposing || ev.keyCode === 229) return;
     // 字を打つ修飾（macOS の Option・Windows の AltGr）。kitty は離すのとき、Option を Alt として
     // 送り、AltGr は修飾に出さない（Linux）。押すは字のまま送るので、ここは離すだけの扱い
-    const thirdLevel = wasText && this.isThirdLevelShift(ev);
-    const result = evaluateKeyboardEvent(
-      !thirdLevel ? ev : h.isWindows ? override(ev, { ctrlKey: false, altKey: false }) : override(ev, { key: "" }),
-      h.applicationCursorKeys(),
-      // kittyKeyOf は macOS の Option を字のキーとして除く。離すは除かない。
-      // Option で変わった字（å）ではなく、押したキー（a）の番号で送る（kitty と同じ）
-      thirdLevel && h.isMac ? false : h.isMac,
-      h.macOptionIsMeta,
-      // 字のキーの離すは、フラグ 8 が無くても `CSI <code>;<mods>:3u`（kitty と同じ）。
-      // evaluateKeyboardEvent は字のキーをフラグ 8 のときだけ `CSI` にするので、離すに限って足す。
-      // Enter・Tab・Backspace は textPressed に入らず、CSI の形の離すは reported のキーだけ
-      wasText ? flags | KITTY_REPORT_ALL_KEYS : flags,
-      3,
-    );
-    if (result.key) h.send(result.key);
+    let source: KeyEventLike = ev;
+    let isMac = h.isMac;
+    if (wasText && this.isThirdLevelShift(ev)) {
+      if (h.isWindows) {
+        source = withValues(ev, { ctrlKey: false, altKey: false });
+      } else {
+        // Option で変わった字（å）ではなく、押したキー（a）で送る（kitty と同じ）。
+        // `keyEventFromDom` は macOS の Option を字のキーとして除くので、離すに限って除かせない
+        source = withValues(ev, { key: "" });
+        isMac = false;
+      }
+    }
+    const event = keyEventFromDom(source, "release", {
+      isMac,
+      macOptionIsMeta: h.macOptionIsMeta,
+    });
+    if (!event) return;
+    const { data } = h.encodeKey(event);
+    if (data.length > 0) h.send(data);
   }
 
   keyPress(
@@ -449,7 +459,7 @@ export class KeyHandler {
     }
     this.cancel(ev);
     this.host.send(String.fromCharCode(key));
-    if (this.lastDown) this.textPressed.add(this.lastDown);
+    if (this.lastDown) this.pressed.set(this.lastDown, true);
     this.keyPressHandled = true;
     this.unprocessedDeadKey = false;
     return true;
@@ -471,7 +481,7 @@ export class KeyHandler {
       if (this.keyPressHandled) return false;
       this.unprocessedDeadKey = false;
       this.host.send(ev.data);
-      if (this.keyDownSeen && this.lastDown) this.textPressed.add(this.lastDown);
+      if (this.keyDownSeen && this.lastDown) this.pressed.set(this.lastDown, true);
       this.cancel(ev);
       return true;
     }
@@ -479,20 +489,30 @@ export class KeyHandler {
   }
 }
 
-/** `ev` の一部の値を差し替えて見せる。 */
-function override(ev: KeyDownLike, values: Partial<Record<keyof KeyDownLike, unknown>>): KeyDownLike {
-  return new Proxy(ev, {
-    get(target, prop) {
-      if (prop in values) return values[prop as keyof KeyDownLike];
-      const v = Reflect.get(target, prop, target);
-      return typeof v === "function" ? v.bind(target) : v;
-    },
-  });
+/** `ev` のうち `keyEventFromDom` が読む値を写し、一部を差し替える。 */
+function withValues(ev: KeyEventLike, values: Partial<KeyEventLike>): KeyEventLike {
+  return {
+    keyCode: ev.keyCode,
+    key: ev.key,
+    code: ev.code,
+    shiftKey: ev.shiftKey,
+    altKey: ev.altKey,
+    ctrlKey: ev.ctrlKey,
+    metaKey: ev.metaKey,
+    ...values,
+  };
 }
 
-/** Ctrl・Alt・Cmd のどれも押していない。 */
-function hasNoCommandModifier(ev: KeyEventLike): boolean {
-  return !ev.ctrlKey && !ev.altKey && !ev.metaKey;
+/** macOS 以外で、Alt を押した英字の位置のキーが dead key になったか（`keyCode` が英字のものは除く）。 */
+function isAltDeadKey(ev: KeyEventLike, isMac: boolean): boolean {
+  return (
+    !isMac &&
+    ev.key === "Dead" &&
+    ev.altKey &&
+    !ev.metaKey &&
+    ev.code.startsWith("Key") &&
+    !(ev.keyCode >= 65 && ev.keyCode <= 90)
+  );
 }
 
 /** 押したキーと離したキーを結びつける印。 */

@@ -2,8 +2,8 @@
 //!
 //! 形ごとに、書き方の設定と書き出しの関数を 1 組ずつ置く。
 //!
-//! - [`legacy`]: 従来の形式（xterm と同じ。ブラウザー版の `src/keyboard.ts` の `evaluateKeyboardEvent`、つまり
-//!   xterm.js 6.0.0 と同じバイト列）。[`write_legacy`] と [`LegacyOptions`]。
+//! - [`legacy`]: 従来の形式（xterm と同じ。US 配列では xterm.js 6.0.0 と同じバイト列）。[`write_legacy`] と
+//!   [`LegacyOptions`]。
 //! - [`kitty`]: kitty の形式（`CSI ... u` と、従来の終端を使う `CSI ... ~` など）。[`write_kitty`] と [`KittyFields`]。
 //!
 //! どの形で送るか（送らない・従来の形式・kitty の形式）と、kitty の形式にどの欄を付けるかは、端末本体が
@@ -14,7 +14,7 @@ pub mod kitty;
 pub mod legacy;
 
 pub use kitty::{kitty_key, write_kitty, KittyFields, KittyKey};
-pub use legacy::{write_legacy, LegacyOptions};
+pub use legacy::{is_legacy_text, write_legacy, LegacyOptions};
 
 use super::key::Modifiers;
 
