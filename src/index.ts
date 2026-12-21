@@ -81,6 +81,8 @@ export {
   type RenderSource,
 } from "./renderer.js";
 
+export { themePalette } from "./color.js";
+
 export {
   PLACEMENT_STRIDE,
   Z_UNDER_BACKGROUND,

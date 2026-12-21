@@ -113,7 +113,7 @@ mod unscroll_tests;
 mod window;
 mod work_meter;
 
-pub use color::color_control::Colors;
+pub use color::color_control::{ColorChanges, Colors};
 pub use color::theme::{Rgb, Theme};
 pub use input::kitty_keyboard::{
     KeyboardFlagStack, DISAMBIGUATE, MAX_DEPTH as KEYBOARD_STACK_DEPTH,

@@ -10,6 +10,7 @@ import {
   Terminal,
   type DrawableImage,
   type ImageDecoder,
+  themePalette,
 } from "../dist/index.js";
 
 before(async () => {
@@ -112,7 +113,7 @@ function setup(t: Terminal, decoder: ImageDecoder) {
     imageDecoder: decoder,
   };
   const palette = new Palette(
-    Array.from({ length: 16 }, () => "#111111"),
+    themePalette(Array.from({ length: 16 }, () => "#111111")),
     "#ffffff",
     "#000000",
     "#00ff00",

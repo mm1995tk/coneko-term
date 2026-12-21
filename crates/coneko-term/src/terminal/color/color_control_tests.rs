@@ -479,3 +479,103 @@ fn set_theme_keeps_the_stack() {
     assert_eq!(t.colors().foreground, [0xff, 0, 0]);
     assert!(t.take_colors_changed());
 }
+
+/// 256 色すべてを OSC 4 で問い合わせ、返事の色を番号の順に並べる。
+fn query_whole_palette(t: &mut Terminal) -> Vec<Rgb> {
+    let mut q = String::from("\x1b]4");
+    for i in 0..256 {
+        q.push_str(&format!(";{i};?"));
+    }
+    q.push('\x07');
+    w(t, &q);
+    let reply = out(t);
+    let mut found = Vec::new();
+    for (i, part) in reply.split('\x07').filter(|p| !p.is_empty()).enumerate() {
+        let rest = part
+            .strip_prefix(&format!("\x1b]4;{i};rgb:"))
+            .unwrap_or_else(|| panic!("{i} 番の返事が違う: {part:?}"));
+        let c: Vec<u8> = rest
+            .split('/')
+            .map(|h| u8::from_str_radix(&h[..2], 16).unwrap())
+            .collect();
+        found.push([c[0], c[1], c[2]]);
+    }
+    assert_eq!(found.len(), 256);
+    found
+}
+
+#[test]
+fn osc_4_replies_and_the_palette_agree_after_set_and_reset() {
+    let mut t = term();
+    let theme = Theme {
+        ansi: [[0x10, 0x20, 0x30]; 16],
+        ..Theme::default()
+    };
+    t.set_theme(theme.clone());
+    assert_eq!(
+        t.take_color_changes(),
+        ColorChanges {
+            colors: true,
+            palette: true
+        }
+    );
+    assert_eq!(query_whole_palette(&mut t), t.colors().palette.to_vec());
+    assert_eq!(t.colors().palette, theme.palette_table());
+
+    // OSC 4 で境目の色を変える。256 色の表の印だけが立つ
+    w(
+        &mut t,
+        "\x1b]4;15;#010203;16;#040506;231;#070809;232;#0a0b0c;255;#0d0e0f\x07",
+    );
+    assert_eq!(
+        t.take_color_changes(),
+        ColorChanges {
+            colors: false,
+            palette: true
+        }
+    );
+    let mut expected = theme.palette_table();
+    expected[15] = [1, 2, 3];
+    expected[16] = [4, 5, 6];
+    expected[231] = [7, 8, 9];
+    expected[232] = [10, 11, 12];
+    expected[255] = [13, 14, 15];
+    assert_eq!(t.colors().palette, expected);
+    assert_eq!(query_whole_palette(&mut t), expected.to_vec());
+
+    // OSC 104 で 1 つだけ戻し、続けて全部戻す
+    w(&mut t, "\x1b]104;232\x07");
+    expected[232] = theme.palette(232);
+    assert_eq!(t.colors().palette, expected);
+    assert_eq!(query_whole_palette(&mut t), expected.to_vec());
+    w(&mut t, "\x1b]104\x07");
+    assert_eq!(t.colors().palette, theme.palette_table());
+    assert_eq!(query_whole_palette(&mut t), theme.palette_table().to_vec());
+    assert_eq!(
+        t.take_color_changes(),
+        ColorChanges {
+            colors: false,
+            palette: true
+        }
+    );
+}
+
+#[test]
+fn osc_10_alone_does_not_report_a_palette_change() {
+    let mut t = term();
+    w(&mut t, "\x1b]10;#010203\x07");
+    assert_eq!(
+        t.take_color_changes(),
+        ColorChanges {
+            colors: true,
+            palette: false
+        }
+    );
+    // 同じ値を書いても印は立たない
+    w(&mut t, "\x1b]10;#010203\x07\x1b]4;3;#c4a000\x07");
+    assert_eq!(t.take_color_changes(), ColorChanges::default());
+    // 古い API は、どちらかが変わったかを返して両方の印を消す
+    w(&mut t, "\x1b]4;3;#010203\x07");
+    assert!(t.take_colors_changed());
+    assert_eq!(t.take_color_changes(), ColorChanges::default());
+}
