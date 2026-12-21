@@ -1,6 +1,7 @@
 //! OSC 22（mouse pointer shapes）。仕様の例どおりの動き。
 
-use super::*;
+use super::pointer_shape;
+use crate::terminal::*;
 
 fn term() -> Terminal {
     Terminal::new(5, 20)

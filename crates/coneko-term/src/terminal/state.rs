@@ -4,19 +4,19 @@
 //! [`super::dispatch`]）。`State` 全体を受け取るのは、全部の項目を初期化する RIS（[`State::full_reset`]）と、
 //! 書き込みの繰り返し（[`super::Terminal`] の `run`）だけ。
 
-use super::clipboard;
 use super::color::color_control::ColorState;
-use super::dnd;
-use super::file_transfer;
-use super::kitty_keyboard::KeyboardFlagStack;
-use super::notification;
+use super::input::kitty_keyboard::KeyboardFlagStack;
 use super::outbox::Outbox;
 use super::pending::Pending;
-use super::pointer_shape;
-use super::program_status;
-use super::shell_input::ShellInput;
+use super::shell::program_status;
+use super::shell::shell_input::ShellInput;
 use super::text::charsets::Charsets;
 use super::text::text_writer::{LastChar, TextWriter};
+use super::transfer::clipboard;
+use super::transfer::dnd;
+use super::transfer::file_transfer;
+use super::window::notification;
+use super::window::pointer_shape;
 use super::work_meter::WorkMeter;
 use super::{Event, Modes};
 use crate::graphics::Graphics;

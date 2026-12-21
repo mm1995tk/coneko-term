@@ -2,8 +2,8 @@
 //!
 //! 命令の読み方と報告の書き方をコーデックに移す前と後で、同じ結果になることを確かめる。
 
-use super::*;
 use crate::mouse::{encode, MouseAction, MouseButton, MouseEvent};
+use crate::terminal::*;
 
 fn term() -> Terminal {
     Terminal::new(3, 10)

@@ -3,7 +3,7 @@
 //!
 //! 報告の読み方（上限・文法の確かめ）と問い合わせへの返答のバイト列は、コーデック
 //! （`coneko_term_codec::command::shell::program_status`）が持つ。ここでは、記録（id ごとに 1 つ）を持ち、記録が変わったら [`ProgramStatusChange`] を
-//! [`Event`](super::Event) として出すところまで受け持つ。何をどう見せるか（タブの印、通知など）は
+//! [`Event`] として出すところまで受け持つ。何をどう見せるか（タブの印、通知など）は
 //! 呼ぶ側が決める。
 //!
 //! 記録の寿命:
@@ -11,20 +11,20 @@
 //! - RIS は全部の記録を消す。DECSTR は消さない。
 //! - 新しいシェルのプロンプト（OSC 133 の `A`）が来ると、working・blocked・idle の記録を消す。
 //!   プロセスの終了（kitty の `launch --hold` のプログラムの終了）は端末の外のことなので、
-//!   呼ぶ側が [`Terminal::program_status_drop_running`](super::Terminal::program_status_drop_running)
+//!   呼ぶ側が [`Terminal::program_status_drop_running`](crate::terminal::Terminal::program_status_drop_running)
 //!   で知らせる。
-//! - done・error の記録は、窓がフォーカスを得たとき（[`Terminal::set_focus`](super::Terminal::set_focus)）
-//!   か、キーを押したとき（[`Terminal::program_status_key_pressed`](super::Terminal::program_status_key_pressed)）に消える。
+//! - done・error の記録は、窓がフォーカスを得たとき（[`Terminal::set_focus`](crate::terminal::Terminal::set_focus)）
+//!   か、キーを押したとき（[`Terminal::program_status_key_pressed`](crate::terminal::Terminal::program_status_key_pressed)）に消える。
 
-use super::outbox::Outbox;
-use super::state::Sink;
-use super::Event;
-use super::Terminal;
+use crate::terminal::outbox::Outbox;
+use crate::terminal::state::Sink;
+use crate::terminal::Event;
+use crate::terminal::Terminal;
 use coneko_term_codec::command::shell::program_status::{self as codec, ID_SEGMENT_SEPARATOR};
 pub use coneko_term_codec::command::shell::program_status::{ProgramKind, ProgramState};
 
 /// 端末ごとの記録の数の上限（規格の上限。規格の下限は 64）。あふれたら、最後に変わったのが一番古い記録を消す。
-pub(super) use coneko_term_codec::command::shell::program_status::MAX_RECORDS;
+pub(in crate::terminal) use coneko_term_codec::command::shell::program_status::MAX_RECORDS;
 
 /// 記録の中身。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +54,7 @@ pub struct ProgramStatusChange {
 
 impl ProgramStatus {
     /// コーデックが読んだ記録の中身から。
-    pub(super) fn from_report(status: codec::Status<'_>) -> ProgramStatus {
+    pub(in crate::terminal) fn from_report(status: codec::Status<'_>) -> ProgramStatus {
         ProgramStatus {
             state: status.state,
             kind: status.kind,
@@ -68,7 +68,7 @@ impl ProgramStatus {
 
 /// 記録の入れ物。更新が古い順に並べる。
 #[derive(Debug, Default)]
-pub(super) struct Records {
+pub(in crate::terminal) struct Records {
     list: Vec<(String, ProgramStatus)>,
 }
 
@@ -100,7 +100,11 @@ impl Records {
     }
 
     /// 記録を置き換える。消えた記録（上限で追い出したもの）があれば、あとに続ける。
-    pub(super) fn set(&mut self, id: String, status: ProgramStatus) -> Vec<ProgramStatusChange> {
+    pub(in crate::terminal) fn set(
+        &mut self,
+        id: String,
+        status: ProgramStatus,
+    ) -> Vec<ProgramStatusChange> {
         self.list.retain(|(i, _)| *i != id);
         let mut changes = Vec::new();
         if self.list.len() >= MAX_RECORDS {
@@ -123,14 +127,14 @@ impl Records {
     }
 
     /// `id` とその下の記録を消す。`None` は全部。
-    pub(super) fn clear(&mut self, id: Option<&str>) -> Vec<ProgramStatusChange> {
+    pub(in crate::terminal) fn clear(&mut self, id: Option<&str>) -> Vec<ProgramStatusChange> {
         self.remove_where(|i, _| match id {
             None => true,
             Some(id) => i == id || is_descendant(i, id),
         })
     }
 
-    pub(super) fn remove_where(
+    pub(in crate::terminal) fn remove_where(
         &mut self,
         mut f: impl FnMut(&str, &ProgramStatus) -> bool,
     ) -> Vec<ProgramStatusChange> {
@@ -150,7 +154,7 @@ impl Records {
     }
 
     /// 持っている記録を、更新が古い順に。`app` は親から引き継いだもの。
-    pub(super) fn all(&self) -> Vec<(String, ProgramStatus)> {
+    pub(in crate::terminal) fn all(&self) -> Vec<(String, ProgramStatus)> {
         self.list
             .iter()
             .map(|(i, s)| (i.clone(), self.resolve(i, s.clone())))
@@ -159,28 +163,32 @@ impl Records {
 }
 
 /// 消えた・変わった記録を、イベントにして出口に入れる。
-pub(super) fn push_changes(outbox: &mut Outbox, changes: Vec<ProgramStatusChange>) {
+pub(in crate::terminal) fn push_changes(outbox: &mut Outbox, changes: Vec<ProgramStatusChange>) {
     for c in changes {
         outbox.push_event(Event::ProgramStatus(Box::new(c)));
     }
 }
 
 /// 動いている・待っている状態の記録を消す（新しいシェルのプロンプト、呼ぶ側のキー入力）。
-pub(super) fn drop_running(records: &mut Records, outbox: &mut Outbox) {
+pub(in crate::terminal) fn drop_running(records: &mut Records, outbox: &mut Outbox) {
     use ProgramState::*;
     let gone = records.remove_where(|_, s| matches!(s.state, Idle | Working | Blocked));
     push_changes(outbox, gone);
 }
 
 /// 終わった状態の記録を消す。
-pub(super) fn drop_finished(records: &mut Records, outbox: &mut Outbox) {
+pub(in crate::terminal) fn drop_finished(records: &mut Records, outbox: &mut Outbox) {
     use ProgramState::*;
     let gone = records.remove_where(|_, s| matches!(s.state, Done | Error));
     push_changes(outbox, gone);
 }
 
 /// OSC 7501。問い合わせには返事を出す。
-pub(super) fn osc(records: &mut Records, mut sink: Sink<'_>, command: codec::Command<'_>) {
+pub(in crate::terminal) fn osc(
+    records: &mut Records,
+    mut sink: Sink<'_>,
+    command: codec::Command<'_>,
+) {
     use codec::Report;
     let changes = match command.report() {
         Some(Report::Query) => {

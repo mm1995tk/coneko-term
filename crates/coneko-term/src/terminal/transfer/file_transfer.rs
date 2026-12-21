@@ -32,9 +32,9 @@ pub use coneko_term_codec::command::transfer::file_transfer::{
     FileCompression, FileTransferError, FileTransferListing, FileTransmission, FileType,
 };
 
-use super::outbox::Outbox;
-use super::Event;
-use super::Terminal;
+use crate::terminal::outbox::Outbox;
+use crate::terminal::Event;
+use crate::terminal::Terminal;
 
 /// quiet を覚えるセッションの数の上限。
 const MAX_SESSIONS: usize = 32;
@@ -118,12 +118,12 @@ pub enum FileTransferEvent {
 
 /// 覚えているセッションの quiet。
 #[derive(Debug, Default)]
-pub(super) struct FileTransfer {
+pub(in crate::terminal) struct FileTransfer {
     quiet: VecDeque<(String, Quiet)>,
 }
 
 impl FileTransfer {
-    pub(super) fn clear(&mut self) {
+    pub(in crate::terminal) fn clear(&mut self) {
         self.quiet.clear();
     }
 
@@ -143,7 +143,7 @@ impl FileTransfer {
     }
 
     /// 命令を読んでイベントにする。読めないもの・base64 が戻せないものは `None`（返事は出さない）。
-    pub(super) fn command(&mut self, command: Command<'_>) -> Option<Event> {
+    pub(in crate::terminal) fn command(&mut self, command: Command<'_>) -> Option<Event> {
         let ev = event(command.request()?)?;
         if let FileTransferEvent::Send(s) | FileTransferEvent::Receive(s) = &ev {
             let quiet = Quiet::try_from(u32::from(s.quiet)).unwrap_or(Quiet::Verbose);
@@ -153,7 +153,7 @@ impl FileTransfer {
     }
 
     /// 状態の返事を `out` に書く。quiet に従って省くときは書かない。
-    pub(super) fn status(&self, out: &mut Vec<u8>, reply: &StatusReply<'_>) {
+    pub(in crate::terminal) fn status(&self, out: &mut Vec<u8>, reply: &StatusReply<'_>) {
         let is_error = matches!(reply.status, ReplyStatus::Error(..));
         match self.quiet_of(reply.id) {
             Quiet::Silent => return,
@@ -213,7 +213,11 @@ fn event(request: Request<'_>) -> Option<FileTransferEvent> {
 }
 
 /// OSC 5113。PTY からの命令には返事を出さない（返事は `Terminal::file_transfer_*` から出る）。
-pub(super) fn osc(file_transfer: &mut FileTransfer, outbox: &mut Outbox, command: Command<'_>) {
+pub(in crate::terminal) fn osc(
+    file_transfer: &mut FileTransfer,
+    outbox: &mut Outbox,
+    command: Command<'_>,
+) {
     if let Some(ev) = file_transfer.command(command) {
         outbox.push_event(ev);
     }
@@ -335,7 +339,7 @@ impl Terminal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::clipboard::{decode_base64, encode_base64};
+    use crate::terminal::transfer::clipboard::{decode_base64, encode_base64};
     use crate::terminal::Terminal;
 
     fn b64(s: &str) -> String {

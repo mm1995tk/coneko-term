@@ -1,16 +1,16 @@
 //! マウスの報告（DECSET 9・1000・1002・1003 と、書き方の 1005・1006・1015・1016）を PTY への出口に入れる。
 //!
-//! 報告するかどうかと書き方は [`Modes`](super::Modes) の `mouse_protocol`・`mouse_encoding` が決め、バイト列は
+//! 報告するかどうかと書き方は [`Modes`](crate::terminal::Modes) の `mouse_protocol`・`mouse_encoding` が決め、バイト列は
 //! [`crate::mouse::encode`] が作る。ここは、同じ位置の動きを続けて報告しないための記録（[`MouseMoveKey`]）を
 //! 持つ。
 
-use super::modes::{MouseEncoding, MouseProtocol};
-use super::Terminal;
 use crate::mouse::{self, MouseAction, MouseButton, MouseEvent};
+use crate::terminal::modes::{MouseEncoding, MouseProtocol};
+use crate::terminal::Terminal;
 
 /// 動きの報告の重なりを見分ける印（位置、ボタン、修飾キー）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct MouseMoveKey {
+pub(in crate::terminal) struct MouseMoveKey {
     pos: (u64, u64),
     button: MouseButton,
     mods: (bool, bool, bool),

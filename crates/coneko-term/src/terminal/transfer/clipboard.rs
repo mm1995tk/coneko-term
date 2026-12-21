@@ -43,9 +43,9 @@ pub use coneko_term_codec::command::transfer::clipboard::{
     ClipboardLocation, ClipboardReadError, ClipboardWriteError,
 };
 
-use super::state::Sink;
-use super::Event;
-use super::Terminal;
+use crate::terminal::state::Sink;
+use crate::terminal::Event;
+use crate::terminal::Terminal;
 use crate::work;
 
 /// 1 つの書き込みの大きさの上限（バイト）。仕様は 64 MB 以上を受けることを求める。
@@ -57,10 +57,10 @@ const MAX_READ_MIMES: usize = 256;
 
 /// テストで使う、厳密な base64 の読み方。
 #[cfg(test)]
-pub(super) use base64::decode as decode_base64;
+pub(in crate::terminal) use base64::decode as decode_base64;
 /// テストで使う base64 の書き方。
 #[cfg(test)]
-pub(super) use base64::encode as encode_base64;
+pub(in crate::terminal) use base64::encode as encode_base64;
 
 /// 1 つの MIME の種類のデータ。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -93,7 +93,7 @@ pub enum ClipboardReadRequest {
 
 /// OSC 5522 のうち、外へ知らせるもの。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Output {
+pub(in crate::terminal) enum Output {
     /// 書き込みがそろった。
     Event(Event),
     /// 不正な書き込みへの、ターミナル自身の返事。
@@ -113,7 +113,7 @@ struct Pending {
 
 /// 組み立て中の書き込みの置き場（同時に 1 つ）と、答えを待つ OSC 52 の読み取り。
 #[derive(Debug, Default)]
-pub(super) struct Clipboard {
+pub(in crate::terminal) struct Clipboard {
     pending: Option<Pending>,
     /// 答えを待つ OSC 52 の読み取り（古い順）。
     osc52_reads: Vec<Osc52Read>,
@@ -139,13 +139,13 @@ struct Osc52Read {
 
 impl Clipboard {
     /// 組み立て中のものを捨てる。
-    pub(super) fn clear(&mut self) {
+    pub(in crate::terminal) fn clear(&mut self) {
         self.pending = None;
         self.osc52_reads.clear();
     }
 
     /// クリップボードの OSC（52・5522）を 1 つ処理する。
-    pub(super) fn command(&mut self, command: codec::Command<'_>) -> Option<Output> {
+    pub(in crate::terminal) fn command(&mut self, command: codec::Command<'_>) -> Option<Output> {
         match command.request()? {
             Request::Selection(s) => self.osc52(s, command.terminator()),
             Request::Packet(p) => self.osc(p),
@@ -214,7 +214,7 @@ impl Clipboard {
     }
 
     /// 書き込みへの返事。OSC 52 の書き込みには返事が無い。
-    pub(super) fn reply_write(
+    pub(in crate::terminal) fn reply_write(
         &mut self,
         id: &str,
         result: Result<(), ClipboardWriteError>,
@@ -226,7 +226,7 @@ impl Clipboard {
     }
 
     /// 種類の一覧への返事。OSC 52 は一覧を頼まないので、来たら中身の無い返事にする。
-    pub(super) fn reply_read_types(&mut self, id: &str, mimes: &[String]) -> Vec<u8> {
+    pub(in crate::terminal) fn reply_read_types(&mut self, id: &str, mimes: &[String]) -> Vec<u8> {
         if id.starts_with(OSC52_ID) {
             return self.answer_osc52(id, b"");
         }
@@ -234,7 +234,11 @@ impl Clipboard {
     }
 
     /// データの読み取りへの返事。OSC 52 には、`text/plain` の項目だけを入れる。
-    pub(super) fn reply_read_data(&mut self, id: &str, items: &[ClipboardItem]) -> Vec<u8> {
+    pub(in crate::terminal) fn reply_read_data(
+        &mut self,
+        id: &str,
+        items: &[ClipboardItem],
+    ) -> Vec<u8> {
         if id.starts_with(OSC52_ID) {
             let text = items.iter().find(|i| {
                 i.mime
@@ -250,7 +254,11 @@ impl Clipboard {
     }
 
     /// 読み取りの失敗の返事。OSC 52 では中身の無い返事にする。
-    pub(super) fn reply_read_error(&mut self, id: &str, e: ClipboardReadError) -> Vec<u8> {
+    pub(in crate::terminal) fn reply_read_error(
+        &mut self,
+        id: &str,
+        e: ClipboardReadError,
+    ) -> Vec<u8> {
         if id.starts_with(OSC52_ID) {
             return self.answer_osc52(id, b"");
         }
@@ -452,7 +460,11 @@ fn read_data_reply(id: &str, items: &[ClipboardItem]) -> Vec<u8> {
 
 /// OSC 52・5522。分けて送られた 5522 の書き込みは、最後のパケットで全部をまとめて戻すので、その長さを
 /// 仕事量に足す。不正な書き込みへの返事は、返答の残り枠を通す。
-pub(super) fn osc(clipboard: &mut Clipboard, mut sink: Sink<'_>, command: codec::Command<'_>) {
+pub(in crate::terminal) fn osc(
+    clipboard: &mut Clipboard,
+    mut sink: Sink<'_>,
+    command: codec::Command<'_>,
+) {
     match clipboard.command(command) {
         Some(Output::Event(ev)) => {
             if let (codec::Function::Kitty, Event::ClipboardWrite(w)) = (command.function(), &ev) {

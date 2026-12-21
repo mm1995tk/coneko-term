@@ -2,7 +2,7 @@
 //! 転送・自動の返事と呼ぶ側の出力の区別のテスト。1 つの OSC の読み方とパケットのバイト列は、
 //! `coneko_term_codec::command::transfer` の `dnd` と `file_transfer` のテストが確かめる。
 
-use super::{DndEvent, DndLocation, DndOperations, Event, FileTransferEvent, Terminal};
+use crate::terminal::{DndEvent, DndLocation, DndOperations, Event, FileTransferEvent, Terminal};
 
 /// 書いた後のイベント（`Debug` の書き方）と PTY への出力。
 fn run(input: &[u8], cuts: impl IntoIterator<Item = usize>) -> (String, Vec<u8>) {

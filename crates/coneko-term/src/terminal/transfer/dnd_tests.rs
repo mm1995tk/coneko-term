@@ -1,6 +1,7 @@
 //! kitty の drag and drop protocol（OSC 72）の単体テスト。仕様の例に沿う。
 
-use super::*;
+use super::{clipboard, dnd};
+use crate::terminal::*;
 
 fn term() -> Terminal {
     Terminal::new(10, 40)

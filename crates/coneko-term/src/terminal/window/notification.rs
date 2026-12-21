@@ -16,12 +16,12 @@
 //!   そのまま入るので、制御文字を通さないため。コーデックが確かめる）。
 //! - 知らない `p`、読めない値、大きすぎる通知は捨てる。
 
-use super::outbox::Outbox;
-use super::Event;
+use crate::terminal::outbox::Outbox;
+use crate::terminal::Event;
 use coneko_term_codec::command::window::notification::{self as codec, Chunk, PayloadType};
 use coneko_term_codec::support::base64;
 
-use super::Terminal;
+use crate::terminal::Terminal;
 pub use coneko_term_codec::command::window::notification::{Actions, NotificationSupport, When};
 
 /// 1 つの通知の中身の大きさの上限（バイト）。超えた通知は捨てる。
@@ -68,7 +68,7 @@ pub struct Notification {
 
 /// OSC 99 のうち、外へ知らせるもの。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Output {
+pub(in crate::terminal) enum Output {
     Notification(Box<Notification>),
     Close(String),
     Query(String),
@@ -99,18 +99,18 @@ struct Pending {
 
 /// 組み立て中の通知の置き場。
 #[derive(Debug, Default)]
-pub(super) struct Notifications {
+pub(in crate::terminal) struct Notifications {
     pending: Vec<Pending>,
 }
 
 impl Notifications {
     /// 組み立て中のものを捨てる。
-    pub(super) fn clear(&mut self) {
+    pub(in crate::terminal) fn clear(&mut self) {
         self.pending.clear();
     }
 
     /// OSC 99 を 1 つ処理する。
-    pub(super) fn command(&mut self, command: codec::Command<'_>) -> Option<Output> {
+    pub(in crate::terminal) fn command(&mut self, command: codec::Command<'_>) -> Option<Output> {
         let chunk = command.chunk()?;
         let part = match chunk.payload_type {
             PayloadType::Title => Part::Title,
@@ -245,35 +245,35 @@ impl Pending {
 
 /// 通知が押された。`button` はボタンを押したときの番号（1 始まり）。
 /// `i=` の無い通知には、仕様どおり `i=0` で返す。
-pub(super) fn activated(id: &str, button: Option<u32>) -> Vec<u8> {
+pub(in crate::terminal) fn activated(id: &str, button: Option<u32>) -> Vec<u8> {
     let mut out = Vec::new();
     codec::write_activated(&mut out, id, button);
     out
 }
 
 /// 通知が閉じられた（`c=1` の通知にだけ送る）。
-pub(super) fn closed(id: &str) -> Vec<u8> {
+pub(in crate::terminal) fn closed(id: &str) -> Vec<u8> {
     let mut out = Vec::new();
     codec::write_closed(&mut out, id);
     out
 }
 
 /// `p=?` への返事。
-pub(super) fn query_reply(id: &str, s: &NotificationSupport) -> Vec<u8> {
+pub(in crate::terminal) fn query_reply(id: &str, s: &NotificationSupport) -> Vec<u8> {
     let mut out = Vec::new();
     codec::write_query_reply(&mut out, id, s);
     out
 }
 
 /// `p=alive` への返事。`ids` はまだ生きている通知の `i`。
-pub(super) fn alive_reply(id: &str, ids: &[String]) -> Vec<u8> {
+pub(in crate::terminal) fn alive_reply(id: &str, ids: &[String]) -> Vec<u8> {
     let mut out = Vec::new();
     codec::write_alive_reply(&mut out, id, ids);
     out
 }
 
 /// OSC 99。そろった通知と、閉じる・問い合わせの頼みをイベントにする。
-pub(super) fn osc(
+pub(in crate::terminal) fn osc(
     notifications: &mut Notifications,
     outbox: &mut Outbox,
     command: codec::Command<'_>,

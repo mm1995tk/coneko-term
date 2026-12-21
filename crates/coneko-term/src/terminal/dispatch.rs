@@ -33,13 +33,14 @@
 //! 繰り返しが回収する。
 
 use super::color::color_control;
+use super::input::kitty_keyboard;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect};
+use super::shell::{program_status, prompt};
 use super::state::{forward_osc, sink, text_writer, State};
 use super::text::{print, sgr, text_sizing};
-use super::{
-    clipboard, dnd, file_transfer, images, kitty_keyboard, modes, notification, pointer_shape,
-    program_status, prompt, report, title,
-};
+use super::transfer::{clipboard, dnd, file_transfer};
+use super::window::{notification, pointer_shape, title};
+use super::{images, modes, report};
 use crate::work;
 use coneko_term_codec::command::colour::stack::Syntax;
 use coneko_term_codec::command::shell::prompt::Command as Prompt;

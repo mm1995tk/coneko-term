@@ -5,7 +5,7 @@
 use super::{ClipboardReadRequest, ClipboardWriteError, Event, Terminal};
 
 fn b64(s: &[u8]) -> String {
-    super::clipboard::encode_base64(s)
+    super::transfer::clipboard::encode_base64(s)
 }
 
 /// 書いた後のイベント（`Debug` の書き方）と PTY への出力。
