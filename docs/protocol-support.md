@@ -95,7 +95,7 @@ Showing the notification on the OS is up to the application; icon images are not
 
 The kitty clipboard protocol (OSC 5522) is read and becomes events: a write is joined into one `onClipboardWrite` event (MIME types, chunked base64, aliases, main clipboard or primary selection), and a read request becomes `onClipboardRead`.
 
-The application decides whether to allow it and answers with `replyClipboardWrite`, `replyClipboardReadTypes`, `replyClipboardReadData` or `replyClipboardReadError`; with no listener, coneko-term answers "not permitted" (`EPERM`). Connecting to the OS clipboard is up to the application.
+The application decides whether to allow it and answers with `replyClipboardWrite`, `replyClipboardReadTypes`, `replyClipboardReadData` or `replyClipboardReadError`; with no listener, coneko-term answers "not permitted" (`EPERM`). Connecting to the OS clipboard is up to the application. From Rust, pass an event the application does not handle to `Terminal::decline` for the same answer; taking events out never answers by itself.
 
 xterm's OSC 52 becomes the same events: a write (`OSC 52 ; Pc ; base64`) is an `onClipboardWrite` with one `text/plain` item and gets no reply, and a read (`OSC 52 ; Pc ; ?`) is an `onClipboardRead` for `text/plain`, answered in the OSC 52 form; a refused or failed read, or one with no text, gets an empty reply.
 
@@ -107,7 +107,7 @@ The kitty drag and drop protocol (OSC 72) is read and becomes events: `onDnd` re
 
 The application feeds in OS drops with `dropMove`, `dropDrop` and `dropLeave`, answers the data requests with `replyDropData` or `replyDropError`, reports a drag gesture with `dragGesture`, and reports a started drag's progress with `dragStarted`, `dragError`, `dragAccepted`, `dragAction`, `dragDropped`, `dragFinished`, `requestDragData` and `requestDragEntry`; coneko-term builds the escape codes (chunking, the support query, requests refused before the drop or out of range).
 
-With no listener, coneko-term answers "not permitted" (`EPERM`). Connecting to the OS drag and drop, and reading and writing files, are up to the application. Computing and comparing the machine id (HMAC-SHA256) is also up to the application.
+With no listener, coneko-term answers "not permitted" (`EPERM`). From Rust, pass an event the application does not handle to `Terminal::decline` for the same answer; taking events out never answers by itself. Connecting to the OS drag and drop, and reading and writing files, are up to the application. Computing and comparing the machine id (HMAC-SHA256) is also up to the application.
 
 ### File transfer · OSC 5113
 
@@ -115,7 +115,7 @@ The kitty file transfer protocol (OSC 5113) is read and becomes events (`onFileT
 
 The application decides whether to allow it and answers with `replyFileTransferOk`, `replyFileTransferStarted`, `replyFileTransferProgress`, `replyFileTransferError`, `refuseFileTransfer` or `replyFileTransferCanceled`, and sends the listing and the data of a receive session with `replyFileTransferListing` and `replyFileTransferData`; coneko-term builds the escape codes (4096-byte chunks, leaving replies out for `q`).
 
-With no listener, coneko-term refuses `send` and `receive` ("not permitted", `EPERM`) and answers a cancel with `CANCELED`. Reading and writing files, checking paths, compressing and decompressing data, making and reading rsync signatures and deltas, and checking `pw` are up to the application.
+With no listener, coneko-term refuses `send` and `receive` ("not permitted", `EPERM`) and answers a cancel with `CANCELED`. From Rust, pass an event the application does not handle to `Terminal::decline` for the same answer; taking events out never answers by itself. Reading and writing files, checking paths, compressing and decompressing data, making and reading rsync signatures and deltas, and checking `pw` are up to the application.
 
 ## Shell integration
 

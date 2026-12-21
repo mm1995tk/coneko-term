@@ -95,7 +95,7 @@ OS に通知を出すのは使う側の仕事で、アイコンの画像は読�
 
 kitty の clipboard protocol（OSC 5522）を読んでイベントにします。書き込みは MIME の種類・分割された base64・別名・主のクリップボードか primary selection を 1 つの `onClipboardWrite` にそろえ、読み取りの頼みは `onClipboardRead` になります。
 
-許すかどうかは使う側が決め、`replyClipboardWrite`・`replyClipboardReadTypes`・`replyClipboardReadData`・`replyClipboardReadError` で答えます。聞き手がいないときは、coneko-term が「許されない」（`EPERM`）で答えます。OS のクリップボードにつなぐのは使う側の仕事です。
+許すかどうかは使う側が決め、`replyClipboardWrite`・`replyClipboardReadTypes`・`replyClipboardReadData`・`replyClipboardReadError` で答えます。聞き手がいないときは、coneko-term が「許されない」（`EPERM`）で答えます。Rust からは、処理しないイベントを `Terminal::decline` に渡すと同じ答えを返します。イベントを取り出すだけでは答えません。OS のクリップボードにつなぐのは使う側の仕事です。
 
 xterm の OSC 52 も同じイベントにします。書き込み（`OSC 52 ; Pc ; base64`）は `text/plain` の項目 1 つの `onClipboardWrite` になり、返事は送りません。読み取り（`OSC 52 ; Pc ; ?`）は `text/plain` を頼む `onClipboardRead` になり、答えは OSC 52 の形で送ります。断られた・失敗した・テキストが無い読み取りには、中身の無い返事を送ります。
 
@@ -107,7 +107,7 @@ kitty の drag and drop protocol（OSC 72）を読んでイベントにします
 
 OS のドロップは `dropMove`・`dropDrop`・`dropLeave` で渡し、データの頼みには `replyDropData` か `replyDropError` で答えます。ドラッグの身振りは `dragGesture`、始めたドラッグの進み具合は `dragStarted`・`dragError`・`dragAccepted`・`dragAction`・`dragDropped`・`dragFinished`・`requestDragData`・`requestDragEntry` で伝えます。エスケープシーケンス（分割、対応の問い合わせへの答え、ドロップの前や範囲外の頼みの拒否）は coneko-term が作ります。
 
-聞き手がいないときは「許されない」（`EPERM`）で答えます。OS のドラッグとドロップにつなぐこと、ファイルを読む・書くこと、機械の ID（HMAC-SHA256）を作って比べることは使う側の仕事です。
+聞き手がいないときは「許されない」（`EPERM`）で答えます。Rust からは、処理しないイベントを `Terminal::decline` に渡すと同じ答えを返します。イベントを取り出すだけでは答えません。OS のドラッグとドロップにつなぐこと、ファイルを読む・書くこと、機械の ID（HMAC-SHA256）を作って比べることは使う側の仕事です。
 
 ### ファイル転送 · OSC 5113
 
@@ -115,7 +115,7 @@ kitty の file transfer protocol（OSC 5113）を読んでイベントにしま�
 
 許すかどうかは使う側が決め、`replyFileTransferOk`・`replyFileTransferStarted`・`replyFileTransferProgress`・`replyFileTransferError`・`refuseFileTransfer`・`replyFileTransferCanceled` で答え、受け取りの一覧とデータは `replyFileTransferListing` と `replyFileTransferData` で送ります。答えのエスケープシーケンス（4096 バイトごとの分割、`q` による省略）は coneko-term が作ります。
 
-聞き手がいないときは、`send` と `receive` を「許されない」（`EPERM`）で断り、取り消しには `CANCELED` で答えます。ファイルを読む・書くこと、パスの検査、圧縮と rsync の署名・差分を作る・読み解くこと、`pw` の照らし合わせは使う側の仕事です。
+聞き手がいないときは、`send` と `receive` を「許されない」（`EPERM`）で断り、取り消しには `CANCELED` で答えます。Rust からは、処理しないイベントを `Terminal::decline` に渡すと同じ答えを返します。イベントを取り出すだけでは答えません。ファイルを読む・書くこと、パスの検査、圧縮と rsync の署名・差分を作る・読み解くこと、`pw` の照らし合わせは使う側の仕事です。
 
 ## シェルとの連携
 

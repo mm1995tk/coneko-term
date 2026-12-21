@@ -1225,12 +1225,13 @@ export class Terminal {
           break;
         }
         case 8: {
-          const id = this.decoder.decode(data);
+          // 頼みに答える聞き手がいなければ、既定の応答（断る・取り消しを認める）を Rust に任せる。
+          // 8 から 11 で同じ。
           if (this.clipboardWriteListeners.size === 0) {
-            // 聞き手がいなければ許さない。
-            this.core.clipboard_write_reply(id, "EPERM");
+            this.core.decline(ev);
             break;
           }
+          const id = this.decoder.decode(data);
           const location: ClipboardLocation =
             clipboardLocationOf(ev.clipboard_location);
           const items = ev.clipboard_mimes.map((mime, i) => ({
@@ -1243,12 +1244,11 @@ export class Terminal {
           break;
         }
         case 9: {
-          const id = this.decoder.decode(data);
           if (this.clipboardReadListeners.size === 0) {
-            // 聞き手がいなければ許さない。
-            this.core.clipboard_read_reply_error(id, "EPERM");
+            this.core.decline(ev);
             break;
           }
+          const id = this.decoder.decode(data);
           const request: ClipboardReadRequest = {
             id,
             location: clipboardLocationOf(ev.clipboard_location),
@@ -1259,35 +1259,22 @@ export class Terminal {
           break;
         }
         case 10: {
-          const e = dndEventOf(ev);
-          if (!e) break;
           if (this.dndListeners.size === 0) {
-            // 聞き手がいなければ許さない。
-            if (e.type === "dropRequest") {
-              if (e.request.type !== "dirClose") {
-                const [kind, a, b] = dropRequestParts(e.request);
-                this.core.drop_error_reply(kind, a, b, "EPERM", "");
-              }
-            } else if (e.type === "dragStart") {
-              this.core.drag_error("EPERM", "");
-            }
+            this.core.decline(ev);
             break;
           }
+          const e = dndEventOf(ev);
+          if (!e) break;
           for (const l of [...this.dndListeners]) l(e);
           break;
         }
         case 11: {
-          const e = fileTransferEventOf(ev);
-          if (!e) break;
           if (this.fileTransferListeners.size === 0) {
-            // 聞き手がいなければ許さない。取り消しには、取り消したと答える。
-            if (e.type === "send" || e.type === "receive") {
-              this.core.file_transfer_refuse(e.id);
-            } else if (e.type === "cancel") {
-              this.core.file_transfer_canceled(e.id);
-            }
+            this.core.decline(ev);
             break;
           }
+          const e = fileTransferEventOf(ev);
+          if (!e) break;
           for (const l of [...this.fileTransferListeners]) l(e);
           break;
         }

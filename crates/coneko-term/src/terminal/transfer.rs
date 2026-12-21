@@ -11,9 +11,11 @@
 //! - [`clipboard`] は、書き込みの組み立てと読み取りの頼み、その答え。
 //! - [`dnd`] は、ドロップを受ける側とドラッグを始める側の状態と、その API。
 //! - [`file_transfer`] は、クライアントの命令のイベント化と、セッションごとの quiet、その答え。
+//! - [`unhandled`] は、ホストが処理しない要求への既定の応答（上の 3 つの答えの関数を通す）。
 
 pub(super) mod clipboard;
 pub(super) mod dnd;
 #[cfg(test)]
 mod dnd_file_transfer_tests;
 pub(super) mod file_transfer;
+pub(super) mod unhandled;
