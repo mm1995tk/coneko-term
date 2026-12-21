@@ -1,7 +1,8 @@
 //! カーソルを下げる画像の配置（kitty graphics の `a=p`・`a=T`）の行送り。
 
-use super::{Pending, Terminal};
+use super::Pending;
 use crate::screen::Screen;
+use crate::terminal::Terminal;
 
 const IMAGE: &[u8] = b"\x1b_Ga=t,f=32,s=1,v=1,i=1,q=2;AAAAAA==\x1b\\";
 

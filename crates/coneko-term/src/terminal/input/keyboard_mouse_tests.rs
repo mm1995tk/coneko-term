@@ -1,6 +1,5 @@
-//! kitty のキーボードのフラグと、マウスの報告の境目の入力のテスト。
-//!
-//! 命令の読み方と報告の書き方をコーデックに移す前と後で、同じ結果になることを確かめる。
+//! kitty のキーボードのフラグ（積む・降ろす・置き換え・問い合わせ・画面ごとの持ち方・積める数の上限）と、
+//! マウスの報告（境目の入力・窓から出たことの報告）のテスト。
 
 use crate::mouse::{encode, MouseAction, MouseButton, MouseEvent};
 use crate::terminal::*;
@@ -19,6 +18,12 @@ fn out(t: &mut Terminal) -> String {
 
 fn stack(t: &Terminal) -> Vec<u32> {
     t.state.active_keyboard_flags().entries().to_vec()
+}
+
+/// カーソルの位置（列, 行）。
+fn pos(t: &Terminal) -> (usize, usize) {
+    let c = t.screen().cursor();
+    (c.x, c.y)
 }
 
 // ---- kitty のキーボードのフラグ ----
@@ -85,6 +90,100 @@ fn keyboard_sequences_with_an_intermediate_do_nothing() {
     let mut t = term();
     w(&mut t, "\x1b[>1 u\x1b[>1$u\x1b[=1 u\x1b[? u");
     assert!(stack(&t).is_empty());
+    assert!(out(&mut t).is_empty());
+}
+
+#[test]
+fn kitty_flags_query_push_pop() {
+    let mut t = term();
+    w(&mut t, "\x1b[?u");
+    assert_eq!(out(&mut t), "\x1b[?0u");
+    w(&mut t, "\x1b[>1u");
+    assert_eq!(t.keyboard_flags(), 1);
+    w(&mut t, "\x1b[?u");
+    assert_eq!(out(&mut t), "\x1b[?1u");
+    // 空のパラメーターは 0 を積む
+    w(&mut t, "\x1b[>u");
+    assert_eq!(t.keyboard_flags(), 0);
+    w(&mut t, "\x1b[<u");
+    assert_eq!(t.keyboard_flags(), 1);
+    w(&mut t, "\x1b[<u");
+    assert_eq!(t.keyboard_flags(), 0);
+    // 積んでいる数より多く降ろしても panic せず、0 になる
+    w(&mut t, "\x1b[>1u\x1b[>1u\x1b[<99u");
+    assert_eq!(t.keyboard_flags(), 0);
+    w(&mut t, "\x1b[<u");
+    assert_eq!(t.keyboard_flags(), 0);
+}
+
+#[test]
+fn kitty_flags_set_modes() {
+    let mut t = term();
+    w(&mut t, "\x1b[=1u"); // mode 省略 = 置き換え
+    assert_eq!(t.keyboard_flags(), 1);
+    w(&mut t, "\x1b[=1;3u"); // 引く
+    assert_eq!(t.keyboard_flags(), 0);
+    w(&mut t, "\x1b[=1;2u"); // 足す
+    assert_eq!(t.keyboard_flags(), 1);
+    w(&mut t, "\x1b[=0;1u"); // 置き換え
+    assert_eq!(t.keyboard_flags(), 0);
+    w(&mut t, "\x1b[=1;9u"); // 知らない mode は捨てる
+    assert_eq!(t.keyboard_flags(), 0);
+    // 2・4・8・16 も立つ。ほかのビット（32 以上）は捨てる
+    w(&mut t, "\x1b[=31u");
+    assert_eq!(t.keyboard_flags(), 31);
+    w(&mut t, "\x1b[>30u");
+    assert_eq!(t.keyboard_flags(), 30);
+    w(&mut t, "\x1b[?u");
+    assert_eq!(out(&mut t), "\x1b[?30u");
+    w(&mut t, "\x1b[=255;1u");
+    assert_eq!(t.keyboard_flags(), 31);
+    w(&mut t, "\x1b[=8;3u"); // 8 だけ引く
+    assert_eq!(t.keyboard_flags(), 23);
+    w(&mut t, "\x1b[=32u");
+    assert_eq!(t.keyboard_flags(), 0);
+}
+
+#[test]
+fn kitty_flags_are_per_screen() {
+    let mut t = term();
+    w(&mut t, "\x1b[>1u");
+    w(&mut t, "\x1b[?1049h");
+    assert_eq!(t.keyboard_flags(), 0);
+    w(&mut t, "\x1b[?u");
+    assert_eq!(out(&mut t), "\x1b[?0u");
+    w(&mut t, "\x1b[>1u\x1b[>0u\x1b[<u");
+    assert_eq!(t.keyboard_flags(), 1);
+    w(&mut t, "\x1b[?1049l");
+    assert_eq!(t.keyboard_flags(), 1);
+    w(&mut t, "\x1b[<u");
+    assert_eq!(t.keyboard_flags(), 0);
+    w(&mut t, "\x1b[?1049h");
+    assert_eq!(t.keyboard_flags(), 1);
+}
+
+#[test]
+fn kitty_stack_drops_oldest_when_full() {
+    let mut t = term();
+    w(&mut t, "\x1b[>0u");
+    for _ in 0..KEYBOARD_STACK_DEPTH {
+        w(&mut t, "\x1b[>1u");
+    }
+    // 最初に積んだ 0 は捨てられている。全部降ろすと 0 になるが、深さは上限のまま
+    w(&mut t, &"\x1b[<u".repeat(KEYBOARD_STACK_DEPTH - 1));
+    assert_eq!(t.keyboard_flags(), 1);
+    w(&mut t, "\x1b[<u");
+    assert_eq!(t.keyboard_flags(), 0);
+}
+
+#[test]
+fn kitty_flags_reset_and_csi_u_restore_cursor_unchanged() {
+    let mut t = term();
+    w(&mut t, "\x1b[>1u\x1bc");
+    assert_eq!(t.keyboard_flags(), 0);
+    // パラメーターの無い CSI u はカーソルの復元のまま
+    w(&mut t, "\x1b[2;3H\x1b[s\x1b[1;1H\x1b[u");
+    assert_eq!(pos(&t), (2, 1));
     assert!(out(&mut t).is_empty());
 }
 
@@ -196,4 +295,30 @@ fn mouse_leave_needs_both_any_motion_and_sgr_pixels() {
     assert!(t.report_mouse_leave());
     assert!(t.report_mouse_leave());
     assert_eq!(out(&mut t), "\x1b[<163;0;0M\x1b[<163;0;0M");
+}
+
+#[test]
+fn mouse_leave_is_not_reported_in_other_modes() {
+    let mut t = term();
+    assert!(!t.report_mouse_leave());
+    w(&mut t, "\x1b[?1003h");
+    assert!(!t.report_mouse_leave());
+    w(&mut t, "\x1b[?1006h");
+    assert!(!t.report_mouse_leave());
+    w(&mut t, "\x1b[?1000h\x1b[?1016h");
+    assert!(!t.report_mouse_leave());
+    assert_eq!(out(&mut t), "");
+}
+
+#[test]
+fn mouse_move_is_reported_again_after_leaving() {
+    let mut t = term();
+    w(&mut t, "\x1b[?1003h\x1b[?1016h");
+    let mut e = MouseEvent::new(MouseButton::NoButton, MouseAction::Move, 1, 1);
+    e.x = 12;
+    e.y = 20;
+    assert!(t.report_mouse(&e));
+    assert!(!t.report_mouse(&e));
+    assert!(t.report_mouse_leave());
+    assert!(t.report_mouse(&e));
 }

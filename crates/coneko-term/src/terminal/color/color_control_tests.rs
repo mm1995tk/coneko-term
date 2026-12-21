@@ -1,4 +1,5 @@
-//! OSC 21（kitty の color control）と色の積み重ねのテスト。
+//! 色の OSC（4・10・11・12・104・110〜112 と、kitty の color control の OSC 21）と、色の積み重ね
+//! （`CSI # P`・`CSI # Q`・`CSI # R`・OSC 30001・30101）のテスト。
 
 use crate::terminal::*;
 
@@ -578,4 +579,118 @@ fn osc_10_alone_does_not_report_a_palette_change() {
     w(&mut t, "\x1b]4;3;#010203\x07");
     assert!(t.take_colors_changed());
     assert_eq!(t.take_color_changes(), ColorChanges::default());
+}
+
+// ---- OSC 4・10・11・12 の問い合わせと設定 ----
+
+#[test]
+fn osc_color_queries_use_theme() {
+    let mut t = term();
+    t.set_theme(Theme {
+        foreground: [0x11, 0x22, 0x33],
+        background: [0xaa, 0xbb, 0xcc],
+        cursor: [0x01, 0x80, 0xff],
+        ..Theme::default()
+    });
+    w(&mut t, "\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]12;?\x1b\\");
+    assert_eq!(
+        out(&mut t),
+        "\x1b]10;rgb:1111/2222/3333\x1b\\\x1b]11;rgb:aaaa/bbbb/cccc\x1b\\\
+         \x1b]12;rgb:0101/8080/ffff\x1b\\"
+    );
+}
+
+#[test]
+fn osc_4_palette_queries() {
+    let mut t = term();
+    w(&mut t, "\x1b]4;1;?;16;?;196;?;255;?\x07");
+    assert_eq!(
+        out(&mut t),
+        "\x1b]4;1;rgb:cccc/0000/0000\x07\x1b]4;16;rgb:0000/0000/0000\x07\
+         \x1b]4;196;rgb:ffff/0000/0000\x07\x1b]4;255;rgb:eeee/eeee/eeee\x07"
+    );
+}
+
+#[test]
+fn osc_color_set_changes_colors_not_theme() {
+    let mut t = term();
+    w(&mut t, "\x1b]10;rgb:ff/00/00\x07\x1b]4;1;#ff0000\x07");
+    assert!(out(&mut t).is_empty());
+    assert_eq!(t.theme(), &Theme::default());
+    assert_eq!(t.colors().foreground, [0xff, 0x00, 0x00]);
+    assert_eq!(t.colors().palette[1], [0xff, 0x00, 0x00]);
+}
+
+// ---- 色の積み重ねの CSI と OSC の形 ----
+
+#[test]
+fn colour_stack_csi_forms() {
+    let mut t = term();
+    // 2 つ目のパラメーターは見ない。印や中間バイトの違うものは扱わない。
+    t.write(b"\x1b]10;#010101\x07\x1b[0;3#P\x1b[?#P\x1b[!#P\x1b[#R");
+    assert_eq!(t.take_output(), b"\x1b[1;1#Q");
+    t.write(b"\x1b]10;#020202\x07\x1b[?#Q\x1b[#Q");
+    assert_eq!(t.colors().foreground, [1, 1, 1]);
+    t.write(b"\x1b[5#R");
+    assert_eq!(t.take_output(), b"\x1b[0;0#Q");
+}
+
+#[test]
+fn colour_stack_osc_forms() {
+    let mut t = term();
+    // BEL でも ST でも積み、戻す。
+    t.write(b"\x1b]10;#010101\x07\x1b]30001\x1b\\\x1b]30001\x07\x1b[#R");
+    assert_eq!(t.take_output(), b"\x1b[2;2#Q");
+    t.write(b"\x1b]10;#020202\x07\x1b]30101\x1b\\");
+    assert_eq!(t.colors().foreground, [1, 1, 1]);
+    // `;` の付いたもの・先頭に 0 の付いたものは扱わない。
+    t.write(b"\x1b]30001;x\x07\x1b]030001\x07\x1b]30101;\x07\x1b[#R");
+    assert_eq!(t.take_output(), b"\x1b[1;1#Q");
+    assert!(t.take_events().is_empty());
+}
+
+#[test]
+fn colour_stack_osc_goes_to_the_host_when_registered() {
+    let mut t = term();
+    t.write(b"\x1b]10;#010101\x07\x1b[#P\x1b]10;#020202\x07");
+    t.register_osc(30001);
+    t.register_osc(30101);
+    t.write(b"\x1b]30001\x07\x1b]30101\x1b\\\x1b]030001\x07");
+    // 積まれず、戻らない。
+    assert_eq!(t.colors().foreground, [2, 2, 2]);
+    t.write(b"\x1b[#R");
+    assert_eq!(t.take_output(), b"\x1b[1;1#Q");
+    assert_eq!(
+        t.take_events(),
+        vec![
+            Event::Osc {
+                ident: 30001,
+                data: vec![]
+            },
+            Event::Osc {
+                ident: 30101,
+                data: vec![]
+            },
+            Event::Osc {
+                ident: 30001,
+                data: vec![]
+            },
+        ]
+    );
+    // CSI の形は登録に関わらず積む。
+    t.write(b"\x1b[#P\x1b[#R");
+    assert_eq!(t.take_output(), b"\x1b[2;2#Q");
+}
+
+/// OSC の形の色の積み上げは、ほかの OSC と同じく、中身（番号だけ）の長さで仕事量を数える。
+#[test]
+fn colour_stack_osc_work_counts_its_number_like_other_oscs() {
+    let spent = |input: &[u8]| {
+        let mut t = term();
+        assert_eq!(t.write_budgeted(input, u64::MAX), input.len());
+        t.work_spent()
+    };
+    // 39999 は型の無い OSC（何もしない）。中身の長さは同じ 5
+    assert_eq!(spent(b"\x1b]30001\x07"), spent(b"\x1b]39999\x07"));
+    assert_eq!(spent(b"\x1b]30101\x1b\\"), spent(b"\x1b]39999\x1b\\"));
 }

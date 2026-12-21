@@ -335,3 +335,48 @@ fn bad_reads_are_dropped_silently() {
         assert!(h.take().is_empty(), "{body:?}");
     }
 }
+
+/// 読み取りの MIME の数は、上限ちょうどまで受け、1 つ超えると黙って捨てる。
+#[test]
+fn reads_up_to_the_mime_limit_are_accepted() {
+    let mimes = |n: usize| (0..n).map(|i| format!("a/{i}")).collect::<Vec<_>>();
+    let mut h = H::default();
+    h.send(&format!(
+        "type=read;{}",
+        b64(&mimes(MAX_READ_MIMES).join(" "))
+    ));
+    match h.take().as_slice() {
+        [Output::Event(Event::ClipboardRead {
+            request: ClipboardReadRequest::Mimes(m),
+            ..
+        })] => assert_eq!(m.len(), MAX_READ_MIMES),
+        other => panic!("{other:?}"),
+    }
+    h.send(&format!(
+        "type=read;{}",
+        b64(&mimes(MAX_READ_MIMES + 1).join(" "))
+    ));
+    assert!(h.take().is_empty(), "読み取りにはエラーの返事が無い");
+}
+
+/// 書き込みの MIME の数は、上限ちょうどまで受けて 1 つの書き込みにし、1 つ超えると EFBIG を返して、
+/// 終わりのパケットが来ても書き込みにしない。
+#[test]
+fn writes_up_to_the_item_limit_are_accepted() {
+    let write = |h: &mut H, n: usize| {
+        h.send("type=write");
+        for i in 0..n {
+            h.send(&format!(
+                "type=wdata:mime={};{}",
+                b64(&format!("a/{i}")),
+                b64("a")
+            ));
+        }
+        h.send("type=wdata");
+    };
+    let mut h = H::default();
+    write(&mut h, MAX_ITEMS);
+    assert_eq!(h.write().items.len(), MAX_ITEMS);
+    write(&mut h, MAX_ITEMS + 1);
+    assert_eq!(h.reply(), b"\x1b]5522;type=write:status=EFBIG\x1b\\");
+}

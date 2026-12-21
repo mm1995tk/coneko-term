@@ -68,8 +68,9 @@
 //!   - `shell`: シェルの入力の状態・プロンプトの印（OSC 133）・プログラムの状態（OSC 7501）。
 //!   - `window`: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知（OSC 99）。
 
-#[cfg(test)]
-mod attribute_mode_tests;
+// 予算の検査群。1 回の書き込みの仕事量（`budget_tests`）と返事の量（`reply_budget_tests`）が上限に収まり、
+// 区切り方で結果が変わらないことを、全機能にまたがる入力で確かめる。特定の機能の実装には属さないので、
+// 同じ入力（`budget_inputs`）を使う比較（`before_after`）と計測（`budget_bench`）と一緒に、端末の直下に置く。
 #[cfg(test)]
 mod before_after;
 #[cfg(test)]
@@ -78,38 +79,22 @@ mod budget_bench;
 mod budget_inputs;
 #[cfg(test)]
 mod budget_tests;
-#[cfg(test)]
-mod clipboard_notification_tests;
 mod color;
 mod dispatch;
-#[cfg(test)]
-mod image_feed_tests;
 mod images;
 mod input;
-#[cfg(test)]
-mod misc_tests;
-#[cfg(test)]
-mod mode_tests;
 mod modes;
 mod outbox;
 mod pending;
 #[cfg(test)]
 mod reply_budget_tests;
 mod report;
-#[cfg(test)]
-mod report_tests;
 mod screen_ops;
 mod serialize;
-#[cfg(test)]
-mod serialize_tests;
 mod shell;
 mod state;
 mod text;
-#[cfg(test)]
-mod title_pointer_status_tests;
 mod transfer;
-#[cfg(test)]
-mod unscroll_tests;
 mod window;
 mod work_meter;
 
@@ -139,8 +124,6 @@ use crate::screen::Screen;
 use coneko_term_codec::command::Decoder;
 #[cfg(test)]
 use outbox::{MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
-#[cfg(test)]
-use pending::Pending;
 use state::State;
 
 /// ターミナルが外へ知らせること。

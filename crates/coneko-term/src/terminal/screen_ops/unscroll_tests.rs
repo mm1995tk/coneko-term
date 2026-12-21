@@ -1,7 +1,7 @@
 //! kitty の unscrolling（`CSI n + T`）の動き。
 
-use super::*;
 use crate::screen::Content;
+use crate::terminal::*;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)
@@ -121,4 +121,30 @@ fn other_intermediates_and_extra_params_are_ignored() {
     w(&mut t, "\x1b[1;2+T\x1b[1$T\x1b[1+S");
     assert_eq!(rows(&t), ["4", "5", "6"]);
     assert_eq!(t.screen().scrollback_len(), 3);
+}
+
+#[test]
+fn unscroll_zero_and_extra_params() {
+    let mut t = term(3, 5);
+    w(&mut t, "a\r\nb\r\nc\r\nd\r\ne");
+    let before: Vec<String> = (0..3).map(|y| row_text_raw(&t, y)).collect();
+    w(&mut t, "\x1b[1;2+T\x1b[0;0+T");
+    let same: Vec<String> = (0..3).map(|y| row_text_raw(&t, y)).collect();
+    assert_eq!(before, same);
+    w(&mut t, "\x1b[0+T");
+    let after: Vec<String> = (0..3).map(|y| row_text_raw(&t, y)).collect();
+    assert_eq!(after[0].trim_end(), "b");
+    w(&mut t, "\x1b[1:5+T");
+    let after: Vec<String> = (0..3).map(|y| row_text_raw(&t, y)).collect();
+    assert_eq!(after[0].trim_end(), "a");
+}
+
+/// 行 `y` の字。空のセルは空白にし、行末の空白も残す。
+fn row_text_raw(t: &Terminal, y: usize) -> String {
+    t.screen()
+        .row(y)
+        .cells()
+        .iter()
+        .map(|c| if c.is_empty() { " ".into() } else { c.text() })
+        .collect()
 }

@@ -320,3 +320,62 @@ fn list_replies_follow_the_reply_budget() {
     w(&mut t, "\x1b[>101 q");
     assert_eq!(out(&mut t), "\x1b[>101;30:0;40:0 q");
 }
+
+// ---- 境目の入力（サブパラメーター・読めない色・印や中間バイトの違い） ----
+
+#[test]
+fn multi_cursor_edge_inputs() {
+    let mut t = term(4, 6);
+    // 知らない形・知らない座標の種類・足りない座標
+    w(&mut t, "\x1b[>7;2:1:1 q\x1b[>1;9:1:1 q\x1b[>1;4:1:1:2 q");
+    assert_eq!(t.screen().extra_cursors.len(), 0);
+    // 組の余りは捨てる。0 の座標は画面の外
+    w(&mut t, "\x1b[>1;2:1:1:2 q\x1b[>2;2:0:1 q");
+    let got: Vec<_> = t.screen().extra_cursors.iter().collect();
+    assert_eq!(got, vec![(0, 0, ExtraCursorShape::Block)]);
+    // `4` だけの欄は画面全体
+    w(&mut t, "\x1b[>3;4 q");
+    assert_eq!(t.screen().extra_cursors.len(), 24);
+    w(&mut t, "\x1b[>0;4 q");
+    assert_eq!(t.screen().extra_cursors.len(), 0);
+    // サブパラメーターの付いた最初の値は、先頭の値で読む
+    w(&mut t, "\x1b[>29:5;2:2:2 q");
+    let got: Vec<_> = t.screen().extra_cursors.iter().collect();
+    assert_eq!(got, vec![(1, 1, ExtraCursorShape::Follow)]);
+}
+
+#[test]
+fn multi_cursor_colours_and_queries() {
+    let mut t = term(4, 6);
+    w(&mut t, "\x1b[>30;2:1:2:3 q\x1b[>40;5:9 q");
+    // 読めない色は捨てる
+    w(
+        &mut t,
+        "\x1b[>30;9 q\x1b[>40;2:1:2 q\x1b[>40;5:256 q\x1b[>30 q",
+    );
+    assert_eq!(
+        t.screen().extra_cursors.text_color,
+        ExtraCursorColor::Rgb(1, 2, 3)
+    );
+    assert_eq!(
+        t.screen().extra_cursors.cursor_color,
+        ExtraCursorColor::Indexed(9)
+    );
+    w(&mut t, "\x1b[>101 q\x1b[>30;1 q\x1b[>40;0 q\x1b[>101 q");
+    assert_eq!(
+        out(&mut t),
+        "\x1b[>101;30:2:1:2:3;40:5:9 q\x1b[>101;30:1;40:0 q"
+    );
+    w(
+        &mut t,
+        "\x1b[>2;2:3:4 q\x1b[>29;2:1:1 q\x1b[>100 q\x1b[>100:1 q",
+    );
+    assert_eq!(
+        out(&mut t),
+        "\x1b[>100;29:2:1:1;2:2:3:4 q\x1b[>100;29:2:1:1;2:2:3:4 q"
+    );
+    // 印が無いもの・中間バイトが 2 つのものは別の命令
+    w(&mut t, "\x1b[>1;2:1:1!  q\x1b[>  q");
+    assert_eq!(out(&mut t), "");
+    assert_eq!(t.screen().extra_cursors.len(), 2);
+}
