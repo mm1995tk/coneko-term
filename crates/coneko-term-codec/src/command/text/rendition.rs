@@ -1,8 +1,12 @@
-//! SGR（`CSI Ps… m`）と、SGR のパラメーターの並びを属性に読む [`Attributes`]。
+//! SGR（`CSI Ps… m`）と、SGR のパラメーターの並びを属性に読む [`Attributes`]、属性を書き出す [`write_rendition`]。
 //!
 //! 値の定義は `terminal-control-functions` の `ecma48::Sgr`・`xterm::Sgr`・`kitty::Sgr`・
 //! `kitty::UnderlineStyle`・`t416::ColourSpecification` を使う。読んだ属性をどのセルにどう当てるかは
 //! 端末本体が決める。[`Attributes`] は DECCARA・DECRARA（[`crate::command::text::rect`]）も使う。
+
+mod encode;
+
+pub use encode::write_rendition;
 
 use crate::support::parser::{Params, ParamsIter};
 use crate::support::sequence::single_intermediate;

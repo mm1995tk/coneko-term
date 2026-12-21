@@ -8,7 +8,7 @@
 pub use terminal_control_functions::dec::ModeStatus;
 
 use crate::support::parser::{Params, ParamsIter};
-use crate::support::sequence::single_intermediate;
+use crate::support::sequence::{single_intermediate, write_csi};
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{self, CsiKey};
 use terminal_control_functions::{contour, kitty, xterm};
@@ -384,6 +384,18 @@ pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command<'static>
         EscFinal::Deckpnm => Some(Command::Keypad(Keypad::Numeric)),
         _ => None,
     }
+}
+
+/// モードを立てる（`on`）か下ろす。DEC の私用のモードは `CSI ? n h`・`CSI ? n l`、ANSI のモードは
+/// `CSI n h`・`CSI n l`。
+pub fn write_mode(out: &mut Vec<u8>, mode: Mode, on: bool) {
+    let key = match (mode.kind(), on) {
+        (Kind::Ansi, true) => ecma48::ControlSequence::Sm.key(),
+        (Kind::Ansi, false) => ecma48::ControlSequence::Rm.key(),
+        (Kind::Private, true) => dec::ControlSequence::Decset.key(),
+        (Kind::Private, false) => dec::ControlSequence::Decrst.key(),
+    };
+    write_csi(out, key, [u64::from(mode.number())]);
 }
 
 #[cfg(test)]

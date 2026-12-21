@@ -1,4 +1,4 @@
-//! kitty のキーボードのフラグの命令（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）と、問い合わせの返答の書き出し。
+//! kitty のキーボードのフラグの命令（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）と、フラグの保存用の命令や問い合わせへの返答の書き出し。
 //!
 //! 値の定義は `terminal-control-functions` の `kitty::keyboard` と `kitty::ControlSequence` を使う。
 //! フラグの積み重ね（主画面と代替画面で別々）と、対応しないビットを捨てることは、端末本体が持つ。
@@ -99,6 +99,15 @@ pub fn write_flags(out: &mut Vec<u8>, flags: u32) {
     write_csi(
         out,
         ControlSequence::QueryKeyboardFlags.key(),
+        [u64::from(flags)],
+    );
+}
+
+/// kitty のキーボードのフラグを積む（`CSI > flags u`）。
+pub fn write_keyboard_push(out: &mut Vec<u8>, flags: u32) {
+    write_csi(
+        out,
+        ControlSequence::PushKeyboardFlags.key(),
         [u64::from(flags)],
     );
 }

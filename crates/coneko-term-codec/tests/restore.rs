@@ -1,20 +1,21 @@
 //! 復元用に書き出した命令を公開 API の Decoder で読み戻す。
 //! 読み手と書き手が同時に変わっても規格とのずれを検出できるよう、出力バイト列も直接比較する。
 
-use coneko_term_codec::command::colour::{Dynamic, Request, Target, XtermTarget};
+use coneko_term_codec::command::colour::{self, Dynamic, Request, Target, XtermTarget};
 use coneko_term_codec::command::graphics::{
     write_image, write_placement, Format, Image, Placement,
 };
 use coneko_term_codec::command::input::keyboard;
 use coneko_term_codec::command::mode::{self, AnsiMode, Mode, PrivateMode};
-use coneko_term_codec::command::screen::cursor::{self, Appearance, Shape};
-use coneko_term_codec::command::shell::prompt::PromptMark;
-use coneko_term_codec::command::text::rendition::{Attribute, Colour, UnderlineStyle};
+use coneko_term_codec::command::screen::cursor::{self, Appearance, RestoreMotion, Shape};
+use coneko_term_codec::command::screen::{erase, index, scroll, tab};
+use coneko_term_codec::command::shell::prompt::{self, PromptMark};
+use coneko_term_codec::command::terminal;
+use coneko_term_codec::command::text::rendition::{self, Attribute, Colour, UnderlineStyle};
 use coneko_term_codec::command::text::text_sizing::{
-    HorizontalAlignment, SizedText, VerticalAlignment,
+    self, HorizontalAlignment, SizedText, VerticalAlignment,
 };
 use coneko_term_codec::command::{Command, Decoder, Handler};
-use coneko_term_codec::restore::*;
 
 struct Check<F>(F);
 
@@ -44,11 +45,11 @@ fn bytes(f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
 /// カーソル保存を読み戻し、リセットと改行の書き出しで CR と LF を区別する。
 #[test]
 fn reset_save_cursor_and_line_breaks() {
-    assert_eq!(bytes(write_reset), b"\x1bc");
-    assert_eq!(bytes(write_save_cursor), b"\x1b7");
-    assert_eq!(bytes(write_line_break), b"\r\n");
-    assert_eq!(bytes(write_line_feed), b"\n");
-    check_one(&bytes(write_save_cursor), |cmd| {
+    assert_eq!(bytes(terminal::write_reset), b"\x1bc");
+    assert_eq!(bytes(cursor::write_save_cursor), b"\x1b7");
+    assert_eq!(bytes(index::write_line_break), b"\r\n");
+    assert_eq!(bytes(index::write_line_feed), b"\n");
+    check_one(&bytes(cursor::write_save_cursor), |cmd| {
         let Command::Cursor(cursor::Command::Save) = cmd else {
             panic!("想定外の命令: {cmd:?}")
         };
@@ -58,18 +59,26 @@ fn reset_save_cursor_and_line_breaks() {
 /// 位置指定と相対移動を読み戻し、行・列の順序と移動方向を確認する。
 #[test]
 fn motions() {
-    let cases: [(Motion, &[u8], cursor::Motion); 4] = [
+    let cases: [(RestoreMotion, &[u8], cursor::Motion); 4] = [
         (
-            Motion::Position { row: 3, column: 12 },
+            RestoreMotion::Position { row: 3, column: 12 },
             b"\x1b[3;12H",
             cursor::Motion::Position { row: 3, column: 12 },
         ),
-        (Motion::Column(7), b"\x1b[7G", cursor::Motion::Column(7)),
-        (Motion::Up(2), b"\x1b[2A", cursor::Motion::Up(2)),
-        (Motion::Down(15), b"\x1b[15B", cursor::Motion::Down(15)),
+        (
+            RestoreMotion::Column(7),
+            b"\x1b[7G",
+            cursor::Motion::Column(7),
+        ),
+        (RestoreMotion::Up(2), b"\x1b[2A", cursor::Motion::Up(2)),
+        (
+            RestoreMotion::Down(15),
+            b"\x1b[15B",
+            cursor::Motion::Down(15),
+        ),
     ];
     for (m, want, read) in cases {
-        let b = bytes(|o| write_motion(o, m));
+        let b = bytes(|o| cursor::write_motion(o, m));
         assert_eq!(b, want, "{m:?}");
         check_one(&b, |cmd| {
             let Command::Cursor(cursor::Command::Move(movement)) = cmd else {
@@ -99,7 +108,7 @@ fn modes() {
         (Mode::Ansi(AnsiMode::LinefeedNewline), false, b"\x1b[20l"),
     ];
     for (mode, on, want) in cases {
-        let b = bytes(|o| write_mode(o, mode, on));
+        let b = bytes(|o| mode::write_mode(o, mode, on));
         assert_eq!(b, want, "{mode:?}");
         check_one(&b, |cmd| {
             let modes = match cmd {
@@ -134,7 +143,7 @@ fn rendition() {
         Attribute::UnderlineColour(Colour::Indexed(200)),
     ];
     // パーサーが読むパラメーターの数には上限があるので、2 つに分けて確かめる。
-    let b = bytes(|o| write_rendition(o, attrs));
+    let b = bytes(|o| rendition::write_rendition(o, attrs));
     assert_eq!(
         b,
         b"\x1b[0;1;2;3;5;7;8;9;4;4:2;4:3;4:4;4:5;38;5;1;48;2;1;2;3;58;5;200m"
@@ -164,7 +173,7 @@ fn rendition() {
         Attribute::Background(Colour::Default),
         Attribute::UnderlineColour(Colour::Default),
     ];
-    let b = bytes(|o| write_rendition(o, rest));
+    let b = bytes(|o| rendition::write_rendition(o, rest));
     assert_eq!(
         b,
         b"\x1b[6;22;221;222;23;24;25;27;28;29;4:0;4:9;58;2;9;8;7;39;49;59m"
@@ -180,10 +189,13 @@ fn rendition() {
 /// スクロール領域、タブ、消去の出力を確認し、カーソルの形と点滅を読み戻す。
 #[test]
 fn screen_controls() {
-    assert_eq!(bytes(|o| write_scroll_region(o, 2, 5)), b"\x1b[2;5r");
-    assert_eq!(bytes(write_clear_all_tabs), b"\x1b[3g");
-    assert_eq!(bytes(write_tab_set), b"\x1bH");
-    assert_eq!(bytes(|o| write_erase_characters(o, 3)), b"\x1b[3X");
+    assert_eq!(
+        bytes(|o| scroll::write_scroll_region(o, 2, 5)),
+        b"\x1b[2;5r"
+    );
+    assert_eq!(bytes(tab::write_clear_all_tabs), b"\x1b[3g");
+    assert_eq!(bytes(tab::write_tab_set), b"\x1bH");
+    assert_eq!(bytes(|o| erase::write_erase_characters(o, 3)), b"\x1b[3X");
     for (shape, blinking, want) in [
         (Shape::Block, true, b"\x1b[1 q"),
         (Shape::Block, false, b"\x1b[2 q"),
@@ -193,7 +205,7 @@ fn screen_controls() {
         (Shape::Bar, false, b"\x1b[6 q"),
     ] {
         let appearance = Appearance { shape, blinking };
-        let b = bytes(|o| write_cursor_style(o, appearance));
+        let b = bytes(|o| cursor::write_cursor_style(o, appearance));
         assert_eq!(b, want);
         check_one(&b, |cmd| {
             let Command::Cursor(cursor::Command::Style(style)) = cmd else {
@@ -207,7 +219,7 @@ fn screen_controls() {
 /// キーボードのフラグがスタックへの追加として読み戻せる。
 #[test]
 fn keyboard_push() {
-    let b = bytes(|o| write_keyboard_push(o, 13));
+    let b = bytes(|o| keyboard::write_keyboard_push(o, 13));
     assert_eq!(b, b"\x1b[>13u");
     check_one(&b, |cmd| {
         let Command::Keyboard(k) = cmd else {
@@ -243,7 +255,7 @@ fn colours() {
         ),
     ];
     for (target, read, want) in cases {
-        let b = bytes(|o| write_colour(o, target, [0x12, 0x34, 0xab]));
+        let b = bytes(|o| colour::write_colour(o, target, [0x12, 0x34, 0xab]));
         assert_eq!(b, want, "{target:?}");
         let request = Request::Set {
             target: read,
@@ -266,7 +278,7 @@ fn prompt_marks() {
         (PromptMark::CommandExecuted, b"\x1b]133;C\x07"),
         (PromptMark::CommandFinished, b"\x1b]133;D\x07"),
     ] {
-        let b = bytes(|o| write_prompt_mark(o, mark));
+        let b = bytes(|o| prompt::write_prompt_mark(o, mark));
         assert_eq!(b, want);
         check_one(&b, |cmd| {
             let Command::Prompt(p) = cmd else {
@@ -289,7 +301,7 @@ fn sized_text() {
         horizontal: HorizontalAlignment::Left,
         text: "ab",
     };
-    let b = bytes(|o| write_sized_text(o, &whole));
+    let b = bytes(|o| text_sizing::write_sized_text(o, &whole));
     assert_eq!(b, b"\x1b]66;s=2:w=1;ab\x1b\\");
     check_one(&b, |cmd| {
         let Command::TextSizing(t) = cmd else {
@@ -307,7 +319,7 @@ fn sized_text() {
         horizontal: HorizontalAlignment::Centre,
         text: "x",
     };
-    let b = bytes(|o| write_sized_text(o, &fraction));
+    let b = bytes(|o| text_sizing::write_sized_text(o, &fraction));
     assert_eq!(b, b"\x1b]66;s=1:w=1:n=1:d=3:v=1:h=2;x\x1b\\");
     check_one(&b, |cmd| {
         let Command::TextSizing(t) = cmd else {

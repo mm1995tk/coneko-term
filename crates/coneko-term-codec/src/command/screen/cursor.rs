@@ -7,7 +7,7 @@
 pub use terminal_control_functions::ecma48::ControlSequence;
 
 use crate::support::parser::Params;
-use crate::support::sequence::{first_param, single_intermediate};
+use crate::support::sequence::{first_param, single_intermediate, write_csi};
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{CsiKey, C0};
 use terminal_control_functions::xterm;
@@ -216,6 +216,57 @@ pub fn from_control(byte: u8) -> Option<Command<'static>> {
         C0::Cr => Some(Command::CarriageReturn),
         _ => None,
     }
+}
+
+/// 画面の復元に使うカーソルの移動。行と列は 1 から数える。
+/// 受信用の [`Motion`] のうち、書き出す 4 種類だけを表す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreMotion {
+    /// CUP（`CSI 行 ; 列 H`）。
+    Position {
+        /// 行。
+        row: u32,
+        /// 列。
+        column: u32,
+    },
+    /// CHA（`CSI 列 G`）。
+    Column(u32),
+    /// CUU（`CSI n A`）。
+    Up(u32),
+    /// CUD（`CSI n B`）。
+    Down(u32),
+}
+
+/// カーソルの移動を CUP・CHA・CUU・CUD のいずれかで書き出す。
+pub fn write_motion(out: &mut Vec<u8>, motion: RestoreMotion) {
+    match motion {
+        RestoreMotion::Position { row, column } => write_csi(
+            out,
+            ControlSequence::Cup.key(),
+            [u64::from(row), u64::from(column)],
+        ),
+        RestoreMotion::Column(n) => write_csi(out, ControlSequence::Cha.key(), [u64::from(n)]),
+        RestoreMotion::Up(n) => write_csi(out, ControlSequence::Cuu.key(), [u64::from(n)]),
+        RestoreMotion::Down(n) => write_csi(out, ControlSequence::Cud.key(), [u64::from(n)]),
+    }
+}
+
+/// DECSC（`ESC 7`）。
+pub fn write_save_cursor(out: &mut Vec<u8>) {
+    out.extend_from_slice(&[u8::from(C0::Esc), u8::from(EscFinal::Decsc)]);
+}
+
+/// DECSCUSR（`CSI n SP q`、1〜6）。
+pub fn write_cursor_style(out: &mut Vec<u8>, appearance: Appearance) {
+    let n = match (appearance.shape, appearance.blinking) {
+        (Shape::Block, true) => u32::from(dec::CursorStyle::BlinkingBlock),
+        (Shape::Block, false) => u32::from(dec::CursorStyle::SteadyBlock),
+        (Shape::Underline, true) => u32::from(dec::CursorStyle::BlinkingUnderline),
+        (Shape::Underline, false) => u32::from(dec::CursorStyle::SteadyUnderline),
+        (Shape::Bar, true) => u32::from(xterm::CursorStyle::BlinkingBar),
+        (Shape::Bar, false) => u32::from(xterm::CursorStyle::SteadyBar),
+    };
+    write_csi(out, dec::ControlSequence::Decscusr.key(), [u64::from(n)]);
 }
 
 #[cfg(test)]

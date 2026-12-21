@@ -5,7 +5,7 @@
 //! 合わせた範囲の丸め、戻せる行の数は端末本体が決める。
 
 use crate::support::parser::Params;
-use crate::support::sequence::{count, first_param, param, single_intermediate};
+use crate::support::sequence::{count, first_param, param, single_intermediate, write_csi};
 use terminal_control_functions::ecma48::{self, CsiKey};
 use terminal_control_functions::{dec, kitty};
 
@@ -87,6 +87,15 @@ pub fn from_csi<'a>(
         return None;
     };
     Some(Command { function, params })
+}
+
+/// DECSTBM（`CSI 上 ; 下 r`）。行は 1 から数える。
+pub fn write_scroll_region(out: &mut Vec<u8>, top: u32, bottom: u32) {
+    write_csi(
+        out,
+        dec::ControlSequence::Decstbm.key(),
+        [u64::from(top), u64::from(bottom)],
+    );
 }
 
 #[cfg(test)]
