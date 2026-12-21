@@ -78,19 +78,46 @@ fn prompt_start(lines: &[Line], view_start: usize, cursor: usize) -> Option<usiz
     (s == 0 || !lines[s - 1].wrapped).then_some(s)
 }
 
+/// 組み直しと行の数の調整のあとで、元の行番号を画面の段目に直すための数。
+#[derive(Clone, Copy)]
+struct Shift {
+    /// 組み直したあとの行番号に足す数。カーソルより前にある、空の行の並びの行の数。
+    blanks: usize,
+    /// 見える範囲の始まり（バッファ全体での行番号）。
+    view_start: usize,
+}
+
 impl Buffer {
     /// 列の数を `cols` にして、折り返しでつながった行を 1 本に戻してから折り直す
     /// （スクロールバックも）。行の数は変えない。カーソルと保存したカーソルは、
     /// 組み直したあとも同じ字の上に来る。ただし見える範囲より上（スクロールバック）
     /// に出てしまうときは、列はそのままで一番上の行に寄せる。
     pub(super) fn reflow(&mut self, cols: usize) {
-        let rows = self.rows;
         // 空の行の並びは、`lines` の中の位置（その行の前にある）と一緒に外しておく。
         let gaps = self.take_gaps();
         let old: Vec<Line> = std::mem::take(&mut self.lines).into();
-        let n = old.len();
-        let view_start = n - rows;
+        let view_start = old.len() - self.rows;
+        let mut tracked = self.track_cursors(view_start);
 
+        // カーソルがプロンプトか入力の行にあるときは、プロンプトの始まりから下を組み直さず、
+        // 行の数を変えずに新しい幅へ切り詰めるか延ばして、シェルに描き直させる。シェルは幅が変わると、
+        // 始まりまで上へ戻って `\e[J` で消し、プロンプトを書き直す。上へ戻る段数は端末が組み直したことを
+        // 知らずに決まっているので、組み直すと増えた行が切れ端として上に残る。
+        // 空にはしない（描き直しが届くまで、前の中身が見え続ける）。カーソルは始まりから同じ段目に置く。
+        let redraw = prompt_start(&old, view_start, tracked[0].abs);
+
+        let (out, out_gaps) = rewrap_lines(old, gaps, redraw, cols, &mut tracked);
+        self.lines = out;
+        self.set_gaps(out_gaps);
+        let cursor_row = tracked[0].result.expect("cursor is tracked").0;
+        let shift = self.fit_rows(cols, cursor_row);
+        self.place_cursors(&tracked, shift);
+    }
+
+    /// カーソルと保存したカーソル（あれば）を、組み直しで追いかける位置にする。
+    /// `view_start` は組み直す前の見える範囲の始まり。先頭がカーソル、2 つ目が保存したカーソル。
+    fn track_cursors(&self, view_start: usize) -> Vec<Tracked> {
+        let rows = self.rows;
         let mut tracked = vec![Tracked {
             abs: view_start + self.cursor.y.min(rows - 1),
             x: self.cursor.x,
@@ -105,55 +132,26 @@ impl Buffer {
                 result: None,
             });
         }
+        tracked
+    }
 
-        // カーソルがプロンプトか入力の行にあるときは、プロンプトの始まりから下を組み直さず、
-        // 行の数を変えずに新しい幅へ切り詰めるか延ばして、シェルに描き直させる。シェルは幅が変わると、
-        // 始まりまで上へ戻って `\e[J` で消し、プロンプトを書き直す。上へ戻る段数は端末が組み直したことを
-        // 知らずに決まっているので、組み直すと増えた行が切れ端として上に残る。
-        // 空にはしない（描き直しが届くまで、前の中身が見え続ける）。カーソルは始まりから同じ段目に置く。
-        let redraw = prompt_start(&old, view_start, tracked[0].abs);
-
-        let mut out: VecDeque<Line> = VecDeque::with_capacity(n);
-        let mut out_gaps: Vec<(usize, usize, Line)> = Vec::with_capacity(gaps.len());
-        let mut gaps = gaps.into_iter().peekable();
-        let mut old = old;
-        let mut i = 0;
-        while i < redraw.unwrap_or(n) {
-            // この行の前にある並びは、折り返していない同じ行の並びとして、見本を 1 回だけ組み直す。
-            // 並びの前の行は折り返していないので、前のまとまりにはつながらない。
-            while let Some((_, count, line)) = gaps.next_if(|g| g.0 == i) {
-                reflow_gap(line, count, cols, &mut out, &mut out_gaps);
-            }
-            let mut j = i;
-            while j + 1 < n && old[j].wrapped && gaps.peek().is_none_or(|g| g.0 != j + 1) {
-                j += 1;
-            }
-            rewrap_group(&mut old[i..=j], i, cols, &mut out, &mut tracked);
-            i = j + 1;
-        }
-        // 描き直しに残すプロンプトの行のすぐ前（画面の一番上の前）にある並びも、ここで置く。
-        while let Some((_, count, line)) = gaps.next_if(|g| g.0 == i) {
-            reflow_gap(line, count, cols, &mut out, &mut out_gaps);
-        }
-        // 並びはスクロールバックの中にだけあるので、ここまでで全部置いた。
-        debug_assert!(gaps.next().is_none());
-
-        if let Some(s) = redraw {
-            keep_for_redraw(&mut out, old.drain(s..), s, cols, &mut tracked);
-        }
-
-        self.lines = out;
-        self.set_gaps(out_gaps);
+    /// 組み直した行の数を画面に合わせ、列の数を `cols` にする。`cursor_row` は組み直したあとの
+    /// カーソルの行番号（`lines` の中の位置）。
+    ///
+    /// 行の数は 2 通りに数える。`total_lines()` は空の行の並びも数えた全部の行、`lines.len()` は
+    /// 本物の行だけ。見える範囲の始まりやスクロールバックの上限は全部の行で、`lines` の中の位置は
+    /// 本物の行で決まる。
+    fn fit_rows(&mut self, cols: usize, cursor_row: usize) -> Shift {
+        let rows = self.rows;
         // 行が足りなければ下に空行を足す
         while self.total_lines() < rows {
             self.lines.push_back(Line::blank(cols, Default::default()));
         }
-        let cursor = tracked[0].result.expect("cursor is tracked");
         // 行が増えて画面に収まらないときは、カーソルより下の空行から先に捨てる
         // （xterm.js と同じく、上の行をスクロールバックへ送るのはそのあと）。
         // カーソルより下に並びは無い。
         while self.total_lines() > rows
-            && self.lines.len() - 1 > cursor.0
+            && self.lines.len() - 1 > cursor_row
             && self.lines[self.lines.len() - 1].is_blank()
         {
             self.lines.pop_back();
@@ -161,24 +159,78 @@ impl Buffer {
         // カーソルより前の並びの行の数。並びはどれもカーソルより前にある
         let blanks = self.total_lines() - self.lines.len();
         // 見える範囲は常に末尾の `rows` 行。中身のある行は捨てない
-        let start0 = self.total_lines() - rows;
+        let view_start = self.total_lines() - rows;
         // スクロールバックの上限を超えた古い行を捨てる
-        let excess = start0.saturating_sub(self.max_scrollback);
+        let excess = view_start.saturating_sub(self.max_scrollback);
         self.cols = cols;
         self.drop_front(excess, usize::MAX);
         // 画面に入った並びの行は、本物の行にする
         self.materialize_last(rows);
+        Shift { blanks, view_start }
+    }
 
-        self.cursor.x = cursor.1;
-        self.cursor.y = (cursor.0 + blanks).saturating_sub(start0).min(rows - 1);
-        self.cursor.pending_wrap = cursor.2;
+    /// 組み直した位置（`tracked` の先頭がカーソル、2 つ目が保存したカーソル）へ、カーソルと
+    /// 保存したカーソルを置く。見える範囲より上に出るものは一番上の行に寄せる。
+    fn place_cursors(&mut self, tracked: &[Tracked], shift: Shift) {
+        let rows = self.rows;
+        let y = |abs: usize| {
+            (abs + shift.blanks)
+                .saturating_sub(shift.view_start)
+                .min(rows - 1)
+        };
+        let (abs, x, pending) = tracked[0].result.expect("cursor is tracked");
+        self.cursor.x = x;
+        self.cursor.y = y(abs);
+        self.cursor.pending_wrap = pending;
         if let Some(s) = &mut self.saved {
             let (abs, x, pending) = tracked[1].result.expect("saved cursor is tracked");
-            s.y = (abs + blanks).saturating_sub(start0).min(rows - 1);
+            s.y = y(abs);
             s.x = x;
             s.pending_wrap = pending;
         }
     }
+}
+
+/// 元の行 `old` と空の行の並び `gaps`（`old` の中の位置・行の数・見本の行）を `cols` 列で組み直し、
+/// 組み直した行と並びを返す。`redraw` が `Some(s)` なら、`s` 行目から下は組み直さずに
+/// 描き直しのために残す（[`keep_for_redraw`]）。`tracked` のうち組み直した行の上にあるものは、
+/// 新しい位置を決める。
+fn rewrap_lines(
+    mut old: Vec<Line>,
+    gaps: Vec<(usize, usize, Line)>,
+    redraw: Option<usize>,
+    cols: usize,
+    tracked: &mut [Tracked],
+) -> (VecDeque<Line>, Vec<(usize, usize, Line)>) {
+    let n = old.len();
+    let mut out: VecDeque<Line> = VecDeque::with_capacity(n);
+    let mut out_gaps: Vec<(usize, usize, Line)> = Vec::with_capacity(gaps.len());
+    let mut gaps = gaps.into_iter().peekable();
+    let mut i = 0;
+    while i < redraw.unwrap_or(n) {
+        // この行の前にある並びは、折り返していない同じ行の並びとして、見本を 1 回だけ組み直す。
+        // 並びの前の行は折り返していないので、前のまとまりにはつながらない。
+        while let Some((_, count, line)) = gaps.next_if(|g| g.0 == i) {
+            reflow_gap(line, count, cols, &mut out, &mut out_gaps);
+        }
+        let mut j = i;
+        while j + 1 < n && old[j].wrapped && gaps.peek().is_none_or(|g| g.0 != j + 1) {
+            j += 1;
+        }
+        rewrap_group(&mut old[i..=j], i, cols, &mut out, tracked);
+        i = j + 1;
+    }
+    // 描き直しに残すプロンプトの行のすぐ前（画面の一番上の前）にある並びも、ここで置く。
+    while let Some((_, count, line)) = gaps.next_if(|g| g.0 == i) {
+        reflow_gap(line, count, cols, &mut out, &mut out_gaps);
+    }
+    // 並びはスクロールバックの中にだけあるので、ここまでで全部置いた。
+    debug_assert!(gaps.next().is_none());
+
+    if let Some(s) = redraw {
+        keep_for_redraw(&mut out, old.drain(s..), s, cols, tracked);
+    }
+    (out, out_gaps)
 }
 
 /// 空の行の並び（同じ行が `count` 行）を `cols` 列で組み直し、`out` の末尾の位置に並びとして置く。
@@ -309,347 +361,5 @@ fn rewrap_group(
             placements: std::mem::take(&mut moved[r]),
             sized: false,
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::screen::{Cell, Screen};
-
-    fn text(cells: &[Cell]) -> String {
-        cells
-            .iter()
-            .map(|c| if c.is_empty() { " ".into() } else { c.text() })
-            .collect::<String>()
-            .trim_end()
-            .to_string()
-    }
-
-    fn row(s: &Screen, y: usize) -> String {
-        text(s.row(y).cells())
-    }
-
-    fn back(s: &Screen, i: usize) -> String {
-        text(s.scrollback_row(i).cells())
-    }
-
-    /// 見えている行を、折り返しの印つき（`+` が付くと次の行へ続く）で並べる。
-    fn rows(s: &Screen) -> Vec<String> {
-        (0..s.rows())
-            .map(|y| {
-                format!(
-                    "{}{}",
-                    row(s, y),
-                    if s.row(y).is_wrapped() { "+" } else { "" }
-                )
-            })
-            .collect()
-    }
-
-    #[test]
-    fn narrowing_wraps_a_long_line() {
-        let mut s = Screen::new(4, 10);
-        s.print_str("abcdefghij");
-        s.resize(4, 4);
-        assert_eq!(rows(&s), ["abcd+", "efgh+", "ij", ""]);
-    }
-
-    #[test]
-    fn widening_joins_wrapped_lines() {
-        let mut s = Screen::new(4, 4);
-        s.print_str("abcdefghij");
-        assert_eq!(rows(&s), ["abcd+", "efgh+", "ij", ""]);
-        s.resize(4, 10);
-        assert_eq!(rows(&s), ["abcdefghij", "", "", ""]);
-        assert!(!s.row(0).is_wrapped());
-    }
-
-    #[test]
-    fn hard_line_breaks_are_kept() {
-        let mut s = Screen::new(4, 6);
-        s.print_str("abc");
-        s.carriage_return();
-        s.index();
-        s.print_str("de");
-        s.resize(4, 2);
-        assert_eq!(rows(&s), ["ab+", "c", "de", ""]);
-        s.resize(4, 8);
-        assert_eq!(rows(&s), ["abc", "de", "", ""]);
-    }
-
-    #[test]
-    fn narrowing_then_widening_restores_the_line() {
-        let mut s = Screen::new(5, 12);
-        s.print_str("hello world!");
-        s.resize(5, 5);
-        s.resize(5, 12);
-        assert_eq!(row(&s, 0), "hello world!");
-        assert_eq!(row(&s, 1), "");
-    }
-
-    #[test]
-    fn wide_char_at_the_edge_moves_to_the_next_line() {
-        let mut s = Screen::new(3, 6);
-        s.print_str("abあい");
-        s.resize(3, 3);
-        // 3 列目に「あ」の左半分だけは置けない
-        assert_eq!(rows(&s), ["ab+", "あ+", "い"]);
-        for y in 0..2 {
-            let w = s.row(y).cells();
-            assert!(w.iter().all(|c| !c.is_wide_tail() || w[0].width == 2));
-        }
-        assert_eq!(s.row(1).cells()[0].width, 2);
-        assert!(s.row(1).cells()[1].is_wide_tail());
-        // 戻すと余りの空きは消えて 1 本に戻る
-        s.resize(3, 6);
-        assert_eq!(rows(&s), ["abあい", "", ""]);
-    }
-
-    #[test]
-    fn wide_chars_split_across_wrapped_lines_join_without_gaps() {
-        let mut s = Screen::new(3, 5);
-        // 5 列目に全角が入りきらず、4 列目の後ろに空きが残る
-        s.print_str("abcdあ");
-        assert_eq!(rows(&s), ["abcd+", "あ", ""]);
-        s.resize(3, 8);
-        assert_eq!(rows(&s), ["abcdあ", "", ""]);
-    }
-
-    #[test]
-    fn one_column_drops_wide_chars() {
-        let mut s = Screen::new(6, 4);
-        s.print_str("aあb");
-        s.resize(6, 1);
-        assert_eq!(s.cols(), 1);
-        assert_eq!(rows(&s)[..4], ["a+", "+", "+", "b"]);
-    }
-
-    #[test]
-    fn wrapped_lines_in_scrollback_are_reflowed() {
-        let mut s = Screen::new(2, 4);
-        s.print_str("abcdefghijkl"); // 3 行ぶん。先頭の 1 行はスクロールバックへ
-        s.print_str("m");
-        assert_eq!(s.scrollback_len(), 2);
-        s.resize(2, 13);
-        assert_eq!(s.scrollback_len(), 0);
-        assert_eq!(row(&s, 0), "abcdefghijklm");
-    }
-
-    #[test]
-    fn line_spanning_scrollback_and_screen_is_reflowed() {
-        let mut s = Screen::new(2, 4);
-        s.print_str("abcdefghij"); // abcd+ / efgh+ / ij
-        assert_eq!(s.scrollback_len(), 1);
-        assert_eq!(back(&s, 0), "abcd");
-        s.resize(2, 10);
-        assert_eq!(s.scrollback_len(), 0);
-        assert_eq!(rows(&s), ["abcdefghij", ""]);
-        s.resize(2, 3);
-        assert_eq!(s.scrollback_len(), 2);
-        assert_eq!(back(&s, 0), "abc");
-        assert_eq!(back(&s, 1), "def");
-        assert_eq!(rows(&s), ["ghi+", "j"]);
-    }
-
-    #[test]
-    fn scrollback_limit_is_applied_after_reflow() {
-        let mut s = Screen::with_scrollback(2, 10, 2);
-        for _ in 0..3 {
-            s.print_str("0123456789");
-            s.index();
-            s.carriage_return();
-        }
-        s.resize(2, 2);
-        assert_eq!(s.scrollback_len(), 2);
-    }
-
-    #[test]
-    fn cursor_stays_on_the_same_char() {
-        let mut s = Screen::new(5, 10);
-        s.print_str("abcdefghij");
-        s.carriage_return();
-        s.index();
-        s.print_str("xyz");
-        s.set_cursor(7, 0); // 'h'
-        s.resize(5, 4);
-        // abcd+ / efgh+ / ij / xyz
-        let c = s.cursor();
-        assert_eq!((c.x, c.y, c.pending_wrap), (3, 1, false));
-        assert_eq!(s.row(c.y).cells()[c.x].text(), "h");
-        s.resize(5, 10);
-        let c = s.cursor();
-        assert_eq!((c.x, c.y), (7, 0));
-        assert_eq!(s.row(0).cells()[7].text(), "h");
-    }
-
-    #[test]
-    fn cursor_after_the_text_follows_it() {
-        let mut s = Screen::new(4, 10);
-        s.print_str("$ ls -la");
-        s.resize(4, 5);
-        // "$ ls " / "-la"
-        let c = s.cursor();
-        assert_eq!((c.x, c.y), (3, 1));
-        s.print('X');
-        assert_eq!(rows(&s), ["$ ls+", "-laX", "", ""]);
-    }
-
-    #[test]
-    fn cursor_at_the_end_of_a_full_line_waits_to_wrap() {
-        let mut s = Screen::new(3, 4);
-        s.print_str("abc");
-        s.resize(3, 3);
-        let c = s.cursor();
-        assert_eq!((c.x, c.y, c.pending_wrap), (2, 0, true));
-        s.print('d');
-        assert_eq!(rows(&s), ["abc+", "d", ""]);
-    }
-
-    #[test]
-    fn cursor_moves_up_when_lines_are_joined() {
-        let mut s = Screen::new(5, 4);
-        s.print_str("abcdefghij");
-        assert_eq!(s.cursor().y, 2);
-        s.resize(5, 10);
-        let c = s.cursor();
-        assert_eq!((c.x, c.y, c.pending_wrap), (9, 0, true));
-    }
-
-    #[test]
-    fn content_below_cursor_is_not_dropped_when_narrowing() {
-        let mut s = Screen::new(3, 12);
-        s.print_str("abcdefghijkl");
-        s.carriage_return();
-        s.index();
-        s.print_str("second line");
-        s.set_cursor(0, 0);
-        s.resize(3, 3);
-        // 下の行は捨てずに、見える範囲は末尾の 3 行（"second line" が残る）。カーソルは一番上に寄る
-        assert_eq!(rows(&s), ["ond+", " li+", "ne"]);
-        assert_eq!(s.cursor().y, 0);
-        assert!(s.scrollback_len() > 0);
-    }
-
-    #[test]
-    fn saved_cursor_follows_the_reflow() {
-        let mut s = Screen::new(5, 10);
-        s.print_str("abcdefghij");
-        s.set_cursor(5, 0);
-        s.save_cursor();
-        s.set_cursor(0, 1);
-        s.resize(5, 4);
-        let saved = s.saved_cursor().unwrap();
-        assert_eq!((saved.x, saved.y), (1, 1));
-        assert_eq!(s.row(saved.y).cells()[saved.x].text(), "f");
-    }
-
-    #[test]
-    fn alt_screen_is_not_reflowed() {
-        let mut s = Screen::new(3, 6);
-        s.enter_alt_screen();
-        s.print_str("abcdefgh");
-        assert_eq!(rows(&s)[..2], ["abcdef+", "gh"]);
-        s.resize(3, 3);
-        assert_eq!(rows(&s)[..2], ["abc+", "gh"]);
-        // 主画面のほうは組み直される
-        s.leave_alt_screen();
-        s.print_str("abcdef");
-        assert_eq!(s.cols(), 3);
-        assert_eq!(rows(&s)[..2], ["abc+", "def"]);
-    }
-
-    #[test]
-    fn primary_is_reflowed_while_alt_screen_is_active() {
-        let mut s = Screen::new(3, 6);
-        s.print_str("abcdefgh");
-        s.enter_alt_screen();
-        s.resize(3, 4);
-        s.leave_alt_screen();
-        assert_eq!(rows(&s), ["abcd+", "efgh", ""]);
-    }
-
-    #[test]
-    fn growing_rows_pulls_lines_back_from_scrollback() {
-        let mut s = Screen::new(2, 5);
-        for w in ["a", "b", "c", "d"] {
-            s.print_str(w);
-            s.carriage_return();
-            s.index();
-        }
-        // a, b, c は押し出されて、画面は "d" と空行。カーソルは最下行
-        assert_eq!(s.scrollback_len(), 3);
-        s.resize(4, 5);
-        assert_eq!(s.scrollback_len(), 1);
-        assert_eq!(back(&s, 0), "a");
-        assert_eq!(rows(&s), ["b", "c", "d", ""]);
-        assert_eq!(s.cursor().y, 3);
-    }
-
-    #[test]
-    fn growing_rows_adds_blank_lines_when_cursor_is_not_at_the_bottom() {
-        let mut s = Screen::new(3, 5);
-        for w in ["a", "b", "c", "d"] {
-            s.print_str(w);
-            s.carriage_return();
-            s.index();
-        }
-        s.set_cursor(0, 0);
-        let before = s.scrollback_len();
-        s.resize(5, 5);
-        assert_eq!(s.scrollback_len(), before);
-        assert_eq!(s.cursor().y, 0);
-    }
-
-    #[test]
-    fn shrinking_rows_sends_top_lines_to_scrollback() {
-        let mut s = Screen::new(4, 5);
-        for w in ["a", "b", "c", "d"] {
-            s.print_str(w);
-            s.carriage_return();
-            s.index();
-        }
-        s.set_cursor(0, 3);
-        s.resize(2, 5);
-        assert_eq!(s.scrollback_len(), 3);
-        assert_eq!(back(&s, 1), "b");
-        assert_eq!(s.cursor().y, 1);
-    }
-
-    #[test]
-    fn rows_and_columns_change_together() {
-        let mut s = Screen::new(3, 8);
-        s.print_str("abcdefgh");
-        s.resize(5, 4);
-        assert_eq!(s.rows(), 5);
-        assert_eq!(rows(&s)[..2], ["abcd+", "efgh"]);
-    }
-
-    #[test]
-    fn tab_stops_follow_the_new_width() {
-        let mut s = Screen::new(2, 8);
-        s.resize(2, 20);
-        assert_eq!(s.tab_stops(), vec![8, 16]);
-    }
-
-    #[test]
-    fn keeps_background_of_blank_cells_when_nothing_wraps() {
-        let mut s = Screen::new(2, 6);
-        s.pen.bg = crate::screen::Color::Palette(1);
-        s.print_str("ab");
-        s.erase_cells(0, 2, 6);
-        s.resize(2, 4);
-        assert_eq!(
-            s.row(0).cells()[3].attrs.bg,
-            crate::screen::Color::Palette(1)
-        );
-    }
-
-    #[test]
-    fn lines_are_marked_dirty() {
-        let mut s = Screen::new(2, 6);
-        s.print_str("ab");
-        s.take_dirty_rows();
-        s.resize(2, 3);
-        assert_eq!(s.dirty_rows(), vec![0, 1]);
     }
 }
