@@ -125,6 +125,8 @@ The Program Status Protocol (OSC 7501, revision 0.4) is read and becomes events 
 
 The records go away on RIS, `state=clear`, a new shell prompt (OSC 133 `A`; working, blocked and idle), the window gaining focus or a key press (done and error), and when the application calls `programStatusProcessExited` (working, blocked and idle). The records are not a GUI: what to show is up to the application.
 
+If you register `term.registerOscHandler(133, handler)`, coneko-term still marks shell input lines, but a new prompt (OSC 133 `A`) no longer clears `working`, `blocked` or `idle` records. This applies even if the handler only logs the message.
+
 A malformed `id` makes the whole report ignored, so that it cannot overwrite the root record. Not done: mapping OSC 9;4 to the records.
 
 ### Reflow at the prompt · OSC 133

@@ -125,6 +125,8 @@ Program Status Protocol（OSC 7501、改訂 0.4）を読んでイベント（`on
 
 記録は、RIS、`state=clear`、新しいシェルのプロンプト（OSC 133 の `A`。working・blocked・idle）、窓がフォーカスを得たときとキーを押したとき（done・error）、アプリケーションが `programStatusProcessExited` を呼んだとき（working・blocked・idle）に消えます。記録は表示を決めません。何を見せるかはアプリケーションの仕事です。
 
+アプリが `term.registerOscHandler(133, handler)` を登録している間も、端末はシェルの入力行を記録します。ただし、新しいプロンプト（OSC 133 の `A`）を受け取っても `working`・`blocked`・`idle` の記録を消しません。ログを取るだけのハンドラーでも同じです。
+
 壊れた `id` の報告は、根の記録を書き換えないよう丸ごと無視します。未対応: OSC 9;4 を記録へ割り当てること。
 
 ### プロンプトの折り返し · OSC 133

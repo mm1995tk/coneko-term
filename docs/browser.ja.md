@@ -9,8 +9,6 @@
 ```ts
 term.onData((bytes) => pty.write(bytes));
 pty.onData((bytes) => term.write(bytes));
-term.registerOscHandler(133, (data) => console.log("OSC 133", data));
-term.write("hello\r\n", () => console.log("processed"));
 ```
 
 `Terminal` は `open(host)` を呼ぶまで DOM に依存しません。`write` は小分けにして処理し、そのデータを処理し終えたら `done` を呼びます。区切りは、バイト数ではなく仕事量（動かしたセルや行の数など）で決めるので、短いシーケンスで長くかかるデータ（1 字を何万回も繰り返す REP など）でも、間に描画と入力が動きます。`takeDirtyRows()` と `readRow(y)` で、変わった行を WASM のメモリ上のセルとして読めます。

@@ -9,8 +9,6 @@ After `await init()`, use the terminal from the [quick start](../README.md). Her
 ```ts
 term.onData((bytes) => pty.write(bytes));
 pty.onData((bytes) => term.write(bytes));
-term.registerOscHandler(133, (data) => console.log("OSC 133", data));
-term.write("hello\r\n", () => console.log("processed"));
 ```
 
 `Terminal` has no DOM dependency until you call `open(host)`. A `write` is processed in small slices, and `done` is called when that data has been processed. The slices are cut by the amount of work (cells and lines moved, and so on), not by the number of bytes, so drawing and input keep running even for data that is short but slow to process (such as REP repeating a character tens of thousands of times). `takeDirtyRows()` and `readRow(y)` give the changed rows as cells in WASM memory.
