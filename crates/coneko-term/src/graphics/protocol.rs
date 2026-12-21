@@ -1,14 +1,15 @@
-//! APC `G` の命令の実行。命令の読み取り（キーと値、base64、返事のバイト列）はコーデック
-//! （`coneko_term_codec::graphics`）が受け持ち、ここは省略時の値・対応しない値の扱い・誤りの符号と文言・
-//! 分割送信の続き・画像の保持を受け持つ。
+//! APC `G` の命令の実行。命令の読み取りと返事の書き出しには [`coneko_term_codec::graphics`] を、
+//! ペイロードの逐次復号には [`Base64Decoder`] を使う。省略時の値・対応しない値の扱い・誤りの符号と文言・
+//! 分割送信の続き・画像の保持はここで決める。
 
 use super::animation::{self, FrameKeys};
 use super::place::{self, Effect, PlaceKeys};
 use super::{Graphics, Image, ImageFormat};
 use coneko_term_codec::graphics::{
-    Base64Decoder, Command as Apc, Compression, DisplayKey, Format, FrameKey, ImageKey, Keys,
-    Medium, Numbered, Request, Response, Target, TransmissionKey,
+    Command as Apc, Compression, DisplayKey, Format, FrameKey, ImageKey, Keys, Medium, Numbered,
+    Request, Response, Target, TransmissionKey,
 };
+use coneko_term_codec::support::base64::Base64Decoder;
 
 /// 幅・高さの上限（kitty と同じ）。
 const MAX_DIMENSION: u32 = 10000;

@@ -18,8 +18,8 @@
 
 use super::outbox::Outbox;
 use super::Event;
-use coneko_term_codec::base64;
 use coneko_term_codec::notification::{self as codec, Chunk, PayloadType};
+use coneko_term_codec::support::base64;
 
 pub use coneko_term_codec::notification::{Actions, NotificationSupport, When};
 

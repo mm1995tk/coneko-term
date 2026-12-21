@@ -1,6 +1,6 @@
 //! 型付きの命令を 1 つずつ渡す入口。
 //!
-//! [`Decoder`] がバイト列を [`crate::parser::Parser`] で分け、分けたものを 1 つずつ [`Command`] にして、
+//! [`Decoder`] がバイト列を [`crate::support::parser::Parser`] で分け、分けたものを 1 つずつ [`Command`] にして、
 //! その場で [`Handler::command`] に渡す。命令をためる所は無い。[`Command`] はパーサーの持つ領域
 //! （パラメーター・中間バイト・文字列）を借りるだけで、命令ごとの確保はしない。
 //!
@@ -22,7 +22,7 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため（この crate の版は、本体から `=X.Y.Z` で固定されている）。
 
-use crate::parser::{Params, Parser, Perform};
+use crate::support::parser::{Params, Parser, Perform};
 use crate::{
     charset, clipboard, colour, colour_stack, cursor, dnd, edit, erase, file_transfer, graphics,
     index, keyboard, mode, multi_cursor, notification, pointer_shape, program_status, prompt, rect,
@@ -95,7 +95,7 @@ pub enum Command<'a> {
     Raw(Raw<'a>),
 }
 
-/// 型を割り当てていないシーケンス。中身はパーサーが分けたまま（[`crate::parser::Perform`] の各メソッドの引数と同じ）。
+/// 型を割り当てていないシーケンス。中身はパーサーが分けたまま（[`crate::support::parser::Perform`] の各メソッドの引数と同じ）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Raw<'a> {
     /// ESC シーケンス。`ESC [ intermediates ] final_byte`。
@@ -181,7 +181,7 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    /// OSC・DCS・APC の中身の長さの上限を既定（[`crate::parser::DEFAULT_MAX_STRING_LEN`]）にして作る。
+    /// OSC・DCS・APC の中身の長さの上限を既定（[`crate::support::parser::DEFAULT_MAX_STRING_LEN`]）にして作る。
     pub fn new() -> Self {
         Decoder {
             parser: Parser::new(),

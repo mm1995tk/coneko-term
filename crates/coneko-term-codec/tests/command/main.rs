@@ -22,10 +22,10 @@ use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
 use coneko_term_codec::cursor::{Appearance, Motion};
 use coneko_term_codec::erase::{Function, InLine, InPage};
 use coneko_term_codec::mode::{AnsiMode, Keypad, Kind, Mode, PrivateMode};
-use coneko_term_codec::parser::{Params, Parser, Perform};
 use coneko_term_codec::prompt::PromptMark;
 use coneko_term_codec::rendition::{Attribute, Colour};
 use coneko_term_codec::report::{self, ModeKind, ModeQuery, PositionForm, Query};
+use coneko_term_codec::support::parser::{Params, Parser, Perform};
 use coneko_term_codec::{
     charset, clipboard, colour, cursor, edit, erase, index, keyboard, mode, multi_cursor,
     notification, pointer_shape, program_status, prompt, rect, rendition, repeat, scroll, tab,

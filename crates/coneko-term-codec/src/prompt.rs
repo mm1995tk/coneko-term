@@ -40,7 +40,7 @@ impl<'a> Command<'a> {
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
-    let number = crate::osc::number(&data[..end])?;
+    let number = crate::support::osc::number(&data[..end])?;
     match OperatingSystemCommand::try_from(number) {
         Ok(OperatingSystemCommand::SemanticPrompt) => {}
         _ => return None,

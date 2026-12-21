@@ -1,7 +1,7 @@
 //! 画像命令への返信の宛先と、成功・失敗の書き出し。
 
 use super::{ImageKey, Quiet};
-use crate::sequence::write_decimal;
+use crate::support::sequence::write_decimal;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::graphics::{
     APC_IDENTIFIER, CONTROL_DATA_END, ERROR_SEPARATOR, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, OK,

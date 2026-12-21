@@ -1,6 +1,6 @@
 //! OSC 72 のペイロードに含まれる MIME 型、エラー、Base64 データを扱う。
 
-use crate::base64;
+use crate::support::base64;
 use terminal_control_functions::kitty::dnd::{
     ERROR_SEPARATOR, ERROR_UNKNOWN, MIME_SEPARATOR, URI_LIST_MIME,
 };

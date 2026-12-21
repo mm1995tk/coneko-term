@@ -25,7 +25,7 @@ use crate::cursor::{Appearance, Shape};
 use crate::mode::{Kind, Mode};
 use crate::prompt::PromptMark;
 use crate::rendition::{Attribute, Colour, UnderlineStyle};
-use crate::sequence::{write_csi, write_decimal};
+use crate::support::sequence::{write_csi, write_decimal};
 use crate::text_sizing::SizedText;
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
@@ -259,7 +259,7 @@ pub fn write_keyboard_push(out: &mut Vec<u8>, flags: u32) {
 
 /// 色を決める（`OSC 4 ; 番号 ; rgb:rr/gg/bb ST`・`OSC 10 ; rgb:rr/gg/bb ST` など）。色は 8 ビットずつ書く。
 pub fn write_colour(out: &mut Vec<u8>, target: XtermTarget, colour: Rgb) {
-    crate::osc::write_start(out);
+    crate::support::osc::write_start(out);
     match target {
         XtermTarget::Palette(i) => {
             write_decimal(out, u64::from(u32::from(XtermOsc::ChangeColourNumber)));
@@ -276,7 +276,7 @@ pub fn write_colour(out: &mut Vec<u8>, target: XtermTarget, colour: Rgb) {
         }
         out.extend_from_slice(&hex2(c));
     }
-    crate::osc::Terminator::St.write(out);
+    crate::support::osc::Terminator::St.write(out);
 }
 
 /// 2 桁の小文字の 16 進。
@@ -287,16 +287,16 @@ fn hex2(v: u8) -> [u8; 2] {
 
 /// シェル連携の印（`OSC 133 ; 印 BEL`）。
 pub fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
-    crate::osc::write_start(out);
+    crate::support::osc::write_start(out);
     write_decimal(out, u64::from(u32::from(FinaltermOsc::SemanticPrompt)));
     out.extend_from_slice(&[SEPARATOR, u8::from(mark)]);
-    crate::osc::Terminator::Bel.write(out);
+    crate::support::osc::Terminator::Bel.write(out);
 }
 
 /// kitty の字の大きさ（`OSC 66 ; s=…:w=…[:n=…:d=…:v=…:h=…] ; 字 ST`）。分母が 0 なら、分数の倍率の
 /// キーは書かない。
 pub fn write_sized_text(out: &mut Vec<u8>, text: &SizedText<'_>) {
-    crate::osc::write_start(out);
+    crate::support::osc::write_start(out);
     write_decimal(out, u64::from(u32::from(KittyOsc::TextSizing)));
     out.push(SEPARATOR);
     let fraction = [
@@ -323,5 +323,5 @@ pub fn write_sized_text(out: &mut Vec<u8>, text: &SizedText<'_>) {
     }
     out.push(ts::METADATA_END);
     out.extend_from_slice(text.text.as_bytes());
-    crate::osc::Terminator::St.write(out);
+    crate::support::osc::Terminator::St.write(out);
 }

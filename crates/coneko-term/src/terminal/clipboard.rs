@@ -34,10 +34,10 @@
 //! - イベントの `id` は、ここで `osc52:` で始まる値を付ける（OSC 5522 の `id` には `:` が
 //!   入らないので、混ざらない）。答えの関数は、この `id` を見て返事の形を選ぶ。
 
-use coneko_term_codec::base64;
 use coneko_term_codec::clipboard::{
     self as codec, Packet, Request, Selection, SelectionData, Terminator, Type,
 };
+use coneko_term_codec::support::base64;
 
 pub use coneko_term_codec::clipboard::{
     ClipboardLocation, ClipboardReadError, ClipboardWriteError,

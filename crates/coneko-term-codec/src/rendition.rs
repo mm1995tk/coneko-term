@@ -4,8 +4,8 @@
 //! `kitty::UnderlineStyle`・`t416::ColourSpecification` を使う。読んだ属性をどのセルにどう当てるかは
 //! 端末本体が決める。[`Attributes`] は DECCARA・DECRARA（[`crate::rect`]）も使う。
 
-use crate::parser::{Params, ParamsIter};
-use crate::sequence::single_intermediate;
+use crate::support::parser::{Params, ParamsIter};
+use crate::support::sequence::single_intermediate;
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey};
 use terminal_control_functions::kitty;
 use terminal_control_functions::t416::ColourSpecification;
