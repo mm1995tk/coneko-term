@@ -927,6 +927,21 @@ test("KeyHandler: Alt + dead key outside macOS is cancelled and nothing is sent"
   assert.equal(h.handler.keyDown(e), true);
   assert.equal(e.prevented, true);
   assert.deepEqual(h.sent, []);
+  // 変換は始まらないので、次の Enter は送られる
+  h.handler.keyDown(domEvent(13, { key: "Enter", code: "Enter" }));
+  assert.deepEqual(h.sent, ["\r"]);
+});
+
+test("KeyHandler: Alt + dead key with a letter keyCode outside macOS is not cancelled and does not hold the next key", async () => {
+  const h = await makeHandler();
+  // `keyCode` が英字のものは既定の動きを止めない。送らないのは Alt なしの dead key と同じだが、
+  // 変換の途中の印は残さない
+  const e = domEvent(78, { key: "Dead", code: "KeyN", altKey: true });
+  assert.equal(h.handler.keyDown(e), true);
+  assert.equal(e.prevented, false);
+  assert.deepEqual(h.sent, []);
+  h.handler.keyDown(domEvent(27, { key: "Escape", code: "Escape" }));
+  assert.deepEqual(h.sent, [ESC]);
 });
 
 test("KeyHandler: each key is one onData call, in order with the terminal's replies", async () => {
