@@ -266,7 +266,7 @@ fn restoring_from_serialize_gives_the_same_screen() {
     t.write(MIXED.as_bytes());
     t.take_output();
     t.take_events();
-    t.write(b"\x1b[?1049h\x1b[1;1Halt\x1b[?25l\x1b[5 q\x1b[3;18r\x1b[?7l\x1b[?1h\x1b=");
+    t.write(b"\x1b[?1049h\x1b[1;1H\x1b[1;4;38;2;1;2;3malt\x1b[0m\x1b[?25l\x1b[5 q\x1b[3;18r\x1b[?7l\x1b[?1h\x1b=");
     for max in [usize::MAX, 0, 3] {
         let bytes = t.serialize(max);
         let mut r = Terminal::new(5, 20);
@@ -277,8 +277,28 @@ fn restoring_from_serialize_gives_the_same_screen() {
         assert_eq!(r.screen().is_alt_screen(), t.screen().is_alt_screen());
         assert_eq!(r.screen().scroll_region(), t.screen().scroll_region());
         assert_eq!(format!("{:?}", r.modes()), format!("{:?}", t.modes()));
+        // 字だけでなく属性（色・太字など）と複数のセルにまたがる字も、セルの中身ごと比べる。
         for y in 0..5 {
-            assert_eq!(row_text(&r, y), row_text(&t, y), "row {y} (max {max})");
+            assert_eq!(
+                format!("{:?}", r.screen().row(y).cells()),
+                format!("{:?}", t.screen().row(y).cells()),
+                "row {y} (max {max})"
+            );
+        }
+        // 履歴は、書き出した行数（新しいほうから `max` 行）だけが同じ中身で戻る。
+        let kept = t.screen().scrollback_len().min(max);
+        assert_eq!(
+            r.screen().scrollback_len(),
+            kept,
+            "scrollback rows (max {max})"
+        );
+        let skipped = t.screen().scrollback_len() - kept;
+        for i in 0..kept {
+            assert_eq!(
+                format!("{:?}", r.screen().scrollback_row(i).cells()),
+                format!("{:?}", t.screen().scrollback_row(skipped + i).cells()),
+                "scrollback row {i} (max {max})"
+            );
         }
         // もう一度書き出すと、同じバイト列になる。
         assert_eq!(r.serialize(max), bytes, "serialize is stable (max {max})");
