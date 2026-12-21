@@ -1,0 +1,147 @@
+//! 配置と画像の削除（`a=d`）の検査。
+//!
+//! 削除の対象の指定（`d=` の各値）の解釈と、画面の配置・保持した画像の両方への適用がつながって、
+//! 残る配置と画像が期待どおりになるかを確かめる。
+
+use super::*;
+
+/// 3 つの配置: 画像 1（z=0, 0 列目 1 行目）、画像 2（z=1, 5 列目 3 行目）、画像 3（z=1, 5 列目 6 行目）。
+fn three(t: &mut Terminal) {
+    for (id, pos, z) in [(1, "1;1", 0), (2, "3;6", 1), (3, "6;6", 1)] {
+        send_big(t, &format!("a=t,i={id}"));
+        t.write(format!("\x1b[{pos}H").as_bytes());
+        apc(t, &format!("a=p,i={id},z={z},C=1"));
+    }
+    reply(t);
+}
+
+fn ids(t: &Terminal) -> Vec<u32> {
+    t.placements()
+        .iter()
+        .map(|p| p.placement.image_id)
+        .collect()
+}
+
+#[test]
+fn delete_all_visible() {
+    let mut t = Terminal::new(8, 20);
+    three(&mut t);
+    apc(&mut t, "a=d,d=a");
+    assert!(t.placements().is_empty());
+    assert_eq!(t.images().count(), 3);
+    // d の既定は a
+    three(&mut t);
+    apc(&mut t, "a=d");
+    assert!(t.placements().is_empty());
+    // 大文字は画像のデータも捨てる
+    three(&mut t);
+    apc(&mut t, "a=d,d=A");
+    assert_eq!(t.images().count(), 0);
+}
+
+#[test]
+fn delete_by_id_and_number() {
+    let mut t = Terminal::new(8, 20);
+    three(&mut t);
+    apc(&mut t, "a=d,d=i,i=2");
+    assert_eq!(ids(&t), [1, 3]);
+    assert!(t.image(2).is_some());
+    apc(&mut t, "a=d,d=I,i=3");
+    assert_eq!(ids(&t), [1]);
+    assert!(t.image(3).is_none());
+    // p を指定すると、その配置だけ
+    t.write(b"\x1b[1;1H");
+    apc(&mut t, "a=p,i=1,p=4,C=1");
+    apc(&mut t, "a=d,d=i,i=1,p=4");
+    assert_eq!(spots(&t), [(0, 0, 1, 0)]);
+    // 配置の残る画像は、大文字でもデータを捨てない
+    apc(&mut t, "a=p,i=1,p=5,C=1");
+    apc(&mut t, "a=d,d=I,i=1,p=5");
+    assert!(t.image(1).is_some());
+    // 番号
+    send_big(&mut t, "a=t,I=8,i=0");
+    reply(&mut t);
+    apc(&mut t, "a=p,I=8,C=1");
+    reply(&mut t);
+    assert_eq!(t.placements().len(), 2);
+    apc(&mut t, "a=d,d=n,I=8");
+    assert_eq!(t.placements().len(), 1);
+    assert_eq!(t.images().count(), 3);
+    apc(&mut t, "a=d,d=N,I=8");
+    assert_eq!(t.images().count(), 2);
+}
+
+#[test]
+fn delete_at_cursor_and_cell() {
+    let mut t = Terminal::new(8, 20);
+    three(&mut t);
+    // 画像 1 は 0..2 列 × 0..2 行。カーソルをその中へ
+    t.write(b"\x1b[2;2H");
+    apc(&mut t, "a=d,d=c");
+    assert_eq!(ids(&t), [2, 3]);
+    // 画像 2 は 5..7 列 × 2..4 行。x・y は 1 始まり
+    apc(&mut t, "a=d,d=p,x=6,y=3");
+    assert_eq!(ids(&t), [3]);
+    // 外れたセルでは消えない
+    apc(&mut t, "a=d,d=p,x=8,y=6");
+    apc(&mut t, "a=d,d=p,x=6,y=8");
+    assert_eq!(ids(&t), [3]);
+    apc(&mut t, "a=d,d=P,x=7,y=7");
+    assert!(t.placements().is_empty());
+    assert_eq!(t.images().count(), 2);
+}
+
+#[test]
+fn delete_by_cell_and_z() {
+    let mut t = Terminal::new(8, 20);
+    three(&mut t);
+    apc(&mut t, "a=d,d=q,x=6,y=3,z=0");
+    assert_eq!(ids(&t), [1, 2, 3]);
+    apc(&mut t, "a=d,d=q,x=6,y=3,z=1");
+    assert_eq!(ids(&t), [1, 3]);
+    apc(&mut t, "a=d,d=z,z=1");
+    assert_eq!(ids(&t), [1]);
+    apc(&mut t, "a=d,d=Z,z=0");
+    assert!(t.placements().is_empty());
+    assert!(t.image(1).is_none());
+    assert!(t.image(2).is_some());
+}
+
+#[test]
+fn delete_by_column_and_row() {
+    let mut t = Terminal::new(8, 20);
+    three(&mut t);
+    apc(&mut t, "a=d,d=x,x=7");
+    assert_eq!(ids(&t), [1]);
+    three(&mut t);
+    apc(&mut t, "a=d,d=y,y=4");
+    assert_eq!(ids(&t), [1, 3]);
+    apc(&mut t, "a=d,d=Y,y=1");
+    assert_eq!(ids(&t), [3]);
+}
+
+#[test]
+fn delete_only_touches_visible_placements() {
+    let mut t = Terminal::new(3, 20);
+    send_big(&mut t, "a=T,i=1,C=1");
+    t.write(b"\x1b[3;1H\n\n\n");
+    assert_eq!(spots(&t), [(-3, 0, 1, 0)]);
+    apc(&mut t, "a=d,d=a");
+    assert_eq!(t.placements().len(), 1);
+    // 画像の ID で消すときは、スクロールバックの中のものも消える
+    apc(&mut t, "a=d,d=i,i=1");
+    assert!(t.placements().is_empty());
+}
+
+#[test]
+fn unknown_and_frame_deletes_do_nothing() {
+    let mut t = Terminal::new(8, 20);
+    three(&mut t);
+    apc(&mut t, "a=d,d=f");
+    apc(&mut t, "a=d,d=F");
+    apc(&mut t, "a=d,d=!");
+    apc(&mut t, "a=d,d=ab");
+    apc(&mut t, "a=d,d=n,I=99");
+    assert_eq!(t.placements().len(), 3);
+    assert_eq!(reply(&mut t), "");
+}
