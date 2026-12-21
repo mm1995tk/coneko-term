@@ -18,22 +18,23 @@ mod test_inputs;
 
 use coneko_term_codec::command::colour;
 use coneko_term_codec::command::colour::stack::Function as StackFunction;
+use coneko_term_codec::command::input::keyboard;
+use coneko_term_codec::command::mode::{AnsiMode, Keypad, Kind, Mode, PrivateMode};
+use coneko_term_codec::command::report::{self, ModeKind, ModeQuery, PositionForm, Query};
 use coneko_term_codec::command::screen::cursor::{Appearance, Motion};
 use coneko_term_codec::command::screen::erase::{Function, InLine, InPage};
 use coneko_term_codec::command::screen::{
     cursor, edit, erase, index, multi_cursor, repeat, scroll, tab,
 };
+use coneko_term_codec::command::shell::prompt::PromptMark;
+use coneko_term_codec::command::shell::{program_status, prompt};
 use coneko_term_codec::command::text::charset::{Designation, GraphicSet, LockingShift};
 use coneko_term_codec::command::text::rendition::{Attribute, Colour};
 use coneko_term_codec::command::text::{charset, rect, rendition, text_sizing};
-use coneko_term_codec::command::{Command, Decoder, Handler, Raw};
-use coneko_term_codec::mode::{AnsiMode, Keypad, Kind, Mode, PrivateMode};
-use coneko_term_codec::prompt::PromptMark;
-use coneko_term_codec::report::{self, ModeKind, ModeQuery, PositionForm, Query};
+use coneko_term_codec::command::transfer::clipboard;
+use coneko_term_codec::command::window::{notification, pointer_shape, title};
+use coneko_term_codec::command::{mode, terminal, Command, Decoder, Handler, Raw};
 use coneko_term_codec::support::parser::{Params, Parser, Perform};
-use coneko_term_codec::{
-    clipboard, keyboard, mode, notification, pointer_shape, program_status, prompt, terminal, title,
-};
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
 use terminal_control_functions::{kitty, xterm};

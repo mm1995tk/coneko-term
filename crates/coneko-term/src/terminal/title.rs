@@ -2,7 +2,7 @@
 
 use super::outbox::Outbox;
 use super::Event;
-use coneko_term_codec::title;
+use coneko_term_codec::command::window::title;
 
 /// OSC 0・1・2。
 pub(super) fn title(outbox: &mut Outbox, command: title::Command<'_>) {

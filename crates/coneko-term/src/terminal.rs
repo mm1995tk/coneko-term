@@ -160,8 +160,8 @@ pub use theme::{Rgb, Theme};
 use crate::graphics::{Image, PlacedImage};
 use crate::mouse::{self, MouseAction, MouseButton, MouseEvent};
 use crate::screen::Screen;
+use coneko_term_codec::command::transfer::file_transfer as file_transfer_codec;
 use coneko_term_codec::command::Decoder;
-use coneko_term_codec::file_transfer as file_transfer_codec;
 #[cfg(test)]
 use outbox::{MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
 #[cfg(test)]
@@ -907,7 +907,7 @@ impl Terminal {
         self.last_mouse_move = None;
         self.state
             .outbox
-            .send_with(coneko_term_codec::mouse::write_leave);
+            .send_with(coneko_term_codec::command::input::mouse::write_leave);
         true
     }
 

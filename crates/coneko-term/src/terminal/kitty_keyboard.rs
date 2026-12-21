@@ -5,11 +5,11 @@
 //! このフラグを読んで決める。
 //!
 //! 命令の読み分け（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）と、問い合わせの返答のバイト列は
-//! コーデック（`coneko_term_codec::keyboard`）が受け持つ。ここはフラグの積み重ねを持ち、
+//! コーデック（`coneko_term_codec::command::input::keyboard`）が受け持つ。ここはフラグの積み重ねを持ち、
 //! 対応しないビットを捨てる。
 
 use super::state::Sink;
-use coneko_term_codec::keyboard::{self, Function, SetMode};
+use coneko_term_codec::command::input::keyboard::{self, Function, SetMode};
 
 /// フラグ 1。disambiguate escape codes。
 pub const DISAMBIGUATE: u32 = keyboard::DISAMBIGUATE_ESCAPE_CODES;

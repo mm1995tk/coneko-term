@@ -1,7 +1,7 @@
 //! 題名（OSC 0・1・2）・ポインターの形（OSC 22）・字の大きさ（OSC 66）・プログラムの状態（OSC 7501）の、
 //! 既存のケース・知らない番号・登録した OSC への転送・分けた入力のテスト。
-//! 1 つの OSC の読み方と返答のバイト列は、コーデック（`coneko_term_codec::title`・`pointer_shape`・
-//! `text_sizing`・`program_status`）のテストが確かめる。
+//! 1 つの OSC の読み方と返答のバイト列は、`coneko_term_codec::command` の
+//! `window::title`・`window::pointer_shape`・`text::text_sizing`・`shell::program_status` のテストが確かめる。
 
 use super::{Event, Terminal};
 

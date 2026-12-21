@@ -21,11 +21,11 @@ mod graphics;
 pub use graphics::{write_image, write_placement, Image, Placement, IMAGE_CHUNK};
 
 use crate::command::colour::{Rgb, XtermTarget};
+use crate::command::mode::{Kind, Mode};
 use crate::command::screen::cursor::{Appearance, Shape};
+use crate::command::shell::prompt::PromptMark;
 use crate::command::text::rendition::{Attribute, Colour, UnderlineStyle};
 use crate::command::text::text_sizing::SizedText;
-use crate::mode::{Kind, Mode};
-use crate::prompt::PromptMark;
 use crate::support::sequence::{write_csi, write_decimal};
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};

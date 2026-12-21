@@ -8,7 +8,7 @@ use super::program_status::{self, Records};
 use super::shell_input::ShellInput;
 use super::text_writer;
 use crate::screen::Screen;
-use coneko_term_codec::prompt::{self, PromptMark};
+use coneko_term_codec::command::shell::prompt::{self, PromptMark};
 
 /// 印を見て、シェルが入力を受けている間かどうかを覚え、カーソルのある行に印を付ける。呼ぶ側が 133 を拾う
 /// （`register_osc`）ときも、これは呼ぶ。`A`・`B` で始まり、`C`・`D` で終わる。

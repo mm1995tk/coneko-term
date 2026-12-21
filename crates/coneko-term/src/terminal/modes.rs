@@ -8,7 +8,9 @@
 use super::charsets::Charsets;
 use super::cursor::{home_cursor, restore_cursor, save_cursor};
 use crate::screen::Screen;
-use coneko_term_codec::mode::{self, AnsiMode, Keypad, Mode, ModeStatus, PrivateMode, Selection};
+use coneko_term_codec::command::mode::{
+    self, AnsiMode, Keypad, Mode, ModeStatus, PrivateMode, Selection,
+};
 use std::collections::BTreeMap;
 
 /// マウスの報告の種類（`CSI ? 9 h`、`1000`、`1002`、`1003`）。ここでは状態を持つだけで、
@@ -76,7 +78,7 @@ pub struct Modes {
 
 // ---- モードの切り替えと保存・復元の実行 ----
 //
-// 命令の読み分けとモードの番号の表はコーデック（`coneko_term_codec::mode`）が受け持つ。ここは、モードを
+// 命令の読み分けとモードの番号の表はコーデック（`coneko_term_codec::command::mode`）が受け持つ。ここは、モードを
 // 変えたときに何が起きるか（画面の切り替え・カーソルの保存など）と、番号の無い XTSAVE で保存するモードを決める。
 
 /// 副作用の無いモード（番号の無い XTSAVE の対象）。DECOM（6）はカーソルを動かし、47・1047・1048・1049 は

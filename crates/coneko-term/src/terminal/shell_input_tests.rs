@@ -1,7 +1,7 @@
 //! シェルの入力の状態（`ShellInput`）の動き。端末や画面を作らずに確かめる。
 
 use super::shell_input::{LineMark, ShellInput};
-use coneko_term_codec::prompt::PromptMark;
+use coneko_term_codec::command::shell::prompt::PromptMark;
 
 #[test]
 fn default_is_not_taking_input() {

@@ -1,6 +1,6 @@
 //! drag and drop（OSC 72）と file transfer（OSC 5113）の、`;` の有無・数の読み方・分けた入力・登録した OSC への
-//! 転送・自動の返事と呼ぶ側の出力の区別のテスト。1 つの OSC の読み方とパケットのバイト列は、コーデック
-//! （`coneko_term_codec::dnd`・`file_transfer`）のテストが確かめる。
+//! 転送・自動の返事と呼ぶ側の出力の区別のテスト。1 つの OSC の読み方とパケットのバイト列は、
+//! `coneko_term_codec::command::transfer` の `dnd` と `file_transfer` のテストが確かめる。
 
 use super::{DndEvent, DndLocation, DndOperations, Event, FileTransferEvent, Terminal};
 
