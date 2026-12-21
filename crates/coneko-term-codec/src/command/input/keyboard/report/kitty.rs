@@ -585,7 +585,8 @@ mod tests {
         );
     }
 
-    /// どのキーか分からない入力（オーナーの判断で、いまの TypeScript のバイト列を保つ）。
+    /// どのキーか分からない入力。字があればキーの番号 0 で書く（kitty の文書の「Text as code points」。ブラウザー版の
+    /// `src/kitty-keyboard.ts` と同じバイト列）。字が無ければ書かない。
     #[test]
     fn unidentified() {
         // 同「kitty flags 2|4|8|16 together」: 字の無い Unidentified は押しても離しても書かない。
