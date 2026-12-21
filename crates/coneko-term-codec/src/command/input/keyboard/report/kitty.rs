@@ -7,7 +7,9 @@
 //! どのキーを kitty の形式で送るか（kitty のフラグ 1 と 8）は呼ぶ側が決める。ここは、渡されたキー入力を
 //! [`KittyFields`] の欄を付けて書くだけ。
 
-use super::super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey};
+use super::super::key::{
+    FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey, Modifiers,
+};
 use super::Held;
 use crate::support::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
@@ -37,6 +39,15 @@ pub struct KittyFields {
     /// Control・Alt・Super のように字を作るのを妨げる修飾キーがあるときに字を付けないのは、呼ぶ側が
     /// このキー入力だけ `false` にして渡す。
     pub text: bool,
+    /// 修飾キーの欄に、ロックの状態（[`Modifiers::CAPS_LOCK`]・[`Modifiers::NUM_LOCK`]）のビットを書く。
+    ///
+    /// `false` なら、[`KeyEvent::modifiers`] にロックのビットがあっても落として書く。ブラウザー版の
+    /// `src/kitty-keyboard.ts` は修飾キーを Shift・Alt・Control・Super からしか作らず、ロックのビットを書かないので、
+    /// [`KittyFields::from_flags`] はいつも `false` にして、いまのバイト列を保つ。
+    ///
+    /// kitty の文書の「Modifiers」の節は、ロックの修飾キーを、字を作るキーには報告せず、全キーをエスケープコードで
+    /// 報告する（フラグ 8）ときだけ報告するとしている。文書に合わせるなら、呼ぶ側がフラグ 8 のときに `true` にする。
+    pub lock_modifiers: bool,
 }
 
 impl KittyFields {
@@ -45,17 +56,20 @@ impl KittyFields {
         event_type: false,
         alternates: false,
         text: false,
+        lock_modifiers: false,
     };
 
     /// kitty のフラグ（`CSI > flags u` などで決まったもの）から欄を決める。
     ///
     /// 関連する字の欄は、フラグ 16 と 8 の両方があるときだけ付ける（[`KittyFields::text`]）。
+    /// ロックのビットは、フラグによらず書かない（[`KittyFields::lock_modifiers`]）。
     pub const fn from_flags(flags: u32) -> Self {
         Self {
             event_type: flags & REPORT_EVENT_TYPES != 0,
             alternates: flags & REPORT_ALTERNATE_KEYS != 0,
             text: flags & REPORT_ASSOCIATED_TEXT != 0
                 && flags & REPORT_ALL_KEYS_AS_ESCAPE_CODES != 0,
+            lock_modifiers: false,
         }
     }
 }
@@ -217,7 +231,8 @@ const fn modifier_key(key: ModifierKey) -> FunctionalKey {
 /// - 関連する字だけを書くときは、修飾キーの欄を空にする（`CSI 97 ; ; 97 u`）。
 /// - 終端が `~` でも `u` でもないキーは、欄が要るときだけ番号の 1 を書く（`CSI 1 ; 1:3 A`）。
 ///
-/// 修飾キーの値は、[`KeyEvent::modifiers`] の 8 つのビットの和に 1 を足したもの。関連する字は、離したときでなく、
+/// 修飾キーの値は、[`KeyEvent::modifiers`] の 8 つのビットの和に 1 を足したもの。ただし
+/// [`KittyFields::lock_modifiers`] が `false` なら、Caps Lock と Num Lock のビットを落としてから足す。関連する字は、離したときでなく、
 /// 字に制御文字（U+0020 未満、DEL、C1）が無いときだけ書く。
 pub fn write_kitty(out: &mut Vec<u8>, event: &KeyEvent<'_>, fields: KittyFields) -> bool {
     let event_type = match (event.kind, fields.event_type) {
@@ -230,7 +245,14 @@ pub fn write_kitty(out: &mut Vec<u8>, event: &KeyEvent<'_>, fields: KittyFields)
         return false;
     }
     let key = kitty_key(event.key);
-    let modifiers = u32::from(event.modifiers.bits());
+    let modifiers = if fields.lock_modifiers {
+        event.modifiers
+    } else {
+        event
+            .modifiers
+            .difference(Modifiers::CAPS_LOCK.union(Modifiers::NUM_LOCK))
+    };
+    let modifiers = u32::from(modifiers.bits());
     let text = fields.text
         && event_type != EventType::Release
         && !event.text.is_empty()
@@ -298,7 +320,7 @@ fn is_control(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::key::{AlternateKeys, Modifiers};
+    use super::super::super::key::AlternateKeys;
     use super::*;
 
     const SHIFT: Modifiers = Modifiers::SHIFT;
@@ -343,7 +365,8 @@ mod tests {
             KittyFields {
                 event_type: true,
                 alternates: true,
-                text: true
+                text: true,
+                lock_modifiers: false
             }
         );
     }
@@ -562,7 +585,8 @@ mod tests {
         );
     }
 
-    /// どのキーか分からない入力（オーナーの判断で、いまの TypeScript のバイト列を保つ）。
+    /// どのキーか分からない入力。字があればキーの番号 0 で書く（kitty の文書の「Text as code points」。ブラウザー版の
+    /// `src/kitty-keyboard.ts` と同じバイト列）。字が無ければ書かない。
     #[test]
     fn unidentified() {
         // 同「kitty flags 2|4|8|16 together」: 字の無い Unidentified は押しても離しても書かない。
@@ -678,14 +702,40 @@ mod tests {
         }
     }
 
-    /// 修飾キーの値は 8 つのビットすべてに 1 を足す。
+    /// 修飾キーの値は、ロックの欄が有効なら 8 つのビットすべてに 1 を足す。
     #[test]
     fn all_modifier_bits() {
+        let locks = KittyFields {
+            lock_modifiers: true,
+            ..KittyFields::NONE
+        };
+        let write = |event: KeyEvent<'_>| {
+            let mut out = Vec::new();
+            assert!(write_kitty(&mut out, &event, locks));
+            String::from_utf8(out).unwrap()
+        };
         let m = Modifiers::from_bits(u8::MAX);
-        assert_eq!(kitty(letter('a', m), 1), s("ESC[97;256u"));
+        assert_eq!(Some(write(letter('a', m))), s("ESC[97;256u"));
         assert_eq!(
-            kitty(with(Key::Home, Modifiers::NUM_LOCK), 1),
+            Some(write(with(Key::Home, Modifiers::NUM_LOCK))),
             s("ESC[1;129H")
+        );
+    }
+
+    /// ロックの欄が無効なら（フラグから作ったときはいつも）、Caps Lock と Num Lock のビットを書かない。
+    /// ブラウザー版の `src/kitty-keyboard.ts` と同じバイト列。
+    #[test]
+    fn lock_bits_are_dropped() {
+        let caps = Modifiers::CAPS_LOCK;
+        let num = Modifiers::NUM_LOCK;
+        assert_eq!(kitty(letter('a', caps | CTRL), 1), s("ESC[97;5u"));
+        assert_eq!(kitty(letter('a', caps | num), 1), s("ESC[97u"));
+        assert_eq!(kitty(with(Key::Home, num), 1), s("ESC[H"));
+        assert_eq!(kitty(with(Key::Home, num | SHIFT), 31), s("ESC[1;2H"));
+        // ロックのほかの 6 つのビットは書く。
+        assert_eq!(
+            kitty(letter('a', Modifiers::from_bits(u8::MAX)), 1),
+            s("ESC[97;64u")
         );
     }
 
