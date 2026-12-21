@@ -6,9 +6,9 @@
 //! 色の表（[`Colors`]）は 1 つで、OSC 4・10・11・12 と OSC 21 のどちらで書いても、もう一方から読める。
 //! 既定の色は [`Theme`] が持つ。
 
-use super::state::Sink;
 use super::theme::{Rgb, Theme};
-use super::Terminal;
+use crate::terminal::state::Sink;
+use crate::terminal::Terminal;
 use coneko_term_codec::command::colour::{self, ControlReply, Query, Request, Target};
 
 /// いまの色。描画はこれを使う。
@@ -109,7 +109,7 @@ fn transparent_mut(slots: &mut [Option<Rgb>; 7], n: u8) -> Option<&mut Option<Rg
 /// 色を変える規則（変わったときだけ変更の印を立てる、既定の色はテーマから作る、積み重ねの出し入れ）を
 /// ここに集める。画面・出口・イベントには触らず、返答のバイト列も作らない。
 #[derive(Debug)]
-pub(super) struct ColorState {
+pub(in crate::terminal) struct ColorState {
     /// 色の既定。
     theme: Theme,
     /// いまの色（OSC 4・10・11・12・21 で変わる。既定は `theme`）。
@@ -134,52 +134,52 @@ impl Default for ColorState {
 
 impl ColorState {
     /// 色の既定になるテーマ。
-    pub(super) fn theme(&self) -> &Theme {
+    pub(in crate::terminal) fn theme(&self) -> &Theme {
         &self.theme
     }
 
     /// いまの色。
-    pub(super) fn colors(&self) -> &Colors {
+    pub(in crate::terminal) fn colors(&self) -> &Colors {
         &self.colors
     }
 
     /// 前に呼んでから色が変わったか。呼ぶと印を消す。
-    pub(super) fn take_changed(&mut self) -> bool {
+    pub(in crate::terminal) fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
     }
 
     /// テーマを変え、いまの色をテーマの色に作り直す。色が同じでも変更の印を立てる。積み重ねは消さない。
-    pub(super) fn set_theme(&mut self, theme: Theme) {
+    pub(in crate::terminal) fn set_theme(&mut self, theme: Theme) {
         self.colors = Colors::from_theme(&theme);
         self.theme = theme;
         self.changed = true;
     }
 
     /// いまの色を積む（XTPUSHCOLORS）。`n` は [`ColorStack::push`] と同じ。
-    pub(super) fn push(&mut self, n: usize) {
+    pub(in crate::terminal) fn push(&mut self, n: usize) {
         self.stack.push(&self.colors, n);
     }
 
     /// 積んだ色に戻す（XTPOPCOLORS）。`n` は [`ColorStack::pop`] と同じ。
-    pub(super) fn pop(&mut self, n: usize) {
+    pub(in crate::terminal) fn pop(&mut self, n: usize) {
         if let Some(c) = self.stack.pop(n) {
             self.replace(c);
         }
     }
 
     /// XTREPORTCOLORS の `(いまの段, 入っている数)`。
-    pub(super) fn stack_report(&self) -> (usize, usize) {
+    pub(in crate::terminal) fn stack_report(&self) -> (usize, usize) {
         self.stack.report()
     }
 
-    /// RIS と [`super::Terminal::reset`]。積み重ねを空にし、色をテーマの色に戻す。
-    pub(super) fn reset(&mut self) {
+    /// RIS と [`Terminal::reset`]。積み重ねを空にし、色をテーマの色に戻す。
+    pub(in crate::terminal) fn reset(&mut self) {
         self.stack.clear();
         self.replace(Colors::from_theme(&self.theme));
     }
 
     /// 色の OSC 1 つ分の書きかけを作る。いまの色とテーマの写しで、この型を借りない。
-    pub(super) fn edit(&self) -> ColorEdit {
+    pub(in crate::terminal) fn edit(&self) -> ColorEdit {
         ColorEdit {
             colors: self.colors.clone(),
             theme: self.theme.clone(),
@@ -188,7 +188,7 @@ impl ColorState {
     }
 
     /// 書きかけを確定する。
-    pub(super) fn commit(&mut self, edit: ColorEdit) {
+    pub(in crate::terminal) fn commit(&mut self, edit: ColorEdit) {
         self.replace(edit.colors);
     }
 
@@ -203,7 +203,7 @@ impl ColorState {
 
 /// 色の OSC 1 つ分の書きかけ。1 つの OSC の中の問い合わせは、それより前の変更を当てた色で答え、
 /// 変更の印は [`ColorState::commit`] で 1 回だけ、最初の色と比べて決める。
-pub(super) struct ColorEdit {
+pub(in crate::terminal) struct ColorEdit {
     colors: Colors,
     theme: Theme,
     /// 既定の色。既定に戻すときだけ作る（256 色の表を作るので）。
@@ -212,23 +212,23 @@ pub(super) struct ColorEdit {
 
 impl ColorEdit {
     /// 色を読む。`None` は動的（または未設定）。
-    pub(super) fn get(&self, target: Target) -> Option<Rgb> {
+    pub(in crate::terminal) fn get(&self, target: Target) -> Option<Rgb> {
         self.colors.get(target)
     }
 
     /// 色を決める。`None` は動的。動的にできない色への `None` は無視する。
-    pub(super) fn set(&mut self, target: Target, v: Option<Rgb>) {
+    pub(in crate::terminal) fn set(&mut self, target: Target, v: Option<Rgb>) {
         self.colors.set(target, v);
     }
 
     /// 色を既定（テーマの色、テーマに無い色は動的）に戻す。
-    pub(super) fn reset(&mut self, target: Target) {
+    pub(in crate::terminal) fn reset(&mut self, target: Target) {
         let v = self.defaults().get(target);
         self.colors.set(target, v);
     }
 
     /// 256 色の表を全部既定に戻す。
-    pub(super) fn reset_palette(&mut self) {
+    pub(in crate::terminal) fn reset_palette(&mut self) {
         self.colors.palette = self.defaults().palette;
     }
 
@@ -293,7 +293,11 @@ impl ColorStack {
 }
 
 /// 色の OSC（4・10〜12・104・110〜112・21）。色の変化は、全部を当てた後に 1 回だけ反映する。
-pub(super) fn colour(colours: &mut ColorState, mut sink: Sink<'_>, command: colour::Command<'_>) {
+pub(in crate::terminal) fn colour(
+    colours: &mut ColorState,
+    mut sink: Sink<'_>,
+    command: colour::Command<'_>,
+) {
     let terminator = command.terminator();
     let mut colors = colours.edit();
     let mut control = Vec::new();

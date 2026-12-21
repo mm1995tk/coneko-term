@@ -8,7 +8,7 @@ use crate::screen::Screen;
 use coneko_term_codec::command::text::rendition::{self, Attribute, Colour};
 
 /// SGR。画面のペンだけを書く。
-pub(super) fn rendition(screen: &mut Screen, command: rendition::Command<'_>) {
+pub(in crate::terminal) fn rendition(screen: &mut Screen, command: rendition::Command<'_>) {
     let mut pen = screen.pen;
     for a in command.attributes() {
         apply(&mut pen, a);
@@ -26,7 +26,7 @@ fn color(c: Colour) -> Color {
 }
 
 /// 下線の形をセルの下線の形にする。知らない形は 1 本線にする。
-pub(super) fn underline_style(s: rendition::UnderlineStyle) -> UnderlineStyle {
+pub(in crate::terminal) fn underline_style(s: rendition::UnderlineStyle) -> UnderlineStyle {
     use rendition::UnderlineStyle as U;
     match s {
         U::None => UnderlineStyle::None,
@@ -40,7 +40,7 @@ pub(super) fn underline_style(s: rendition::UnderlineStyle) -> UnderlineStyle {
 
 /// 属性 1 つを `pen` に当てる。DECCARA はセルごとに呼ぶので、呼ぶ所に展開させる。
 #[inline]
-pub(super) fn apply(pen: &mut Attrs, a: Attribute) {
+pub(in crate::terminal) fn apply(pen: &mut Attrs, a: Attribute) {
     match a {
         Attribute::Reset => *pen = Attrs::default(),
         Attribute::Bold => pen.flags.insert(AttrFlags::BOLD),

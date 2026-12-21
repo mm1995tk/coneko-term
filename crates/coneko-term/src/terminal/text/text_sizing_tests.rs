@@ -1,7 +1,7 @@
 //! OSC 66 を画面のモデルに当てたときの動き。
 
-use super::*;
 use crate::screen::{Align, Content};
+use crate::terminal::*;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)

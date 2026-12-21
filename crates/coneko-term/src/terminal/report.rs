@@ -5,7 +5,7 @@
 //! （[`Sink::reply_with`]）に通す。色の積み上げの OSC の形を呼ぶ側へ転送するかは、振り分け
 //! （[`super::dispatch`]）が決める。
 
-use super::color_control::ColorState;
+use super::color::color_control::ColorState;
 use super::modes::mode_status;
 use super::state::Sink;
 use super::Modes;

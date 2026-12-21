@@ -10,7 +10,7 @@ use coneko_term_codec::command::screen::erase::{InLine, InPage};
 
 /// 1 行の中で消す桁の範囲 `x0..x1`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Span {
+pub(in crate::terminal) struct Span {
     pub y: usize,
     pub x0: usize,
     pub x1: usize,
@@ -18,7 +18,7 @@ pub(super) struct Span {
 
 /// 消す内容と、その順序。上から順に行う。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Plan {
+pub(in crate::terminal) struct Plan {
     /// 先に、画面の内容（字と画像）をスクロールバックへ移す（kitty の `CSI 22 J`）。
     pub to_scrollback: bool,
     /// 画面に見えている画像の配置を消す。
@@ -41,14 +41,14 @@ pub(super) struct Plan {
 
 /// カーソルの位置（0 始まり）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Cursor {
+pub(in crate::terminal) struct Cursor {
     pub x: usize,
     pub y: usize,
 }
 
 /// 画面の大きさ。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Size {
+pub(in crate::terminal) struct Size {
     pub rows: usize,
     pub cols: usize,
 }
@@ -63,7 +63,7 @@ fn nothing(size: Size) -> Plan {
 }
 
 /// EL の計画。カーソルの位置を含む範囲を消す。
-pub(super) fn in_line(range: InLine, at: Cursor, size: Size) -> Plan {
+pub(in crate::terminal) fn in_line(range: InLine, at: Cursor, size: Size) -> Plan {
     let (x0, x1) = match range {
         InLine::ToEnd => (at.x, size.cols),
         InLine::FromStart => (0, at.x + 1),
@@ -77,7 +77,7 @@ pub(super) fn in_line(range: InLine, at: Cursor, size: Size) -> Plan {
 }
 
 /// ED の計画。
-pub(super) fn in_page(range: InPage, at: Cursor, size: Size) -> Plan {
+pub(in crate::terminal) fn in_page(range: InPage, at: Cursor, size: Size) -> Plan {
     let base = nothing(size);
     match range {
         InPage::ToEnd => Plan {
@@ -117,7 +117,7 @@ pub(super) fn in_page(range: InPage, at: Cursor, size: Size) -> Plan {
 /// 計画のうち、画面だけで済む操作を順に行う。追加カーソルは端末が持つので、呼ぶ側が
 /// `plan.clear_extra_cursors` を見て消す（消す数を仕事量に数えるため）。
 /// `to_scrollback` を先に、`clear_placements` はその後に行う（画像もスクロールバックへ移るため）。
-pub(super) fn apply(plan: &Plan, screen: &mut Screen) {
+pub(in crate::terminal) fn apply(plan: &Plan, screen: &mut Screen) {
     if plan.to_scrollback {
         screen.move_to_scrollback();
     }

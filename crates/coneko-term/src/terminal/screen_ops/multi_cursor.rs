@@ -16,9 +16,9 @@
 //! 命令の読み分けと返答のバイト列はコーデック（`coneko_term_codec::command::screen::multi_cursor`）が受け持つ。ここは
 //! カーソルを画面のどこに置くかを決め、置いたカーソルと色を持つ。
 
-use super::state::Sink;
-use super::work_meter::WorkMeter;
 use crate::screen::{ExtraCursorColor, ExtraCursorShape, Screen};
+use crate::terminal::state::Sink;
+use crate::terminal::work_meter::WorkMeter;
 use coneko_term_codec::command::screen::multi_cursor::{
     self, Capability, ColourTarget, CursorColour, Function, Shape, Target,
 };
@@ -72,7 +72,7 @@ fn colour_of(c: ExtraCursorColor) -> CursorColour {
 }
 
 /// `CSI > ... SP q`。画面の追加のカーソルを書き、問い合わせには返事を出す。
-pub(super) fn multi_cursor(
+pub(in crate::terminal) fn multi_cursor(
     screen: &mut Screen,
     mut sink: Sink<'_>,
     command: multi_cursor::Command<'_>,

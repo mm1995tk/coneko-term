@@ -11,7 +11,7 @@ use coneko_term_codec::command::screen::cursor::Motion;
 
 /// 移動先の計算が読む画面の情報とモード。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Limits {
+pub(in crate::terminal) struct Limits {
     pub rows: usize,
     /// スクロール範囲の上端の行（0 始まり）。
     pub top: usize,
@@ -22,7 +22,7 @@ pub(super) struct Limits {
 }
 
 impl Limits {
-    pub(super) fn of(screen: &Screen, origin: bool) -> Self {
+    pub(in crate::terminal) fn of(screen: &Screen, origin: bool) -> Self {
         let (top, bottom) = screen.scroll_region();
         Self {
             rows: screen.rows(),
@@ -33,7 +33,7 @@ impl Limits {
     }
 
     /// 1 から数えた行の指定を、画面の行（0 始まり）にする。原点モードでは範囲の中に収める。
-    pub(super) fn row_from_param(&self, n: usize) -> usize {
+    pub(in crate::terminal) fn row_from_param(&self, n: usize) -> usize {
         if self.origin {
             self.top.saturating_add(n - 1).min(self.bottom)
         } else {
@@ -44,14 +44,14 @@ impl Limits {
 
 /// カーソルの位置（0 始まり）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Pos {
+pub(in crate::terminal) struct Pos {
     pub x: usize,
     pub y: usize,
 }
 
 /// 決まった移動先。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Dest {
+pub(in crate::terminal) struct Dest {
     pub pos: Pos,
     /// 先頭の桁へも動かす（CNL・CPL）。
     pub to_line_start: bool,
@@ -75,7 +75,7 @@ fn down(y: usize, n: usize, limits: Limits) -> usize {
 
 /// 移動の命令の移動先。タブ位置が要る CHT・CBT は、ここでは決められないので `None`。
 /// 右端・下端を越える分は、画面が収める（[`Screen::set_cursor`]）。
-pub(super) fn destination(motion: Motion, from: Pos, limits: Limits) -> Option<Dest> {
+pub(in crate::terminal) fn destination(motion: Motion, from: Pos, limits: Limits) -> Option<Dest> {
     // 数と位置は 1 以上（コーデックが省略値を当てている）
     let count = |n: u32| n as usize;
     let at = |x: usize, y: usize| Dest {
@@ -105,7 +105,7 @@ pub(super) fn destination(motion: Motion, from: Pos, limits: Limits) -> Option<D
 }
 
 /// 位置を画面に反映する。折り返し待ちは解ける。
-pub(super) fn apply(screen: &mut Screen, dest: Dest) {
+pub(in crate::terminal) fn apply(screen: &mut Screen, dest: Dest) {
     screen.set_cursor(dest.pos.x, dest.pos.y);
     if dest.to_line_start {
         screen.carriage_return();
@@ -114,7 +114,7 @@ pub(super) fn apply(screen: &mut Screen, dest: Dest) {
 
 /// BS の移動先。逆方向の折り返し（45）では、前の行から折り返された行の行頭から、前の行の末尾へ
 /// 戻る。`prev_row_wrapped` は 1 行上が折り返された行か。そうでなければ 1 つ左（左端で止まる）。
-pub(super) fn backspace_destination(
+pub(in crate::terminal) fn backspace_destination(
     from: Pos,
     cols: usize,
     top: usize,
@@ -135,7 +135,7 @@ pub(super) fn backspace_destination(
 }
 
 /// DECRC のあと、原点モードでは、カーソルはスクロール範囲の外に出ない（xterm.js の `_restrictCursor`）。
-pub(super) fn restrict_to_region(y: usize, limits: Limits) -> usize {
+pub(in crate::terminal) fn restrict_to_region(y: usize, limits: Limits) -> usize {
     if limits.origin {
         y.clamp(limits.top, limits.bottom)
     } else {

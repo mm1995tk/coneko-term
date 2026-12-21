@@ -6,7 +6,7 @@
 use super::outbox::Outbox;
 use super::program_status::{self, Records};
 use super::shell_input::ShellInput;
-use super::text_writer;
+use super::text::text_writer;
 use crate::screen::Screen;
 use coneko_term_codec::command::shell::prompt::{self, PromptMark};
 

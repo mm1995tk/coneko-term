@@ -9,13 +9,13 @@ use coneko_term_codec::command::text::text_sizing::{
 };
 use unicode_width::UnicodeWidthStr;
 
-use super::pending::Pending;
 use super::text_writer::LastChar;
 use crate::screen::{Align, SizedBlock};
+use crate::terminal::pending::Pending;
 
 /// 読み取った結果。
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Parsed {
+pub(in crate::terminal) enum Parsed {
     /// ふつうの大きさ・幅の字（`s=1`、`w` なし、分数なし）。ふつうに書く。
     Plain(String),
     /// 複数のセルにまたがる字。左から順に書く。
@@ -39,7 +39,7 @@ fn horizontal(h: HorizontalAlignment) -> Align {
 }
 
 /// コーデックが読んだ字を、置き方に分ける。
-pub(super) fn layout(sized: SizedText<'_>) -> Parsed {
+pub(in crate::terminal) fn layout(sized: SizedText<'_>) -> Parsed {
     let SizedText {
         scale: s,
         width: w,
@@ -90,7 +90,7 @@ pub(super) fn layout(sized: SizedText<'_>) -> Parsed {
 
 /// OSC 66。字はここでは書かず、持ち越し（`pending`）に置く（書き込みの繰り返しが 1 つずつ書く）。
 /// 大きさを変えた字が空なら、直前の字（`last`）を忘れる。
-pub(super) fn osc(
+pub(in crate::terminal) fn osc(
     pending: &mut Option<Pending>,
     last: &mut LastChar,
     command: coneko_term_codec::command::text::text_sizing::Command<'_>,
