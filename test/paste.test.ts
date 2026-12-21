@@ -170,3 +170,16 @@ test("Terminal.paste returns to the bottom when scrolled back", async () => {
   assert.equal(t.isAtBottom, true);
   t.dispose();
 });
+
+test("Terminal.paste does not throw when an onScroll listener disposes the terminal", async () => {
+  const t = new Terminal({ cols: 5, rows: 2, scrollback: 10 });
+  await new Promise<void>((r) => t.write("a\r\nb\r\nc\r\nd", r));
+  t.scrollToTop();
+  let scrolled = false;
+  t.onScroll(() => {
+    scrolled = true;
+    t.dispose();
+  });
+  assert.doesNotThrow(() => t.paste("x"));
+  assert.equal(scrolled, true);
+});
