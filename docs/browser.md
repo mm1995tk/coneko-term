@@ -65,7 +65,7 @@ URL detection (reading the cells, trimming the tail, leaving out input lines) ru
 
 Unlike xterm.js, the trackpad's sideways motion goes out as the horizontal wheel (SGR 66 and 67, one report per cell width), and during one continuous motion the axis chosen by the first event is kept and the other axis is dropped until the events stop for 150ms (unless the other axis is clearly larger, more than twice the current one, in 3 events in a row: then the axis switches).
 
-Holding Shift forces selection instead. Without reporting, the wheel moves the viewport; on the alternate screen it sends Up/Down arrow keys.
+Holding Shift forces selection instead. Without reporting, the wheel moves the viewport; on the alternate screen it sends Up/Down arrow keys (the legacy form, following DECCKM; the kitty keyboard flags do not change them). The terminal core (Rust) decides between a report and arrow keys and writes the bytes, so a native application gets the same (`Terminal::report_wheel` and `Terminal::wheel_action` in the crate; the host counts the lines and passes the count).
 
 Drag selects a range, double click a word (`wordSeparator` option), triple click a line; wrapped lines are joined without a newline.
 

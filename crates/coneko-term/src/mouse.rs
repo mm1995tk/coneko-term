@@ -41,7 +41,8 @@ pub enum MouseButton {
 }
 
 impl MouseButton {
-    fn is_wheel(self) -> bool {
+    /// ホイールのボタン（上・下・左・右）か。
+    pub fn is_wheel(self) -> bool {
         matches!(
             self,
             MouseButton::WheelUp
@@ -102,6 +103,23 @@ impl MouseEvent {
             ctrl: false,
         }
     }
+}
+
+/// ホイールの操作を端末がどう扱うか（[`Terminal::wheel_action`](crate::Terminal::wheel_action)・
+/// [`Terminal::report_wheel`](crate::Terminal::report_wheel)）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WheelAction {
+    /// マウスの報告が有効なので、ホイールのボタンとして報告する（送れない位置などで報告が 0 個でも、
+    /// ホイールの操作は端末が受け取ったものとして扱う）。
+    Report,
+    /// 代替画面でマウスの報告が無効なので、上下の矢印キー（DECCKM に従う従来の形式）を行の数だけ送る。
+    CursorKeys,
+    /// 主画面でマウスの報告が無効な縦の操作。端末は何も送らず、ホストが履歴の表示位置を動かす。
+    Scrollback,
+    /// 端末は何も送らず、ホストも扱わない（ブラウザーなどの既定の動きに任せる）。代替画面での横の操作と
+    /// Shift つきの操作、主画面での横の操作、ホイールでないボタン。
+    None,
 }
 
 /// `protocol` が、このイベントを報告するか。X10 は修飾キーを報告しないので、

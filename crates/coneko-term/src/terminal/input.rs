@@ -15,6 +15,8 @@
 //!   命令の実行。
 //! - [`mouse_report`] は、マウスの報告の公開 API（`Terminal::report_mouse` など）と、重複を見分ける印。
 //! - [`paste`] は、貼り付けの公開 API（`Terminal::paste`）。bracketed paste（DECSET 2004）に応じて囲む。
+//! - [`wheel_report`] は、ホイールの公開 API（`Terminal::wheel_action`・`Terminal::report_wheel`）。マウスの報告か、
+//!   代替画面の矢印キーかを決める。
 
 pub(super) mod key_report;
 #[cfg(test)]
@@ -22,3 +24,4 @@ mod keyboard_mouse_tests;
 pub(super) mod kitty_keyboard;
 pub(super) mod mouse_report;
 pub(super) mod paste;
+pub(super) mod wheel_report;
