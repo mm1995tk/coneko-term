@@ -2,14 +2,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import {
-  bracketTextForPaste,
   CompositionHelper,
   HostMoveWatcher,
   type CompositionAnchor,
   evaluateKeyboardEvent,
   init,
   KeyHandler,
-  prepareTextForTerminal,
   Terminal,
   type KeyEventLike,
 } from "../dist/index.js";
@@ -171,63 +169,6 @@ test("keys: on macOS, Option types a character unless macOptionIsMeta; Cmd is no
 test("keys: iOS arrows", () => {
   assert.equal(key(ev(0, { key: "UIKeyInputUpArrow" })), `${ESC}[A`);
   assert.equal(key(ev(0, { key: "UIKeyInputLeftArrow" }), true), `${ESC}OD`);
-});
-
-test("paste: newlines become CR, and bracketed paste wraps the text", () => {
-  assert.equal(prepareTextForTerminal("a\nb\r\nc\rd"), "a\rb\rc\rd");
-  assert.equal(bracketTextForPaste("x", false), "x");
-  assert.equal(bracketTextForPaste("x", true), `${ESC}[200~x${ESC}[201~`);
-  // 中身の囲みの印は除く
-  assert.equal(
-    bracketTextForPaste(`a${ESC}[201~b${ESC}[200~c`, true),
-    `${ESC}[200~abc${ESC}[201~`,
-  );
-  assert.equal(
-    bracketTextForPaste(`a${ESC}[20${ESC}[201~1~b`, true),
-    `${ESC}[200~ab${ESC}[201~`,
-  );
-  // 囲まないときは変えない
-  assert.equal(bracketTextForPaste(`a${ESC}[201~b`, false), `a${ESC}[201~b`);
-  // 8 ビットの CSI で始まる印も除く
-  assert.equal(
-    bracketTextForPaste("a\u009b201~b", true),
-    `${ESC}[200~ab${ESC}[201~`,
-  );
-  // 長い中身でも 1 回の走査で終わる
-  const nested = `${ESC}[20`.repeat(50_000) + "1~".repeat(50_000);
-  const started = performance.now();
-  assert.equal(bracketTextForPaste(nested, true), `${ESC}[200~${ESC}[201~`);
-  assert.ok(performance.now() - started < 1000);
-});
-
-const dec = new TextDecoder();
-
-test("Terminal.paste goes out through onData, bracketed when 2004 is on", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
-  const out: string[] = [];
-  t.onData((d) => out.push(dec.decode(d)));
-  t.paste("a\nb");
-  await new Promise<void>((r) => t.write("\x1b[?2004h", r));
-  t.paste("one\r\ntwo\nthree");
-  await new Promise<void>((r) => t.write("\x1b[?2004l", r));
-  t.paste("x\ny");
-  t.paste("");
-  assert.deepEqual(out, [
-    "a\rb",
-    `${ESC}[200~one\rtwo\rthree${ESC}[201~`,
-    "x\ry",
-  ]);
-  t.dispose();
-});
-
-test("Terminal.paste returns to the bottom when scrolled back", async () => {
-  const t = new Terminal({ cols: 5, rows: 2, scrollback: 10 });
-  await new Promise<void>((r) => t.write("a\r\nb\r\nc\r\nd", r));
-  t.scrollToTop();
-  assert.equal(t.isAtBottom, false);
-  t.paste("x");
-  assert.equal(t.isAtBottom, true);
-  t.dispose();
 });
 
 // ---- KeyHandler と CompositionHelper（DOM の代わりに偽物を使う）

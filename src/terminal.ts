@@ -16,7 +16,6 @@ import {
   type CompositionAnchor,
   type CompositionViewLike,
 } from "./input.js";
-import { bracketTextForPaste, prepareTextForTerminal } from "./keyboard.js";
 import {
   ANSI_NAMES,
   DEFAULT_THEME,
@@ -1064,7 +1063,7 @@ export class Terminal {
     return this.core.is_alt_screen();
   }
 
-  /** bracketed paste（2004）が有効か。`paste` が使う。 */
+  /** bracketed paste（2004）が有効か。 */
   get bracketedPaste(): boolean {
     return this.core.bracketed_paste();
   }
@@ -1338,13 +1337,15 @@ export class Terminal {
 
   /**
    * 貼り付ける。改行は `\r` にそろえ（xterm.js と同じ）、bracketed paste（2004）が有効なら
-   * `ESC [200~` と `ESC [201~` で囲んで、出口から出す。`paste` イベントも、これを呼ぶ。
+   * `ESC [200~` と `ESC [201~` で囲んで、出口から出す。囲むときは、中身にある囲みの印を除く。
+   * 変換は Rust 本体（`Terminal::paste`）がする。`paste` イベントも、これを呼ぶ。
    */
   paste(text: string): void {
     if (this.disposed) return;
-    this.sendUserInput(
-      bracketTextForPaste(prepareTextForTerminal(text), this.bracketedPaste),
-    );
+    if (this.core.paste(this.encoder.encode(text))) {
+      if (this.options.scrollOnUserInput !== false) this.scrollToBottom();
+      this.flush();
+    }
     if (this.textarea) this.textarea.value = "";
   }
 

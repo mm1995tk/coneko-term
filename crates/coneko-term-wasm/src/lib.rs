@@ -1164,6 +1164,15 @@ impl WasmTerminal {
         self.term.queue_output(bytes);
     }
 
+    /// 貼り付ける。`text` は UTF-8（正しくない並びは U+FFFD にする）。改行を CR にそろえ、
+    /// bracketed paste（2004）が有効なら囲んで、返事と同じ出口に入れる。出口に何か入れたら `true`。
+    ///
+    /// 文字列でなくバイト列で受けるのは、wasm-bindgen の文字列の受け渡しが ASCII を 1 字ずつ写し、
+    /// 長い貼り付けで `TextEncoder` より遅いため。
+    pub fn paste(&mut self, text: &[u8]) -> bool {
+        self.term.paste(&String::from_utf8_lossy(text))
+    }
+
     /// 色の問い合わせに返すテーマを変える。`ansi` は 16 色ぶんの RGB（48 バイト）。
     pub fn set_theme(&mut self, foreground: &[u8], background: &[u8], cursor: &[u8], ansi: &[u8]) {
         let rgb = |b: &[u8]| [b[0], b[1], b[2]];
