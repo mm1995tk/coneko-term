@@ -76,10 +76,10 @@ mod lines;
 
 use std::collections::HashSet;
 
-use super::modes::{self, AnsiMode, Mode, PrivateMode};
 use super::state;
 use super::Terminal;
 use crate::protocols::keyboard::flags::write_keyboard_push;
+use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
 use crate::protocols::mouse::{MouseEncoding, MouseProtocol};
 use crate::protocols::shell::prompt::{self, PromptMark};
 use crate::screen::Attrs;

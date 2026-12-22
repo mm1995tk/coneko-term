@@ -6,7 +6,8 @@ use crate::screen::{Feed, SizedBlock};
 use std::collections::VecDeque;
 
 /// 1 つのシーケンスがする仕事のうち、まだしていない分。字をたくさん書くシーケンス（REP・OSC 66）と、
-/// 行をたくさん送る画像の配置は、その場ではせずにここへ置き、書き込みの繰り返しが 1 歩ずつ進める。
+/// 行をたくさん送る画像の配置は、その場ではせずにここへ置き、書き込みの繰り返しが 1 歩ずつ進める。字の分は、
+/// 文字（[`crate::protocols::text`]）が返した書く字（REP の字と回数・OSC 66 の置き方）から作る。
 /// 残りがある間は、新しいバイトを読まない（だから、どこで区切っても最後の画面は同じになる）。
 #[derive(Debug)]
 pub(super) enum Pending {
@@ -34,14 +35,15 @@ impl State {
         };
         match pending {
             Pending::Repeat { ch, left } => {
-                self.text_writer().repeat(ch);
+                // REP の繰り返しの 1 字は、今までどおり、行に印を付けず、直前の字も変えない
+                self.screen.print(ch);
                 if left > 1 {
                     self.pending = Some(Pending::Repeat { ch, left: left - 1 });
                 }
             }
             Pending::Plain { text, at } => {
                 if let Some(c) = text[at..].chars().next() {
-                    self.text_writer().put(c);
+                    self.put(c);
                     let at = at + c.len_utf8();
                     if at < text.len() {
                         self.pending = Some(Pending::Plain { text, at });

@@ -4,7 +4,7 @@
 //! `kitty::UnderlineStyle`・`t416::ColourSpecification` を使う。
 //!
 //! - [`from_csi`] は CSI を SGR の命令にし、[`Attributes`] がパラメーターの並びを属性に読む。[`Attributes`] は
-//!   矩形の範囲の属性（DECCARA・DECRARA、[`super::super::screen_ops::rect`]）も使う。
+//!   端末（`crate::terminal`）の矩形の範囲の属性（DECCARA・DECRARA）も使う。
 //! - [`write_rendition`] は、画面の復元に使う属性を書き出す。
 //! - [`rendition`]・[`apply`] は、読んだ属性 1 つを、セルの属性（[`Attrs`]）に当てる。
 
@@ -312,7 +312,7 @@ fn read_underline_style(sub: Option<u32>) -> UnderlineStyle {
 ///
 /// 私用の印も中間バイトも無いものだけを受ける（`CSI > 4 m` の XTMODKEYS などは `None`）。
 #[inline]
-pub(in crate::terminal) fn from_csi<'a>(
+pub(crate) fn from_csi<'a>(
     params: &'a Params,
     intermediates: &[u8],
     marker: Option<u8>,
@@ -329,10 +329,7 @@ pub(in crate::terminal) fn from_csi<'a>(
 
 /// SGR。`attributes` を並べた順に書く。
 /// 色は `38;5;n`・`48;2;r;g;b` のように `;` で区切り、下線の形は `4:n`（1 本線は `4`）で書く。
-pub(in crate::terminal) fn write_rendition(
-    out: &mut Vec<u8>,
-    attributes: impl IntoIterator<Item = Attribute>,
-) {
+pub(crate) fn write_rendition(out: &mut Vec<u8>, attributes: impl IntoIterator<Item = Attribute>) {
     use ecma48::Sgr as S;
     let key = ControlSequence::Sgr.key();
     out.extend_from_slice(&[u8::from(C0::Esc), C1::Csi.esc_final()]);
@@ -439,7 +436,7 @@ fn write_colour_attribute(out: &mut Vec<u8>, set: u64, default: u64, colour: Col
 // ---- 字の属性（ペン）に当てる ----
 
 /// SGR。画面のペンだけを書く。
-pub(in crate::terminal) fn rendition(screen: &mut Screen, command: Command<'_>) {
+pub(crate) fn rendition(screen: &mut Screen, command: Command<'_>) {
     let mut pen = screen.pen;
     for a in command.attributes() {
         apply(&mut pen, a);
@@ -457,7 +454,7 @@ fn color(c: Colour) -> Color {
 }
 
 /// 下線の形をセルの下線の形にする。知らない形は 1 本線にする。
-pub(in crate::terminal) fn underline_style(s: UnderlineStyle) -> screen::UnderlineStyle {
+pub(crate) fn underline_style(s: UnderlineStyle) -> screen::UnderlineStyle {
     use UnderlineStyle as U;
     match s {
         U::None => screen::UnderlineStyle::None,
@@ -471,7 +468,7 @@ pub(in crate::terminal) fn underline_style(s: UnderlineStyle) -> screen::Underli
 
 /// 属性 1 つを `pen` に当てる。DECCARA はセルごとに呼ぶので、呼ぶ所に展開させる。
 #[inline]
-pub(in crate::terminal) fn apply(pen: &mut Attrs, a: Attribute) {
+pub(crate) fn apply(pen: &mut Attrs, a: Attribute) {
     match a {
         Attribute::Reset => *pen = Attrs::default(),
         Attribute::Bold => pen.flags.insert(AttrFlags::BOLD),

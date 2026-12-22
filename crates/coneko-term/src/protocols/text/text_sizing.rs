@@ -14,9 +14,8 @@ use terminal_control_functions::kitty::text_sizing::{
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
-use super::text_writer::LastChar;
+use super::print::LastChar;
 use crate::screen::{Align, SizedBlock, MAX_SCALE};
-use crate::terminal::pending::Pending;
 use unicode_width::UnicodeWidthStr;
 
 use crate::support::vt::osc;
@@ -149,7 +148,7 @@ impl<'a> Command<'a> {
 /// （`066` のような先頭が `0` の 2 桁以上のものも `None`）。中身が読めない形でも `Some` を返す
 /// （読めないことは [`Command::sized_text`] が表す）。
 #[inline]
-pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     match KittyOsc::try_from(osc::number(osc::split(data).0)?) {
         Ok(KittyOsc::TextSizing) => Some(Command {
             data,
@@ -161,7 +160,7 @@ pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Optio
 
 /// kitty の字の大きさ（`OSC 66 ; s=…:w=…[:n=…:d=…:v=…:h=…] ; 字 ST`）。分母が 0 なら、分数の倍率の
 /// キーは書かない。
-pub(in crate::terminal) fn write_sized_text(out: &mut Vec<u8>, text: &SizedText<'_>) {
+pub(crate) fn write_sized_text(out: &mut Vec<u8>, text: &SizedText<'_>) {
     osc::write_start(out);
     write_decimal(out, u64::from(u32::from(KittyOsc::TextSizing)));
     out.push(SEPARATOR);
@@ -192,9 +191,9 @@ pub(in crate::terminal) fn write_sized_text(out: &mut Vec<u8>, text: &SizedText<
     Terminator::St.write(out);
 }
 
-/// 読み取った結果。
+/// 字の置き方（[`layout`] が分けたもの、[`apply`] の出力）。端末が持ち越しに置き、1 つずつ書く。
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::terminal) enum Parsed {
+pub(crate) enum Parsed {
     /// ふつうの大きさ・幅の字（`s=1`、`w` なし、分数なし）。ふつうに書く。
     Plain(String),
     /// 複数のセルにまたがる字。左から順に書く。
@@ -218,7 +217,7 @@ fn horizontal(h: HorizontalAlignment) -> Align {
 }
 
 /// 読んだ字（[`Command::sized_text`]）を、置き方に分ける。
-pub(in crate::terminal) fn layout(sized: SizedText<'_>) -> Parsed {
+fn layout(sized: SizedText<'_>) -> Parsed {
     let SizedText {
         scale: s,
         width: w,
@@ -267,25 +266,15 @@ pub(in crate::terminal) fn layout(sized: SizedText<'_>) -> Parsed {
     Parsed::Blocks(blocks)
 }
 
-/// OSC 66。字はここでは書かず、持ち越し（`pending`）に置く（書き込みの繰り返しが 1 つずつ書く）。
-/// 大きさを変えた字が空なら、直前の字（`last`）を忘れる。
-pub(in crate::terminal) fn osc(
-    pending: &mut Option<Pending>,
-    last: &mut LastChar,
-    command: Command<'_>,
-) {
-    match command.sized_text().map(layout) {
-        Some(Parsed::Plain(text)) => {
-            *pending = Some(Pending::Plain { text, at: 0 });
+/// OSC 66。字はここでは書かず、書く字を置き方ごとに返す（端末が持ち越しに置き、1 つずつ書く）。
+/// 大きさを変えた字が空なら、直前の字（`last`）を忘れて `None` を返す。読めない命令も `None`。
+pub(crate) fn apply(last: &mut LastChar, command: Command<'_>) -> Option<Parsed> {
+    match command.sized_text().map(layout)? {
+        Parsed::Blocks(blocks) if blocks.is_empty() => {
+            last.forget();
+            None
         }
-        Some(Parsed::Blocks(blocks)) => {
-            if blocks.is_empty() {
-                last.forget();
-            } else {
-                *pending = Some(Pending::Blocks(blocks.into()));
-            }
-        }
-        None => {}
+        parsed => Some(parsed),
     }
 }
 

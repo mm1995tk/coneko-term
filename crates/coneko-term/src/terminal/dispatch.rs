@@ -20,9 +20,9 @@
 //!
 //! [`super::Terminal::write`] → 書き込みの繰り返し（1 歩ごとに、持ち越しがあれば先に進める）→
 //! 1 バイト読む（仕事量 1・返答の枠 1）→ `Decoder::advance_byte` → パーサーの `print` →
-//! `Command::Print('A')` → [`Handler::command`] → [`print::print`]（文字集合 `charsets` を読んで置き換え）→
-//! `TextWriter::put`（画面・シェルの入力の状態・直前の字だけを借りる）→ 画面。字を書いた仕事量は画面が
-//! 持ち、書き込みの繰り返しが回収してから予算を見る。
+//! `Command::Print('A')` → [`Handler::command`] → `State::print` → [`print::print`]（文字集合 `charsets` を読んで
+//! 置き換え、画面に書き、直前の字を覚える）→ シェルが入力を受けている間なら行に印を付ける。字を書いた仕事量は
+//! 画面が持ち、書き込みの繰り返しが回収してから予算を見る。
 //!
 //! # 例 2: 行の消去 `CSI K`
 //!
@@ -33,16 +33,19 @@
 //! 繰り返しが回収する。
 
 use super::decode::{Command, Handler, Raw};
+use super::desktop;
+use super::pending::Pending;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
-use super::state::{self, forward_osc, push_program_status, sink, text_writer, State};
-use super::text::{print, sgr, text_sizing};
+use super::state::{self, forward_osc, push_program_status, sink, State};
 use super::transfer;
-use super::window::{self, pointer_shape, title};
-use super::{modes, report};
 use crate::protocols::color::{self, stack::Syntax};
 use crate::protocols::keyboard;
+use crate::protocols::modes::{self, Output as ModeOutput};
+use crate::protocols::report;
 use crate::protocols::shell::program_status::{self, Output as ProgramStatusOutput};
 use crate::protocols::shell::prompt::{self, Command as Prompt};
+use crate::protocols::text::text_sizing::{self, Parsed};
+use crate::protocols::text::{print, sgr};
 use crate::support::work;
 
 /// OSC 133 の番号。
@@ -57,7 +60,7 @@ impl Handler for State {
     fn command(&mut self, command: Command<'_>) {
         match command {
             // 1. 字
-            Command::Print(c) => print::print(&self.charsets, text_writer!(self), c),
+            Command::Print(c) => self.print(c),
 
             // 2. 制御・ESC・CSI・APC
             // 型を割り当てていない C0 の制御は、仕事量を数えるだけ。
@@ -92,7 +95,12 @@ impl Handler for State {
             }
             Command::Repeat(c) => {
                 self.charge(work::DISPATCH);
-                print::repeat(&self.last_char, &mut self.pending, c);
+                if let Some(r) = print::repeat(&self.last_char, c) {
+                    self.pending = Some(Pending::Repeat {
+                        ch: r.ch,
+                        left: r.count,
+                    });
+                }
             }
             Command::Terminal(c) => {
                 self.charge(work::DISPATCH);
@@ -105,7 +113,8 @@ impl Handler for State {
             }
             Command::Report(c) => {
                 self.charge(work::DISPATCH);
-                report::report(&self.screen, &self.modes, sink!(self), c);
+                let reply = report::apply(&self.screen, &self.modes, c);
+                sink!(self).reply_with(|out| reply.write(out));
             }
             Command::Rendition(c) => {
                 self.charge(work::DISPATCH);
@@ -123,13 +132,7 @@ impl Handler for State {
             }
             Command::Mode(c) => {
                 self.charge(work::DISPATCH);
-                modes::ModeSwitch {
-                    screen: &mut self.screen,
-                    modes: &mut self.modes,
-                    saved_modes: &mut self.saved_modes,
-                    charsets: &mut self.charsets,
-                }
-                .mode(c);
+                self.switch_modes(c);
             }
             Command::MultiCursor(c) => {
                 self.charge(work::DISPATCH);
@@ -193,23 +196,33 @@ impl Handler for State {
             }
             Command::Notification(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    window::notification_osc(&mut self.notifications, &mut self.outbox, c);
+                    desktop::notification_osc(&mut self.notifications, &mut self.outbox, c);
                 }
             }
             Command::Title(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    title::title(&mut self.outbox, c);
+                    desktop::title_osc(&mut self.outbox, c);
                 }
             }
             Command::PointerShape(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
                     let alt = self.screen.is_alt_screen();
-                    pointer_shape::osc(&mut self.pointer_shapes, alt, sink!(self), c);
+                    if let Some(reply) = self.pointer_shapes.apply(alt, c) {
+                        sink!(self).reply_with(|out| reply.write(out));
+                    }
                 }
             }
             Command::TextSizing(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    text_sizing::osc(&mut self.pending, &mut self.last_char, c);
+                    match text_sizing::apply(&mut self.last_char, c) {
+                        Some(Parsed::Plain(text)) => {
+                            self.pending = Some(Pending::Plain { text, at: 0 })
+                        }
+                        Some(Parsed::Blocks(blocks)) => {
+                            self.pending = Some(Pending::Blocks(blocks.into()))
+                        }
+                        None => {}
+                    }
                 }
             }
             Command::ProgramStatus(c) => {
@@ -255,6 +268,26 @@ impl Handler for State {
 }
 
 impl State {
+    /// SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM。モードの切り替えは、並べたモードの順に、
+    /// モード（[`modes::Switch::step`]）が返したカーソルの操作と交互に進める（カーソルの保存は文字集合も保存する）。
+    fn switch_modes(&mut self, command: modes::Command<'_>) {
+        let mut switch = modes::apply(
+            &mut self.modes,
+            &mut self.saved_modes,
+            &self.screen,
+            command,
+        );
+        while let Some(out) = switch.step(&mut self.modes, &mut self.screen) {
+            match out {
+                ModeOutput::Home => cursor::home_cursor(&mut self.screen, &self.modes),
+                ModeOutput::Save => cursor::save_cursor(&mut self.screen, &mut self.charsets),
+                ModeOutput::Restore => {
+                    cursor::restore_cursor(&mut self.screen, &mut self.charsets, &self.modes)
+                }
+            }
+        }
+    }
+
     /// OSC の命令の入口。シーケンス 1 回分と中身の長さ `len` の分の仕事量を足し、呼ぶ側が番号 `number` を
     /// 登録していれば `text` を転送して偽を返す。偽なら、命令の操作は呼ばない。
     #[inline(always)]

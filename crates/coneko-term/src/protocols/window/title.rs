@@ -1,15 +1,13 @@
 //! 窓の題名とアイコンの名前（xterm の OSC 0・1・2）: 命令の読み取りと、その実行。
 //!
-//! 番号の定義は `terminal-control-functions` の `xterm` のものを使う。題名は状態を持たない。実行は、名前の
-//! バイト列を文字列にして（UTF-8 でない字は置き換える）、出口にイベントを入れるだけ。窓の題名を変えることは
-//! 呼ぶ側がする。
+//! 番号の定義は `terminal-control-functions` の `xterm` のものを使う。題名は状態を持たない。実行（[`apply`]）は、
+//! 名前のバイト列を文字列にして（UTF-8 でない字は置き換える）、変わった名前を返すだけ。イベントにするのは端末、
+//! 窓の題名を変えることは呼ぶ側がする。
 
 use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
 
 use crate::support::vt::osc;
 use crate::support::vt::osc::Terminator;
-use crate::terminal::outbox::Outbox;
-use crate::terminal::Event;
 
 /// どの名前を変えるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +77,7 @@ impl<'a> Command<'a> {
 /// OSC の中身を題名の命令にする。Ps（最初の `;` の前）がちょうど 0・1・2 でなければ `None`
 /// （`02` のような先頭が `0` の 2 桁以上のものも `None`）。
 #[inline]
-pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let function = match XtermOsc::try_from(osc::number(osc::split(data).0)?).ok()? {
         XtermOsc::IconNameAndWindowTitle => Function::IconNameAndWindowTitle,
         XtermOsc::IconName => Function::IconName,
@@ -95,20 +93,33 @@ pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Optio
 
 // ---- 実行 ----
 
-/// OSC 0・1・2。
-pub(in crate::terminal) fn title(outbox: &mut Outbox, command: Command<'_>) {
-    let Some(name) = command.title() else {
-        return;
-    };
-    let text = || String::from_utf8_lossy(name).into_owned();
-    match command.function() {
-        Function::IconNameAndWindowTitle => {
-            outbox.push_event(Event::IconName(text()));
-            outbox.push_event(Event::Title(text()));
-        }
-        Function::IconName => outbox.push_event(Event::IconName(text())),
-        Function::WindowTitle => outbox.push_event(Event::Title(text())),
-    }
+/// 変わった名前（[`apply`] の出力）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Output {
+    /// アイコンの名前（OSC 0・1）。
+    pub(crate) icon_name: Option<String>,
+    /// 窓の題名（OSC 0・2）。
+    pub(crate) window_title: Option<String>,
+}
+
+/// OSC 0・1・2。名前が無ければ（`;` が無ければ）`None`。
+pub(crate) fn apply(command: Command<'_>) -> Option<Output> {
+    let name = command.title()?;
+    let text = || Some(String::from_utf8_lossy(name).into_owned());
+    Some(match command.function() {
+        Function::IconNameAndWindowTitle => Output {
+            icon_name: text(),
+            window_title: text(),
+        },
+        Function::IconName => Output {
+            icon_name: text(),
+            window_title: None,
+        },
+        Function::WindowTitle => Output {
+            icon_name: None,
+            window_title: text(),
+        },
+    })
 }
 
 #[cfg(test)]

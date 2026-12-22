@@ -125,7 +125,7 @@ impl Buffer {
 #[cfg(test)]
 mod tests {
     //! 字を 1 つ書く処理（[`super::super::print`]）を `Buffer` の上で確かめる。端末の命令から通した検査は
-    //! `crate::screen` と `crate::terminal::text` の検査にあり、ここではそこで見ていない、触った行の印
+    //! `crate::screen` と `crate::protocols::text` の検査にあり、ここではそこで見ていない、触った行の印
     //! （dirty）・仕事量・右端で広がる字・大きさの変更の後のセルとカーソルを見る。
 
     use super::super::*;

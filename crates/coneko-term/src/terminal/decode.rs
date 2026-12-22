@@ -27,14 +27,15 @@
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
-use super::text::{charsets, print, sgr, text_sizing};
-use super::window::{pointer_shape, title};
-use super::{modes, report, state};
+use super::state;
 use crate::protocols::color;
 use crate::protocols::graphics::protocol as graphics;
 use crate::protocols::keyboard;
 use crate::protocols::notification;
 use crate::protocols::shell::{program_status, prompt};
+use crate::protocols::text::{charsets, print, sgr, text_sizing};
+use crate::protocols::window::{pointer_shape, title};
+use crate::protocols::{modes, report};
 use crate::support::vt::parser::{Params, Parser, Perform};
 use crate::{clipboard, dnd, file_transfer};
 
@@ -466,17 +467,23 @@ pub(crate) mod testing {
     use crate::protocols::color;
     use crate::protocols::color::stack::Function as StackFunction;
     use crate::protocols::keyboard;
+    use crate::protocols::modes::{self, Keypad, Kind, Mode};
+    use crate::protocols::report::Query;
     use crate::protocols::shell::prompt::PromptMark;
+    use crate::protocols::text::charsets;
+    use crate::protocols::text::sgr::Attribute;
     use crate::support::vt::osc::Terminator;
     use crate::support::vt::parser::Params;
-    use crate::terminal::modes::{self, Keypad, Kind, Mode};
-    use crate::terminal::report::Query;
     use crate::terminal::screen_ops::cursor::{self, Appearance, Motion};
     use crate::terminal::screen_ops::{erase, lines, multi_cursor, rect, tab};
     use crate::terminal::state;
-    use crate::terminal::text::charsets;
-    use crate::terminal::text::sgr::Attribute;
     use terminal_control_functions::ecma48::ControlSequence;
+
+    /// 端末の中の命令（カーソル・スクロール範囲・端末そのもの）の型。機能（`crate::protocols`）のテストが、
+    /// 自分の命令と並べて読んだ結果の期待値に書く。
+    pub(crate) use crate::terminal::screen_ops::cursor::Command as CursorCommand;
+    pub(crate) use crate::terminal::screen_ops::lines::{Region, ScrollFunction};
+    pub(crate) use crate::terminal::state::Command as TerminalCommand;
 
     /// 命令が借用している引数や本文をコピーし、次の入力を処理した後でも命令列を比較できるようにする。
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1071,9 +1078,9 @@ mod tests {
         TabOp,
     };
     use super::*;
-    use crate::terminal::modes::{Keypad, Kind};
+    use crate::protocols::modes::{Keypad, Kind};
+    use crate::protocols::text::charsets::{Designation, GraphicSet, LockingShift};
     use crate::terminal::screen_ops::erase::Function;
-    use crate::terminal::text::charsets::{Designation, GraphicSet, LockingShift};
     use terminal_control_functions::dec::{self, EscFinal};
     use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
     use terminal_control_functions::{kitty, xterm};
@@ -1717,10 +1724,10 @@ mod tests {
         //! 動きは変えない。
 
         use crate::protocols::graphics::protocol::Request;
+        use crate::protocols::modes;
+        use crate::protocols::window::pointer_shape;
         use crate::terminal::decode::{Command, Decoder, Handler};
-        use crate::terminal::modes;
         use crate::terminal::screen_ops::rect;
-        use crate::terminal::window::pointer_shape;
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
         use terminal_control_functions::kitty::graphics::DisplayKey;

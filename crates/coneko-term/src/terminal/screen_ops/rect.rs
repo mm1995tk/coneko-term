@@ -6,13 +6,13 @@
 //! 書かれたまま読み分ける。実行は範囲を画面に当て（原点モード・スクロール範囲・画面の大きさ）、DECRARA で
 //! どの属性を反転するかを決める。
 
+use crate::protocols::text::sgr::{self, Attribute, Attributes, ColourRule};
 use crate::screen::Screen;
 use crate::screen::{AttrFlags, Attrs, UnderlineStyle};
 use crate::support::vt::parser::Params;
 use crate::support::vt::sequence::{first_param, param, single_intermediate};
 use crate::support::work;
 use crate::support::work::WorkMeter;
-use crate::terminal::text::sgr::{self, Attribute, Attributes, ColourRule};
 use crate::terminal::Modes;
 use terminal_control_functions::dec::{AttributeChangeExtent, ControlSequence};
 use terminal_control_functions::ecma48::CsiKey;
@@ -244,9 +244,9 @@ fn toggle_underline(attrs: &mut Attrs, style: sgr::UnderlineStyle) {
 
 #[cfg(test)]
 mod tests {
+    use crate::protocols::text::sgr::Attribute;
     use crate::terminal::decode::testing::{decode_all_splits, ps, raw_csi, Ev, RectOp};
     use crate::terminal::screen_ops::rect;
-    use crate::terminal::text::sgr::Attribute;
 
     /// 矩形の座標と後続の属性を分け、変更と反転で異なる属性の解釈を選ぶ。
     /// 未対応の組み合わせは生の CSI に戻す。
