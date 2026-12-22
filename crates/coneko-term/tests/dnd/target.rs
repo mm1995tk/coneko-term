@@ -1,8 +1,9 @@
 //! ドロップを受ける側の状態遷移の検査。端末にパケットを書き、`drop_*` のメソッドを呼んで、
 //! 出たバイト列・イベント・`drop_accepting` などの状態を見る。パケットは分けて送らない（`m=1` を含まない）。
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use coneko_term::terminal::*;
-use coneko_term::vt::base64;
 use coneko_term::Event;
 
 /// 端末と、受ける側の操作。
@@ -89,7 +90,7 @@ impl H {
 const PENDING_LIMIT: usize = 64;
 
 fn b64(s: &[u8]) -> String {
-    base64::encode(s)
+    BASE64.encode(s)
 }
 
 fn loc(x: i32, y: i32) -> DndLocation {

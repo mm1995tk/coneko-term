@@ -175,7 +175,7 @@ The crate `coneko-term-codec` (the conversion between terminal bytes and typed c
 | v0.3 | v0.4 |
 | --- | --- |
 | `coneko_term_codec::support::parser::{Parser, Perform, Params, ParamsIter, MAX_PARAMS, MAX_INTERMEDIATES, DEFAULT_MAX_STRING_LEN}` | `coneko_term::vt::parser::{…}`. The names and the behavior are the same |
-| `coneko_term_codec::support::base64::{encode, decode, decode_unpadded, decode_chunked, Base64Decoder}` <!-- base64: pending --> | `coneko_term::vt::base64::{…}`. The names and the behavior are the same |
+| `coneko_term_codec::support::base64::{encode, decode, decode_unpadded, decode_chunked, Base64Decoder}` | No longer public. Use a Base64 crate such as `base64` (standard alphabet; `encode` adds padding) |
 | `coneko_term_codec::command::input::keyboard::{DISAMBIGUATE_ESCAPE_CODES, REPORT_EVENT_TYPES, REPORT_ALTERNATE_KEYS, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_ASSOCIATED_TEXT, SetMode}` | `terminal_control_functions::kitty::keyboard::{…}` (add `terminal-control-functions` as a dependency). `coneko-term-codec` only re-exported these values. For the flags a terminal has now, use `Terminal::keyboard_flags()` |
 | `coneko_term_codec::command::input::paste::write(out, text, bracketed)` | `Terminal::paste(text)`. The terminal decides from its own mode (`CSI ? 2004 h`) whether to bracket the text, and puts the bytes in the outlet of `Terminal::take_output` |
 

@@ -6,10 +6,11 @@
 //! 端末への入力から呼ぶ側の答えまでを通さないと検査できないものに限る。各テストの頭のコメントに、
 //! ここに置く理由を書く。
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use coneko_term::terminal::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWriteError,
 };
-use coneko_term::vt::base64;
 use coneko_term::{Event, Terminal};
 
 fn term() -> Terminal {
@@ -22,7 +23,7 @@ fn events(t: &mut Terminal, input: &str) -> Vec<Event> {
 }
 
 fn b64(s: &str) -> String {
-    base64::encode(s.as_bytes())
+    BASE64.encode(s.as_bytes())
 }
 
 fn text(data: &[u8]) -> ClipboardItem {
