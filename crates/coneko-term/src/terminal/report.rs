@@ -3,7 +3,7 @@
 //! 値の定義は `terminal-control-functions` の `ecma48` と `dec` のものを使う。返答に入れる値（名乗る属性、
 //! カーソルの位置、モードの状態）をここで決めて [`Reply`] に入れ、返答の残り枠
 //! （[`Sink::reply_with`]）に通す。色の積み上げ（`CSI #` の 3 つ、OSC 30001・30101）は
-//! [`super::color::stack`] が受け持つ。
+//! [`crate::color::stack`] が受け持つ。
 
 pub use terminal_control_functions::dec::ModeStatus;
 pub use terminal_control_functions::ecma48::DeviceStatus;

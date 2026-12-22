@@ -237,7 +237,7 @@ fn control_target(key: &[u8]) -> Option<Target> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::color::from_osc;
+    use crate::color::from_osc;
 
     /// OSC の中身（BEL で終わったもの）を読んだ要求の並び。
     fn requests(data: &[u8]) -> Vec<Request<'_>> {

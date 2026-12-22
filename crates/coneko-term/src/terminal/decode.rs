@@ -26,15 +26,16 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
-use super::color;
 use super::input::kitty_keyboard;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
-use super::shell::{program_status, prompt};
 use super::text::{charsets, print, sgr, text_sizing};
 use super::transfer::{clipboard, dnd, file_transfer};
-use super::window::{notification, pointer_shape, title};
+use super::window::{pointer_shape, title};
 use super::{modes, report, state};
+use crate::color;
 use crate::graphics::protocol as graphics;
+use crate::notification;
+use crate::shell::{program_status, prompt};
 use crate::support::vt::parser::{Params, Parser, Perform};
 
 /// パーサーが分けた命令 1 つ。
@@ -462,16 +463,16 @@ fn apc(data: &[u8]) -> Command<'_> {
 #[cfg(test)]
 pub(crate) mod testing {
     use super::{Command, Decoder, Handler, Raw};
+    use crate::color;
+    use crate::color::stack::Function as StackFunction;
+    use crate::shell::prompt::PromptMark;
     use crate::support::vt::osc::Terminator;
     use crate::support::vt::parser::Params;
-    use crate::terminal::color;
-    use crate::terminal::color::stack::Function as StackFunction;
     use crate::terminal::input::kitty_keyboard;
     use crate::terminal::modes::{self, Keypad, Kind, Mode};
     use crate::terminal::report::Query;
     use crate::terminal::screen_ops::cursor::{self, Appearance, Motion};
     use crate::terminal::screen_ops::{erase, lines, multi_cursor, rect, tab};
-    use crate::terminal::shell::prompt::PromptMark;
     use crate::terminal::state;
     use crate::terminal::text::charsets;
     use crate::terminal::text::sgr::Attribute;

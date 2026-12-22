@@ -1,13 +1,14 @@
-//! kitty の desktop notifications（OSC 99）: 命令の読み取りと返答の書き出し、通知の組み立てとイベント。
+//! 通知: kitty の desktop notifications（OSC 99）の命令の読み取りと返答の書き出し、通知の組み立て。
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/desktop-notifications/>
 //!
 //! キー・値・区切りの定義は `terminal-control-functions` の `kitty::notification` のものを使う。
 //!
-//! 1 つの OSC（通知の塊 1 つ）を読んで値にすること（[`Command::chunk`]）と、base64 を戻した後の中身を読むこと
-//! （[`buttons`]）と、PTY へ返す返事のバイト列を書くことに加えて、読んだ塊を組み立ててイベント
-//! （[`crate::Event::Notification`] など）にするところまでを行う。OS の通知を出すことと、アイコンの画像
-//! （`p=icon`）の読み込みはしない。
+//! 1 つの OSC（通知の塊 1 つ）を読んで値にすること（`Command::chunk`）と、base64 を戻した後の中身を読むこと
+//! （`buttons`）と、PTY へ返す返事のバイト列を書くことに加えて、読んだ塊を組み立てて、外へ知らせるもの
+//! （`Output`）を返すところまでを行う。それをイベント（[`crate::Event::Notification`] など）にすることと、
+//! 呼ぶ側の答え（[`crate::Terminal::notification_activated`] など）を出口に入れることは端末（`crate::terminal`）が
+//! する。OS の通知を出すことと、アイコンの画像（`p=icon`）の読み込みはしない。
 //!
 //! - `d=0` で分けて送られた通知は、`d=1`（既定）の塊が来たところで 1 つにそろえる。題名（`p=title`）
 //!   と本文（`p=body`）とボタン（`p=buttons`）は別々に溜める。`i` が同じ塊は同じ通知。`i` が無い塊は
@@ -30,9 +31,6 @@ use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 use crate::support::vt::base64;
 use crate::support::vt::osc;
 use crate::support::vt::osc::Terminator;
-use crate::terminal::outbox::Outbox;
-use crate::terminal::Event;
-use crate::terminal::Terminal;
 /// `p` の値（[`Chunk::payload_type`]）。
 use terminal_control_functions::kitty::notification::PayloadType;
 
@@ -118,7 +116,7 @@ pub struct NotificationSupport {
 
 /// 通知の OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Command<'a> {
+pub(crate) struct Command<'a> {
     data: &'a [u8],
     terminator: Terminator,
 }
@@ -162,7 +160,7 @@ impl<'a> Command<'a> {
 
 /// 通知の塊 1 つ（`メタデータ ; ペイロード`）。同じキーが何度もあれば、後のものを読む（`t`・`n` は全部）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Chunk<'a> {
+pub(crate) struct Chunk<'a> {
     meta: &'a str,
     /// `i`（無ければ空）。字は確かめてある。
     pub id: &'a str,
@@ -324,7 +322,7 @@ fn reply_id(id: &str) -> Option<&str> {
 
 /// 通知が押されたことの返答を書く。`button` はボタンを押したときの番号（1 始まり）。`i=` の無い通知には、
 /// 仕様どおり `i=0` で返す。`id` に使えない字があれば何も書かない。
-pub(in crate::terminal) fn write_activated(out: &mut Vec<u8>, id: &str, button: Option<u32>) {
+fn write_activated(out: &mut Vec<u8>, id: &str, button: Option<u32>) {
     let Some(id) = reply_id(id) else { return };
     write_head(out);
     let _ = write!(
@@ -341,7 +339,7 @@ pub(in crate::terminal) fn write_activated(out: &mut Vec<u8>, id: &str, button: 
 }
 
 /// 通知が閉じられたことの返答（`c=1` の通知にだけ送る）を書く。`id` に使えない字があれば何も書かない。
-pub(in crate::terminal) fn write_closed(out: &mut Vec<u8>, id: &str) {
+fn write_closed(out: &mut Vec<u8>, id: &str) {
     let Some(id) = reply_id(id) else { return };
     write_head(out);
     let kv = KEY_VALUE_SEPARATOR as char;
@@ -404,7 +402,7 @@ fn list<T: AsRef<str>>(key: MetadataKey, items: &[T]) -> Option<String> {
 }
 
 /// `p=?` への返事を書く。`id` に使えない字があれば何も書かない。
-pub(in crate::terminal) fn write_query_reply(out: &mut Vec<u8>, id: &str, s: &NotificationSupport) {
+fn write_query_reply(out: &mut Vec<u8>, id: &str, s: &NotificationSupport) {
     if !is_valid_id(id) {
         return;
     }
@@ -439,11 +437,7 @@ pub(in crate::terminal) fn write_query_reply(out: &mut Vec<u8>, id: &str, s: &No
 
 /// `p=alive` への返事を書く。`ids` はまだ生きている通知の `i`（使えない字のあるものは書かない）。`id` に
 /// 使えない字があれば何も書かない。
-pub(in crate::terminal) fn write_alive_reply<S: AsRef<str>>(
-    out: &mut Vec<u8>,
-    id: &str,
-    ids: &[S],
-) {
+fn write_alive_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str, ids: &[S]) {
     if !is_valid_id(id) {
         return;
     }
@@ -460,7 +454,7 @@ pub(in crate::terminal) fn write_alive_reply<S: AsRef<str>>(
 /// OSC の中身を通知の命令にする。Ps（最初の `;` の前）がちょうど `99` でなければ `None`（`099` などは扱わない）。
 /// 中身が読めない形でも `Some` を返す（[`Command::chunk`] が `None`）。
 #[inline]
-pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
     match KittyOsc::try_from(number) {
         Ok(KittyOsc::Notification) => Some(Command {
@@ -517,7 +511,7 @@ pub struct Notification {
 
 /// OSC 99 のうち、外へ知らせるもの。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::terminal) enum Output {
+pub(crate) enum Output {
     Notification(Box<Notification>),
     Close(String),
     Query(String),
@@ -548,18 +542,18 @@ struct Pending {
 
 /// 組み立て中の通知の置き場。
 #[derive(Debug, Default)]
-pub(in crate::terminal) struct Notifications {
+pub(crate) struct Notifications {
     pending: Vec<Pending>,
 }
 
 impl Notifications {
     /// 組み立て中のものを捨てる。
-    pub(in crate::terminal) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.pending.clear();
     }
 
     /// OSC 99 を 1 つ処理する。
-    pub(in crate::terminal) fn command(&mut self, command: Command<'_>) -> Option<Output> {
+    pub(crate) fn command(&mut self, command: Command<'_>) -> Option<Output> {
         let chunk = command.chunk()?;
         let part = match chunk.payload_type {
             PayloadType::Title => Part::Title,
@@ -694,72 +688,31 @@ impl Pending {
 
 /// 通知が押された。`button` はボタンを押したときの番号（1 始まり）。
 /// `i=` の無い通知には、仕様どおり `i=0` で返す。
-pub(in crate::terminal) fn activated(id: &str, button: Option<u32>) -> Vec<u8> {
+pub(crate) fn activated(id: &str, button: Option<u32>) -> Vec<u8> {
     let mut out = Vec::new();
     write_activated(&mut out, id, button);
     out
 }
 
 /// 通知が閉じられた（`c=1` の通知にだけ送る）。
-pub(in crate::terminal) fn closed(id: &str) -> Vec<u8> {
+pub(crate) fn closed(id: &str) -> Vec<u8> {
     let mut out = Vec::new();
     write_closed(&mut out, id);
     out
 }
 
 /// `p=?` への返事。
-pub(in crate::terminal) fn query_reply(id: &str, s: &NotificationSupport) -> Vec<u8> {
+pub(crate) fn query_reply(id: &str, s: &NotificationSupport) -> Vec<u8> {
     let mut out = Vec::new();
     write_query_reply(&mut out, id, s);
     out
 }
 
 /// `p=alive` への返事。`ids` はまだ生きている通知の `i`。
-pub(in crate::terminal) fn alive_reply(id: &str, ids: &[String]) -> Vec<u8> {
+pub(crate) fn alive_reply(id: &str, ids: &[String]) -> Vec<u8> {
     let mut out = Vec::new();
     write_alive_reply(&mut out, id, ids);
     out
-}
-
-/// OSC 99。そろった通知と、閉じる・問い合わせの頼みをイベントにする。
-pub(in crate::terminal) fn osc(
-    notifications: &mut Notifications,
-    outbox: &mut Outbox,
-    command: Command<'_>,
-) {
-    let ev = match notifications.command(command) {
-        Some(Output::Notification(n)) => Event::Notification(n),
-        Some(Output::Close(id)) => Event::NotificationClose { id },
-        Some(Output::Query(id)) => Event::NotificationQuery { id },
-        Some(Output::Alive(id)) => Event::NotificationAlive { id },
-        None => return,
-    };
-    outbox.push_event(ev);
-}
-
-// ---- 呼ぶ側の API（通知への答え）----
-
-impl Terminal {
-    /// 通知（OSC 99）が押されたことを、アプリケーションへ返す。`button` はボタンの番号（1 始まり）。
-    /// 通知の `a` に `report` があるときだけ送ること。`i=` の無い通知には `i=0` で返す（仕様）。
-    pub fn notification_activated(&mut self, id: &str, button: Option<u32>) {
-        self.queue_output(&activated(id, button));
-    }
-
-    /// 通知が閉じられたことを、アプリケーションへ返す。通知の `c=1` のときだけ送ること。
-    pub fn notification_closed(&mut self, id: &str) {
-        self.queue_output(&closed(id));
-    }
-
-    /// `p=?` の問い合わせ（[`Event::NotificationQuery`]）に答える。
-    pub fn notification_query_reply(&mut self, id: &str, support: &NotificationSupport) {
-        self.queue_output(&query_reply(id, support));
-    }
-
-    /// `p=alive` の問い合わせ（[`Event::NotificationAlive`]）に答える。`ids` は生きている通知の `i=`。
-    pub fn notification_alive_reply(&mut self, id: &str, ids: &[String]) {
-        self.queue_output(&alive_reply(id, ids));
-    }
 }
 
 #[cfg(test)]

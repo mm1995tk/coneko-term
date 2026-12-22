@@ -55,6 +55,12 @@ pub mod urls;
 
 pub mod graphics;
 
+pub mod notification;
+
+pub mod color;
+
+pub mod shell;
+
 pub mod terminal;
 
 mod support;
