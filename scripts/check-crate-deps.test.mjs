@@ -146,6 +146,12 @@ test("本体 → 規格定義 は通る", () => {
 const VT_FILE = "src/vt/probe/extra.rs";
 const VT_AT = `${CORE}/${VT_FILE}:`;
 
+// 試しのファイルを書く。ファイルが 1 つだけのフォルダーは置き方の検査で別に落ちるので、隣に空のファイルも置く
+function writeVt(dir, text) {
+  writeCore(dir, VT_FILE, text);
+  writeCore(dir, "src/vt/probe/other.rs", "");
+}
+
 test("vt → 端末（crate::terminal、今あるファイル）", () => {
   const dir = workspace();
   appendCore(dir, "src/vt/sequence.rs", "\nuse crate::terminal::Terminal;\n");
@@ -154,19 +160,19 @@ test("vt → 端末（crate::terminal、今あるファイル）", () => {
 
 test("vt → キー入力（crate::keyboard）", () => {
   const dir = workspace();
-  writeCore(dir, VT_FILE, "\nuse crate::keyboard::KeyEvent;\n");
+  writeVt(dir, "\nuse crate::keyboard::KeyEvent;\n");
   assertModuleFails(dir, VT_AT, "crate::keyboard を使っている");
 });
 
 test("vt → 画面（crate::screen、関数の中）", () => {
   const dir = workspace();
-  writeCore(dir, VT_FILE, "\nfn f() -> usize { crate::screen::Screen::new(1, 1).rows() }\n");
+  writeVt(dir, "\nfn f() -> usize { crate::screen::Screen::new(1, 1).rows() }\n");
   assertModuleFails(dir, VT_AT, "crate::screen を使っている");
 });
 
 test("vt → crate::{...} のまとめた書き方", () => {
   const dir = workspace();
-  writeCore(dir, VT_FILE, "\nuse crate::{vt, keyboard};\n");
+  writeVt(dir, "\nuse crate::{vt, keyboard};\n");
   assertModuleFails(dir, VT_AT, "crate::{...}");
 });
 
@@ -179,15 +185,14 @@ test("vt → 端末（super:: で上がる）", () => {
 test("vt → super:: で vt の外へ（深いファイルから）", () => {
   const dir = workspace();
   // vt/probe/extra.rs は 3 段目なので、super:: を 3 回たどると crate の根に着く
-  writeCore(dir, VT_FILE, "\nuse super::super::super::terminal;\n");
+  writeVt(dir, "\nuse super::super::super::terminal;\n");
   assertModuleFails(dir, VT_AT, "super:: で vt の外へ出ている");
 });
 
 test("vt → vt の中・コメント・文字列 は通る", () => {
   const dir = workspace();
-  writeCore(
+  writeVt(
     dir,
-    VT_FILE,
     '\n// crate::terminal\n/* crate::screen /* 入れ子 */ crate::screen */\nconst _S: &str = "crate::terminal";\nconst _R: &str = r#"crate::screen "x""#;\nconst _C: char = \'"\';\nuse super::super::sequence as _sequence;\nuse crate::vt::parser as _parser;\n',
   );
   assertPasses(dir);
@@ -195,9 +200,8 @@ test("vt → vt の中・コメント・文字列 は通る", () => {
 
 test("vt → #[cfg(test)] の mod の中の端末 は通る", () => {
   const dir = workspace();
-  writeCore(
+  writeVt(
     dir,
-    VT_FILE,
     "\nuse crate::vt::parser::Params;\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::Decoder;\n}\n",
   );
   assertPasses(dir);
@@ -243,5 +247,31 @@ test("結合テスト → 規格定義", () => {
 test("結合テスト → 規格定義（コメントの中）は通る", () => {
   const dir = workspace();
   writeCore(dir, "tests/extra.rs", "// terminal_control_functions の値を固定のバイト列で確かめる\n");
+  assertPasses(dir);
+});
+
+// ファイルの置き方: 1 つだけのフォルダー・層の名前・テストだけのファイル
+test("置き方 → ファイルが 1 つだけのフォルダー", () => {
+  const dir = workspace();
+  writeCore(dir, "src/selection/extra.rs", "");
+  assertModuleFails(dir, `${CORE}/src/selection/:`, "ファイルが 1 つだけのフォルダー");
+});
+
+test("置き方 → 層の名前のファイル", () => {
+  const dir = workspace();
+  writeCore(dir, "src/terminal/model.rs", "");
+  assertModuleFails(dir, `${CORE}/src/terminal/model.rs:`, "層の名前のファイル");
+});
+
+test("置き方 → テストだけのファイル", () => {
+  const dir = workspace();
+  writeCore(dir, "src/terminal/screen_ops/cursor_tests.rs", "");
+  assertModuleFails(dir, `${CORE}/src/terminal/screen_ops/cursor_tests.rs:`, "テストだけのファイル");
+});
+
+test("置き方 → ファイルが 2 つのフォルダーと、中身で名付けた子は通る", () => {
+  const dir = workspace();
+  writeCore(dir, "src/selection/words.rs", "");
+  writeCore(dir, "src/selection/lines.rs", "");
   assertPasses(dir);
 });
