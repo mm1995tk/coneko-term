@@ -9,6 +9,7 @@
 //! 不正・大きすぎる書き込みへの返事と、次の `type=write` までの読み捨ては、共通側（[`super`]）の
 //! 説明を参照。
 
+use std::borrow::Cow;
 use std::io::Write as _;
 
 use terminal_control_functions::kitty::clipboard::{
@@ -19,7 +20,7 @@ use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
 use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
-    ClipboardWriteError, Output, MAX_WRITE_BYTES,
+    ClipboardWriteError, Output, Reply, MAX_WRITE_BYTES,
 };
 use crate::support::vt::osc::Terminator;
 use crate::support::vt::{base64, osc};
@@ -307,7 +308,10 @@ fn decode_mime(b64: &str) -> Option<String> {
 }
 
 fn error(id: &str, e: ClipboardWriteError) -> Output {
-    Output::Reply(write_reply(id, Err(e)))
+    Output::Reply(Reply::Write {
+        id: Cow::Owned(id.to_string()),
+        result: Err(e),
+    })
 }
 
 // ---- PTY へ送る返事 ----
@@ -363,7 +367,11 @@ fn write_packet(out: &mut Vec<u8>, meta: &[(MetadataKey, &str)], id: &str, paylo
 }
 
 /// 書き込みの返事を書く。成功なら `status=DONE`、失敗ならそのエラー。
-fn write_write_reply(out: &mut Vec<u8>, id: &str, result: Result<(), ClipboardWriteError>) {
+pub(super) fn write_write_reply(
+    out: &mut Vec<u8>,
+    id: &str,
+    result: Result<(), ClipboardWriteError>,
+) {
     let status = match result {
         Ok(()) => Status::Done,
         Err(e) => e.status(),
@@ -380,7 +388,7 @@ fn write_write_reply(out: &mut Vec<u8>, id: &str, result: Result<(), ClipboardWr
 }
 
 /// 読み取りの失敗の返事（`status=OK` の代わりに送る）を書く。
-fn write_read_error(out: &mut Vec<u8>, id: &str, e: ClipboardReadError) {
+pub(super) fn write_read_error(out: &mut Vec<u8>, id: &str, e: ClipboardReadError) {
     read_status(out, id, e.status());
 }
 
@@ -415,7 +423,7 @@ fn data_packets(out: &mut Vec<u8>, id: &str, mime: &str, data: &[u8]) {
 /// 種類の一覧（`.`）への返事を書く。`mimes` が空なら、データの無い `OK` と `DONE` だけを書く。
 ///
 /// 一覧は、`mime` が `.` の `status=DATA` に、空白で区切った MIME の種類を入れて送る。
-fn write_read_types_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str, mimes: &[S]) {
+pub(super) fn write_read_types_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str, mimes: &[S]) {
     read_status(out, id, Status::Ok);
     if !mimes.is_empty() {
         let mut list = Vec::new();
@@ -432,7 +440,7 @@ fn write_read_types_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str, mimes: &[S
 
 /// データの読み取りへの返事を書く。`items`（MIME の種類とデータ）が空（頼まれた種類のデータが 1 つも無い）なら、
 /// データの無い `OK` と `DONE` だけを書く。場所が無いときは [`write_read_error`] を使う。
-fn write_read_data_reply<'i>(
+pub(super) fn write_read_data_reply<'i>(
     out: &mut Vec<u8>,
     id: &str,
     items: impl IntoIterator<Item = (&'i str, &'i [u8])>,
@@ -442,38 +450,6 @@ fn write_read_data_reply<'i>(
         data_packets(out, id, mime, data);
     }
     read_status(out, id, Status::Done);
-}
-
-/// 書き込みの返事。成功なら `status=DONE`、失敗ならそのエラー。
-pub(super) fn write_reply(id: &str, result: Result<(), ClipboardWriteError>) -> Vec<u8> {
-    let mut out = Vec::new();
-    write_write_reply(&mut out, id, result);
-    out
-}
-
-/// 読み取りの失敗の返事（`status=OK` の代わりに送る）。
-pub(super) fn read_error_reply(id: &str, e: ClipboardReadError) -> Vec<u8> {
-    let mut out = Vec::new();
-    write_read_error(&mut out, id, e);
-    out
-}
-
-/// 種類の一覧（`.`）への返事。`mimes` が空なら、データの無い `OK` と `DONE` だけを返す。
-pub(super) fn read_types_reply(id: &str, mimes: &[String]) -> Vec<u8> {
-    let mut out = Vec::new();
-    write_read_types_reply(&mut out, id, mimes);
-    out
-}
-
-/// データの読み取りへの返事。`items` が空なら、データの無い `OK` と `DONE` だけを返す。
-pub(super) fn read_data_reply(id: &str, items: &[ClipboardItem]) -> Vec<u8> {
-    let mut out = Vec::new();
-    write_read_data_reply(
-        &mut out,
-        id,
-        items.iter().map(|i| (i.mime.as_str(), i.data.as_slice())),
-    );
-    out
 }
 
 #[cfg(test)]
@@ -542,10 +518,10 @@ mod tests {
             }
         }
 
-        /// 出したものが、書き込みの返事 1 つだけであること。
+        /// 出したものが、書き込みの返事 1 つだけであること。その返事が書くバイト列を返す。
         fn reply(&mut self) -> Vec<u8> {
             match self.take().as_slice() {
-                [Output::Reply(r)] => r.clone(),
+                [Output::Reply(r)] => out(|o| r.write(o)),
                 other => panic!("expected one reply, got {other:?}"),
             }
         }

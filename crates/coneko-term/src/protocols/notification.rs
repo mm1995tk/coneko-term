@@ -5,8 +5,8 @@
 //! キー・値・区切りの定義は `terminal-control-functions` の `kitty::notification` のものを使う。
 //!
 //! 1 つの OSC（通知の塊 1 つ）を読んで値にすること（`Command::chunk`）と、base64 を戻した後の中身を読むこと
-//! （`buttons`）と、PTY へ返す返事のバイト列を書くことに加えて、読んだ塊を組み立てて、外へ知らせるもの
-//! （`Output`）を返すところまでを行う。それをイベント（[`crate::Event::Notification`] など）にすることと、
+//! （`buttons`）と、PTY へ返す返事（`Reply`）を書くことに加えて、読んだ塊を組み立てて、外へ知らせるもの
+//! （`Output`）を返すところまでを行う（`Notifications::apply`）。それをイベント（[`crate::Event::Notification`] など）にすることと、
 //! 呼ぶ側の答え（[`crate::Terminal::notification_activated`] など）を出口に入れることは端末（`crate::terminal`）が
 //! する。OS の通知を出すことと、アイコンの画像（`p=icon`）の読み込みはしない。
 //!
@@ -552,8 +552,8 @@ impl Notifications {
         self.pending.clear();
     }
 
-    /// OSC 99 を 1 つ処理する。
-    pub(crate) fn command(&mut self, command: Command<'_>) -> Option<Output> {
+    /// OSC 99 を 1 つ処理する。外へ知らせるもの（そろった通知と、閉じる・問い合わせの頼み）があれば返す。
+    pub(crate) fn apply(&mut self, command: Command<'_>) -> Option<Output> {
         let chunk = command.chunk()?;
         let part = match chunk.payload_type {
             PayloadType::Title => Part::Title,
@@ -686,33 +686,49 @@ impl Pending {
 
 // ---- PTY へ送る返事（呼ぶ側の答えから） ----
 
-/// 通知が押された。`button` はボタンを押したときの番号（1 始まり）。
-/// `i=` の無い通知には、仕様どおり `i=0` で返す。
-pub(crate) fn activated(id: &str, button: Option<u32>) -> Vec<u8> {
-    let mut out = Vec::new();
-    write_activated(&mut out, id, button);
-    out
+/// 呼ぶ側の答えから作る、PTY へ送る返事 1 つ。端末が [`Reply::write`] で出口に書く。`id` に使えない字があれば、
+/// 何も書かない。
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Reply<'a> {
+    /// 通知が押された。`button` はボタンを押したときの番号（1 始まり）。`i=` の無い通知には、仕様どおり
+    /// `i=0` で返す。
+    Activated {
+        /// 通知の `i`。
+        id: &'a str,
+        /// 押したボタンの番号。
+        button: Option<u32>,
+    },
+    /// 通知が閉じられた（`c=1` の通知にだけ送る）。
+    Closed {
+        /// 通知の `i`。
+        id: &'a str,
+    },
+    /// `p=?` への返事。
+    Query {
+        /// 問い合わせの `i`。
+        id: &'a str,
+        /// 対応していること。
+        support: &'a NotificationSupport,
+    },
+    /// `p=alive` への返事。
+    Alive {
+        /// 問い合わせの `i`。
+        id: &'a str,
+        /// まだ生きている通知の `i`。
+        ids: &'a [String],
+    },
 }
 
-/// 通知が閉じられた（`c=1` の通知にだけ送る）。
-pub(crate) fn closed(id: &str) -> Vec<u8> {
-    let mut out = Vec::new();
-    write_closed(&mut out, id);
-    out
-}
-
-/// `p=?` への返事。
-pub(crate) fn query_reply(id: &str, s: &NotificationSupport) -> Vec<u8> {
-    let mut out = Vec::new();
-    write_query_reply(&mut out, id, s);
-    out
-}
-
-/// `p=alive` への返事。`ids` はまだ生きている通知の `i`。
-pub(crate) fn alive_reply(id: &str, ids: &[String]) -> Vec<u8> {
-    let mut out = Vec::new();
-    write_alive_reply(&mut out, id, ids);
-    out
+impl Reply<'_> {
+    /// 返事のバイト列を `out` の後ろに書く。
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        match *self {
+            Reply::Activated { id, button } => write_activated(out, id, button),
+            Reply::Closed { id } => write_closed(out, id),
+            Reply::Query { id, support } => write_query_reply(out, id, support),
+            Reply::Alive { id, ids } => write_alive_reply(out, id, ids),
+        }
+    }
 }
 
 #[cfg(test)]

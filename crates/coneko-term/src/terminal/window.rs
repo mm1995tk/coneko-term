@@ -18,7 +18,7 @@ pub(super) mod title;
 
 use super::outbox::Outbox;
 use super::{Event, Terminal};
-use crate::protocols::notification::{self, NotificationSupport, Notifications, Output};
+use crate::protocols::notification::{self, NotificationSupport, Notifications, Output, Reply};
 
 /// OSC 99。通知の組み立ての結果（そろった通知と、閉じる・問い合わせの頼み）をイベントにする。
 pub(super) fn notification_osc(
@@ -26,7 +26,7 @@ pub(super) fn notification_osc(
     outbox: &mut Outbox,
     command: notification::Command<'_>,
 ) {
-    let ev = match notifications.command(command) {
+    let ev = match notifications.apply(command) {
         Some(Output::Notification(n)) => Event::Notification(n),
         Some(Output::Close(id)) => Event::NotificationClose { id },
         Some(Output::Query(id)) => Event::NotificationQuery { id },
@@ -42,21 +42,26 @@ impl Terminal {
     /// 通知（OSC 99）が押されたことを、アプリケーションへ返す。`button` はボタンの番号（1 始まり）。
     /// 通知の `a` に `report` があるときだけ送ること。`i=` の無い通知には `i=0` で返す（仕様）。
     pub fn notification_activated(&mut self, id: &str, button: Option<u32>) {
-        self.queue_output(&notification::activated(id, button));
+        self.send_notification_reply(Reply::Activated { id, button });
     }
 
     /// 通知が閉じられたことを、アプリケーションへ返す。通知の `c=1` のときだけ送ること。
     pub fn notification_closed(&mut self, id: &str) {
-        self.queue_output(&notification::closed(id));
+        self.send_notification_reply(Reply::Closed { id });
     }
 
     /// `p=?` の問い合わせ（[`Event::NotificationQuery`]）に答える。
     pub fn notification_query_reply(&mut self, id: &str, support: &NotificationSupport) {
-        self.queue_output(&notification::query_reply(id, support));
+        self.send_notification_reply(Reply::Query { id, support });
     }
 
     /// `p=alive` の問い合わせ（[`Event::NotificationAlive`]）に答える。`ids` は生きている通知の `i=`。
     pub fn notification_alive_reply(&mut self, id: &str, ids: &[String]) {
-        self.queue_output(&notification::alive_reply(id, ids));
+        self.send_notification_reply(Reply::Alive { id, ids });
+    }
+
+    /// 呼ぶ側の答えを出口に入れる（返答の残り枠は見ない）。
+    fn send_notification_reply(&mut self, reply: Reply<'_>) {
+        self.state.outbox.send_with(|out| reply.write(out));
     }
 }
