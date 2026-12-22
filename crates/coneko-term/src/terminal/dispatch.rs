@@ -32,18 +32,17 @@
 //! 範囲と順序を決める → `erase_plan::apply` が画面を消す → 消したセルの分を画面が数え、書き込みの
 //! 繰り返しが回収する。
 
-use super::color::color_control;
-use super::color::stack::{self, Syntax};
 use super::decode::{Command, Handler, Raw};
-use super::input::kitty_keyboard;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
-use super::shell::prompt::Command as Prompt;
-use super::shell::{program_status, prompt};
-use super::state::{self, forward_osc, sink, text_writer, State};
+use super::state::{self, forward_osc, push_program_status, sink, text_writer, State};
 use super::text::{print, sgr, text_sizing};
 use super::transfer;
-use super::window::{notification, pointer_shape, title};
-use super::{images, modes, report};
+use super::window::{self, pointer_shape, title};
+use super::{modes, report};
+use crate::color::{self, stack::Syntax};
+use crate::keyboard;
+use crate::shell::program_status::{self, Output as ProgramStatusOutput};
+use crate::shell::prompt::{self, Command as Prompt};
 use crate::support::work;
 
 /// OSC 133 の番号。
@@ -139,18 +138,13 @@ impl Handler for State {
             Command::Keyboard(c) => {
                 self.charge(work::DISPATCH);
                 let stack = &mut self.keyboard_flags[usize::from(self.screen.is_alt_screen())];
-                kitty_keyboard::keyboard(stack, sink!(self), c);
+                if let Some(reply) = keyboard::flags::apply(stack, c) {
+                    sink!(self).reply_bytes(&reply);
+                }
             }
             Command::Graphics(c) => {
                 self.charge(work::DISPATCH + work::cells(c.body_len()));
-                images::Images {
-                    graphics: &mut self.graphics,
-                    screen: &mut self.screen,
-                    pending: &mut self.pending,
-                    outbox: &mut self.outbox,
-                    work: &mut self.work,
-                }
-                .command(c);
+                self.graphics_command(c);
             }
             // 色の積み上げは、1 つの命令が CSI の形と OSC の形を持つ。OSC の形（30001・30101）の中身は番号だけ
             // （`;` も先頭の `0` も無いときだけ、読み取り（`Decoder`）がこの命令にする）なので、中身の長さは番号の桁数。
@@ -167,7 +161,9 @@ impl Handler for State {
                     }
                 };
                 if go {
-                    stack::colour_stack(&mut self.colours, sink!(self), c);
+                    if let Some(reply) = color::stack::colour_stack(&mut self.colours, c) {
+                        sink!(self).reply_with(|out| reply.write(out));
+                    }
                 }
             }
 
@@ -177,12 +173,17 @@ impl Handler for State {
                 self.charge(work::DISPATCH + work::cells(c.data.len()));
                 prompt::mark(&mut self.shell_input, &mut self.screen, c);
                 if !forward_osc(&self.osc_handlers, &mut self.outbox, PROMPT, c.text()) {
-                    prompt::prompt(&mut self.program_status, &mut self.outbox, c);
+                    let gone = prompt::prompt(&mut self.program_status, c);
+                    push_program_status(&mut self.outbox, gone);
                 }
             }
             Command::Colour(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    color_control::colour(&mut self.colours, sink!(self), c);
+                    let mut sink = sink!(self);
+                    // xterm の問い合わせは、返事 1 つずつ返答の残り枠を判定する
+                    for reply in color::colour(&mut self.colours, c) {
+                        sink.reply_bytes(&reply);
+                    }
                 }
             }
             Command::Clipboard(c) => {
@@ -192,7 +193,7 @@ impl Handler for State {
             }
             Command::Notification(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    notification::osc(&mut self.notifications, &mut self.outbox, c);
+                    window::notification_osc(&mut self.notifications, &mut self.outbox, c);
                 }
             }
             Command::Title(c) => {
@@ -213,7 +214,14 @@ impl Handler for State {
             }
             Command::ProgramStatus(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    program_status::osc(&mut self.program_status, sink!(self), c);
+                    match program_status::osc(&mut self.program_status, c) {
+                        Some(ProgramStatusOutput::Reply(terminator)) => sink!(self)
+                            .reply_with(|out| program_status::write_query_reply(out, terminator)),
+                        Some(ProgramStatusOutput::Changes(changes)) => {
+                            push_program_status(&mut self.outbox, changes)
+                        }
+                        None => {}
+                    }
                 }
             }
             Command::DragAndDrop(c) => {

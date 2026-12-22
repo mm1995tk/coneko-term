@@ -34,8 +34,8 @@
 //! | PTY へ送るバイト列を取り出す | [`Terminal::take_output`] |
 //! | プログラムからの頼みを受け取り、答える | [`Terminal::take_events`]、[`Event`]。扱わないものは [`Terminal::decline`] |
 //! | モードと色を読む | [`Terminal::modes`]、[`Terminal::colors`]、[`Terminal::take_color_changes`] |
-//! | 選択の範囲を持つ・文字を取り出す | [`selection`] |
-//! | 画面の URL を探す | [`urls`] |
+//! | 選択の範囲を持つ・文字を取り出す | [`screen::selection`] |
+//! | 画面の URL を探す | [`screen::urls`] |
 //! | 画像を描く | [`Terminal::placements`]、[`Terminal::image`]（[`graphics`]） |
 //! | 画面を保存して復元する | [`Terminal::serialize`] |
 //!
@@ -50,10 +50,6 @@ pub mod mouse;
 
 pub mod keyboard;
 
-pub mod selection;
-
-pub mod urls;
-
 pub mod graphics;
 
 pub mod clipboard;
@@ -62,11 +58,20 @@ pub mod dnd;
 
 pub mod file_transfer;
 
+pub mod notification;
+
+pub mod color;
+
+pub mod shell;
+
 pub mod terminal;
 
 mod support;
 
 pub use terminal::{Event, Terminal};
+
+// 0.3 の公開パス。#332 の最後の PR で消す（新しいパスは `screen::selection`・`screen::urls`）。
+pub use screen::{selection, urls};
 
 /// このライブラリの版を返す。
 pub fn version() -> &'static str {

@@ -6,23 +6,23 @@
 //! 書き込みの繰り返し（[`super::Terminal`] の `run`）だけ。何が初期化されるか（画面・文字集合・モード・画像・
 //! 通知など）は [`State::full_reset`] が、BEL をどう知らせるかは振り分けが決める。
 
-use super::color::color_control::ColorState;
-use super::input::kitty_keyboard::KeyboardFlagStack;
 use super::outbox::Outbox;
 use super::pending::Pending;
-use super::shell::program_status;
-use super::shell::shell_input::ShellInput;
 use super::text::charsets::Charsets;
 use super::text::text_writer::{LastChar, TextWriter};
 use super::transfer;
-use super::window::notification;
 use super::window::pointer_shape;
 use super::{Event, Modes};
 use crate::clipboard;
+use crate::color::ColorState;
 use crate::dnd;
 use crate::file_transfer;
 use crate::graphics::Graphics;
+use crate::keyboard::flags::KeyboardFlagStack;
+use crate::notification;
 use crate::screen::Screen;
+use crate::shell::program_status::{self, ProgramStatusChange};
+use crate::shell::ShellInput;
 use crate::support::work::WorkMeter;
 use terminal_control_functions::dec::HashFinal;
 use terminal_control_functions::ecma48::{IndependentControl, C0};
@@ -131,6 +131,13 @@ impl Sink<'_> {
     }
 }
 
+/// プログラムの状態の記録の変化（[`crate::shell::program_status`] が返したもの）を、イベントにして出口に入れる。
+pub(super) fn push_program_status(outbox: &mut Outbox, changes: Vec<ProgramStatusChange>) {
+    for c in changes {
+        outbox.push_event(Event::ProgramStatus(Box::new(c)));
+    }
+}
+
 /// 呼ぶ側が OSC の番号 `ident` を登録していれば（`register_osc`）、`text`（最初の `;` の後ろ）を
 /// [`Event::Osc`] にして出し、真を返す。
 pub(super) fn forward_osc(handlers: &[u32], outbox: &mut Outbox, ident: u32, text: &[u8]) -> bool {
@@ -230,7 +237,7 @@ impl State {
         pointer_shapes.clear();
         saved_modes.clear();
         let gone = program_status.clear(None);
-        program_status::push_changes(outbox, gone);
+        push_program_status(outbox, gone);
         colours.reset();
         // リセットで出るのはイベントだけ（PTY へ出すものは無い）
         transfer::flush_dnd_events(dnd, outbox);
@@ -243,12 +250,14 @@ impl State {
 
     /// 動いている・待っている状態の記録を消す（公開のメソッドが呼ぶ）。
     pub(super) fn drop_running_program_status(&mut self) {
-        program_status::drop_running(&mut self.program_status, &mut self.outbox);
+        let gone = program_status::drop_running(&mut self.program_status);
+        push_program_status(&mut self.outbox, gone);
     }
 
     /// 終わった状態の記録を消す（公開のメソッドが呼ぶ）。
     pub(super) fn drop_finished_program_status(&mut self) {
-        program_status::drop_finished(&mut self.program_status, &mut self.outbox);
+        let gone = program_status::drop_finished(&mut self.program_status);
+        push_program_status(&mut self.outbox, gone);
     }
 
     /// 今の画面（主画面か代替画面か）の、kitty keyboard protocol のフラグの積み重ね。

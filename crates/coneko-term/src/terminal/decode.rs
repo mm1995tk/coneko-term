@@ -26,14 +26,15 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
-use super::color;
-use super::input::kitty_keyboard;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
-use super::shell::{program_status, prompt};
 use super::text::{charsets, print, sgr, text_sizing};
-use super::window::{notification, pointer_shape, title};
+use super::window::{pointer_shape, title};
 use super::{modes, report, state};
+use crate::color;
 use crate::graphics::protocol as graphics;
+use crate::keyboard;
+use crate::notification;
+use crate::shell::{program_status, prompt};
 use crate::support::vt::parser::{Params, Parser, Perform};
 use crate::{clipboard, dnd, file_transfer};
 
@@ -80,7 +81,7 @@ pub enum Command<'a> {
     /// 画面のスクロール（SU・SD・DECSTBM と kitty の unscroll）。
     Scroll(lines::ScrollCommand<'a>),
     /// kitty のキーボードのフラグ（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）。
-    Keyboard(kitty_keyboard::Command<'a>),
+    Keyboard(keyboard::flags::Command<'a>),
     /// クリップボード（xterm の OSC 52・kitty の OSC 5522）。
     Clipboard(clipboard::Command<'a>),
     /// kitty の通知（OSC 99）。
@@ -378,7 +379,7 @@ fn csi<'a>(
     if let Some(c) = print::from_csi(params, intermediates, marker, action) {
         return Command::Repeat(c);
     }
-    if let Some(c) = kitty_keyboard::from_csi(params, intermediates, marker, action) {
+    if let Some(c) = keyboard::flags::from_csi(params, intermediates, marker, action) {
         return Command::Keyboard(c);
     }
     Command::Raw(Raw::Csi {
@@ -462,16 +463,16 @@ fn apc(data: &[u8]) -> Command<'_> {
 #[cfg(test)]
 pub(crate) mod testing {
     use super::{Command, Decoder, Handler, Raw};
+    use crate::color;
+    use crate::color::stack::Function as StackFunction;
+    use crate::keyboard;
+    use crate::shell::prompt::PromptMark;
     use crate::support::vt::osc::Terminator;
     use crate::support::vt::parser::Params;
-    use crate::terminal::color;
-    use crate::terminal::color::stack::Function as StackFunction;
-    use crate::terminal::input::kitty_keyboard;
     use crate::terminal::modes::{self, Keypad, Kind, Mode};
     use crate::terminal::report::Query;
     use crate::terminal::screen_ops::cursor::{self, Appearance, Motion};
     use crate::terminal::screen_ops::{erase, lines, multi_cursor, rect, tab};
-    use crate::terminal::shell::prompt::PromptMark;
     use crate::terminal::state;
     use crate::terminal::text::charsets;
     use crate::terminal::text::sgr::Attribute;
@@ -577,7 +578,7 @@ pub(crate) mod testing {
             params: Vec<Vec<u32>>,
         },
         Keyboard {
-            function: kitty_keyboard::Function,
+            function: keyboard::flags::Function,
             params: Vec<Vec<u32>>,
         },
         /// kitty graphics の命令（制御データと、`;` の後のペイロード）。
@@ -1066,7 +1067,7 @@ mod tests {
     //! - どの機能のものでもない制御と、型の無いシーケンス（[`Raw`]）の扱い。
 
     use super::testing::{
-        decode, decode_all_splits, groups, inputs, raw_csi, typed_osc, Ev, ModeOp, Rec, RectOp,
+        decode, decode_all_splits, groups, inputs, ps, raw_csi, typed_osc, Ev, ModeOp, Rec, RectOp,
         TabOp,
     };
     use super::*;
@@ -1275,6 +1276,40 @@ mod tests {
         );
     }
 
+    /// u で終わる CSI を印で振り分ける。
+    /// キーボード操作、未対応の指定、印のないカーソル復元を区別する。
+    #[test]
+    fn keyboard_commands() {
+        use keyboard::flags::Function as F;
+        assert_eq!(
+            decode_all_splits(b"\x1b[>1;2u\x1b[<u\x1b[=5;2u\x1b[?u\x1b[=1;4u\x1b[>1 u\x1b[u"),
+            vec![
+                Ev::Keyboard {
+                    function: F::Push { flags: 1 },
+                    params: ps(&[&[1], &[2]])
+                },
+                Ev::Keyboard {
+                    function: F::Pop { count: 1 },
+                    params: vec![]
+                },
+                Ev::Keyboard {
+                    function: F::Set {
+                        flags: 5,
+                        mode: kitty::keyboard::SetMode::Set
+                    },
+                    params: ps(&[&[5], &[2]])
+                },
+                Ev::Keyboard {
+                    function: F::Query,
+                    params: vec![]
+                },
+                raw_csi(&[&[1], &[4]], b"", Some(b'='), b'u'),
+                raw_csi(&[&[1]], b" ", Some(b'>'), b'u'),
+                Ev::Cursor(cursor::Command::RestoreSco),
+            ]
+        );
+    }
+
     /// パーサーが分けた CSI のパラメーターを写して持つ（機能の関数に `Params` を渡すため）。
     #[derive(Default)]
     struct CsiParams(Option<Params>);
@@ -1339,7 +1374,7 @@ mod tests {
                             lines::edit_from_csi(p, intermediates, marker, action).is_some(),
                             tab::from_csi(p, intermediates, marker, action).is_some(),
                             print::from_csi(p, intermediates, marker, action).is_some(),
-                            kitty_keyboard::from_csi(p, intermediates, marker, action).is_some(),
+                            keyboard::flags::from_csi(p, intermediates, marker, action).is_some(),
                         ];
                         assert!(
                             claims.iter().filter(|&&c| c).count() <= 1,

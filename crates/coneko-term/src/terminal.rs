@@ -43,10 +43,10 @@
 //!
 //! - このファイル: [`Terminal`] の定義、初期化、書き込みの繰り返し（入力処理）、リセット、画面・モード・
 //!   イベントの基本の読み書き、PTY への出力の取り出し、フォーカスの報告。
-//! - 機能ごとの公開 API は、その機能を受け持つファイルの `impl Terminal` に置く。通知は `window/notification.rs`、
+//! - 機能ごとの公開 API は、端末の側のつなぎのファイルの `impl Terminal` に置く。通知は `window.rs`、
 //!   クリップボード・drag and drop・ファイル転送は `transfer.rs`（機能は [`crate::clipboard`]・[`crate::dnd`]・
-//!   [`crate::file_transfer`]）、画像は `images.rs`、ポインターの形は `window/pointer_shape.rs`、マウスの報告は
-//!   `input/mouse_report.rs`、プログラムの状態は `shell/program_status.rs`、色は `color/color_control.rs`。
+//!   [`crate::file_transfer`]）、画像は `images.rs`、ポインターの形は `window/pointer_shape.rs`、キー・マウス・
+//!   ホイールの報告と貼り付けは `input.rs`。プログラムの状態と色は、このファイルに置く。
 //! - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。どの機能の状態も、端末本体が
 //!   `State` の項目として持つ。
 //! - `decode.rs`: バイト列を各機能の命令の型に分ける（`Command`・`Decoder`）。パーサーは `support::vt::parser`、
@@ -57,20 +57,21 @@
 //!   個別の操作。操作は `State` 全体ではなく、引数の型に並べた項目だけを読み書きする。
 //!   - 機能をまたぐ処理は、この直下のファイルに置く。モード（`modes.rs`）・問い合わせへの返事
 //!     （`report.rs`）・出口（`outbox.rs`）・書きかけの持ち越し（`pending.rs`）・仕事量（`support::work` の計器）・
-//!     画像（`images.rs`）・書き出し（`serialize.rs`）。
-//!   - まとめたモジュールは次の 7 つ。
+//!     画像のつなぎ（`images.rs`）・書き出し（`serialize.rs`）・ホストからの入力（`input.rs`。キーボードとマウスの機能は
+//!     [`crate::keyboard`]・[`crate::mouse`] にあり、ここはそれを呼んで出口に入れる）。
+//!   - まとめたモジュールは次の 4 つ。
 //!
 //!   - `screen_ops`: 画面操作（カーソル・消去・行の操作・追加のカーソル・矩形の領域への属性）。
 //!     画面の状態そのものを持つ [`crate::screen`] に、命令を当てる側。
 //!   - `text`: 文字（字の書き込みと REP・文字集合・SGR・OSC 66）。
-//!   - `color`: 色（色の命令の読み書き・色の表と積み重ね・テーマ）。
-//!   - `input`: キーボード（kitty keyboard protocol のフラグ）とマウスの報告。
 //!   - `transfer`: クリップボード（OSC 52・5522）・drag and drop（OSC 72）・ファイル転送（OSC 5113）の機能と
 //!     出口をつなぐこと、その公開 API、ホストが処理しない要求への既定の応答（1 つのファイル）。
-//!   - `shell`: シェルの入力の状態・プロンプトの印（OSC 133）・プログラムの状態（OSC 7501）。
-//!   - `window`: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知（OSC 99）。
+//!   - `window`: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知（OSC 99 のイベントと答え。通知そのものは
+//!     [`crate::notification`]）。
+//! - `src/` 直下の機能（[`crate::color`]・[`crate::shell`]・[`crate::notification`] など）は、命令の型と読み書き、
+//!   自分の状態と実行を持ち、実行の結果（PTY へ返すバイト列、ホストへ知らせるもの）を返す。それを出口に入れ、
+//!   [`Event`] にするのは端末（振り分けと上のファイル）がする。
 
-mod color;
 // 画像のテスト（`crate::graphics`）が命令の型とテスト用の記録役（`decode::testing`）を使う
 pub(crate) mod decode;
 mod dispatch;
@@ -82,7 +83,6 @@ mod pending;
 mod report;
 mod screen_ops;
 mod serialize;
-mod shell;
 mod state;
 // 字の大きさの上限（`text::text_sizing::MAX_SCALE`）は画面（`crate::screen`）も使う
 pub(crate) mod text;
@@ -93,6 +93,7 @@ pub use crate::clipboard::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
     ClipboardWriteError,
 };
+pub use crate::color::{ColorChanges, Colors, Rgb, Theme};
 pub use crate::dnd::{
     DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
     DragImage, DragImageFormat, DragOffer, DropForm, DropRequest,
@@ -101,12 +102,11 @@ pub use crate::file_transfer::{
     FileCompression, FileTransferData, FileTransferError, FileTransferEvent, FileTransferFile,
     FileTransferListing, FileTransferStart, FileTransmission, FileType,
 };
-pub use color::color_control::{ColorChanges, Colors};
-pub use color::theme::{Rgb, Theme};
-pub use modes::{Modes, MouseEncoding, MouseProtocol};
-pub use shell::program_status::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
+pub use crate::mouse::{MouseEncoding, MouseProtocol};
+pub use crate::notification::{Actions, Notification, NotificationSupport, When};
+pub use crate::shell::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
+pub use modes::Modes;
 pub use transfer::UnhandledReply;
-pub use window::notification::{Actions, Notification, NotificationSupport, When};
 
 use crate::screen::Screen;
 use decode::Decoder;
@@ -181,8 +181,8 @@ pub enum Event {
 pub struct Terminal {
     decoder: Decoder,
     state: State,
-    /// 直前に報告した動き。同じ位置の動きを続けて報告しないために覚える。
-    last_mouse_move: Option<input::mouse_report::MouseMoveKey>,
+    /// マウスの報告の記録（直前に報告した動き）。同じ位置の動きを続けて報告しないために覚える。
+    mouse_reporter: crate::mouse::Reporter,
 }
 
 impl Terminal {
@@ -195,7 +195,7 @@ impl Terminal {
     pub fn with_screen(screen: Screen) -> Terminal {
         Terminal {
             decoder: Decoder::new(),
-            last_mouse_move: None,
+            mouse_reporter: Default::default(),
             state: State::new(screen),
         }
     }
@@ -309,7 +309,7 @@ impl Terminal {
     pub fn reset(&mut self) {
         self.decoder = Decoder::new();
         self.state.full_reset();
-        self.last_mouse_move = None;
+        self.mouse_reporter = Default::default();
     }
 
     /// OSC の番号 `ident` を呼ぶ側で拾う。その番号の OSC は、ターミナルは処理せず
@@ -374,5 +374,53 @@ impl Terminal {
         if self.state.modes.send_focus {
             self.queue_output(if focused { b"\x1b[I" } else { b"\x1b[O" });
         }
+    }
+}
+
+// ---- 色（[`crate::color`]）----
+
+impl Terminal {
+    /// いまの色（プログラムが OSC 4・10・11・12・21 で変えたものを含む）。描画はこれを使う。
+    pub fn colors(&self) -> &Colors {
+        self.state.colours.colors()
+    }
+
+    /// 前に呼んでから変わった色（256 色の表か、それ以外か）。呼ぶと両方の印を消す。
+    /// プログラムが OSC 4・10・11・12・21 などで変えたとき、テーマを変えたとき（両方）、
+    /// 積み重ねから戻したとき、RIS で戻したときに立つ。前と同じ値を書いただけなら立たない。
+    pub fn take_color_changes(&mut self) -> ColorChanges {
+        self.state.colours.take_changed()
+    }
+
+    /// 色の既定になるテーマ。
+    pub fn theme(&self) -> &Theme {
+        self.state.colours.theme()
+    }
+
+    /// 色の問い合わせに返すテーマを変える。
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.state.colours.set_theme(theme);
+    }
+}
+
+// ---- プログラムの状態（[`crate::shell`] の OSC 7501）----
+
+impl Terminal {
+    /// いま持っているプログラムの状態の記録（OSC 7501）。更新が古い順で、id は根の記録が空。
+    /// `app` は、報告に無ければ親の記録から引き継いだもの。
+    pub fn program_status(&self) -> Vec<(String, ProgramStatus)> {
+        self.state.program_status.all()
+    }
+
+    /// 動いている・待っている状態の記録（working・blocked・idle）を消す。プロセスが終わったときに呼ぶ
+    /// （シェルのプロンプトは OSC 133 の `A` で、ターミナルが自分で気づく）。
+    pub fn program_status_drop_running(&mut self) {
+        self.state.drop_running_program_status();
+    }
+
+    /// キーを押したことを知らせる。終わった・失敗した状態の記録（done・error）を消す
+    /// （窓がフォーカスを得たときは [`Terminal::set_focus`] が同じことをする）。
+    pub fn program_status_key_pressed(&mut self) {
+        self.state.drop_finished_program_status();
     }
 }

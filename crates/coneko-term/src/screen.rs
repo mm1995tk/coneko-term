@@ -6,10 +6,14 @@
 //! `Content` などの enum は `#[non_exhaustive]`、カーソルは `Buffer` の 1 つの値にまとめてある。追加のカーソルは [`ExtraCursors`] で `Screen` が持つ。
 //!
 //! 左右のマージン（DECSLRM）は持たない。xterm.js 6.0.0 が対応していないため。
+//!
+//! 画面を読む道具は子のモジュールに置く。選択の範囲と選んだ字の取り出しは [`selection`]、URL の検出は [`urls`]。
 
 mod buffer;
 pub mod cell;
 mod extra_cursors;
+pub mod selection;
+pub mod urls;
 
 use unicode_width::UnicodeWidthChar;
 

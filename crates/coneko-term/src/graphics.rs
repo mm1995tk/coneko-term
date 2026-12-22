@@ -1,6 +1,8 @@
 //! kitty graphics protocol の最初の段。APC で送られた画像を受け取り、持つ。
-//! 命令（APC `G`）の読み取りと実行と返事は `protocol`、キーの値の読み方は `keys`、画面の復元に使う
-//! 画像と配置の書き出しは `restore` に置く。
+//! 命令（APC `G`）の読み取りと実行と返事は `protocol`、キーの値の読み方は `keys`、置き方と消し方の読み取りと
+//! 画面への当て方は `place`、画面の復元に使う画像と配置の書き出しは `restore` に置く。実行
+//! （`Graphics::execute`）は画像の表と画面だけを書き、返事と残った行送りを返す。それを出口に書くのは
+//! ターミナルの側。
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/graphics-protocol/>
 //!
@@ -83,10 +85,10 @@ pub(crate) mod protocol;
 pub(crate) mod restore;
 
 pub use animation::{Animation, FrameBase, FrameOp, PlayState, DEFAULT_GAP, MAX_FRAMES, MAX_OPS};
-pub(crate) use place::{DeleteSpec, DeleteTarget, Effect};
-pub(crate) use placeholder::derive as derive_placeholders;
 pub use placeholder::PLACEHOLDER;
+pub(crate) use protocol::Output;
 
+use place::Effect;
 use std::collections::{HashMap, VecDeque};
 
 /// 持つ画像の合計の大きさの既定の上限（バイト）。kitty の既定と同じ 320 MiB。
@@ -249,6 +251,11 @@ impl Graphics {
             .saturating_add(crate::support::work::cells(n) as u64);
     }
 
+    /// 配置を消した画像を捨てるか確かめた分の仕事量を足す（`n` は、確かめた画像の数）。
+    pub(super) fn charge_freed(&mut self, n: usize) {
+        self.work = self.work.saturating_add(n as u64);
+    }
+
     /// 画像の一覧を番号で探す（[`Graphics::get_by_number`]）分の仕事量を足す。画像 1 つごとに表を引く。
     pub(super) fn charge_number_lookup(&mut self) {
         self.work = self.work.saturating_add(self.order.len() as u64);
@@ -319,11 +326,11 @@ impl Graphics {
         })
     }
 
-    pub(crate) fn take_removed(&mut self) -> Vec<u32> {
+    fn take_removed(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.removed)
     }
 
-    pub(crate) fn take_effects(&mut self) -> Vec<Effect> {
+    fn take_effects(&mut self) -> Vec<Effect> {
         std::mem::take(&mut self.effects)
     }
 

@@ -5,17 +5,18 @@
 //!
 //! 1 つの報告を読んで、上限と文法を確かめた値にすること（[`Command::report`]）と、返答のバイト列を書くこと
 //! （[`write_query_reply`]）に加えて、記録（id ごとに 1 つ）を持ち、記録が変わったら [`ProgramStatusChange`] を
-//! [`Event`] として出すところまで受け持つ。何をどう見せるか（タブの印、通知など）は呼ぶ側が決める。
+//! 返すところまで受け持つ。変化をイベント（[`crate::Event::ProgramStatus`]）にすることと、返答を出口に入れる
+//! ことは端末（`crate::terminal`）がする。何をどう見せるか（タブの印、通知など）は呼ぶ側が決める。
 //!
 //! 記録の寿命:
 //!
 //! - RIS は全部の記録を消す。DECSTR は消さない。
 //! - 新しいシェルのプロンプト（OSC 133 の `A`）が来ると、working・blocked・idle の記録を消す。
 //!   プロセスの終了（kitty の `launch --hold` のプログラムの終了）は端末の外のことなので、
-//!   呼ぶ側が [`Terminal::program_status_drop_running`](crate::terminal::Terminal::program_status_drop_running)
+//!   呼ぶ側が [`Terminal::program_status_drop_running`](crate::Terminal::program_status_drop_running)
 //!   で知らせる。
-//! - done・error の記録は、窓がフォーカスを得たとき（[`Terminal::set_focus`](crate::terminal::Terminal::set_focus)）
-//!   か、キーを押したとき（[`Terminal::program_status_key_pressed`](crate::terminal::Terminal::program_status_key_pressed)）に消える。
+//! - done・error の記録は、窓がフォーカスを得たとき（[`Terminal::set_focus`](crate::Terminal::set_focus)）
+//!   か、キーを押したとき（[`Terminal::program_status_key_pressed`](crate::Terminal::program_status_key_pressed)）に消える。
 
 use terminal_control_functions::rex::{
     self, is_segment_byte, is_value_byte, Key, ReplyKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
@@ -26,10 +27,6 @@ use terminal_control_functions::rex::{
 
 use crate::support::vt::osc::Terminator;
 use crate::support::vt::{base64, osc};
-use crate::terminal::outbox::Outbox;
-use crate::terminal::state::Sink;
-use crate::terminal::Event;
-use crate::terminal::Terminal;
 /// `id` の部分どうしの区切り。
 use terminal_control_functions::rex::ID_SEGMENT_SEPARATOR;
 /// 端末ごとの記録の数の上限（規格の上限。規格の下限は 64）。あふれたら、最後に変わったのが一番古い記録を消す。
@@ -376,7 +373,7 @@ fn text(value: &str, max_encoded: usize, max_decoded: usize) -> Option<String> {
 }
 
 /// 問い合わせへの返答（`ESC ] 7501 ; ? : states=… : kinds=… 終わり`）を `out` の後ろに書く。
-pub(in crate::terminal) fn write_query_reply(out: &mut Vec<u8>, terminator: Terminator) {
+pub(crate) fn write_query_reply(out: &mut Vec<u8>, terminator: Terminator) {
     osc::write_start(out);
     out.extend_from_slice(Command::NUMBER.to_string().as_bytes());
     out.push(b';');
@@ -409,7 +406,7 @@ pub(in crate::terminal) fn write_query_reply(out: &mut Vec<u8>, terminator: Term
 /// （`07501` のような先頭が `0` の 2 桁以上のものも `None`）。中身が読めない形でも `Some` を返す
 /// （読めないことは [`Command::report`] が表す）。
 #[inline]
-pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     match rex::OperatingSystemCommand::try_from(osc::number(osc::split(data).0)?) {
         Ok(rex::OperatingSystemCommand::ProgramStatus) => Some(Command {
             data,
@@ -449,7 +446,7 @@ pub struct ProgramStatusChange {
 
 impl ProgramStatus {
     /// 報告から読んだ記録の中身から。
-    pub(in crate::terminal) fn from_report(status: Status<'_>) -> ProgramStatus {
+    fn from_report(status: Status<'_>) -> ProgramStatus {
         ProgramStatus {
             state: status.state,
             kind: status.kind,
@@ -463,7 +460,7 @@ impl ProgramStatus {
 
 /// 記録の入れ物。更新が古い順に並べる。
 #[derive(Debug, Default)]
-pub(in crate::terminal) struct Records {
+pub(crate) struct Records {
     list: Vec<(String, ProgramStatus)>,
 }
 
@@ -495,11 +492,7 @@ impl Records {
     }
 
     /// 記録を置き換える。消えた記録（上限で追い出したもの）があれば、あとに続ける。
-    pub(in crate::terminal) fn set(
-        &mut self,
-        id: String,
-        status: ProgramStatus,
-    ) -> Vec<ProgramStatusChange> {
+    fn set(&mut self, id: String, status: ProgramStatus) -> Vec<ProgramStatusChange> {
         self.list.retain(|(i, _)| *i != id);
         let mut changes = Vec::new();
         if self.list.len() >= MAX_RECORDS {
@@ -522,14 +515,14 @@ impl Records {
     }
 
     /// `id` とその下の記録を消す。`None` は全部。
-    pub(in crate::terminal) fn clear(&mut self, id: Option<&str>) -> Vec<ProgramStatusChange> {
+    pub(crate) fn clear(&mut self, id: Option<&str>) -> Vec<ProgramStatusChange> {
         self.remove_where(|i, _| match id {
             None => true,
             Some(id) => i == id || is_descendant(i, id),
         })
     }
 
-    pub(in crate::terminal) fn remove_where(
+    fn remove_where(
         &mut self,
         mut f: impl FnMut(&str, &ProgramStatus) -> bool,
     ) -> Vec<ProgramStatusChange> {
@@ -549,7 +542,7 @@ impl Records {
     }
 
     /// 持っている記録を、更新が古い順に。`app` は親から引き継いだもの。
-    pub(in crate::terminal) fn all(&self) -> Vec<(String, ProgramStatus)> {
+    pub(crate) fn all(&self) -> Vec<(String, ProgramStatus)> {
         self.list
             .iter()
             .map(|(i, s)| (i.clone(), self.resolve(i, s.clone())))
@@ -557,64 +550,36 @@ impl Records {
     }
 }
 
-/// 消えた・変わった記録を、イベントにして出口に入れる。
-pub(in crate::terminal) fn push_changes(outbox: &mut Outbox, changes: Vec<ProgramStatusChange>) {
-    for c in changes {
-        outbox.push_event(Event::ProgramStatus(Box::new(c)));
-    }
-}
-
-/// 動いている・待っている状態の記録を消す（新しいシェルのプロンプト、呼ぶ側のキー入力）。
-pub(in crate::terminal) fn drop_running(records: &mut Records, outbox: &mut Outbox) {
+/// 動いている・待っている状態の記録を消す（新しいシェルのプロンプト、呼ぶ側のキー入力）。消えた記録を返す。
+pub(crate) fn drop_running(records: &mut Records) -> Vec<ProgramStatusChange> {
     use ProgramState::*;
-    let gone = records.remove_where(|_, s| matches!(s.state, Idle | Working | Blocked));
-    push_changes(outbox, gone);
+    records.remove_where(|_, s| matches!(s.state, Idle | Working | Blocked))
 }
 
-/// 終わった状態の記録を消す。
-pub(in crate::terminal) fn drop_finished(records: &mut Records, outbox: &mut Outbox) {
+/// 終わった状態の記録を消す。消えた記録を返す。
+pub(crate) fn drop_finished(records: &mut Records) -> Vec<ProgramStatusChange> {
     use ProgramState::*;
-    let gone = records.remove_where(|_, s| matches!(s.state, Done | Error));
-    push_changes(outbox, gone);
+    records.remove_where(|_, s| matches!(s.state, Done | Error))
 }
 
-/// OSC 7501。問い合わせには返事を出す。
-pub(in crate::terminal) fn osc(records: &mut Records, mut sink: Sink<'_>, command: Command<'_>) {
-    let changes = match command.report() {
-        Some(Report::Query) => {
-            let terminator = command.terminator();
-            sink.reply_with(|out| write_query_reply(out, terminator));
-            return;
-        }
-        Some(Report::Set { id, status }) => {
-            records.set(id.to_string(), ProgramStatus::from_report(status))
-        }
-        Some(Report::Clear { id }) => records.clear(id),
-        None => return,
-    };
-    push_changes(sink.outbox, changes);
+/// OSC 7501 の実行の結果。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Output {
+    /// 問い合わせへの返答を PTY へ返す（[`write_query_reply`] で、この終わりで書く）。
+    Reply(Terminator),
+    /// 記録が変わった、または消えた。
+    Changes(Vec<ProgramStatusChange>),
 }
 
-// ---- 呼ぶ側の API ----
-
-impl Terminal {
-    /// いま持っているプログラムの状態の記録（OSC 7501）。更新が古い順で、id は根の記録が空。
-    /// `app` は、報告に無ければ親の記録から引き継いだもの。
-    pub fn program_status(&self) -> Vec<(String, ProgramStatus)> {
-        self.state.program_status.all()
-    }
-
-    /// 動いている・待っている状態の記録（working・blocked・idle）を消す。プロセスが終わったときに呼ぶ
-    /// （シェルのプロンプトは OSC 133 の `A` で、ターミナルが自分で気づく）。
-    pub fn program_status_drop_running(&mut self) {
-        self.state.drop_running_program_status();
-    }
-
-    /// キーを押したことを知らせる。終わった・失敗した状態の記録（done・error）を消す
-    /// （窓がフォーカスを得たときは [`Terminal::set_focus`] が同じことをする）。
-    pub fn program_status_key_pressed(&mut self) {
-        self.state.drop_finished_program_status();
-    }
+/// OSC 7501。問い合わせには返答を、記録を変えたときはその変化を返す。読めない報告は何もせず `None`。
+pub(crate) fn osc(records: &mut Records, command: Command<'_>) -> Option<Output> {
+    Some(match command.report()? {
+        Report::Query => Output::Reply(command.terminator()),
+        Report::Set { id, status } => {
+            Output::Changes(records.set(id.to_string(), ProgramStatus::from_report(status)))
+        }
+        Report::Clear { id } => Output::Changes(records.clear(id)),
+    })
 }
 
 #[cfg(test)]

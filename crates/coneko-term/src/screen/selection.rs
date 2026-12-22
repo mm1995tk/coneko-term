@@ -31,7 +31,7 @@
 //! スクロールバックの上から行が捨てられたときは、何も呼ばなくてよい。位置を
 //! `Screen::scrollback_trimmed` を足した通し番号で覚えているので、範囲を読むときに今の行の
 //! 番号に直り、捨てられた行にかかった分は切り詰められる。
-use crate::screen::{Cell, Line, Screen};
+use super::{Cell, Line, Screen};
 
 /// 単語の区切りの既定の字（xterm.js 6.0.0 の `wordSeparator` の既定。空白も区切り）。
 pub const DEFAULT_WORD_SEPARATORS: &str = " ()[]{}',\"`";
