@@ -1,15 +1,218 @@
-//! APC `G` の命令の実行。命令の読み取りと返事の書き出しには [`crate::codec::command::graphics`] を、
-//! ペイロードの逐次復号には [`Base64Decoder`] を使う。省略時の値・対応しない値の扱い・誤りの符号と文言・
-//! 分割送信の続き・画像の保持はここで決める。
+//! kitty graphics protocol（APC `G`）の命令の読み取りと実行、返事の書き出し。
+//!
+//! キーと値の定義は `terminal-control-functions` の `kitty::graphics` を使う。読み取りは構文と値の型まで:
+//!
+//! - APC の本体を、制御データ（`;` の前）とペイロード（`;` の後、base64 のまま）に分ける（[`from_apc`]）。
+//! - 動作（`a=`）ごとに、その動作が使うキーの区分の読み口（[`Keys`]）を渡す（[`Command::request`]）。
+//!   区分は型で分かれているので、例えば `a=a` の `s`（再生の状態）を送信の `s`（幅）として読めない。
+//! - 値を数・符号つきの数・規格の値の型に読む。同じキーが何度あっても最後のものを使い、`key=value` の形で
+//!   ない欄は飛ばす。
+//! - 命令の読み取りはどれも制御データのバイト列を後ろから走査するだけで、確保しない。
+//!
+//! 実行では、ペイロードの各塊を [`Base64Decoder`] で逐次復号する。省略時の値・規格に無い数や対応しない値の
+//! 扱い・誤りの符号と文言とその順番・分割送信の続き・画像の保持はここで決める（規格の crate の説明のとおり、
+//! 誤りの符号は端末が選ぶ）。返事のバイト列は [`Response`] で書く。
 
 use super::animation::{self, FrameKeys};
+use super::keys::{last, lenient, Keys, Numbered};
 use super::place::{self, Effect, PlaceKeys};
+use super::restore::Apc;
 use super::{Graphics, Image, ImageFormat};
-use crate::codec::command::graphics::{
-    Command as Apc, Compression, DisplayKey, Format, FrameKey, ImageKey, Keys, Medium, Numbered,
-    Request, Response, Target, TransmissionKey,
-};
 use crate::vt::base64::Base64Decoder;
+use terminal_control_functions::kitty::graphics::{
+    Action, AnimationKey, CompositionKey, Compression, DeleteKey, DisplayKey, Format, FrameKey,
+    GeneralKey, ImageKey, Medium, More, Quiet, TransmissionKey, APC_IDENTIFIER, CONTROL_DATA_END,
+    ERROR_SEPARATOR, OK,
+};
+
+/// APC `G` の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Command<'a> {
+    control: &'a [u8],
+    payload: Option<&'a [u8]>,
+}
+
+/// APC の本体（`ESC _` の後から ST の前まで）を、kitty graphics の命令として読む。`G` で始まらなければ `None`。
+pub(crate) fn from_apc(data: &[u8]) -> Option<Command<'_>> {
+    let body = data.strip_prefix(&[APC_IDENTIFIER])?;
+    let (control, payload) = match body.iter().position(|&b| b == CONTROL_DATA_END) {
+        Some(p) => (&body[..p], Some(&body[p + 1..])),
+        None => (body, None),
+    };
+    Some(Command { control, payload })
+}
+
+impl<'a> Command<'a> {
+    /// 制御データ（`G` の後から `;` の前まで）。
+    pub fn control(self) -> &'a [u8] {
+        self.control
+    }
+
+    /// ペイロード（`;` の後。base64 のまま）。`;` が無ければ `None`。
+    pub fn payload(self) -> Option<&'a [u8]> {
+        self.payload
+    }
+
+    /// APC の本体（`G` から ST の前まで）のバイト数。
+    pub fn body_len(self) -> usize {
+        1 + self.control.len() + self.payload.map_or(0, |p| 1 + p.len())
+    }
+
+    /// 続きの塊があるか（`m=1`）。数として読めない値は 0（続きなし）とみなす。
+    pub fn more(self) -> bool {
+        lenient(self.control, u8::from(TransmissionKey::More)) == u32::from(More::Remaining)
+    }
+
+    /// 送り手が付けた返事の宛先（`i`・`I`・`p`・`q`）。読めない値は 0。
+    pub fn target(self) -> Target {
+        Target {
+            id: lenient(self.control, u8::from(ImageKey::ImageId)),
+            number: lenient(self.control, u8::from(ImageKey::ImageNumber)),
+            placement: lenient(self.control, u8::from(ImageKey::PlacementId)),
+            quiet: lenient(self.control, u8::from(GeneralKey::Quiet)),
+        }
+    }
+
+    /// 画像と配置を指すキー（`i`・`I`・`p`）を厳しく読む口。
+    pub fn image(self) -> Keys<'a, ImageKey> {
+        Keys::new(self.control)
+    }
+
+    /// 動作（`a=`）で振り分けた、その動作が使う区分の読み口。
+    pub fn request(self) -> Request<'a> {
+        let control = self.control;
+        let action = match last(control, u8::from(GeneralKey::Action)) {
+            None => Some(Action::Transmit),
+            Some(&[byte]) => Action::try_from(byte).ok(),
+            Some(_) => None,
+        };
+        let Some(action) = action else {
+            return Request::Unknown;
+        };
+        match action {
+            Action::Transmit => Request::Transmit {
+                transmission: Keys::new(control),
+            },
+            Action::TransmitAndDisplay => Request::TransmitAndDisplay {
+                transmission: Keys::new(control),
+                display: Keys::new(control),
+            },
+            Action::Query => Request::Query {
+                transmission: Keys::new(control),
+            },
+            Action::Frame => Request::Frame {
+                transmission: Keys::new(control),
+                frame: Keys::new(control),
+            },
+            Action::Put => Request::Put {
+                display: Keys::new(control),
+            },
+            Action::Delete => Request::Delete(Keys::new(control)),
+            Action::Animate => Request::Animate(Keys::new(control)),
+            Action::Compose => Request::Compose(Keys::new(control)),
+        }
+    }
+}
+
+/// 動作ごとの、その動作が使う区分の読み口（規格の crate の「動作ごとに使う区分」の表のとおり）。
+/// 全体の区分（`a`・`q`）と [`ImageKey`] は、[`Command::target`] と [`Command::image`] で読む。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request<'a> {
+    /// `a=t`（`a` が無いときも）。データを送るだけ。
+    Transmit {
+        /// 送信の区分。
+        transmission: Keys<'a, TransmissionKey>,
+    },
+    /// `a=T`。データを送って表示する。
+    TransmitAndDisplay {
+        /// 送信の区分。
+        transmission: Keys<'a, TransmissionKey>,
+        /// 表示の区分。
+        display: Keys<'a, DisplayKey>,
+    },
+    /// `a=q`。読み込めるかの問い合わせ。
+    Query {
+        /// 送信の区分。
+        transmission: Keys<'a, TransmissionKey>,
+    },
+    /// `a=f`。アニメーションのコマのデータを送る。
+    Frame {
+        /// 送信の区分。
+        transmission: Keys<'a, TransmissionKey>,
+        /// コマの読み込みの区分。
+        frame: Keys<'a, FrameKey>,
+    },
+    /// `a=p`。送ってある画像を表示する。
+    Put {
+        /// 表示の区分。
+        display: Keys<'a, DisplayKey>,
+    },
+    /// `a=d`。消す。
+    Delete(Keys<'a, DeleteKey>),
+    /// `a=a`。アニメーションを操作する。
+    Animate(Keys<'a, AnimationKey>),
+    /// `a=c`。アニメーションのコマを合成する。
+    Compose(Keys<'a, CompositionKey>),
+    /// 規格に無い `a=` の値。
+    Unknown,
+}
+
+/// 送り手が付けた返事の宛先。読めない値は 0。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Target {
+    /// `i`。画像の ID。
+    pub id: u32,
+    /// `I`。画像の番号。
+    pub number: u32,
+    /// `p`。配置の ID。0 は返事に書かない。
+    pub placement: u32,
+    /// `q`。返事の抑え方（[`Quiet`]。1 は成功の返事を、2 以上は失敗の返事も抑える）。
+    pub quiet: u32,
+}
+
+/// 返事 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Response<'a> {
+    /// 送り手が付けた宛先。返事をするかは、`id` と `number` が両方 0 でないことと `quiet` で決める。
+    pub target: Target,
+    /// 書き出す `i=` に使う ID（端末が決めた ID や、番号で引いた画像の ID）。`target.id` が 0 でなければ
+    /// `target.id` を書く。
+    pub assigned_id: u32,
+    /// 成功か、失敗の誤りの符号と説明。
+    pub body: Result<(), (&'a str, &'a str)>,
+}
+
+impl Response<'_> {
+    /// 返事のバイト列を `out` に足す。送り手が `i` も `I` も付けていないか、`q` で抑えたときは何も足さない。
+    pub fn write(&self, out: &mut Vec<u8>) {
+        let t = self.target;
+        if t.id == 0 && t.number == 0 {
+            return;
+        }
+        let quiet = match self.body {
+            Ok(()) => t.quiet >= u32::from(Quiet::ReportFailures),
+            Err(_) => t.quiet >= u32::from(Quiet::ReportNothing),
+        };
+        if quiet {
+            return;
+        }
+        let id = if t.id != 0 { t.id } else { self.assigned_id };
+        let mut apc = Apc::start(out);
+        apc.nonzero(u8::from(ImageKey::ImageId), id);
+        apc.nonzero(u8::from(ImageKey::ImageNumber), t.number);
+        apc.nonzero(u8::from(ImageKey::PlacementId), t.placement);
+        let out = apc.payload();
+        match self.body {
+            Ok(()) => out.extend_from_slice(OK),
+            Err((code, message)) => {
+                out.extend_from_slice(code.as_bytes());
+                out.push(ERROR_SEPARATOR);
+                out.extend_from_slice(message.as_bytes());
+            }
+        }
+        apc.finish();
+    }
+}
 
 /// 幅・高さの上限（kitty と同じ）。
 const MAX_DIMENSION: u32 = 10000;
@@ -18,19 +221,20 @@ const MAX_DIMENSION: u32 = 10000;
 #[derive(Debug)]
 pub(crate) struct Pending {
     /// 最初の塊の命令。`None` は、読み捨てている（最初の塊でもう返事をした）。
-    cmd: Option<Command>,
+    cmd: Option<ParsedTransmission>,
     /// 届いた塊を、届くたびに base64 から戻して溜める。
     data: Base64Decoder,
 }
 
+/// 送る命令（最初の塊）を読んだもの。
 #[derive(Debug)]
-struct Command {
-    action: Action,
+struct ParsedTransmission {
+    action: TransmitAction,
     format: ImageFormat,
     compressed: bool,
     width: u32,
     height: u32,
-    /// 送り手が付けた返事の宛先（`p` は使わない。[`Command::reply`]）。
+    /// 送り手が付けた返事の宛先（`p` は使わない。[`ParsedTransmission::reply`]）。
     target: Target,
     /// `a=T` の置き方。
     place: PlaceKeys,
@@ -39,7 +243,7 @@ struct Command {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
+enum TransmitAction {
     Transmit,
     /// `a=T`: 送って置く。
     TransmitPlace,
@@ -64,7 +268,7 @@ pub(super) fn send(target: &Target, assigned_id: u32, result: Result<(), Fail>, 
 
 /// 送る命令（`a=t`・`a=T`・`a=q`・`a=f`）の、動作と読み口。
 struct Transmission<'a> {
-    action: Action,
+    action: TransmitAction,
     keys: Keys<'a, TransmissionKey>,
     display: Option<Keys<'a, DisplayKey>>,
     frame: Option<Keys<'a, FrameKey>>,
@@ -74,16 +278,23 @@ impl<'a> Transmission<'a> {
     /// 送る動作（`a=t`・`a=T`・`a=q`・`a=f`）の読み口。ほかの動作なら `None`。
     fn from_request(request: Request<'a>) -> Option<Self> {
         let (action, keys, display, frame) = match request {
-            Request::Transmit { transmission } => (Action::Transmit, transmission, None, None),
+            Request::Transmit { transmission } => {
+                (TransmitAction::Transmit, transmission, None, None)
+            }
             Request::TransmitAndDisplay {
                 transmission,
                 display,
-            } => (Action::TransmitPlace, transmission, Some(display), None),
-            Request::Query { transmission } => (Action::Query, transmission, None, None),
+            } => (
+                TransmitAction::TransmitPlace,
+                transmission,
+                Some(display),
+                None,
+            ),
+            Request::Query { transmission } => (TransmitAction::Query, transmission, None, None),
             Request::Frame {
                 transmission,
                 frame,
-            } => (Action::Frame, transmission, None, Some(frame)),
+            } => (TransmitAction::Frame, transmission, None, Some(frame)),
             _ => return None,
         };
         Some(Transmission {
@@ -100,7 +311,7 @@ fn parse_command(
     image: Keys<'_, ImageKey>,
     target: Target,
     t: Transmission<'_>,
-) -> Result<Command, (Target, Fail)> {
+) -> Result<ParsedTransmission, (Target, Fail)> {
     let fail = |m: Fail| (target, m);
     // `i=` と `I=` の両方は誤り。ただし `i=` がターミナルの決める ID の範囲なら受け入れる。
     // `I=` で送った画像の ID はターミナルが決めるので、書き出した画面（`Terminal::serialize`）を
@@ -145,7 +356,7 @@ fn parse_command(
         Some(frame) => animation::parse_frame_keys(frame).map_err(fail)?,
         None => FrameKeys::default(),
     };
-    Ok(Command {
+    Ok(ParsedTransmission {
         action: t.action,
         format,
         compressed,
@@ -168,7 +379,7 @@ fn png_size(data: &[u8]) -> Option<(u32, u32)> {
 
 impl Graphics {
     /// APC `G` の命令 1 つを処理する。返事は `out` に入れる。分割送信の続きの塊か、どの動作かだけを決める。
-    pub(crate) fn command(&mut self, apc: Apc<'_>, out: &mut Vec<u8>) {
+    pub(crate) fn command(&mut self, apc: Command<'_>, out: &mut Vec<u8>) {
         let payload = apc.payload().unwrap_or_default();
         let more = apc.more();
         if let Some(p) = self.pending.take() {
@@ -199,7 +410,7 @@ impl Graphics {
     /// 送る命令の最初の塊。`t` が `None`（知らない動作）か読み取りの誤りなら、続きの塊を読み捨てる。
     fn begin_transmission(
         &mut self,
-        apc: Apc<'_>,
+        apc: Command<'_>,
         target: Target,
         t: Option<Transmission<'_>>,
         more: bool,
@@ -249,9 +460,9 @@ impl Graphics {
         }
     }
 
-    fn finish(&mut self, cmd: Command, b64: Base64Decoder, out: &mut Vec<u8>) {
+    fn finish(&mut self, cmd: ParsedTransmission, b64: Base64Decoder, out: &mut Vec<u8>) {
         let reply = cmd.reply();
-        if cmd.action == Action::Frame {
+        if cmd.action == TransmitAction::Frame {
             let frame = cmd.frame;
             let result = match self.build(cmd, 0, b64) {
                 Ok(Some(data)) => self.add_frame(&reply, frame, data),
@@ -264,12 +475,14 @@ impl Graphics {
             }
             return;
         }
-        let place = cmd.action == Action::TransmitPlace;
+        let place = cmd.action == TransmitAction::TransmitPlace;
         let place_keys = cmd.place;
         // `i=` が無ければ、送るだけの a=t も、送って置く a=T も、新しい名前の無い画像にする。
         let assigned = if cmd.target.id == 0
-            && matches!(cmd.action, Action::Transmit | Action::TransmitPlace)
-        {
+            && matches!(
+                cmd.action,
+                TransmitAction::Transmit | TransmitAction::TransmitPlace
+            ) {
             self.fresh_id()
         } else {
             cmd.target.id
@@ -310,7 +523,12 @@ impl Graphics {
     }
 
     /// 検査して画像にする。問い合わせなら `Ok(None)`。
-    fn build(&self, cmd: Command, id: u32, b64: Base64Decoder) -> Result<Option<Image>, Fail> {
+    fn build(
+        &self,
+        cmd: ParsedTransmission,
+        id: u32,
+        b64: Base64Decoder,
+    ) -> Result<Option<Image>, Fail> {
         if b64.is_empty() {
             return Err(("ENODATA", "no image data"));
         }
@@ -347,7 +565,7 @@ impl Graphics {
         if width > MAX_DIMENSION || height > MAX_DIMENSION {
             return Err((EINVAL, "image dimensions too large"));
         }
-        if cmd.action == Action::Query {
+        if cmd.action == TransmitAction::Query {
             return Ok(None);
         }
         Ok(Some(Image {
@@ -364,14 +582,14 @@ impl Graphics {
     }
 }
 
-impl Command {
+impl ParsedTransmission {
     /// 返事の宛先。`p=` は、`a=T` では置き方の読み取りで厳しく読んだ値、ほかの動作では書かない。
     fn reply(&self) -> Target {
         Target {
             id: self.target.id,
             number: self.target.number,
             quiet: self.target.quiet,
-            placement: if self.action == Action::TransmitPlace {
+            placement: if self.action == TransmitAction::TransmitPlace {
                 self.place.placement_id()
             } else {
                 0
@@ -382,4 +600,165 @@ impl Command {
 
 fn too_big() -> Fail {
     ("EFBIG", "image is larger than the storage quota")
+}
+
+#[cfg(test)]
+pub(super) fn cmd(data: &[u8]) -> Command<'_> {
+    from_apc(data).expect("G で始まる")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graphics::keys::InvalidValue;
+    use crate::terminal::decode::testing::{decode_all_splits, Ev};
+
+    #[test]
+    fn only_g_is_graphics() {
+        assert_eq!(from_apc(b""), None);
+        assert_eq!(from_apc(b"g"), None);
+        assert_eq!(from_apc(b"Xa=t;AAAA"), None);
+        let c = cmd(b"G");
+        assert_eq!((c.control(), c.payload()), (&b""[..], None));
+    }
+
+    #[test]
+    fn control_and_payload_split_at_first_semicolon() {
+        let c = cmd(b"Ga=T,f=100;iVBO;RW0=");
+        assert_eq!(c.control(), b"a=T,f=100");
+        assert_eq!(c.payload(), Some(&b"iVBO;RW0="[..]));
+        let c = cmd(b"Ga=t;");
+        assert_eq!(c.payload(), Some(&b""[..]));
+        let c = cmd(b"Ga=p,i=1");
+        assert_eq!(c.payload(), None);
+        assert_eq!(c.body_len(), 8);
+        assert_eq!(cmd(b"Ga=t;").body_len(), 5);
+        assert_eq!(cmd(b"G").body_len(), 1);
+    }
+
+    #[test]
+    fn actions() {
+        let kind = |data: &[u8]| match cmd(data).request() {
+            Request::Transmit { .. } => "t",
+            Request::TransmitAndDisplay { .. } => "T",
+            Request::Query { .. } => "q",
+            Request::Frame { .. } => "f",
+            Request::Put { .. } => "p",
+            Request::Delete(_) => "d",
+            Request::Animate(_) => "a",
+            Request::Compose(_) => "c",
+            Request::Unknown => "?",
+        };
+        assert_eq!(kind(b"G"), "t");
+        assert_eq!(kind(b"Gi=1;AAAA"), "t");
+        assert_eq!(kind(b"Ga=t"), "t");
+        assert_eq!(kind(b"Ga=T"), "T");
+        assert_eq!(kind(b"Ga=q"), "q");
+        assert_eq!(kind(b"Ga=f"), "f");
+        assert_eq!(kind(b"Ga=p"), "p");
+        assert_eq!(kind(b"Ga=d"), "d");
+        assert_eq!(kind(b"Ga=a"), "a");
+        assert_eq!(kind(b"Ga=c"), "c");
+        // 規格に無い値、2 字以上、空
+        assert_eq!(kind(b"Ga=x"), "?");
+        assert_eq!(kind(b"Ga=tt"), "?");
+        assert_eq!(kind(b"Ga="), "?");
+        // 最後の `a` が勝つ
+        assert_eq!(kind(b"Ga=p,a=d"), "d");
+        // `key=value` の形でない欄は飛ばす
+        assert_eq!(kind(b"Ga=p,a,ad,=d"), "p");
+    }
+
+    #[test]
+    fn target_and_image_keys() {
+        let c = cmd(b"Ga=p,i=7,I=8,p=abc,q=2");
+        assert_eq!(
+            c.target(),
+            Target {
+                id: 7,
+                number: 8,
+                placement: 0,
+                quiet: 2
+            }
+        );
+        assert_eq!(c.image().number(ImageKey::ImageId), Ok(Some(7)));
+        assert_eq!(c.image().number(ImageKey::PlacementId), Err(InvalidValue));
+        assert_eq!(cmd(b"G").target(), Target::default());
+        assert_eq!(cmd(b"Gi=x,q=-1").target(), Target::default());
+    }
+
+    #[test]
+    fn more() {
+        assert!(cmd(b"Gm=1;AAAA").more());
+        assert!(cmd(b"Gm=0,m=1").more());
+        assert!(!cmd(b"Gm=1,m=0").more());
+        assert!(!cmd(b"G;AAAA").more());
+        assert!(!cmd(b"Gm=2").more());
+        assert!(!cmd(b"Gm=x").more());
+        assert!(cmd(b"Gm=01").more());
+    }
+
+    /// G で始まる APC が画像命令になる。
+    /// 本文中のセミコロンを含め、制御部と画像データの境界を保つ。
+    #[test]
+    fn kitty_graphics_is_typed() {
+        assert_eq!(
+            decode_all_splits(b"\x1b_Ga=q\x1b\\\x1b_Ga=T,f=100;iVBO;Rw==\x1b\\\x1b_G\x1b\\"),
+            vec![
+                Ev::Graphics(b"a=q".to_vec(), None),
+                Ev::Graphics(b"a=T,f=100".to_vec(), Some(b"iVBO;Rw==".to_vec())),
+                Ev::Graphics(vec![], None),
+            ]
+        );
+    }
+
+    fn response(target: Target, assigned_id: u32, body: Result<(), (&str, &str)>) -> Vec<u8> {
+        let mut out = Vec::new();
+        Response {
+            target,
+            assigned_id,
+            body,
+        }
+        .write(&mut out);
+        out
+    }
+
+    #[test]
+    fn responses() {
+        let t = |id, number, placement, quiet| Target {
+            id,
+            number,
+            placement,
+            quiet,
+        };
+        assert_eq!(response(t(5, 0, 0, 0), 0, Ok(())), b"\x1b_Gi=5;OK\x1b\\");
+        assert_eq!(
+            response(t(5, 6, 7, 0), 99, Err(("ENOENT", "image not found"))),
+            b"\x1b_Gi=5,I=6,p=7;ENOENT:image not found\x1b\\"
+        );
+        // `i` も `I` も無ければ、端末が ID を決めても返事をしない
+        assert_eq!(response(t(0, 0, 3, 0), 0x8000_0001, Ok(())), b"");
+        // 番号で引いた画像の ID を `i=` に書く
+        assert_eq!(
+            response(t(0, 5, 0, 0), 12, Ok(())),
+            b"\x1b_Gi=12,I=5;OK\x1b\\"
+        );
+        // 番号で引けなかったときは `i=` を書かない
+        assert_eq!(
+            response(t(0, 5, 0, 0), 0, Err(("ENOENT", "x"))),
+            b"\x1b_GI=5;ENOENT:x\x1b\\"
+        );
+        // q=1 は成功だけ、q=2 以上は失敗も抑える
+        assert_eq!(response(t(1, 0, 0, 1), 0, Ok(())), b"");
+        assert_eq!(
+            response(t(1, 0, 0, 1), 0, Err(("EINVAL", "x"))),
+            b"\x1b_Gi=1;EINVAL:x\x1b\\"
+        );
+        assert_eq!(response(t(1, 0, 0, 2), 0, Err(("EINVAL", "x"))), b"");
+        assert_eq!(response(t(1, 0, 0, 9), 0, Err(("EINVAL", "x"))), b"");
+        assert_eq!(
+            response(t(u32::MAX, 0, 0, 0), 0, Ok(())),
+            b"\x1b_Gi=4294967295;OK\x1b\\"
+        );
+    }
 }

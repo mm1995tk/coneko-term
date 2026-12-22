@@ -34,7 +34,7 @@ use super::text::{charsets, print, sgr, text_sizing};
 use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{notification, pointer_shape, title};
 use super::{modes, report, state};
-use crate::codec::command::graphics;
+use crate::graphics::protocol as graphics;
 use crate::vt::parser::{Params, Parser, Perform};
 
 /// パーサーが分けた命令 1 つ。
@@ -1679,13 +1679,14 @@ mod tests {
         //! そのスレッドの確保だけにする。印の無いスレッドでは、確保をそのまま [`System`] に渡すだけで、ほかのテストの
         //! 動きは変えない。
 
-        use crate::codec::command::graphics;
+        use crate::graphics::protocol::Request;
         use crate::terminal::decode::{Command, Decoder, Handler};
         use crate::terminal::modes;
         use crate::terminal::screen_ops::rect;
         use crate::terminal::window::pointer_shape;
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
+        use terminal_control_functions::kitty::graphics::DisplayKey;
 
         struct Counting;
 
@@ -1837,14 +1838,13 @@ mod tests {
                         self.sequences += 1;
                         let t = c.target();
                         self.items += (t.id + u32::from(c.more())) as usize;
-                        if let graphics::Request::TransmitAndDisplay {
+                        if let Request::TransmitAndDisplay {
                             transmission,
                             display,
                         } = c.request()
                         {
                             self.items += usize::from(transmission.format().is_ok());
-                            self.items +=
-                                usize::from(display.signed(graphics::DisplayKey::ZIndex).is_ok());
+                            self.items += usize::from(display.signed(DisplayKey::ZIndex).is_ok());
                         }
                     }
                     Command::Charset(_)

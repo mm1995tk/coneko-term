@@ -3,11 +3,8 @@
 //! 受信した命令の型は各機能のモジュールに置き、まとめた [`crate::terminal::decode::Command`] は
 //! [`crate::terminal::decode`] に置く。送信時は呼び出し側が各機能の書き出し関数に値を渡す。
 //!
-//! - 画像は [`graphics`] で扱う。
-//!
 //! 画面の復元では、端末本体の `Terminal::serialize` が選んだ命令を 1 つずつバイト列にする。
 //! 例えば端末本体のカーソルの `write_motion`（`terminal/screen_ops/cursor.rs`）は、指定された移動だけを
 //! 出力バッファーの末尾に書き足す。
 
 pub mod colour;
-pub mod graphics;

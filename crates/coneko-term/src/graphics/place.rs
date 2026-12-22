@@ -1,10 +1,10 @@
 //! `a=p`・`a=T` の置き方の読み取りと、`a=d` の読み取り。
 
-use super::protocol::{send, Fail, EINVAL};
+use super::keys::{Keys, Numbered};
+use super::protocol::{send, Fail, Target, EINVAL};
 use super::{Graphics, Image, Placement};
-use crate::codec::command::graphics::{
-    CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey, Keys, Numbered,
-    PlacementKind, Target,
+use terminal_control_functions::kitty::graphics::{
+    CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey, PlacementKind,
 };
 
 /// 1 つの配置が使うセルの数の上限（行も列も）。

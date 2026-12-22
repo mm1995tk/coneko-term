@@ -5,10 +5,11 @@
 //! 解けるのは描く側（ブラウザー）だけなので、合成も描く側が、操作を順に当てて行う。
 //! 時計も持たない。次のコマへ進める時刻は描く側が決め、[`Animation::step`] で知らせる。
 
-use super::protocol::{send, Fail, EINVAL};
+use super::keys::{Keys, Numbered};
+use super::protocol::{send, Fail, Target, EINVAL};
 use super::{Graphics, Image, ImageFormat};
-use crate::codec::command::graphics::{
-    AnimationKey, AnimationState, CompositionKey, CompositionMode, FrameKey, Keys, Numbered, Target,
+use terminal_control_functions::kitty::graphics::{
+    AnimationKey, AnimationState, CompositionKey, CompositionMode, FrameKey,
 };
 
 /// コマの表示時間の既定（ミリ秒）。根のコマ（1 コマ目）は 0。

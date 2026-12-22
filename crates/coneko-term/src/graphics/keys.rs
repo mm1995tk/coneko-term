@@ -1,12 +1,11 @@
 //! 画像命令の種類ごとに使えるキーと、その値の読み方。
 
-use super::{
+use std::marker::PhantomData;
+use terminal_control_functions::kitty::graphics::{
     AnimationKey, AnimationState, CompositionKey, CompositionMode, Compression, CursorMovement,
     Delete, DeleteKey, DeleteTarget, DisplayKey, Format, FrameKey, ImageKey, Medium, PlacementKind,
-    TransmissionKey,
+    TransmissionKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
 };
-use std::marker::PhantomData;
-use terminal_control_functions::kitty::graphics::{KEY_SEPARATOR, KEY_VALUE_SEPARATOR};
 
 /// キーの区分の型（[`TransmissionKey`] など）。この crate の外では実装できない。
 pub trait Key: Copy + Into<u8> + sealed::Sealed {}
@@ -195,7 +194,7 @@ fn signed(v: &[u8]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::command::graphics::{cmd, Request};
+    use crate::graphics::protocol::{cmd, Request};
 
     #[test]
     fn keys_are_read_by_category() {

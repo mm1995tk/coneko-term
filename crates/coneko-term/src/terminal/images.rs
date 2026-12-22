@@ -7,7 +7,7 @@ use super::pending::Pending;
 use super::state::Sink;
 use super::work_meter::WorkMeter;
 use super::Terminal;
-use crate::codec::command::graphics;
+use crate::graphics::protocol;
 use crate::graphics::{DeleteSpec, DeleteTarget, Effect, Graphics, Image, PlacedImage, Placement};
 use crate::screen::Screen;
 
@@ -22,7 +22,7 @@ pub(super) struct Images<'a> {
 
 impl Images<'_> {
     /// kitty graphics の命令（APC `G`）。
-    pub(super) fn command(&mut self, command: graphics::Command<'_>) {
+    pub(super) fn command(&mut self, command: protocol::Command<'_>) {
         let mut out = Vec::new();
         self.graphics.command(command, &mut out);
         if !out.is_empty() {
