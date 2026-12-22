@@ -1,8 +1,8 @@
 //! 色と字の属性: ペン（SGR）の差分と、テーマから変わった色だけを書く。
 
 use super::Out;
-use crate::codec::command::colour::{self, Dynamic, XtermTarget};
 use crate::screen::cell::{AttrFlags, Attrs, Color, UnderlineStyle};
+use crate::terminal::color::{self, Dynamic, XtermTarget};
 use crate::terminal::text::sgr::{self, Attribute};
 use crate::terminal::{Colors, Theme};
 
@@ -49,12 +49,12 @@ impl Out {
             (Dynamic::Cursor, cur.cursor, base.cursor),
         ] {
             if a != b {
-                colour::write_colour(&mut self.buf, XtermTarget::Dynamic(d), a);
+                color::write_colour(&mut self.buf, XtermTarget::Dynamic(d), a);
             }
         }
         for ((i, a), b) in (0..=u8::MAX).zip(&cur.palette).zip(&base.palette) {
             if a != b {
-                colour::write_colour(&mut self.buf, XtermTarget::Palette(i), *a);
+                color::write_colour(&mut self.buf, XtermTarget::Palette(i), *a);
             }
         }
     }
