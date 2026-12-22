@@ -182,3 +182,57 @@ fn starts_text(c: &Cell, allow_tall: bool) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! 行のセル・折り返しのつながり・複数のセルにまたがる字の書き出し。
+    //!
+    //! 書き戻しの検査の道具（`replay` など）は、親（`serialize.rs`）のテストに置く。
+
+    use super::super::tests::*;
+
+    #[test]
+    fn wrapped_lines_keep_their_flag() {
+        let mut t = term();
+        // 画面の幅を超える行（折り返す）。全角の字が右端に入りきらずに折り返す行もある。
+        w(&mut t, &"a".repeat(COLS * 2 + 5));
+        w(&mut t, "\r\n");
+        w(&mut t, &format!("{}\u{3042}tail", "b".repeat(COLS - 1)));
+        let b = replay(&t, 5000);
+        assert!(b.screen().row(0).is_wrapped());
+    }
+
+    #[test]
+    fn text_sizing() {
+        let mut t = term();
+        w(
+            &mut t,
+            "\x1b[2;3H\x1b]66;s=2;ab\x07 \x1b]66;n=1:d=3:v=1:h=2;x\x07end",
+        );
+        for y in 0..3 {
+            w(&mut t, &format!("\x1b[{};1Hmark", y + 5));
+        }
+        replay(&t, 5000);
+    }
+
+    #[test]
+    fn scrollback_wrapped_line_followed_by_tall_text() {
+        let mut t = term();
+        w(
+            &mut t,
+            &format!("{}\x1b]66;s=2;X\x07y\r\n", "a".repeat(COLS)),
+        );
+        for i in 0..ROWS + 1 {
+            w(&mut t, &format!("r{i}\r\n"));
+        }
+        // 高い字は scrollback には書かないが、前の行は壊れず、行の数も変わらない。
+        let mut b = term();
+        b.write(&t.serialize(5000));
+        let (sa, sb) = (t.screen(), b.screen());
+        assert_eq!(sa.scrollback_len(), sb.scrollback_len());
+        assert_eq!(sa.scrollback_row(0).cells(), sb.scrollback_row(0).cells());
+        for y in 0..ROWS {
+            assert_eq!(sa.row(y).cells(), sb.row(y).cells());
+        }
+    }
+}

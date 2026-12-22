@@ -3,7 +3,7 @@
 //! 返答のバイト列、返答しない入力（違う印・中間バイト・定義に無い値）、原点モードでのカーソルの位置の
 //! 数え方、1 バイトずつ書いても同じ返答になることを確かめる。
 
-use crate::terminal::*;
+use coneko_term::Terminal;
 
 fn term() -> Terminal {
     Terminal::new(10, 10)

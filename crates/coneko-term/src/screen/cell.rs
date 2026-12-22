@@ -257,3 +257,46 @@ impl Cell {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! 1 つのセルに入る字の数の上限（[`MAX_CLUSTER_CHARS`]）に結び付く境界の検査。
+    //! 定数を公開しないため、ここで画面に書いて確かめる。画面のほかの振る舞いは `tests/screen.rs` で確かめる。
+
+    use super::*;
+    use crate::screen::Screen;
+
+    fn row_text(s: &Screen, y: usize) -> String {
+        s.row(y)
+            .cells()
+            .iter()
+            .map(|c| match &c.content {
+                Content::Empty => " ".to_string(),
+                _ => c.text(),
+            })
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    /// 1 つのセルに足せる字は [`MAX_CLUSTER_CHARS`] 個までで、それを越えた結合文字は捨て、次の字は次のセルに書く。
+    #[test]
+    fn combining_chars_in_one_cell_are_bounded() {
+        let mut s = Screen::new(2, 10);
+        s.print_str(&format!("a{}b", "\u{301}".repeat(10_000)));
+        let cells = s.row(0).cells();
+        assert_eq!(cells[0].text().chars().count(), MAX_CLUSTER_CHARS);
+        assert_eq!(row_text(&s, 0).chars().last(), Some('b'));
+    }
+
+    /// ZWJ で終わるセルが上限に達していて字をつなげないときは、ZWJ のあとの字を普通の字として次のセルに書く。
+    #[test]
+    fn a_char_after_a_full_cell_ending_with_zwj_is_written() {
+        let mut s = Screen::new(2, 40);
+        // `a` と結合文字と ZWJ で、ちょうど上限の数になる
+        let full = format!("a{}\u{200D}", "\u{301}".repeat(MAX_CLUSTER_CHARS - 2));
+        s.print_str(&format!("{full}hello"));
+        assert_eq!(s.row(0).cells()[0].text(), full);
+        assert!(row_text(&s, 0).ends_with("hello"), "{:?}", row_text(&s, 0));
+    }
+}

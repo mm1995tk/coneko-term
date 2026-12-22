@@ -3,8 +3,8 @@
 //! 画像・コマ・合成のデータが容量の上限（[`Terminal::set_image_quota`]）に数えられ、超えたときに
 //! 古いものから捨てるか `EFBIG`・`ENOSPC` を返すか、画像と配置の数の上限で古いものから捨てるかを確かめる。
 //!
-//! 仮の配置（`U=1`）の数の上限は、内部の `Graphics` と `MAX_VIRTUALS` を直接使うため
-//! `src/graphics/tests.rs` で検査する。
+//! 仮の配置（`U=1`）の数の上限は、公開していない `Graphics` を直接使うため
+//! `src/graphics.rs` の中のテストで検査する。
 
 use super::*;
 use coneko_term::graphics::{MAX_FRAMES, MAX_IMAGES};

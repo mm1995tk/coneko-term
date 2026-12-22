@@ -26,7 +26,7 @@ fn graphics_sequences() {
         b'L',
         graphics::ERROR_SEPARATOR,
     ];
-    // 本体の画像のテスト（`graphics/tests.rs`）が使う列。
+    // 本体の画像のテスト（`crates/coneko-term/tests/graphics/`）が使う列。
     let cases: &[Case] = &[
         (
             &[
