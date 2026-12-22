@@ -5,9 +5,8 @@
 //! 例えばマウスの操作をアプリに報告するときは、端末本体が [`input::mouse::Report`] を組み立てて
 //! [`input::mouse::write_report`] を呼ぶ。送信専用のマウス報告は `Command` に含めない。
 //!
-//! - 画面操作は [`screen`]、文字は [`text`]、色は [`colour`]、画像は [`graphics`] で扱う。
+//! - 画面操作は [`screen`]、矩形範囲の属性は [`text`]、色は [`colour`]、画像は [`graphics`] で扱う。
 //! - キーボードとマウスは [`input`]、データの転送は [`transfer`] で扱う。
-//! - モードの切り替えや保存は [`mode`]、端末への問い合わせと返答は [`report`]、ベルやリセットは [`terminal`] で扱う。
 //!
 //! 画面の復元では、端末本体の `Terminal::serialize` が選んだ命令を 1 つずつバイト列にする。
 //! 例えば [`screen::cursor::write_motion`] は、指定された移動だけを出力バッファーの末尾に書き足す。
@@ -15,9 +14,6 @@
 pub mod colour;
 pub mod graphics;
 pub mod input;
-pub mod mode;
-pub mod report;
 pub mod screen;
-pub mod terminal;
 pub mod text;
 pub mod transfer;

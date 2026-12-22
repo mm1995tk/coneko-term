@@ -2,11 +2,9 @@
 
 use super::Out;
 use crate::codec::command::screen::{erase, index};
-use crate::codec::command::text::text_sizing::{
-    self, HorizontalAlignment, SizedText, VerticalAlignment,
-};
 use crate::screen::cell::{Attrs, Cell, Color, Content, SizedBlock};
 use crate::screen::{Align, Line};
+use crate::terminal::text::text_sizing::{self, HorizontalAlignment, SizedText, VerticalAlignment};
 
 impl Out {
     pub(super) fn text(&mut self, cell: &Cell) {

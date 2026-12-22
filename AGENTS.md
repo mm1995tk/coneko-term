@@ -37,7 +37,7 @@ Run every command from the root of the repository.
   After adding or changing a `uses:` in `.github/workflows/`, update `.github/workflows/actions.lock` (`gh actions-lock`).
 - **Direction of the dependencies**: `scripts/check-crate-deps.mjs` (the `crate-deps` check of `nix flake check`) fails when:
   - `terminal-control-functions` depends on any crate. It reads `cargo metadata --no-deps`. Every kind of dependency counts: normal, dev, build, target-specific (`[target.'cfg(...)'.dependencies]`) and optional, matched by the real package name.
-  - a file of `crates/coneko-term/src/vt` uses another module of the core, or a file of `crates/coneko-term/src/codec` uses a module other than `codec` and `vt` (`crate::terminal`, `crate::{...}`, or `super::` up to the crate root). `#[cfg(test)]` modules are not checked.
+  - a file of `crates/coneko-term/src/vt` uses another module of the core, or a file of `crates/coneko-term/src/codec` uses a module other than `codec`, `vt` and, until issue #318 is done, `terminal` (`crate::screen`, `crate::{...}`, or `super::` up to the crate root). `#[cfg(test)]` modules are not checked.
   - a function named `from_*` or `write_*` in `crates/coneko-term/src` takes `State`, `Screen`, `Terminal` or `Buffer` as an argument. Conversions take only bytes and command types (methods with `self` and `#[cfg(test)]` modules are not checked).
   - a file of `crates/coneko-term/tests` uses `terminal_control_functions`. Write the values of the standards as fixed bytes. Unit tests in `src` (the `#[cfg(test)]` modules) are not checked.
 

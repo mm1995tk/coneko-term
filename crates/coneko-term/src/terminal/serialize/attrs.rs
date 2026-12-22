@@ -2,8 +2,8 @@
 
 use super::Out;
 use crate::codec::command::colour::{self, Dynamic, XtermTarget};
-use crate::codec::command::text::rendition::{self, Attribute};
 use crate::screen::cell::{AttrFlags, Attrs, Color, UnderlineStyle};
+use crate::terminal::text::sgr::{self, Attribute};
 use crate::terminal::{Colors, Theme};
 
 impl Out {
@@ -17,11 +17,11 @@ impl Out {
         let flag = |flag: AttrFlags, attribute: Attribute| f.contains(flag).then_some(attribute);
         let underline = match a.underline.style {
             UnderlineStyle::None => None,
-            UnderlineStyle::Single => Some(rendition::UnderlineStyle::Single),
-            UnderlineStyle::Double => Some(rendition::UnderlineStyle::Double),
-            UnderlineStyle::Curly => Some(rendition::UnderlineStyle::Curly),
-            UnderlineStyle::Dotted => Some(rendition::UnderlineStyle::Dotted),
-            UnderlineStyle::Dashed => Some(rendition::UnderlineStyle::Dashed),
+            UnderlineStyle::Single => Some(sgr::UnderlineStyle::Single),
+            UnderlineStyle::Double => Some(sgr::UnderlineStyle::Double),
+            UnderlineStyle::Curly => Some(sgr::UnderlineStyle::Curly),
+            UnderlineStyle::Dotted => Some(sgr::UnderlineStyle::Dotted),
+            UnderlineStyle::Dashed => Some(sgr::UnderlineStyle::Dashed),
         };
         let attributes = [
             Some(Attribute::Reset),
@@ -37,7 +37,7 @@ impl Out {
             colour(a.bg).map(Attribute::Background),
             colour(a.underline.color).map(Attribute::UnderlineColour),
         ];
-        rendition::write_rendition(&mut self.buf, attributes.into_iter().flatten());
+        sgr::write_rendition(&mut self.buf, attributes.into_iter().flatten());
     }
 
     /// 文字・背景・カーソルの色とパレットのうち、テーマから変わっているもの。
@@ -61,11 +61,11 @@ impl Out {
 }
 
 /// セルの色を、SGR の色にする。既定の色は `None`（既定に戻した後なので書かない）。
-fn colour(c: Color) -> Option<rendition::Colour> {
+fn colour(c: Color) -> Option<sgr::Colour> {
     match c {
         Color::Default => None,
-        Color::Palette(n) => Some(rendition::Colour::Indexed(n)),
-        Color::Rgb(r, g, b) => Some(rendition::Colour::Rgb(r, g, b)),
+        Color::Palette(n) => Some(sgr::Colour::Indexed(n)),
+        Color::Rgb(r, g, b) => Some(sgr::Colour::Rgb(r, g, b)),
     }
 }
 

@@ -1,8 +1,10 @@
 //! 端末の状態（[`State`]）の定義・初期化・リセット（RIS）と、どの操作も使う出口と仕事量（[`Sink`]）。
+//! 端末そのものへの命令（BEL・RIS・DECALN、[`Command`]）の読み取りと、RIS の書き出しもここに置く。
 //!
 //! 命令ごとの操作は `State` 全体を受け取らず、読み書きする項目だけを引数で受け取る（振り分けは
 //! [`super::dispatch`]）。`State` 全体を受け取るのは、全部の項目を初期化する RIS（[`State::full_reset`]）と、
-//! 書き込みの繰り返し（[`super::Terminal`] の `run`）だけ。
+//! 書き込みの繰り返し（[`super::Terminal`] の `run`）だけ。何が初期化されるか（画面・文字集合・モード・画像・
+//! 通知など）は [`State::full_reset`] が、BEL をどう知らせるかは振り分けが決める。
 
 use super::color::color_control::ColorState;
 use super::input::kitty_keyboard::KeyboardFlagStack;
@@ -21,6 +23,8 @@ use super::work_meter::WorkMeter;
 use super::{Event, Modes};
 use crate::graphics::Graphics;
 use crate::screen::Screen;
+use terminal_control_functions::dec::HashFinal;
+use terminal_control_functions::ecma48::{IndependentControl, C0};
 
 #[derive(Debug)]
 pub(super) struct State {
@@ -249,5 +253,70 @@ impl State {
     /// 今の画面（主画面か代替画面か）の、kitty keyboard protocol のフラグの積み重ね。
     pub(super) fn active_keyboard_flags(&self) -> &KeyboardFlagStack {
         &self.keyboard_flags[usize::from(self.screen.is_alt_screen())]
+    }
+}
+
+/// 端末そのものへの命令。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// BEL（0x07）。呼び出し元に知らせる。
+    Bell,
+    /// RIS（RESET TO INITIAL STATE、`ESC c`）。端末を初期の状態に戻す。
+    FullReset,
+    /// DECALN（`ESC # 8`）。画面を `E` で埋める（画面の位置合わせの試験）。
+    AlignmentTest,
+}
+
+/// ESC シーケンスを端末そのものへの命令にする。そうでなければ `None`。
+#[inline]
+pub(in crate::terminal) fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
+    match intermediates {
+        [] => match IndependentControl::try_from(final_byte).ok()? {
+            IndependentControl::Ris => Some(Command::FullReset),
+            _ => None,
+        },
+        &[HashFinal::INTERMEDIATE] => match HashFinal::try_from(final_byte).ok()? {
+            HashFinal::Decaln => Some(Command::AlignmentTest),
+        },
+        _ => None,
+    }
+}
+
+/// C0 の制御を端末そのものへの命令にする（BEL）。ほかの制御なら `None`。
+#[inline]
+pub(in crate::terminal) fn from_control(byte: u8) -> Option<Command> {
+    match C0::try_from(byte).ok()? {
+        C0::Bel => Some(Command::Bell),
+        _ => None,
+    }
+}
+
+/// RIS（`ESC c`）。
+pub(in crate::terminal) fn write_reset(out: &mut Vec<u8>) {
+    out.extend_from_slice(&[u8::from(C0::Esc), u8::from(IndependentControl::Ris)]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terminal::decode::testing::{bytes, decode_all_splits, Ev};
+
+    /// ESC 命令と制御文字を混ぜ、リセット、画面調整、ベルが入力順に届くかを見る。
+    #[test]
+    fn terminal_commands() {
+        assert_eq!(
+            decode_all_splits(b"\x1bc\x1b#8\x07"),
+            vec![
+                Ev::Terminal(Command::FullReset),
+                Ev::Terminal(Command::AlignmentTest),
+                Ev::Terminal(Command::Bell),
+            ]
+        );
+    }
+
+    /// RIS の書き出し。
+    #[test]
+    fn reset_is_written() {
+        assert_eq!(bytes(write_reset), b"\x1bc");
     }
 }

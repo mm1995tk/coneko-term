@@ -90,7 +90,8 @@ mod screen_ops;
 mod serialize;
 mod shell;
 mod state;
-mod text;
+// 字の属性（`sgr`）と字の大きさ（`text_sizing`）は、本体の画面と、まだ codec に残る矩形の範囲の属性も使う
+pub(crate) mod text;
 mod transfer;
 mod window;
 mod work_meter;

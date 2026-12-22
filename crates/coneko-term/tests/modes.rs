@@ -1,8 +1,8 @@
 //! モードの切り替え（DECSET・DECRST・SM・RM・DECKPAM・DECKPNM）と、保存・復元（XTSAVE・XTRESTORE）のテスト。
 //!
 //! 端末にモードの命令を書き、[`Modes`] と画面のモード、モードで変わる動き（折り返し・挿入・代替画面・
-//! 原点モードでの位置・フォーカスの報告）を見る。命令の読み分けとモードの番号の表はコーデック
-//! （`coneko_term::codec::command::mode`）のテストが確かめる。ここでは、番号の名前空間・印・中間バイト・
+//! 原点モードでの位置・フォーカスの報告）を見る。命令の読み分けとモードの番号の表は本体のモードのファイル
+//! （`src/terminal/modes.rs`・`src/terminal/modes/kinds.rs`）の単体テストが確かめる。ここでは、番号の名前空間・印・中間バイト・
 //! 複数の指定といった境目の入力を、端末がどのモードに当てるかを見る。
 
 use coneko_term::terminal::{Modes, MouseEncoding, MouseProtocol};
