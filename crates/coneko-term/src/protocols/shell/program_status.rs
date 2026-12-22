@@ -373,7 +373,7 @@ fn text(value: &str, max_encoded: usize, max_decoded: usize) -> Option<String> {
 }
 
 /// 問い合わせへの返答（`ESC ] 7501 ; ? : states=… : kinds=… 終わり`）を `out` の後ろに書く。
-pub(crate) fn write_query_reply(out: &mut Vec<u8>, terminator: Terminator) {
+fn write_query_reply(out: &mut Vec<u8>, terminator: Terminator) {
     osc::write_start(out);
     out.extend_from_slice(Command::NUMBER.to_string().as_bytes());
     out.push(b';');
@@ -562,19 +562,35 @@ pub(crate) fn drop_finished(records: &mut Records) -> Vec<ProgramStatusChange> {
     records.remove_where(|_, s| matches!(s.state, Done | Error))
 }
 
+/// 問い合わせ（`OSC 7501 ; ?`）への返答。端末が [`QueryReply::write`] で PTY へ書く。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct QueryReply {
+    /// 頼みの終わり（返答も同じ終わりで書く）。
+    terminator: Terminator,
+}
+
+impl QueryReply {
+    /// 返答のバイト列を `out` の後ろに書く（[`write_query_reply`]）。
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        write_query_reply(out, self.terminator);
+    }
+}
+
 /// OSC 7501 の実行の結果。
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Output {
-    /// 問い合わせへの返答を PTY へ返す（[`write_query_reply`] で、この終わりで書く）。
-    Reply(Terminator),
+    /// 問い合わせへの返答を PTY へ返す。
+    Reply(QueryReply),
     /// 記録が変わった、または消えた。
     Changes(Vec<ProgramStatusChange>),
 }
 
 /// OSC 7501。問い合わせには返答を、記録を変えたときはその変化を返す。読めない報告は何もせず `None`。
-pub(crate) fn osc(records: &mut Records, command: Command<'_>) -> Option<Output> {
+pub(crate) fn apply(records: &mut Records, command: Command<'_>) -> Option<Output> {
     Some(match command.report()? {
-        Report::Query => Output::Reply(command.terminator()),
+        Report::Query => Output::Reply(QueryReply {
+            terminator: command.terminator(),
+        }),
         Report::Set { id, status } => {
             Output::Changes(records.set(id.to_string(), ProgramStatus::from_report(status)))
         }

@@ -220,6 +220,18 @@ pub fn encode(
     encoding: MouseEncoding,
     event: &MouseEvent,
 ) -> Option<Vec<u8>> {
+    let encoded = encoded(protocol, encoding, event)?;
+    let mut out = Vec::new();
+    encoded.write(&mut out);
+    Some(out)
+}
+
+/// イベントを、書き方まで決めた報告（[`Encoded`]）にする。送らないイベントと、既定の書き方で表せない位置は `None`。
+fn encoded(
+    protocol: MouseProtocol,
+    encoding: MouseEncoding,
+    event: &MouseEvent,
+) -> Option<Encoded> {
     let e = restrict(protocol, *event)?;
     // xterm.js が対応しない UTF-8（1005）と urxvt（1015）も、既定の書き方にする
     let format = match encoding {
@@ -247,8 +259,7 @@ pub fn encode(
         x,
         y,
     };
-    let mut out = Vec::new();
-    write_report(&mut out, format, &report).then_some(out)
+    Encoded::report(format, &report)
 }
 
 /// 報告の書き方。
@@ -327,49 +338,87 @@ impl Report {
     }
 }
 
-/// 報告を `out` の後ろに書く。既定の書き方で 1 バイトに収まらない値（足して 255 を超える）は、
-/// 何も書かずに `false`。
-fn write_report(out: &mut Vec<u8>, format: Format, report: &Report) -> bool {
-    let code = report.code(format);
-    match format {
-        Format::Sgr => {
-            let key = if report.action == Action::Release && !is_wheel(report.button) {
-                Key::SgrMouseRelease
-            } else {
-                Key::SgrMousePress
-            };
-            write_csi(out, key.key(), [u64::from(code), report.x, report.y]);
-            true
+/// PTY へ送るマウスの報告 1 つ。書き方と値まで決めたもので、[`Encoded::write`] で書く（書くときに失敗しない）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Encoded {
+    /// 既定の書き方（`CSI M Cb Cx Cy`）。値は 32 を足した後の 1 バイト。
+    Normal {
+        /// Cb。
+        code: u8,
+        /// Cx。
+        x: u8,
+        /// Cy。
+        y: u8,
+    },
+    /// SGR（`CSI < Pb ; Px ; Py M`、離したときは終わりが `m`）。
+    Sgr {
+        /// 終わりの字で分けた報告の種類。
+        key: Key,
+        /// Pb。
+        code: u32,
+        /// Px。
+        x: u64,
+        /// Py。
+        y: u64,
+    },
+    /// マウスが窓から出たことの報告（kitty の拡張、`CSI < 163 ; 0 ; 0 M`）。
+    ///
+    /// ボタンを押していない動き（3 + 32）に、窓から出たビット（128）を足す。位置は仕様で無視されるので 0。
+    Leave,
+}
+
+impl Encoded {
+    /// 報告 1 つを書き方 `format` で表す。既定の書き方で 1 バイトに収まらない値（足して 255 を超える）は `None`。
+    fn report(format: Format, report: &Report) -> Option<Encoded> {
+        let code = report.code(format);
+        match format {
+            Format::Sgr => {
+                let key = if report.action == Action::Release && !is_wheel(report.button) {
+                    Key::SgrMouseRelease
+                } else {
+                    Key::SgrMousePress
+                };
+                Some(Encoded::Sgr {
+                    key,
+                    code,
+                    x: report.x,
+                    y: report.y,
+                })
+            }
+            Format::Normal => {
+                let byte = |v: u64| {
+                    v.checked_add(u64::from(MOUSE_OFFSET))
+                        .and_then(|v| u8::try_from(v).ok())
+                };
+                Some(Encoded::Normal {
+                    code: byte(u64::from(code))?,
+                    x: byte(report.x)?,
+                    y: byte(report.y)?,
+                })
+            }
         }
-        Format::Normal => {
-            let byte = |v: u64| {
-                v.checked_add(u64::from(MOUSE_OFFSET))
-                    .and_then(|v| u8::try_from(v).ok())
-            };
-            let (Some(cb), Some(cx), Some(cy)) =
-                (byte(u64::from(code)), byte(report.x), byte(report.y))
-            else {
-                return false;
-            };
-            out.extend_from_slice(&[
+    }
+
+    /// 報告のバイト列を `out` の後ろに書く。
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        match *self {
+            Encoded::Normal { code, x, y } => out.extend_from_slice(&[
                 u8::from(C0::Esc),
                 C1::Csi.esc_final(),
                 Key::Mouse.key().final_byte,
-                cb,
-                cx,
-                cy,
-            ]);
-            true
+                code,
+                x,
+                y,
+            ]),
+            Encoded::Sgr { key, code, x, y } => {
+                write_csi(out, key.key(), [u64::from(code), x, y]);
+            }
+            Encoded::Leave => {
+                let code = MOUSE_LEAVE | MOUSE_MOTION | u32::from(Button::Release);
+                write_csi(out, Key::SgrMousePress.key(), [u64::from(code), 0, 0]);
+            }
         }
     }
-}
-
-/// マウスが窓から出たことの報告（kitty の拡張、`CSI < 163 ; 0 ; 0 M`）を `out` の後ろに書く。
-///
-/// ボタンを押していない動き（3 + 32）に、窓から出たビット（128）を足す。位置は仕様で無視されるので 0。
-fn write_leave(out: &mut Vec<u8>) {
-    let code = MOUSE_LEAVE | MOUSE_MOTION | u32::from(Button::Release);
-    write_csi(out, Key::SgrMousePress.key(), [u64::from(code), 0, 0]);
 }
 
 /// 端末に渡したマウスの報告の記録。同じ位置の動きを続けて報告しないため、最後に報告した動きの印を覚える。
@@ -388,16 +437,16 @@ struct MoveKey {
 }
 
 impl Reporter {
-    /// イベントを、いまのモード（`protocol`・`encoding`）で報告するバイト列にする。モードが報告しないイベント
-    /// （と、書き方で表せない位置）は `None`。位置が前と同じ動きも、続けて報告しない（`None`）。位置は、ピクセル
-    /// 単位の SGR ではピクセル、ほかではセルで比べる。
+    /// イベントを、いまのモード（`protocol`・`encoding`）で報告する値（[`Encoded`]）にする。モードが報告しない
+    /// イベント（と、書き方で表せない位置）は `None`。位置が前と同じ動きも、続けて報告しない（`None`）。位置は、
+    /// ピクセル単位の SGR ではピクセル、ほかではセルで比べる。
     pub(crate) fn report(
         &mut self,
         protocol: MouseProtocol,
         encoding: MouseEncoding,
         event: &MouseEvent,
-    ) -> Option<Vec<u8>> {
-        let bytes = encode(protocol, encoding, event)?;
+    ) -> Option<Encoded> {
+        let encoded = encoded(protocol, encoding, event)?;
         if event.action == MouseAction::Move {
             let pixels = encoding == MouseEncoding::SgrPixels;
             let key = MoveKey {
@@ -416,24 +465,22 @@ impl Reporter {
         } else {
             self.last_move = None;
         }
-        Some(bytes)
+        Some(encoded)
     }
 
     /// マウスが窓から出たことの報告（kitty の拡張）。ピクセル単位の SGR（`CSI ? 1016 h`）で、すべての動きを報告する
-    /// （`CSI ? 1003 h`）ときだけ、報告のバイト列（`CSI < 163 ; 0 ; 0 M`）を返す。ほかのモードでは `None`。
+    /// （`CSI ? 1003 h`）ときだけ、報告（[`Encoded::Leave`]）を返す。ほかのモードでは `None`。
     /// 報告したら、覚えた動きを忘れる（戻ってきた最初の動きは、位置が同じでも報告する）。
     pub(crate) fn report_leave(
         &mut self,
         protocol: MouseProtocol,
         encoding: MouseEncoding,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<Encoded> {
         if protocol != MouseProtocol::Any || encoding != MouseEncoding::SgrPixels {
             return None;
         }
         self.last_move = None;
-        let mut out = Vec::new();
-        write_leave(&mut out);
-        Some(out)
+        Some(Encoded::Leave)
     }
 }
 
@@ -725,8 +772,10 @@ mod tests {
         };
         let write = |format, report: Report| {
             let mut out = Vec::new();
-            let ok = super::write_report(&mut out, format, &report);
-            assert_eq!(ok, !out.is_empty());
+            if let Some(encoded) = super::Encoded::report(format, &report) {
+                encoded.write(&mut out);
+                assert!(!out.is_empty());
+            }
             out
         };
         use Action::*;
@@ -790,7 +839,7 @@ mod tests {
     #[test]
     fn mouse_leave_report() {
         let mut out = Vec::new();
-        super::write_leave(&mut out);
+        super::Encoded::Leave.write(&mut out);
         assert_eq!(out, b"\x1b[<163;0;0M");
     }
 }

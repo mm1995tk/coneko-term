@@ -2,7 +2,7 @@
 //! 読み取りと返答の書き出し、命令の実行。
 //!
 //! 値の定義は `terminal-control-functions` の `xterm` と `kitty` のものを使う。積んだ色と積み具合は
-//! 色の状態（[`ColorState`]）が持ち、ここでは命令をその出し入れにする（[`colour_stack`]）。
+//! 色の状態（[`ColorState`]）が持ち、ここでは命令をその出し入れにする（[`apply`]）。
 //! 色の積み上げの OSC の形を呼ぶ側へ転送するかと、返事を出口に入れることは、端末（`crate::terminal`）の
 //! 振り分けがする。
 
@@ -124,7 +124,7 @@ pub struct Reply {
 
 impl Reply {
     /// 返答のバイト列を `out` の後ろに書く。
-    pub fn write(self, out: &mut Vec<u8>) {
+    pub fn write(&self, out: &mut Vec<u8>) {
         write_csi(
             out,
             ControlSequence::Xtpopcolors.key(),
@@ -134,7 +134,7 @@ impl Reply {
 }
 
 /// XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS と OSC 30001・30101。XTREPORTCOLORS には、PTY へ返す返答を返す。
-pub(crate) fn colour_stack(colours: &mut ColorState, command: Command<'_>) -> Option<Reply> {
+pub(crate) fn apply(colours: &mut ColorState, command: Command<'_>) -> Option<Reply> {
     match command.function {
         Function::Push { index } => colours.push(index as usize),
         Function::Pop { index } => colours.pop(index as usize),

@@ -1,6 +1,6 @@
 //! 色: 色の設定・問い合わせ・既定に戻す命令（xterm の OSC 4・10〜12・104・110〜112、kitty の OSC 21）の
 //! 型と読み取り（`from_osc`）と書き出し（`write_colour`、画面の復元に使う）、色の表（[`Colors`]）と色の状態
-//! （テーマ・色の積み重ね・変わった印）、色の OSC の実行（`colour`）。
+//! （テーマ・色の積み重ね・変わった印）、色の OSC の実行（`apply`）。
 //!
 //! 番号とキーの値の定義は `terminal-control-functions` の `xterm` と `kitty::colour` のものを使う。
 //! セルに付く色（パレットの番号や RGB）は [`crate::screen`] の字の属性が持つ。ここは、その番号や
@@ -9,11 +9,11 @@
 //! 色の表（[`Colors`]）は 1 つで、OSC 4・10・11・12 と OSC 21 のどちらで書いても、もう一方から読める。
 //! 既定の色は [`Theme`] が持つ。
 //!
-//! 実行は、色の状態（`ColorState`）と命令を受け取り、PTY へ返す返事のバイト列を返す。返事を出口に入れること、
+//! 実行は、色の状態（`ColorState`）と命令を受け取り、PTY へ返す返事（`Reply`）を出す順に返す。返事を出口に入れること、
 //! 呼ぶ側への公開のメソッド（[`crate::Terminal::colors`] など）は端末（`crate::terminal`）がする。
 //!
 //! - `request` は、OSC の中身を設定・問い合わせ・リセットの要求（`Request`）に分ける。
-//! - `reply` は、問い合わせへの返答（`write_query_reply`・`ControlReply`）を書き出す。
+//! - `reply` は、問い合わせへの返答（`Reply`・`write_query_reply`・`ControlReply`）を書き出す。
 //! - `spec` は、色の値の書き方（`rgb:`・`#`・`rgbi:`・名前と、`@` の不透明度）を読む（`parse_spec`）。
 //! - `stack` は、色の積み重ね（`CSI # P`・`CSI # Q`・`CSI # R`、OSC 30001・30101）の読み書きと実行。
 //! - `theme` は、呼ぶ側が与える既定の色（[`Theme`]）。
@@ -24,7 +24,8 @@ mod spec;
 pub(crate) mod stack;
 mod theme;
 
-use reply::{write_query_reply, ControlReply};
+use reply::ControlReply;
+pub(crate) use reply::Reply;
 use request::{Query, Request};
 use spec::parse_spec;
 pub use theme::{Rgb, Theme};
@@ -571,41 +572,72 @@ impl ColorStack {
     }
 }
 
-/// 色の OSC（4・10〜12・104・110〜112・21）を実行し、PTY へ返す返事を出す順に返す。色の変化は、全部を
-/// 当てた後に 1 回だけ反映する。
+/// 色の OSC（4・10〜12・104・110〜112・21）を実行する。PTY へ返す返答（[`Reply`]）を、出す順に 1 つずつ出す
+/// 反復子を返す。返答はためず、反復子を進めると、次の返答の前までの要求を当てる。色の変化は、全部を当てた後に
+/// 1 回だけ反映する（反復子を最後まで進めたとき。途中で捨てても、残りの要求を当ててから反映する）。
 ///
-/// xterm の問い合わせ（OSC 4・10〜12 の `?`）は、問い合わせ 1 つごとに返事 1 つ。返事を入れる側は、返答の
-/// 残り枠を返事 1 つずつ判定する。OSC 21 の問い合わせへの返事は、全部をまとめて最後に 1 つ。
-pub(crate) fn colour(colours: &mut ColorState, command: Command<'_>) -> Vec<Vec<u8>> {
-    let terminator = command.terminator();
-    let mut colors = colours.edit();
-    let mut replies = Vec::new();
-    let mut control = Vec::new();
-    let mut control_reply = ControlReply::new(&mut control);
-    for request in command.requests() {
-        match request {
-            Request::Set { target, colour } => colors.set(target, Some(colour)),
-            Request::Dynamic { target } => colors.set(target, None),
-            Request::Reset { target } => colors.reset(target),
-            Request::ResetPalette => colors.reset_palette(),
-            Request::Query(Query::Xterm(target)) => {
-                if let Some(c) = colors.get(target.into()) {
-                    let mut reply = Vec::new();
-                    write_query_reply(&mut reply, target, c, terminator);
-                    replies.push(reply);
+/// xterm の問い合わせ（OSC 4・10〜12 の `?`）は、問い合わせ 1 つごとに返答 1 つ。返答を入れる側は、返答の
+/// 残り枠を返答 1 つずつ判定する。OSC 21 の問い合わせへの返答は、全部をまとめて最後に 1 つ。
+pub(crate) fn apply<'s, 'a>(colours: &'s mut ColorState, command: Command<'a>) -> Replies<'s, 'a> {
+    Replies {
+        edit: Some(colours.edit()),
+        colours,
+        requests: command.requests(),
+        terminator: command.terminator(),
+        control: ControlReply::default(),
+    }
+}
+
+/// [`apply`] の返す、色の OSC 1 つ分の返答の並び。
+pub(crate) struct Replies<'s, 'a> {
+    colours: &'s mut ColorState,
+    /// 書きかけ。全部の要求を当てて確定したら `None`。
+    edit: Option<ColorEdit>,
+    requests: request::Requests<'a>,
+    terminator: Terminator,
+    /// OSC 21 の問い合わせへの返答（最後にまとめて出す）。
+    control: ControlReply,
+}
+
+impl Iterator for Replies<'_, '_> {
+    type Item = Reply;
+
+    fn next(&mut self) -> Option<Reply> {
+        let colors = self.edit.as_mut()?;
+        for request in self.requests.by_ref() {
+            match request {
+                Request::Set { target, colour } => colors.set(target, Some(colour)),
+                Request::Dynamic { target } => colors.set(target, None),
+                Request::Reset { target } => colors.reset(target),
+                Request::ResetPalette => colors.reset_palette(),
+                Request::Query(Query::Xterm(target)) => {
+                    if let Some(colour) = colors.get(target.into()) {
+                        return Some(Reply::Xterm {
+                            target,
+                            colour,
+                            terminator: self.terminator,
+                        });
+                    }
                 }
+                Request::Query(Query::Control { target, key }) => {
+                    self.control.colour(key, colors.get(target));
+                }
+                Request::Unknown { key } => self.control.unknown(key),
             }
-            Request::Query(Query::Control { target, key }) => {
-                control_reply.colour(key, colors.get(target));
-            }
-            Request::Unknown { key } => control_reply.unknown(key),
         }
+        let colors = self.edit.take()?;
+        self.colours.commit(colors);
+        std::mem::take(&mut self.control)
+            .finish(self.terminator)
+            .map(Reply::Control)
     }
-    if control_reply.finish(terminator) {
-        replies.push(control);
+}
+
+impl Drop for Replies<'_, '_> {
+    /// 最後まで進めずに捨てたときも、残りの要求を当てて色を確定する（返答は捨てる）。
+    fn drop(&mut self) {
+        while self.next().is_some() {}
     }
-    colours.commit(colors);
-    replies
 }
 
 #[cfg(test)]
@@ -775,6 +807,37 @@ mod tests {
                 assert_eq!(c.requests().collect::<Vec<_>>(), [request]);
             });
         }
+    }
+
+    /// 返答は出す順に 1 つずつ出し、問い合わせはそれより前の変更を当てた色で答える。OSC 21 の返答は最後に 1 つ。
+    #[test]
+    fn apply_yields_replies_in_order() {
+        let mut colours = ColorState::default();
+        let command = from_osc(b"10;?;rgb:01/02/03", true).unwrap();
+        let replies: Vec<Vec<u8>> = apply(&mut colours, command)
+            .map(|r| bytes(|o| r.write(o)))
+            .collect();
+        assert_eq!(replies, [b"\x1b]10;rgb:ffff/ffff/ffff\x07".to_vec()]);
+        assert_eq!(colours.colors().background, [1, 2, 3]);
+
+        let command = from_osc(b"21;background=?;background=#0a0b0c;background=?", false).unwrap();
+        let replies: Vec<Vec<u8>> = apply(&mut colours, command)
+            .map(|r| bytes(|o| r.write(o)))
+            .collect();
+        assert_eq!(
+            replies,
+            [b"\x1b]21;background=rgb:01/02/03;background=rgb:0a/0b/0c\x1b\\".to_vec()]
+        );
+    }
+
+    /// 返答を読まずに捨てても、要求は全部当てて色を確定する。
+    #[test]
+    fn apply_commits_even_when_dropped_early() {
+        let mut colours = ColorState::default();
+        let command = from_osc(b"4;1;?;1;rgb:01/02/03", true).unwrap();
+        drop(apply(&mut colours, command));
+        assert_eq!(colours.colors().palette[1], [1, 2, 3]);
+        assert!(colours.take_changed().palette);
     }
 
     mod color_state {
