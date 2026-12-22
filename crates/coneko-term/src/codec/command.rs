@@ -6,7 +6,7 @@
 //! [`input::mouse::write_report`] を呼ぶ。送信専用のマウス報告は `Command` に含めない。
 //!
 //! - 画面操作は [`screen`]、文字は [`text`]、色は [`colour`]、画像は [`graphics`] で扱う。
-//! - キーボードとマウスは [`input`]、データの転送は [`transfer`]、シェル連携は [`shell`]、窓の操作と通知は [`window`] で扱う。
+//! - キーボードとマウスは [`input`]、データの転送は [`transfer`] で扱う。
 //! - モードの切り替えや保存は [`mode`]、端末への問い合わせと返答は [`report`]、ベルやリセットは [`terminal`] で扱う。
 //!
 //! 画面の復元では、端末本体の `Terminal::serialize` が選んだ命令を 1 つずつバイト列にする。
@@ -18,8 +18,6 @@ pub mod input;
 pub mod mode;
 pub mod report;
 pub mod screen;
-pub mod shell;
 pub mod terminal;
 pub mod text;
 pub mod transfer;
-pub mod window;

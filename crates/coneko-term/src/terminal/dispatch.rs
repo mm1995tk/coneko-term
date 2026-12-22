@@ -36,6 +36,7 @@ use super::color::color_control;
 use super::decode::{Command, Handler, Raw};
 use super::input::kitty_keyboard;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect};
+use super::shell::prompt::Command as Prompt;
 use super::shell::{program_status, prompt};
 use super::state::{forward_osc, sink, text_writer, State};
 use super::text::{print, sgr, text_sizing};
@@ -43,7 +44,6 @@ use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{notification, pointer_shape, title};
 use super::{images, modes, report};
 use crate::codec::command::colour::stack::Syntax;
-use crate::codec::command::shell::prompt::Command as Prompt;
 use crate::codec::command::terminal as terminal_codec;
 use crate::work;
 
