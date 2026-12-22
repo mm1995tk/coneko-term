@@ -30,7 +30,8 @@ use super::shell::{program_status, prompt};
 use super::text::{charsets, print, sgr, text_sizing};
 use super::window::{notification, pointer_shape, title};
 use super::{modes, report, state};
-use crate::codec::command::{colour, graphics, input::keyboard, screen, text, transfer};
+use crate::codec::command::{colour, input::keyboard, screen, text, transfer};
+use crate::graphics::protocol as graphics;
 use crate::vt::parser::{Params, Parser, Perform};
 use screen::{cursor, edit, erase, index, multi_cursor, scroll, tab};
 use text::rect;
@@ -1678,12 +1679,14 @@ mod tests {
         //! そのスレッドの確保だけにする。印の無いスレッドでは、確保をそのまま [`System`] に渡すだけで、ほかのテストの
         //! 動きは変えない。
 
-        use crate::codec::command::{graphics, text::rect};
+        use crate::codec::command::text::rect;
+        use crate::graphics::protocol::Request;
         use crate::terminal::decode::{Command, Decoder, Handler};
         use crate::terminal::modes;
         use crate::terminal::window::pointer_shape;
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
+        use terminal_control_functions::kitty::graphics::DisplayKey;
 
         struct Counting;
 
@@ -1835,14 +1838,13 @@ mod tests {
                         self.sequences += 1;
                         let t = c.target();
                         self.items += (t.id + u32::from(c.more())) as usize;
-                        if let graphics::Request::TransmitAndDisplay {
+                        if let Request::TransmitAndDisplay {
                             transmission,
                             display,
                         } = c.request()
                         {
                             self.items += usize::from(transmission.format().is_ok());
-                            self.items +=
-                                usize::from(display.signed(graphics::DisplayKey::ZIndex).is_ok());
+                            self.items += usize::from(display.signed(DisplayKey::ZIndex).is_ok());
                         }
                     }
                     Command::Charset(_)

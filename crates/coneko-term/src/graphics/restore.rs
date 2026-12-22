@@ -1,19 +1,21 @@
-//! kitty graphics の APC の書き出しと、画面の復元用の画像・配置の送信。
+//! 画面の復元（[`crate::Terminal::serialize`]）に使う、画像（[`write_image`]）と配置（[`write_placement`]）の
+//! 書き出し。どちらも返事を抑え（`q=2`）、配置ではカーソルを動かさない（`C=1`）。APC を書く部品（[`Apc`]）は、
+//! 返事の書き出し（`super::protocol`）も使う。
 
-use super::Format;
 use crate::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::graphics::{
-    Action, Compression, CursorMovement, DisplayKey, GeneralKey, ImageKey, More, PlacementKind,
-    Quiet, TransmissionKey, APC_IDENTIFIER, CONTROL_DATA_END, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
+    Action, Compression, CursorMovement, DisplayKey, Format, GeneralKey, ImageKey, More,
+    PlacementKind, Quiet, TransmissionKey, APC_IDENTIFIER, CONTROL_DATA_END, KEY_SEPARATOR,
+    KEY_VALUE_SEPARATOR,
 };
 
 /// 画像のデータを送るときの、1 つの APC に入れる base64 の字数（kitty の推奨と同じ）。
-pub const IMAGE_CHUNK: usize = 4096;
+const IMAGE_CHUNK: usize = 4096;
 
 /// 送り直す画像（`a=t`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Image<'a> {
+pub(crate) struct Image<'a> {
     /// `i`。0 でないこと（0 は名指しできない）。
     pub id: u32,
     /// `I`。番号があれば。
@@ -32,7 +34,7 @@ pub struct Image<'a> {
 
 /// 置き直す配置（`a=p`）。いまのカーソルの位置に置く。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Placement {
+pub(crate) struct Placement {
     /// `i`。
     pub image_id: u32,
     /// `p`。0 なら書かない。
@@ -51,7 +53,7 @@ pub struct Placement {
 
 /// 画像のデータを送る（`a=t`、返事はさせない）。base64 を [`IMAGE_CHUNK`] 字ずつに分け、続きがあれば
 /// `m=1` でつなぐ。データが空なら何も書かない。
-pub fn write_image(out: &mut Vec<u8>, image: &Image<'_>) {
+pub(crate) fn write_image(out: &mut Vec<u8>, image: &Image<'_>) {
     let data = crate::vt::base64::encode(image.data);
     let chunks = data.as_bytes().chunks(IMAGE_CHUNK);
     let count = chunks.len();
@@ -87,7 +89,7 @@ pub fn write_image(out: &mut Vec<u8>, image: &Image<'_>) {
 }
 
 /// 配置を、いまのカーソルの位置に置く（`a=p`。カーソルは動かさず、返事はさせない）。
-pub fn write_placement(out: &mut Vec<u8>, p: &Placement) {
+pub(crate) fn write_placement(out: &mut Vec<u8>, p: &Placement) {
     let mut apc = Apc::start(out);
     apc.byte(u8::from(GeneralKey::Action), u8::from(Action::Put));
     apc.number(u8::from(ImageKey::ImageId), p.image_id);
@@ -176,7 +178,7 @@ impl<'o> Apc<'o> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{write_image, write_placement, Format, Image, Placement};
+    use super::{write_image, write_placement, Format, Image, Placement};
     use crate::terminal::decode::testing::{bytes, check_one, Check};
     use crate::terminal::decode::{Command, Decoder};
 

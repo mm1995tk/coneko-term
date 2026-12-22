@@ -1,4 +1,6 @@
 //! kitty graphics protocol の最初の段。APC で送られた画像を受け取り、持つ。
+//! 命令（APC `G`）の読み取りと実行と返事は `protocol`、キーの値の読み方は `keys`、画面の復元に使う
+//! 画像と配置の書き出しは `restore` に置く。
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/graphics-protocol/>
 //!
@@ -74,9 +76,11 @@
 //! 返事は [`crate::Terminal::take_output`] の出口に入る。`i=` も `I=` も無い命令には返事をしない。
 
 mod animation;
+mod keys;
 mod place;
 mod placeholder;
-mod protocol;
+pub(crate) mod protocol;
+pub(crate) mod restore;
 
 pub use animation::{Animation, FrameBase, FrameOp, PlayState, DEFAULT_GAP, MAX_FRAMES, MAX_OPS};
 pub(crate) use place::{DeleteSpec, DeleteTarget, Effect};

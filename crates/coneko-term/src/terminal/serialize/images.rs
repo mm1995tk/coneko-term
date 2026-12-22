@@ -3,10 +3,11 @@
 use std::collections::HashSet;
 
 use super::{num, Out};
-use crate::codec::command::graphics::{self, Format};
 use crate::codec::command::screen::cursor::{self, RestoreMotion};
+use crate::graphics::restore;
 use crate::graphics::{Graphics, Image, ImageFormat, Placement};
 use crate::screen::{Line, Screen};
+use terminal_control_functions::kitty::graphics::Format;
 
 /// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの
 /// 約 4/3 倍）で数える。
@@ -76,9 +77,9 @@ impl Out {
             ImageFormat::Rgba => Format::Rgba,
             ImageFormat::Png => Format::Png,
         };
-        graphics::write_image(
+        restore::write_image(
             &mut self.buf,
-            &graphics::Image {
+            &restore::Image {
                 id: image.id,
                 number: image.number,
                 format,
@@ -95,9 +96,9 @@ impl Out {
     pub(super) fn place(&mut self, p: &Placement, virtual_placement: bool) {
         // 画素のままの配置は、書かれる側のセルの大きさでセルの数を決め直す。
         let cells = (virtual_placement || !p.native_size).then_some((p.cols, p.rows));
-        graphics::write_placement(
+        restore::write_placement(
             &mut self.buf,
-            &graphics::Placement {
+            &restore::Placement {
                 image_id: p.image_id,
                 placement_id: p.placement_id,
                 source: [p.src_x, p.src_y, p.src_w, p.src_h],
