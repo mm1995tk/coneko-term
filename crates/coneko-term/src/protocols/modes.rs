@@ -17,12 +17,13 @@
 //!
 //! 番号の定義は `terminal-control-functions` の `ecma48::Mode`・`dec::Mode`・`dec::PrivateMode`・
 //! `xterm::PrivateMode`・`contour::PrivateMode`・`kitty::PrivateMode` を使う。モードの命令（[`Command`]）、
-//! 問い合わせ（DECRQM、[`super::report`]）、画面の復元が、この表でモードを名指しする。
+//! 問い合わせ（DECRQM。[`super::report`] が返した問い合わせを、端末がこの表で引く）、画面の復元が、
+//! この表でモードを名指しする。
 pub use terminal_control_functions::dec::ModeStatus;
 
-use crate::protocols::mouse::{MouseEncoding, MouseProtocol};
 use crate::screen::Screen;
 use std::collections::BTreeMap;
+use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
 use crate::support::vt::parser::{Params, ParamsIter};
 use crate::support::vt::sequence::{single_intermediate, write_csi};

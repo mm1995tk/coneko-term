@@ -113,7 +113,10 @@ impl Handler for State {
             }
             Command::Report(c) => {
                 self.charge(work::DISPATCH);
-                let reply = report::apply(&self.screen, &self.modes, c);
+                let reply = match report::apply(&self.screen, self.modes.origin, c) {
+                    report::Output::Reply(reply) => reply,
+                    report::Output::ModeAsked(query) => query.reply(self.mode_status(query)),
+                };
                 sink!(self).reply_with(|out| reply.write(out));
             }
             Command::Rendition(c) => {
@@ -286,6 +289,17 @@ impl State {
                 }
             }
         }
+    }
+
+    /// DECRQM で問い合わせたモード（[`report::ModeQuery`]）の状態を、モードの表（[`modes::mode_status`]）で引く。
+    /// 問い合わせ（report）はモードを使わないので、名前空間をここでモードの型に変える。
+    fn mode_status(&self, query: report::ModeQuery) -> report::ModeStatus {
+        let kind = match query.kind {
+            report::ModeKind::Ansi => modes::Kind::Ansi,
+            report::ModeKind::Private => modes::Kind::Private,
+        };
+        let mode = modes::Mode::from_number(kind, query.number);
+        modes::mode_status(&self.screen, &self.modes, mode)
     }
 
     /// OSC の命令の入口。シーケンス 1 回分と中身の長さ `len` の分の仕事量を足し、呼ぶ側が番号 `number` を

@@ -13,7 +13,8 @@
 //! - マウス: [`Terminal::report_mouse`]・[`Terminal::report_mouse_leave`]。報告するかと重複の見分けは
 //!   [`crate::protocols::mouse`] の記録が決める。
 //! - ホイール: [`Terminal::wheel_action`]・[`Terminal::report_wheel`]。マウスの報告か、代替画面の矢印キーかは
-//!   [`crate::protocols::mouse`] が決める。
+//!   [`crate::protocols::mouse`] が決める。代替画面の矢印キーは、mouse が返す向きと数を、ここで
+//!   [`crate::protocols::keyboard`] の従来の形式で書く（mouse はキー入力を使わない）。
 //! - 貼り付け（ctlseqs の「Bracketed Paste Mode」、DECSET 2004）: [`Terminal::paste`] と、貼り付ける文字列 1 つを
 //!   PTY へ送るバイト列にする書き出し。キーボードにもマウスにも属さないので、ここに置く。
 //!
@@ -29,9 +30,11 @@
 use terminal_control_functions::ecma48::{CsiKey, C0, C1};
 use terminal_control_functions::xterm::{PasteMarker, TILDE_KEY_FINAL};
 
-use crate::protocols::keyboard::{self, KeyEncoding, KeyEvent, KeyModes};
+use crate::protocols::keyboard::{
+    self, write_legacy, Key, KeyEncoding, KeyEvent, KeyModes, LegacyOptions,
+};
 use crate::protocols::mouse::{
-    self, MouseAction, MouseButton, MouseEvent, MouseProtocol, WheelAction,
+    self, AltScroll, MouseAction, MouseButton, MouseEvent, MouseProtocol, ScrollDir, WheelAction,
 };
 use crate::support::vt::sequence::write_csi;
 use crate::terminal::Terminal;
@@ -132,13 +135,13 @@ impl Terminal {
                 action
             }
             WheelAction::CursorKeys => {
-                if count == 0 {
+                let Some(scroll) = mouse::alt_scroll(event.button, count) else {
                     return WheelAction::None;
-                }
+                };
                 let application_cursor_keys = self.state.modes.application_cursor_keys;
-                self.state.outbox.send_with(|out| {
-                    mouse::write_wheel_keys(out, event.button, count, application_cursor_keys)
-                });
+                self.state
+                    .outbox
+                    .send_with(|out| write_alt_scroll(out, scroll, application_cursor_keys));
                 action
             }
             WheelAction::Scrollback | WheelAction::None => action,
@@ -240,6 +243,29 @@ fn remove_trailing_marker(out: &mut Vec<u8>, body: usize) {
     let csi = &content[head..head + 2];
     if csi == CSI_8BIT_UTF8 || csi == CSI_7BIT {
         out.truncate(body + head);
+    }
+}
+
+/// 代替画面のホイール（[`AltScroll`]）を、上か下の矢印キーを数の分だけ続けて `out` の後ろに書く。
+/// DECCKM（`application_cursor_keys`）に従い、従来の形式（`CSI A`・`SS3 A`）で書く。kitty keyboard protocol の
+/// フラグは見ない（ホイールの出力は、フラグを積んでも変わらない）。キーを 1 つ書き、残りはその写しを並べる。
+fn write_alt_scroll(
+    out: &mut Vec<u8>,
+    AltScroll(dir, count): AltScroll,
+    application_cursor_keys: bool,
+) {
+    let key = match dir {
+        ScrollDir::Up => Key::Up,
+        ScrollDir::Down => Key::Down,
+    };
+    let options = LegacyOptions {
+        application_cursor_keys,
+    };
+    let start = out.len();
+    write_legacy(out, &KeyEvent::press(key), options);
+    let end = out.len();
+    for _ in 1..count {
+        out.extend_from_within(start..end);
     }
 }
 
