@@ -117,7 +117,7 @@ impl Sink<'_> {
     }
 
     /// 入力への返事（自動応答）を、出口の末尾へ `write` に直接書かせて入れる
-    /// （[`Outbox::reply_with`]）。コーデックの書き出し関数（`&mut Vec<u8>` に書くもの）をそのまま
+    /// （[`Outbox::reply_with`]）。各機能の書き出し関数（`write_*`。`&mut Vec<u8>` に書くもの）をそのまま
     /// 渡せる。枠に足りなければ書いた分を捨て、捨てても書いた長さを仕事量に数える。
     pub(super) fn reply_with(&mut self, write: impl FnOnce(&mut Vec<u8>)) {
         let len = self.outbox.reply_with(write);

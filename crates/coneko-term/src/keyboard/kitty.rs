@@ -49,7 +49,7 @@ pub(super) struct KittyFields {
 
 impl KittyFields {
     /// 欄を付けない。
-    #[allow(dead_code)] // #318: 使い道を最後の PR で決める
+    #[cfg(test)]
     pub const NONE: Self = Self {
         event_type: false,
         alternates: false,

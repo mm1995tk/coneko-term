@@ -99,24 +99,6 @@ fn all_keys_round_trip() {
 }
 
 #[test]
-fn color_formats() {
-    let parse_color = |s: &str| coneko_term::codec::command::colour::parse_spec(s.as_bytes());
-    assert_eq!(parse_color("rgb:ff/80/00"), Some([255, 128, 0]));
-    assert_eq!(parse_color("rgb:ffff/0000/8080"), Some([255, 0, 128]));
-    assert_eq!(parse_color("#abc"), Some([0xa0, 0xb0, 0xc0]));
-    assert_eq!(parse_color("#aabbcc"), Some([0xaa, 0xbb, 0xcc]));
-    assert_eq!(parse_color("#aaabbbccc"), Some([0xaa, 0xbb, 0xcc]));
-    assert_eq!(parse_color("#3a7"), parse_color("#3000a0007000"));
-    assert_eq!(parse_color("#3a7"), parse_color("#3000a0007000"));
-    assert_eq!(parse_color("rgbi:1.0/0.5/0"), Some([255, 128, 0]));
-    assert_eq!(parse_color("RED@0.5"), Some([255, 0, 0]));
-    assert_eq!(parse_color("#abcd"), None);
-    assert_eq!(parse_color("rgb:1/2/3/4"), None);
-    assert_eq!(parse_color("rgbi:2/-1/0"), Some([255, 0, 0]));
-    assert_eq!(parse_color(""), None);
-}
-
-#[test]
 fn osc_4_10_11_12_share_the_table() {
     let mut t = term();
     w(&mut t, "\x1b]21;1=#112233;foreground=#445566\x07");
@@ -209,7 +191,7 @@ fn set_theme_resets_colors() {
     assert_eq!(t.colors().foreground, [1, 2, 3]);
 }
 
-// 以下は、色の OSC をコーデックの型付きの命令に移す前の動作を固定するテスト（#174）。
+// 以下は、色の OSC を型付きの命令に移す前の動作を固定するテスト（#174）。
 
 /// 既定の色の表から 1 か所だけ変えたもの。
 fn defaults_with(f: impl FnOnce(&mut Colors)) -> Colors {

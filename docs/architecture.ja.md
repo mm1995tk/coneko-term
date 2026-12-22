@@ -7,14 +7,15 @@
 | 順序 | 担当する処理 |
 | --- | --- |
 | 1. [TypeScript](../src/terminal.ts) | 入力をキューに入れ、[WASM バインディング](../crates/coneko-term-wasm/README.md)に少しずつ渡します。 |
-| 2. [Rust の端末本体](../crates/coneko-term/src/terminal.rs) | `Terminal::run` がデコーダーを動かし、命令の受け手として端末の状態を渡します。 |
-| 3. [コーデック](../crates/coneko-term-codec/src/command.rs) | `support::parser` が文字と制御シーケンスを読み分け、`command::Decoder` が型付きの命令を受け手に渡します。 |
-| 4. [命令の実行](../crates/coneko-term/src/terminal/dispatch.rs) | `State` が画面やカーソルの状態を更新します。カーソルの移動によって、次の文字が入る位置が変わります。 |
-| 5. [Canvas](../src/renderer.ts) | ブラウザーのフォントを使って、変化のあった行を描きます。 |
+| 2. [Rust の端末本体](../crates/coneko-term/src/terminal.rs) | `Terminal::run` がバイト列をデコーダーに渡し、命令の受け手として端末の状態を渡します。 |
+| 3. [VT のパーサー](../crates/coneko-term/src/vt/parser.rs) | `vt::parser` が文字と制御シーケンスを読み分けます。 |
+| 4. [命令の読み取り](../crates/coneko-term/src/terminal/decode.rs) | `Decoder` が、各機能のファイルが状態と並べて持つ読み取りの関数（`from_*`）で、シーケンスを型付きの命令 `Command` にして受け手に渡します。 |
+| 5. [命令の実行](../crates/coneko-term/src/terminal/dispatch.rs) | `State` が命令を機能のファイルに渡し、画面やカーソルの状態を更新します。カーソルの移動によって、次の文字が入る位置が変わります。 |
+| 6. [Canvas](../src/renderer.ts) | ブラウザーのフォントを使って、変化のあった行を描きます。 |
 
-Rust の依存方向は `coneko-term-wasm → coneko-term → coneko-term-codec → terminal-control-functions` です。末端のクレートは規格の定数や型を提供し、端末の状態を持ちません。Rust の本体はブラウザーに依存しないので、wgpu などを使ったネイティブの描画処理からも利用できます。
+Rust の依存方向は `coneko-term-wasm → coneko-term → terminal-control-functions` です。末端のクレートは規格の定数や型を提供し、端末の状態を持ちません。Rust の本体はブラウザーに依存しないので、wgpu などを使ったネイティブの描画処理からも利用できます。本体の中では、`vt` がどの機能も使う VT の構文（パーサー・Base64・CSI と OSC の共通部品）を持ち、端末のモジュールを使いません。各機能が `vt` を使い、`terminal/decode.rs` と `terminal/dispatch.rs` が各機能を使います。
 
-`command::Command` は受信した命令を表します。端末が返答やマウスの報告、画面の保存用の命令を書き出すときは、本体からコーデックの書き出し関数を呼びます。PTY と通信経路の管理はアプリ側の担当です。[ブラウザーとの接続](browser.ja.md)と[プロトコルの対応状況](protocol-support.ja.md)も参照してください。
+`Command` は受信した命令を表します。本体の内部の型で、外から使う入口は `Terminal` です。端末が返答やマウスの報告、画面の保存用の命令を書き出すときは、本体から各機能の書き出し関数（`write_*`）を呼びます。PTY と通信経路の管理はアプリ側の担当です。[ブラウザーとの接続](browser.ja.md)と[プロトコルの対応状況](protocol-support.ja.md)も参照してください。
 
 ## 仕事量を区切って書く（Rust の crate）
 

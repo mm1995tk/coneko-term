@@ -178,7 +178,7 @@ impl LockingShift {
 /// 制御シーケンス（`CSI P…P I…I F`、ECMA-48 5.4）のうち、どの制御機能かを決める部分。
 ///
 /// パラメーターの値は含めない。含めるのは、パラメーター列の先頭の私用の印、中間バイト、終端バイト。
-/// 値を組み立てるだけの型で、バイト列は読まない（読むのはコーデック）。
+/// 値を組み立てるだけの型で、バイト列は読まない（読むのは端末の側）。
 ///
 /// どの出典の制御機能に当たるかは、出典ごとの `ControlSequence`（[`ControlSequence`]、
 /// [`crate::dec::ControlSequence`]、[`crate::xterm::ControlSequence`]、[`crate::kitty::ControlSequence`]）の

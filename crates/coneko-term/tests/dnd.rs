@@ -128,7 +128,7 @@ fn another_kind_interrupting_a_chunked_transfer_drops_it() {
         .all(|e| !format!("{e:?}").contains("text/plain")));
 }
 
-// 知らない `t`・読めないパケットを捨てることは、コーデックと共通側の振り分けが受け持つ。
+// 知らない `t`・読めないパケットを捨てることは、パケットの読み取りと共通側の振り分けが受け持つ。
 #[test]
 fn unknown_and_invalid_packets_are_dropped() {
     let mut t = term();

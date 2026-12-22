@@ -65,6 +65,7 @@ pub struct ModeQuery {
 
 impl Query {
     /// 問い合わせのキー（印・中間バイト・終端バイト）。
+    #[cfg(test)]
     pub const fn key(self) -> CsiKey {
         match self {
             Query::PrimaryDeviceAttributes => ecma48::ControlSequence::Da.key(),
@@ -82,13 +83,6 @@ impl Query {
                 ..
             }) => dec::ControlSequence::DecrqmPrivate.key(),
         }
-    }
-}
-
-impl Command<'_> {
-    /// 問い合わせのキー（印・中間バイト・終端バイト）。
-    pub const fn key(self) -> CsiKey {
-        self.query.key()
     }
 }
 

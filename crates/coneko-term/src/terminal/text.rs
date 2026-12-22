@@ -11,6 +11,7 @@
 
 pub(super) mod charsets;
 pub(super) mod print;
-pub(crate) mod sgr;
+pub(super) mod sgr;
+// 字の大きさの上限（`MAX_SCALE`）は画面（`crate::screen`）も使う
 pub(crate) mod text_sizing;
 pub(super) mod text_writer;

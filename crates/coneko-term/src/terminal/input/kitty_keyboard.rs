@@ -55,6 +55,7 @@ pub enum Function {
 
 impl Function {
     /// この操作のキー（印・中間バイト・終端バイト）。
+    #[cfg(test)]
     pub const fn key(self) -> CsiKey {
         match self {
             Function::Push { .. } => ControlSequence::PushKeyboardFlags.key(),

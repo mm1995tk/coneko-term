@@ -9,7 +9,7 @@
 //             作業ツリーを書き換えるだけでコミットしない（未公開の crate がそのまま公開できる形かを、外す前から確かめるため）
 //
 // 公開する crate は Cargo.toml の `publish` で決まる（`publish = false` でないもの）。名前は並べない。
-// 依存の順（外部規格の定義 → コーデック → 本体）と、前の crate が crates.io の index に載るまでの待ちは cargo に任せる。
+// 依存の順（外部規格の定義 → 本体）と、前の crate が crates.io の index に載るまでの待ちは cargo に任せる。
 // cargo publish --workspace は、まとめて出す crate を一時的なローカルの registry に置いて検証するので、
 // 依存先が crates.io にまだ無くても検証できる。途中で落ちたら、もう一度回せば公開済みのものを除いて続きから出る。
 import { execFileSync, spawnSync } from "node:child_process";

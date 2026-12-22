@@ -2,7 +2,7 @@ name: リリース
 
 # Actions の画面（または gh workflow run release.yml -f bump=<桁> -f ref=<sha>）で main から起動する。
 # 版を上げてコミットし、タグ vX.Y.Z を打って main と release ブランチと一緒に push し、
-# crate（publish = false でないもの。外部規格の定義 → コーデック → 本体の順）を crates.io に、npm パッケージを npm に公開する。
+# crate（publish = false でないもの。外部規格の定義 → 本体の順）を crates.io に、npm パッケージを npm に公開する。
 # ref の commit（main の祖先）を出す。ref は必須で、diagnosed ブランチ（リリースの前の診断、skill release-gate が
 # 診断を終えた位置）の祖先でなければ止まる。診断の前のものを出さないため。
 # 長く使えるトークンは置かない。どちらも trusted publishing（GitHub Actions の OIDC）で認証する。
@@ -143,7 +143,7 @@ jobs:
       - uses: rust-lang/crates-io-auth-action@v1.0.6
         if: steps.published.outputs.skip != 'true'
         id: auth
-      # 依存の順（外部規格の定義 → コーデック → 本体）と、前の crate が index に載るまでの待ちは cargo publish --workspace に任せる
+      # 依存の順（外部規格の定義 → 本体）と、前の crate が index に載るまでの待ちは cargo publish --workspace に任せる
       - name: cargo publish
         if: steps.published.outputs.skip != 'true'
         env:

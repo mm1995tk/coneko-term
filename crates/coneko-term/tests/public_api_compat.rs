@@ -10,7 +10,7 @@
 //! （`coneko_term::parser`）を外し、今のパスに改めた。振る舞いの期待値は v0.2.5 のまま変えていない。
 
 // 今の公開のパスで名前が引けること（消えたり動いたりするとコンパイルで落ちる）。
-// 低水準のパーサーは codec の下のパスで引く（Issue #318 で置き場所が変わる）。
+// 低水準のパーサーは `vt` の下のパスで引く（Issue #318 で置き場所を移した）。
 use coneko_term::graphics::Image;
 use coneko_term::mouse::{encode, MouseAction, MouseButton, MouseEvent};
 use coneko_term::screen::{Cell, Cursor, Line, Screen};

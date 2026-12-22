@@ -326,13 +326,6 @@ pub(in crate::terminal) fn from_csi<'a>(
     }
 }
 
-impl Command<'_> {
-    /// SGR のキー（印・中間バイト・終端バイト）。
-    pub const fn key(self) -> CsiKey {
-        ControlSequence::Sgr.key()
-    }
-}
-
 // ---- 書き出し（画面の復元） ----
 
 /// SGR。`attributes` を並べた順に書く。

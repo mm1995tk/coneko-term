@@ -16,12 +16,11 @@
 //! - [`multi_cursor`] が受け持つもの: kitty の multiple cursors protocol。
 //! - [`rect`] が受け持つもの: DECCARA・DECRARA・DECSACE。
 
-// #318 の途中: 残った codec のテストが命令の型を使うので、cursor と lines は crate の中に見せる
-pub(crate) mod cursor;
+pub(super) mod cursor;
 pub(super) mod cursor_move;
 pub(super) mod erase;
 pub(super) mod erase_plan;
-pub(crate) mod lines;
+pub(super) mod lines;
 pub(super) mod multi_cursor;
 pub(super) mod rect;
 pub(super) mod tab;

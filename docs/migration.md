@@ -2,6 +2,8 @@
 
 [README](../README.md) · [日本語](migration.ja.md)
 
+Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) at the end of this page.
+
 After v0.2.5 (commit `6989d99`), `main` changed the public API of the Rust crate `coneko-term` and of the npm package `coneko-term`. Input (keys, paste, the wheel), the 256-color palette, URLs, selection and the default answers to unhandled requests moved into the Rust core, so a browser and a native application get the same results. The bytes exchanged with the PTY and the contents of the screen did not change.
 
 If you only put a `Terminal` on a page with `open()` and use `write` and `onData` (npm), or only use `Terminal::write` and read the screen (Rust), you have nothing to change.
@@ -163,3 +165,22 @@ grep -rnE "coneko_term::parser|take_colors_changed|application_keypad\(\)|Keyboa
 - crates.io and npm get the same version from the same workflow, but from separate jobs, so the two appear at different times. If only one job fails, only the other registry has the new version.
 - Automatic dependency updates in kisui-terminal (Dependabot and the like) open separate pull requests for npm and for crates.io. The rewrites of the GUI and of the emulator are independent, so each builds alone, but check screen reproduction and reconnection (kisui-terminal #724) with both updated. If automatic merging is on, make sure the update to 0.3.0 is not merged automatically.
 - To stay on v0.2.5 until the migration is done, keep the version range at `0.2` in `package.json` and `Cargo.toml`.
+
+## Migrating from v0.3 to v0.4
+
+v0.4 changes only the Rust crates. The npm package `coneko-term` has the same API as in v0.3.
+
+The crate `coneko-term-codec` (the conversion between terminal bytes and typed commands) was merged into `coneko-term` and is no longer released. crates.io keeps it at 0.3.0. Remove it from your `Cargo.toml` and use the replacements below.
+
+| v0.3 | v0.4 |
+| --- | --- |
+| `coneko_term_codec::support::parser::{Parser, Perform, Params, ParamsIter, MAX_PARAMS, MAX_INTERMEDIATES, DEFAULT_MAX_STRING_LEN}` | `coneko_term::vt::parser::{…}`. The names and the behavior are the same |
+| `coneko_term_codec::support::base64::{encode, decode, decode_unpadded, decode_chunked, Base64Decoder}` <!-- base64: pending --> | `coneko_term::vt::base64::{…}`. The names and the behavior are the same |
+| `coneko_term_codec::command::input::keyboard::{DISAMBIGUATE_ESCAPE_CODES, REPORT_EVENT_TYPES, REPORT_ALTERNATE_KEYS, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_ASSOCIATED_TEXT, SetMode}` | `terminal_control_functions::kitty::keyboard::{…}` (add `terminal-control-functions` as a dependency). `coneko-term-codec` only re-exported these values. For the flags a terminal has now, use `Terminal::keyboard_flags()` |
+| `coneko_term_codec::command::input::paste::write(out, text, bracketed)` | `Terminal::paste(text)`. The terminal decides from its own mode (`CSI ? 2004 h`) whether to bracket the text, and puts the bytes in the outlet of `Terminal::take_output` |
+
+The rest of the typed command API of `coneko-term-codec` is no longer public: `Command`, `Raw`, `Handler`, `Decoder`, and the command types, readers (`from_*`) and writers (`write_*`) of each feature. They are internal to `coneko-term` now and may change in any release. Use `coneko_term::Terminal` as the entry point: pass the output of the PTY to `Terminal::write`, pass input with `report_key`, `paste`, `report_mouse` and `report_wheel`, take the bytes for the PTY with `take_output` and the requests of the program with `take_events`. If you only need the low-level syntax, use `coneko_term::vt::parser`.
+
+Every public path of `coneko-term` v0.3 (`Terminal`, `Event`, `version`, and the modules `screen`, `mouse`, `keyboard`, `selection`, `urls`, `graphics` and `terminal`) is unchanged, and so are the bytes exchanged with the PTY and the bytes `Terminal::serialize` writes.
+
+kisui-terminal depends only on `coneko-term`, so it only needs the version bump (`coneko-term = "0.4"`).

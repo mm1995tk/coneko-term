@@ -123,9 +123,11 @@ mod tests {
             (b"#abc", [0xa0, 0xb0, 0xc0]),
             (b"#aabbcc", [0xaa, 0xbb, 0xcc]),
             (b"#AAABBBCCC", [0xaa, 0xbb, 0xcc]),
+            (b"#aaabbbccc", [0xaa, 0xbb, 0xcc]),
             (b"#3000a0007000", [0x30, 0xa0, 0x70]),
             (b"rgbi:1.0/0.5/0", [255, 128, 0]),
             (b"RGBI:2/-1/0", [255, 0, 0]),
+            (b"rgbi:2/-1/0", [255, 0, 0]),
             (b"rgbi:inf/0/0", [255, 0, 0]),
             (b"RED@0.5", [255, 0, 0]),
             (b"Maroon", [176, 48, 96]),
@@ -154,5 +156,10 @@ mod tests {
         ] {
             assert_eq!(parse_spec(spec), None, "{spec:?}");
         }
+    }
+
+    #[test]
+    fn short_hash_is_the_top_bits_of_the_long_form() {
+        assert_eq!(parse_spec(b"#3a7"), parse_spec(b"#3000a0007000"));
     }
 }

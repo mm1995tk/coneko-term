@@ -44,6 +44,7 @@ pub(crate) fn from_apc(data: &[u8]) -> Option<Command<'_>> {
 
 impl<'a> Command<'a> {
     /// 制御データ（`G` の後から `;` の前まで）。
+    #[cfg(test)]
     pub fn control(self) -> &'a [u8] {
         self.control
     }
