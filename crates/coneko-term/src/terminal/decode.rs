@@ -26,17 +26,15 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
+use super::shell::{program_status, prompt};
 use super::text::{charsets, print, sgr, text_sizing};
+use super::window::{notification, pointer_shape, title};
 use super::{modes, report, state};
-use crate::codec::command::{
-    colour, graphics, input::keyboard, screen, shell, text, transfer, window,
-};
+use crate::codec::command::{colour, graphics, input::keyboard, screen, text, transfer};
 use crate::vt::parser::{Params, Parser, Perform};
 use screen::{cursor, edit, erase, index, multi_cursor, scroll, tab};
-use shell::{program_status, prompt};
 use text::rect;
 use transfer::{clipboard, dnd, file_transfer};
-use window::{notification, pointer_shape, title};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -466,10 +464,10 @@ pub(crate) mod testing {
     use crate::codec::command::input::keyboard;
     use crate::codec::command::screen::cursor::{self, Appearance, Motion};
     use crate::codec::command::screen::{edit, erase, index, multi_cursor, scroll, tab};
-    use crate::codec::command::shell::prompt::PromptMark;
     use crate::codec::command::text::rect;
     use crate::terminal::modes::{self, Keypad, Kind, Mode};
     use crate::terminal::report::Query;
+    use crate::terminal::shell::prompt::PromptMark;
     use crate::terminal::state;
     use crate::terminal::text::charsets;
     use crate::terminal::text::sgr::Attribute;
@@ -1680,9 +1678,10 @@ mod tests {
         //! そのスレッドの確保だけにする。印の無いスレッドでは、確保をそのまま [`System`] に渡すだけで、ほかのテストの
         //! 動きは変えない。
 
-        use crate::codec::command::{graphics, text::rect, window::pointer_shape};
+        use crate::codec::command::{graphics, text::rect};
         use crate::terminal::decode::{Command, Decoder, Handler};
         use crate::terminal::modes;
+        use crate::terminal::window::pointer_shape;
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
 

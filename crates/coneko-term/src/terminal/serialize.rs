@@ -77,11 +77,11 @@ mod lines;
 use std::collections::HashSet;
 
 use super::modes::{self, AnsiMode, Mode, PrivateMode};
+use super::shell::prompt::{self, PromptMark};
 use super::state;
 use super::{MouseEncoding, MouseProtocol, Terminal};
 use crate::codec::command::input::keyboard;
 use crate::codec::command::screen::cursor::{self, Appearance, RestoreMotion, Shape};
-use crate::codec::command::shell::prompt::{self, PromptMark};
 use crate::screen::cell::Attrs;
 use crate::screen::CursorShape;
 
