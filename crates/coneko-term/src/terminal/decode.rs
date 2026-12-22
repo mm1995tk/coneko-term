@@ -27,14 +27,13 @@
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
 use super::color;
+use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
 use super::shell::{program_status, prompt};
 use super::text::{charsets, print, sgr, text_sizing};
 use super::window::{notification, pointer_shape, title};
 use super::{modes, report, state};
-use crate::codec::command::{graphics, input::keyboard, screen, text, transfer};
+use crate::codec::command::{graphics, input::keyboard, transfer};
 use crate::vt::parser::{Params, Parser, Perform};
-use screen::{cursor, edit, erase, index, multi_cursor, scroll, tab};
-use text::rect;
 use transfer::{clipboard, dnd, file_transfer};
 
 /// パーサーが分けた命令 1 つ。
@@ -50,11 +49,11 @@ pub enum Command<'a> {
     /// カーソルの命令（保存と復元、移動と位置指定、形）。
     Cursor(cursor::Command<'a>),
     /// 行送り（IND・NEL・RI と LF・VT・FF）。
-    Index(index::Command),
+    Index(lines::IndexCommand),
     /// タブ位置（HTS・TBC）。
     Tab(tab::Command<'a>),
     /// 文字と行の挿入・削除（ICH・DCH・IL・DL）。
-    Edit(edit::Command<'a>),
+    Edit(lines::EditCommand<'a>),
     /// 直前の字の繰り返し（REP）。
     Repeat(print::Command<'a>),
     /// 端末そのもの（BEL・RIS・DECALN）。
@@ -78,7 +77,7 @@ pub enum Command<'a> {
     /// kitty の追加のカーソル（`CSI > Ps ; … SP q`）。
     MultiCursor(multi_cursor::Command<'a>),
     /// 画面のスクロール（SU・SD・DECSTBM と kitty の unscroll）。
-    Scroll(scroll::Command<'a>),
+    Scroll(lines::ScrollCommand<'a>),
     /// kitty のキーボードのフラグ（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）。
     Keyboard(keyboard::Command<'a>),
     /// クリップボード（xterm の OSC 52・kitty の OSC 5522）。
@@ -297,7 +296,7 @@ fn control(byte: u8) -> Command<'static> {
     if let Some(c) = cursor::from_control(byte) {
         return Command::Cursor(c);
     }
-    if let Some(c) = index::from_control(byte) {
+    if let Some(c) = lines::index_from_control(byte) {
         return Command::Index(c);
     }
     if let Some(c) = state::from_control(byte) {
@@ -317,7 +316,7 @@ fn esc(intermediates: &[u8], final_byte: u8) -> Command<'_> {
     if let Some(c) = modes::from_esc(intermediates, final_byte) {
         return Command::Mode(c);
     }
-    if let Some(c) = index::from_esc(intermediates, final_byte) {
+    if let Some(c) = lines::index_from_esc(intermediates, final_byte) {
         return Command::Index(c);
     }
     if let Some(c) = tab::from_esc(intermediates, final_byte) {
@@ -364,10 +363,10 @@ fn csi<'a>(
     if let Some(c) = multi_cursor::from_csi(params, intermediates, marker, action) {
         return Command::MultiCursor(c);
     }
-    if let Some(c) = scroll::from_csi(params, intermediates, marker, action) {
+    if let Some(c) = lines::scroll_from_csi(params, intermediates, marker, action) {
         return Command::Scroll(c);
     }
-    if let Some(c) = edit::from_csi(params, intermediates, marker, action) {
+    if let Some(c) = lines::edit_from_csi(params, intermediates, marker, action) {
         return Command::Edit(c);
     }
     if let Some(c) = tab::from_csi(params, intermediates, marker, action) {
@@ -461,13 +460,12 @@ fn apc(data: &[u8]) -> Command<'_> {
 pub(crate) mod testing {
     use super::{Command, Decoder, Handler, Raw};
     use crate::codec::command::input::keyboard;
-    use crate::codec::command::screen::cursor::{self, Appearance, Motion};
-    use crate::codec::command::screen::{edit, erase, index, multi_cursor, scroll, tab};
-    use crate::codec::command::text::rect;
     use crate::terminal::color;
     use crate::terminal::color::stack::Function as StackFunction;
     use crate::terminal::modes::{self, Keypad, Kind, Mode};
     use crate::terminal::report::Query;
+    use crate::terminal::screen_ops::cursor::{self, Appearance, Motion};
+    use crate::terminal::screen_ops::{erase, lines, multi_cursor, rect, tab};
     use crate::terminal::shell::prompt::PromptMark;
     use crate::terminal::state;
     use crate::terminal::text::charsets;
@@ -493,13 +491,13 @@ pub(crate) mod testing {
             appearance: Option<Appearance>,
             params: Vec<Vec<u32>>,
         },
-        Index(index::Command),
+        Index(lines::IndexCommand),
         Tab {
             op: TabOp,
             params: Vec<Vec<u32>>,
         },
         Edit {
-            function: edit::Function,
+            function: lines::EditFunction,
             params: Vec<Vec<u32>>,
         },
         Repeat {
@@ -572,7 +570,7 @@ pub(crate) mod testing {
             params: Vec<Vec<u32>>,
         },
         Scroll {
-            function: scroll::Function,
+            function: lines::ScrollFunction,
             params: Vec<Vec<u32>>,
         },
         Keyboard {
@@ -1069,8 +1067,8 @@ mod tests {
         TabOp,
     };
     use super::*;
-    use crate::codec::command::screen::erase::Function;
     use crate::terminal::modes::{Keypad, Kind};
+    use crate::terminal::screen_ops::erase::Function;
     use crate::terminal::text::charsets::{Designation, GraphicSet, LockingShift};
     use terminal_control_functions::dec::{self, EscFinal};
     use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
@@ -1122,7 +1120,7 @@ mod tests {
             vec![
                 Ev::Print('a'),
                 Ev::Cursor(cursor::Command::CarriageReturn),
-                Ev::Index(index::Command::LineFeed(index::Control::Lf)),
+                Ev::Index(lines::IndexCommand::LineFeed(lines::Control::Lf)),
                 Ev::Terminal(state::Command::Bell),
             ]
         );
@@ -1294,7 +1292,7 @@ mod tests {
                     charsets::from_esc(intermediates, final_byte).is_some(),
                     cursor::from_esc(intermediates, final_byte).is_some(),
                     modes::from_esc(intermediates, final_byte).is_some(),
-                    index::from_esc(intermediates, final_byte).is_some(),
+                    lines::index_from_esc(intermediates, final_byte).is_some(),
                     tab::from_esc(intermediates, final_byte).is_some(),
                     state::from_esc(intermediates, final_byte).is_some(),
                 ];
@@ -1334,8 +1332,8 @@ mod tests {
                             rect::from_csi(p, intermediates, marker, action).is_some(),
                             modes::from_csi(p, intermediates, marker, action).is_some(),
                             multi_cursor::from_csi(p, intermediates, marker, action).is_some(),
-                            scroll::from_csi(p, intermediates, marker, action).is_some(),
-                            edit::from_csi(p, intermediates, marker, action).is_some(),
+                            lines::scroll_from_csi(p, intermediates, marker, action).is_some(),
+                            lines::edit_from_csi(p, intermediates, marker, action).is_some(),
                             tab::from_csi(p, intermediates, marker, action).is_some(),
                             print::from_csi(p, intermediates, marker, action).is_some(),
                             keyboard::from_csi(p, intermediates, marker, action).is_some(),
@@ -1353,7 +1351,7 @@ mod tests {
             let claims = [
                 charsets::from_control(byte).is_some(),
                 cursor::from_control(byte).is_some(),
-                index::from_control(byte).is_some(),
+                lines::index_from_control(byte).is_some(),
                 state::from_control(byte).is_some(),
             ];
             assert!(claims.iter().filter(|&&c| c).count() <= 1, "{byte:#x}");
@@ -1484,13 +1482,13 @@ mod tests {
                 Ev::CursorStyle { params, .. } => {
                     csi_syntax(dec::ControlSequence::Decscusr.key(), params)
                 }
-                Ev::Index(index::Command::Index) => Ev::Esc(vec![], dec::C1::Ind.esc_final()),
-                Ev::Index(index::Command::NextLine) => Ev::Esc(vec![], C1::Nel.esc_final()),
-                Ev::Index(index::Command::ReverseIndex) => Ev::Esc(vec![], C1::Ri.esc_final()),
-                Ev::Index(index::Command::LineFeed(c)) => Ev::Control(match c {
-                    index::Control::Lf => u8::from(C0::Lf),
-                    index::Control::Vt => u8::from(C0::Vt),
-                    index::Control::Ff => u8::from(C0::Ff),
+                Ev::Index(lines::IndexCommand::Index) => Ev::Esc(vec![], dec::C1::Ind.esc_final()),
+                Ev::Index(lines::IndexCommand::NextLine) => Ev::Esc(vec![], C1::Nel.esc_final()),
+                Ev::Index(lines::IndexCommand::ReverseIndex) => Ev::Esc(vec![], C1::Ri.esc_final()),
+                Ev::Index(lines::IndexCommand::LineFeed(c)) => Ev::Control(match c {
+                    lines::Control::Lf => u8::from(C0::Lf),
+                    lines::Control::Vt => u8::from(C0::Vt),
+                    lines::Control::Ff => u8::from(C0::Ff),
                 }),
                 Ev::Tab { op: TabOp::Set, .. } => Ev::Esc(vec![], C1::Hts.esc_final()),
                 Ev::Tab { params, .. } => csi_syntax(ControlSequence::Tbc.key(), params),
@@ -1680,9 +1678,10 @@ mod tests {
         //! そのスレッドの確保だけにする。印の無いスレッドでは、確保をそのまま [`System`] に渡すだけで、ほかのテストの
         //! 動きは変えない。
 
-        use crate::codec::command::{graphics, text::rect};
+        use crate::codec::command::graphics;
         use crate::terminal::decode::{Command, Decoder, Handler};
         use crate::terminal::modes;
+        use crate::terminal::screen_ops::rect;
         use crate::terminal::window::pointer_shape;
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;

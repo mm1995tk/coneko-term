@@ -120,9 +120,9 @@ pub fn write_keyboard_push(out: &mut Vec<u8>, flags: u32) {
 #[cfg(test)]
 mod tests {
     use crate::codec::command::input::keyboard;
-    use crate::codec::command::screen::cursor;
     use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, ps, raw_csi, Ev};
     use crate::terminal::decode::Command;
+    use crate::terminal::screen_ops::cursor;
 
     #[test]
     fn keyboard_flags_reply() {

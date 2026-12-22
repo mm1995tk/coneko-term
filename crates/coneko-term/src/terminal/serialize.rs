@@ -81,9 +81,9 @@ use super::shell::prompt::{self, PromptMark};
 use super::state;
 use super::{MouseEncoding, MouseProtocol, Terminal};
 use crate::codec::command::input::keyboard;
-use crate::codec::command::screen::cursor::{self, Appearance, RestoreMotion, Shape};
 use crate::screen::cell::Attrs;
 use crate::screen::CursorShape;
+use crate::terminal::screen_ops::cursor::{self, Appearance, RestoreMotion, Shape};
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;
 

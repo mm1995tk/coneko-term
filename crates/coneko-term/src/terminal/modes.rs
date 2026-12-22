@@ -514,11 +514,11 @@ fn private(m: Mode) -> Option<PrivateMode> {
 #[cfg(test)]
 mod tests {
     use super::{AnsiMode, Keypad, Kind, Mode, PrivateMode};
-    use crate::codec::command::screen::{cursor, scroll};
     use crate::terminal::decode::testing::{
         bytes, check_one, decode_all_splits, ps, raw_csi, Ev, ModeOp,
     };
     use crate::terminal::decode::Command;
+    use crate::terminal::screen_ops::{cursor, lines};
 
     /// 印の有無でモードの保存・復元とカーソル保存・スクロール領域設定を区別し、未知のモード番号も維持する。
     #[test]
@@ -579,7 +579,7 @@ mod tests {
                 raw_csi(&[&[1]], b"$", Some(b'?'), b'h'),
                 Ev::Cursor(cursor::Command::SaveSco),
                 Ev::Scroll {
-                    function: scroll::Function::SetRegion(scroll::Region {
+                    function: lines::ScrollFunction::SetRegion(lines::Region {
                         top: 1,
                         bottom: None,
                     }),
