@@ -189,3 +189,44 @@ fn set_rect(
     }
     cursors.reshape_rect(top - 1, left - 1, bottom - 1, right - 1, shape);
 }
+
+#[cfg(test)]
+mod tests {
+    //! 一覧の返事が返答の残り枠に収まるかの検査。枠の大きさは公開しないため、ここで確かめる。
+    //! 追加のカーソルのほかの動きは `tests/terminal/multi_cursor.rs` にある。
+
+    use crate::terminal::*;
+
+    fn term(rows: usize, cols: usize) -> Terminal {
+        Terminal::new(rows, cols)
+    }
+
+    fn w(t: &mut Terminal, s: &str) {
+        t.write(s.as_bytes());
+    }
+
+    fn out(t: &mut Terminal) -> String {
+        String::from_utf8(t.take_output()).unwrap()
+    }
+
+    #[test]
+    fn list_replies_follow_the_reply_budget() {
+        let mut t = term(50, 200);
+        let fill = "\x1b[>1;4 q";
+        w(&mut t, fill);
+        let query = "\x1b[>100 q".repeat(4096);
+        w(&mut t, &query);
+        let o = t.take_output();
+        let input = fill.len() + query.len();
+        assert!(
+            o.len() <= REPLY_BUDGET_PER_BYTE * input + MAX_REPLY_BUDGET,
+            "{}",
+            o.len()
+        );
+        // 返事は丸ごと入るか、入らないか
+        assert!(o.ends_with(b" q"));
+        // 短い返事は、それでも入る
+        w(&mut t, "\x1b[>101 q");
+        assert_eq!(out(&mut t), "\x1b[>101;30:0;40:0 q");
+    }
+}

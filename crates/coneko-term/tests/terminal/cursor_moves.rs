@@ -1,6 +1,6 @@
 //! カーソルの移動と位置指定のテスト。省略・0・大きい値・行と列の順・後退の命令で、移動先を固定する。
 
-use crate::terminal::*;
+use coneko_term::terminal::*;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)
@@ -184,17 +184,4 @@ fn backward_moves_at_the_left_edge() {
     // 左端の BS は、モードが無ければ動かない
     w(&mut t, "\x1b[?45l\x1b[2;1H\x08");
     assert_eq!(pos(&t), (0, 1));
-}
-
-/// 原点モードで、どれだけ大きな行の指定も範囲の下端に収まる（足し算があふれない）。
-#[test]
-fn origin_mode_huge_row_stays_in_region() {
-    let mut t = term(10, 10);
-    w(&mut t, "\x1b[3;6r\x1b[?6h");
-    let limits = super::cursor::limits(&t.state.screen, &t.state.modes);
-    assert_eq!(limits.row_from_param(usize::MAX), 5);
-    w(&mut t, "\x1b[4294967295;1H");
-    assert_eq!(pos(&t), (0, 5));
-    w(&mut t, "\x1b[4294967295d");
-    assert_eq!(pos(&t), (0, 5));
 }

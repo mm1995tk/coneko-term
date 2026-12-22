@@ -1,7 +1,7 @@
 //! OSC 66 を画面のモデルに当てたときの動き。
 
-use crate::screen::{Align, Content};
-use crate::terminal::*;
+use coneko_term::screen::{Align, Content};
+use coneko_term::terminal::*;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)
@@ -228,10 +228,10 @@ fn dch_ich_and_line_operations_do_not_leave_halves() {
 fn text_is_selectable_once() {
     let mut t = term(3, 20);
     w(&mut t, "\x1b]66;s=2;Hi\x07 ok");
-    let s = crate::selection::text(
+    let s = coneko_term::selection::text(
         t.screen(),
-        crate::selection::Pos::new(0, 0),
-        crate::selection::Pos::new(1, 20),
+        coneko_term::selection::Pos::new(0, 0),
+        coneko_term::selection::Pos::new(1, 20),
     );
     assert_eq!(s, "Hi ok\n");
 }
@@ -288,7 +288,7 @@ fn skipping_lower_rows_ignores_decawm() {
 
 #[test]
 fn dropping_top_rows_does_not_leave_lower_halves() {
-    let mut t = Terminal::with_screen(crate::screen::Screen::with_scrollback(3, 10, 1));
+    let mut t = Terminal::with_screen(coneko_term::screen::Screen::with_scrollback(3, 10, 1));
     w(&mut t, "\x1b[2;1H\x1b]66;s=2;a\x07\x1b[3;1H");
     let sized = |t: &Terminal| {
         let s = t.screen();

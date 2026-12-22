@@ -15,7 +15,43 @@
 
 pub(super) mod clipboard;
 pub(super) mod dnd;
-#[cfg(test)]
-mod dnd_file_transfer_tests;
 pub(super) mod file_transfer;
 pub(super) mod unhandled;
+
+#[cfg(test)]
+mod tests {
+    //! 自動の返事が返答の残り枠を使い、呼ぶ側の出力は使わないことの検査。枠を使い切る道具は公開しないため、ここで確かめる。
+    //! OSC 72・5113 のほかの読み方は `tests/terminal/dnd_file_transfer.rs` にある。
+
+    use crate::terminal::*;
+
+    const LOC: DndLocation = DndLocation {
+        x: 1,
+        y: 1,
+        pixel_x: 13,
+        pixel_y: 25,
+    };
+
+    #[test]
+    fn automatic_replies_use_the_reply_budget_but_caller_output_does_not() {
+        let mut t = Terminal::new(5, 20);
+        t.write(b"\x1b]72;t=a;text/plain\x1b\\");
+        t.take_events();
+        // PTY からの問い合わせへの返事は、予算が無ければ出ない
+        t.write(b"\x1b]72;t=q:i=123456789");
+        t.exhaust_reply_budget();
+        t.write(b"\x1b\\");
+        assert!(t.take_output().is_empty());
+        // 呼ぶ側の公開のメソッドの出力は、予算に関係なく出る
+        assert!(t.drop_move(LOC, &["text/plain".to_string()], DndOperations::default()));
+        assert_eq!(
+            t.take_output(),
+            b"\x1b]72;t=m:x=1:y=1:X=13:Y=25:o=0;text/plain\x1b\\"
+        );
+        t.file_transfer_canceled("f");
+        assert_eq!(
+            t.take_output(),
+            b"\x1b]5113;ac=status;id=f;st=Q0FOQ0VMRUQ=\x1b\\"
+        );
+    }
+}

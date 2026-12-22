@@ -1,6 +1,6 @@
 //! 列の数が変わったときの組み直し（[`super::reflow`]）を `Screen` の大きさの変更から確かめる。
 
-use crate::screen::{Cell, Screen};
+use coneko_term::screen::{Cell, Screen};
 
 fn text(cells: &[Cell]) -> String {
     cells
@@ -320,13 +320,13 @@ fn tab_stops_follow_the_new_width() {
 #[test]
 fn keeps_background_of_blank_cells_when_nothing_wraps() {
     let mut s = Screen::new(2, 6);
-    s.pen.bg = crate::screen::Color::Palette(1);
+    s.pen.bg = coneko_term::screen::Color::Palette(1);
     s.print_str("ab");
     s.erase_cells(0, 2, 6);
     s.resize(2, 4);
     assert_eq!(
         s.row(0).cells()[3].attrs.bg,
-        crate::screen::Color::Palette(1)
+        coneko_term::screen::Color::Palette(1)
     );
 }
 

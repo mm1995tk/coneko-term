@@ -11,6 +11,7 @@
 //! - `erase`: 消去。ペンの背景色で消すこと、全角の字の片方を消したときにもう片方も消すことを見る。
 //! - `dirty_rows`: 更新した行。書き込み・スクロール・代替画面の出入りで、更新した行が返ることを見る。
 //! - `resize`: 大きさの変更。代替画面で列を減らすと切ること、行を減らすとスクロールバックへ送ることを見る。
+//! - `reflow`: 列の数が変わったときの組み直し
 //!
 //! 1 つのセルに入る字の数の上限（`MAX_CLUSTER_CHARS`）に結び付く境界の検査は、定数を公開しないため
 //! `src/screen/cell.rs` の中のテストで行う。
@@ -35,6 +36,8 @@ mod resize;
 mod scroll;
 #[path = "screen/wrap.rs"]
 mod wrap;
+#[path = "screen/reflow.rs"]
+mod reflow;
 
 fn row_text(s: &Screen, y: usize) -> String {
     s.row(y)

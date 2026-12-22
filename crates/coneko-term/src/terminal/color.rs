@@ -9,9 +9,5 @@
 
 pub(super) mod color_control;
 #[cfg(test)]
-mod color_control_tests;
-#[cfg(test)]
 mod color_state_tests;
 pub(super) mod theme;
-#[cfg(test)]
-mod theme_tests;

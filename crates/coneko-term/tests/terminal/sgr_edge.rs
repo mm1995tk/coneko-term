@@ -4,8 +4,8 @@
 //! 基本の属性と色の読み方は結合テスト（`tests/terminal/sgr.rs`）が確かめる。ここでは、読み捨てる値と
 //! 続く値の読み方の境目を、ペンとセルの属性で見る。
 
-use crate::screen::cell::{AttrFlags, Attrs, Color, UnderlineStyle};
-use crate::terminal::*;
+use coneko_term::screen::cell::{AttrFlags, Attrs, Color, UnderlineStyle};
+use coneko_term::terminal::*;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)

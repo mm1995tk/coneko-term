@@ -16,18 +16,8 @@
 
 pub(super) mod cursor;
 pub(super) mod cursor_move;
-#[cfg(test)]
-mod cursor_tests;
 pub(super) mod erase;
 pub(super) mod erase_plan;
-#[cfg(test)]
-mod erase_tests;
 pub(super) mod lines;
 pub(super) mod multi_cursor;
-#[cfg(test)]
-mod multi_cursor_tests;
 pub(super) mod rect;
-#[cfg(test)]
-mod rect_tests;
-#[cfg(test)]
-mod unscroll_tests;

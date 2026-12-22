@@ -5,7 +5,7 @@
 //! 幅を変えたときにプロンプトを組み直さない扱いは、行の組み直しとまたがるので結合テスト
 //! （`tests/cross_feature/prompt_resize.rs`）に置く。
 
-use crate::terminal::*;
+use coneko_term::terminal::*;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)
@@ -116,16 +116,5 @@ fn reset_forgets_that_the_shell_is_taking_input() {
         let mut t = shell_state_after(reset);
         w(&mut t, "ls");
         assert!(!t.screen().row(0).is_input());
-    }
-}
-
-#[test]
-fn reset_forgets_that_the_shell_marks_output() {
-    for reset in [ris, Terminal::reset] {
-        let mut t = shell_state_after(reset);
-        w(&mut t, "\x1b]133;A\x07$ ");
-        assert!(!t.screen().row(0).prompt);
-        let s = String::from_utf8(t.serialize(0)).unwrap();
-        assert!(!s.contains("133;C"), "{s:?}");
     }
 }

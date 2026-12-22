@@ -110,3 +110,38 @@ fn backspace(screen: &mut Screen, modes: &Modes) {
     );
     screen.set_cursor(to.x, to.y);
 }
+
+#[cfg(test)]
+mod tests {
+    //! カーソルの移動先の範囲（[`limits`]）を直接見る検査。範囲は公開しないため、ここで確かめる。
+    //! 端末に命令を書いて移動先を見る検査は `tests/terminal/cursor_moves.rs` にある。
+
+    use super::*;
+    use crate::terminal::*;
+
+    fn term(rows: usize, cols: usize) -> Terminal {
+        Terminal::new(rows, cols)
+    }
+
+    fn w(t: &mut Terminal, s: &str) {
+        t.write(s.as_bytes());
+    }
+
+    fn pos(t: &Terminal) -> (usize, usize) {
+        let c = t.screen().cursor();
+        (c.x, c.y)
+    }
+
+    /// 原点モードで、どれだけ大きな行の指定も範囲の下端に収まる（足し算があふれない）。
+    #[test]
+    fn origin_mode_huge_row_stays_in_region() {
+        let mut t = term(10, 10);
+        w(&mut t, "\x1b[3;6r\x1b[?6h");
+        let limits = limits(&t.state.screen, &t.state.modes);
+        assert_eq!(limits.row_from_param(usize::MAX), 5);
+        w(&mut t, "\x1b[4294967295;1H");
+        assert_eq!(pos(&t), (0, 5));
+        w(&mut t, "\x1b[4294967295d");
+        assert_eq!(pos(&t), (0, 5));
+    }
+}
