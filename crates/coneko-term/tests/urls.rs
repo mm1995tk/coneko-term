@@ -1,11 +1,11 @@
-//! URL の検出（`coneko_term::urls`）を、公開 API の [`Terminal::write`] から確かめる結合テスト。
+//! URL の検出（`coneko_term::screen::urls`）を、公開 API の [`Terminal::write`] から確かめる結合テスト。
 //!
 //! 入力と期待値は、ブラウザー側のテスト `test/urls.test.ts` の `getVisibleUrls` と同じにしてある。
 //! ネイティブのアプリとブラウザーで、同じ入力に同じ URL と区間が出ることを照合する。
 
+use coneko_term::screen::selection::total_rows;
+use coneko_term::screen::urls::{url_at, urls_in_rows, FoundUrl, UrlSegment};
 use coneko_term::screen::Screen;
-use coneko_term::selection::total_rows;
-use coneko_term::urls::{url_at, urls_in_rows, FoundUrl, UrlSegment};
 use coneko_term::Terminal;
 
 const PROMPT: &str = "\x1b]133;A\x07$ \x1b]133;B\x07";

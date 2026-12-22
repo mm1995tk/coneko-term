@@ -57,7 +57,7 @@ Lines the shell is taking input on (the prompt and the command being typed, from
 
 While Cmd (`metaKey`) is held over a URL that a click would open, `term.hoveringUrl` is true and the element made by `open` gets `cursor: pointer` (this wins over OSC 22); if you do not use `open`, read `hoveringUrl` after each `handleMouse`. OSC 8 hyperlinks are not supported.
 
-URL detection (reading the cells, trimming the tail, leaving out input lines) runs in Rust, in `coneko_term::urls`, so a native application gets the same URLs. The undercurl, clicks and the pointer stay in TypeScript.
+URL detection (reading the cells, trimming the tail, leaving out input lines) runs in Rust, in `coneko_term::screen::urls`, so a native application gets the same URLs. The undercurl, clicks and the pointer stay in TypeScript.
 
 ## Mouse and selection
 
@@ -67,7 +67,7 @@ Unlike xterm.js, the trackpad's sideways motion goes out as the horizontal wheel
 
 Holding Shift forces selection instead. Without reporting, the wheel moves the viewport; on the alternate screen it sends Up/Down arrow keys (the legacy form, following DECCKM; the kitty keyboard flags do not change them). The terminal core (Rust) decides between a report and arrow keys and writes the bytes, so a native application gets the same (`Terminal::report_wheel` and `Terminal::wheel_action` in the crate; the host counts the lines and passes the count).
 
-Drag selects a range, double click a word (`wordSeparator` option), triple click a line; wrapped lines are joined without a newline. The state of the selection (anchor, range, the correction when lines drop out of the scrollback) is kept in Rust, in `coneko_term::selection::Selection`, so a native application gets the same ranges; one `Terminal` owns one selection. Click counting, dragging, copying and the highlight stay in TypeScript. The package no longer exports `SelectionModel` and `SelectionHost`: use `getSelectionRange`, `getSelection`, `selectAll`, `clearSelection` and `onSelectionChange` of `Terminal`.
+Drag selects a range, double click a word (`wordSeparator` option), triple click a line; wrapped lines are joined without a newline. The state of the selection (anchor, range, the correction when lines drop out of the scrollback) is kept in Rust, in `coneko_term::screen::selection::Selection`, so a native application gets the same ranges; one `Terminal` owns one selection. Click counting, dragging, copying and the highlight stay in TypeScript. The package no longer exports `SelectionModel` and `SelectionHost`: use `getSelectionRange`, `getSelection`, `selectAll`, `clearSelection` and `onSelectionChange` of `Terminal`.
 
 The ends of a dragged range fall between characters, by which half of a character the mouse is on (as in xterm and Terminal.app), so a drag from the left half of a character to its right half selects that one character; a wide character counts as one. If you call `handleMouse` yourself, pass `rightHalf` (whether the mouse is on the right half of the cell) to get this; without it, a drag selects the cells from the pressed one to the current one, both included.
 

@@ -1,6 +1,6 @@
 //! 選択（[`WasmSelection`]）。本体の [`Selection`] をビューごとに持つ。
 
-use coneko_term::selection::{CellSide, Pos, Selection, SelectionKind};
+use coneko_term::screen::selection::{CellSide, Pos, Selection, SelectionKind};
 use wasm_bindgen::prelude::*;
 
 use crate::WasmTerminal;

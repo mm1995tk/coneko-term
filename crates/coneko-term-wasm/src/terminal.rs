@@ -10,7 +10,7 @@ pub(crate) mod shell;
 mod transfer;
 mod window;
 
-use coneko_term::terminal::ClipboardItem;
+use coneko_term::clipboard::ClipboardItem;
 use coneko_term::{Event, Terminal};
 use wasm_bindgen::prelude::*;
 

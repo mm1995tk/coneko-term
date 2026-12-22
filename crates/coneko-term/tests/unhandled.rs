@@ -11,10 +11,9 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use coneko_term::terminal::{
-    ClipboardItem, DndEvent, DndLocation, DndOperations, DropForm, DropRequest, UnhandledReply,
-};
-use coneko_term::{Event, Terminal};
+use coneko_term::clipboard::ClipboardItem;
+use coneko_term::dnd::{DndEvent, DndLocation, DndOperations, DropForm, DropRequest};
+use coneko_term::{Event, Terminal, UnhandledReply};
 
 fn term() -> Terminal {
     Terminal::new(10, 40)

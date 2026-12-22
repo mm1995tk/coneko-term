@@ -8,7 +8,7 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use coneko_term::terminal::{
+use coneko_term::clipboard::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWriteError,
 };
 use coneko_term::{Event, Terminal};

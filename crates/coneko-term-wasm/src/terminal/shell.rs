@@ -1,6 +1,6 @@
 //! シェル。プログラムの状態の記録（OSC 7501）。
 
-use coneko_term::terminal::ProgramStatus;
+use coneko_term::shell::ProgramStatus;
 use wasm_bindgen::prelude::*;
 
 use super::WasmTerminal;

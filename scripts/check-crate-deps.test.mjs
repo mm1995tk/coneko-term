@@ -141,7 +141,7 @@ test("本体 → 規格定義 は通る", () => {
   assertPasses(dir);
 });
 
-// 本体の中のモジュール: 下回り（support）は端末の機能と本体のモジュールを使わない
+// 本体の中のモジュール（依存の向きは support ← 機能 ← terminal）: 下回り（support）は端末の機能と本体のモジュールを使わない
 // support の中に試しのファイルを足して調べる（4 段目: support::vt::probe::extra）
 const VT_FILE = "src/support/vt/probe/extra.rs";
 const VT_AT = `${CORE}/${VT_FILE}:`;
@@ -221,6 +221,54 @@ test("規則に出てくるモジュール（support）が無ければ失敗す�
   assertModuleFails(dir, `${CORE}/src/support:`, "無い");
 });
 
+// 機能（src の直下の screen・keyboard・mouse など）は、support とほかの機能だけを使い、端末の本体を使わない
+test("機能 → 端末（crate::terminal）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/clipboard.rs", "\nuse crate::terminal::Event;\n");
+  assertModuleFails(dir, `${CORE}/src/clipboard.rs:`, "crate::terminal を使っている（clipboard は support とほかの機能だけを使う）");
+});
+
+test("機能 → 端末（crate::Terminal、根の再公開）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/screen/selection.rs", "\nfn f(t: &crate::Terminal) {}\n");
+  assertModuleFails(dir, `${CORE}/src/screen/selection.rs:`, "crate::Terminal を使っている");
+});
+
+test("機能 → ほかの機能・support は通る", () => {
+  const dir = workspace();
+  appendCore(
+    dir,
+    "src/notification.rs",
+    "\nuse crate::screen::Screen as _Screen;\nuse crate::keyboard::KeyEvent as _KeyEvent;\nuse crate::support::vt::osc as _osc;\n",
+  );
+  assertPasses(dir);
+});
+
+test("機能 → #[cfg(test)] の mod の中の端末 は通る", () => {
+  const dir = workspace();
+  appendCore(dir, "src/mouse.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::testing;\n}\n");
+  assertPasses(dir);
+});
+
+test("src の直下の、規則の無いモジュール", () => {
+  const dir = workspace();
+  appendCore(dir, "src/lib.rs", "\npub mod extra;\n");
+  writeCore(dir, "src/extra.rs", "");
+  assertModuleFails(dir, `${CORE}/src/extra:`, "src の直下のモジュールに規則が無い");
+});
+
+test("src の直下の、宣言を忘れたファイルも規則が要る", () => {
+  const dir = workspace();
+  writeCore(dir, "src/extra.rs", "");
+  assertModuleFails(dir, `${CORE}/src/extra:`, "src の直下のモジュールに規則が無い");
+});
+
+test("規則に出てくるモジュール（機能）が無ければ失敗する", () => {
+  const dir = workspace();
+  fs.rmSync(path.join(dir, CORE, "src", "file_transfer.rs"));
+  assertModuleFails(dir, `${CORE}/src/file_transfer:`, "無い");
+});
+
 // 変換の関数は端末の状態を引数に取らない
 test("変換の関数 → 端末の状態を引数に取る", () => {
   const dir = workspace();
@@ -260,8 +308,8 @@ test("結合テスト → 規格定義（コメントの中）は通る", () => 
 // ファイルの置き方: 1 つだけのフォルダー・層の名前・テストだけのファイル
 test("置き方 → ファイルが 1 つだけのフォルダー", () => {
   const dir = workspace();
-  writeCore(dir, "src/selection/extra.rs", "");
-  assertModuleFails(dir, `${CORE}/src/selection/:`, "ファイルが 1 つだけのフォルダー");
+  writeCore(dir, "src/screen/selection/extra.rs", "");
+  assertModuleFails(dir, `${CORE}/src/screen/selection/:`, "ファイルが 1 つだけのフォルダー");
 });
 
 test("置き方 → 層の名前のファイル", () => {
@@ -278,7 +326,7 @@ test("置き方 → テストだけのファイル", () => {
 
 test("置き方 → ファイルが 2 つのフォルダーと、中身で名付けた子は通る", () => {
   const dir = workspace();
-  writeCore(dir, "src/selection/words.rs", "");
-  writeCore(dir, "src/selection/lines.rs", "");
+  writeCore(dir, "src/screen/selection/words.rs", "");
+  writeCore(dir, "src/screen/selection/lines.rs", "");
   assertPasses(dir);
 });

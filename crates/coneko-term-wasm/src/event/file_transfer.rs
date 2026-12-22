@@ -1,6 +1,6 @@
 //! kitty の file transfer protocol（OSC 5113）のイベントの中身と、その読み出し。
 
-use coneko_term::terminal::{FileCompression, FileTransferEvent, FileTransmission, FileType};
+use coneko_term::file_transfer::{FileCompression, FileTransferEvent, FileTransmission, FileType};
 use wasm_bindgen::prelude::*;
 
 use super::WasmEvent;

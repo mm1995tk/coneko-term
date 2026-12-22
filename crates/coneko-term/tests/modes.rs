@@ -5,8 +5,9 @@
 //! （`src/terminal/modes.rs`）の単体テストが確かめる。ここでは、番号の名前空間・印・中間バイト・
 //! 複数の指定といった境目の入力を、端末がどのモードに当てるかを見る。
 
-use coneko_term::terminal::{Modes, MouseEncoding, MouseProtocol};
-use coneko_term::Terminal;
+use coneko_term::{Modes, Terminal};
+
+use coneko_term::mouse::{MouseEncoding, MouseProtocol};
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)

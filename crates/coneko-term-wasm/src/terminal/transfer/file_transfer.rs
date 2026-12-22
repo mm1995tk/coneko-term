@@ -1,6 +1,6 @@
 //! kitty の file transfer protocol（OSC 5113）への答え。
 
-use coneko_term::terminal::{FileTransferError, FileTransferListing, FileType};
+use coneko_term::file_transfer::{FileTransferError, FileTransferListing, FileType};
 use wasm_bindgen::prelude::*;
 
 use crate::WasmTerminal;

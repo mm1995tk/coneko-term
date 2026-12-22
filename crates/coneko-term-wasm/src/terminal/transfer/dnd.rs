@@ -1,8 +1,6 @@
 //! kitty の drag and drop protocol（OSC 72）。ドロップを受け入れる側とドラッグを始める側の操作。
 
-use coneko_term::terminal::{
-    DndError, DndLocation, DndOperation, DndOperations, DropForm, DropRequest,
-};
+use coneko_term::dnd::{DndError, DndLocation, DndOperation, DndOperations, DropForm, DropRequest};
 use wasm_bindgen::prelude::*;
 
 use crate::WasmTerminal;

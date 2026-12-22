@@ -6,16 +6,26 @@
 //!
 //! 見るもの: 今の公開のパス、入力の分割、未知のシーケンス、画面・カーソル・履歴、イベント、返信、復元。
 //!
-//! 名前のパスの検査と、振る舞いの検査を分けている。パスは、公開 API の整理（Issue #275）で廃止したもの
-//! （`coneko_term::parser`）を外し、今のパスに改めた。振る舞いの期待値は v0.2.5 のまま変えていない。
+//! 名前のパスの検査と、振る舞いの検査を分けている。パスは、公開 API の整理（Issue #275・#332）で廃止したもの
+//! （`coneko_term::parser`・`coneko_term::terminal`・`coneko_term::selection` など）を外し、0.4 の公開のパス
+//! （`lib.rs` の `pub mod` と `pub use`）に改めた。振る舞いの期待値は v0.2.5 のまま変えていない。
 
-// 今の公開のパスで名前が引けること（消えたり動いたりするとコンパイルで落ちる）。
+// 今の公開のパスで名前が引けること（消えたり動いたりするとコンパイルで落ちる）。公開するモジュールごとに 1 つ以上。
+use coneko_term::clipboard::ClipboardItem;
+use coneko_term::color::Colors;
+use coneko_term::dnd::DndEvent;
+use coneko_term::file_transfer::FileTransferEvent;
 use coneko_term::graphics::Image;
-use coneko_term::mouse::{encode, MouseAction, MouseButton, MouseEvent};
-use coneko_term::screen::{Cell, Cursor, Line, Screen};
-use coneko_term::selection::{line_range, text as selected_text, total_rows, word_at, Pos};
-use coneko_term::terminal::{Modes, MouseEncoding, MouseProtocol};
-use coneko_term::{version, Event, Terminal};
+use coneko_term::keyboard::KeyEvent;
+use coneko_term::mouse::{
+    encode, MouseAction, MouseButton, MouseEncoding, MouseEvent, MouseProtocol,
+};
+use coneko_term::notification::Notification;
+use coneko_term::screen::selection::{line_range, text as selected_text, total_rows, word_at, Pos};
+use coneko_term::screen::urls::FoundUrl;
+use coneko_term::screen::{Attrs, Cell, Cursor, Line, Screen};
+use coneko_term::shell::ProgramStatus;
+use coneko_term::{version, Event, Modes, Terminal, UnhandledReply};
 
 /// 型の名前が引けることだけを確かめる（使わない名前の警告を避ける）。
 #[allow(dead_code)]
@@ -25,6 +35,16 @@ struct Paths(
     Option<Modes>,
     Option<Cell>,
     Option<Line>,
+    Option<Attrs>,
+    Option<FoundUrl>,
+    Option<KeyEvent<'static>>,
+    Option<ClipboardItem>,
+    Option<DndEvent>,
+    Option<FileTransferEvent>,
+    Option<Notification>,
+    Option<Colors>,
+    Option<ProgramStatus>,
+    Option<UnhandledReply>,
 );
 
 fn row_text(t: &Terminal, y: usize) -> String {

@@ -1,8 +1,8 @@
 //! カーソルの移動・保存と復元・形と、タブストップの検査。
 
 use super::*;
-use coneko_term::screen::cell::{AttrFlags, Color};
 use coneko_term::screen::CursorShape;
+use coneko_term::screen::{AttrFlags, Color};
 
 /// DECSC と DECRC で、カーソルの位置とペンの属性を保存して戻す。
 #[test]

@@ -5,8 +5,7 @@
 //! 幅を変えたときにプロンプトを組み直さない扱いは、行の組み直しとまたがるので結合テスト
 //! （`tests/cross_feature/prompt_resize.rs`）に置く。
 
-use coneko_term::terminal::*;
-
+use coneko_term::{Event, Terminal};
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)
 }

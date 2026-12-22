@@ -1,7 +1,7 @@
 //! kitty の multiple cursors protocol の動き。
 
 use coneko_term::screen::{ExtraCursorColor, ExtraCursorShape};
-use coneko_term::terminal::*;
+use coneko_term::Terminal;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)

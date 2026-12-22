@@ -172,15 +172,31 @@ v0.4 で変わるのは Rust の crate だけです。npm パッケージ `conek
 
 crate `coneko-term-codec`（端末のバイト列と型付きの命令の変換）は `coneko-term` にまとめたので、もう公開しません。crates.io には 0.3.0 のまま残ります。`Cargo.toml` から外し、次の表のとおりに書き換えてください。
 
+`coneko-term` の公開のパスも一部変わりました。各機能（クリップボード・drag and drop・ファイル転送・通知・色・プログラムの状態）は、`screen`・`keyboard`・`mouse`・`graphics` と並ぶそれぞれのモジュールになり、モジュール `terminal` は公開しなくなりました。型は同じで、変わるのはパスだけです。次の表の `coneko_term::` で始まる行がそれです。
+
 | v0.3 | v0.4 |
 | --- | --- |
 | `coneko_term_codec::support::parser::{Parser, Perform, Params, ParamsIter, MAX_PARAMS, MAX_INTERMEDIATES, DEFAULT_MAX_STRING_LEN}` | 公開しなくなりました。バイト列は `Terminal::write` に渡します。低水準の構文だけが要るときは `vte` などの VT のパーサーの crate を使います |
 | `coneko_term_codec::support::base64::{encode, decode, decode_unpadded, decode_chunked, Base64Decoder}` | 公開しなくなりました。`base64` などの Base64 の crate を使ってください（標準の文字の並び。`encode` は詰め物を付けます） |
 | `coneko_term_codec::command::input::keyboard::{DISAMBIGUATE_ESCAPE_CODES, REPORT_EVENT_TYPES, REPORT_ALTERNATE_KEYS, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_ASSOCIATED_TEXT, SetMode}` | `terminal_control_functions::kitty::keyboard::{…}`（依存に `terminal-control-functions` を足す）。`coneko-term-codec` はこの値を再公開していただけです。端末のいまのフラグは `Terminal::keyboard_flags()` で読みます |
 | `coneko_term_codec::command::input::paste::write(out, text, bracketed)` | `Terminal::paste(text)`。囲むかどうかは端末が自分のモード（`CSI ? 2004 h`）で決め、バイト列は `Terminal::take_output` の出口に入れます |
+| `coneko_term::terminal::{Terminal, Event}` | `coneko_term::{Terminal, Event}`（v0.3 でも使えたパス） |
+| `coneko_term::terminal::Modes` | `coneko_term::Modes` |
+| `coneko_term::terminal::UnhandledReply` | `coneko_term::UnhandledReply` |
+| `coneko_term::terminal::{MouseEncoding, MouseProtocol}` | `coneko_term::mouse::{MouseEncoding, MouseProtocol}` |
+| `coneko_term::terminal::{ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite, ClipboardWriteError}` | `coneko_term::clipboard::{…}` |
+| `coneko_term::terminal::{DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragImage, DragImageFormat, DragOffer, DropForm, DropRequest}` | `coneko_term::dnd::{…}` |
+| `coneko_term::terminal::{FileTransferData, FileTransferError, FileTransferEvent, FileTransferFile, FileTransferListing, FileTransferStart, FileType, FileCompression, FileTransmission}` | `coneko_term::file_transfer::{…}` |
+| `coneko_term::terminal::{Notification, Actions, When, NotificationSupport}` | `coneko_term::notification::{…}` |
+| `coneko_term::terminal::{Colors, ColorChanges, Rgb, Theme}` | `coneko_term::color::{…}` |
+| `coneko_term::terminal::{ProgramStatus, ProgramKind, ProgramState, ProgramStatusChange}` | `coneko_term::shell::{…}` |
+| `coneko_term::selection::*` | `coneko_term::screen::selection::*` |
+| `coneko_term::urls::*` | `coneko_term::screen::urls::*` |
+| `coneko_term::screen::cell::{Cell, Color, Content, Attrs, AttrFlags, Underline, UnderlineStyle, Align, SizedBlock}` | `coneko_term::screen::{…}`（モジュール `screen::cell` は公開しなくなりました） |
+| モジュール `coneko_term::terminal` | 公開しなくなりました。中の公開のものは、上の行のとおりに移っています |
 
 `coneko-term-codec` の型付きの命令の API のうち、ほかのもの（`Command`・`Raw`・`Handler`・`Decoder` と、各機能の命令の型・読み取り（`from_*`）・書き出し（`write_*`））は公開しなくなりました。`coneko-term` の内部の型になり、どの版でも変わることがあります。入口は `coneko_term::Terminal` です。PTY の出力は `Terminal::write` に渡し、入力は `report_key`・`paste`・`report_mouse`・`report_wheel` で渡し、PTY へ送るバイト列は `take_output`、プログラムからの頼みは `take_events` で取り出します。低水準の構文だけが要るときは `vte` などの VT のパーサーの crate を使います。
 
-`coneko-term` v0.3 の公開のパス（`Terminal`・`Event`・`version` と、モジュール `screen`・`mouse`・`keyboard`・`selection`・`urls`・`graphics`・`terminal`）は変わりません。PTY とやり取りするバイト列と、`Terminal::serialize` が書くバイト列も変わりません。
+`coneko-term` v0.3 のほかの公開のパス（`Terminal`・`Event`・`version` と、モジュール `screen`・`mouse`・`keyboard`・`graphics`）は変わりません。PTY とやり取りするバイト列と、`Terminal::serialize` が書くバイト列も変わりません。何を公開しているかは、`crates/coneko-term/src/lib.rs` の `pub mod` と `pub use` の行を見れば分かります。
 
-kisui-terminal は `coneko-term` だけに依存しているので、版を上げる（`coneko-term = "0.4"`）だけで済みます。
+kisui-terminal は `coneko-term` だけに依存しているので、版を上げ（`coneko-term = "0.4"`）、使っているもののパスを上の表のとおりに直します（たとえば `coneko_term::selection` を `coneko_term::screen::selection` に）。

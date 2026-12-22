@@ -41,34 +41,44 @@
 //!
 //! クリップボード・drag and drop・ファイル転送・通知の返事は、[`Terminal`] の `clipboard_*`・`drop_*`・
 //! `drag_*`・`file_transfer_*`・`notification_*` で始まるメソッドで、型は [`clipboard`]・[`dnd`]・
-//! [`file_transfer`]・[`terminal`] にある。
+//! [`file_transfer`]・[`notification`] にある。
+//!
+//! # 公開しているもの
+//!
+//! 公開の範囲は、このファイルの `pub mod` と `pub use` がすべて。
+//!
+//! | パス | 中身 |
+//! | --- | --- |
+//! | [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`]・[`version`] | 端末の本体、外へ知らせること、モード、扱わない要求への既定の応答、版 |
+//! | [`screen`] | 画面（セル・カーソル・スクロールバック・代替画面）。[`screen::selection`]（選択）・[`screen::urls`]（URL の検出） |
+//! | [`keyboard`] | キー入力の型と、PTY へ送るバイト列への変換 |
+//! | [`mouse`] | マウスとホイールの型と報告の形（[`mouse::MouseProtocol`]・[`mouse::MouseEncoding`]） |
+//! | [`clipboard`] | クリップボード（OSC 52・5522） |
+//! | [`dnd`] | drag and drop（OSC 72） |
+//! | [`file_transfer`] | ファイル転送（OSC 5113） |
+//! | [`notification`] | 通知（OSC 99） |
+//! | [`color`] | 色（パレット・テーマ・色の変化） |
+//! | [`shell`] | プログラムの状態（OSC 7501） |
+//! | [`graphics`] | 画像（kitty graphics） |
 #![warn(missing_docs)]
 
-pub mod screen;
-
-pub mod mouse;
-
-pub mod keyboard;
-
-pub mod graphics;
-
+// 公開する機能。どれも `Terminal` が組み合わせて使う部品で、型と読み書き・状態を持つ。
 pub mod clipboard;
-
-pub mod dnd;
-
-pub mod file_transfer;
-
-pub mod notification;
-
 pub mod color;
-
+pub mod dnd;
+pub mod file_transfer;
+pub mod graphics;
+pub mod keyboard;
+pub mod mouse;
+pub mod notification;
+pub mod screen;
 pub mod shell;
 
-pub mod terminal;
-
+// 公開しない。端末の本体（機能を組み合わせ、副作用を受け持つ）と、機能が共有する下回り。
 mod support;
+mod terminal;
 
-pub use terminal::{Event, Terminal};
+pub use terminal::{Event, Modes, Terminal, UnhandledReply};
 
 // 0.3 の公開パス。#332 の最後の PR で消す（新しいパスは `screen::selection`・`screen::urls`）。
 pub use screen::{selection, urls};

@@ -8,8 +8,7 @@
 //! - [`write_rendition`] は、画面の復元に使う属性を書き出す。
 //! - [`rendition`]・[`apply`] は、読んだ属性 1 つを、セルの属性（[`Attrs`]）に当てる。
 
-use crate::screen::cell::{self, AttrFlags, Attrs, Color};
-use crate::screen::Screen;
+use crate::screen::{self, AttrFlags, Attrs, Color, Screen};
 use crate::support::vt::parser::{Params, ParamsIter};
 use crate::support::vt::sequence::{single_intermediate, write_decimal};
 use terminal_control_functions::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
@@ -458,15 +457,15 @@ fn color(c: Colour) -> Color {
 }
 
 /// 下線の形をセルの下線の形にする。知らない形は 1 本線にする。
-pub(in crate::terminal) fn underline_style(s: UnderlineStyle) -> cell::UnderlineStyle {
+pub(in crate::terminal) fn underline_style(s: UnderlineStyle) -> screen::UnderlineStyle {
     use UnderlineStyle as U;
     match s {
-        U::None => cell::UnderlineStyle::None,
-        U::Single | U::Other(_) => cell::UnderlineStyle::Single,
-        U::Double => cell::UnderlineStyle::Double,
-        U::Curly => cell::UnderlineStyle::Curly,
-        U::Dotted => cell::UnderlineStyle::Dotted,
-        U::Dashed => cell::UnderlineStyle::Dashed,
+        U::None => screen::UnderlineStyle::None,
+        U::Single | U::Other(_) => screen::UnderlineStyle::Single,
+        U::Double => screen::UnderlineStyle::Double,
+        U::Curly => screen::UnderlineStyle::Curly,
+        U::Dotted => screen::UnderlineStyle::Dotted,
+        U::Dashed => screen::UnderlineStyle::Dashed,
     }
 }
 
@@ -490,7 +489,7 @@ pub(in crate::terminal) fn apply(pen: &mut Attrs, a: Attribute) {
         Attribute::NotBold => pen.flags.remove(AttrFlags::BOLD),
         Attribute::NotFaint => pen.flags.remove(AttrFlags::DIM),
         Attribute::NotItalic => pen.flags.remove(AttrFlags::ITALIC),
-        Attribute::NotUnderlined => pen.underline.style = cell::UnderlineStyle::None,
+        Attribute::NotUnderlined => pen.underline.style = screen::UnderlineStyle::None,
         Attribute::NotBlinking => pen.flags.remove(AttrFlags::BLINK),
         Attribute::NotInverse => pen.flags.remove(AttrFlags::INVERSE),
         Attribute::Reveal => pen.flags.remove(AttrFlags::INVISIBLE),

@@ -1,7 +1,7 @@
 //! kitty の unscrolling（`CSI n + T`）の動き。
 
 use coneko_term::screen::Content;
-use coneko_term::terminal::*;
+use coneko_term::Terminal;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)

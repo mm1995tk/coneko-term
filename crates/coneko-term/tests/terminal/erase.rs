@@ -1,7 +1,7 @@
 //! 画面と行の消去（ED・EL・ECH）の検査。
 
 use super::*;
-use coneko_term::screen::cell::{AttrFlags, Color};
+use coneko_term::screen::{AttrFlags, Color};
 
 /// 3 行 5 列を字で埋め、カーソルを 2 行目の 3 列目に置いた端末。
 fn filled() -> Terminal {

@@ -1,7 +1,6 @@
 //! カーソルの移動と位置指定のテスト。省略・0・大きい値・行と列の順・後退の命令で、移動先を固定する。
 
-use coneko_term::terminal::*;
-
+use coneko_term::Terminal;
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)
 }

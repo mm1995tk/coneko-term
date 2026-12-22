@@ -1,6 +1,6 @@
 //! 色。テーマの設定と、いまの色・256 色の表の読み出し。
 
-use coneko_term::terminal::{Rgb, Theme};
+use coneko_term::color::{Rgb, Theme};
 use wasm_bindgen::prelude::*;
 
 use super::WasmTerminal;

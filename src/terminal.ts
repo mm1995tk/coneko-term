@@ -902,7 +902,7 @@ export class Terminal {
   private colorTable: string[] = [];
   /** プログラムが OSC で決めたカーソルの下の字の色（決めていなければ `undefined`）。`open` の前の変更も、ここに残って最初の描画に入る。 */
   private cursorTextColor?: string;
-  /** 選択の状態（Rust の `coneko_term::selection::Selection`）。この `Terminal` の表示が 1 つ持つ。 */
+  /** 選択の状態（Rust の `coneko_term::screen::selection::Selection`）。この `Terminal` の表示が 1 つ持つ。 */
   private selection: WasmSelection;
   private selectionListeners = new Set<() => void>();
   private urlUnderline = true;

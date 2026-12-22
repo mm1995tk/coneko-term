@@ -32,14 +32,15 @@ clears the leftover `0%` from the cursor to the end of the line.
 
 ## Find URLs on the screen
 
-`coneko_term::urls` finds `http://` and `https://` URLs in the screen, the
+`coneko_term::screen::urls` finds `http://` and `https://` URLs in the screen, the
 same way the browser package does. Rows are counted from the oldest
 scrollback row, a URL wrapped over several rows has one segment per row, and
 rows the shell marked as input with OSC 133 are left out. Opening a URL is up
 to your application.
 
 ```rust
-use coneko_term::{urls, Terminal};
+use coneko_term::screen::urls;
+use coneko_term::Terminal;
 
 fn main() {
     let mut terminal = Terminal::new(3, 40);

@@ -1,7 +1,7 @@
 //! 端末全体の状態の検査。入力の分割、更新した行、RIS と `reset`（REP の直前の字を忘れることを含む）、キーパッドのモードを見る。
 
 use super::*;
-use coneko_term::screen::cell::Color;
+use coneko_term::screen::Color;
 use coneko_term::screen::CursorShape;
 
 /// シーケンスの途中で分けて書いても、続けて書いたのと同じに読む。
