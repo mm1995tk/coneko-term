@@ -1,6 +1,6 @@
 //! drag and drop（OSC 72）と file transfer（OSC 5113）の、`;` の有無・数の読み方・分けた入力・登録した OSC への
 //! 転送・自動の返事と呼ぶ側の出力の区別のテスト。1 つの OSC の読み方とパケットのバイト列は、
-//! `src/dnd/packet.rs`・`dnd/send.rs` と `src/file_transfer.rs` の単体テストが確かめる。
+//! `src/protocols/dnd/packet.rs`・`dnd/send.rs` と `src/protocols/file_transfer.rs` の単体テストが確かめる。
 
 use coneko_term::{Event, Terminal};
 

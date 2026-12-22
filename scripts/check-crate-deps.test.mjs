@@ -222,31 +222,31 @@ test("規則に出てくるモジュール（support）が無ければ失敗す�
 });
 
 // 機能（src の直下の screen・keyboard・mouse など）は、support とほかの機能だけを使い、端末の本体を使わない
-test("機能 → 端末（crate::terminal）", () => {
+test("プロトコル → 端末（crate::terminal）", () => {
   const dir = workspace();
-  appendCore(dir, "src/clipboard.rs", "\nuse crate::terminal::Event;\n");
-  assertModuleFails(dir, `${CORE}/src/clipboard.rs:`, "crate::terminal を使っている（clipboard は support とほかの機能だけを使う）");
+  appendCore(dir, "src/protocols/clipboard.rs", "\nuse crate::terminal::Event;\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/clipboard.rs:`, "crate::terminal を使っている（protocols は support・screen・protocols だけを使う）");
 });
 
-test("機能 → 端末（crate::Terminal、根の再公開）", () => {
+test("画面 → 端末（crate::Terminal、根の再公開）", () => {
   const dir = workspace();
   appendCore(dir, "src/screen/selection.rs", "\nfn f(t: &crate::Terminal) {}\n");
   assertModuleFails(dir, `${CORE}/src/screen/selection.rs:`, "crate::Terminal を使っている");
 });
 
-test("機能 → ほかの機能・support は通る", () => {
+test("プロトコル → 画面・ほかのプロトコル・support は通る", () => {
   const dir = workspace();
   appendCore(
     dir,
-    "src/notification.rs",
-    "\nuse crate::screen::Screen as _Screen;\nuse crate::keyboard::KeyEvent as _KeyEvent;\nuse crate::support::vt::osc as _osc;\n",
+    "src/protocols/notification.rs",
+    "\nuse crate::screen::Screen as _Screen;\nuse crate::protocols::keyboard::KeyEvent as _KeyEvent;\nuse crate::support::vt::osc as _osc;\n",
   );
   assertPasses(dir);
 });
 
-test("機能 → #[cfg(test)] の mod の中の端末 は通る", () => {
+test("プロトコル → #[cfg(test)] の mod の中の端末 は通る", () => {
   const dir = workspace();
-  appendCore(dir, "src/mouse.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::testing;\n}\n");
+  appendCore(dir, "src/protocols/mouse.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::testing;\n}\n");
   assertPasses(dir);
 });
 
@@ -263,10 +263,11 @@ test("src の直下の、宣言を忘れたファイルも規則が要る", () =
   assertModuleFails(dir, `${CORE}/src/extra:`, "src の直下のモジュールに規則が無い");
 });
 
-test("規則に出てくるモジュール（機能）が無ければ失敗する", () => {
+test("規則に出てくるモジュール（protocols）が無ければ失敗する", () => {
   const dir = workspace();
-  fs.rmSync(path.join(dir, CORE, "src", "file_transfer.rs"));
-  assertModuleFails(dir, `${CORE}/src/file_transfer:`, "無い");
+  fs.rmSync(path.join(dir, CORE, "src", "protocols"), { recursive: true });
+  fs.rmSync(path.join(dir, CORE, "src", "protocols.rs"));
+  assertModuleFails(dir, `${CORE}/src/protocols:`, "無い");
 });
 
 // 変換の関数は端末の状態を引数に取らない

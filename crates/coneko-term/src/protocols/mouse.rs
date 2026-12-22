@@ -19,7 +19,7 @@
 //! [`Terminal::report_mouse_leave`](crate::Terminal::report_mouse_leave)・
 //! [`Terminal::report_wheel`](crate::Terminal::report_wheel) が出口に入れる。
 
-use crate::keyboard::{self, write_legacy, KeyEvent, LegacyOptions};
+use crate::protocols::keyboard::{self, write_legacy, KeyEvent, LegacyOptions};
 use crate::support::vt::sequence::write_csi;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::MOUSE_LEAVE;

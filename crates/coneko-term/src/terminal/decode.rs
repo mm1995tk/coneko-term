@@ -30,11 +30,11 @@ use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
 use super::text::{charsets, print, sgr, text_sizing};
 use super::window::{pointer_shape, title};
 use super::{modes, report, state};
-use crate::color;
-use crate::graphics::protocol as graphics;
-use crate::keyboard;
-use crate::notification;
-use crate::shell::{program_status, prompt};
+use crate::protocols::color;
+use crate::protocols::graphics::protocol as graphics;
+use crate::protocols::keyboard;
+use crate::protocols::notification;
+use crate::protocols::shell::{program_status, prompt};
 use crate::support::vt::parser::{Params, Parser, Perform};
 use crate::{clipboard, dnd, file_transfer};
 
@@ -463,10 +463,10 @@ fn apc(data: &[u8]) -> Command<'_> {
 #[cfg(test)]
 pub(crate) mod testing {
     use super::{Command, Decoder, Handler, Raw};
-    use crate::color;
-    use crate::color::stack::Function as StackFunction;
-    use crate::keyboard;
-    use crate::shell::prompt::PromptMark;
+    use crate::protocols::color;
+    use crate::protocols::color::stack::Function as StackFunction;
+    use crate::protocols::keyboard;
+    use crate::protocols::shell::prompt::PromptMark;
     use crate::support::vt::osc::Terminator;
     use crate::support::vt::parser::Params;
     use crate::terminal::modes::{self, Keypad, Kind, Mode};
@@ -1716,7 +1716,7 @@ mod tests {
         //! そのスレッドの確保だけにする。印の無いスレッドでは、確保をそのまま [`System`] に渡すだけで、ほかのテストの
         //! 動きは変えない。
 
-        use crate::graphics::protocol::Request;
+        use crate::protocols::graphics::protocol::Request;
         use crate::terminal::decode::{Command, Decoder, Handler};
         use crate::terminal::modes;
         use crate::terminal::screen_ops::rect;

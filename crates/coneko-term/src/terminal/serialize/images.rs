@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use super::{num, Out};
-use crate::graphics::restore;
-use crate::graphics::{Graphics, Image, ImageFormat, Placement};
+use crate::protocols::graphics::restore;
+use crate::protocols::graphics::{Graphics, Image, ImageFormat, Placement};
 use crate::screen::{Line, Screen};
 use crate::terminal::screen_ops::cursor::{self, RestoreMotion};
 use terminal_control_functions::kitty::graphics::Format;
@@ -161,7 +161,7 @@ mod tests {
     use crate::terminal::*;
 
     /// 両方の画面の配置（画面の別、行、配置）。
-    fn all_placements(t: &Terminal) -> Vec<(bool, i64, crate::graphics::Placement)> {
+    fn all_placements(t: &Terminal) -> Vec<(bool, i64, crate::protocols::graphics::Placement)> {
         let (p, a) = t.screen().buffers();
         let mut out = Vec::new();
         for (alt, buf) in [(false, p), (true, a)] {
@@ -226,7 +226,7 @@ mod tests {
 
         assert!(t.placements().iter().any(|p| p.row < 0));
         let auto = t.image_by_number(3).unwrap().id;
-        assert!(auto >= crate::graphics::AUTO_ID_BASE);
+        assert!(auto >= crate::protocols::graphics::AUTO_ID_BASE);
 
         let mut b = replay(&t, 100);
         assert_eq!(b.images().count(), 2);

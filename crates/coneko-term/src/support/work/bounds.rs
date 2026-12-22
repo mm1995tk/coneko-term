@@ -9,7 +9,7 @@
 //! - どう区切っても、[`Terminal::write`] で 1 回で書いたのと同じ結果になる。
 
 use super::inputs::{self as inputs, Case, Dims};
-use crate::graphics::{MAX_IMAGES, MAX_VIRTUALS};
+use crate::protocols::graphics::{MAX_IMAGES, MAX_VIRTUALS};
 use crate::screen::{MAX_EXTRA_CURSORS, MAX_PLACEMENTS};
 use crate::support::vt::parser::MAX_PARAMS;
 use crate::terminal::{Event, Terminal};

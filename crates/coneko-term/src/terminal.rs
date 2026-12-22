@@ -20,7 +20,7 @@
 //!
 //! # 画像（kitty graphics）
 //!
-//! APC で送られた画像は [`crate::graphics`] が受け取って持つ。返事は同じ出口に入る。
+//! APC で送られた画像は [`crate::protocols::graphics`] が受け取って持つ。返事は同じ出口に入る。
 //!
 //! # モード
 //!
@@ -41,9 +41,9 @@
 //!
 //! # 作り
 //!
-//! 端末は、`src/` の直下に兄弟で並ぶ機能（[`crate::screen`]・[`crate::keyboard`]・[`crate::mouse`]・
-//! [`crate::clipboard`]・[`crate::dnd`]・[`crate::file_transfer`]・[`crate::notification`]・[`crate::color`]・
-//! [`crate::shell`]・[`crate::graphics`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、自分の状態と
+//! 端末は、`src/` の直下に兄弟で並ぶ機能（[`crate::screen`]・[`crate::protocols::keyboard`]・[`crate::protocols::mouse`]・
+//! [`crate::protocols::clipboard`]・[`crate::protocols::dnd`]・[`crate::protocols::file_transfer`]・[`crate::protocols::notification`]・[`crate::protocols::color`]・
+//! [`crate::protocols::shell`]・[`crate::protocols::graphics`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、自分の状態と
 //! 実行を持ち、実行の結果（PTY へ返すバイト列、ホストへ知らせるもの）を返す。それを出口に入れ、[`Event`] に
 //! するのは端末がする。依存の向きは `support` ← 機能 ← 端末で、機能は端末を使わない。このモジュールは公開しない
 //! （公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、crate の根が再公開する）。
@@ -59,12 +59,12 @@
 //!   - `outbox.rs`: PTY への返事とイベントの出口、返事の予算。`pending.rs`: 書きかけ（REP・OSC 66 の字、
 //!     行送り）の持ち越し。
 //! - ホストとのやりとりの種類ごとの公開 API（`impl Terminal`。機能の関数を呼び、返った出力を出口に入れる）:
-//!   - `input.rs`: キー・マウス・ホイールの報告と貼り付け（機能は [`crate::keyboard`]・[`crate::mouse`]）。
-//!   - `transfer.rs`: クリップボード・drag and drop・ファイル転送の答え（機能は [`crate::clipboard`]・[`crate::dnd`]・
-//!     [`crate::file_transfer`]）と、ホストが処理しない要求への既定の応答（[`UnhandledReply`]）。
+//!   - `input.rs`: キー・マウス・ホイールの報告と貼り付け（機能は [`crate::protocols::keyboard`]・[`crate::protocols::mouse`]）。
+//!   - `transfer.rs`: クリップボード・drag and drop・ファイル転送の答え（機能は [`crate::protocols::clipboard`]・[`crate::protocols::dnd`]・
+//!     [`crate::protocols::file_transfer`]）と、ホストが処理しない要求への既定の応答（[`UnhandledReply`]）。
 //!   - `window.rs`（子は `title`・`pointer_shape`）: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知の
-//!     イベントと答え（通知そのものは [`crate::notification`]）。
-//!   - `images.rs`: 画像（[`crate::graphics`]）の実行の出力（返事・残った行送り）を出口と持ち越しに書くことと、
+//!     イベントと答え（通知そのものは [`crate::protocols::notification`]）。
+//!   - `images.rs`: 画像（[`crate::protocols::graphics`]）の実行の出力（返事・残った行送り）を出口と持ち越しに書くことと、
 //!     画像の公開 API。
 //! - 端末の中だけの機能:
 //!   - `screen_ops/`: 画面操作（カーソル・消去・行の操作・タブ・追加のカーソル・矩形の領域への属性）。画面の状態
@@ -74,7 +74,7 @@
 //!   - `report.rs`: 問い合わせ（DA・DSR・DECRQM）の読み取りと返事。
 //!   - `serialize.rs`（子は `attrs`・`lines`・`buffer`・`images`）: 画面の書き出し（[`Terminal::serialize`]）。
 
-// 機能のテスト（`crate::clipboard`・`crate::graphics` など）が命令の型とテスト用の記録役（`decode::testing`）を使う
+// 機能のテスト（`crate::protocols::clipboard`・`crate::protocols::graphics` など）が命令の型とテスト用の記録役（`decode::testing`）を使う
 pub(crate) mod decode;
 mod dispatch;
 mod images;
@@ -93,13 +93,18 @@ mod window;
 pub use modes::Modes;
 pub use transfer::UnhandledReply;
 
-use crate::clipboard::{ClipboardLocation, ClipboardReadRequest, ClipboardWrite};
-use crate::color::{ColorChanges, Colors, Theme};
-use crate::dnd::DndEvent;
-use crate::file_transfer::FileTransferEvent;
-use crate::notification::Notification;
+// 使う側に見せるプロトコルのモジュール。`Terminal` の引数・戻り値と `Event` に出る型を持つ（crate の根が公開する）。
+pub use crate::protocols::{
+    clipboard, color, dnd, file_transfer, graphics, keyboard, mouse, notification, shell,
+};
+
+use crate::protocols::clipboard::{ClipboardLocation, ClipboardReadRequest, ClipboardWrite};
+use crate::protocols::color::{ColorChanges, Colors, Theme};
+use crate::protocols::dnd::DndEvent;
+use crate::protocols::file_transfer::FileTransferEvent;
+use crate::protocols::notification::Notification;
+use crate::protocols::shell::{ProgramStatus, ProgramStatusChange};
 use crate::screen::Screen;
-use crate::shell::{ProgramStatus, ProgramStatusChange};
 use decode::Decoder;
 #[cfg(test)]
 use outbox::{MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
@@ -173,7 +178,7 @@ pub struct Terminal {
     decoder: Decoder,
     state: State,
     /// マウスの報告の記録（直前に報告した動き）。同じ位置の動きを続けて報告しないために覚える。
-    mouse_reporter: crate::mouse::Reporter,
+    mouse_reporter: crate::protocols::mouse::Reporter,
 }
 
 impl Terminal {
@@ -368,7 +373,7 @@ impl Terminal {
     }
 }
 
-// ---- 色（[`crate::color`]）----
+// ---- 色（[`crate::protocols::color`]）----
 
 impl Terminal {
     /// いまの色（プログラムが OSC 4・10・11・12・21 で変えたものを含む）。描画はこれを使う。
@@ -394,7 +399,7 @@ impl Terminal {
     }
 }
 
-// ---- プログラムの状態（[`crate::shell`] の OSC 7501）----
+// ---- プログラムの状態（[`crate::protocols::shell`] の OSC 7501）----
 
 impl Terminal {
     /// いま持っているプログラムの状態の記録（OSC 7501）。更新が古い順で、id は根の記録が空。

@@ -62,23 +62,19 @@
 //! | [`graphics`] | 画像（kitty graphics） |
 #![warn(missing_docs)]
 
-// 公開する機能。どれも `Terminal` が組み合わせて使う部品で、型と読み書き・状態を持つ。
-pub mod clipboard;
-pub mod color;
-pub mod dnd;
-pub mod file_transfer;
-pub mod graphics;
-pub mod keyboard;
-pub mod mouse;
-pub mod notification;
+// 画面（セル・カーソル・スクロールバック・代替画面）。
 pub mod screen;
-pub mod shell;
 
-// 公開しない。端末の本体（機能を組み合わせ、副作用を受け持つ）と、機能が共有する下回り。
+// 公開しない。端末の本体（命令を振り分け、副作用を受け持つ）、プロトコルごとの部品、部品が共有する下回り。
+mod protocols;
 mod support;
 mod terminal;
 
-pub use terminal::{Event, Modes, Terminal, UnhandledReply};
+// 公開するもの（型は `terminal` が選んで出す）。
+pub use terminal::{
+    clipboard, color, dnd, file_transfer, graphics, keyboard, mouse, notification, shell, Event,
+    Modes, Terminal, UnhandledReply,
+};
 
 /// このライブラリの版を返す。
 pub fn version() -> &'static str {

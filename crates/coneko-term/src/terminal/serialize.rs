@@ -43,7 +43,7 @@
 //!   （とその配置）は書かない。
 //! - ID と番号は保つ（書き戻したあとに、シェルの側のプログラムが同じ ID・番号で置き直したり
 //!   消したりできるように）。`I=` で送った画像の ID はターミナルが決めた ID なので、`i=` と `I=` を
-//!   両方付けて送る（[`crate::graphics`] はこの組み合わせを、ID がターミナルの決める範囲のときだけ
+//!   両方付けて送る（[`crate::protocols::graphics`] はこの組み合わせを、ID がターミナルの決める範囲のときだけ
 //!   受け入れる）。ID が 0 の画像は名指しできないので送らない。
 //! - 配置は、その配置を持つ行を書いたあとに置く（折り返しでつながる行は、つながりを書き終えてから、
 //!   カーソルを上に戻して置く）。行と一緒に scrollback へ押し出されるので、scrollback の中の配置も
@@ -79,11 +79,11 @@ use std::collections::HashSet;
 use super::modes::{self, AnsiMode, Mode, PrivateMode};
 use super::state;
 use super::Terminal;
-use crate::keyboard::flags::write_keyboard_push;
-use crate::mouse::{MouseEncoding, MouseProtocol};
+use crate::protocols::keyboard::flags::write_keyboard_push;
+use crate::protocols::mouse::{MouseEncoding, MouseProtocol};
+use crate::protocols::shell::prompt::{self, PromptMark};
 use crate::screen::Attrs;
 use crate::screen::CursorShape;
-use crate::shell::prompt::{self, PromptMark};
 use crate::terminal::screen_ops::cursor::{self, Appearance, RestoreMotion, Shape};
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;
@@ -266,7 +266,7 @@ mod tests {
     //! ここの書き戻しの道具（`replay` など）を使う。
     //! 公開 API だけで書き戻しを確かめる結合テストは `tests/public_api_compat.rs` にある。
 
-    use crate::mouse::{MouseEncoding, MouseProtocol};
+    use crate::protocols::mouse::{MouseEncoding, MouseProtocol};
     use crate::screen::Buffer;
     use crate::terminal::*;
 

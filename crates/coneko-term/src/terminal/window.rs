@@ -3,7 +3,7 @@
 //!
 //! 題名とポインターの形は、各機能のファイルが、1 つの OSC の読み方と返答のバイト列、実行をまとめて持つ。題名を
 //! イベントにすること、ポインターの形を積み重ねて今の形を決めることをする。通知は、読み方と組み立ては機能
-//! （[`crate::notification`]）が持ち、ここは、組み立てた結果をイベントにすること（[`notification_osc`]）と、呼ぶ側の
+//! （[`crate::protocols::notification`]）が持ち、ここは、組み立てた結果をイベントにすること（[`notification_osc`]）と、呼ぶ側の
 //! 答え（押された・閉じた・問い合わせ）を出口に入れる公開 API を持つ。窓の題名を変えること、ポインターを描くこと、
 //! OS の通知を出すことは呼ぶ側がする。
 //!
@@ -18,7 +18,7 @@ pub(super) mod title;
 
 use super::outbox::Outbox;
 use super::{Event, Terminal};
-use crate::notification::{self, NotificationSupport, Notifications, Output};
+use crate::protocols::notification::{self, NotificationSupport, Notifications, Output};
 
 /// OSC 99。通知の組み立ての結果（そろった通知と、閉じる・問い合わせの頼み）をイベントにする。
 pub(super) fn notification_osc(
