@@ -3,8 +3,8 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use coneko_term::terminal::*;
-use coneko_term::Event;
+use coneko_term::dnd::{DndError, DndEvent, DndLocation, DragImage, DragImageFormat, DragOffer};
+use coneko_term::{Event, Terminal};
 
 /// 端末と、始める側の操作。
 struct H {

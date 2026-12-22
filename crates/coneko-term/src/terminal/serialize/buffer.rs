@@ -2,7 +2,7 @@
 //! （折り返し待ちを含む）を書く。
 
 use super::{num, Out};
-use crate::screen::cell::{Attrs, Content};
+use crate::screen::{Attrs, Content};
 use crate::screen::{Buffer, Line};
 use crate::terminal::screen_ops::{cursor, erase, lines, tab};
 

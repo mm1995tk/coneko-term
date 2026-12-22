@@ -2,9 +2,9 @@
 
 use super::Out;
 use crate::color::{self, Dynamic, XtermTarget};
-use crate::screen::cell::{AttrFlags, Attrs, Color, UnderlineStyle};
+use crate::color::{Colors, Theme};
+use crate::screen::{AttrFlags, Attrs, Color, UnderlineStyle};
 use crate::terminal::text::sgr::{self, Attribute};
-use crate::terminal::{Colors, Theme};
 
 impl Out {
     /// 属性を `a` にする。いまと同じなら何も書かない。既定に戻してから、既定でない属性を並べる。

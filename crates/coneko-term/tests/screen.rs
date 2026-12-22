@@ -17,7 +17,7 @@
 //! `src/screen/cell.rs` の中のテストで行う。
 
 use coneko_term::screen::{
-    cell, Attrs, Color, Content, CursorShape, Screen, Underline, UnderlineStyle,
+    AttrFlags, Attrs, Color, Content, CursorShape, Screen, Underline, UnderlineStyle,
 };
 
 #[path = "screen/alt_screen.rs"]

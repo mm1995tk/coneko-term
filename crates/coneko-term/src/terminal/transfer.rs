@@ -488,6 +488,7 @@ mod tests {
     //! `Terminal::file_transfer_*` の答えまでを通す検査。OSC 72・5113 のほかの読み方は
     //! `tests/terminal/dnd_file_transfer.rs` にある。
 
+    use crate::dnd::{DndLocation, DndOperations};
     use crate::terminal::*;
 
     const LOC: DndLocation = DndLocation {
@@ -525,6 +526,10 @@ mod tests {
         //! リテラルで書き、テストする側のコードから作らない。命令の読み方と quiet の数の上限は
         //! `crate::file_transfer` のテストにある。
 
+        use crate::file_transfer::{
+            FileCompression, FileTransferData, FileTransferError, FileTransferEvent,
+            FileTransferFile, FileTransferListing, FileTransferStart, FileTransmission, FileType,
+        };
         use crate::support::vt::base64;
         use crate::terminal::*;
 

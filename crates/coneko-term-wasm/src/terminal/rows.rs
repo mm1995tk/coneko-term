@@ -1,7 +1,7 @@
 //! 画面の行を、TypeScript が `memory.buffer` から直接読むセルのバッファーに書き出す。
 
-use coneko_term::screen::cell::{Cell, Color, Content, UnderlineStyle};
 use coneko_term::screen::Line;
+use coneko_term::screen::{Cell, Color, Content, UnderlineStyle};
 use wasm_bindgen::prelude::*;
 
 use super::WasmTerminal;
@@ -162,7 +162,7 @@ impl WasmTerminal {
             _ => (cell.width as u32, 0),
         };
         let f = cell.attrs.flags;
-        use coneko_term::screen::cell::AttrFlags as F;
+        use coneko_term::screen::AttrFlags as F;
         let bits = [
             F::BOLD,
             F::DIM,

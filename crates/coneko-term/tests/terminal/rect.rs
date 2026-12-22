@@ -1,7 +1,7 @@
 //! DECCARA・DECRARA・DECSACE の動き。
 
-use coneko_term::screen::cell::{AttrFlags, Attrs, Color, Content, UnderlineStyle};
-use coneko_term::terminal::*;
+use coneko_term::screen::{AttrFlags, Attrs, Color, Content, UnderlineStyle};
+use coneko_term::Terminal;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)
@@ -12,7 +12,7 @@ fn w(t: &mut Terminal, s: &str) {
 }
 
 /// `(x, y)`（0 始まり）のセルの属性。
-fn at(t: &Terminal, x: usize, y: usize) -> coneko_term::screen::cell::Attrs {
+fn at(t: &Terminal, x: usize, y: usize) -> coneko_term::screen::Attrs {
     t.screen().row(y).cells()[x].attrs
 }
 

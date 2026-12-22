@@ -15,7 +15,7 @@ use terminal_control_functions::kitty::text_sizing::{
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
 use super::text_writer::LastChar;
-use crate::screen::{Align, SizedBlock};
+use crate::screen::{Align, SizedBlock, MAX_SCALE};
 use crate::terminal::pending::Pending;
 use unicode_width::UnicodeWidthStr;
 
@@ -25,13 +25,6 @@ use crate::support::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
 /// `v`・`h` の値（[`SizedText::vertical`]・[`SizedText::horizontal`]）。
 pub use terminal_control_functions::kitty::text_sizing::{HorizontalAlignment, VerticalAlignment};
-
-/// `s`（全体の倍率）の最大。画面が持てる四角の高さの最大でもある。
-pub(crate) const MAX_SCALE: u8 = {
-    let max = terminal_control_functions::kitty::text_sizing::MAX_SCALE;
-    assert!(max <= u8::MAX as u32);
-    max as u8
-};
 
 /// 字の大きさの OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

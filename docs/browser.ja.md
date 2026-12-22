@@ -57,7 +57,7 @@ const palette = new Palette(themePalette(ansi16), "#ffffff", "#000000", "#ffffff
 
 cmd（`metaKey`）を押しながらクリックで開ける URL の上にマウスがあるあいだ、`term.hoveringUrl` が true になり、`open` した要素の `cursor` が `pointer` になります（OSC 22 より優先）。`open` を使わないときは、`handleMouse` のあとで `hoveringUrl` を読んでください。OSC 8 のリンクには対応していません。
 
-URL の検出（字の並べ方・末尾の扱い・入力行の除外）は Rust の `coneko_term::urls` が行い、ネイティブのアプリと同じ結果になります。波線・クリック・ポインターの扱いは TypeScript 側に残っています。
+URL の検出（字の並べ方・末尾の扱い・入力行の除外）は Rust の `coneko_term::screen::urls` が行い、ネイティブのアプリと同じ結果になります。波線・クリック・ポインターの扱いは TypeScript 側に残っています。
 
 ## マウスと選択
 
@@ -67,7 +67,7 @@ xterm.js と違い、トラックパッドの横の動きは横のホイール�
 
 Shift を押していれば、報告せずに選択します。報告が無効なら、ホイールは表示位置を動かし、代替画面では上下の矢印キーを送ります（DECCKM に従う従来の形式で、kitty keyboard protocol のフラグがあっても変わりません）。報告するか矢印キーにするかとバイト列は端末の本体（Rust）が決めるので、ネイティブのアプリでも同じです（crate の `Terminal::report_wheel` と `Terminal::wheel_action`。動かした行の数はホストが数えて渡します）。
 
-ドラッグで範囲、ダブルクリックで単語（`wordSeparator` で区切りを変えられます）、トリプルクリックで行を選び、折り返した行は改行を入れずにつなぎます。選択の状態（起点・範囲・スクロールバックから行が捨てられたときの補正）は Rust の `coneko_term::selection::Selection` が持ち、ネイティブのアプリと同じ範囲になります。1 つの `Terminal` が選択を 1 つ持ちます。クリック回数の判定・ドラッグ・コピー・ハイライトは TypeScript 側に残っています。`SelectionModel` と `SelectionHost` は公開をやめました。`Terminal` の `getSelectionRange`・`getSelection`・`selectAll`・`clearSelection`・`onSelectionChange` を使ってください。
+ドラッグで範囲、ダブルクリックで単語（`wordSeparator` で区切りを変えられます）、トリプルクリックで行を選び、折り返した行は改行を入れずにつなぎます。選択の状態（起点・範囲・スクロールバックから行が捨てられたときの補正）は Rust の `coneko_term::screen::selection::Selection` が持ち、ネイティブのアプリと同じ範囲になります。1 つの `Terminal` が選択を 1 つ持ちます。クリック回数の判定・ドラッグ・コピー・ハイライトは TypeScript 側に残っています。`SelectionModel` と `SelectionHost` は公開をやめました。`Terminal` の `getSelectionRange`・`getSelection`・`selectAll`・`clearSelection`・`onSelectionChange` を使ってください。
 
 ドラッグの範囲の端は、マウスが字の左右どちらの半分にあるかで、字と字の間に決めます（xterm や Terminal.app と同じ）。字の左半分から右半分へドラッグすれば、その 1 字を選びます。全角の字は 1 字として扱います。`handleMouse` を自分で呼ぶときは、`rightHalf`（マウスがセルの右半分にあるか）を渡すとこうなります。渡さなければ、押したセルから今のセルまでを両端を含めて選びます。
 

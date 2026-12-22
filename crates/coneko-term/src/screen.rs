@@ -10,7 +10,7 @@
 //! 画面を読む道具は子のモジュールに置く。選択の範囲と選んだ字の取り出しは [`selection`]、URL の検出は [`urls`]。
 
 mod buffer;
-pub mod cell;
+mod cell;
 mod extra_cursors;
 pub mod selection;
 pub mod urls;
@@ -21,7 +21,11 @@ use crate::graphics::Placement;
 use crate::support::work;
 pub(crate) use buffer::{Buffer, Feed};
 pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
-pub use cell::{Align, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle};
+pub use cell::{
+    Align, AttrFlags, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle,
+};
+// 字の大きさ（OSC 66）の `s` の最大。端末の OSC 66 の読み取りも使う
+pub(crate) use cell::MAX_SCALE;
 pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, MAX_EXTRA_CURSORS};
 
 /// スクロールバックの既定の行数。

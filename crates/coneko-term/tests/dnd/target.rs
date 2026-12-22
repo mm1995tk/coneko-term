@@ -3,8 +3,11 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use coneko_term::terminal::*;
+use coneko_term::dnd::{
+    DndError, DndEvent, DndLocation, DndOperation, DndOperations, DropForm, DropRequest,
+};
 use coneko_term::Event;
+use coneko_term::Terminal;
 
 /// 端末と、受ける側の操作。
 struct H {

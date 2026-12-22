@@ -1,6 +1,6 @@
 //! kitty の drag and drop protocol（OSC 72）のイベントの中身と、その読み出し。
 
-use coneko_term::terminal::{DndEvent, DndOperation, DragEntryForm, DragImageFormat, DropRequest};
+use coneko_term::dnd::{DndEvent, DndOperation, DragEntryForm, DragImageFormat, DropRequest};
 use wasm_bindgen::prelude::*;
 
 use super::WasmEvent;

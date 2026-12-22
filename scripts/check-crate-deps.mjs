@@ -32,13 +32,34 @@ const RULES = [
 // 本体の crate の場所（ワークスペースのルートから）
 const CORE = "crates/coneko-term";
 
+// 公開する機能（src の直下に terminal と兄弟で並べるもの。Issue #332）。機能を足したら、ここにも足す。
+const FEATURES = [
+  "screen",
+  "keyboard",
+  "mouse",
+  "clipboard",
+  "dnd",
+  "file_transfer",
+  "notification",
+  "color",
+  "shell",
+  "graphics",
+];
+
 // 本体の中のモジュールの規則。module は src の直下のモジュールの名前。
-// そのモジュール（src/<module>.rs と src/<module>/ の下）が `crate::` で使ってよいのは、mayUse に挙げた直下のモジュールだけにする。
+// そのモジュール（src/<module>.rs と src/<module>/ の下）が `crate::` で使ってよいのは、mayUse に挙げた直下のモジュールだけにする
+// （mayUse が "any" ならどれでもよい）。
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは見ない（テストは命令をまとめる Decoder などを使ってよい）。
+// src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、機能・terminal・support だけ）。
+// 依存の向きは support ← 機能 ← terminal。
 const MODULE_RULES = [
   // 下回り（VT の構文・仕事量の数え方と計器）: 端末の機能と本体のモジュールを使わない。外部規格の定義は使ってよい
-  { module: "support", mayUse: ["support"] },
+  { module: "support", mayUse: ["support"], allowed: "support だけ" },
+  // 機能: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない
+  ...FEATURES.map((module) => ({ module, mayUse: ["support", ...FEATURES], allowed: "support とほかの機能だけ" })),
+  // 端末の本体: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ
+  { module: "terminal", mayUse: "any" },
 ];
 
 // 変換の関数（from_*・write_*）が引数に取ってはいけない、端末の状態の型。
@@ -241,6 +262,30 @@ function rustFiles(dir) {
   return out.sort();
 }
 
+/**
+ * src の直下のモジュールの名前を返す。lib.rs が宣言する mod（#[cfg(test)] の mod を除く）と、src の直下の
+ * <name>.rs・<name>/mod.rs（宣言を忘れたファイルも数える）。
+ * @param {string} src 本体の crate の src
+ * @returns {string[]}
+ */
+function topModules(src) {
+  const names = new Set();
+  const lib = path.join(src, "lib.rs");
+  if (fs.existsSync(lib)) {
+    const code = blankTestModules(stripCommentsAndStrings(fs.readFileSync(lib, "utf8")));
+    for (const m of code.matchAll(/(#\[cfg\(test\)\]\s*)?(?:pub(?:\([^)]*\))?\s+)?\bmod\s+(\w+)\s*[;{]/g)) {
+      if (!m[1]) names.add(m[2]);
+    }
+  }
+  if (fs.existsSync(src)) {
+    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith(".rs") && entry.name !== "lib.rs") names.add(entry.name.slice(0, -".rs".length));
+      if (entry.isDirectory() && fs.existsSync(path.join(src, entry.name, "mod.rs"))) names.add(entry.name);
+    }
+  }
+  return [...names].sort();
+}
+
 // src からの相対のパス（例: terminal/screen_ops/cursor.rs）から、モジュールの深さ（3）を出す
 function moduleDepth(rel) {
   const parts = rel.replace(/\.rs$/, "").split("/");
@@ -251,6 +296,7 @@ function moduleDepth(rel) {
 /**
  * 本体の crate のソースを MODULE_RULES・STATE_TYPES と突き合わせ、結合テストが外部規格の定義を使っていないかも見て、違反を説明する文字列の配列を返す。
  * 違反が無ければ空の配列。規則に出てくるモジュールが無いときも、1 件の違反として返す。
+ * src の直下のモジュールに規則が無いときも違反として返す。
  * 各文字列は場所と理由（例: `crates/coneko-term/src/support/vt/osc.rs:12: crate::terminal を使っている（support は support だけを使う）`）。
  * @param {string} root ワークスペースのルート
  * @returns {string[]}
@@ -262,6 +308,15 @@ export function checkModules(root) {
   const where = (file, code, index) => `${slash(path.relative(root, file))}:${lineOf(code, index)}`;
   const testOnly = testOnlyFiles(src);
 
+  const ruled = new Set(MODULE_RULES.map((rule) => rule.module));
+  for (const module of topModules(src)) {
+    if (!ruled.has(module)) {
+      errors.push(
+        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは機能・terminal・support だけ。機能なら scripts/check-crate-deps.mjs の FEATURES に足す）`,
+      );
+    }
+  }
+
   for (const rule of MODULE_RULES) {
     const top = path.join(src, `${rule.module}.rs`);
     const files = [...(fs.existsSync(top) ? [top] : []), ...rustFiles(path.join(src, rule.module))];
@@ -270,17 +325,18 @@ export function checkModules(root) {
       errors.push(`${CORE}/src/${rule.module}: 無い（scripts/check-crate-deps.mjs の規則を直す）`);
       continue;
     }
-    const allowed = rule.mayUse.join("・");
+    if (rule.mayUse === "any") continue;
+    const allowed = rule.allowed;
     for (const file of files.filter((f) => !testOnly.has(f))) {
       const code = blankTestModules(stripCommentsAndStrings(fs.readFileSync(file, "utf8")));
       const depth = moduleDepth(slash(path.relative(src, file)));
       for (const m of code.matchAll(/\bcrate::(\{|\w+)/g)) {
         if (m[1] === "{") {
           errors.push(
-            `${where(file, code, m.index)}: crate::{...} でまとめて使っている（${rule.module} は ${allowed} だけを使う。crate::<モジュール>:: と書く）`,
+            `${where(file, code, m.index)}: crate::{...} でまとめて使っている（${rule.module} は ${allowed}を使う。crate::<モジュール>:: と書く）`,
           );
         } else if (!rule.mayUse.includes(m[1])) {
-          errors.push(`${where(file, code, m.index)}: crate::${m[1]} を使っている（${rule.module} は ${allowed} だけを使う）`);
+          errors.push(`${where(file, code, m.index)}: crate::${m[1]} を使っている（${rule.module} は ${allowed}を使う）`);
         }
       }
       // super:: を depth 回たどると crate の根に着く（ファイルの中の mod の中では 1 段ずつ深くなるが、そこは数えない）

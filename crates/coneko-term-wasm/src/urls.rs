@@ -1,6 +1,6 @@
 //! URL の検出（本体の [`urls`]）の結果（[`WasmUrls`]）と、それを返す [`WasmTerminal`] のメソッド。
 
-use coneko_term::urls::{self, FoundUrl};
+use coneko_term::screen::urls::{self, FoundUrl};
 use wasm_bindgen::prelude::*;
 
 use crate::WasmTerminal;

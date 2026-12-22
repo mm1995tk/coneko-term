@@ -10,10 +10,10 @@
 | 2. [Rust の端末本体](../crates/coneko-term/src/terminal.rs) | `Terminal::run` がバイト列をデコーダーに渡し、命令の受け手として端末の状態を渡します。 |
 | 3. [VT のパーサー](../crates/coneko-term/src/support/vt/parser.rs) | VT のパーサー（`support::vt::parser`、公開しない）が文字と制御シーケンスを読み分けます。 |
 | 4. [命令の読み取り](../crates/coneko-term/src/terminal/decode.rs) | `Decoder` が、各機能のファイルが状態と並べて持つ読み取りの関数（`from_*`）で、シーケンスを型付きの命令 `Command` にして受け手に渡します。 |
-| 5. [命令の実行](../crates/coneko-term/src/terminal/dispatch.rs) | `State` が命令を機能のファイルに渡し、画面やカーソルの状態を更新します。カーソルの移動によって、次の文字が入る位置が変わります。 |
+| 5. [命令の実行](../crates/coneko-term/src/terminal/dispatch.rs) | `dispatch.rs` が命令を機能に渡します。機能は自分の状態（ここでは画面とカーソル）を更新し、自分の出力（PTY への返事のバイト列、ホストへの知らせなど）を返します。端末はその出力を PTY への出口に入れるか、`Event` にします。カーソルの移動によって、次の文字が入る位置が変わります。 |
 | 6. [Canvas](../src/renderer.ts) | ブラウザーのフォントを使って、変化のあった行を描きます。 |
 
-Rust の依存方向は `coneko-term-wasm → coneko-term → terminal-control-functions` です。末端のクレートは規格の定数や型を提供し、端末の状態を持ちません。Rust の本体はブラウザーに依存しないので、wgpu などを使ったネイティブの描画処理からも利用できます。本体の中では、`support` がどの機能も使う下回りを持ちます。`support/vt` は VT の構文（パーサー・Base64・CSI と OSC の共通部品）、`support/work` は予算つきの書き込みの仕事量の数え方です。`support` は端末のモジュールを使いません。各機能が `support` を使い、`terminal/decode.rs` と `terminal/dispatch.rs` が各機能を使います。
+Rust の依存方向は `coneko-term-wasm → coneko-term → terminal-control-functions` です。末端のクレートは規格の定数や型を提供し、端末の状態を持ちません。Rust の本体はブラウザーに依存しないので、wgpu などを使ったネイティブの描画処理からも利用できます。本体の中では、機能（`screen`・`keyboard`・`mouse`・`clipboard`・`dnd`・`file_transfer`・`notification`・`color`・`shell`・`graphics`）が `terminal` と兄弟で `src/` の直下に並びます。機能はそれぞれ、命令の型・読み取り（`from_*`）・書き出し（`write_*`）・状態・実行を持ちます。`support` はどの機能も使う下回りを持ちます。`support/vt` は VT の構文（パーサー・Base64・CSI と OSC の共通部品）、`support/work` は予算つきの書き込みの仕事量の数え方です。依存の向きは `support` ← 機能 ← `terminal` の一方向です。`support` は自分の中だけを使い、機能は `support` とほかの機能を使って `terminal` は使わず、`terminal`（命令の読み取り・振り分けと `Terminal` の公開のメソッド）が機能を組み合わせて副作用を受け持ちます。[`lib.rs`](../crates/coneko-term/src/lib.rs) は公開の目次です。機能は `pub mod`、`terminal` と `support` は非公開で、`Terminal`・`Event`・`Modes`・`UnhandledReply` を crate の根で再公開します。向きは `scripts/check-crate-deps.mjs` が検査します。
 
 `Command` は受信した命令を表します。本体の内部の型で、外から使う入口は `Terminal` です。端末が返答やマウスの報告、画面の保存用の命令を書き出すときは、本体から各機能の書き出し関数（`write_*`）を呼びます。PTY と通信経路の管理はアプリ側の担当です。[ブラウザーとの接続](browser.ja.md)と[プロトコルの対応状況](protocol-support.ja.md)も参照してください。
 

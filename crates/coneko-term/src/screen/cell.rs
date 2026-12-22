@@ -94,9 +94,13 @@ pub struct Attrs {
     pub underline: Underline,
 }
 
-/// 複数のセルにまたがる字の大きさ `s` の最大（四角の最大の高さ）。OSC 66 で受ける `s` の最大と同じ値
-/// （規格の値）で、ずれると四角の欠片を消し損ねる。
-pub(crate) use crate::terminal::text::text_sizing::MAX_SCALE;
+/// 複数のセルにまたがる字の大きさ `s` の最大（四角の最大の高さ）。OSC 66 で受ける `s`（全体の倍率）の最大と
+/// 同じ値（規格の値）で、ずれると四角の欠片を消し損ねる。OSC 66 の読み取りもこの値を使う。
+pub(crate) const MAX_SCALE: u8 = {
+    let max = terminal_control_functions::kitty::text_sizing::MAX_SCALE;
+    assert!(max <= u8::MAX as u32);
+    max as u8
+};
 
 /// 寄せ方（kitty の text sizing の `v`・`h`）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -13,7 +13,7 @@
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
-use coneko_term::terminal::{
+use coneko_term::dnd::{
     DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragOffer,
     DropForm, DropRequest,
 };

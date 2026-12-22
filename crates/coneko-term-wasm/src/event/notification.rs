@@ -1,6 +1,6 @@
 //! 通知（OSC 99）のイベントの中身の読み出し。
 
-use coneko_term::terminal::{Notification, When};
+use coneko_term::notification::{Notification, When};
 use wasm_bindgen::prelude::*;
 
 use super::WasmEvent;

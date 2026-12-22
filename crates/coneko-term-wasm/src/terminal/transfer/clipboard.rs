@@ -1,6 +1,6 @@
 //! クリップボード（OSC 5522）の書き込み・読み取りの頼みへの答え。
 
-use coneko_term::terminal::{ClipboardItem, ClipboardReadError, ClipboardWriteError};
+use coneko_term::clipboard::{ClipboardItem, ClipboardReadError, ClipboardWriteError};
 use wasm_bindgen::prelude::*;
 
 use crate::WasmTerminal;

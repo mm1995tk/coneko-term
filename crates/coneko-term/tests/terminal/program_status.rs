@@ -1,8 +1,8 @@
 //! kitty の Program Status Protocol（OSC 7501、改訂 0.4）のテスト。
 //! 例は仕様（<https://www.superlogical.com/rex/docs/build/program-status>）から。
 
-use coneko_term::terminal::*;
-
+use coneko_term::shell::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
+use coneko_term::{Event, Terminal};
 fn term() -> Terminal {
     Terminal::new(3, 20)
 }

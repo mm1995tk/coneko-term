@@ -15,7 +15,7 @@ fn writes_chars_and_advances_cursor() {
 fn written_cells_carry_pen_attrs() {
     let mut s = Screen::new(3, 10);
     s.pen.fg = Color::Rgb(1, 2, 3);
-    s.pen.flags.insert(cell::AttrFlags::BOLD);
+    s.pen.flags.insert(AttrFlags::BOLD);
     s.pen.underline = Underline {
         style: UnderlineStyle::Curly,
         color: Color::Palette(9),
@@ -23,7 +23,7 @@ fn written_cells_carry_pen_attrs() {
     s.print('x');
     let cell = &s.row(0).cells()[0];
     assert_eq!(cell.attrs, s.pen);
-    assert!(cell.attrs.flags.contains(cell::AttrFlags::BOLD));
+    assert!(cell.attrs.flags.contains(AttrFlags::BOLD));
 }
 
 #[test]

@@ -216,9 +216,10 @@ mod reply_budget_tests {
     //! - RIS と [`Terminal::reset`] では、予算は戻らない。
 
     use super::super::{Terminal, MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
+    use crate::clipboard::ClipboardWriteError;
+    use crate::dnd::{DndLocation, DndOperations};
     use crate::mouse::{MouseAction, MouseButton, MouseEvent};
     use crate::screen::MAX_EXTRA_CURSORS;
-    use crate::terminal::{ClipboardWriteError, DndLocation, DndOperations};
 
     /// 追加のカーソルを画面いっぱい（上限まで）に置く入力。
     const FILL_CURSORS: &[u8] = b"\x1b[>1;4 q";

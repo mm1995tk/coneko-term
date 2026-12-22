@@ -78,9 +78,10 @@ use std::collections::HashSet;
 
 use super::modes::{self, AnsiMode, Mode, PrivateMode};
 use super::state;
-use super::{MouseEncoding, MouseProtocol, Terminal};
+use super::Terminal;
 use crate::keyboard::flags::write_keyboard_push;
-use crate::screen::cell::Attrs;
+use crate::mouse::{MouseEncoding, MouseProtocol};
+use crate::screen::Attrs;
 use crate::screen::CursorShape;
 use crate::shell::prompt::{self, PromptMark};
 use crate::terminal::screen_ops::cursor::{self, Appearance, RestoreMotion, Shape};
@@ -265,6 +266,7 @@ mod tests {
     //! ここの書き戻しの道具（`replay` など）を使う。
     //! 公開 API だけで書き戻しを確かめる結合テストは `tests/public_api_compat.rs` にある。
 
+    use crate::mouse::{MouseEncoding, MouseProtocol};
     use crate::screen::Buffer;
     use crate::terminal::*;
 

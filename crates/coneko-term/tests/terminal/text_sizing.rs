@@ -1,7 +1,7 @@
 //! OSC 66 を画面のモデルに当てたときの動き。
 
 use coneko_term::screen::{Align, Content};
-use coneko_term::terminal::*;
+use coneko_term::Terminal;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)
@@ -228,10 +228,10 @@ fn dch_ich_and_line_operations_do_not_leave_halves() {
 fn text_is_selectable_once() {
     let mut t = term(3, 20);
     w(&mut t, "\x1b]66;s=2;Hi\x07 ok");
-    let s = coneko_term::selection::text(
+    let s = coneko_term::screen::selection::text(
         t.screen(),
-        coneko_term::selection::Pos::new(0, 0),
-        coneko_term::selection::Pos::new(1, 20),
+        coneko_term::screen::selection::Pos::new(0, 0),
+        coneko_term::screen::selection::Pos::new(1, 20),
     );
     assert_eq!(s, "Hi ok\n");
 }

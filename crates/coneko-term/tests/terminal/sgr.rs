@@ -1,7 +1,7 @@
 //! 文字装飾（SGR）の検査。ペンの属性と、書いたセルの属性を見る。
 
 use super::*;
-use coneko_term::screen::cell::{AttrFlags, Color, UnderlineStyle};
+use coneko_term::screen::{AttrFlags, Color, UnderlineStyle};
 
 /// 基本の属性（太字・薄字・斜体・点滅・反転・不可視・取り消し線）を付けて外せ、0 と省略はすべてを既定に戻す。
 #[test]

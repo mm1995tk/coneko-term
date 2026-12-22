@@ -1,6 +1,6 @@
 //! ウィンドウ。通知（OSC 99）への答えと、ポインターの形（OSC 22）。
 
-use coneko_term::terminal::NotificationSupport;
+use coneko_term::notification::NotificationSupport;
 use wasm_bindgen::prelude::*;
 
 use super::WasmTerminal;

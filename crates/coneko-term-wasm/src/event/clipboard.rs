@@ -1,6 +1,6 @@
 //! クリップボード（OSC 5522）のイベントの中身の読み出し。
 
-use coneko_term::terminal::ClipboardLocation;
+use coneko_term::clipboard::ClipboardLocation;
 use wasm_bindgen::prelude::*;
 
 use super::WasmEvent;

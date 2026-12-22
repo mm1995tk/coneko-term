@@ -41,38 +41,40 @@
 //!
 //! # 作り
 //!
-//! - このファイル: [`Terminal`] の定義、初期化、書き込みの繰り返し（入力処理）、リセット、画面・モード・
-//!   イベントの基本の読み書き、PTY への出力の取り出し、フォーカスの報告。
-//! - 機能ごとの公開 API は、端末の側のつなぎのファイルの `impl Terminal` に置く。通知は `window.rs`、
-//!   クリップボード・drag and drop・ファイル転送は `transfer.rs`（機能は [`crate::clipboard`]・[`crate::dnd`]・
-//!   [`crate::file_transfer`]）、画像は `images.rs`、ポインターの形は `window/pointer_shape.rs`、キー・マウス・
-//!   ホイールの報告と貼り付けは `input.rs`。プログラムの状態と色は、このファイルに置く。
-//! - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。どの機能の状態も、端末本体が
-//!   `State` の項目として持つ。
-//! - `decode.rs`: バイト列を各機能の命令の型に分ける（`Command`・`Decoder`）。パーサーは `support::vt::parser`、
-//!   命令の型と読み取り（`from_*`）は各機能のファイルが持ち、ここはそれを呼んで 1 つの `Command` にまとめる。
-//! - `dispatch.rs`: `decode.rs` が分けた命令を 1 つずつ受け取り、仕事量を足し、OSC なら呼ぶ側への転送を確かめ、
-//!   読み書きする状態の項目だけを借りて個別の操作を呼ぶ。
-//! - 機能ごとのファイルと、機能ごとにまとめたモジュール: 命令の型と読み取り（`from_*`）・書き出し（`write_*`）、
-//!   個別の操作。操作は `State` 全体ではなく、引数の型に並べた項目だけを読み書きする。
-//!   - 機能をまたぐ処理は、この直下のファイルに置く。モード（`modes.rs`）・問い合わせへの返事
-//!     （`report.rs`）・出口（`outbox.rs`）・書きかけの持ち越し（`pending.rs`）・仕事量（`support::work` の計器）・
-//!     画像のつなぎ（`images.rs`）・書き出し（`serialize.rs`）・ホストからの入力（`input.rs`。キーボードとマウスの機能は
-//!     [`crate::keyboard`]・[`crate::mouse`] にあり、ここはそれを呼んで出口に入れる）。
-//!   - まとめたモジュールは次の 4 つ。
+//! 端末は、`src/` の直下に兄弟で並ぶ機能（[`crate::screen`]・[`crate::keyboard`]・[`crate::mouse`]・
+//! [`crate::clipboard`]・[`crate::dnd`]・[`crate::file_transfer`]・[`crate::notification`]・[`crate::color`]・
+//! [`crate::shell`]・[`crate::graphics`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、自分の状態と
+//! 実行を持ち、実行の結果（PTY へ返すバイト列、ホストへ知らせるもの）を返す。それを出口に入れ、[`Event`] に
+//! するのは端末がする。依存の向きは `support` ← 機能 ← 端末で、機能は端末を使わない。このモジュールは公開しない
+//! （公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、crate の根が再公開する）。
 //!
-//!   - `screen_ops`: 画面操作（カーソル・消去・行の操作・追加のカーソル・矩形の領域への属性）。
-//!     画面の状態そのものを持つ [`crate::screen`] に、命令を当てる側。
-//!   - `text`: 文字（字の書き込みと REP・文字集合・SGR・OSC 66）。
-//!   - `transfer`: クリップボード（OSC 52・5522）・drag and drop（OSC 72）・ファイル転送（OSC 5113）の機能と
-//!     出口をつなぐこと、その公開 API、ホストが処理しない要求への既定の応答（1 つのファイル）。
-//!   - `window`: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知（OSC 99 のイベントと答え。通知そのものは
-//!     [`crate::notification`]）。
-//! - `src/` 直下の機能（[`crate::color`]・[`crate::shell`]・[`crate::notification`] など）は、命令の型と読み書き、
-//!   自分の状態と実行を持ち、実行の結果（PTY へ返すバイト列、ホストへ知らせるもの）を返す。それを出口に入れ、
-//!   [`Event`] にするのは端末（振り分けと上のファイル）がする。
+//! - このファイル: [`Terminal`] と [`Event`] の定義、初期化、書き込みの繰り返し（入力処理）、リセット、画面・モード・
+//!   イベントの基本の読み書き、PTY への出力の取り出し、フォーカスの報告、色とプログラムの状態の公開 API。
+//! - 命令の流れ:
+//!   - `decode.rs`: バイト列を各機能の命令の型に分ける（`Command`・`Decoder`）。パーサーは `support::vt::parser`、
+//!     命令の型と読み取り（`from_*`）は各機能が持ち、ここはそれを呼んで 1 つの `Command` にまとめる。
+//!   - `dispatch.rs`: 分けた命令を 1 つずつ受け取り、仕事量を足し、OSC なら呼ぶ側への転送を確かめ、読み書きする
+//!     状態の項目だけを借りて機能の実行を呼び、返った出力を出口に入れ、[`Event`] にする。
+//!   - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。どの機能の状態も `State` の項目として持つ。
+//!   - `outbox.rs`: PTY への返事とイベントの出口、返事の予算。`pending.rs`: 書きかけ（REP・OSC 66 の字、
+//!     行送り）の持ち越し。
+//! - ホストとのやりとりの種類ごとの公開 API（`impl Terminal`。機能の関数を呼び、返った出力を出口に入れる）:
+//!   - `input.rs`: キー・マウス・ホイールの報告と貼り付け（機能は [`crate::keyboard`]・[`crate::mouse`]）。
+//!   - `transfer.rs`: クリップボード・drag and drop・ファイル転送の答え（機能は [`crate::clipboard`]・[`crate::dnd`]・
+//!     [`crate::file_transfer`]）と、ホストが処理しない要求への既定の応答（[`UnhandledReply`]）。
+//!   - `window.rs`（子は `title`・`pointer_shape`）: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知の
+//!     イベントと答え（通知そのものは [`crate::notification`]）。
+//!   - `images.rs`: 画像（[`crate::graphics`]）の実行の出力（返事・残った行送り）を出口と持ち越しに書くことと、
+//!     画像の公開 API。
+//! - 端末の中だけの機能:
+//!   - `screen_ops/`: 画面操作（カーソル・消去・行の操作・タブ・追加のカーソル・矩形の領域への属性）。画面の状態
+//!     そのものを持つ [`crate::screen`] に、命令を当てる側。
+//!   - `text/`: 文字（字の書き込みと REP・文字集合・SGR・OSC 66）。
+//!   - `modes.rs`: モード（DECSET・DECRST・SM・RM・XTSAVE・XTRESTORE と [`Modes`]）。
+//!   - `report.rs`: 問い合わせ（DA・DSR・DECRQM）の読み取りと返事。
+//!   - `serialize.rs`（子は `attrs`・`lines`・`buffer`・`images`）: 画面の書き出し（[`Terminal::serialize`]）。
 
-// 画像のテスト（`crate::graphics`）が命令の型とテスト用の記録役（`decode::testing`）を使う
+// 機能のテスト（`crate::clipboard`・`crate::graphics` など）が命令の型とテスト用の記録役（`decode::testing`）を使う
 pub(crate) mod decode;
 mod dispatch;
 mod images;
@@ -84,31 +86,20 @@ mod report;
 mod screen_ops;
 mod serialize;
 mod state;
-// 字の大きさの上限（`text::text_sizing::MAX_SCALE`）は画面（`crate::screen`）も使う
-pub(crate) mod text;
+mod text;
 mod transfer;
 mod window;
 
-pub use crate::clipboard::{
-    ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
-    ClipboardWriteError,
-};
-pub use crate::color::{ColorChanges, Colors, Rgb, Theme};
-pub use crate::dnd::{
-    DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
-    DragImage, DragImageFormat, DragOffer, DropForm, DropRequest,
-};
-pub use crate::file_transfer::{
-    FileCompression, FileTransferData, FileTransferError, FileTransferEvent, FileTransferFile,
-    FileTransferListing, FileTransferStart, FileTransmission, FileType,
-};
-pub use crate::mouse::{MouseEncoding, MouseProtocol};
-pub use crate::notification::{Actions, Notification, NotificationSupport, When};
-pub use crate::shell::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
 pub use modes::Modes;
 pub use transfer::UnhandledReply;
 
+use crate::clipboard::{ClipboardLocation, ClipboardReadRequest, ClipboardWrite};
+use crate::color::{ColorChanges, Colors, Theme};
+use crate::dnd::DndEvent;
+use crate::file_transfer::FileTransferEvent;
+use crate::notification::Notification;
 use crate::screen::Screen;
+use crate::shell::{ProgramStatus, ProgramStatusChange};
 use decode::Decoder;
 #[cfg(test)]
 use outbox::{MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};

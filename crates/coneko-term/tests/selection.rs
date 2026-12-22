@@ -1,11 +1,11 @@
-//! 選択の状態（`coneko_term::selection::Selection`）を、公開 API から確かめる結合テスト。
+//! 選択の状態（`coneko_term::screen::selection::Selection`）を、公開 API から確かめる結合テスト。
 //!
 //! 履歴から行が捨てられたときの補正、大きさの変更、画面の切り替え、同じ端末を見る複数の
 //! ビューが別々に選択を持つ場合を確かめる。入力と期待値は、ブラウザー側のテスト
 //! `test/mouse.test.ts` の選択のテストと同じにしてある。
 
+use coneko_term::screen::selection::{CellSide, Pos, Selection, SelectionKind};
 use coneko_term::screen::Screen;
-use coneko_term::selection::{CellSide, Pos, Selection, SelectionKind};
 use coneko_term::Terminal;
 
 fn term(rows: usize, cols: usize, scrollback: usize, input: &str) -> Terminal {

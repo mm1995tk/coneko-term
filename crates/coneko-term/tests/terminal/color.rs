@@ -1,8 +1,8 @@
 //! 色の OSC（4・10・11・12・104・110〜112 と、kitty の color control の OSC 21）と、色の積み重ね
 //! （`CSI # P`・`CSI # Q`・`CSI # R`・OSC 30001・30101）のテスト。
 
-use coneko_term::terminal::*;
-
+use coneko_term::color::{ColorChanges, Colors, Rgb, Theme};
+use coneko_term::{Event, Terminal};
 fn w(t: &mut Terminal, s: &str) {
     t.write(s.as_bytes());
 }

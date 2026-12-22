@@ -6,8 +6,11 @@ mod dnd;
 mod file_transfer;
 mod notification;
 
-use coneko_term::terminal::{ClipboardReadRequest, Notification, UnhandledReply};
-use coneko_term::Event;
+use coneko_term::{Event, UnhandledReply};
+
+use coneko_term::clipboard::ClipboardReadRequest;
+
+use coneko_term::notification::Notification;
 use wasm_bindgen::prelude::*;
 
 use crate::terminal::shell::program_status_fields;

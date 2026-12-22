@@ -6,8 +6,8 @@
 //! 書かれたまま読み分ける。実行は範囲を画面に当て（原点モード・スクロール範囲・画面の大きさ）、DECRARA で
 //! どの属性を反転するかを決める。
 
-use crate::screen::cell::{AttrFlags, Attrs, UnderlineStyle};
 use crate::screen::Screen;
+use crate::screen::{AttrFlags, Attrs, UnderlineStyle};
 use crate::support::vt::parser::Params;
 use crate::support::vt::sequence::{first_param, param, single_intermediate};
 use crate::support::work;
