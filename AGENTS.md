@@ -37,7 +37,7 @@ Run every command from the root of the repository.
   After adding or changing a `uses:` in `.github/workflows/`, update `.github/workflows/actions.lock` (`gh actions-lock`).
 - **Direction of the dependencies**: `scripts/check-crate-deps.mjs` (the `crate-deps` check of `nix flake check`) fails when:
   - `terminal-control-functions` depends on any crate. It reads `cargo metadata --no-deps`. Every kind of dependency counts: normal, dev, build, target-specific (`[target.'cfg(...)'.dependencies]`) and optional, matched by the real package name.
-  - a file of `crates/coneko-term/src/vt` uses another module of the core, or a file of `crates/coneko-term/src/codec` uses a module other than `codec` and `vt` (`crate::terminal`, `crate::{...}`, or `super::` up to the crate root). `#[cfg(test)]` modules are not checked.
+  - a file of `crates/coneko-term/src/vt` uses another module of the core, or a file of `crates/coneko-term/src/codec` uses a module other than `codec`, `vt` and, until issue #318 is done, `terminal` (`crate::screen`, `crate::{...}`, or `super::` up to the crate root). `#[cfg(test)]` modules are not checked.
   - a function named `from_*` or `write_*` in `crates/coneko-term/src` takes `State`, `Screen`, `Terminal` or `Buffer` as an argument. Conversions take only bytes and command types (methods with `self` and `#[cfg(test)]` modules are not checked).
   - a file of `crates/coneko-term/tests` uses `terminal_control_functions`. Write the values of the standards as fixed bytes. Unit tests in `src` (the `#[cfg(test)]` modules) are not checked.
 
@@ -63,7 +63,7 @@ main に入れることと、外に出すことを分けている（skill `relea
 - 形: タグ
 - 重い CI: 無し
 - リリースのやり方:
-  - 安定版: ワークフロー `release.yml`（入力 `bump`）・週に 1 回・承認なし
-  - 次の版: Issue #318（codec を本体にまとめる）が終わるまで出さない。途中の main は公開 API が移る途中で、patch で出すと `^0.3.0` で依存する利用側が壊れる。終わったら、所有者に確かめてから `bump` を `minor` にして v0.4.0 で出す。v0.4.0 を出した後は当てはまらないので、この行は消してよい
+  - 安定版: ワークフロー `release.yml`（入力 `bump`）・週に 1 回・承認が要る
+  - 次の版: Issue #318（codec を本体にまとめる）が終わるまで出さない。そのために安定版を一時的に `承認が要る` にしている（夜と朝の診断は今までどおり回る。リリースは `release-approval` の Issue に書くだけになる）。途中の main は公開 API が移る途中で、patch で出すと `^0.3.0` で依存する利用側（kisui-terminal など）が移行の前に取り込んでしまう。#318 が終わったら、所有者の承認で `bump` を `minor` にして v0.4.0 を出し、出した後に安定版を `承認なし` に戻してこの行を消す
 - 外に出る経路: `release.yml`（版のコミットを main に入れ、タグ `vX.Y.Z`・GitHub Release・`release` ブランチ・crates.io の crate・npm のパッケージを出す）
 - main から直接出る経路: 無し

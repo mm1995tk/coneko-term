@@ -94,9 +94,9 @@ pub struct Attrs {
     pub underline: Underline,
 }
 
-/// 複数のセルにまたがる字の大きさ `s` の最大（四角の最大の高さ）。コーデックが受ける `s` の最大と同じ値
+/// 複数のセルにまたがる字の大きさ `s` の最大（四角の最大の高さ）。OSC 66 で受ける `s` の最大と同じ値
 /// （規格の値）で、ずれると四角の欠片を消し損ねる。
-pub(crate) use crate::codec::command::text::text_sizing::MAX_SCALE;
+pub(crate) use crate::terminal::text::text_sizing::MAX_SCALE;
 
 /// 寄せ方（kitty の text sizing の `v`・`h`）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

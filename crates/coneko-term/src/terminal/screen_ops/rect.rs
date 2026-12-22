@@ -6,10 +6,9 @@
 //! 書かれたまま読み分ける。実行は範囲を画面に当て（原点モード・スクロール範囲・画面の大きさ）、DECRARA で
 //! どの属性を反転するかを決める。
 
-use crate::codec::command::text::rendition::{self, Attribute, Attributes, ColourRule};
 use crate::screen::cell::{AttrFlags, Attrs, UnderlineStyle};
 use crate::screen::Screen;
-use crate::terminal::text::sgr;
+use crate::terminal::text::sgr::{self, Attribute, Attributes, ColourRule};
 use crate::terminal::work_meter::WorkMeter;
 use crate::terminal::Modes;
 use crate::vt::parser::Params;
@@ -230,7 +229,7 @@ fn reverse_attr(attrs: &mut Attrs, a: Attribute) {
 
 fn toggle_dec(attrs: &mut Attrs) {
     toggle(attrs, AttrFlags::BOLD);
-    toggle_underline(attrs, rendition::UnderlineStyle::Single);
+    toggle_underline(attrs, sgr::UnderlineStyle::Single);
     toggle(attrs, AttrFlags::BLINK);
     toggle(attrs, AttrFlags::INVERSE);
 }
@@ -244,7 +243,7 @@ fn toggle(attrs: &mut Attrs, flag: AttrFlags) {
 }
 
 /// 下線があれば消し、無ければ `style` の下線を付ける。`style` が「下線なし」（`4:0`）なら 1 本線。
-fn toggle_underline(attrs: &mut Attrs, style: rendition::UnderlineStyle) {
+fn toggle_underline(attrs: &mut Attrs, style: sgr::UnderlineStyle) {
     if attrs.underline.style != UnderlineStyle::None {
         attrs.underline.style = UnderlineStyle::None;
         return;
@@ -257,9 +256,9 @@ fn toggle_underline(attrs: &mut Attrs, style: rendition::UnderlineStyle) {
 
 #[cfg(test)]
 mod tests {
-    use crate::codec::command::text::rendition::Attribute;
     use crate::terminal::decode::testing::{decode_all_splits, ps, raw_csi, Ev, RectOp};
     use crate::terminal::screen_ops::rect;
+    use crate::terminal::text::sgr::Attribute;
 
     /// 矩形の座標と後続の属性を分け、変更と反転で異なる属性の解釈を選ぶ。
     /// 未対応の組み合わせは生の CSI に戻す。

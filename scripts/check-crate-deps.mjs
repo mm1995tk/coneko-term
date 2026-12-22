@@ -39,7 +39,8 @@ const MODULE_RULES = [
   // VT の構文（パーサー・Base64・共通の構文部品）: 端末の機能のモジュールを使わない。外部規格の定義は使ってよい
   { module: "vt", mayUse: ["vt"] },
   // 変換（コーデック）: 端末の状態（terminal・screen など）を使わない。外部規格の定義は使ってよい
-  { module: "codec", mayUse: ["codec", "vt"] },
+  // #318 の途中: 機能を移し終えるまで、残った codec は移した先の型を使う
+  { module: "codec", mayUse: ["codec", "vt", "terminal"] },
 ];
 
 // 変換の関数（from_*・write_*）が引数に取ってはいけない、端末の状態の型。
