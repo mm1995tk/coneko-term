@@ -1,0 +1,9 @@
+//! 複数の端末機能で共有する、バイト列の読み書き（VT の構文）。
+//!
+//! [`parser`] は文字と制御シーケンスを切り分ける。`base64` はペイロードを符号化・復号する。
+//! OSC や CSI の共通処理もここに置く。個別の命令の解釈は各機能のモジュールで行う。
+
+pub(crate) mod base64;
+pub(crate) mod osc;
+pub(crate) mod parser;
+pub(crate) mod sequence;

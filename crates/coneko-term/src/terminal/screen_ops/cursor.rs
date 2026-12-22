@@ -10,10 +10,10 @@ pub(in crate::terminal) use terminal_control_functions::ecma48::ControlSequence;
 
 use super::cursor_move;
 use crate::screen::{CursorShape, Screen};
+use crate::support::vt::parser::Params;
+use crate::support::vt::sequence::{first_param, single_intermediate, write_csi};
 use crate::terminal::text::charsets::Charsets;
 use crate::terminal::Modes;
-use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, single_intermediate, write_csi};
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{CsiKey, C0};
 use terminal_control_functions::xterm;

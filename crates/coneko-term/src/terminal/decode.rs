@@ -1,10 +1,10 @@
-//! バイト列を型付きの命令に分ける所。[`Decoder`] がパーサー（[`crate::vt::parser`]）の結果を
+//! バイト列を型付きの命令に分ける所。[`Decoder`] がパーサー（[`crate::support::vt::parser`]）の結果を
 //! 各機能の読み取りの関数（`from_*`）に渡して [`Command`] を組み立て、[`Handler`] に渡す。
 //! 振り分けて実行するのは `super::dispatch`。
 //!
 //! # 受信した命令の渡し方
 //!
-//! [`Decoder`] がバイト列を [`crate::vt::parser::Parser`] で分け、分けたものを 1 つずつ [`Command`] にして、
+//! [`Decoder`] がバイト列を [`crate::support::vt::parser::Parser`] で分け、分けたものを 1 つずつ [`Command`] にして、
 //! その場で [`Handler::command`] に渡す。命令をためる所は無い。[`Command`] はパーサーの持つ領域
 //! （パラメーター・中間バイト・文字列）を借りるだけで、命令ごとの確保はしない。
 //!
@@ -35,7 +35,7 @@ use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{notification, pointer_shape, title};
 use super::{modes, report, state};
 use crate::graphics::protocol as graphics;
-use crate::vt::parser::{Params, Parser, Perform};
+use crate::support::vt::parser::{Params, Parser, Perform};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +103,7 @@ pub enum Command<'a> {
     Raw(Raw<'a>),
 }
 
-/// 型を割り当てていないシーケンス。中身はパーサーが分けたまま（[`crate::vt::parser::Perform`] の各メソッドの引数と同じ）。
+/// 型を割り当てていないシーケンス。中身はパーサーが分けたまま（[`crate::support::vt::parser::Perform`] の各メソッドの引数と同じ）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Raw<'a> {
     /// ESC シーケンス。`ESC [ intermediates ] final_byte`。
@@ -189,7 +189,7 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    /// OSC・DCS・APC の中身の長さの上限を既定（[`crate::vt::parser::DEFAULT_MAX_STRING_LEN`]）にして作る。
+    /// OSC・DCS・APC の中身の長さの上限を既定（[`crate::support::vt::parser::DEFAULT_MAX_STRING_LEN`]）にして作る。
     pub fn new() -> Self {
         Decoder {
             parser: Parser::new(),
@@ -462,6 +462,8 @@ fn apc(data: &[u8]) -> Command<'_> {
 #[cfg(test)]
 pub(crate) mod testing {
     use super::{Command, Decoder, Handler, Raw};
+    use crate::support::vt::osc::Terminator;
+    use crate::support::vt::parser::Params;
     use crate::terminal::color;
     use crate::terminal::color::stack::Function as StackFunction;
     use crate::terminal::input::kitty_keyboard;
@@ -473,8 +475,6 @@ pub(crate) mod testing {
     use crate::terminal::state;
     use crate::terminal::text::charsets;
     use crate::terminal::text::sgr::Attribute;
-    use crate::vt::osc::Terminator;
-    use crate::vt::parser::Params;
     use terminal_control_functions::ecma48::ControlSequence;
 
     /// 命令が借用している引数や本文をコピーし、次の入力を処理した後でも命令列を比較できるようにする。

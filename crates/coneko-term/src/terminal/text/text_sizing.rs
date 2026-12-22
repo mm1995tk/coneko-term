@@ -19,9 +19,9 @@ use crate::screen::{Align, SizedBlock};
 use crate::terminal::pending::Pending;
 use unicode_width::UnicodeWidthStr;
 
-use crate::vt::osc;
-pub use crate::vt::osc::Terminator;
-use crate::vt::sequence::write_decimal;
+use crate::support::vt::osc;
+pub use crate::support::vt::osc::Terminator;
+use crate::support::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
 /// `v`・`h` の値（[`SizedText::vertical`]・[`SizedText::horizontal`]）。
 pub use terminal_control_functions::kitty::text_sizing::{HorizontalAlignment, VerticalAlignment};

@@ -13,8 +13,8 @@
 //! `xterm::MouseButton`・`xterm::Report`・`kitty::MOUSE_LEAVE` を使う。同じ位置の動きを続けて送らないことは、
 //! 端末本体（[`Terminal::report_mouse`](crate::Terminal::report_mouse)）が決める。
 
+use crate::support::vt::sequence::write_csi;
 use crate::terminal::{MouseEncoding, MouseProtocol};
-use crate::vt::sequence::write_csi;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::MOUSE_LEAVE;
 // 報告の Cb のボタンの番号。

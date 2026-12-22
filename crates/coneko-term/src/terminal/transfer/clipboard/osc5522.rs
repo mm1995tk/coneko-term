@@ -21,9 +21,9 @@ use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
     ClipboardWriteError, Output, MAX_WRITE_BYTES,
 };
+use crate::support::vt::osc::Terminator;
+use crate::support::vt::{base64, osc};
 use crate::terminal::Event;
-use crate::vt::osc::Terminator;
-use crate::vt::{base64, osc};
 /// OSC 5522 の `type` の値（[`Packet::kind`]）。
 pub use terminal_control_functions::kitty::clipboard::Type;
 
@@ -1014,7 +1014,7 @@ mod tests {
             .split("\x1b\\")
             .filter(|p| p.contains("status=DATA"))
             .map(|p| {
-                crate::vt::base64::decode(p.rsplit(';').next().unwrap().as_bytes())
+                crate::support::vt::base64::decode(p.rsplit(';').next().unwrap().as_bytes())
                     .unwrap()
                     .len()
             })

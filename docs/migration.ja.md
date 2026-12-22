@@ -174,12 +174,12 @@ crate `coneko-term-codec`（端末のバイト列と型付きの命令の変換�
 
 | v0.3 | v0.4 |
 | --- | --- |
-| `coneko_term_codec::support::parser::{Parser, Perform, Params, ParamsIter, MAX_PARAMS, MAX_INTERMEDIATES, DEFAULT_MAX_STRING_LEN}` | `coneko_term::vt::parser::{…}`。名前と動作は同じです |
+| `coneko_term_codec::support::parser::{Parser, Perform, Params, ParamsIter, MAX_PARAMS, MAX_INTERMEDIATES, DEFAULT_MAX_STRING_LEN}` | 公開しなくなりました。バイト列は `Terminal::write` に渡します。低水準の構文だけが要るときは `vte` などの VT のパーサーの crate を使います |
 | `coneko_term_codec::support::base64::{encode, decode, decode_unpadded, decode_chunked, Base64Decoder}` | 公開しなくなりました。`base64` などの Base64 の crate を使ってください（標準の文字の並び。`encode` は詰め物を付けます） |
 | `coneko_term_codec::command::input::keyboard::{DISAMBIGUATE_ESCAPE_CODES, REPORT_EVENT_TYPES, REPORT_ALTERNATE_KEYS, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_ASSOCIATED_TEXT, SetMode}` | `terminal_control_functions::kitty::keyboard::{…}`（依存に `terminal-control-functions` を足す）。`coneko-term-codec` はこの値を再公開していただけです。端末のいまのフラグは `Terminal::keyboard_flags()` で読みます |
 | `coneko_term_codec::command::input::paste::write(out, text, bracketed)` | `Terminal::paste(text)`。囲むかどうかは端末が自分のモード（`CSI ? 2004 h`）で決め、バイト列は `Terminal::take_output` の出口に入れます |
 
-`coneko-term-codec` の型付きの命令の API のうち、ほかのもの（`Command`・`Raw`・`Handler`・`Decoder` と、各機能の命令の型・読み取り（`from_*`）・書き出し（`write_*`））は公開しなくなりました。`coneko-term` の内部の型になり、どの版でも変わることがあります。入口は `coneko_term::Terminal` です。PTY の出力は `Terminal::write` に渡し、入力は `report_key`・`paste`・`report_mouse`・`report_wheel` で渡し、PTY へ送るバイト列は `take_output`、プログラムからの頼みは `take_events` で取り出します。低水準の構文だけが要るときは `coneko_term::vt::parser` を使います。
+`coneko-term-codec` の型付きの命令の API のうち、ほかのもの（`Command`・`Raw`・`Handler`・`Decoder` と、各機能の命令の型・読み取り（`from_*`）・書き出し（`write_*`））は公開しなくなりました。`coneko-term` の内部の型になり、どの版でも変わることがあります。入口は `coneko_term::Terminal` です。PTY の出力は `Terminal::write` に渡し、入力は `report_key`・`paste`・`report_mouse`・`report_wheel` で渡し、PTY へ送るバイト列は `take_output`、プログラムからの頼みは `take_events` で取り出します。低水準の構文だけが要るときは `vte` などの VT のパーサーの crate を使います。
 
 `coneko-term` v0.3 の公開のパス（`Terminal`・`Event`・`version` と、モジュール `screen`・`mouse`・`keyboard`・`selection`・`urls`・`graphics`・`terminal`）は変わりません。PTY とやり取りするバイト列と、`Terminal::serialize` が書くバイト列も変わりません。
 

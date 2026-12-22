@@ -35,10 +35,10 @@ const CORE = "crates/coneko-term";
 // 本体の中のモジュールの規則。module は src の直下のモジュールの名前。
 // そのモジュール（src/<module>.rs と src/<module>/ の下）が `crate::` で使ってよいのは、mayUse に挙げた直下のモジュールだけにする。
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
-// #[cfg(test)] の mod の中は見ない（テストは命令をまとめる Decoder などを使ってよい）。
+// #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは見ない（テストは命令をまとめる Decoder などを使ってよい）。
 const MODULE_RULES = [
-  // VT の構文（パーサー・Base64・共通の構文部品）: 端末の機能のモジュールを使わない。外部規格の定義は使ってよい
-  { module: "vt", mayUse: ["vt"] },
+  // 下回り（VT の構文・仕事量の数え方と計器）: 端末の機能と本体のモジュールを使わない。外部規格の定義は使ってよい
+  { module: "support", mayUse: ["support"] },
 ];
 
 // 変換の関数（from_*・write_*）が引数に取ってはいけない、端末の状態の型。
@@ -202,6 +202,28 @@ function blankTestModules(code) {
   return out;
 }
 
+/**
+ * `#[cfg(test)] mod name;` で読み込むファイル（テストのときだけ使うファイル）と、その下のファイルの集合を返す。
+ * 中の `#[cfg(test)]` の mod と同じく、モジュールの規則と変換の関数の検査では見ない。
+ * @param {string} src 本体の crate の src
+ * @returns {Set<string>}
+ */
+function testOnlyFiles(src) {
+  const only = new Set();
+  for (const file of rustFiles(src)) {
+    const code = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
+    const base = path.basename(file);
+    // lib.rs・mod.rs の子は同じフォルダー、ほかの a.rs の子は a/ の下
+    const dir = base === "lib.rs" || base === "mod.rs" ? path.dirname(file) : file.slice(0, -".rs".length);
+    for (const m of code.matchAll(/#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g)) {
+      const child = path.join(dir, m[1]);
+      if (fs.existsSync(`${child}.rs`)) only.add(`${child}.rs`);
+      for (const f of rustFiles(child)) only.add(f);
+    }
+  }
+  return only;
+}
+
 function lineOf(code, index) {
   let n = 1;
   for (let i = 0; i < index; i++) if (code[i] === "\n") n++;
@@ -229,7 +251,7 @@ function moduleDepth(rel) {
 /**
  * 本体の crate のソースを MODULE_RULES・STATE_TYPES と突き合わせ、結合テストが外部規格の定義を使っていないかも見て、違反を説明する文字列の配列を返す。
  * 違反が無ければ空の配列。規則に出てくるモジュールが無いときも、1 件の違反として返す。
- * 各文字列は場所と理由（例: `crates/coneko-term/src/vt/osc.rs:12: crate::terminal を使っている（vt は vt だけを使う）`）。
+ * 各文字列は場所と理由（例: `crates/coneko-term/src/support/vt/osc.rs:12: crate::terminal を使っている（support は support だけを使う）`）。
  * @param {string} root ワークスペースのルート
  * @returns {string[]}
  */
@@ -238,6 +260,7 @@ export function checkModules(root) {
   const src = path.join(root, CORE, "src");
   const slash = (p) => p.split(path.sep).join("/");
   const where = (file, code, index) => `${slash(path.relative(root, file))}:${lineOf(code, index)}`;
+  const testOnly = testOnlyFiles(src);
 
   for (const rule of MODULE_RULES) {
     const top = path.join(src, `${rule.module}.rs`);
@@ -248,7 +271,7 @@ export function checkModules(root) {
       continue;
     }
     const allowed = rule.mayUse.join("・");
-    for (const file of files) {
+    for (const file of files.filter((f) => !testOnly.has(f))) {
       const code = blankTestModules(stripCommentsAndStrings(fs.readFileSync(file, "utf8")));
       const depth = moduleDepth(slash(path.relative(src, file)));
       for (const m of code.matchAll(/\bcrate::(\{|\w+)/g)) {
@@ -269,7 +292,7 @@ export function checkModules(root) {
     }
   }
 
-  for (const file of rustFiles(src)) {
+  for (const file of rustFiles(src).filter((f) => !testOnly.has(f))) {
     const code = blankTestModules(stripCommentsAndStrings(fs.readFileSync(file, "utf8")));
     for (const m of code.matchAll(/\bfn\s+((?:from|write)_\w*)\s*(?:<[^{(]*?>)?\s*\(/g)) {
       const open = m.index + m[0].length - 1;

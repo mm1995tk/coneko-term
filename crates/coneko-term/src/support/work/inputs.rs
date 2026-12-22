@@ -1,20 +1,20 @@
-//! 予算つきの書き込みのテストと、重さを測る道具（`budget_bench`）が使う入力。
+//! 予算つきの書き込みのテストと、重さを測る道具（`bench`）が使う入力。
 //!
 //! 仕事の重さが入力の長さに比例しない入力を、種類ごとに集めてある。
 
-use super::Terminal;
 use crate::screen::Screen;
+use crate::terminal::Terminal;
 
 /// 画面の大きさと、スクロールバックの行数。
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Dims {
+pub(crate) struct Dims {
     pub rows: usize,
     pub cols: usize,
     pub scrollback: usize,
 }
 
 impl Dims {
-    pub(super) fn terminal(self) -> Terminal {
+    pub(crate) fn terminal(self) -> Terminal {
         Terminal::with_screen(Screen::with_scrollback(
             self.rows,
             self.cols,
@@ -25,7 +25,7 @@ impl Dims {
 
 /// 入力 1 つ。`setup` を先に（`write` で）書いてから、`unit` を `count` 回並べたものを測る。
 /// テストは、速く終わるように `unit` を少ない回数だけ並べる。
-pub(super) struct Case {
+pub(crate) struct Case {
     pub name: &'static str,
     pub setup: Vec<u8>,
     pub unit: Vec<u8>,
@@ -34,7 +34,7 @@ pub(super) struct Case {
 
 impl Case {
     /// `unit` を、多くても `max` 回並べた入力。
-    pub(super) fn input(&self, max: usize) -> Vec<u8> {
+    pub(crate) fn input(&self, max: usize) -> Vec<u8> {
         self.unit.repeat(self.count.min(max))
     }
 }
@@ -55,7 +55,7 @@ fn repeat(unit: &[u8], total: usize) -> Vec<u8> {
 }
 
 /// ふつうの出力（英数字の行）。`total` バイトほど。
-pub(super) fn plain_text(total: usize) -> Vec<u8> {
+pub(crate) fn plain_text(total: usize) -> Vec<u8> {
     repeat(
         b"The quick brown fox jumps over the lazy dog 0123456789 abcdefghijklmnopqrstuvwxyz\r\n",
         total,
@@ -113,7 +113,7 @@ fn osc66(meta: &str, n: usize) -> Vec<u8> {
 
 /// 字を書く歩み（残りを書く歩みを含む）と改行だけでできた入力。1 歩の重さが、画面の行数と桁数で
 /// 決まる（スクロールバックの行数や、溜めた文字列の長さに比例しない）。
-pub(super) fn text_cases(d: Dims) -> Vec<Case> {
+pub(crate) fn text_cases(d: Dims) -> Vec<Case> {
     vec![
         case("plain text", b"", &plain_text(1), 64 << 10),
         case("colored text", b"", &colored_text(1), 64 << 10),
@@ -148,7 +148,7 @@ pub(super) fn text_cases(d: Dims) -> Vec<Case> {
 
 /// 画面の全体やスクロールバックに触るシーケンスの並び。1 歩の重さが、画面のセルの数と
 /// スクロールバックのセルの数で決まる。
-pub(super) fn screen_cases(d: Dims) -> Vec<Case> {
+pub(crate) fn screen_cases(d: Dims) -> Vec<Case> {
     let full = fill_scrollback(d);
     let reset_after_text = {
         let mut unit = full.clone();
@@ -204,7 +204,7 @@ pub(super) fn screen_cases(d: Dims) -> Vec<Case> {
 
 /// 状態の一覧（追加のカーソル・画像・仮の配置・配置）をなめるシーケンスの並び。1 歩の重さが、
 /// 一覧の上限（と画面の大きさ）で決まる。
-pub(super) fn list_cases() -> Vec<Case> {
+pub(crate) fn list_cases() -> Vec<Case> {
     let images = many_images(4096);
     let placed = {
         let mut v = many_images(64);
@@ -276,7 +276,7 @@ pub(super) fn list_cases() -> Vec<Case> {
 
 /// 文字列を終えるバイト 1 つで、溜めた文字列の全部を読み解く入力。文字列 1 つの長さは `len` バイトほど。
 /// 1 歩の重さが、文字列 1 つの長さで決まる（分けて送る画像では、塊 1 つの長さ。全部の塊の合計ではない）。
-pub(super) fn string_cases(len: usize) -> Vec<Case> {
+pub(crate) fn string_cases(len: usize) -> Vec<Case> {
     let long = |head: &[u8], len: usize| {
         let mut v = head.to_vec();
         v.extend(std::iter::repeat_n(b'A', len - 64));
@@ -309,7 +309,7 @@ pub(super) fn string_cases(len: usize) -> Vec<Case> {
     ]
 }
 
-pub(super) fn all(d: Dims) -> Vec<Case> {
+pub(crate) fn all(d: Dims) -> Vec<Case> {
     let mut v = text_cases(d);
     v.extend(screen_cases(d));
     v.extend(list_cases());

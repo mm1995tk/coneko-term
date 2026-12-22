@@ -11,8 +11,8 @@
 use terminal_control_functions::ecma48::{CsiKey, C0, C1};
 use terminal_control_functions::xterm::{PasteMarker, TILDE_KEY_FINAL};
 
+use crate::support::vt::sequence::write_csi;
 use crate::terminal::Terminal;
-use crate::vt::sequence::write_csi;
 
 impl Terminal {
     /// 貼り付ける。改行（LF と CR LF）は CR にそろえ、bracketed paste（`CSI ? 2004 h`）が有効なら

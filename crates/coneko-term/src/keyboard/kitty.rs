@@ -8,7 +8,7 @@
 
 use super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey, Modifiers};
 use super::Held;
-use crate::vt::sequence::write_decimal;
+use crate::support::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::keyboard::{

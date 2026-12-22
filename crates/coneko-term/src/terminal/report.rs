@@ -13,8 +13,8 @@ use super::state::Sink;
 use super::Modes;
 use crate::screen::Screen;
 
-use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, single_intermediate, write_csi};
+use crate::support::vt::parser::Params;
+use crate::support::vt::sequence::{first_param, single_intermediate, write_csi};
 use terminal_control_functions::dec::{self, PrivateDeviceStatus};
 use terminal_control_functions::ecma48::{self, CsiKey};
 
