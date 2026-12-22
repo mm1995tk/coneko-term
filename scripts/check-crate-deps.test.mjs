@@ -145,10 +145,11 @@ test("本体 → 規格定義 は通る", () => {
 const CODEC_FILE = "src/codec/command/screen/erase.rs";
 const CODEC_AT = `${CORE}/${CODEC_FILE}:`;
 
-test("変換 → 端末（crate::terminal）", () => {
+// #318 の途中: 機能を移し終えるまで codec は crate::terminal を使ってよいので、端末のほかのモジュールで確かめる
+test("変換 → 端末（crate::keyboard）", () => {
   const dir = workspace();
-  appendCore(dir, CODEC_FILE, "\nuse crate::terminal::Terminal;\n");
-  assertModuleFails(dir, CODEC_AT, "crate::terminal を使っている");
+  appendCore(dir, CODEC_FILE, "\nuse crate::keyboard::KeyEvent;\n");
+  assertModuleFails(dir, CODEC_AT, "crate::keyboard を使っている");
 });
 
 test("変換 → 画面（crate::screen、関数の中）", () => {

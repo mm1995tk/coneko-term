@@ -6,10 +6,9 @@
 //! （原点モード・スクロール範囲・画面の大きさ）、どの属性を反転するかを決める。
 
 use crate::codec::command::text::rect::{self, Area, Extent, Function};
-use crate::codec::command::text::rendition::{self, Attribute, Attributes};
 use crate::screen::cell::{AttrFlags, Attrs, UnderlineStyle};
 use crate::screen::Screen;
-use crate::terminal::text::sgr;
+use crate::terminal::text::sgr::{self, Attribute, Attributes};
 use crate::terminal::work_meter::WorkMeter;
 use crate::terminal::Modes;
 use crate::work;
@@ -108,7 +107,7 @@ fn reverse_attr(attrs: &mut Attrs, a: Attribute) {
 
 fn toggle_dec(attrs: &mut Attrs) {
     toggle(attrs, AttrFlags::BOLD);
-    toggle_underline(attrs, rendition::UnderlineStyle::Single);
+    toggle_underline(attrs, sgr::UnderlineStyle::Single);
     toggle(attrs, AttrFlags::BLINK);
     toggle(attrs, AttrFlags::INVERSE);
 }
@@ -122,7 +121,7 @@ fn toggle(attrs: &mut Attrs, flag: AttrFlags) {
 }
 
 /// 下線があれば消し、無ければ `style` の下線を付ける。`style` が「下線なし」（`4:0`）なら 1 本線。
-fn toggle_underline(attrs: &mut Attrs, style: rendition::UnderlineStyle) {
+fn toggle_underline(attrs: &mut Attrs, style: sgr::UnderlineStyle) {
     if attrs.underline.style != UnderlineStyle::None {
         attrs.underline.style = UnderlineStyle::None;
         return;

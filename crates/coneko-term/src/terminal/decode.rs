@@ -14,10 +14,10 @@
 //! どれも次の同じ形で足す。
 //!
 //! 1. 該当する機能のグループにモジュールを作り、「構文 → `Option<型>`」の関数と型を置く
-//!    （例: `text::charset::from_esc(intermediates, final_byte) -> Option<text::charset::Command>`）。
+//!    （例: `text::charsets::from_esc(intermediates, final_byte) -> Option<text::charsets::Command>`）。
 //!    定義に無い入力は `None` を返す。
 //!    命令は、元の構文に戻せる形（元の終端バイト・中身・パラメーター）を持つ（テストで、パーサーの結果と 1 対 1 で比べるため）。
-//! 2. [`Command`] に、その機能の variant を 1 つ足す（例: `Charset(text::charset::Command)`）。
+//! 2. [`Command`] に、その機能の variant を 1 つ足す（例: `Charset(text::charsets::Command)`）。
 //! 3. このモジュールの型を割り当てる関数（`control`・`esc`・`csi`・`osc`・`dcs`・`apc`）の先頭に、
 //!    「`Some` ならその variant を返す」行を 1 つ足す。`None` なら下へ進み、最後は [`Command::Control`] か
 //!    [`Command::Raw`] になる。
@@ -26,14 +26,15 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
+use super::text::{charsets, print, sgr, text_sizing};
+use super::{modes, report, state};
 use crate::codec::command::{
-    colour, graphics, input::keyboard, mode, report, screen, shell, terminal, text, transfer,
-    window,
+    colour, graphics, input::keyboard, screen, shell, text, transfer, window,
 };
 use crate::vt::parser::{Params, Parser, Perform};
-use screen::{cursor, edit, erase, index, multi_cursor, repeat, scroll, tab};
+use screen::{cursor, edit, erase, index, multi_cursor, scroll, tab};
 use shell::{program_status, prompt};
-use text::{charset, rect, rendition, text_sizing};
+use text::rect;
 use transfer::{clipboard, dnd, file_transfer};
 use window::{notification, pointer_shape, title};
 
@@ -46,7 +47,7 @@ pub enum Command<'a> {
     /// [`Command::Cursor`]、LF・VT・FF は [`Command::Index`]、BEL は [`Command::Terminal`]）を除く。
     Control(u8),
     /// 文字集合の指定と使用枠の選択。
-    Charset(charset::Command),
+    Charset(charsets::Command),
     /// カーソルの命令（保存と復元、移動と位置指定、形）。
     Cursor(cursor::Command<'a>),
     /// 行送り（IND・NEL・RI と LF・VT・FF）。
@@ -56,9 +57,9 @@ pub enum Command<'a> {
     /// 文字と行の挿入・削除（ICH・DCH・IL・DL）。
     Edit(edit::Command<'a>),
     /// 直前の字の繰り返し（REP）。
-    Repeat(repeat::Command<'a>),
+    Repeat(print::Command<'a>),
     /// 端末そのもの（BEL・RIS・DECALN）。
-    Terminal(terminal::Command),
+    Terminal(state::Command),
     /// シェル連携のプロンプトの印（OSC 133）。
     Prompt(prompt::Command<'a>),
     /// 色の設定・問い合わせ・既定に戻す命令（OSC 4・10〜12・104・110〜112・21）。
@@ -70,11 +71,11 @@ pub enum Command<'a> {
     /// 色の積み上げ（XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS・OSC 30001・OSC 30101）。
     ColourStack(colour::stack::Command<'a>),
     /// SGR（字の属性）。
-    Rendition(rendition::Command<'a>),
+    Rendition(sgr::Command<'a>),
     /// 矩形の範囲の属性（DECCARA・DECRARA・DECSACE）。
     Rect(rect::Command<'a>),
     /// モードの切り替えと保存・復元（SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM）。
-    Mode(mode::Command<'a>),
+    Mode(modes::Command<'a>),
     /// kitty の追加のカーソル（`CSI > Ps ; … SP q`）。
     MultiCursor(multi_cursor::Command<'a>),
     /// 画面のスクロール（SU・SD・DECSTBM と kitty の unscroll）。
@@ -291,7 +292,7 @@ impl<H: Handler> Perform for Bridge<H> {
 
 #[inline]
 fn control(byte: u8) -> Command<'static> {
-    if let Some(c) = charset::from_control(byte) {
+    if let Some(c) = charsets::from_control(byte) {
         return Command::Charset(c);
     }
     if let Some(c) = cursor::from_control(byte) {
@@ -300,7 +301,7 @@ fn control(byte: u8) -> Command<'static> {
     if let Some(c) = index::from_control(byte) {
         return Command::Index(c);
     }
-    if let Some(c) = terminal::from_control(byte) {
+    if let Some(c) = state::from_control(byte) {
         return Command::Terminal(c);
     }
     Command::Control(byte)
@@ -308,13 +309,13 @@ fn control(byte: u8) -> Command<'static> {
 
 #[inline]
 fn esc(intermediates: &[u8], final_byte: u8) -> Command<'_> {
-    if let Some(c) = charset::from_esc(intermediates, final_byte) {
+    if let Some(c) = charsets::from_esc(intermediates, final_byte) {
         return Command::Charset(c);
     }
     if let Some(c) = cursor::from_esc(intermediates, final_byte) {
         return Command::Cursor(c);
     }
-    if let Some(c) = mode::from_esc(intermediates, final_byte) {
+    if let Some(c) = modes::from_esc(intermediates, final_byte) {
         return Command::Mode(c);
     }
     if let Some(c) = index::from_esc(intermediates, final_byte) {
@@ -323,7 +324,7 @@ fn esc(intermediates: &[u8], final_byte: u8) -> Command<'_> {
     if let Some(c) = tab::from_esc(intermediates, final_byte) {
         return Command::Tab(c);
     }
-    if let Some(c) = terminal::from_esc(intermediates, final_byte) {
+    if let Some(c) = state::from_esc(intermediates, final_byte) {
         return Command::Terminal(c);
     }
     Command::Raw(Raw::Esc {
@@ -340,7 +341,7 @@ fn csi<'a>(
     action: u8,
 ) -> Command<'a> {
     // SGR は多いので先に見る（どの機能の関数も、受けるキーは重ならない）
-    if let Some(c) = rendition::from_csi(params, intermediates, marker, action) {
+    if let Some(c) = sgr::from_csi(params, intermediates, marker, action) {
         return Command::Rendition(c);
     }
     if let Some(c) = erase::from_csi(params, intermediates, marker, action) {
@@ -355,7 +356,7 @@ fn csi<'a>(
     if let Some(c) = cursor::from_csi(params, intermediates, marker, action) {
         return Command::Cursor(c);
     }
-    if let Some(c) = mode::from_csi(params, intermediates, marker, action) {
+    if let Some(c) = modes::from_csi(params, intermediates, marker, action) {
         return Command::Mode(c);
     }
     if let Some(c) = rect::from_csi(params, intermediates, marker, action) {
@@ -373,7 +374,7 @@ fn csi<'a>(
     if let Some(c) = tab::from_csi(params, intermediates, marker, action) {
         return Command::Tab(c);
     }
-    if let Some(c) = repeat::from_csi(params, intermediates, marker, action) {
+    if let Some(c) = print::from_csi(params, intermediates, marker, action) {
         return Command::Repeat(c);
     }
     if let Some(c) = keyboard::from_csi(params, intermediates, marker, action) {
@@ -463,14 +464,15 @@ pub(crate) mod testing {
     use crate::codec::command::colour;
     use crate::codec::command::colour::stack::Function as StackFunction;
     use crate::codec::command::input::keyboard;
-    use crate::codec::command::mode::{self, Keypad, Kind, Mode};
-    use crate::codec::command::report::Query;
     use crate::codec::command::screen::cursor::{self, Appearance, Motion};
     use crate::codec::command::screen::{edit, erase, index, multi_cursor, scroll, tab};
     use crate::codec::command::shell::prompt::PromptMark;
-    use crate::codec::command::terminal;
-    use crate::codec::command::text::rendition::Attribute;
-    use crate::codec::command::text::{charset, rect};
+    use crate::codec::command::text::rect;
+    use crate::terminal::modes::{self, Keypad, Kind, Mode};
+    use crate::terminal::report::Query;
+    use crate::terminal::state;
+    use crate::terminal::text::charsets;
+    use crate::terminal::text::sgr::Attribute;
     use crate::vt::parser::Params;
     use terminal_control_functions::ecma48::ControlSequence;
 
@@ -479,7 +481,7 @@ pub(crate) mod testing {
     pub(crate) enum Ev {
         Print(char),
         Control(u8),
-        Charset(charset::Command),
+        Charset(charsets::Command),
         /// 移動と位置指定を除くカーソルの命令（保存・復元・BS・HT・CR）。
         Cursor(cursor::Command<'static>),
         CursorMove {
@@ -504,7 +506,7 @@ pub(crate) mod testing {
             count: u32,
             params: Vec<Vec<u32>>,
         },
-        Terminal(terminal::Command),
+        Terminal(state::Command),
         Prompt {
             mark: Option<PromptMark>,
             data: Vec<u8>,
@@ -622,10 +624,10 @@ pub(crate) mod testing {
         Keypad(Keypad),
     }
 
-    fn selection(s: mode::Selection<'_>) -> (Option<Vec<Mode>>, Vec<Vec<u32>>) {
+    fn selection(s: modes::Selection<'_>) -> (Option<Vec<Mode>>, Vec<Vec<u32>>) {
         match s {
-            mode::Selection::All => (None, vec![]),
-            mode::Selection::Listed(m) => (Some(m.into_iter().collect()), groups(m.params())),
+            modes::Selection::All => (None, vec![]),
+            modes::Selection::Listed(m) => (Some(m.into_iter().collect()), groups(m.params())),
         }
     }
 
@@ -773,23 +775,23 @@ pub(crate) mod testing {
                 },
                 Command::Mode(c) => {
                     let (op, params) = match c {
-                        mode::Command::Set(m) => (
+                        modes::Command::Set(m) => (
                             ModeOp::Set(m.kind(), m.into_iter().collect()),
                             groups(m.params()),
                         ),
-                        mode::Command::Reset(m) => (
+                        modes::Command::Reset(m) => (
                             ModeOp::Reset(m.kind(), m.into_iter().collect()),
                             groups(m.params()),
                         ),
-                        mode::Command::Save(s) => {
+                        modes::Command::Save(s) => {
                             let (modes, params) = selection(s);
                             (ModeOp::Save(modes), params)
                         }
-                        mode::Command::Restore(s) => {
+                        modes::Command::Restore(s) => {
                             let (modes, params) = selection(s);
                             (ModeOp::Restore(modes), params)
                         }
-                        mode::Command::Keypad(k) => (ModeOp::Keypad(k), vec![]),
+                        modes::Command::Keypad(k) => (ModeOp::Keypad(k), vec![]),
                     };
                     Ev::Mode { op, params }
                 }
@@ -1067,9 +1069,9 @@ mod tests {
         TabOp,
     };
     use super::*;
-    use crate::codec::command::mode::{Keypad, Kind};
     use crate::codec::command::screen::erase::Function;
-    use crate::codec::command::text::charset::{Designation, GraphicSet, LockingShift};
+    use crate::terminal::modes::{Keypad, Kind};
+    use crate::terminal::text::charsets::{Designation, GraphicSet, LockingShift};
     use terminal_control_functions::dec::{self, EscFinal};
     use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
     use terminal_control_functions::{kitty, xterm};
@@ -1121,7 +1123,7 @@ mod tests {
                 Ev::Print('a'),
                 Ev::Cursor(cursor::Command::CarriageReturn),
                 Ev::Index(index::Command::LineFeed(index::Control::Lf)),
-                Ev::Terminal(terminal::Command::Bell),
+                Ev::Terminal(state::Command::Bell),
             ]
         );
     }
@@ -1135,7 +1137,7 @@ mod tests {
                 Ev::Cursor(cursor::Command::Save),
                 Ev::Print('a'),
                 Ev::Cursor(cursor::Command::Restore),
-                Ev::Charset(charset::Command::Designate(Designation {
+                Ev::Charset(charsets::Command::Designate(Designation {
                     set: GraphicSet::G0,
                     final_byte: b'7',
                 })),
@@ -1289,12 +1291,12 @@ mod tests {
         for intermediates in [&b""[..], b"(", b")", b"*", b"+", b"-", b"#", b"(%", b" "] {
             for final_byte in 0x30..=0x7E {
                 let claims = [
-                    charset::from_esc(intermediates, final_byte).is_some(),
+                    charsets::from_esc(intermediates, final_byte).is_some(),
                     cursor::from_esc(intermediates, final_byte).is_some(),
-                    mode::from_esc(intermediates, final_byte).is_some(),
+                    modes::from_esc(intermediates, final_byte).is_some(),
                     index::from_esc(intermediates, final_byte).is_some(),
                     tab::from_esc(intermediates, final_byte).is_some(),
-                    terminal::from_esc(intermediates, final_byte).is_some(),
+                    state::from_esc(intermediates, final_byte).is_some(),
                 ];
                 assert!(
                     claims.iter().filter(|&&c| c).count() <= 1,
@@ -1328,14 +1330,14 @@ mod tests {
                             report::from_csi(p, intermediates, marker, action).is_some(),
                             colour::stack::from_csi(p, intermediates, marker, action).is_some(),
                             cursor::from_csi(p, intermediates, marker, action).is_some(),
-                            rendition::from_csi(p, intermediates, marker, action).is_some(),
+                            sgr::from_csi(p, intermediates, marker, action).is_some(),
                             rect::from_csi(p, intermediates, marker, action).is_some(),
-                            mode::from_csi(p, intermediates, marker, action).is_some(),
+                            modes::from_csi(p, intermediates, marker, action).is_some(),
                             multi_cursor::from_csi(p, intermediates, marker, action).is_some(),
                             scroll::from_csi(p, intermediates, marker, action).is_some(),
                             edit::from_csi(p, intermediates, marker, action).is_some(),
                             tab::from_csi(p, intermediates, marker, action).is_some(),
-                            repeat::from_csi(p, intermediates, marker, action).is_some(),
+                            print::from_csi(p, intermediates, marker, action).is_some(),
                             keyboard::from_csi(p, intermediates, marker, action).is_some(),
                         ];
                         assert!(
@@ -1349,10 +1351,10 @@ mod tests {
         // C0 の機能の関数。
         for byte in 0x00..=0x1F {
             let claims = [
-                charset::from_control(byte).is_some(),
+                charsets::from_control(byte).is_some(),
                 cursor::from_control(byte).is_some(),
                 index::from_control(byte).is_some(),
-                terminal::from_control(byte).is_some(),
+                state::from_control(byte).is_some(),
             ];
             assert!(claims.iter().filter(|&&c| c).count() <= 1, "{byte:#x}");
         }
@@ -1462,10 +1464,10 @@ mod tests {
     fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
         evs.into_iter()
             .map(|ev| match ev {
-                Ev::Charset(charset::Command::Designate(d)) => {
+                Ev::Charset(charsets::Command::Designate(d)) => {
                     Ev::Esc(vec![d.set.designator_94()], d.final_byte)
                 }
-                Ev::Charset(charset::Command::Select(shift)) => match shift {
+                Ev::Charset(charsets::Command::Select(shift)) => match shift {
                     LockingShift::Ls0 => Ev::Control(u8::from(C0::Si)),
                     LockingShift::Ls1 => Ev::Control(u8::from(C0::So)),
                     LockingShift::Ls2 => Ev::Esc(vec![], u8::from(IndependentControl::Ls2)),
@@ -1494,11 +1496,11 @@ mod tests {
                 Ev::Tab { params, .. } => csi_syntax(ControlSequence::Tbc.key(), params),
                 Ev::Edit { function, params } => csi_syntax(function.key(), params),
                 Ev::Repeat { params, .. } => csi_syntax(ControlSequence::Rep.key(), params),
-                Ev::Terminal(terminal::Command::Bell) => Ev::Control(u8::from(C0::Bel)),
-                Ev::Terminal(terminal::Command::FullReset) => {
+                Ev::Terminal(state::Command::Bell) => Ev::Control(u8::from(C0::Bel)),
+                Ev::Terminal(state::Command::FullReset) => {
                     Ev::Esc(vec![], u8::from(IndependentControl::Ris))
                 }
-                Ev::Terminal(terminal::Command::AlignmentTest) => Ev::Esc(
+                Ev::Terminal(state::Command::AlignmentTest) => Ev::Esc(
                     vec![dec::HashFinal::INTERMEDIATE],
                     u8::from(dec::HashFinal::Decaln),
                 ),
@@ -1678,8 +1680,9 @@ mod tests {
         //! そのスレッドの確保だけにする。印の無いスレッドでは、確保をそのまま [`System`] に渡すだけで、ほかのテストの
         //! 動きは変えない。
 
-        use crate::codec::command::{graphics, mode, text::rect, window::pointer_shape};
+        use crate::codec::command::{graphics, text::rect, window::pointer_shape};
         use crate::terminal::decode::{Command, Decoder, Handler};
+        use crate::terminal::modes;
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
 
@@ -1768,10 +1771,10 @@ mod tests {
                     Command::Mode(c) => {
                         self.sequences += 1;
                         self.items += match c {
-                            mode::Command::Set(m)
-                            | mode::Command::Reset(m)
-                            | mode::Command::Save(mode::Selection::Listed(m))
-                            | mode::Command::Restore(mode::Selection::Listed(m)) => {
+                            modes::Command::Set(m)
+                            | modes::Command::Reset(m)
+                            | modes::Command::Save(modes::Selection::Listed(m))
+                            | modes::Command::Restore(modes::Selection::Listed(m)) => {
                                 m.into_iter().count()
                             }
                             _ => 0,

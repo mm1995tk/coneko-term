@@ -76,12 +76,12 @@ mod lines;
 
 use std::collections::HashSet;
 
+use super::modes::{self, AnsiMode, Mode, PrivateMode};
+use super::state;
 use super::{MouseEncoding, MouseProtocol, Terminal};
 use crate::codec::command::input::keyboard;
-use crate::codec::command::mode::{self, AnsiMode, Mode, PrivateMode};
 use crate::codec::command::screen::cursor::{self, Appearance, RestoreMotion, Shape};
 use crate::codec::command::shell::prompt::{self, PromptMark};
-use crate::codec::command::terminal;
 use crate::screen::cell::Attrs;
 use crate::screen::CursorShape;
 
@@ -104,7 +104,7 @@ impl Terminal {
         };
 
         // 書かれる側を初期状態に戻す。
-        terminal::write_reset(&mut out.buf);
+        state::write_reset(&mut out.buf);
         if st.shell_input.marks_output() {
             // 出力の始まりを出すシェルだと覚えさせる（A のプロンプトの印を、幅が変わったときの組み直しに使うため）
             prompt::write_prompt_mark(&mut out.buf, PromptMark::CommandExecuted);
@@ -180,10 +180,10 @@ impl Terminal {
         );
 
         if screen.insert_mode {
-            mode::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::Insert), true);
+            modes::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::Insert), true);
         }
         if m.linefeed_newline {
-            mode::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::LinefeedNewline), true);
+            modes::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::LinefeedNewline), true);
         }
         let shape = match screen.cursor_shape {
             CursorShape::Block => Shape::Block,
@@ -230,7 +230,7 @@ impl Out {
     }
 
     fn mode(&mut self, mode: PrivateMode, on: bool) {
-        mode::write_mode(&mut self.buf, Mode::Private(mode), on);
+        modes::write_mode(&mut self.buf, Mode::Private(mode), on);
     }
 
     fn cup(&mut self, x: usize, y: usize) {

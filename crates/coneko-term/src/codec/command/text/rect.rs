@@ -3,7 +3,7 @@
 //! 値の定義は `terminal-control-functions` の `dec` のものを使う。範囲を画面のどこに当てるか（原点モード・
 //! スクロール範囲・画面の大きさ）と、DECRARA でどの属性を反転するかは端末本体が決める。
 
-use crate::codec::command::text::rendition::{Attributes, ColourRule};
+use crate::terminal::text::sgr::{Attributes, ColourRule};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, param, single_intermediate};
 use terminal_control_functions::dec::{AttributeChangeExtent, ControlSequence};
@@ -129,8 +129,8 @@ pub fn from_csi<'a>(
 #[cfg(test)]
 mod tests {
     use crate::codec::command::text::rect;
-    use crate::codec::command::text::rendition::Attribute;
     use crate::terminal::decode::testing::{decode_all_splits, ps, raw_csi, Ev, RectOp};
+    use crate::terminal::text::sgr::Attribute;
 
     /// 矩形の座標と後続の属性を分け、変更と反転で異なる属性の解釈を選ぶ。
     /// 未対応の組み合わせは生の CSI に戻す。
