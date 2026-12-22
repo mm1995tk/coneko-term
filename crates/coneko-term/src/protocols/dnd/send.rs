@@ -1,4 +1,6 @@
-//! PTY に送る OSC 72 のパケットの書き出しと、上限を超えるデータの分け方。
+//! PTY に送る OSC 72 のパケット（[`Outgoing`]）と、その書き出し、上限を超えるデータの分け方。
+//!
+//! 両側は、送るものを [`Outgoing`] の値で返す。端末がそれを [`Outgoing::write`] で出口に書く。
 
 use std::io::Write as _;
 
@@ -18,6 +20,185 @@ use crate::support::vt::{base64, osc};
 
 /// 分けて送る生のデータの大きさ（base64 にすると、1 パケットの上限ちょうどになる）。
 const RAW_CHUNK: usize = MAX_CHUNK_ENCODED_BYTES / 4 * 3;
+
+/// PTY へ送るもの 1 つ。上限を超えるデータとテキストは、書くときに `m=1` のパケットの並びに分ける。
+/// 書き方を持つ値で、端末が [`Outgoing::write`] で出口に書く。`'a` は、呼ぶ側が渡したデータ（ドロップの
+/// データの答え）を借りる長さ。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Outgoing<'a>(Kind<'a>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Kind<'a> {
+    QueryReply {
+        id: u32,
+    },
+    DropPosition {
+        dropped: bool,
+        loc: DndLocation,
+        allowed: DndOperations,
+        id: u32,
+        mimes: String,
+    },
+    DropData {
+        request: DropRequest,
+        form: DropForm,
+        id: u32,
+        data: &'a [u8],
+    },
+    DropError {
+        keys: RequestKeys,
+        id: u32,
+        error: DndError,
+        description: String,
+    },
+    DragError {
+        y: Option<i32>,
+        id: u32,
+        error: DndError,
+        description: String,
+    },
+    DragStarted {
+        id: u32,
+    },
+    DragGesture {
+        loc: DndLocation,
+        id: u32,
+    },
+    DragNotice {
+        notice: DragNotice,
+        id: u32,
+    },
+    RemoteRequest {
+        index: u32,
+        id: u32,
+    },
+}
+
+impl Outgoing<'_> {
+    /// 出口（`out`）の末尾に書く。
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        match &self.0 {
+            &Kind::QueryReply { id } => write_query_reply(out, id),
+            Kind::DropPosition {
+                dropped,
+                loc,
+                allowed,
+                id,
+                mimes,
+            } => write_drop_position(out, *dropped, *loc, *allowed, *id, mimes),
+            Kind::DropData {
+                request,
+                form,
+                id,
+                data,
+            } => write_drop_data(out, request, *form, *id, data),
+            Kind::DropError {
+                keys,
+                id,
+                error,
+                description,
+            } => write_drop_error(out, *keys, *id, *error, description),
+            Kind::DragError {
+                y,
+                id,
+                error,
+                description,
+            } => write_drag_error(out, *y, *id, *error, description),
+            &Kind::DragStarted { id } => write_drag_started(out, id),
+            &Kind::DragGesture { loc, id } => write_drag_gesture(out, loc, id),
+            &Kind::DragNotice { notice, id } => write_drag_notice(out, notice, id),
+            &Kind::RemoteRequest { index, id } => write_remote_request(out, index, id),
+        }
+    }
+}
+
+/// 対応の問い合わせ（`t=q`）への返事。
+pub(super) fn query_reply(id: u32) -> Outgoing<'static> {
+    Outgoing(Kind::QueryReply { id })
+}
+
+/// ドラッグが窓の上で動いた（`t=m`）か、ドロップされた（`dropped` が真なら `t=M`）こと。`mimes` は
+/// 空白で区切った MIME の種類（空なら付けない）。
+pub(super) fn drop_position(
+    dropped: bool,
+    loc: DndLocation,
+    allowed: DndOperations,
+    id: u32,
+    mimes: String,
+) -> Outgoing<'static> {
+    Outgoing(Kind::DropPosition {
+        dropped,
+        loc,
+        allowed,
+        id,
+        mimes,
+    })
+}
+
+/// ドロップされたデータの頼みへの答え（`t=r`）。
+pub(super) fn drop_data(
+    request: DropRequest,
+    form: DropForm,
+    id: u32,
+    data: &[u8],
+) -> Outgoing<'_> {
+    Outgoing(Kind::DropData {
+        request,
+        form,
+        id,
+        data,
+    })
+}
+
+/// ドロップの頼みへの誤り（`t=R`）。
+pub(super) fn drop_error(
+    keys: RequestKeys,
+    id: u32,
+    error: DndError,
+    description: String,
+) -> Outgoing<'static> {
+    Outgoing(Kind::DropError {
+        keys,
+        id,
+        error,
+        description,
+    })
+}
+
+/// ドラッグの誤り（`t=E`）。
+pub(super) fn drag_error(
+    y: Option<i32>,
+    id: u32,
+    error: DndError,
+    description: String,
+) -> Outgoing<'static> {
+    Outgoing(Kind::DragError {
+        y,
+        id,
+        error,
+        description,
+    })
+}
+
+/// ドラッグを始められた（`t=E ; OK`）。
+pub(super) fn drag_started(id: u32) -> Outgoing<'static> {
+    Outgoing(Kind::DragStarted { id })
+}
+
+/// ドラッグの身振り（`t=o` と位置）。
+pub(super) fn drag_gesture(loc: DndLocation, id: u32) -> Outgoing<'static> {
+    Outgoing(Kind::DragGesture { loc, id })
+}
+
+/// ドラッグの申し出の出来事（`t=e`）。
+pub(super) fn drag_notice(notice: DragNotice, id: u32) -> Outgoing<'static> {
+    Outgoing(Kind::DragNotice { notice, id })
+}
+
+/// 遠くの機械へのドラッグの項目の頼み（`t=k`）。
+pub(super) fn remote_request(index: u32, id: u32) -> Outgoing<'static> {
+    Outgoing(Kind::RemoteRequest { index, id })
+}
 
 impl DropRequest {
     fn write_keys(&self, out: &mut Vec<u8>) {
@@ -139,13 +320,13 @@ fn location(out: &mut Vec<u8>, loc: DndLocation) {
 }
 
 /// 対応の問い合わせ（`t=q`）への返事を書く。
-pub(super) fn write_query_reply(out: &mut Vec<u8>, id: u32) {
+fn write_query_reply(out: &mut Vec<u8>, id: u32) {
     packet(out, EventType::Query, |_| {}, None, id, b"");
 }
 
 /// ドラッグが窓の上で動いた（`t=m`）か、ドロップされた（`dropped` が真なら `t=M`）ことを書く。
 /// `mimes` は空白で区切った MIME の種類（[`join_mime_types`](super::packet::join_mime_types)）。空なら書かない。
-pub(super) fn write_drop_position(
+fn write_drop_position(
     out: &mut Vec<u8>,
     dropped: bool,
     loc: DndLocation,
@@ -166,13 +347,7 @@ pub(super) fn write_drop_position(
 }
 
 /// ドロップされたデータの頼みへの答え（`t=r`）を書く。データは base64 にして分ける。
-pub(super) fn write_drop_data(
-    out: &mut Vec<u8>,
-    request: &DropRequest,
-    form: DropForm,
-    id: u32,
-    data: &[u8],
-) {
+fn write_drop_data(out: &mut Vec<u8>, request: &DropRequest, form: DropForm, id: u32, data: &[u8]) {
     let x = match form {
         DropForm::Mime { remote: true } => Some(i64::from(REMOTE_SOURCE_X)),
         DropForm::Symlink => Some(i64::from(ENTRY_SYMLINK)),
@@ -189,7 +364,7 @@ pub(super) fn write_drop_data(
 }
 
 /// ドロップの頼みへの誤り（`t=R`、ペイロードは `名前[:説明]`）を書く。
-pub(super) fn write_drop_error(
+fn write_drop_error(
     out: &mut Vec<u8>,
     keys: RequestKeys,
     id: u32,
@@ -222,7 +397,7 @@ pub(super) fn write_drop_error(
 }
 
 /// ドラッグの誤り（`t=E`、`y` があれば MIME の種類の番号）を書く。ペイロードは `名前[:説明]`。
-pub(super) fn write_drag_error(
+fn write_drag_error(
     out: &mut Vec<u8>,
     y: Option<i32>,
     id: u32,
@@ -245,7 +420,7 @@ pub(super) fn write_drag_error(
 }
 
 /// ドラッグを始められた（`t=E ; OK`）ことを書く。
-pub(super) fn write_drag_started(out: &mut Vec<u8>, id: u32) {
+fn write_drag_started(out: &mut Vec<u8>, id: u32) {
     packet(
         out,
         EventType::OfferError,
@@ -257,7 +432,7 @@ pub(super) fn write_drag_started(out: &mut Vec<u8>, id: u32) {
 }
 
 /// ドラッグの身振り（`t=o` と位置）を書く。
-pub(super) fn write_drag_gesture(out: &mut Vec<u8>, loc: DndLocation, id: u32) {
+fn write_drag_gesture(out: &mut Vec<u8>, loc: DndLocation, id: u32) {
     packet(
         out,
         EventType::Offer,
@@ -269,7 +444,7 @@ pub(super) fn write_drag_gesture(out: &mut Vec<u8>, loc: DndLocation, id: u32) {
 }
 
 /// ドラッグの申し出の出来事（`t=e`）を書く。
-pub(super) fn write_drag_notice(out: &mut Vec<u8>, notice: DragNotice, id: u32) {
+fn write_drag_notice(out: &mut Vec<u8>, notice: DragNotice, id: u32) {
     let keys = |out: &mut Vec<u8>| {
         let (event, rest) = match notice {
             DragNotice::Accepted(i) => (OfferEvent::Accepted, Some((MetadataKey::Y, i64::from(i)))),
@@ -306,7 +481,7 @@ pub(super) fn write_drag_notice(out: &mut Vec<u8>, notice: DragNotice, id: u32) 
 }
 
 /// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目を頼む（`t=k`）ことを書く。
-pub(super) fn write_remote_request(out: &mut Vec<u8>, index: u32, id: u32) {
+fn write_remote_request(out: &mut Vec<u8>, index: u32, id: u32) {
     packet(
         out,
         EventType::RemoteData,

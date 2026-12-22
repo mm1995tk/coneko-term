@@ -902,8 +902,7 @@ mod tests {
             e.set(Target::Foreground, Some(RED));
             assert_eq!(e.get(Target::Foreground), Some(RED));
             assert_eq!(s.colors(), &defaults());
-            // 確定しなければ変わらない
-            drop(e);
+            // e を確定しないまま捨てても変わらない
             assert_eq!(s.take_changed(), NONE);
         }
 

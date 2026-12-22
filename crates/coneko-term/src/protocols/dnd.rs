@@ -40,18 +40,20 @@
 //! 読み方（キー・数・`t` の読み方）とバイト列の書き方は、バイト列と命令の型だけを扱う関数（`packet`・`send`）
 //! にしてある。それ以外の、パケットをまたぐ状態・上限・どの誤りを返すかの判断・イベントは、ここと 2 つの側が持つ。
 //!
-//! 書き出すバイト列は、どのメソッドも引数の `out` に書く。PTY からの入力で出たもの（問い合わせの返事・断り）
-//! は `osc` が返し、端末が返答の残り枠を通して出す。呼ぶ側の公開のメソッドで出たものは、端末が渡す `out` に
-//! 書き、枠を通さずに出す。イベントは状態の列に溜め、端末が `Dnd::take_events` で取り出す。
+//! どこも出口には書かず、起きたことを値で返す。PTY へ送るものは、書き方を持つ値（`Outgoing`）にする。
+//! PTY からの入力は `apply` が、返事（問い合わせの返事・断り）とイベントを `Output` で返し、端末が返事を
+//! 返答の残り枠を通して出し、イベントを [`crate::Event::Dnd`] にする。呼ぶ側の公開のメソッドへの答えは、
+//! 両側のメソッドが `Outgoing` で返し（何もしないときは `None`）、端末が枠を通さずに出す。答えでイベントは
+//! 出ない。リセット（`Dnd::reset`）は、知らせるイベントを返す。
 //!
 //! # 作り
 //!
 //! - ここ（共通側）: 両側と読み書きで使う型（位置・操作・誤り・データの頼みと答えの形・ドラッグの項目など）、
 //!   イベントの型、2 つの側をまとめる `Dnd`、分けて送られるパケットの組み立て、問い合わせの返事、`t` ごとの
-//!   振り分け、イベントの列、リセット、命令 1 つの処理（`osc`）。
+//!   振り分け、命令 1 つの処理の結果（`Output`）、リセット、命令 1 つの処理（`apply`）。
 //! - `packet`: 受け取ったパケット 1 つの読み取り（`packet::Command`・`packet::Meta`・データの頼み）と、
 //!   ペイロード（MIME の種類の並び・誤り・base64）の読み方。
-//! - `send`: PTY へ出すパケットの書き出しと、上限を超えるデータの分け方。
+//! - `send`: PTY へ出すパケット（`Outgoing`）とその書き出し、上限を超えるデータの分け方。
 //! - `target`: ドロップを受ける側の状態と遷移（`target::DropTarget`）。
 //! - `source`: ドラッグを始める側の状態と遷移（`source::DragSource`）。
 //!
@@ -71,6 +73,7 @@ use terminal_control_functions::kitty::dnd::{
 
 pub(crate) use packet::{from_osc, Command};
 use packet::{Meta, Packet};
+pub(crate) use send::Outgoing;
 pub use source::{DragImage, DragOffer};
 // `t` の値（`Meta::event_type`）と、`t=o` の `x` の値（`Meta::offer_switch`）。
 use terminal_control_functions::kitty::dnd::{EventType, OfferSwitch};
@@ -485,12 +488,45 @@ struct Chain {
     payload: Vec<u8>,
 }
 
+/// OSC 72 を 1 つ処理して起きたこと（[`apply`]）。
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Output {
+    /// プログラムへの返事（問い合わせの返事・断り）。1 つの命令で出る返事は多くて 1 つ。端末が返答の残り枠を
+    /// 通して出す。
+    pub(crate) reply: Option<Outgoing<'static>>,
+    /// 呼ぶ側へ知らせること（起きた順）。端末が [`crate::Event::Dnd`] にする。
+    pub(crate) events: Vec<DndEvent>,
+}
+
+impl Output {
+    fn reply(reply: Outgoing<'static>) -> Output {
+        Output {
+            reply: Some(reply),
+            events: Vec::new(),
+        }
+    }
+
+    fn event(event: DndEvent) -> Output {
+        Output {
+            reply: None,
+            events: vec![event],
+        }
+    }
+
+    fn with_event(self, event: DndEvent) -> Output {
+        self.with_events(Some(event))
+    }
+
+    fn with_events(mut self, events: impl IntoIterator<Item = DndEvent>) -> Output {
+        self.events.extend(events);
+        self
+    }
+}
+
 /// OSC 72 の状態。
 #[derive(Debug, Default)]
 pub(crate) struct Dnd {
     chain: Option<Chain>,
-    /// 両側が出すイベントの列。順序はここだけで決まる。端末が [`Dnd::take_events`] で取り出す。
-    events: Vec<DndEvent>,
     /// ドロップを受ける側。呼ぶ側の API（`Terminal::drop_*`）が直に呼ぶ。
     pub(crate) target: DropTarget,
     /// ドラッグを始める側。呼ぶ側の API（`Terminal::drag_*`）が直に呼ぶ。
@@ -538,27 +574,22 @@ fn chain_cap(meta: &Meta) -> usize {
 }
 
 impl Dnd {
-    /// 溜まったイベントを渡す。
-    pub(crate) fn take_events(&mut self) -> Vec<DndEvent> {
-        std::mem::take(&mut self.events)
-    }
-
-    /// 全部捨てる（リセット）。受け付けていた・申し出ていたなら、それを知らせる。
+    /// 全部捨てる（リセット）。受け付けていた・申し出ていたなら、それを知らせるイベントを返す。
     /// イベントの順は、ドロップの途中なら `DropFinished`、受け付けていたら `DropDisabled`、
     /// 申し出ていたら `DragDisabled`。
-    pub(crate) fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) -> Vec<DndEvent> {
         self.chain = None;
-        self.target.reset(&mut self.events);
-        self.source.reset(&mut self.events);
+        let mut events: Vec<DndEvent> = self.target.reset().collect();
+        events.extend(self.source.reset());
+        events
     }
 
-    /// パケット 1 つを処理する。PTY への返事は `replies` に書く。
-    fn packet(&mut self, packet: Packet<'_>, replies: &mut Vec<u8>) {
+    /// パケット 1 つを処理する。
+    fn packet(&mut self, packet: Packet<'_>) -> Output {
         let Packet { meta, payload } = packet;
         if meta.event_type() == Some(EventType::Query) {
             // 問い合わせは、分けて送られている途中でもよい。
-            send::write_query_reply(replies, meta.id);
-            return;
+            return Output::reply(send::query_reply(meta.id));
         }
         if let Some(chain) = &mut self.chain {
             if !meta.kind_given || meta.kind == chain.meta.kind {
@@ -567,17 +598,17 @@ impl Dnd {
                     self.chain = None;
                     if carries_data {
                         // データを運ぶ種類（`t=p`・`t=e`・`t=k`）はすべてドラッグ側。
-                        self.source.fail(replies, &mut self.events, DndError::Efbig);
+                        return self.source.fail(DndError::Efbig);
                     }
-                    return;
+                    return Output::default();
                 }
                 chain.payload.extend_from_slice(payload);
-                if !meta.more {
-                    let chain = self.chain.take().expect("chain");
-                    // 最後のパケットが空なら、データの終わりの印。
-                    self.process(&chain.meta, &chain.payload, payload.is_empty(), replies);
+                if meta.more {
+                    return Output::default();
                 }
-                return;
+                let chain = self.chain.take().expect("chain");
+                // 最後のパケットが空なら、データの終わりの印。
+                return self.process(&chain.meta, &chain.payload, payload.is_empty());
             }
             // 分けて送っている途中に別のパケットが来た: 仕様の違反。途中のものを捨てる。
             self.chain = None;
@@ -585,29 +616,29 @@ impl Dnd {
         if meta.more {
             if payload.len() > chain_cap(&meta) {
                 if meta.carries_data() {
-                    self.source.fail(replies, &mut self.events, DndError::Efbig);
+                    return self.source.fail(DndError::Efbig);
                 }
-                return;
+                return Output::default();
             }
             self.chain = Some(Chain {
                 meta,
                 payload: payload.to_vec(),
             });
-            return;
+            return Output::default();
         }
-        self.process(&meta, payload, payload.is_empty(), replies);
+        self.process(&meta, payload, payload.is_empty())
     }
 
     /// そろったパケットを、`t` の種類で受ける側か始める側の 1 つだけに渡す。
     /// `ended`: 最後のパケットのペイロードが空だった（データの終わりの印）。
-    fn process(&mut self, meta: &Meta, payload: &[u8], ended: bool, out: &mut Vec<u8>) {
+    fn process(&mut self, meta: &Meta, payload: &[u8], ended: bool) -> Output {
         match meta.event_type() {
             Some(
                 EventType::AcceptDrops
                 | EventType::StopAcceptingDrops
                 | EventType::DropMove
                 | EventType::RequestData,
-            ) => self.target.process(meta, payload, out, &mut self.events),
+            ) => self.target.process(meta, payload),
             Some(
                 EventType::Offer
                 | EventType::PresentData
@@ -615,22 +646,20 @@ impl Dnd {
                 | EventType::OfferEvent
                 | EventType::OfferError
                 | EventType::RemoteData,
-            ) => self
-                .source
-                .process(meta, payload, ended, out, &mut self.events),
-            Some(EventType::Dropped | EventType::RequestError | EventType::Query) | None => {}
+            ) => self.source.process(meta, payload, ended),
+            Some(EventType::Dropped | EventType::RequestError | EventType::Query) | None => {
+                Output::default()
+            }
         }
     }
 }
 
-/// OSC 72 を 1 つ処理し、PTY からの入力で出た返事（問い合わせの返事・断り）を返す。1 回の入力で出た返事
-/// （パケットの並び）は、まとめて 1 つの返事にする。出たイベントは [`Dnd::take_events`] で取り出す。
-pub(crate) fn osc(dnd: &mut Dnd, command: Command<'_>) -> Vec<u8> {
-    let mut replies = Vec::new();
-    if let Some(packet) = command.packet() {
-        dnd.packet(packet, &mut replies);
+/// OSC 72 を 1 つ処理し、PTY からの入力で出た返事（問い合わせの返事・断り）とイベントを返す。
+pub(crate) fn apply(dnd: &mut Dnd, command: Command<'_>) -> Output {
+    match command.packet() {
+        Some(packet) => dnd.packet(packet),
+        None => Output::default(),
     }
-    replies
 }
 
 #[cfg(test)]
@@ -688,6 +717,60 @@ mod tests {
             assert_eq!(DndOperations::from_bits(bits).unwrap().bits(), bits);
         }
         assert_eq!(DndOperations::default().bits(), 0);
+    }
+
+    /// 命令 1 つの結果は、返事とイベントを値で返す（出口には書かない）。返事はその場で書いて確かめる。
+    #[test]
+    fn apply_returns_the_reply_and_the_events() {
+        let mut dnd = Dnd::default();
+        let run = |dnd: &mut Dnd, data: &[u8]| apply(dnd, from_osc(data, false).expect("72"));
+        let written = |reply: &Outgoing<'_>| {
+            let mut out = Vec::new();
+            reply.write(&mut out);
+            String::from_utf8(out).unwrap()
+        };
+
+        let out = run(&mut dnd, b"72;t=a;text/plain");
+        assert_eq!(out.reply, None);
+        assert_eq!(
+            out.events,
+            vec![DndEvent::DropEnabled {
+                mimes: vec!["text/plain".to_string()]
+            }]
+        );
+
+        let out = run(&mut dnd, b"72;t=q:i=5");
+        assert_eq!(
+            out.reply.as_ref().map(written).as_deref(),
+            Some("\x1b]72;t=q:i=5\x1b\\")
+        );
+        assert!(out.events.is_empty());
+
+        // ドロップの前のデータの頼みは、断りだけ。
+        let out = run(&mut dnd, b"72;t=r:x=1");
+        assert_eq!(
+            out.reply.as_ref().map(written).as_deref(),
+            Some("\x1b]72;t=R:x=1;EPERM\x1b\\")
+        );
+        assert!(out.events.is_empty());
+
+        // ドロップの途中に受け付けをやめると、取り消しと受け付けの終わりが、この順に出る。
+        let loc = DndLocation::default();
+        let mimes = ["text/plain".to_string()];
+        assert!(dnd
+            .target
+            .drop_drop(loc, &mimes, DndOperations::default(), false)
+            .is_some());
+        let out = run(&mut dnd, b"72;t=A");
+        assert_eq!(out.reply, None);
+        assert_eq!(
+            out.events,
+            vec![
+                DndEvent::DropFinished { operation: None },
+                DndEvent::DropDisabled
+            ]
+        );
+        assert!(dnd.reset().is_empty());
     }
 
     #[test]
