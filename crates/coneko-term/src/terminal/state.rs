@@ -8,10 +8,7 @@
 
 use super::outbox::Outbox;
 use super::pending::Pending;
-use super::text::charsets::Charsets;
-use super::text::text_writer::{LastChar, TextWriter};
 use super::transfer;
-use super::window::pointer_shape;
 use super::{Event, Modes};
 use crate::protocols::clipboard;
 use crate::protocols::color::ColorState;
@@ -22,6 +19,9 @@ use crate::protocols::keyboard::flags::KeyboardFlagStack;
 use crate::protocols::notification;
 use crate::protocols::shell::program_status::{self, ProgramStatusChange};
 use crate::protocols::shell::ShellInput;
+use crate::protocols::text::charsets::Charsets;
+use crate::protocols::text::print::{self, LastChar};
+use crate::protocols::window::pointer_shape;
 use crate::screen::Screen;
 use crate::support::work::WorkMeter;
 use terminal_control_functions::dec::HashFinal;
@@ -89,19 +89,6 @@ macro_rules! sink {
     };
 }
 pub(super) use sink;
-
-/// 字を書く処理（[`TextWriter`]）に、`State` の画面・シェルの入力の状態・直前の字だけを貸す。マクロなのは、
-/// ほかの項目（文字集合）と同時に借りるため。
-macro_rules! text_writer {
-    ($state:expr) => {
-        $crate::terminal::text::text_writer::TextWriter {
-            screen: &mut $state.screen,
-            shell: &$state.shell_input,
-            last: &mut $state.last_char,
-        }
-    };
-}
-pub(super) use text_writer;
 
 impl Sink<'_> {
     /// 仕事量を足す。あふれず、上限で止まる。
@@ -189,9 +176,28 @@ impl State {
         self.work.collect_carried();
     }
 
-    /// 字を書く処理に、画面・シェルの入力の状態・直前の字だけを貸す（持ち越しの字を書くとき）。
-    pub(super) fn text_writer(&mut self) -> TextWriter<'_> {
-        text_writer!(self)
+    /// 字（`Print`）を 1 つ書く: 文字集合で置き換えて書き（[`print::print`]）、シェルが入力を受けている間なら
+    /// 行に印を付ける。字の書き込みは最も熱い経路なので、呼ぶ所に展開させる。
+    #[inline(always)]
+    pub(super) fn print(&mut self, c: char) {
+        print::print(&self.charsets, &mut self.last_char, &mut self.screen, c);
+        self.mark_text_line();
+    }
+
+    /// 文字集合で置き換え済みの字を 1 つ書き（[`print::put`]。OSC 66 のふつうの字）、シェルが入力を受けている
+    /// 間なら行に印を付ける。
+    #[inline]
+    pub(super) fn put(&mut self, c: char) {
+        print::put(&mut self.last_char, &mut self.screen, c);
+        self.mark_text_line();
+    }
+
+    /// シェルが入力を受けている間（OSC 133）なら、字を書いたカーソルの行に印を付ける。
+    #[inline]
+    fn mark_text_line(&mut self) {
+        if let Some(mark) = self.shell_input.line_mark_for_text() {
+            mark.apply(&mut self.screen);
+        }
     }
 
     /// RIS と [`super::Terminal::reset`]。初期状態へ戻す。出口（溜まった出力とイベント・返答の残り枠）、

@@ -1,16 +1,14 @@
 //! 端末への問い合わせ（DA・DSR・DECRQM）の読み取りと返答の書き出し、返答に入れる値の決め方。
 //!
 //! 値の定義は `terminal-control-functions` の `ecma48` と `dec` のものを使う。返答に入れる値（名乗る属性、
-//! カーソルの位置、モードの状態）をここで決めて [`Reply`] に入れ、返答の残り枠
-//! （[`Sink::reply_with`]）に通す。色の積み上げ（`CSI #` の 3 つ、OSC 30001・30101）は
+//! カーソルの位置、モードの状態）をここで決めて [`Reply`] に入れて返す（[`apply`]）。返答の残り枠に
+//! 通して PTY へ書くのは端末（`crate::terminal`）。色の積み上げ（`CSI #` の 3 つ、OSC 30001・30101）は
 //! [`crate::protocols::color::stack`] が受け持つ。
 
 pub use terminal_control_functions::dec::ModeStatus;
 pub use terminal_control_functions::ecma48::DeviceStatus;
 
-use super::modes::{mode_status, Mode};
-use super::state::Sink;
-use super::Modes;
+use super::modes::{mode_status, Mode, Modes};
 use crate::screen::Screen;
 
 use crate::support::vt::parser::Params;
@@ -91,7 +89,7 @@ impl Query {
 /// 値は最初のパラメーター（サブパラメーターの先頭、無ければ 0）で決める。DA・Secondary DA は 0、
 /// DSR は 5 か 6、`CSI ? n` は 6 のときだけ。DECRQM は番号によらない。中間バイトが 2 つ以上なら `None`。
 #[inline]
-pub(in crate::terminal) fn from_csi<'a>(
+pub(crate) fn from_csi<'a>(
     params: &'a Params,
     intermediates: &[u8],
     marker: Option<u8>,
@@ -218,9 +216,9 @@ const SECONDARY_DEVICE_ATTRIBUTES: Reply<'static> = Reply::SecondaryDeviceAttrib
     rom: 0,
 };
 
-/// DA・DSR・DECRQM。画面とモードは読むだけ。
-pub(super) fn report(screen: &Screen, modes: &Modes, mut sink: Sink<'_>, command: Command<'_>) {
-    let reply = match command.query {
+/// DA・DSR・DECRQM。問い合わせへの返答を返す。画面とモードは読むだけ。
+pub(crate) fn apply(screen: &Screen, modes: &Modes, command: Command<'_>) -> Reply<'static> {
+    match command.query {
         Query::PrimaryDeviceAttributes => Reply::PrimaryDeviceAttributes(PRIMARY_DEVICE_ATTRIBUTES),
         Query::SecondaryDeviceAttributes => SECONDARY_DEVICE_ATTRIBUTES,
         Query::DeviceStatus => Reply::DeviceStatus(DeviceStatus::Ready),
@@ -229,8 +227,7 @@ pub(super) fn report(screen: &Screen, modes: &Modes, mut sink: Sink<'_>, command
             query,
             status: mode_status(screen, modes, Mode::from_number(query.kind, query.number)),
         },
-    };
-    sink.reply_with(|out| reply.write(out));
+    }
 }
 
 /// CPR・DECXCPR に入れる位置。原点モードでは、スクロール範囲の上端から数える。

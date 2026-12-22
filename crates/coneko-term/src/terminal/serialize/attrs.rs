@@ -3,8 +3,8 @@
 use super::Out;
 use crate::protocols::color::{self, Dynamic, XtermTarget};
 use crate::protocols::color::{Colors, Theme};
+use crate::protocols::text::sgr::{self, Attribute};
 use crate::screen::{AttrFlags, Attrs, Color, UnderlineStyle};
-use crate::terminal::text::sgr::{self, Attribute};
 
 impl Out {
     /// 属性を `a` にする。いまと同じなら何も書かない。既定に戻してから、既定でない属性を並べる。

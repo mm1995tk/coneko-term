@@ -41,10 +41,12 @@
 //!
 //! # 作り
 //!
-//! 端末は、`src/` の直下に兄弟で並ぶ機能（[`crate::screen`]・[`crate::protocols::keyboard`]・[`crate::protocols::mouse`]・
-//! [`crate::protocols::clipboard`]・[`crate::protocols::dnd`]・[`crate::protocols::file_transfer`]・[`crate::protocols::notification`]・[`crate::protocols::color`]・
-//! [`crate::protocols::shell`]・[`crate::protocols::graphics`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、自分の状態と
-//! 実行を持ち、実行の結果（PTY へ返すバイト列、ホストへ知らせるもの）を返す。それを出口に入れ、[`Event`] に
+//! 端末は、画面（[`crate::screen`]）と、`src/protocols/` の下に兄弟で並ぶ機能（[`crate::protocols::keyboard`]・
+//! [`crate::protocols::mouse`]・[`crate::protocols::clipboard`]・[`crate::protocols::dnd`]・[`crate::protocols::file_transfer`]・
+//! [`crate::protocols::notification`]・[`crate::protocols::color`]・[`crate::protocols::shell`]・[`crate::protocols::graphics`]・
+//! [`crate::protocols::text`]・[`crate::protocols::modes`]・[`crate::protocols::report`]・[`crate::protocols::window`]）を
+//! 組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、自分の状態と実行を持ち、実行の結果（PTY へ返す返答、
+//! ホストへ知らせるもの、持ち越して書く字、端末にしてほしいカーソルの操作）を値で返す。それを出口に入れ、[`Event`] に
 //! するのは端末がする。依存の向きは `support` ← 機能 ← 端末で、機能は端末を使わない。このモジュールは公開しない
 //! （公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、crate の根が再公開する）。
 //!
@@ -62,35 +64,29 @@
 //!   - `input.rs`: キー・マウス・ホイールの報告と貼り付け（機能は [`crate::protocols::keyboard`]・[`crate::protocols::mouse`]）。
 //!   - `transfer.rs`: クリップボード・drag and drop・ファイル転送の答え（機能は [`crate::protocols::clipboard`]・[`crate::protocols::dnd`]・
 //!     [`crate::protocols::file_transfer`]）と、ホストが処理しない要求への既定の応答（[`UnhandledReply`]）。
-//!   - `window.rs`（子は `title`・`pointer_shape`）: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知の
-//!     イベントと答え（通知そのものは [`crate::protocols::notification`]）。
+//!   - `desktop.rs`: 題名（OSC 0・1・2）と通知の結果のイベント、ポインターの形（OSC 22）の公開 API、通知の答え
+//!     （機能は [`crate::protocols::window`]・[`crate::protocols::notification`]）。
 //!   - `images.rs`: 画像（[`crate::protocols::graphics`]）の実行の出力（返事・残った行送り）を出口と持ち越しに書くことと、
 //!     画像の公開 API。
 //! - 端末の中だけの機能:
 //!   - `screen_ops/`: 画面操作（カーソル・消去・行の操作・タブ・追加のカーソル・矩形の領域への属性）。画面の状態
 //!     そのものを持つ [`crate::screen`] に、命令を当てる側。
-//!   - `text/`: 文字（字の書き込みと REP・文字集合・SGR・OSC 66）。
-//!   - `modes.rs`: モード（DECSET・DECRST・SM・RM・XTSAVE・XTRESTORE と [`Modes`]）。
-//!   - `report.rs`: 問い合わせ（DA・DSR・DECRQM）の読み取りと返事。
 //!   - `serialize.rs`（子は `attrs`・`lines`・`buffer`・`images`）: 画面の書き出し（[`Terminal::serialize`]）。
 
 // 機能のテスト（`crate::protocols::clipboard`・`crate::protocols::graphics` など）が命令の型とテスト用の記録役（`decode::testing`）を使う
 pub(crate) mod decode;
+mod desktop;
 mod dispatch;
 mod images;
 mod input;
-mod modes;
 mod outbox;
 mod pending;
-mod report;
 mod screen_ops;
 mod serialize;
 mod state;
-mod text;
 mod transfer;
-mod window;
 
-pub use modes::Modes;
+pub use crate::protocols::modes::Modes;
 pub use transfer::UnhandledReply;
 
 // 使う側に見せるプロトコルのモジュール。`Terminal` の引数・戻り値と `Event` に出る型を持つ（crate の根が公開する）。

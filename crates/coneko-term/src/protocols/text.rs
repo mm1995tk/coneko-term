@@ -2,15 +2,17 @@
 //!
 //! 字を置くセルの決め方と書き込みそのもの（折り返し・複数のセルにまたがる字）は [`crate::screen`] が持つ。
 //! ここは、命令を読み、文字集合で字を置き換え、字の属性（ペン）を変え、OSC 66 の字の置き方を決めて
-//! 画面に渡す。
+//! 画面に渡す。たくさんの字を書く命令（REP・OSC 66）は、その場では書かず、書く字を値で返す。端末
+//! （`crate::terminal`）がそれを持ち越しに置き、1 歩ずつ書く。シェルが入力を受けている行に印を付けることも、
+//! 端末が字を書いたあとにする。
 //!
-//! - [`print`](mod@print)・[`text_writer`] は、字（`Print`）と REP。画面・シェルの入力の状態・直前の字だけを借りて書く。
+//! - [`print`](mod@print) は、字（`Print`）と REP、REP で繰り返す直前の字。
 //! - [`charsets`] は、文字集合の指定と使用枠の選択の命令、G0〜G3 と GL の文字集合の状態と、字の置き換え。
-//! - [`sgr`] は、SGR の読み取りと書き出し、属性をペンに当てること。矩形の領域への属性（[`super::screen_ops::rect`]）も使う。
+//! - [`sgr`] は、SGR の読み取りと書き出し、属性をペンに当てること。読んだ属性は、端末の矩形の領域への
+//!   属性（DECCARA・DECRARA）と画面の書き出しも使う。
 //! - [`text_sizing`] は、OSC 66 の読み取りと書き出し、字をふつうの字として書くか、複数のセルの四角に分けるかを決めること。
 
-pub(super) mod charsets;
-pub(super) mod print;
-pub(super) mod sgr;
-pub(super) mod text_sizing;
-pub(super) mod text_writer;
+pub(crate) mod charsets;
+pub(crate) mod print;
+pub(crate) mod sgr;
+pub(crate) mod text_sizing;

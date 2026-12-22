@@ -41,7 +41,7 @@ impl Designation {
 /// 中間バイトが 94 文字集合の指定のもの 1 つだけなら、終端バイトが何でも [`Command::Designate`] にする。
 /// 中間バイトが 2 つ以上の指定（`ESC ( % 5` など）と、96 文字集合の指定（`ESC - A` など）は `None`。
 #[inline]
-pub(in crate::terminal) fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
+pub(crate) fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
     match intermediates {
         [] => {
             LockingShift::from_independent_control(IndependentControl::try_from(final_byte).ok()?)
@@ -55,13 +55,13 @@ pub(in crate::terminal) fn from_esc(intermediates: &[u8], final_byte: u8) -> Opt
 
 /// C0 の制御を文字集合の命令にする（SI・SO）。ほかの制御なら `None`。
 #[inline]
-pub(in crate::terminal) fn from_control(byte: u8) -> Option<Command> {
+pub(crate) fn from_control(byte: u8) -> Option<Command> {
     LockingShift::from_c0(C0::try_from(byte).ok()?).map(Command::Select)
 }
 
 /// 文字集合の状態。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::terminal) struct Charsets {
+pub(crate) struct Charsets {
     /// 今の指定と選択。
     active: Shifts,
     /// DECSC で保存した組。保存が無ければ `None`。
@@ -88,7 +88,7 @@ impl Default for Shifts {
 
 impl Charsets {
     /// 指定（枠に文字集合を入れる）か選択（GL に呼び出す枠を変える）をする。
-    pub(in crate::terminal) fn apply(&mut self, command: Command) {
+    pub(crate) fn apply(&mut self, command: Command) {
         match command {
             Command::Designate(d) => {
                 self.active.sets[graphic_set_index(d.set)] = Charset::from_designated(d.charset());
@@ -98,22 +98,22 @@ impl Charsets {
     }
 
     /// 今の指定と選択を保存する（DECSC）。
-    pub(in crate::terminal) fn save(&mut self) {
+    pub(crate) fn save(&mut self) {
         self.saved = Some(self.active);
     }
 
     /// 保存した指定と選択に戻す（DECRC）。保存が無ければ既定値に戻す。
-    pub(in crate::terminal) fn restore(&mut self) {
+    pub(crate) fn restore(&mut self) {
         self.active = self.saved.unwrap_or_default();
     }
 
     /// 既定値に戻し、保存も消す（RIS）。
-    pub(in crate::terminal) fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         *self = Charsets::default();
     }
 
     /// 書く字を GL の文字集合で変換する。ASCII でない字は変換しない。
-    pub(in crate::terminal) fn map(&self, c: char) -> char {
+    pub(crate) fn map(&self, c: char) -> char {
         if c.is_ascii() {
             self.active.sets[graphic_set_index(self.active.gl)].map(c)
         } else {
@@ -201,8 +201,7 @@ impl Charset {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::decode::testing::{decode_all_splits, Ev};
-    use crate::terminal::state;
+    use crate::terminal::decode::testing::{decode_all_splits, Ev, TerminalCommand};
 
     fn designate_ev(set: GraphicSet, final_byte: u8) -> Ev {
         Ev::Charset(Command::Designate(Designation { set, final_byte }))
@@ -265,7 +264,7 @@ mod tests {
             vec![
                 Ev::Esc(b"(%".to_vec(), b'5'),
                 Ev::Esc(b"-".to_vec(), b'A'),
-                Ev::Terminal(state::Command::AlignmentTest),
+                Ev::Terminal(TerminalCommand::AlignmentTest),
             ]
         );
     }
@@ -278,7 +277,7 @@ mod tests {
             vec![
                 select_ev(LockingShift::Ls2),
                 select_ev(LockingShift::Ls3),
-                Ev::Terminal(state::Command::FullReset),
+                Ev::Terminal(TerminalCommand::FullReset),
             ]
         );
     }

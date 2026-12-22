@@ -11,8 +11,6 @@ use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
 use crate::support::vt::osc;
 use crate::support::vt::osc::Terminator;
-use crate::terminal::state::Sink;
-use crate::terminal::Terminal;
 /// 形の名前・問い合わせの名前・対応の有無（[`Names`]・[`QueryItem`]・[`Answer`]）。
 use terminal_control_functions::kitty::pointer_shape::{QueryName, Shape, Support};
 
@@ -179,7 +177,7 @@ pub enum Answer {
 }
 
 /// 問い合わせへの返答（`ESC ] 22 ; 答え,答え,… 終わり`）を `out` の後ろに書く。答えは名前と同じ順に並べる。
-pub(in crate::terminal) fn write_query_reply(
+fn write_query_reply(
     out: &mut Vec<u8>,
     answers: impl IntoIterator<Item = Answer>,
     terminator: Terminator,
@@ -204,7 +202,7 @@ pub(in crate::terminal) fn write_query_reply(
 /// （`022` のような先頭が `0` の 2 桁以上のものも `None`）。中身が読めない形でも `Some` を返す
 /// （読めないことは [`Command::request`] が表す）。
 #[inline]
-pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     match KittyOsc::try_from(osc::number(osc::split(data).0)?) {
         Ok(KittyOsc::PointerShape) => Some(Command {
             data,
@@ -217,7 +215,7 @@ pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Optio
 // ---- 形の積み重ね ----
 
 /// 積み重ねの最大の長さ（仕様の下限は 16）。あふれたら一番下を捨てる。
-pub(in crate::terminal) const MAX_STACK: usize = 32;
+const MAX_STACK: usize = 32;
 
 /// `__default__` に答える形。
 const DEFAULT_SHAPE: Shape = Shape::Text;
@@ -226,27 +224,32 @@ const GRABBED_SHAPE: Shape = Shape::Default;
 
 /// 主画面（0）と代替画面（1）の形の積み重ね。
 #[derive(Debug, Default)]
-pub(in crate::terminal) struct PointerShapes {
+pub(crate) struct PointerShapes {
     stacks: [Vec<Shape>; 2],
 }
 
 impl PointerShapes {
     /// 両方の積み重ねを空にする。
-    pub(in crate::terminal) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.stacks = Default::default();
     }
 
     /// 画面 `alt` の今の形（積み重ねの一番上）。空なら `None`。
-    pub(in crate::terminal) fn current(&self, alt: bool) -> Option<&'static str> {
+    pub(crate) fn current(&self, alt: bool) -> Option<&'static str> {
         self.stacks[usize::from(alt)].last().map(|s| s.name())
     }
 
+    /// OSC 22。今の画面（`alt` なら代替画面）の積み重ねに命令を当てる。問い合わせには返答を返す。
+    pub(crate) fn apply(&mut self, alt: bool, command: Command<'_>) -> Option<Reply> {
+        let answers = self.request(alt, command.request()?)?;
+        Some(Reply {
+            answers,
+            terminator: command.terminator(),
+        })
+    }
+
     /// 画面 `alt` の積み重ねに、読んだ本文を当てる。問い合わせなら、名前ごとの答えを同じ順に返す。
-    pub(in crate::terminal) fn apply(
-        &mut self,
-        alt: bool,
-        request: Request<'_>,
-    ) -> Option<Vec<Answer>> {
+    fn request(&mut self, alt: bool, request: Request<'_>) -> Option<Vec<Answer>> {
         let stack = &mut self.stacks[usize::from(alt)];
         match request {
             Request::Set(names) => {
@@ -293,32 +296,19 @@ impl PointerShapes {
     }
 }
 
-/// OSC 22。`alt` は今の画面が代替画面か。問い合わせには返事を出す。
-pub(in crate::terminal) fn osc(
-    shapes: &mut PointerShapes,
-    alt: bool,
-    mut sink: Sink<'_>,
-    command: Command<'_>,
-) {
-    let Some(request) = command.request() else {
-        return;
-    };
-    if let Some(answers) = shapes.apply(alt, request) {
-        let mut reply = Vec::new();
-        write_query_reply(&mut reply, answers, command.terminator());
-        sink.reply_bytes(&reply);
-    }
+/// 問い合わせへの返答（[`PointerShapes::apply`] の出力）。書き方を持つ（[`Reply::write`]）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Reply {
+    /// 名前ごとの答え（名前と同じ順）。
+    answers: Vec<Answer>,
+    /// 問い合わせと同じ終わり。
+    terminator: Terminator,
 }
 
-// ---- 呼ぶ側の API ----
-
-impl Terminal {
-    /// OSC 22 で決まった、いまのポインターの形（CSS の `cursor` の値）。今の画面のもので、
-    /// 決まっていなければ `None`（形は呼ぶ側の自由）。
-    pub fn pointer_shape(&self) -> Option<&'static str> {
-        self.state
-            .pointer_shapes
-            .current(self.state.screen.is_alt_screen())
+impl Reply {
+    /// 返答のバイト列を `out` の後ろに書く。
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        write_query_reply(out, self.answers.iter().copied(), self.terminator);
     }
 }
 
