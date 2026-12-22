@@ -214,6 +214,7 @@ mod tests {
     //! ポインターの形の命令のテスト。期待値はバイトのリテラルで書く。
 
     use super::*;
+    use crate::terminal::decode::testing::{decode_all_splits, typed_osc};
 
     fn request(data: &'static [u8]) -> Option<Request<'static>> {
         from_osc(data, true).expect("OSC 22").request()
@@ -316,5 +317,24 @@ mod tests {
         out.clear();
         write_query_reply(&mut out, [Answer::Shape(Shape::ZoomOut)], Terminator::St);
         assert_eq!(out, b"\x1b]22;zoom-out\x1b\\");
+    }
+
+    /// ポインターの形の OSC が型付きの命令になり、先頭にゼロのある番号は未解釈のまま届く。
+    #[test]
+    fn pointer_shape_osc_is_typed() {
+        let kinds = typed_osc(&decode_all_splits(b"\x1b]22;>wait\x07\x1b]022;x\x07"));
+        let s = |v: &str| v.to_string();
+        assert_eq!(
+            kinds,
+            vec![
+                (
+                    "pointer",
+                    b"22;>wait".to_vec(),
+                    true,
+                    s("Some(Push(Names { rest: \"wait\" }))")
+                ),
+                ("raw", b"022;x".to_vec(), true, s("")),
+            ]
+        );
     }
 }

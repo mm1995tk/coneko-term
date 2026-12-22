@@ -460,6 +460,7 @@ mod tests {
     //! クリップボードの命令のテスト。期待値はバイトのリテラルで書き、テストする側のコードから作らない。
 
     use super::*;
+    use crate::terminal::decode::testing::{decode_all_splits, Ev};
 
     fn request(data: &[u8]) -> Option<Request<'_>> {
         from_osc(data, false).expect("52 か 5522").request()
@@ -690,6 +691,33 @@ mod tests {
         assert_eq!(
             out(|o| write_selection_reply(o, b"p", b"", Terminator::St)),
             b"\x1b]52;p;\x1b\\"
+        );
+    }
+
+    /// クリップボードの命令を続けて送る。
+    /// 番号、本文、終端が隣の命令と混ざらず、先頭にゼロのある番号は未解釈のまま届く。
+    #[test]
+    fn clipboard_osc_is_typed() {
+        let events = decode_all_splits(
+            b"\x1b]52;c;?\x07\x1b]5522;type=read;Lg==\x1b\\\x1b]052;c;?\x07\x1b]5522\x07",
+        );
+        let kinds: Vec<(&str, Vec<u8>, bool)> = events
+            .iter()
+            .map(|e| match e {
+                Ev::Clipboard { data, bell, .. } => ("clipboard", data.clone(), *bell),
+                Ev::Osc(data, bell) => ("raw", data.clone(), *bell),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("clipboard", b"52;c;?".to_vec(), true),
+                ("clipboard", b"5522;type=read;Lg==".to_vec(), false),
+                // 先頭が `0` の Ps は型を割り当てない
+                ("raw", b"052;c;?".to_vec(), true),
+                ("clipboard", b"5522".to_vec(), true),
+            ]
         );
     }
 }

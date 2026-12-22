@@ -66,3 +66,33 @@ pub fn write_line_break(out: &mut Vec<u8>) {
 pub fn write_line_feed(out: &mut Vec<u8>) {
     out.push(u8::from(C0::Lf));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terminal::decode::testing::{bytes, decode_all_splits, Ev};
+
+    /// ESC 命令と制御文字を混ぜ、行送りの命令が入力順に届くかを見る。
+    #[test]
+    fn index_commands() {
+        use Command as I;
+        assert_eq!(
+            decode_all_splits(b"\x1bD\x1bE\x1bM\x0a\x0b\x0c"),
+            vec![
+                Ev::Index(I::Index),
+                Ev::Index(I::NextLine),
+                Ev::Index(I::ReverseIndex),
+                Ev::Index(I::LineFeed(Control::Lf)),
+                Ev::Index(I::LineFeed(Control::Vt)),
+                Ev::Index(I::LineFeed(Control::Ff)),
+            ]
+        );
+    }
+
+    /// 改行の書き出しで CR と LF を区別する。
+    #[test]
+    fn line_breaks_are_written() {
+        assert_eq!(bytes(write_line_break), b"\r\n");
+        assert_eq!(bytes(write_line_feed), b"\n");
+    }
+}

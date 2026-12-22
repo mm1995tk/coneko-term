@@ -173,3 +173,140 @@ impl<'o> Apc<'o> {
         self.out.push(v);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{write_image, write_placement, Format, Image, Placement};
+    use crate::terminal::decode::testing::{bytes, check_one, Check};
+    use crate::terminal::decode::{Command, Decoder};
+
+    /// 画像が一つの APC に収まる場合の制御情報とデータを確認する。空の画像は出力しない。
+    #[test]
+    fn image_in_one_chunk() {
+        let image = Image {
+            id: 7,
+            number: Some(3),
+            format: Format::Rgb,
+            compressed: true,
+            width: 2,
+            height: 1,
+            data: &[1, 2, 3, 4, 5, 6],
+        };
+        let b = bytes(|o| write_image(o, &image));
+        assert_eq!(b, b"\x1b_Ga=t,i=7,f=24,I=3,o=z,s=2,v=1,q=2;AQIDBAUG\x1b\\");
+        check_one(&b, |cmd| {
+            let Command::Graphics(g) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+            assert_eq!(g.control(), b"a=t,i=7,f=24,I=3,o=z,s=2,v=1,q=2");
+            assert_eq!(g.payload(), Some(b"AQIDBAUG".as_slice()));
+        });
+
+        let plain = Image {
+            number: None,
+            compressed: false,
+            width: 0,
+            height: 0,
+            format: Format::Png,
+            ..image
+        };
+        assert_eq!(
+            bytes(|o| write_image(o, &plain)),
+            b"\x1b_Ga=t,i=7,f=100,q=2;AQIDBAUG\x1b\\"
+        );
+        let empty = Image { data: &[], ..image };
+        assert_eq!(bytes(|o| write_image(o, &empty)), b"");
+    }
+
+    /// 画像の分割境界をまたいで読み戻し、最初の APC だけに画像情報が付き、最後に継続指定が解除されることを確認する。
+    #[test]
+    fn image_in_chunks() {
+        // base64 で 4096 + 4096 + 4 字。
+        let data = vec![0u8; 3 * (2 * 4096 / 4 + 1)];
+        let image = Image {
+            id: 1,
+            number: None,
+            format: Format::Rgba,
+            compressed: false,
+            width: 0,
+            height: 0,
+            data: &data,
+        };
+        let b = bytes(|o| write_image(o, &image));
+        let a = "A".repeat(4096);
+        let want =
+            format!("\x1b_Ga=t,i=1,f=32,q=2,m=1;{a}\x1b\\\x1b_Gm=1;{a}\x1b\\\x1b_Gm=0;AAAA\x1b\\");
+        assert_eq!(b, want.as_bytes());
+        let mut chunks = Vec::new();
+        Decoder::new().advance(
+            &mut Check(|cmd: Command<'_>| {
+                let Command::Graphics(g) = cmd else {
+                    panic!("想定外の命令: {cmd:?}")
+                };
+                chunks.push((g.control().to_vec(), g.payload().unwrap().len()));
+            }),
+            &b,
+        );
+        assert_eq!(
+            chunks,
+            [
+                (b"a=t,i=1,f=32,q=2,m=1".to_vec(), 4096),
+                (b"m=1".to_vec(), 4096),
+                (b"m=0".to_vec(), 4),
+            ]
+        );
+    }
+
+    /// 画像の切り出し範囲や負の重なり順を確認し、通常配置と仮配置の出力を区別する。
+    #[test]
+    fn placements() {
+        let p = Placement {
+            image_id: 7,
+            placement_id: 1,
+            source: [3, 4, 10, 12],
+            offset: [2, 3],
+            cells: Some((2, 2)),
+            z: -1,
+            virtual_placement: false,
+        };
+        let b = bytes(|o| write_placement(o, &p));
+        assert_eq!(
+            b,
+            b"\x1b_Ga=p,i=7,p=1,x=3,y=4,w=10,h=12,X=2,Y=3,c=2,r=2,z=-1,C=1,q=2\x1b\\"
+        );
+        check_one(&b, |cmd| {
+            let Command::Graphics(g) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+            assert_eq!(
+                g.control(),
+                b"a=p,i=7,p=1,x=3,y=4,w=10,h=12,X=2,Y=3,c=2,r=2,z=-1,C=1,q=2"
+            );
+            assert_eq!(g.payload(), None);
+        });
+
+        let bare = Placement {
+            image_id: 5,
+            placement_id: 0,
+            source: [0; 4],
+            offset: [0; 2],
+            cells: None,
+            z: 0,
+            virtual_placement: false,
+        };
+        assert_eq!(
+            bytes(|o| write_placement(o, &bare)),
+            b"\x1b_Ga=p,i=5,C=1,q=2\x1b\\"
+        );
+        let virtual_placement = Placement {
+            cells: Some((2, 1)),
+            z: 4,
+            virtual_placement: true,
+            ..bare
+        };
+        assert_eq!(
+            bytes(|o| write_placement(o, &virtual_placement)),
+            b"\x1b_Ga=p,i=5,c=2,r=1,z=4,U=1,C=1,q=2\x1b\\"
+        );
+    }
+}

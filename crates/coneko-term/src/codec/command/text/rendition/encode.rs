@@ -112,3 +112,75 @@ fn write_colour_attribute(out: &mut Vec<u8>, set: u64, default: u64, colour: Col
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{self as rendition, Attribute, Colour, UnderlineStyle};
+    use crate::terminal::decode::testing::{bytes, check_one};
+    use crate::terminal::decode::Command;
+
+    /// 複数の文字属性を一度に書き、下線の種類や色の引数が次の属性に混ざらないことを確かめる。
+    #[test]
+    fn rendition() {
+        let attrs = [
+            Attribute::Reset,
+            Attribute::Bold,
+            Attribute::Faint,
+            Attribute::Italic,
+            Attribute::SlowBlink,
+            Attribute::Inverse,
+            Attribute::Conceal,
+            Attribute::CrossedOut,
+            Attribute::Underline(UnderlineStyle::Single),
+            Attribute::Underline(UnderlineStyle::Double),
+            Attribute::Underline(UnderlineStyle::Curly),
+            Attribute::Underline(UnderlineStyle::Dotted),
+            Attribute::Underline(UnderlineStyle::Dashed),
+            Attribute::Foreground(Colour::Indexed(1)),
+            Attribute::Background(Colour::Rgb(1, 2, 3)),
+            Attribute::UnderlineColour(Colour::Indexed(200)),
+        ];
+        // パーサーが読むパラメーターの数には上限があるので、2 つに分けて確かめる。
+        let b = bytes(|o| rendition::write_rendition(o, attrs));
+        assert_eq!(
+            b,
+            b"\x1b[0;1;2;3;5;7;8;9;4;4:2;4:3;4:4;4:5;38;5;1;48;2;1;2;3;58;5;200m"
+        );
+        check_one(&b, |cmd| {
+            let Command::Rendition(r) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+            assert_eq!(r.attributes().into_iter().collect::<Vec<_>>(), attrs);
+        });
+
+        let rest = [
+            Attribute::RapidBlink,
+            Attribute::NormalIntensity,
+            Attribute::NotBold,
+            Attribute::NotFaint,
+            Attribute::NotItalic,
+            Attribute::NotUnderlined,
+            Attribute::NotBlinking,
+            Attribute::NotInverse,
+            Attribute::Reveal,
+            Attribute::NotCrossedOut,
+            Attribute::Underline(UnderlineStyle::None),
+            Attribute::Underline(UnderlineStyle::Other(9)),
+            Attribute::UnderlineColour(Colour::Rgb(9, 8, 7)),
+            Attribute::Foreground(Colour::Default),
+            Attribute::Background(Colour::Default),
+            Attribute::UnderlineColour(Colour::Default),
+        ];
+        let b = bytes(|o| rendition::write_rendition(o, rest));
+        assert_eq!(
+            b,
+            b"\x1b[6;22;221;222;23;24;25;27;28;29;4:0;4:9;58;2;9;8;7;39;49;59m"
+        );
+        check_one(&b, |cmd| {
+            let Command::Rendition(r) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+            assert_eq!(r.attributes().into_iter().collect::<Vec<_>>(), rest);
+        });
+    }
+}

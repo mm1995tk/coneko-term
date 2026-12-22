@@ -455,6 +455,7 @@ mod tests {
     //! 通知の命令のテスト。期待値はバイトのリテラルで書き、テストする側のコードから作らない。
 
     use super::*;
+    use crate::terminal::decode::testing::{decode_all_splits, Ev};
 
     fn chunk_of(data: &[u8]) -> Option<Chunk<'_>> {
         from_osc(data, false).expect("99").chunk()
@@ -636,5 +637,20 @@ mod tests {
             &b"\x1b]99;i=q:p=?;a=focus,report:c=1:o=always,unfocused:p=title,?,xy:s=system:u=0,1,2:w=1\x1b\\"[..]
         );
         assert_eq!(out(|o| write_query_reply(o, "\x07", &s)), b"");
+    }
+
+    /// 通知の命令が、番号・本文・終端を保って届く。
+    #[test]
+    fn notification_osc_is_typed() {
+        let events = decode_all_splits(b"\x1b]99;i=1;hi\x07");
+        let kinds: Vec<(&str, Vec<u8>, bool)> = events
+            .iter()
+            .map(|e| match e {
+                Ev::Notification { data, bell, .. } => ("notification", data.clone(), *bell),
+                Ev::Osc(data, bell) => ("raw", data.clone(), *bell),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(kinds, vec![("notification", b"99;i=1;hi".to_vec(), true)]);
     }
 }

@@ -40,3 +40,27 @@ pub fn from_csi<'a>(
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::terminal::decode::testing::{decode_all_splits, ps, Ev};
+
+    /// 回数の書き方を変えながら REP を続けて送る。省略と 0 は 1 回、
+    /// 複数の値があれば先頭を回数として扱い、元の引数は命令ごとにそのまま残す。
+    #[test]
+    fn count_uses_first_value() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[4294967295b\x1b[;5b"),
+            vec![
+                Ev::Repeat {
+                    count: u32::MAX,
+                    params: ps(&[&[u32::MAX]])
+                },
+                Ev::Repeat {
+                    count: 1,
+                    params: ps(&[&[0], &[5]])
+                },
+            ]
+        );
+    }
+}

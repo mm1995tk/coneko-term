@@ -100,6 +100,8 @@ pub fn write_tab_set(out: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::command::screen::tab;
+    use crate::terminal::decode::testing::{bytes, decode_all_splits, ps, Ev, TabOp};
 
     #[test]
     fn tab_stop_commands() {
@@ -121,5 +123,36 @@ mod tests {
         check(&[&[3], &[1]], All);
         check(&[&[0, 3]], AtCursor);
         check(&[&[0], &[3]], AtCursor);
+    }
+
+    /// タブ消去の命令が、自分の引数をそのまま受け取る。
+    #[test]
+    fn clear_keeps_its_parameters() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[3g"),
+            vec![Ev::Tab {
+                op: TabOp::Clear(tab::Scope::All),
+                params: ps(&[&[3]])
+            }]
+        );
+    }
+
+    /// HTS（`ESC H`）がタブ位置の設定として届く。
+    #[test]
+    fn set_by_escape() {
+        assert_eq!(
+            decode_all_splits(b"\x1bH"),
+            vec![Ev::Tab {
+                op: TabOp::Set,
+                params: vec![]
+            }]
+        );
+    }
+
+    /// タブ位置の消去と設定の書き出し。
+    #[test]
+    fn tab_stops_are_written() {
+        assert_eq!(bytes(tab::write_clear_all_tabs), b"\x1b[3g");
+        assert_eq!(bytes(tab::write_tab_set), b"\x1bH");
     }
 }

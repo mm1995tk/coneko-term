@@ -129,6 +129,9 @@ impl Reply {
 
 #[cfg(test)]
 mod tests {
+    use super::Function as StackFunction;
+    use crate::terminal::decode::testing::{decode_all_splits, Ev};
+
     #[test]
     fn rejects_other_osc_numbers_and_extra_parameters() {
         for data in [&b"30001;x"[..], b"030001", b"30101;", b"3000", b"30002"] {
@@ -145,5 +148,47 @@ mod tests {
         let mut out = b"x".to_vec();
         reply.write(&mut out);
         assert_eq!(out, b"x\x1b[2;10#Q");
+    }
+
+    /// CSI と OSC のどちらで色を保存・復元しても同じ種類の操作になり、元の引数や終端も区別できる。
+    #[test]
+    fn colour_stack_commands() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[#P\x1b[3;1#Q\x1b[2#R\x1b]30001\x07\x1b]30101\x1b\\"),
+            vec![
+                Ev::ColourStackCsi {
+                    function: StackFunction::Push { index: 0 },
+                    params: vec![],
+                },
+                Ev::ColourStackCsi {
+                    function: StackFunction::Pop { index: 3 },
+                    params: vec![vec![3], vec![1]],
+                },
+                Ev::ColourStackCsi {
+                    function: StackFunction::Report,
+                    params: vec![vec![2]],
+                },
+                Ev::ColourStackOsc {
+                    function: StackFunction::Push { index: 0 },
+                    bell: true,
+                },
+                Ev::ColourStackOsc {
+                    function: StackFunction::Pop { index: 0 },
+                    bell: false,
+                },
+            ]
+        );
+    }
+
+    /// 終端だけが色の積み上げの報告（`CSI # R`）と一致しても、印や中間バイトが違えば命令にせず、生の CSI を渡す。
+    #[test]
+    fn other_colour_stack_like_csi_stay_raw() {
+        for input in [&b"\x1b[?#R"[..], b"\x1b[!#R", b"\x1b[#$R", b"\x1b[1R"] {
+            let evs = decode_all_splits(input);
+            assert!(
+                matches!(evs.as_slice(), [Ev::Csi { .. }]),
+                "{input:?}: {evs:?}"
+            );
+        }
     }
 }

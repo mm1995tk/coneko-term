@@ -331,6 +331,7 @@ impl Command<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terminal::decode::testing::{decode_all_splits, ps, raw_csi, Ev};
 
     #[test]
     fn rendition_attributes() {
@@ -389,6 +390,34 @@ mod tests {
                 A::Foreground(Colour::Rgb(4, 5, 6)),
                 A::Background(Colour::Indexed(7)),
             ],
+        );
+    }
+
+    /// RGB の途中の空欄を含むコロン区切りを一つの色として読み、セミコロンの後の斜体は別の属性として渡す。
+    #[test]
+    fn colour_subparameters_and_following_attributes() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[38:2::1:2:3;3m"),
+            vec![Ev::Rendition {
+                attributes: vec![
+                    Attribute::Foreground(Colour::Rgb(1, 2, 3)),
+                    Attribute::Italic
+                ],
+                params: ps(&[&[38, 2, 0, 1, 2, 3], &[3]])
+            }]
+        );
+    }
+
+    /// m で終わっても、印や中間バイトの付いた拡張命令を通常の文字装飾として扱わない。
+    #[test]
+    fn rendition_with_marker_or_intermediate_stays_raw() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[>4m\x1b[1$m\x1b[1!$m"),
+            vec![
+                raw_csi(&[&[4]], b"", Some(b'>'), b'm'),
+                raw_csi(&[&[1]], b"$", None, b'm'),
+                raw_csi(&[&[1]], b"!$", None, b'm'),
+            ]
         );
     }
 }

@@ -119,6 +119,11 @@ pub fn write_keyboard_push(out: &mut Vec<u8>, flags: u32) {
 
 #[cfg(test)]
 mod tests {
+    use crate::codec::command::input::keyboard;
+    use crate::codec::command::screen::cursor;
+    use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, ps, raw_csi, Ev};
+    use crate::terminal::decode::Command;
+
     #[test]
     fn keyboard_flags_reply() {
         let mut out = Vec::new();
@@ -188,5 +193,52 @@ mod tests {
         check(b'?', &[&[5]], Query);
         let invalid = Params::from_groups(&[&[1], &[4]]);
         assert_eq!(super::from_csi(&invalid, b"", Some(b'='), b'u'), None);
+    }
+
+    /// u で終わる CSI を印で振り分ける。
+    /// キーボード操作、未対応の指定、印のないカーソル復元を区別する。
+    #[test]
+    fn keyboard_commands() {
+        use keyboard::Function as F;
+        assert_eq!(
+            decode_all_splits(b"\x1b[>1;2u\x1b[<u\x1b[=5;2u\x1b[?u\x1b[=1;4u\x1b[>1 u\x1b[u"),
+            vec![
+                Ev::Keyboard {
+                    function: F::Push { flags: 1 },
+                    params: ps(&[&[1], &[2]])
+                },
+                Ev::Keyboard {
+                    function: F::Pop { count: 1 },
+                    params: vec![]
+                },
+                Ev::Keyboard {
+                    function: F::Set {
+                        flags: 5,
+                        mode: keyboard::SetMode::Set
+                    },
+                    params: ps(&[&[5], &[2]])
+                },
+                Ev::Keyboard {
+                    function: F::Query,
+                    params: vec![]
+                },
+                raw_csi(&[&[1], &[4]], b"", Some(b'='), b'u'),
+                raw_csi(&[&[1]], b" ", Some(b'>'), b'u'),
+                Ev::Cursor(cursor::Command::RestoreSco),
+            ]
+        );
+    }
+
+    /// キーボードのフラグがスタックへの追加として読み戻せる。
+    #[test]
+    fn keyboard_push() {
+        let b = bytes(|o| keyboard::write_keyboard_push(o, 13));
+        assert_eq!(b, b"\x1b[>13u");
+        check_one(&b, |cmd| {
+            let Command::Keyboard(k) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+            assert_eq!(k.function, keyboard::Function::Push { flags: 13 });
+        });
     }
 }

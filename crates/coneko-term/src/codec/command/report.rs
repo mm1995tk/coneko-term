@@ -209,7 +209,9 @@ impl Reply<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::Query;
     use super::{ModeKind, ModeQuery, PositionForm};
+    use crate::terminal::decode::testing::{decode_all_splits, Ev};
 
     fn written(reply: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
         let mut out = b"x".to_vec();
@@ -283,6 +285,78 @@ mod tests {
         ];
         for (reply, expected) in cases {
             assert_eq!(written(|out| reply.write(out)), expected, "{reply:?}");
+        }
+    }
+
+    fn report(query: Query, params: Vec<Vec<u32>>) -> Ev {
+        Ev::Report { query, params }
+    }
+
+    /// 終端が同じ c でも、印 > の有無で端末属性の一次・二次問い合わせを区別し、元の引数も保持する。
+    #[test]
+    fn device_attributes_queries() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[c\x1b[0c\x1b[0;5c\x1b[>c\x1b[>0c"),
+            vec![
+                report(Query::PrimaryDeviceAttributes, vec![]),
+                report(Query::PrimaryDeviceAttributes, vec![vec![0]]),
+                report(Query::PrimaryDeviceAttributes, vec![vec![0], vec![5]]),
+                report(Query::SecondaryDeviceAttributes, vec![]),
+                report(Query::SecondaryDeviceAttributes, vec![vec![0]]),
+            ]
+        );
+    }
+
+    /// n で終わる問い合わせを、数値と印の組み合わせで端末状態・通常のカーソル位置・拡張カーソル位置に振り分ける。
+    #[test]
+    fn device_status_queries() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[5n\x1b[6n\x1b[6:1n\x1b[?6n"),
+            vec![
+                report(Query::DeviceStatus, vec![vec![5]]),
+                report(Query::CursorPosition(PositionForm::Cpr), vec![vec![6]]),
+                report(Query::CursorPosition(PositionForm::Cpr), vec![vec![6, 1]]),
+                report(Query::CursorPosition(PositionForm::Decxcpr), vec![vec![6]]),
+            ]
+        );
+    }
+
+    /// モード問い合わせの印と番号が欠けると、呼び出し側が別のモードに返答してしまう。
+    /// 省略と最大値も含めて確認する。
+    #[test]
+    fn mode_queries_keep_the_number() {
+        let mode = |kind, number| Query::Mode(ModeQuery { kind, number });
+        assert_eq!(
+            decode_all_splits(b"\x1b[$p\x1b[4$p\x1b[?2004$p\x1b[?4294967295$p"),
+            vec![
+                report(mode(ModeKind::Ansi, 0), vec![]),
+                report(mode(ModeKind::Ansi, 4), vec![vec![4]]),
+                report(mode(ModeKind::Private, 2004), vec![vec![2004]]),
+                report(mode(ModeKind::Private, u32::MAX), vec![vec![u32::MAX]]),
+            ]
+        );
+    }
+
+    /// 終端だけが問い合わせと一致しても、引数や印が未対応なら返答を促す命令にせず、生の CSI を渡す。
+    #[test]
+    fn other_queries_stay_raw() {
+        for input in [
+            &b"\x1b[1c"[..],
+            b"\x1b[>1c",
+            b"\x1b[?c",
+            b"\x1b[0n",
+            b"\x1b[7n",
+            b"\x1b[?5n",
+            b"\x1b[>6n",
+            b"\x1b[?1!$p",
+            b"\x1b[1$$p",
+            b"\x1b[>1$p",
+        ] {
+            let evs = decode_all_splits(input);
+            assert!(
+                matches!(evs.as_slice(), [Ev::Csi { .. }]),
+                "{input:?}: {evs:?}"
+            );
         }
     }
 }
