@@ -4,10 +4,10 @@
 //! 画面に当てる。値の解釈はコーデックで済んでいるので、命令のパラメーターは読まない。
 
 use super::erase_plan;
+use crate::codec::command::screen::erase;
 use crate::screen::Screen;
 use crate::terminal::work_meter::WorkMeter;
 use crate::work;
-use coneko_term_codec::command::screen::erase;
 
 /// ED・EL・ECH。追加のカーソルを消した数を、仕事量（`work`）に数える。
 pub(in crate::terminal) fn erase(

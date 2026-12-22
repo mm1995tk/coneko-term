@@ -19,16 +19,16 @@
 //!   `q=2` はエラーも省く。データとファイルの一覧は省かない。
 //!
 //! 命令の読み方（キー・数・語の読み方）と返事のバイト列の書き方は、コーデック
-//! （`coneko_term_codec::command::transfer::file_transfer`）が受け持つ。ここは、セッションごとの `q` を覚えて返事を省くかを決めることと、
+//! （`crate::codec::command::transfer::file_transfer`）が受け持つ。ここは、セッションごとの `q` を覚えて返事を省くかを決めることと、
 //! base64 を戻してイベントにすることだけをする。PTY からの命令には返事を出さない（返事は全部、呼ぶ側の公開の
 //! メソッドから出る）。
 
 use std::collections::VecDeque;
 
-use coneko_term_codec::command::transfer::file_transfer::{
+use crate::codec::command::transfer::file_transfer::{
     self as codec, Command, Quiet, ReplyStatus, Request, StatusReply,
 };
-pub use coneko_term_codec::command::transfer::file_transfer::{
+pub use crate::codec::command::transfer::file_transfer::{
     FileCompression, FileTransferError, FileTransferListing, FileTransmission, FileType,
 };
 

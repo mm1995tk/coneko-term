@@ -85,9 +85,9 @@ mod budget_tests {
 
     use super::super::budget_inputs::{self as inputs, Case, Dims};
     use super::super::{Event, Terminal};
+    use crate::codec::support::parser::MAX_PARAMS;
     use crate::graphics::{MAX_IMAGES, MAX_VIRTUALS};
     use crate::screen::{MAX_EXTRA_CURSORS, MAX_PLACEMENTS};
-    use coneko_term_codec::support::parser::MAX_PARAMS;
 
     /// テストで使う画面の大きさ。スクロールバックは、速く終わるように既定より短くする。
     const DIMS: [Dims; 3] = [

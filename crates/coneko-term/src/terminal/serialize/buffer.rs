@@ -2,10 +2,10 @@
 //! （折り返し待ちを含む）を書く。
 
 use super::{num, Out};
+use crate::codec::command::screen::cursor;
+use crate::codec::command::screen::{erase, index, scroll, tab};
 use crate::screen::cell::{Attrs, Content};
 use crate::screen::{Buffer, Line};
-use coneko_term_codec::command::screen::cursor;
-use coneko_term_codec::command::screen::{erase, index, scroll, tab};
 
 impl Out {
     /// 1 枚分の画面を書く。`scrollback` が真なら、新しいほうから `max_scrollback` 行の scrollback も。

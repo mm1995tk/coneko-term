@@ -1,9 +1,9 @@
 //! ドロップを受ける側の状態遷移の検査。端末にパケットを書き、`drop_*` のメソッドを呼んで、
 //! 出たバイト列・イベント・`drop_accepting` などの状態を見る。パケットは分けて送らない（`m=1` を含まない）。
 
+use coneko_term::codec::support::base64;
 use coneko_term::terminal::*;
 use coneko_term::Event;
-use coneko_term_codec::support::base64;
 
 /// 端末と、受ける側の操作。
 struct H {

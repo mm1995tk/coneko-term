@@ -7,7 +7,7 @@
 
 use super::protocol::{send, Fail, EINVAL};
 use super::{Graphics, Image, ImageFormat};
-use coneko_term_codec::command::graphics::{
+use crate::codec::command::graphics::{
     AnimationKey, AnimationState, CompositionKey, CompositionMode, FrameKey, Keys, Numbered, Target,
 };
 

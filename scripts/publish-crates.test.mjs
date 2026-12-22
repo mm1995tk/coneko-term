@@ -108,7 +108,7 @@ test("実際の公開対象に本体・コーデック・外部規格の定義�
   assert.doesNotThrow(() => {
     result = cratesToPublish(meta);
   });
-  for (const name of ["coneko-term", "coneko-term-codec", "terminal-control-functions"]) {
+  for (const name of ["coneko-term", "terminal-control-functions"]) {
     assert.ok(result.some((c) => c.name === name), name);
   }
   assert.ok(!result.some((c) => c.name === "coneko-term-wasm"));

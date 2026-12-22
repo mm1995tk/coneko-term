@@ -1,11 +1,11 @@
 //! SGR（`CSI ... m`）の属性を、字の属性（[`Attrs`]）に当てる。
 //!
-//! パラメーターの読み分け（番号・色の指定・下線の形）はコーデック（`coneko_term_codec::command::text::rendition`）が
+//! パラメーターの読み分け（番号・色の指定・下線の形）はコーデック（`crate::codec::command::text::rendition`）が
 //! 受け持つ。ここは読んだ属性 1 つを、セルの属性に当てる。
 
+use crate::codec::command::text::rendition::{self, Attribute, Colour};
 use crate::screen::cell::{AttrFlags, Attrs, Color, UnderlineStyle};
 use crate::screen::Screen;
-use coneko_term_codec::command::text::rendition::{self, Attribute, Colour};
 
 /// SGR。画面のペンだけを書く。
 pub(in crate::terminal) fn rendition(screen: &mut Screen, command: rendition::Command<'_>) {

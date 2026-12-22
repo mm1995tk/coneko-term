@@ -4,10 +4,10 @@
 //! どれも画面だけを書く（BEL は出口だけ）。モードは読むだけ。
 
 use super::cursor::home_cursor;
+use crate::codec::command::screen::{edit, index, scroll, tab};
 use crate::screen::Screen;
 use crate::terminal::outbox::Outbox;
 use crate::terminal::{Event, Modes};
-use coneko_term_codec::command::screen::{edit, index, scroll, tab};
 
 /// IND・NEL・RI と LF・VT・FF。LF・VT・FF で行頭へも動くかは、改行のモード（LNM）で決める。
 pub(in crate::terminal) fn index(screen: &mut Screen, modes: &Modes, command: index::Command) {

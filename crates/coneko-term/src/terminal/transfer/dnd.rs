@@ -36,7 +36,7 @@
 //!   鍵だけを使う。別の `t` のパケットが割り込んだら、途中のものを捨てる。
 //! - 知らない `t`・不正な鍵・不正な数は捨てる。
 //!
-//! パケットの読み方（キー・数・`t` の読み方）とバイト列の書き方は、コーデック（`coneko_term_codec::command::transfer::dnd`）が
+//! パケットの読み方（キー・数・`t` の読み方）とバイト列の書き方は、コーデック（`crate::codec::command::transfer::dnd`）が
 //! 受け持つ。ここは、パケットをまたぐ状態・上限・どの誤りを返すかの判断・イベントだけを持つ。
 //!
 //! 書き出すバイト列は、どのメソッドも引数の `out` に書く。PTY からの入力で出たもの（問い合わせの返事・断り）
@@ -59,12 +59,12 @@ use crate::terminal::outbox::Outbox;
 use crate::terminal::state::Sink;
 use crate::terminal::Event;
 
-use crate::terminal::Terminal;
-use coneko_term_codec::command::transfer::dnd::{self as codec, EventType, Meta, Packet};
-pub use coneko_term_codec::command::transfer::dnd::{
+use crate::codec::command::transfer::dnd::{self as codec, EventType, Meta, Packet};
+pub use crate::codec::command::transfer::dnd::{
     DndError, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
     DragImageFormat, DropForm, DropRequest,
 };
+use crate::terminal::Terminal;
 pub use source::{DragImage, DragOffer};
 
 use source::{DragSource, MAX_PRESENT_BYTES};

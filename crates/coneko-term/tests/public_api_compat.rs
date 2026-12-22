@@ -10,14 +10,14 @@
 //! （`coneko_term::parser`）を外し、今のパスに改めた。振る舞いの期待値は v0.2.5 のまま変えていない。
 
 // 今の公開のパスで名前が引けること（消えたり動いたりするとコンパイルで落ちる）。
-// 低水準のパーサーは本体から再公開しないので、コーデックの crate のパスで引く。
+// 低水準のパーサーは codec の下のパスで引く（Issue #318 で置き場所が変わる）。
+use coneko_term::codec::support::parser::{Parser, Perform};
 use coneko_term::graphics::Image;
 use coneko_term::mouse::{encode, MouseAction, MouseButton, MouseEvent};
 use coneko_term::screen::{Cell, Cursor, Line, Screen};
 use coneko_term::selection::{line_range, text as selected_text, total_rows, word_at, Pos};
 use coneko_term::terminal::{Modes, MouseEncoding, MouseProtocol};
 use coneko_term::{version, Event, Terminal};
-use coneko_term_codec::support::parser::{Parser, Perform};
 
 /// 型の名前が引けることだけを確かめる（使わない名前の警告を避ける）。
 #[allow(dead_code)]

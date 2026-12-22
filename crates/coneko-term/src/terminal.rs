@@ -1,4 +1,4 @@
-//! ターミナル本体。バイト列を受け取り、コーデック（`coneko_term_codec::command::Decoder`）が分けた命令で
+//! ターミナル本体。バイト列を受け取り、コーデック（`crate::codec::command::Decoder`）が分けた命令で
 //! 画面（[`crate::screen`]）を動かす。
 //!
 //! 対応するシーケンスは xterm.js 6.0.0 の対応表で Supported のもののうち、OSC 8（リンク）を
@@ -57,7 +57,7 @@
 //!     （`report.rs`）・出口（`outbox.rs`）・書きかけの持ち越し（`pending.rs`）・仕事量（`work_meter.rs`）・
 //!     画像（`images.rs`）・書き出し（`serialize.rs`）。
 //!   - まとめたモジュールは次の 7 つ。`input`・`transfer`・`shell`・`window` は、コーデックの
-//!     `coneko_term_codec::command` の同じ名前のモジュールに対応する。
+//!     `crate::codec::command` の同じ名前のモジュールに対応する。
 //!
 //!   - `screen_ops`: 画面操作（カーソル・消去・行の操作・追加のカーソル・矩形の領域への属性）。
 //!     画面の状態そのものを持つ [`crate::screen`] に、命令を当てる側。
@@ -113,8 +113,8 @@ pub use transfer::file_transfer::{
 pub use transfer::unhandled::UnhandledReply;
 pub use window::notification::{Actions, Notification, NotificationSupport, When};
 
+use crate::codec::command::Decoder;
 use crate::screen::Screen;
-use coneko_term_codec::command::Decoder;
 #[cfg(test)]
 use outbox::{MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
 use state::State;

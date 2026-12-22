@@ -13,15 +13,15 @@
 //!
 //! 知らない値は捨てて、何も変えない。
 //!
-//! 命令の読み分けと返答のバイト列はコーデック（`coneko_term_codec::command::screen::multi_cursor`）が受け持つ。ここは
+//! 命令の読み分けと返答のバイト列はコーデック（`crate::codec::command::screen::multi_cursor`）が受け持つ。ここは
 //! カーソルを画面のどこに置くかを決め、置いたカーソルと色を持つ。
 
+use crate::codec::command::screen::multi_cursor::{
+    self, Capability, ColourTarget, CursorColour, Function, Shape, Target,
+};
 use crate::screen::{ExtraCursorColor, ExtraCursorShape, Screen};
 use crate::terminal::state::Sink;
 use crate::terminal::work_meter::WorkMeter;
-use coneko_term_codec::command::screen::multi_cursor::{
-    self, Capability, ColourTarget, CursorColour, Function, Shape, Target,
-};
 
 /// 対応の問い合わせに答える項目。
 const SUPPORTED: [Capability; 8] = [

@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
   "crates/terminal-control-functions",
-  "crates/coneko-term-codec",
   "crates/coneko-term",
   "crates/coneko-term-wasm",
 ]
@@ -14,10 +13,8 @@ license = "MIT"
 repository = "https://github.com/mm1995tk/coneko-term"
 
 # ワークスペースの crate どうしの依存は、ここにまとめて書く（各 crate は `<名前>.workspace = true` で参照する）。
-# 公開する crate は path の依存にも版の指定が要る。全部の crate を同じ版で出すので、[workspace.package] の版に完全一致で固定する
-# （コーデックの公開 API は本体のための内部の境界で、パッチの版でも変わりうるため）。
+# 公開する crate は path の依存にも版の指定が要る。全部の crate を同じ版で出すので、[workspace.package] の版に完全一致で固定する。
 # 版は scripts/set-version.sh が [workspace.package] の version と一緒に書き換える（path = を持つ行だけ）。
 [workspace.dependencies]
 terminal-control-functions = { path = "crates/terminal-control-functions", version = "=0.3.0" }
-coneko-term-codec = { path = "crates/coneko-term-codec", version = "=0.3.0" }
 coneko-term = { path = "crates/coneko-term", version = "=0.3.0" }

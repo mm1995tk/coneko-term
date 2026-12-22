@@ -1,20 +1,21 @@
-// crate どうしの依存の向きを検査する（WASM → 本体 → コーデック → 外部規格の定義）。
+// 依存の向きを検査する。crate どうしの向きと、本体の crate（coneko-term）の中のモジュールどうしの向きを見る。
 // nix flake check の crate-deps で回す（flake-packages.nix）。
 //
 // 使い方: node scripts/check-crate-deps.mjs [ワークスペースのルート]
 // ルートを省くとこのリポジトリを見る。違反をすべて標準エラーに 1 行ずつ出して 1 で終わる。違反が無ければ 0 で終わる。
 //
-// `cargo metadata --no-deps` の出力だけを使う。依存を解決しないので、ネットワークも vendoring も要らない。
-//
+// crate どうしの向きは `cargo metadata --no-deps` の出力だけを使う。依存を解決しないので、ネットワークも vendoring も要らない。
 // 依存の種類は区別しない。通常・開発用（dev）・ビルド用（build）・条件付き（[target.'cfg(...)'.dependencies]）・
 // feature で入るもの（optional）は、どれも禁止の対象にする。
 //   - 開発用: cargo は開発用の依存の循環を許すので、逆向きの依存がビルドを通ったまま入り込める。
-//     本体のテストが規格定義の定数を使うと、固定のバイト列で規格値を確かめるテストが誤りを検出できなくなる。
 //   - ビルド用: build.rs を通して、依存先から生成したコードが入る。
 //   - 条件付き・optional: どれかの target や feature ではビルドに入る。
-//
 // 依存先は package の本当の名前（メタデータの name）で見て、別名（rename）は見ない。出どころ（path・crates.io・git）も区別しない。
+//
+// モジュールどうしの向きは、本体の crate のソースを読んで見る（Issue #318）。crate を分けていたころは crate の境界が守っていた
+// 「変換の側は端末の状態を知らない」を、ここで守る。コメントと文字列の中は見ない。
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,10 +26,30 @@ import { fileURLToPath } from "node:url";
 const RULES = [
   // 外部規格の定義: no_std で、ほかの crate に依存しない
   { from: "terminal-control-functions", forbid: "any", transitive: true },
-  // コーデック: 端末本体・WASM に依存しない
-  { from: "coneko-term-codec", forbid: ["coneko-term", "coneko-term-wasm"], transitive: true },
-  // 端末本体: 規格定義はコーデックが再公開したものを使い、直接は依存しない（コーデック経由は許す）
-  { from: "coneko-term", forbid: ["terminal-control-functions"], transitive: false },
+];
+
+// 本体の crate の場所（ワークスペースのルートから）
+const CORE = "crates/coneko-term";
+
+// 本体の中のモジュールの規則。module は src の直下のモジュールの名前。
+// そのモジュール（src/<module>.rs と src/<module>/ の下）が `crate::` で使ってよいのは、mayUse に挙げた直下のモジュールだけにする。
+// `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
+const MODULE_RULES = [
+  // 変換（コーデック）: 端末の状態（terminal・screen など）を使わない。外部規格の定義は使ってよい
+  { module: "codec", mayUse: ["codec"] },
+];
+
+// 変換の関数（from_*・write_*）が引数に取ってはいけない、端末の状態の型。
+// 変換はバイト列と命令の型だけで書く。メソッドの self と、#[cfg(test)] の mod の中は見ない
+const STATE_TYPES = ["State", "Screen", "Terminal", "Buffer"];
+
+// 結合テスト（tests/）は外部規格の定義を使わない。規格の値は固定のバイト列で書く
+// （規格の定義の定数を使うと、規格の値を確かめるテストが定義の誤りを見つけられない）。
+// TESTS_MAY_USE_SPEC は、そのうえで使ってよい場所（tests/ からの相対のパス。/ で終わるものはその下全部）。
+const TESTS_MAY_USE_SPEC = [
+  // もとの coneko-term-codec の結合テスト。命令の型の欄が規格の定義の型なので、それを名前で引いている。
+  // 機能ごとにまとめ直す PR（Issue #318 の 3〜9 番目）で、公開 API の結合テストか実装の横の単体テストへ移して消す
+  "codec_command/",
 ];
 
 function metadata(root) {
@@ -52,7 +73,7 @@ function describe(dep) {
 /**
  * `cargo metadata --format-version 1`（--no-deps でよい）の出力を RULES と突き合わせ、違反を説明する文字列の配列を返す。
  * 違反が無ければ空の配列。規則に出てくる crate がワークスペースに無いときも、1 件の違反として返す。
- * 各文字列は経路と最後の依存の種類（例: `coneko-term-codec -> coneko-term (dev): 禁止した依存`）。
+ * 各文字列は経路と最後の依存の種類（例: `terminal-control-functions -> memchr (dev): 禁止した依存`）。
  * @param {{ packages: Array<{ name: string, manifest_path: string, dependencies: Array<{ name: string, path?: string | null, kind: string | null, target: string | null, optional: boolean, rename: string | null }> }> }} meta
  *   JSON を読んだもの。dependencies の各要素は cargo metadata の依存の項目
  * @returns {string[]}
@@ -95,10 +116,196 @@ export function check(meta) {
   return errors;
 }
 
+/**
+ * Rust のソースから、コメントと文字列・文字のリテラルの中身を空白に置き換えたものを返す。改行は残すので、行の番号は変わらない。
+ * ライフタイム（`'a`）は文字のリテラルと見なさない。
+ * @param {string} src
+ * @returns {string}
+ */
+export function stripCommentsAndStrings(src) {
+  let out = "";
+  let i = 0;
+  const blank = (s) => s.replace(/[^\n]/g, " ");
+  while (i < src.length) {
+    const c = src[i];
+    const head = src.slice(i, i + 64);
+    const raw = /^(b?r)(#*)"/.exec(head);
+    if (head.startsWith("//")) {
+      const end = src.indexOf("\n", i);
+      const stop = end < 0 ? src.length : end;
+      out += blank(src.slice(i, stop));
+      i = stop;
+    } else if (head.startsWith("/*")) {
+      // ブロックコメントは入れ子になる
+      let depth = 0;
+      let j = i;
+      while (j < src.length) {
+        if (src.startsWith("/*", j)) {
+          depth++;
+          j += 2;
+        } else if (src.startsWith("*/", j)) {
+          depth--;
+          j += 2;
+          if (depth === 0) break;
+        } else j++;
+      }
+      out += blank(src.slice(i, j));
+      i = j;
+    } else if (raw && !/\w/.test(src[i - 1] ?? "")) {
+      // 生の文字列（r"..."・r#"..."#・br"..."）
+      const close = `"${raw[2]}`;
+      const end = src.indexOf(close, i + raw[0].length);
+      const stop = end < 0 ? src.length : end + close.length;
+      out += blank(src.slice(i, stop));
+      i = stop;
+    } else if (c === '"') {
+      // b"..." の b はそのまま残る（識別子の一部と見なされても害はない）
+      let j = i + 1;
+      while (j < src.length && src[j] !== '"') j += src[j] === "\\" ? 2 : 1;
+      out += blank(src.slice(i, j + 1));
+      i = j + 1;
+    } else if (c === "'") {
+      // 文字のリテラル（'x'・'\n'・'\u{..}'）なら飛ばす。ライフタイムはそのまま残す
+      const m = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/u.exec(head);
+      if (m) {
+        out += blank(m[0]);
+        i += m[0].length;
+      } else {
+        out += c;
+        i++;
+      }
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+// i の位置の `{` に対応する `}` の次の位置を返す（コメントと文字列を除いたソースで使う）
+function closingBrace(code, i) {
+  let depth = 0;
+  for (let j = i; j < code.length; j++) {
+    if (code[j] === "{") depth++;
+    else if (code[j] === "}" && --depth === 0) return j + 1;
+  }
+  return code.length;
+}
+
+// #[cfg(test)] を付けた mod の中身を空白に置き換える（改行は残す）
+function blankTestModules(code) {
+  const re = /#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/g;
+  let out = code;
+  for (let m; (m = re.exec(code)); ) {
+    const open = m.index + m[0].length - 1;
+    const end = closingBrace(code, open);
+    out = out.slice(0, open) + out.slice(open, end).replace(/[^\n]/g, " ") + out.slice(end);
+    re.lastIndex = end;
+  }
+  return out;
+}
+
+function lineOf(code, index) {
+  let n = 1;
+  for (let i = 0; i < index; i++) if (code[i] === "\n") n++;
+  return n;
+}
+
+function rustFiles(dir) {
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...rustFiles(p));
+    else if (entry.name.endsWith(".rs")) out.push(p);
+  }
+  return out.sort();
+}
+
+// src からの相対のパス（例: codec/command/screen.rs）から、モジュールの深さ（3）を出す
+function moduleDepth(rel) {
+  const parts = rel.replace(/\.rs$/, "").split("/");
+  if (parts[parts.length - 1] === "mod") parts.pop();
+  return parts.length;
+}
+
+/**
+ * 本体の crate のソースを MODULE_RULES・STATE_TYPES・TESTS_MAY_USE_SPEC と突き合わせ、違反を説明する文字列の配列を返す。
+ * 違反が無ければ空の配列。規則に出てくるモジュールが無いときも、1 件の違反として返す。
+ * 各文字列は場所と理由（例: `crates/coneko-term/src/codec/command.rs:12: crate::terminal を使っている（codec は codec だけを使う）`）。
+ * @param {string} root ワークスペースのルート
+ * @returns {string[]}
+ */
+export function checkModules(root) {
+  const errors = [];
+  const src = path.join(root, CORE, "src");
+  const slash = (p) => p.split(path.sep).join("/");
+  const where = (file, code, index) => `${slash(path.relative(root, file))}:${lineOf(code, index)}`;
+
+  for (const rule of MODULE_RULES) {
+    const top = path.join(src, `${rule.module}.rs`);
+    const files = [...(fs.existsSync(top) ? [top] : []), ...rustFiles(path.join(src, rule.module))];
+    if (files.length === 0) {
+      // モジュールの名前を変えたときに、検査が黙って空振りしないようにする
+      errors.push(`${CORE}/src/${rule.module}: 無い（scripts/check-crate-deps.mjs の規則を直す）`);
+      continue;
+    }
+    const allowed = rule.mayUse.join("・");
+    for (const file of files) {
+      const code = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
+      const depth = moduleDepth(slash(path.relative(src, file)));
+      for (const m of code.matchAll(/\bcrate::(\{|\w+)/g)) {
+        if (m[1] === "{") {
+          errors.push(
+            `${where(file, code, m.index)}: crate::{...} でまとめて使っている（${rule.module} は ${allowed} だけを使う。crate::<モジュール>:: と書く）`,
+          );
+        } else if (!rule.mayUse.includes(m[1])) {
+          errors.push(`${where(file, code, m.index)}: crate::${m[1]} を使っている（${rule.module} は ${allowed} だけを使う）`);
+        }
+      }
+      // super:: を depth 回たどると crate の根に着く（ファイルの中の mod の中では 1 段ずつ深くなるが、そこは数えない）
+      for (const m of code.matchAll(/\b(?:super::)+/g)) {
+        if (m[0].length / "super::".length >= depth) {
+          errors.push(`${where(file, code, m.index)}: super:: で ${rule.module} の外へ出ている（crate::<モジュール>:: と書く）`);
+        }
+      }
+    }
+  }
+
+  for (const file of rustFiles(src)) {
+    const code = blankTestModules(stripCommentsAndStrings(fs.readFileSync(file, "utf8")));
+    for (const m of code.matchAll(/\bfn\s+((?:from|write)_\w*)\s*(?:<[^{(]*?>)?\s*\(/g)) {
+      const open = m.index + m[0].length - 1;
+      let depth = 0;
+      let end = open;
+      for (; end < code.length; end++) {
+        if (code[end] === "(") depth++;
+        else if (code[end] === ")" && --depth === 0) break;
+      }
+      const params = code.slice(open + 1, end);
+      const found = STATE_TYPES.filter((t) => new RegExp(`\\b${t}\\b`).test(params));
+      if (found.length > 0) {
+        errors.push(`${where(file, code, m.index)}: 変換の関数 ${m[1]} が端末の状態（${found.join("・")}）を引数に取っている`);
+      }
+    }
+  }
+
+  const tests = path.join(root, CORE, "tests");
+  for (const file of rustFiles(tests)) {
+    const rel = slash(path.relative(tests, file));
+    if (TESTS_MAY_USE_SPEC.some((p) => (p.endsWith("/") ? rel.startsWith(p) : rel === p))) continue;
+    const code = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
+    for (const m of code.matchAll(/\bterminal_control_functions\b/g)) {
+      errors.push(`${where(file, code, m.index)}: 結合テストが外部規格の定義を使っている（規格の値は固定のバイト列で書く）`);
+    }
+  }
+  return errors;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = path.resolve(process.argv[2] ?? path.join(path.dirname(fileURLToPath(import.meta.url)), ".."));
-  const errors = check(metadata(root));
+  const errors = [...check(metadata(root)), ...checkModules(root)];
   for (const e of errors) console.error(`error: ${e}`);
   if (errors.length > 0) process.exit(1);
-  console.log("crate の依存の向き: 違反なし");
+  console.log("依存の向き: 違反なし");
 }

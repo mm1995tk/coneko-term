@@ -18,15 +18,8 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 name = "coneko-term"
 version = "0.3.0"
 dependencies = [
- "coneko-term-codec",
- "unicode-width",
-]
-
-[[package]]
-name = "coneko-term-codec"
-version = "0.3.0"
-dependencies = [
  "terminal-control-functions",
+ "unicode-width",
 ]
 
 [[package]]

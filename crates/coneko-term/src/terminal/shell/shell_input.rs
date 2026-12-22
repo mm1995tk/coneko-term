@@ -3,7 +3,7 @@
 //! 印を受け取って状態を進め、画面の行に付ける印（[`LineMark`]）を返す。画面には触らないので、
 //! 画面を用意せずに確かめられる。印を行に付けるのは呼ぶ側（[`crate::terminal::text::text_writer`] と OSC 133 の処理）。
 
-use coneko_term_codec::command::shell::prompt::PromptMark;
+use crate::codec::command::shell::prompt::PromptMark;
 
 /// 画面の行に付ける印。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,7 +71,7 @@ mod tests {
     //! シェルの入力の状態（`ShellInput`）の動き。端末や画面を作らずに確かめる。
 
     use super::super::shell_input::{LineMark, ShellInput};
-    use coneko_term_codec::command::shell::prompt::PromptMark;
+    use crate::codec::command::shell::prompt::PromptMark;
 
     #[test]
     fn default_is_not_taking_input() {

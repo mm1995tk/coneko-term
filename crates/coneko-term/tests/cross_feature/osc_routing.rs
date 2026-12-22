@@ -3,7 +3,7 @@
 //!
 //! 入口が知らない番号を捨てること、登録した番号は各機能に渡さずに転送すること、返答の終端を各機能が
 //! 要求に合わせることは、どれか 1 つの機能の型だけでは確かめられない。1 つの OSC の読み方と返答のバイト列は、
-//! `coneko_term_codec::command` の `window::title`・`window::pointer_shape`・`text::text_sizing`・
+//! `coneko_term::codec::command` の `window::title`・`window::pointer_shape`・`text::text_sizing`・
 //! `shell::program_status` のテストが確かめる。
 
 use super::*;
