@@ -139,6 +139,7 @@ pub struct Command<'a> {
 
 impl<'a> Command<'a> {
     /// OSC の種類。
+    #[cfg(test)]
     pub fn function(self) -> Function {
         self.function
     }

@@ -70,18 +70,6 @@ pub enum Extent {
     Rectangle,
 }
 
-impl Function<'_> {
-    /// この操作のキー（印・中間バイト・終端バイト）。
-    #[allow(dead_code)] // #318: 使い道を最後の PR で決める
-    pub(in crate::terminal) const fn key(self) -> CsiKey {
-        match self {
-            Function::Change { .. } => ControlSequence::Deccara.key(),
-            Function::Reverse { .. } => ControlSequence::Decrara.key(),
-            Function::SelectExtent(_) => ControlSequence::Decsace.key(),
-        }
-    }
-}
-
 /// 範囲の 4 つのパラメーター。
 const AREA_PARAMS: usize = 4;
 

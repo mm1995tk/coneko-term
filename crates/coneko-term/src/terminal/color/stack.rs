@@ -53,6 +53,7 @@ pub enum Syntax<'a> {
 
 impl Function {
     /// CSI の形のキー（印・中間バイト・終端バイト）。
+    #[cfg(test)]
     pub const fn csi_key(self) -> CsiKey {
         match self {
             Function::Push { .. } => ControlSequence::Xtpushcolors.key(),

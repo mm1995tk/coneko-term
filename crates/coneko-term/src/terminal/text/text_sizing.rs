@@ -79,6 +79,7 @@ impl<'a> Command<'a> {
     }
 
     /// OSC の終わり。
+    #[cfg(test)]
     pub fn terminator(self) -> Terminator {
         self.terminator
     }

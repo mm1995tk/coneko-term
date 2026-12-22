@@ -64,11 +64,13 @@ pub struct ModeList<'a> {
 
 impl<'a> ModeList<'a> {
     /// 名前空間。
+    #[cfg(test)]
     pub fn kind(self) -> Kind {
         self.kind
     }
 
     /// 書かれたままのパラメーター（元の構文に戻すため）。
+    #[cfg(test)]
     pub fn params(self) -> &'a Params {
         self.params
     }
@@ -99,41 +101,6 @@ impl Iterator for ModeListIter<'_> {
     fn next(&mut self) -> Option<Mode> {
         let p = self.params.next()?;
         Some(Mode::from_number(self.kind, p[0]))
-    }
-}
-
-impl Command<'_> {
-    /// CSI の形のキー（印・中間バイト・終端バイト）。ESC の形（[`Command::Keypad`]）は `None`。
-    pub const fn csi_key(self) -> Option<CsiKey> {
-        Some(match self {
-            Command::Set(ModeList {
-                kind: Kind::Ansi, ..
-            }) => ecma48::ControlSequence::Sm.key(),
-            Command::Set(ModeList {
-                kind: Kind::Private,
-                ..
-            }) => dec::ControlSequence::Decset.key(),
-            Command::Reset(ModeList {
-                kind: Kind::Ansi, ..
-            }) => ecma48::ControlSequence::Rm.key(),
-            Command::Reset(ModeList {
-                kind: Kind::Private,
-                ..
-            }) => dec::ControlSequence::Decrst.key(),
-            Command::Save(_) => xterm::ControlSequence::Xtsave.key(),
-            Command::Restore(_) => xterm::ControlSequence::Xtrestore.key(),
-            Command::Keypad(_) => return None,
-        })
-    }
-}
-
-impl Keypad {
-    /// ESC の形の終端バイト。
-    pub const fn final_byte(self) -> u8 {
-        match self {
-            Keypad::Application => EscFinal::Deckpam as u8,
-            Keypad::Numeric => EscFinal::Deckpnm as u8,
-        }
     }
 }
 

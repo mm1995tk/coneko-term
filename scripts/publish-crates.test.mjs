@@ -96,7 +96,7 @@ test("publish = false の末尾にコメントがあっても行ごと消す", (
 });
 
 // 実際のワークスペースもオフラインで調べる。
-test("実際の公開対象に本体・コーデック・外部規格の定義が含まれ、WASM は含まれない", () => {
+test("実際の公開対象に本体・外部規格の定義が含まれ、WASM は含まれない", () => {
   const meta = JSON.parse(
     execFileSync("cargo", ["metadata", "--no-deps", "--offline", "--format-version", "1"], {
       cwd: repo,

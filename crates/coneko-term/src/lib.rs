@@ -45,8 +45,6 @@
 //! 低水準のパーサーは [`vt::parser`] にある。
 #![warn(missing_docs)]
 
-pub mod codec;
-
 pub mod vt;
 
 pub mod screen;

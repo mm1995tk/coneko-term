@@ -108,7 +108,7 @@ pub enum EditFunction {
 
 impl EditFunction {
     /// この操作のキー（終端バイト）。
-    #[allow(dead_code)] // #318: 使い道を最後の PR で決める
+    #[cfg(test)]
     pub(in crate::terminal) const fn key(self) -> CsiKey {
         match self {
             EditFunction::InsertCharacters(_) => ControlSequence::Ich.key(),
@@ -179,7 +179,7 @@ pub struct Region {
 
 impl ScrollFunction {
     /// この操作のキー（印・中間バイト・終端バイト）。
-    #[allow(dead_code)] // #318: 使い道を最後の PR で決める
+    #[cfg(test)]
     pub(in crate::terminal) const fn key(self) -> CsiKey {
         match self {
             ScrollFunction::Up(_) => ecma48::ControlSequence::Su.key(),

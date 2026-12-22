@@ -11,11 +11,12 @@
 //!   通すためにここに置く。
 //! - `Terminal` の公開メソッドから型へのつなぎを、一通りの流れで確かめるもの。
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use coneko_term::terminal::{
     DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragOffer,
     DropForm, DropRequest,
 };
-use coneko_term::vt::base64;
 use coneko_term::{Event, Terminal};
 
 #[path = "dnd/source.rs"]
@@ -47,7 +48,7 @@ fn dnd(t: &mut Terminal) -> Vec<DndEvent> {
 }
 
 fn b64(s: &[u8]) -> String {
-    base64::encode(s)
+    BASE64.encode(s)
 }
 
 fn loc(x: i32, y: i32) -> DndLocation {
@@ -128,7 +129,7 @@ fn another_kind_interrupting_a_chunked_transfer_drops_it() {
         .all(|e| !format!("{e:?}").contains("text/plain")));
 }
 
-// 知らない `t`・読めないパケットを捨てることは、コーデックと共通側の振り分けが受け持つ。
+// 知らない `t`・読めないパケットを捨てることは、パケットの読み取りと共通側の振り分けが受け持つ。
 #[test]
 fn unknown_and_invalid_packets_are_dropped() {
     let mut t = term();

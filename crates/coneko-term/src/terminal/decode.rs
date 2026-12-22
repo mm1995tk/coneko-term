@@ -197,6 +197,7 @@ impl Decoder {
     }
 
     /// OSC・DCS・APC の中身の長さの上限を決めて作る。
+    #[cfg(test)]
     pub fn with_max_string_len(max_string_len: usize) -> Self {
         Decoder {
             parser: Parser::with_max_string_len(max_string_len),
@@ -204,6 +205,7 @@ impl Decoder {
     }
 
     /// バイト列を読み、分けた命令を `handler` に渡す。
+    #[cfg(test)]
     pub fn advance<H: Handler>(&mut self, handler: &mut H, bytes: &[u8]) {
         self.parser.advance(Bridge::from_mut(handler), bytes);
     }
@@ -453,7 +455,7 @@ fn apc(data: &[u8]) -> Command<'_> {
     Command::Raw(Raw::Apc { data })
 }
 
-/// テストで共有する、命令の記録役と入力。各機能のテスト（`crate::codec::command` の下）と、このモジュールのテストで使う。
+/// テストで共有する、命令の記録役と入力。各機能のファイルの単体テストと、このモジュールのテストで使う。
 ///
 /// アプリが送ったバイト列を [`Decoder`] に渡し、[`Handler`] に届く命令の種類・順序・引数を、比べられる形（[`testing::Ev`]）で残す。
 /// たとえば `CSI 2 J` が画面消去に振り分けられるところまでを扱う。画面の更新は端末本体のテストで扱う。

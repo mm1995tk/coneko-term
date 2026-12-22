@@ -13,7 +13,7 @@
 // 依存先は package の本当の名前（メタデータの name）で見て、別名（rename）は見ない。出どころ（path・crates.io・git）も区別しない。
 //
 // モジュールどうしの向きは、本体の crate のソースを読んで見る（Issue #318）。crate を分けていたころは crate の境界が守っていた
-// 「変換の側は端末の状態を知らない」を、ここで守る。コメントと文字列の中は見ない。
+// 「VT の構文は端末を知らない」「変換は端末の状態を知らない」を、ここで守る。コメントと文字列の中は見ない。
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -38,9 +38,6 @@ const CORE = "crates/coneko-term";
 const MODULE_RULES = [
   // VT の構文（パーサー・Base64・共通の構文部品）: 端末の機能のモジュールを使わない。外部規格の定義は使ってよい
   { module: "vt", mayUse: ["vt"] },
-  // 変換（コーデック）: 端末の状態（terminal・screen など）を使わない。外部規格の定義は使ってよい
-  // #318 の途中: 機能を移し終えるまで、残った codec は移した先の型を使う
-  { module: "codec", mayUse: ["codec", "vt", "terminal"] },
 ];
 
 // 変換の関数（from_*・write_*）が引数に取ってはいけない、端末の状態の型。
@@ -221,7 +218,7 @@ function rustFiles(dir) {
   return out.sort();
 }
 
-// src からの相対のパス（例: codec/command/screen.rs）から、モジュールの深さ（3）を出す
+// src からの相対のパス（例: terminal/screen_ops/cursor.rs）から、モジュールの深さ（3）を出す
 function moduleDepth(rel) {
   const parts = rel.replace(/\.rs$/, "").split("/");
   if (parts[parts.length - 1] === "mod") parts.pop();
@@ -231,7 +228,7 @@ function moduleDepth(rel) {
 /**
  * 本体の crate のソースを MODULE_RULES・STATE_TYPES と突き合わせ、結合テストが外部規格の定義を使っていないかも見て、違反を説明する文字列の配列を返す。
  * 違反が無ければ空の配列。規則に出てくるモジュールが無いときも、1 件の違反として返す。
- * 各文字列は場所と理由（例: `crates/coneko-term/src/codec/command.rs:12: crate::terminal を使っている（codec は codec だけを使う）`）。
+ * 各文字列は場所と理由（例: `crates/coneko-term/src/vt/osc.rs:12: crate::terminal を使っている（vt は vt だけを使う）`）。
  * @param {string} root ワークスペースのルート
  * @returns {string[]}
  */

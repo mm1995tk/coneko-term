@@ -133,7 +133,7 @@ test("規格定義 → 本体", () => {
   assertFails(dir, "terminal-control-functions -> coneko-term");
 });
 
-// 本体は規格定義に直接依存してよい（コーデックを本体へまとめたため。Issue #318）
+// 本体は規格定義に直接依存してよい（変換の crate を本体へまとめたため。Issue #318）
 test("本体 → 規格定義 は通る", () => {
   const dir = workspace();
   const core = fs.readFileSync(path.join(dir, CORE, "Cargo.toml"), "utf8");
@@ -141,62 +141,33 @@ test("本体 → 規格定義 は通る", () => {
   assertPasses(dir);
 });
 
-// 本体の中のモジュール: 変換（codec）は端末の状態のモジュールを使わない
-// codec の中に試しのファイルを足して調べる（4 段目: codec::command::probe::extra）
-const CODEC_FILE = "src/codec/command/probe/extra.rs";
-const CODEC_AT = `${CORE}/${CODEC_FILE}:`;
+// 本体の中のモジュール: VT の構文（vt）は端末の機能のモジュールを使わない
+// vt の中に試しのファイルを足して調べる（3 段目: vt::probe::extra）
+const VT_FILE = "src/vt/probe/extra.rs";
+const VT_AT = `${CORE}/${VT_FILE}:`;
 
-// #318 の途中: 機能を移し終えるまで codec は crate::terminal を使ってよいので、端末のほかのモジュールで確かめる
-test("変換 → 端末（crate::keyboard）", () => {
+test("vt → 端末（crate::terminal、今あるファイル）", () => {
   const dir = workspace();
-  writeCore(dir, CODEC_FILE, "\nuse crate::keyboard::KeyEvent;\n");
-  assertModuleFails(dir, CODEC_AT, "crate::keyboard を使っている");
+  appendCore(dir, "src/vt/sequence.rs", "\nuse crate::terminal::Terminal;\n");
+  assertModuleFails(dir, `${CORE}/src/vt/sequence.rs:`, "crate::terminal を使っている");
 });
 
-test("変換 → 画面（crate::screen、関数の中）", () => {
+test("vt → キー入力（crate::keyboard）", () => {
   const dir = workspace();
-  writeCore(dir, CODEC_FILE, "\nfn f() -> usize { crate::screen::Screen::new(1, 1).rows() }\n");
-  assertModuleFails(dir, CODEC_AT, "crate::screen を使っている");
+  writeCore(dir, VT_FILE, "\nuse crate::keyboard::KeyEvent;\n");
+  assertModuleFails(dir, VT_AT, "crate::keyboard を使っている");
 });
 
-test("変換 → crate::{...} のまとめた書き方", () => {
+test("vt → 画面（crate::screen、関数の中）", () => {
   const dir = workspace();
-  writeCore(dir, CODEC_FILE, "\nuse crate::{codec, keyboard};\n");
-  assertModuleFails(dir, CODEC_AT, "crate::{...}");
+  writeCore(dir, VT_FILE, "\nfn f() -> usize { crate::screen::Screen::new(1, 1).rows() }\n");
+  assertModuleFails(dir, VT_AT, "crate::screen を使っている");
 });
 
-test("変換 → super:: で codec の外へ", () => {
+test("vt → crate::{...} のまとめた書き方", () => {
   const dir = workspace();
-  // codec/command/probe/extra.rs は 4 段目なので、super:: を 4 回たどると crate の根に着く
-  writeCore(dir, CODEC_FILE, "\nuse super::super::super::super::terminal;\n");
-  assertModuleFails(dir, CODEC_AT, "super:: で codec の外へ出ている");
-});
-
-test("変換 → codec の中・コメント・文字列 は通る", () => {
-  const dir = workspace();
-  writeCore(
-    dir,
-    CODEC_FILE,
-    '\n// crate::terminal\n/* crate::screen /* 入れ子 */ crate::screen */\nconst _S: &str = "crate::terminal";\nconst _R: &str = r#"crate::screen "x""#;\nconst _C: char = \'"\';\nuse super::super::super::mode as _mode;\nuse crate::codec::command as _command;\n',
-  );
-  assertPasses(dir);
-});
-
-test("変換 → vt と #[cfg(test)] の mod の中の端末 は通る", () => {
-  const dir = workspace();
-  writeCore(
-    dir,
-    CODEC_FILE,
-    "\nuse crate::vt::parser::Params;\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::Decoder;\n}\n",
-  );
-  assertPasses(dir);
-});
-
-// VT の構文: 端末の機能のモジュール（codec を含む）を使わない
-test("vt → 変換（crate::codec）", () => {
-  const dir = workspace();
-  appendCore(dir, "src/vt/sequence.rs", "\nuse crate::codec::command::mode;\n");
-  assertModuleFails(dir, `${CORE}/src/vt/sequence.rs:`, "crate::codec を使っている");
+  writeCore(dir, VT_FILE, "\nuse crate::{vt, keyboard};\n");
+  assertModuleFails(dir, VT_AT, "crate::{...}");
 });
 
 test("vt → 端末（super:: で上がる）", () => {
@@ -205,15 +176,42 @@ test("vt → 端末（super:: で上がる）", () => {
   assertModuleFails(dir, `${CORE}/src/vt/sequence.rs:`, "super:: で vt の外へ出ている");
 });
 
-test("規則に出てくるモジュール（codec）が無ければ失敗する", () => {
+test("vt → super:: で vt の外へ（深いファイルから）", () => {
   const dir = workspace();
-  fs.rmSync(path.join(dir, CORE, "src", "codec"), { recursive: true });
-  fs.rmSync(path.join(dir, CORE, "src", "codec.rs"));
-  assertModuleFails(dir, `${CORE}/src/codec:`, "無い");
+  // vt/probe/extra.rs は 3 段目なので、super:: を 3 回たどると crate の根に着く
+  writeCore(dir, VT_FILE, "\nuse super::super::super::terminal;\n");
+  assertModuleFails(dir, VT_AT, "super:: で vt の外へ出ている");
+});
+
+test("vt → vt の中・コメント・文字列 は通る", () => {
+  const dir = workspace();
+  writeCore(
+    dir,
+    VT_FILE,
+    '\n// crate::terminal\n/* crate::screen /* 入れ子 */ crate::screen */\nconst _S: &str = "crate::terminal";\nconst _R: &str = r#"crate::screen "x""#;\nconst _C: char = \'"\';\nuse super::super::sequence as _sequence;\nuse crate::vt::parser as _parser;\n',
+  );
+  assertPasses(dir);
+});
+
+test("vt → #[cfg(test)] の mod の中の端末 は通る", () => {
+  const dir = workspace();
+  writeCore(
+    dir,
+    VT_FILE,
+    "\nuse crate::vt::parser::Params;\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::Decoder;\n}\n",
+  );
+  assertPasses(dir);
+});
+
+test("規則に出てくるモジュール（vt）が無ければ失敗する", () => {
+  const dir = workspace();
+  fs.rmSync(path.join(dir, CORE, "src", "vt"), { recursive: true });
+  fs.rmSync(path.join(dir, CORE, "src", "vt.rs"));
+  assertModuleFails(dir, `${CORE}/src/vt:`, "無い");
 });
 
 // 変換の関数は端末の状態を引数に取らない
-test("変換の関数 → 端末の状態を引数に取る（codec の外でも）", () => {
+test("変換の関数 → 端末の状態を引数に取る", () => {
   const dir = workspace();
   writeCore(dir, "src/terminal/extra.rs", "pub fn write_title(out: &mut Vec<u8>, state: &State) {}\n");
   assertModuleFails(dir, `${CORE}/src/terminal/extra.rs:1:`, "write_title が端末の状態（State）");

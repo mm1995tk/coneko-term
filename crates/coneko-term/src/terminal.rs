@@ -1,4 +1,4 @@
-//! ターミナル本体。バイト列を受け取り、コーデック（`crate::terminal::decode::Decoder`）が分けた命令で
+//! ターミナル本体。バイト列を受け取り、命令の読み取り（`decode.rs` の `Decoder`）が分けた命令で
 //! 画面（[`crate::screen`]）を動かす。
 //!
 //! 対応するシーケンスは xterm.js 6.0.0 の対応表で Supported のもののうち、OSC 8（リンク）を
@@ -49,15 +49,16 @@
 //!   `input/mouse_report.rs`、プログラムの状態は `shell/program_status.rs`、色は `color/color_control.rs`。
 //! - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。どの機能の状態も、端末本体が
 //!   `State` の項目として持つ。
-//! - `dispatch.rs`: コーデックの命令を 1 つずつ受け取り、仕事量を足し、OSC なら呼ぶ側への転送を確かめ、
+//! - `decode.rs`: バイト列を各機能の命令の型に分ける（`Command`・`Decoder`）。パーサーは [`crate::vt::parser`]、
+//!   命令の型と読み取り（`from_*`）は各機能のファイルが持ち、ここはそれを呼んで 1 つの `Command` にまとめる。
+//! - `dispatch.rs`: `decode.rs` が分けた命令を 1 つずつ受け取り、仕事量を足し、OSC なら呼ぶ側への転送を確かめ、
 //!   読み書きする状態の項目だけを借りて個別の操作を呼ぶ。
-//! - 機能ごとのファイルと、機能ごとにまとめたモジュール: 個別の操作。`State` 全体ではなく、引数の型に
-//!   並べた項目だけを読み書きする。
+//! - 機能ごとのファイルと、機能ごとにまとめたモジュール: 命令の型と読み取り（`from_*`）・書き出し（`write_*`）、
+//!   個別の操作。操作は `State` 全体ではなく、引数の型に並べた項目だけを読み書きする。
 //!   - 機能をまたぐ処理は、この直下のファイルに置く。モード（`modes.rs`）・問い合わせへの返事
 //!     （`report.rs`）・出口（`outbox.rs`）・書きかけの持ち越し（`pending.rs`）・仕事量（`work_meter.rs`）・
 //!     画像（`images.rs`）・書き出し（`serialize.rs`）。
-//!   - まとめたモジュールは次の 7 つ。`input`・`transfer`・`shell`・`window` は、コーデックの
-//!     `crate::codec::command` の同じ名前のモジュールに対応する。
+//!   - まとめたモジュールは次の 7 つ。
 //!
 //!   - `screen_ops`: 画面操作（カーソル・消去・行の操作・追加のカーソル・矩形の領域への属性）。
 //!     画面の状態そのものを持つ [`crate::screen`] に、命令を当てる側。
@@ -77,9 +78,9 @@ mod before_after;
 mod budget_bench;
 #[cfg(test)]
 mod budget_inputs;
-// codec に残した色の値の読み取りの再公開（`crate::codec::command::colour`）が使う。#318 で codec を消すまで
-pub(crate) mod color;
-pub mod decode;
+mod color;
+// 画像のテスト（`crate::graphics`）が命令の型とテスト用の記録役（`decode::testing`）を使う
+pub(crate) mod decode;
 mod dispatch;
 mod images;
 mod input;
@@ -87,12 +88,11 @@ mod modes;
 mod outbox;
 mod pending;
 mod report;
-// #318 の途中: 残った codec のテストが命令の型を使う
-pub(crate) mod screen_ops;
+mod screen_ops;
 mod serialize;
 mod shell;
 mod state;
-// 字の属性（`sgr`）と字の大きさ（`text_sizing`）は、本体の画面と、まだ codec に残る矩形の範囲の属性も使う
+// 字の大きさの上限（`text::text_sizing::MAX_SCALE`）は画面（`crate::screen`）も使う
 pub(crate) mod text;
 mod transfer;
 mod window;
@@ -267,7 +267,7 @@ impl Terminal {
         read
     }
 
-    /// 入力を 1 バイト読む。仕事量に 1 を足し、返答の残り枠を 1 バイトぶん増やしてから、コーデックに渡す。
+    /// 入力を 1 バイト読む。仕事量に 1 を足し、返答の残り枠を 1 バイトぶん増やしてから、命令の読み取り（`Decoder`）に渡す。
     /// 仕事量（この書き込みで使った量）と返答の残り枠（自動応答に使えるバイト数）は別の量で、どちらも
     /// 入力のバイト数から決まるので、ここで並べて足す。
     fn read_byte(&mut self, b: u8) {

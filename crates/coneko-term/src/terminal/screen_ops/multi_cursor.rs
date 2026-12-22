@@ -136,12 +136,6 @@ impl<'a> Command<'a> {
             current: None,
         }
     }
-
-    /// 命令のキー（印・中間バイト・終端バイト）。
-    #[allow(dead_code)] // #318: 使い道を最後の PR で決める
-    pub(in crate::terminal) const fn key(self) -> CsiKey {
-        ControlSequence::MultipleCursors.key()
-    }
 }
 
 /// [`Command::targets`] のイテレーター。

@@ -12,7 +12,7 @@ use super::{Graphics, PlacedImage, Placement};
 use crate::screen::{Cell, Color, Content};
 
 use terminal_control_functions::kitty::graphics::diacritic_number;
-/// placeholder の字。値は外部規格の定義（kitty graphics）のものを、コーデックから再公開する。
+/// placeholder の字。値は外部規格の定義（kitty graphics）のものを再公開する。
 pub use terminal_control_functions::kitty::graphics::PLACEHOLDER;
 
 /// 色が表す番号。既定の色は番号を持たない。

@@ -2,6 +2,8 @@
 
 [README](../README.ja.md) · [English](migration.md)
 
+v0.3 から上げるときは、このページの最後の [v0.3 から v0.4 への移行](#v03-から-v04-への移行) を見てください。
+
 v0.2.5（コミット `6989d99`）より後の main で、Rust の crate `coneko-term` と npm のパッケージ `coneko-term` の公開 API を変えました。入力（キー・貼り付け・ホイール）、256 色の表、URL、選択、未処理の要求への既定の応答を Rust 本体に移し、ブラウザーとネイティブのアプリが同じ結果を得られるようにしたためです。端末が PTY とやり取りするバイト列と画面の内容は変えていません。
 
 `Terminal` を `open()` でページに置き、`write` と `onData` だけを使っている npm の利用者と、`Terminal::write` と画面の読み出しだけを使っている Rust の利用者は、何も変えなくて構いません。
@@ -163,3 +165,22 @@ grep -rnE "coneko_term::parser|take_colors_changed|application_keypad\(\)|Keyboa
 - crates.io と npm には同じ版が同じワークフローで出ますが、ジョブは別なので、載る時刻はずれます。片方のジョブだけが落ちて、もう片方だけが先に出ていることもあります。
 - kisui-terminal の依存の自動更新（Dependabot など）は、npm と crates.io で別々の PR になります。GUI とエミュレーターの書き換えはそれぞれの PR に閉じているので、片方ずつでもビルドはできますが、画面の再現と再接続の確認（kisui-terminal #724）は両方をそろえてから行ってください。自動マージを有効にしている場合は、0.3.0 への更新が自動で入らないことを確かめておきます。
 - 移行が済むまで v0.2.5 に留める場合は、`package.json` と `Cargo.toml` の版の範囲を `0.2` のままにします。
+
+## v0.3 から v0.4 への移行
+
+v0.4 で変わるのは Rust の crate だけです。npm パッケージ `coneko-term` の API は v0.3 と同じです。
+
+crate `coneko-term-codec`（端末のバイト列と型付きの命令の変換）は `coneko-term` にまとめたので、もう公開しません。crates.io には 0.3.0 のまま残ります。`Cargo.toml` から外し、次の表のとおりに書き換えてください。
+
+| v0.3 | v0.4 |
+| --- | --- |
+| `coneko_term_codec::support::parser::{Parser, Perform, Params, ParamsIter, MAX_PARAMS, MAX_INTERMEDIATES, DEFAULT_MAX_STRING_LEN}` | `coneko_term::vt::parser::{…}`。名前と動作は同じです |
+| `coneko_term_codec::support::base64::{encode, decode, decode_unpadded, decode_chunked, Base64Decoder}` | 公開しなくなりました。`base64` などの Base64 の crate を使ってください（標準の文字の並び。`encode` は詰め物を付けます） |
+| `coneko_term_codec::command::input::keyboard::{DISAMBIGUATE_ESCAPE_CODES, REPORT_EVENT_TYPES, REPORT_ALTERNATE_KEYS, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_ASSOCIATED_TEXT, SetMode}` | `terminal_control_functions::kitty::keyboard::{…}`（依存に `terminal-control-functions` を足す）。`coneko-term-codec` はこの値を再公開していただけです。端末のいまのフラグは `Terminal::keyboard_flags()` で読みます |
+| `coneko_term_codec::command::input::paste::write(out, text, bracketed)` | `Terminal::paste(text)`。囲むかどうかは端末が自分のモード（`CSI ? 2004 h`）で決め、バイト列は `Terminal::take_output` の出口に入れます |
+
+`coneko-term-codec` の型付きの命令の API のうち、ほかのもの（`Command`・`Raw`・`Handler`・`Decoder` と、各機能の命令の型・読み取り（`from_*`）・書き出し（`write_*`））は公開しなくなりました。`coneko-term` の内部の型になり、どの版でも変わることがあります。入口は `coneko_term::Terminal` です。PTY の出力は `Terminal::write` に渡し、入力は `report_key`・`paste`・`report_mouse`・`report_wheel` で渡し、PTY へ送るバイト列は `take_output`、プログラムからの頼みは `take_events` で取り出します。低水準の構文だけが要るときは `coneko_term::vt::parser` を使います。
+
+`coneko-term` v0.3 の公開のパス（`Terminal`・`Event`・`version` と、モジュール `screen`・`mouse`・`keyboard`・`selection`・`urls`・`graphics`・`terminal`）は変わりません。PTY とやり取りするバイト列と、`Terminal::serialize` が書くバイト列も変わりません。
+
+kisui-terminal は `coneko-term` だけに依存しているので、版を上げる（`coneko-term = "0.4"`）だけで済みます。

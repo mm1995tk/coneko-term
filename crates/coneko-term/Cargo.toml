@@ -11,3 +11,6 @@ repository.workspace = true
 [dependencies]
 terminal-control-functions.workspace = true
 unicode-width = "0.2"
+
+[dev-dependencies]
+base64 = "0.23.1"
