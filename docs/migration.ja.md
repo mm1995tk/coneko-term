@@ -192,11 +192,12 @@ crate `coneko-term-codec`（端末のバイト列と型付きの命令の変換�
 | `coneko_term::terminal::{ProgramStatus, ProgramKind, ProgramState, ProgramStatusChange}` | `coneko_term::shell::{…}` |
 | `coneko_term::selection::*` | `coneko_term::screen::selection::*` |
 | `coneko_term::urls::*` | `coneko_term::screen::urls::*` |
+| `coneko_term::graphics::Placement` | `coneko_term::screen::Placement`（項目は同じ）。`Terminal::placements()` は今までどおり `graphics::PlacedImage` を返し、その `placement` の型がこれ |
 | `coneko_term::screen::cell::{Cell, Color, Content, Attrs, AttrFlags, Underline, UnderlineStyle, Align, SizedBlock}` | `coneko_term::screen::{…}`（モジュール `screen::cell` は公開しなくなりました） |
 | モジュール `coneko_term::terminal` | 公開しなくなりました。中の公開のものは、上の行のとおりに移っています |
 
 `coneko-term-codec` の型付きの命令の API のうち、ほかのもの（`Command`・`Raw`・`Handler`・`Decoder` と、各機能の命令の型・読み取り（`from_*`）・書き出し（`write_*`））は公開しなくなりました。`coneko-term` の内部の型になり、どの版でも変わることがあります。入口は `coneko_term::Terminal` です。PTY の出力は `Terminal::write` に渡し、入力は `report_key`・`paste`・`report_mouse`・`report_wheel` で渡し、PTY へ送るバイト列は `take_output`、プログラムからの頼みは `take_events` で取り出します。低水準の構文だけが要るときは `vte` などの VT のパーサーの crate を使います。
 
-`coneko-term` v0.3 のほかの公開のパス（`Terminal`・`Event`・`version` と、モジュール `screen`・`mouse`・`keyboard`・`graphics`）は変わりません。PTY とやり取りするバイト列と、`Terminal::serialize` が書くバイト列も変わりません。何を公開しているかは、`crates/coneko-term/src/lib.rs` の `pub mod` と `pub use` の行を見れば分かります。
+`coneko-term` v0.3 のほかの公開のパス（`Terminal`・`Event`・`version` と、モジュール `screen`・`mouse`・`keyboard`・`graphics`。ただし上の `graphics::Placement` を除く）は変わりません。PTY とやり取りするバイト列と、`Terminal::serialize` が書くバイト列も変わりません。何を公開しているかは、`crates/coneko-term/src/lib.rs` の `pub mod` と `pub use` の行を見れば分かります。
 
 kisui-terminal は `coneko-term` だけに依存しているので、版を上げ（`coneko-term = "0.4"`）、使っているもののパスを上の表のとおりに直します（たとえば `coneko_term::selection` を `coneko_term::screen::selection` に）。

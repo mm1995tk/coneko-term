@@ -27,6 +27,7 @@ impl State {
     /// 真を返すのは「持ち越しを取り出したとき」で、字を書いたかは問わない。OSC 66 の字が空のとき
     /// （`ESC ] 66 ; ; BEL`）は何も書かずに 1 歩と数える。ここで偽を返すと、同じ歩みで 1 バイト読んで
     /// しまい、予算で区切れる位置が変わる。
+    #[inline]
     pub(super) fn resume_step(&mut self) -> bool {
         let Some(pending) = self.pending.take() else {
             return false;

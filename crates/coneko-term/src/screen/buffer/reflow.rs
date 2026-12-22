@@ -3,8 +3,8 @@
 use std::collections::VecDeque;
 
 use super::{Buffer, Line};
-use crate::protocols::graphics::Placement;
 use crate::screen::cell::Cell;
+use crate::screen::Placement;
 
 /// 組み直しのあとも追いかける位置（カーソルなど）。
 struct Tracked {

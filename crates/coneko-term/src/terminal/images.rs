@@ -9,9 +9,11 @@ use crate::protocols::graphics::protocol;
 use crate::protocols::graphics::{Image, Output, PlacedImage};
 
 impl State {
-    /// kitty graphics の命令（APC `G`）。画像の側に実行させ、返事を出口に入れ、残った行送りを持ち越す。
+    /// kitty graphics の命令（APC `G`）。画像の側に実行させ、仕事量を計器に足し、返事を出口に入れ、
+    /// 残った行送りを持ち越す。
     pub(super) fn graphics_command(&mut self, command: protocol::Command<'_>) {
-        let Output { reply, feed } = self.graphics.execute(command, &mut self.screen);
+        let Output { reply, feed, work } = self.graphics.execute(command, &mut self.screen);
+        self.work.add(work);
         if !reply.is_empty() {
             sink!(self).reply_bytes(&reply);
         }
@@ -59,7 +61,9 @@ impl Terminal {
 
     /// 画像の合計の大きさの上限を変える。超えている分は、古い画像から捨てる。
     pub fn set_image_quota(&mut self, bytes: usize) {
-        self.state.graphics.set_quota(bytes);
+        // 書き込みの外なので、画像の側の仕事量は、画面の分と同じく次の書き込みで数える
+        let work = self.state.graphics.set_quota(bytes);
+        self.state.work.carry(work);
         self.state.graphics.drop_removed(&mut self.state.screen);
     }
 

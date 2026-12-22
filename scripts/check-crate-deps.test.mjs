@@ -234,6 +234,22 @@ test("画面 → 端末（crate::Terminal、根の再公開）", () => {
   assertModuleFails(dir, `${CORE}/src/screen/selection.rs:`, "crate::Terminal を使っている");
 });
 
+test("画面 → プロトコル（crate::protocols）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/screen/buffer.rs", "\nuse crate::protocols::graphics::Image as _Image;\n");
+  assertModuleFails(dir, `${CORE}/src/screen/buffer.rs:`, "crate::protocols を使っている（screen は support・screen だけを使う）");
+});
+
+test("画面 → #[cfg(test)] の mod の中の端末・プロトコル は通る", () => {
+  const dir = workspace();
+  appendCore(
+    dir,
+    "src/screen.rs",
+    "\n#[cfg(test)]\nmod more_tests {\n    use crate::protocols::graphics::Image as _Image;\n    use crate::Terminal as _Terminal;\n}\n",
+  );
+  assertPasses(dir);
+});
+
 test("プロトコル → 画面・ほかのプロトコル・support は通る", () => {
   const dir = workspace();
   appendCore(

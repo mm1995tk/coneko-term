@@ -192,11 +192,12 @@ Some public paths of `coneko-term` moved too. Each feature (clipboard, drag and 
 | `coneko_term::terminal::{ProgramStatus, ProgramKind, ProgramState, ProgramStatusChange}` | `coneko_term::shell::{…}` |
 | `coneko_term::selection::*` | `coneko_term::screen::selection::*` |
 | `coneko_term::urls::*` | `coneko_term::screen::urls::*` |
+| `coneko_term::graphics::Placement` | `coneko_term::screen::Placement` (the same fields). `Terminal::placements()` still returns `graphics::PlacedImage`, whose `placement` field has this type |
 | `coneko_term::screen::cell::{Cell, Color, Content, Attrs, AttrFlags, Underline, UnderlineStyle, Align, SizedBlock}` | `coneko_term::screen::{…}` (the module `screen::cell` is no longer public) |
 | The module `coneko_term::terminal` | No longer public. Everything public in it is listed in the rows above |
 
 The rest of the typed command API of `coneko-term-codec` is no longer public: `Command`, `Raw`, `Handler`, `Decoder`, and the command types, readers (`from_*`) and writers (`write_*`) of each feature. They are internal to `coneko-term` now and may change in any release. Use `coneko_term::Terminal` as the entry point: pass the output of the PTY to `Terminal::write`, pass input with `report_key`, `paste`, `report_mouse` and `report_wheel`, take the bytes for the PTY with `take_output` and the requests of the program with `take_events`. If you only need the low-level syntax, use a VT parser crate such as `vte`.
 
-The other public paths of `coneko-term` v0.3 (`Terminal`, `Event`, `version`, and the modules `screen`, `mouse`, `keyboard` and `graphics`) are unchanged, and so are the bytes exchanged with the PTY and the bytes `Terminal::serialize` writes. What is public is listed in one place: the `pub mod` and `pub use` lines of `crates/coneko-term/src/lib.rs`.
+The other public paths of `coneko-term` v0.3 (`Terminal`, `Event`, `version`, and the modules `screen`, `mouse`, `keyboard` and `graphics`, except `graphics::Placement` above) are unchanged, and so are the bytes exchanged with the PTY and the bytes `Terminal::serialize` writes. What is public is listed in one place: the `pub mod` and `pub use` lines of `crates/coneko-term/src/lib.rs`.
 
 kisui-terminal depends only on `coneko-term`, so it needs the version bump (`coneko-term = "0.4"`) and the new paths above for what it uses (for example `coneko_term::screen::selection` in place of `coneko_term::selection`).

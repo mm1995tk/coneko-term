@@ -15,7 +15,7 @@
 use std::collections::VecDeque;
 
 use super::cell::{Attrs, Cell, Content};
-use crate::protocols::graphics::Placement;
+use crate::screen::Placement;
 use crate::support::work;
 
 mod feed;
