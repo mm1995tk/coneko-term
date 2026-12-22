@@ -1,8 +1,8 @@
 //! 画面の中の URL の検出。`http://` と `https://` で始まる URL を、画面の字から探す。
 //!
-//! 行の番号は [`crate::selection`] と同じく、スクロールバックの一番古い行を 0 とした通し番号
+//! 行の番号は [`super::selection`] と同じく、スクロールバックの一番古い行を 0 とした通し番号
 //! （代替画面ではスクロールバックが無いので、画面の 0 行目が 0）。行の総数
-//! （[`crate::selection::total_rows`]）以上の行を渡されたら、URL は無いとして空を返す。
+//! （[`super::selection::total_rows`]）以上の行を渡されたら、URL は無いとして空を返す。
 //!
 //! 状態は持たず、`&Screen` を読むだけ。URL を開くかどうか、クリック、修飾キー、マウスを乗せた
 //! URL の表示は呼ぶ側が決める。
@@ -23,8 +23,8 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use crate::screen::{Content, Line, Screen};
-use crate::selection::total_rows;
+use super::selection::total_rows;
+use super::{Content, Line, Screen};
 
 /// 1 つの窓（論理行を区切った行の並び）に使う行数の上限。
 const MAX_LOGICAL_ROWS: usize = 64;
