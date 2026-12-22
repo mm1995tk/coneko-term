@@ -10,11 +10,17 @@
 //! どのイベントを報告するか、どの書き方を使うか、位置をセルとピクセルのどちらで書くか、どのボタンをどの番号で
 //! 送るかを決め（[`encode`]）、決まった報告 1 つをバイト列に書く（ボタンの番号・修飾キーと動きのビット・書き方。
 //! xterm の ctlseqs の「Mouse Tracking」と、kitty の窓から出た報告）。値の定義は `terminal-control-functions` の
-//! `xterm::MouseButton`・`xterm::Report`・`kitty::MOUSE_LEAVE` を使う。同じ位置の動きを続けて送らないことは、
-//! 端末本体（[`Terminal::report_mouse`](crate::Terminal::report_mouse)）が決める。
+//! `xterm::MouseButton`・`xterm::Report`・`kitty::MOUSE_LEAVE` を使う。
+//!
+//! 端末に渡すときの決め方もここに置く。同じ位置の動きを続けて送らないこと（`Reporter`）、窓から出たことを報告する
+//! モード、ホイールをマウスの報告にするか矢印キーにするか（`wheel_action`）。いまのモード（[`MouseProtocol`]・
+//! [`MouseEncoding`]）は端末本体が持ち（[`Terminal::modes`](crate::Terminal::modes)）、報告は
+//! [`Terminal::report_mouse`](crate::Terminal::report_mouse)・
+//! [`Terminal::report_mouse_leave`](crate::Terminal::report_mouse_leave)・
+//! [`Terminal::report_wheel`](crate::Terminal::report_wheel) が出口に入れる。
 
+use crate::keyboard::{self, write_legacy, KeyEvent, LegacyOptions};
 use crate::support::vt::sequence::write_csi;
-use crate::terminal::{MouseEncoding, MouseProtocol};
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::MOUSE_LEAVE;
 // 報告の Cb のボタンの番号。
@@ -129,6 +135,40 @@ pub enum WheelAction {
     /// 端末は何も送らず、ホストも扱わない（ブラウザーなどの既定の動きに任せる）。代替画面での横の操作と
     /// Shift つきの操作、主画面での横の操作、ホイールでないボタン。
     None,
+}
+
+/// マウスの報告の種類（`CSI ? 9 h`、`1000`、`1002`、`1003`）。どのイベントを報告するかを決める。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MouseProtocol {
+    #[default]
+    /// 報告しない。
+    None,
+    /// 9。押したときだけ。
+    X10,
+    /// 1000。押したときと離したとき。
+    Vt200,
+    /// 1002。押したままの動きも。
+    Drag,
+    /// 1003。すべての動き。
+    Any,
+}
+
+/// マウスの報告の書き方（`CSI ? 1005 h`、`1006`、`1015`、`1016`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MouseEncoding {
+    #[default]
+    /// 既定（`CSI M` に 3 バイト）。
+    Default,
+    /// 1005。UTF-8。
+    Utf8,
+    /// 1006。SGR。
+    Sgr,
+    /// 1015。urxvt。
+    Urxvt,
+    /// 1016。ピクセル単位の SGR。
+    SgrPixels,
 }
 
 /// `protocol` が、このイベントを報告するか。X10 は修飾キーを報告しないので、
@@ -327,9 +367,132 @@ fn write_report(out: &mut Vec<u8>, format: Format, report: &Report) -> bool {
 /// マウスが窓から出たことの報告（kitty の拡張、`CSI < 163 ; 0 ; 0 M`）を `out` の後ろに書く。
 ///
 /// ボタンを押していない動き（3 + 32）に、窓から出たビット（128）を足す。位置は仕様で無視されるので 0。
-pub(crate) fn write_leave(out: &mut Vec<u8>) {
+fn write_leave(out: &mut Vec<u8>) {
     let code = MOUSE_LEAVE | MOUSE_MOTION | u32::from(Button::Release);
     write_csi(out, Key::SgrMousePress.key(), [u64::from(code), 0, 0]);
+}
+
+/// 端末に渡したマウスの報告の記録。同じ位置の動きを続けて報告しないため、最後に報告した動きの印を覚える。
+/// 端末本体が 1 つ持つ。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Reporter {
+    last_move: Option<MoveKey>,
+}
+
+/// 動きの報告の重なりを見分ける印（位置、ボタン、修飾キー）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MoveKey {
+    pos: (u64, u64),
+    button: MouseButton,
+    mods: (bool, bool, bool),
+}
+
+impl Reporter {
+    /// イベントを、いまのモード（`protocol`・`encoding`）で報告するバイト列にする。モードが報告しないイベント
+    /// （と、書き方で表せない位置）は `None`。位置が前と同じ動きも、続けて報告しない（`None`）。位置は、ピクセル
+    /// 単位の SGR ではピクセル、ほかではセルで比べる。
+    pub(crate) fn report(
+        &mut self,
+        protocol: MouseProtocol,
+        encoding: MouseEncoding,
+        event: &MouseEvent,
+    ) -> Option<Vec<u8>> {
+        let bytes = encode(protocol, encoding, event)?;
+        if event.action == MouseAction::Move {
+            let pixels = encoding == MouseEncoding::SgrPixels;
+            let key = MoveKey {
+                pos: if pixels {
+                    (event.x as u64, event.y as u64)
+                } else {
+                    (event.col as u64, event.row as u64)
+                },
+                button: event.button,
+                mods: (event.shift, event.alt, event.ctrl),
+            };
+            if self.last_move == Some(key) {
+                return None;
+            }
+            self.last_move = Some(key);
+        } else {
+            self.last_move = None;
+        }
+        Some(bytes)
+    }
+
+    /// マウスが窓から出たことの報告（kitty の拡張）。ピクセル単位の SGR（`CSI ? 1016 h`）で、すべての動きを報告する
+    /// （`CSI ? 1003 h`）ときだけ、報告のバイト列（`CSI < 163 ; 0 ; 0 M`）を返す。ほかのモードでは `None`。
+    /// 報告したら、覚えた動きを忘れる（戻ってきた最初の動きは、位置が同じでも報告する）。
+    pub(crate) fn report_leave(
+        &mut self,
+        protocol: MouseProtocol,
+        encoding: MouseEncoding,
+    ) -> Option<Vec<u8>> {
+        if protocol != MouseProtocol::Any || encoding != MouseEncoding::SgrPixels {
+            return None;
+        }
+        self.last_move = None;
+        let mut out = Vec::new();
+        write_leave(&mut out);
+        Some(out)
+    }
+}
+
+/// ホイールのボタン `button`（[`MouseButton::WheelUp`] など）の操作を、端末がどう扱うか。`shift` は Shift を
+/// 押しているか、`reporting` はマウスの報告が有効か、`alt_screen` は代替画面か。
+///
+/// 1. マウスの報告が有効（DECSET 9・1000・1002・1003）なら、上下左右どれも報告する（Shift つきも）。
+/// 2. 報告が無効な代替画面では、Shift の無い上下だけを、上下の矢印キーにする（[`write_wheel_keys`]）。
+/// 3. 報告が無効な主画面の上下は、ホストが履歴の表示位置を動かす。
+/// 4. ほかは何もしない。
+///
+/// ピクセルから行・列への換算と端数、一続きの動きの軸の固定、履歴の表示位置はホストが受け持つ。
+pub(crate) fn wheel_action(
+    button: MouseButton,
+    shift: bool,
+    reporting: bool,
+    alt_screen: bool,
+) -> WheelAction {
+    if !button.is_wheel() {
+        return WheelAction::None;
+    }
+    if reporting {
+        return WheelAction::Report;
+    }
+    let vertical = matches!(button, MouseButton::WheelUp | MouseButton::WheelDown);
+    if !vertical {
+        WheelAction::None
+    } else if !alt_screen {
+        WheelAction::Scrollback
+    } else if shift {
+        WheelAction::None
+    } else {
+        WheelAction::CursorKeys
+    }
+}
+
+/// ホイールの上（[`MouseButton::WheelUp`]）か下（それ以外）を、矢印キー `count` 個にして `out` の後ろに書く。
+/// DECCKM（`application_cursor_keys`）に従い、従来の形式（`CSI A`・`SS3 A`）で書く。kitty keyboard protocol の
+/// フラグは見ない（ホイールの出力は、フラグを積んでも変わらない）。
+pub(crate) fn write_wheel_keys(
+    out: &mut Vec<u8>,
+    button: MouseButton,
+    count: usize,
+    application_cursor_keys: bool,
+) {
+    let key = if button == MouseButton::WheelUp {
+        keyboard::Key::Up
+    } else {
+        keyboard::Key::Down
+    };
+    let options = LegacyOptions {
+        application_cursor_keys,
+    };
+    let start = out.len();
+    write_legacy(out, &KeyEvent::press(key), options);
+    let end = out.len();
+    for _ in 1..count {
+        out.extend_from_within(start..end);
+    }
 }
 
 #[cfg(test)]

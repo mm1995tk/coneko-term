@@ -13,6 +13,9 @@
 //! - `legacy`: 従来の形式（xterm と同じ。US 配列では xterm.js 6.0.0 と同じバイト列）。`write_legacy` と
 //!   `LegacyOptions`。
 //! - `kitty`: kitty の形式（`CSI ... u` と、従来の終端を使う `CSI ... ~` など）。`write_kitty` と `KittyFields`。
+//! - `flags`: kitty のフラグの命令（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）の読み取りと書き出し、フラグの
+//!   積み重ね（`KeyboardFlagStack`）と命令の実行。積み重ねは端末本体が画面ごとに持ち、いまの画面のフラグを
+//!   [`KeyModes::kitty_flags`] で渡す。
 //!
 //! 書き出しの関数は、決まった形のとおりに書くだけで、端末の状態を持たない。どれも `out` の後ろに足し、書いたかどうかを
 //! 返す。書かないときは `out` を変えない。
@@ -90,6 +93,8 @@
 //! assert_eq!(upper_a.key, Key::Char('a'));
 //! ```
 
+// kitty keyboard protocol のフラグの命令（読み取り・実行・書き出し）は、端末本体の読み取りと振り分けが使う
+pub(crate) mod flags;
 mod key;
 mod kitty;
 mod legacy;
