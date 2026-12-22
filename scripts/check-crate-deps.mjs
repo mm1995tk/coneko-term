@@ -1,4 +1,5 @@
 // 依存の向きを検査する。crate どうしの向きと、本体の crate（coneko-term）の中のモジュールどうしの向きを見る。
+// あわせて、各 crate の src のファイルの置き方（1 つだけのフォルダー・層の名前・テストだけのファイル）も見る。
 // nix flake check の crate-deps で回す（flake-packages.nix）。
 //
 // 使い方: node scripts/check-crate-deps.mjs [ワークスペースのルート]
@@ -296,10 +297,54 @@ export function checkModules(root) {
   return errors;
 }
 
+// ファイルの置き方の決まり（Issue #318 で所有者と決めたもの）。ワークスペースの全部の crate の src を見る。
+// - ファイルが 1 つだけのフォルダーは作らない（分けるのは、中に関心ごとが 2 つ以上あるときだけ）。
+// - 層の名前のファイルは作らない。1 つの機能は、状態と変換を 1 つのファイルに並べ、関数で分ける。
+//   子のファイルは中身の関心ごとで名付ける。
+// - テストだけのファイルは作らない。単体テストは実装の横（#[cfg(test)] の mod）に置く。
+// terminal/state.rs は端末全体の状態の型（State）の名前なので、層の名前には数えない。
+const LAYER_NAMES = ["model", "types", "codec", "util", "utils", "helper", "helpers", "common", "mod"];
+
+/**
+ * ワークスペースの各 crate の src のファイルの置き方を調べ、違反を説明する文字列の配列を返す。違反が無ければ空の配列。
+ * @param {string} root ワークスペースのルート
+ * @returns {string[]}
+ */
+export function checkLayout(root) {
+  const errors = [];
+  const crates = path.join(root, "crates");
+  if (!fs.existsSync(crates)) return errors;
+  const slash = (p) => p.split(path.sep).join("/");
+  const walk = (dir, top) => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    const files = entries.filter((e) => e.isFile() && e.name.endsWith(".rs"));
+    const dirs = entries.filter((e) => e.isDirectory());
+    const rel = slash(path.relative(root, dir));
+    // crate の根（src）は lib.rs だけでもよい
+    if (!top && files.length === 1 && dirs.length === 0) {
+      errors.push(`${rel}/: ファイルが 1 つだけのフォルダー（${files[0].name} を親のファイルにまとめる）`);
+    }
+    for (const f of files) {
+      const stem = f.name.replace(/\.rs$/, "");
+      if (stem === "tests" || stem.endsWith("_tests")) {
+        errors.push(`${rel}/${f.name}: テストだけのファイル（実装の横の #[cfg(test)] の mod に置く）`);
+      } else if (LAYER_NAMES.includes(stem)) {
+        errors.push(`${rel}/${f.name}: 層の名前のファイル（中身の関心ごとで名付けるか、親のファイルにまとめる）`);
+      }
+    }
+    for (const d of dirs) walk(path.join(dir, d.name), false);
+  };
+  for (const c of fs.readdirSync(crates, { withFileTypes: true })) {
+    const src = path.join(crates, c.name, "src");
+    if (c.isDirectory() && fs.existsSync(src)) walk(src, true);
+  }
+  return errors;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = path.resolve(process.argv[2] ?? path.join(path.dirname(fileURLToPath(import.meta.url)), ".."));
-  const errors = [...check(metadata(root)), ...checkModules(root)];
+  const errors = [...check(metadata(root)), ...checkModules(root), ...checkLayout(root)];
   for (const e of errors) console.error(`error: ${e}`);
   if (errors.length > 0) process.exit(1);
-  console.log("依存の向き: 違反なし");
+  console.log("依存の向きとファイルの置き方: 違反なし");
 }
