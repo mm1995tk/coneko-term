@@ -42,32 +42,34 @@
 //! # 作り
 //!
 //! 端末は、画面（[`crate::screen`]）と、`src/protocols/` の下に兄弟で並ぶ機能（[`crate::protocols::keyboard`]・
-//! [`crate::protocols::mouse`]・[`crate::protocols::clipboard`]・[`crate::protocols::dnd`]・[`crate::protocols::file_transfer`]・
-//! [`crate::protocols::notification`]・[`crate::protocols::color`]・[`crate::protocols::shell`]・[`crate::protocols::graphics`]・
-//! [`crate::protocols::text`]・[`crate::protocols::modes`]・[`crate::protocols::report`]・[`crate::protocols::window`]）を
-//! 組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、自分の状態と実行を持ち、実行の結果（PTY へ返す返答、
-//! ホストへ知らせるもの、持ち越して書く字、端末にしてほしいカーソルの操作）を値で返す。それを出口に入れ、[`Event`] に
-//! するのは端末がする。依存の向きは `support` ← 機能 ← 端末で、機能は端末を使わない。このモジュールは公開しない
-//! （公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、crate の根が再公開する）。
+//! [`crate::protocols::mouse`]・[`crate::protocols::paste`]・[`crate::protocols::clipboard`]・[`crate::protocols::dnd`]・
+//! [`crate::protocols::file_transfer`]・[`crate::protocols::notification`]・[`crate::protocols::color`]・
+//! [`crate::protocols::shell`]・[`crate::protocols::graphics`]・[`crate::protocols::text`]・[`crate::protocols::modes`]・
+//! [`crate::protocols::report`]・[`crate::protocols::window`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、
+//! 自分の状態と実行を持ち、実行の結果（PTY へ返す返答、ホストへ知らせるもの、持ち越して書く字、端末にしてほしい
+//! カーソルの操作）を値で返す。それを出口に入れ、[`Event`] にするのは端末がする。依存の向きは `support` ← 機能 ← 端末で、
+//! 機能は端末を使わない。このモジュールは公開しない（公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、
+//! crate の根が再公開する）。
 //!
-//! - このファイル: [`Terminal`] と [`Event`] の定義、初期化、書き込みの繰り返し（入力処理）、リセット、画面・モード・
-//!   イベントの基本の読み書き、PTY への出力の取り出し、フォーカスの報告、色とプログラムの状態の公開 API。
+//! PTY からの入力とアプリからの入力は、同じ形で流れる。バイト列は `decode.rs` が、アプリの入力は公開のメソッドが
+//! 命令にし、`dispatch.rs` が機能に当てて、出力を出口と [`Event`] に入れる。
+//!
+//! - このファイル: [`Terminal`] と [`Event`] の定義、初期化、書き込みの繰り返し（入力処理）と、公開のメソッド全部。
+//!   状態を読むだけのメソッド（画面・モード・色・画像・drag and drop の状態など）は状態を読んで返し、ほかのメソッドは
+//!   アプリの入力の命令（`input.rs` の `Input`）を作って `Terminal::input` に渡すだけの 1 行にしてある。機能ごとに
+//!   `// ----` の見出しで分ける。
 //! - 命令の流れ:
 //!   - `decode.rs`: バイト列を各機能の命令の型に分ける（`Command`・`Decoder`）。パーサーは `support::vt::parser`、
 //!     命令の型と読み取り（`from_*`）は各機能が持ち、ここはそれを呼んで 1 つの `Command` にまとめる。
-//!   - `dispatch.rs`: 分けた命令を 1 つずつ受け取り、仕事量を足し、OSC なら呼ぶ側への転送を確かめ、読み書きする
-//!     状態の項目だけを借りて機能の実行を呼び、返った出力を出口に入れ、[`Event`] にする。
-//!   - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。どの機能の状態も `State` の項目として持つ。
+//!   - `input.rs`: アプリからの入力（キー・マウス・ホイール・貼り付け・フォーカス・大きさ・ホストの答えなど）の命令
+//!     （`Input`）と、ホストが処理しない要求への既定の応答（[`UnhandledReply`]）を答えの命令に変えること。
+//!   - `dispatch.rs`: 2 つの命令を 1 つずつ受け取り、読み書きする状態の項目だけを借りて機能の実行を呼び、返った出力を
+//!     出口に入れ、[`Event`] にし、機能をまたぐ変換（代替画面のホイールを矢印キーにするなど）をする。PTY からの命令では
+//!     仕事量を足し、OSC なら呼ぶ側への転送を確かめ、自動の返事は返答の残り枠を通す。
+//!   - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。どの機能の状態も `State` の項目として持つ
+//!     （マウスの報告の記録だけは [`Terminal`] が持つ）。
 //!   - `outbox.rs`: PTY への返事とイベントの出口、返事の予算。`pending.rs`: 書きかけ（REP・OSC 66 の字、
 //!     行送り）の持ち越し。
-//! - ホストとのやりとりの種類ごとの公開 API（`impl Terminal`。機能の関数を呼び、返った出力を出口に入れる）:
-//!   - `input.rs`: キー・マウス・ホイールの報告と貼り付け（機能は [`crate::protocols::keyboard`]・[`crate::protocols::mouse`]）。
-//!   - `transfer.rs`: クリップボード・drag and drop・ファイル転送の答え（機能は [`crate::protocols::clipboard`]・[`crate::protocols::dnd`]・
-//!     [`crate::protocols::file_transfer`]）と、ホストが処理しない要求への既定の応答（[`UnhandledReply`]）。
-//!   - `desktop.rs`: 題名（OSC 0・1・2）と通知の結果のイベント、ポインターの形（OSC 22）の公開 API、通知の答え
-//!     （機能は [`crate::protocols::window`]・[`crate::protocols::notification`]）。
-//!   - `images.rs`: 画像（[`crate::protocols::graphics`]）の実行の出力（返事・残った行送り）を出口と持ち越しに書くことと、
-//!     画像の公開 API。
 //! - 端末の中だけの機能:
 //!   - `screen_ops/`: 画面操作（カーソル・消去・行の操作・タブ・追加のカーソル・矩形の領域への属性）。画面の状態
 //!     そのものを持つ [`crate::screen`] に、命令を当てる側。
@@ -75,33 +77,39 @@
 
 // 機能のテスト（`crate::protocols::clipboard`・`crate::protocols::graphics` など）が命令の型とテスト用の記録役（`decode::testing`）を使う
 pub(crate) mod decode;
-mod desktop;
 mod dispatch;
-mod images;
 mod input;
 mod outbox;
 mod pending;
 mod screen_ops;
 mod serialize;
 mod state;
-mod transfer;
 
 pub use crate::protocols::modes::Modes;
-pub use transfer::UnhandledReply;
+pub use input::UnhandledReply;
 
 // 使う側に見せるプロトコルのモジュール。`Terminal` の引数・戻り値と `Event` に出る型を持つ（crate の根が公開する）。
 pub use crate::protocols::{
     clipboard, color, dnd, file_transfer, graphics, keyboard, mouse, notification, shell,
 };
 
-use crate::protocols::clipboard::{ClipboardLocation, ClipboardReadRequest, ClipboardWrite};
+use crate::protocols::clipboard::{
+    ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
+    ClipboardWriteError,
+};
 use crate::protocols::color::{ColorChanges, Colors, Theme};
-use crate::protocols::dnd::DndEvent;
-use crate::protocols::file_transfer::FileTransferEvent;
-use crate::protocols::notification::Notification;
+use crate::protocols::dnd::{
+    DndError, DndEvent, DndLocation, DndOperation, DndOperations, DropForm, DropRequest,
+};
+use crate::protocols::file_transfer::{FileTransferError, FileTransferEvent, FileTransferListing};
+use crate::protocols::graphics::{Image, PlacedImage};
+use crate::protocols::keyboard::{KeyEncoding, KeyEvent};
+use crate::protocols::mouse::{MouseButton, MouseEvent, MouseProtocol, WheelAction};
+use crate::protocols::notification::{Notification, NotificationSupport};
 use crate::protocols::shell::{ProgramStatus, ProgramStatusChange};
 use crate::screen::Screen;
 use decode::Decoder;
+use input::Input;
 #[cfg(test)]
 use outbox::{MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
 use state::State;
@@ -299,27 +307,23 @@ impl Terminal {
     /// 完全に初期状態へ戻す（RIS と同じ）。溜まっているイベントと出力、登録した OSC の番号、
     /// テーマは残す。
     pub fn reset(&mut self) {
-        self.decoder = Decoder::new();
-        self.state.full_reset();
-        self.mouse_reporter = Default::default();
+        self.input(Input::Reset);
     }
 
     /// OSC の番号 `ident` を呼ぶ側で拾う。その番号の OSC は、ターミナルは処理せず
     /// [`Event::Osc`] になる（0・1・2・4・10・11・12 を登録すると、内蔵の処理の代わりになる）。
     pub fn register_osc(&mut self, ident: u32) {
-        if !self.state.osc_handlers.contains(&ident) {
-            self.state.osc_handlers.push(ident);
-        }
+        self.input(Input::RegisterOsc(ident));
     }
 
     /// [`Terminal::register_osc`] の登録を外す。
     pub fn unregister_osc(&mut self, ident: u32) {
-        self.state.osc_handlers.retain(|&i| i != ident);
+        self.input(Input::UnregisterOsc(ident));
     }
 
     /// 大きさを変える。
     pub fn resize(&mut self, rows: usize, cols: usize) {
-        self.state.screen.resize(rows, cols);
+        self.input(Input::Resize { rows, cols });
     }
 
     /// 溜まったイベントを古い順に取り出す。
@@ -354,18 +358,13 @@ impl Terminal {
     /// PTY へ送るバイト列を出口に入れる。キーボードやマウスのバイト列は、これで返事と
     /// 同じ出口から出す。
     pub fn queue_output(&mut self, bytes: &[u8]) {
-        self.state.outbox.send(bytes);
+        self.input(Input::Bytes(bytes));
     }
 
     /// ウィンドウがフォーカスを得た・失ったことを知らせる。フォーカスの報告（`CSI ? 1004 h`）が
     /// 有効なら、`CSI I`（得た）か `CSI O`（失った）を出口に入れる。
     pub fn set_focus(&mut self, focused: bool) {
-        if focused {
-            self.state.drop_finished_program_status();
-        }
-        if self.state.modes.send_focus {
-            self.queue_output(if focused { b"\x1b[I" } else { b"\x1b[O" });
-        }
+        self.input(Input::Focus(focused));
     }
 }
 
@@ -391,7 +390,7 @@ impl Terminal {
 
     /// 色の問い合わせに返すテーマを変える。
     pub fn set_theme(&mut self, theme: Theme) {
-        self.state.colours.set_theme(theme);
+        self.input(Input::Theme(theme));
     }
 }
 
@@ -407,12 +406,459 @@ impl Terminal {
     /// 動いている・待っている状態の記録（working・blocked・idle）を消す。プロセスが終わったときに呼ぶ
     /// （シェルのプロンプトは OSC 133 の `A` で、ターミナルが自分で気づく）。
     pub fn program_status_drop_running(&mut self) {
-        self.state.drop_running_program_status();
+        self.input(Input::ProgramExited);
     }
 
     /// キーを押したことを知らせる。終わった・失敗した状態の記録（done・error）を消す
     /// （窓がフォーカスを得たときは [`Terminal::set_focus`] が同じことをする）。
     pub fn program_status_key_pressed(&mut self) {
-        self.state.drop_finished_program_status();
+        self.input(Input::KeyPressed);
+    }
+}
+
+// ---- キー・マウス・ホイール・貼り付け（[`crate::protocols::keyboard`]・[`crate::protocols::mouse`]・[`crate::protocols::paste`]） ----
+
+impl Terminal {
+    /// キー入力を、いまの DECCKM と、いまの画面（主画面・代替画面）の kitty のフラグに応じた形で `out` の後ろに書く。
+    /// 出口には入れない。何も書かなければ `out` を変えず、[`KeyEncoding::None`] を返す。
+    ///
+    /// 送る前にバイト列を見て決めたい入力元（ブラウザーは、字を keydown と keypress のどちらで送るかを結果から
+    /// 決める）が使う。送るときは [`Terminal::queue_output`] に渡す。そうでなければ [`Terminal::report_key`] を使う。
+    pub fn encode_key(&self, out: &mut Vec<u8>, event: &KeyEvent<'_>) -> KeyEncoding {
+        keyboard::encode(out, event, self.state.key_modes())
+    }
+
+    /// キー入力を報告する。[`Terminal::encode_key`] と同じ形で書いたバイト列を、[`Terminal::take_output`] の出口に
+    /// 入れる。何も送らなければ [`KeyEncoding::None`]。
+    ///
+    /// IME で確定した文字列は、キー入力ではないので、ここに渡さず [`Terminal::queue_output`] で字のまま送る。
+    pub fn report_key(&mut self, event: &KeyEvent<'_>) -> KeyEncoding {
+        self.input(Input::Key(event)).key()
+    }
+
+    /// マウスの報告が有効か（`CSI ? 9 h`、`1000`、`1002`、`1003` のどれか）。
+    pub fn mouse_reporting(&self) -> bool {
+        self.state.modes.mouse_protocol != MouseProtocol::None
+    }
+
+    /// マウスのイベントを報告する。今のモードが報告しないイベント（と、書き方で表せない位置）は
+    /// 何もせず `false`。報告するときは、バイト列を [`Terminal::take_output`] の出口に入れて `true`。
+    /// 位置が前と同じ動きは、続けて報告しない（`false`）。
+    pub fn report_mouse(&mut self, event: &MouseEvent) -> bool {
+        self.input(Input::Mouse(event)).sent()
+    }
+
+    /// マウスが窓から出たことを報告する（kitty の拡張）。ピクセル単位の SGR（`CSI ? 1016 h`）で、
+    /// すべての動きを報告する（`CSI ? 1003 h`）ときだけ、ボタン 3（押していない）の動きに 128 を足した
+    /// 報告（`CSI < 163 ; 0 ; 0 M`）を出口に入れて `true`。位置は仕様で無視されるので 0 にする。
+    pub fn report_mouse_leave(&mut self) -> bool {
+        self.input(Input::MouseLeave).sent()
+    }
+
+    /// ホイールのボタン `button`（[`MouseButton::WheelUp`] など）の操作を、いまの端末がどう扱うか。何も送らない。
+    /// `shift` は Shift を押しているか。
+    ///
+    /// ホストが行の数を数える前に、数えるかどうか（端数を持ち越すか）を決めるのに使う。
+    pub fn wheel_action(&self, button: MouseButton, shift: bool) -> WheelAction {
+        mouse::wheel_action(
+            button,
+            shift,
+            self.mouse_reporting(),
+            self.screen().is_alt_screen(),
+        )
+    }
+
+    /// ホイールの操作を `count` 回分（行か列の数）送る。`event.button` はホイールのボタン、`event.action` は
+    /// 見ない。扱い方は [`Terminal::wheel_action`] と同じで、送るものは [`Terminal::take_output`] の出口に入れる。
+    ///
+    /// - [`WheelAction::Report`]: `count` 回、[`Terminal::report_mouse`] と同じ報告を入れる。`count` が 0 でも
+    ///   `Report` を返す。
+    /// - [`WheelAction::CursorKeys`]: 上か下の矢印キーを `count` 個続けて入れる。`count` が 0 なら何もせず
+    ///   [`WheelAction::None`] を返す（ホストに既定の動きを任せる）。
+    /// - [`WheelAction::Scrollback`]・[`WheelAction::None`]: 何も送らず、そのまま返す。
+    pub fn report_wheel(&mut self, event: &MouseEvent, count: usize) -> WheelAction {
+        self.input(Input::Wheel { event, count }).wheel()
+    }
+
+    /// 貼り付ける。改行（LF と CR LF）は CR にそろえ、bracketed paste（`CSI ? 2004 h`）が有効なら
+    /// `ESC [ 200 ~` と `ESC [ 201 ~` で囲む。囲むときは、中身にある囲みの印（7 ビットの `ESC [` と
+    /// 8 ビットの U+009B で始まる形）を除く。バイト列は [`Terminal::take_output`] の出口に入れる。
+    ///
+    /// 出口に何か入れたら `true`。空の文字列を囲まずに貼り付けたときだけ `false`。
+    /// キー入力などのバイト列には、この変換をしない（[`Terminal::queue_output`] を使う）。
+    pub fn paste(&mut self, text: &str) -> bool {
+        self.input(Input::Paste(text)).sent()
+    }
+}
+
+// ---- クリップボードの頼みへの答え（[`crate::protocols::clipboard`]） ----
+
+impl Terminal {
+    /// クリップボードへの書き込み（[`Event::ClipboardWrite`]）に答える。成功なら `Ok(())`
+    /// （`status=DONE`）、書き込みを許さない・できないときはそのエラー。OSC 52 の書き込み（`id` が
+    /// `osc52:` で始まるもの）には返事が無いので、何も送らない。
+    pub fn clipboard_write_reply(&mut self, id: &str, result: Result<(), ClipboardWriteError>) {
+        self.input(Input::Clipboard(clipboard::Answer::Write { id, result }));
+    }
+
+    /// 種類の一覧の頼み（[`ClipboardReadRequest::Types`]）に答える。`mimes` が空なら、データの無い `OK` と `DONE` だけを返す。
+    /// OSC 52 の読み取りには、中身の無い OSC 52 の返事（`OSC 52 ; Pc ;`）を送る。
+    pub fn clipboard_read_reply_types(&mut self, id: &str, mimes: &[String]) {
+        self.input(Input::Clipboard(clipboard::Answer::ReadTypes { id, mimes }));
+    }
+
+    /// データの頼み（[`ClipboardReadRequest::Mimes`]）に答える。`items` は、頼まれた種類のうち
+    /// 渡せるもの。空なら、データの無い `OK` と `DONE` だけを返す。場所が無いときは `clipboard_read_reply_error` の `Enosys`。
+    /// OSC 52 の読み取りには、`text/plain` の項目だけを OSC 52 の形（`OSC 52 ; Pc ; base64`）で送る。
+    /// その項目が無ければ中身の無い返事。
+    pub fn clipboard_read_reply_data(&mut self, id: &str, items: &[ClipboardItem]) {
+        self.input(Input::Clipboard(clipboard::Answer::ReadData { id, items }));
+    }
+
+    /// 読み取りの頼み（[`Event::ClipboardRead`]）を断る・失敗を知らせる。許さないなら `Eperm`。
+    /// OSC 52 の読み取りには、どのエラーでも中身の無い OSC 52 の返事（`OSC 52 ; Pc ;`）を送る。
+    pub fn clipboard_read_reply_error(&mut self, id: &str, error: ClipboardReadError) {
+        self.input(Input::Clipboard(clipboard::Answer::ReadError { id, error }));
+    }
+}
+
+// ---- OS のドラッグとドロップの状況を渡す（[`crate::protocols::dnd`]） ----
+
+impl Terminal {
+    /// プログラムがドロップを受け付けると言っているか（`t=a` のあと、`t=A` の前）。
+    /// 偽の間、`drop_*` は何もしない。
+    pub fn drop_accepting(&self) -> bool {
+        self.state.dnd.target.accepting()
+    }
+
+    /// プログラムが受け付けると言った MIME の種類（`t=a` のペイロード。空でもよい）。
+    pub fn drop_accepted_mimes(&self) -> &[String] {
+        self.state.dnd.target.mimes()
+    }
+
+    /// プログラムが `t=a:x=1` で渡した機械の ID。GUI は、自分の機械の ID と比べて、別の機械なら
+    /// [`DropForm::Mime`] の `remote` を真にする（知らない版の ID は別の機械として扱う）。
+    pub fn drop_machine_id(&self) -> Option<&str> {
+        self.state.dnd.target.machine_id()
+    }
+
+    /// ドラッグが窓の上を動いた。`mimes` はドラッグされているものの MIME の種類、`allowed` は
+    /// 許す操作。MIME の一覧は、最初の移動と変わったときだけ PTY へ付ける。受け付けていないとき・
+    /// 位置が負のときは何もせず、偽を返す。
+    pub fn drop_move(
+        &mut self,
+        location: DndLocation,
+        mimes: &[String],
+        allowed: DndOperations,
+    ) -> bool {
+        self.input(Input::Dnd(dnd::Answer::DropMove {
+            location,
+            mimes,
+            allowed,
+        }))
+        .sent()
+    }
+
+    /// ドラッグが窓から出た（`x`・`y` が -1 の `t=m`）。ドラッグの途中で持っていたデータは捨てる。
+    /// 窓の上に無かったときは何もせず、偽を返す。
+    pub fn drop_leave(&mut self) -> bool {
+        self.input(Input::Dnd(dnd::Answer::DropLeave)).sent()
+    }
+
+    /// ドロップされた（`t=M`）。`mimes` は落とされたものの MIME の種類で、空ではいけない。
+    /// `from_this_window` は、ドラッグがこの窓から始まったか（真なら、遠くの機械向けの
+    /// ファイルの読み取りを `EPERM` で断る。仕様）。
+    pub fn drop_drop(
+        &mut self,
+        location: DndLocation,
+        mimes: &[String],
+        allowed: DndOperations,
+        from_this_window: bool,
+    ) -> bool {
+        self.input(Input::Dnd(dnd::Answer::DropDrop {
+            location,
+            mimes,
+            allowed,
+            from_this_window,
+        }))
+        .sent()
+    }
+
+    /// [`DndEvent::DropRequest`] に、データで答える。データは全部を一度に渡す
+    /// （4096 バイトのパケットに分けて、終わりの空のパケットまで出す）。
+    pub fn drop_data_reply(&mut self, request: &DropRequest, form: DropForm, data: &[u8]) {
+        self.input(Input::Dnd(dnd::Answer::DropData {
+            request,
+            form,
+            data,
+        }));
+    }
+
+    /// [`DndEvent::DropRequest`] に、エラーで答える（`t=R`）。`description` は省いてよい。
+    pub fn drop_error_reply(&mut self, request: &DropRequest, error: DndError, description: &str) {
+        self.input(Input::Dnd(dnd::Answer::DropError {
+            request,
+            error,
+            description,
+        }));
+    }
+
+    /// プログラムがドラッグを始められると言っているか（`t=o:x=1` のあと、`t=o:x=2` の前）。
+    pub fn drag_offers_enabled(&self) -> bool {
+        self.state.dnd.source.enabled()
+    }
+
+    /// プログラムが `t=o:x=1` で渡した機械の ID。
+    pub fn drag_machine_id(&self) -> Option<&str> {
+        self.state.dnd.source.machine_id()
+    }
+
+    /// ドラッグの身振りを見つけた。プログラムへ `t=o`（位置つき）を送り、続く申し出を 1 回だけ
+    /// 受ける。申し出ていないとき・ドラッグの途中のときは何もせず、偽を返す。
+    pub fn drag_gesture(&mut self, location: DndLocation) -> bool {
+        self.input(Input::Dnd(dnd::Answer::DragGesture(location)))
+            .sent()
+    }
+
+    /// [`DndEvent::DragStart`] に答える: OS のドラッグが始まった（`t=E ; OK`）。
+    pub fn drag_started(&mut self) -> bool {
+        self.input(Input::Dnd(dnd::Answer::DragStarted)).sent()
+    }
+
+    /// [`DndEvent::DragStart`] に失敗で答える、またはドラッグを止める（`t=E`）。すでにユーザーが
+    /// 取り消していたら `Eperm`、画像が大きすぎれば `Efbig`。ドラッグの状態は捨てる。
+    pub fn drag_error(&mut self, error: DndError, description: &str) -> bool {
+        self.input(Input::Dnd(dnd::Answer::DragError { error, description }))
+            .sent()
+    }
+
+    /// ドラッグが受け入れられた（`t=e:x=1`）。`index` は、相手が欲しがりそうな MIME の種類（0 始まり）。
+    pub fn drag_accepted(&mut self, index: u32) -> bool {
+        self.input(Input::Dnd(dnd::Answer::DragAccepted(index)))
+            .sent()
+    }
+
+    /// 相手が行いそうな操作が変わった（`t=e:x=2`）。`None` は受け付けない。
+    pub fn drag_action(&mut self, operation: Option<DndOperation>) -> bool {
+        self.input(Input::Dnd(dnd::Answer::DragAction(operation)))
+            .sent()
+    }
+
+    /// ドラッグが相手に落とされた（`t=e:x=3`）。このあと [`DndEvent::DragData`] の頼みが来る。
+    pub fn drag_dropped(&mut self) -> bool {
+        self.input(Input::Dnd(dnd::Answer::DragDropped)).sent()
+    }
+
+    /// ドラッグが終わった（`t=e:x=4`）。`canceled` が真ならユーザーが取り消した。
+    /// ドラッグの状態は捨てる。
+    pub fn drag_finished(&mut self, canceled: bool) -> bool {
+        self.input(Input::Dnd(dnd::Answer::DragFinished(canceled)))
+            .sent()
+    }
+
+    /// MIME の種類 `index`（0 始まり）のデータをプログラムに頼む（`t=e:x=5`）。答えは
+    /// [`DndEvent::DragData`] か [`DndEvent::DragDataError`]。
+    pub fn drag_data_request(&mut self, index: u32) -> bool {
+        self.input(Input::Dnd(dnd::Answer::DragDataRequest(index)))
+            .sent()
+    }
+
+    /// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目をプログラムに
+    /// 頼む（`t=k`）。答えは [`DndEvent::DragEntry`]。
+    pub fn drag_entry_request(&mut self, index: u32) -> bool {
+        self.input(Input::Dnd(dnd::Answer::DragEntryRequest(index)))
+            .sent()
+    }
+}
+
+// ---- ファイル転送の命令への答え（[`crate::protocols::file_transfer`]） ----
+
+impl Terminal {
+    /// ファイル転送のセッションの始まり（[`FileTransferEvent::Send`]・[`FileTransferEvent::Receive`]）を
+    /// 許す（`status=OK`）。`file_id` が `Some` なら、そのファイル（ディレクトリ）の受け付け。
+    /// `size` は書き終えたバイト数（`end_data` のあと）、`name` は受け取りの一覧の終わりに付ける
+    /// ホームディレクトリ。`q` に従って、省くことがある。
+    pub fn file_transfer_ok(
+        &mut self,
+        id: &str,
+        file_id: Option<&str>,
+        size: Option<u64>,
+        name: Option<&str>,
+    ) {
+        self.input(Input::FileTransfer(file_transfer::Reply::ok(
+            id, file_id, size, name,
+        )));
+    }
+
+    /// ファイルを受け付けた（`status=STARTED`）。`rsync` は、署名を送れる（`tt=rsync`）とき。
+    pub fn file_transfer_started(&mut self, id: &str, file_id: &str, rsync: bool) {
+        self.input(Input::FileTransfer(file_transfer::Reply::started(
+            id, file_id, rsync,
+        )));
+    }
+
+    /// データのパケットを書いた（`status=PROGRESS`）。`written` は、ここまでに書いたバイト数。
+    pub fn file_transfer_progress(&mut self, id: &str, file_id: &str, written: u64) {
+        self.input(Input::FileTransfer(file_transfer::Reply::progress(
+            id, file_id, written,
+        )));
+    }
+
+    /// エラーで答える。`file_id` が `None` ならセッション全体のエラー（`finish` のときなど）。
+    /// `message` は省いてよい。
+    pub fn file_transfer_error(
+        &mut self,
+        id: &str,
+        file_id: Option<&str>,
+        error: FileTransferError,
+        message: &str,
+    ) {
+        self.input(Input::FileTransfer(file_transfer::Reply::error(
+            id, file_id, error, message,
+        )));
+    }
+
+    /// セッションの始まりを断る（`status=EPERM:User refused the transfer`）。
+    pub fn file_transfer_refuse(&mut self, id: &str) {
+        self.input(Input::FileTransfer(file_transfer::Reply::refuse(id)));
+    }
+
+    /// 取り消し（[`FileTransferEvent::Cancel`]）に答える（`status=CANCELED`）。
+    pub fn file_transfer_canceled(&mut self, id: &str) {
+        self.input(Input::FileTransfer(file_transfer::Reply::canceled(id)));
+    }
+
+    /// 受け取りの一覧に項目を 1 つ足す（`ac=file`）。全部並べたら、`file_transfer_ok` に `name`
+    /// （ホームディレクトリ）を付けて終える。
+    pub fn file_transfer_listing(&mut self, id: &str, entry: &FileTransferListing) {
+        self.input(Input::FileTransfer(file_transfer::Reply::Listing {
+            id,
+            entry,
+        }));
+    }
+
+    /// 受け取るファイルのデータを送る（`ac=data`、4096 バイトごとのパケット）。`last` が真なら、
+    /// 最後のパケットを `end_data` にする（`bytes` が空でも `end_data` を 1 つ送る）。圧縮と rsync の
+    /// 差分は、呼ぶ側が作ったバイト列をそのまま渡す。
+    pub fn file_transfer_data(&mut self, id: &str, file_id: &str, bytes: &[u8], last: bool) {
+        self.input(Input::FileTransfer(file_transfer::Reply::Data {
+            id,
+            file_id,
+            bytes,
+            last,
+        }));
+    }
+}
+
+// ---- ホストが処理しない要求への既定の応答（`input.rs` の [`UnhandledReply`]） ----
+
+impl Terminal {
+    /// ホストが処理しないと決めたイベントに、既定の応答を返す（[`Event::unhandled_reply`]）。
+    /// 答えを待たないイベントには何もしない。ホストが自分で答えたイベントには呼ばないこと
+    /// （呼ぶと二重に答える）。
+    pub fn decline(&mut self, event: &Event) {
+        self.input(Input::Decline(event));
+    }
+
+    /// 既定の応答を返す。PTY へ送るバイト列は [`Terminal::take_output`] で取り出す。
+    pub fn send_unhandled_reply(&mut self, reply: &UnhandledReply) {
+        self.input(Input::Unhandled(reply));
+    }
+}
+
+// ---- ポインターの形と通知への答え（[`crate::protocols::window`]・[`crate::protocols::notification`]） ----
+
+impl Terminal {
+    /// OSC 22 で決まった、いまのポインターの形（CSS の `cursor` の値）。今の画面のもので、
+    /// 決まっていなければ `None`（形は呼ぶ側の自由）。
+    pub fn pointer_shape(&self) -> Option<&'static str> {
+        self.state
+            .pointer_shapes
+            .current(self.state.screen.is_alt_screen())
+    }
+
+    /// 通知（OSC 99）が押されたことを、アプリケーションへ返す。`button` はボタンの番号（1 始まり）。
+    /// 通知の `a` に `report` があるときだけ送ること。`i=` の無い通知には `i=0` で返す（仕様）。
+    pub fn notification_activated(&mut self, id: &str, button: Option<u32>) {
+        self.input(Input::Notification(notification::Reply::Activated {
+            id,
+            button,
+        }));
+    }
+
+    /// 通知が閉じられたことを、アプリケーションへ返す。通知の `c=1` のときだけ送ること。
+    pub fn notification_closed(&mut self, id: &str) {
+        self.input(Input::Notification(notification::Reply::Closed { id }));
+    }
+
+    /// `p=?` の問い合わせ（[`Event::NotificationQuery`]）に答える。
+    pub fn notification_query_reply(&mut self, id: &str, support: &NotificationSupport) {
+        self.input(Input::Notification(notification::Reply::Query {
+            id,
+            support,
+        }));
+    }
+
+    /// `p=alive` の問い合わせ（[`Event::NotificationAlive`]）に答える。`ids` は生きている通知の `i=`。
+    pub fn notification_alive_reply(&mut self, id: &str, ids: &[String]) {
+        self.input(Input::Notification(notification::Reply::Alive { id, ids }));
+    }
+}
+
+// ---- 画像（[`crate::protocols::graphics`]） ----
+
+impl Terminal {
+    /// 受け取った画像を ID で引く（kitty graphics の `i=`）。
+    pub fn image(&self, id: u32) -> Option<&Image> {
+        self.state.graphics.get(id)
+    }
+
+    /// 受け取った画像を番号で引く（`I=`）。同じ番号の画像が複数あるときは、いちばん新しいもの。
+    pub fn image_by_number(&self, number: u32) -> Option<&Image> {
+        self.state.graphics.get_by_number(number)
+    }
+
+    /// 持っている画像を古い順に。
+    pub fn images(&self) -> impl Iterator<Item = &Image> {
+        self.state.graphics.iter()
+    }
+
+    /// 持っている画像のバイト列の合計。
+    pub fn image_bytes(&self) -> usize {
+        self.state.graphics.bytes()
+    }
+
+    /// 画像 `id` のいまのコマの表示時間が過ぎたと知らせ、次のコマへ進める。進んだら `true`。
+    /// 止まっているとき、画像が無いとき、最後のコマで次を待つときは `false`。
+    /// 時計は持たないので、いつ呼ぶかは呼ぶ側が決める（表示時間は [`crate::protocols::graphics::Animation::gaps`]）。
+    pub fn animation_step(&mut self, id: u32) -> bool {
+        self.input(Input::AnimationStep(id)).stepped()
+    }
+
+    /// 画像の合計の大きさの上限（バイト）。既定は [`crate::protocols::graphics::DEFAULT_QUOTA`]。
+    pub fn image_quota(&self) -> usize {
+        self.state.graphics.quota()
+    }
+
+    /// 画像の合計の大きさの上限を変える。超えている分は、古い画像から捨てる。
+    pub fn set_image_quota(&mut self, bytes: usize) {
+        self.input(Input::ImageQuota(bytes));
+    }
+
+    /// 画面に置いてある画像の配置を、上の行から順に。今の画面（主画面か代替画面）のもので、
+    /// スクロールバックの中のものも含む。
+    pub fn placements(&self) -> Vec<PlacedImage> {
+        self.state.graphics.placements(&self.state.screen)
+    }
+
+    /// セルの大きさ（画素。幅, 高さ）。
+    pub fn cell_size(&self) -> (u32, u32) {
+        self.state.graphics.cell_size()
+    }
+
+    /// セルの大きさを教える。`c`・`r` が無い画像の配置の大きさを決めるのに使う。0 は無視する。
+    /// 既定は [`crate::protocols::graphics::DEFAULT_CELL_SIZE`]。
+    pub fn set_cell_size(&mut self, width: u32, height: u32) {
+        self.input(Input::CellSize { width, height });
     }
 }

@@ -48,8 +48,9 @@
 //! - `osc5522`: OSC 5522 のパケットの読み取りと返事の書き出し、分けて送られる書き込みの組み立て・MIME の
 //!   種類・別名と、読み取りの頼み、その返事（`osc5522::Osc5522`）。
 //!
-//! 2 つの命令は互いの状態を読まない。状態は端末が持ち、返したものをイベントと PTY への返事にすることと、
-//! 呼ぶ側の API（[`crate::Terminal`] の `clipboard_*`）は端末の側（`terminal/transfer.rs`）にある。
+//! 2 つの命令は互いの状態を読まない。状態は端末が持ち、返したものをイベントと PTY への返事にすることは端末
+//! （`terminal/dispatch.rs`）がする。呼ぶ側の答え（[`crate::Terminal`] の `clipboard_*`）は、端末が `Answer` に
+//! して `Clipboard::answer` に渡し、返った返事を出口に入れる。
 
 mod osc52;
 mod osc5522;
@@ -312,6 +313,39 @@ impl Reply<'_> {
     }
 }
 
+/// 呼ぶ側の答え（[`crate::Terminal`] の `clipboard_*`）。[`Clipboard::answer`] が、PTY へ送る返事にする。
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Answer<'a> {
+    /// 書き込み（[`crate::Event::ClipboardWrite`]）への答え。
+    Write {
+        /// 書き込みの `id`。
+        id: &'a str,
+        /// 成功なら `Ok(())`。
+        result: Result<(), ClipboardWriteError>,
+    },
+    /// 種類の一覧の頼みへの答え。
+    ReadTypes {
+        /// 読み取りの `id`。
+        id: &'a str,
+        /// 渡せる種類。
+        mimes: &'a [String],
+    },
+    /// データの頼みへの答え。
+    ReadData {
+        /// 読み取りの `id`。
+        id: &'a str,
+        /// 渡せる項目。
+        items: &'a [ClipboardItem],
+    },
+    /// 読み取りの断り・失敗。
+    ReadError {
+        /// 読み取りの `id`。
+        id: &'a str,
+        /// エラー。
+        error: ClipboardReadError,
+    },
+}
+
 /// クリップボードの状態。OSC 52 と OSC 5522 の状態を 1 つずつ持つ。
 #[derive(Debug, Default)]
 pub(crate) struct Clipboard {
@@ -334,8 +368,18 @@ impl Clipboard {
         }
     }
 
+    /// 呼ぶ側の答えを、PTY へ送る返事にする。送るものが無ければ `None`。
+    pub(crate) fn answer<'a>(&mut self, answer: Answer<'a>) -> Option<Reply<'a>> {
+        match answer {
+            Answer::Write { id, result } => self.reply_write(id, result),
+            Answer::ReadTypes { id, mimes } => self.reply_read_types(id, mimes),
+            Answer::ReadData { id, items } => self.reply_read_data(id, items),
+            Answer::ReadError { id, error } => self.reply_read_error(id, error),
+        }
+    }
+
     /// 書き込みへの返事。OSC 52 の書き込みには返事が無い（`None`）。
-    pub(crate) fn reply_write<'a>(
+    fn reply_write<'a>(
         &mut self,
         id: &'a str,
         result: Result<(), ClipboardWriteError>,
@@ -351,11 +395,7 @@ impl Clipboard {
 
     /// 種類の一覧への返事。OSC 52 は一覧を頼まないので、来たら中身の無い返事にする。答えを待つ OSC 52 の読み取りが
     /// 無ければ `None`。
-    pub(crate) fn reply_read_types<'a>(
-        &mut self,
-        id: &'a str,
-        mimes: &'a [String],
-    ) -> Option<Reply<'a>> {
+    fn reply_read_types<'a>(&mut self, id: &'a str, mimes: &'a [String]) -> Option<Reply<'a>> {
         if osc52::is_osc52_id(id) {
             return self.osc52.answer(id, b"");
         }
@@ -364,7 +404,7 @@ impl Clipboard {
 
     /// データの読み取りへの返事。OSC 52 には、`text/plain` の項目だけを入れる。答えを待つ OSC 52 の読み取りが
     /// 無ければ `None`。
-    pub(crate) fn reply_read_data<'a>(
+    fn reply_read_data<'a>(
         &mut self,
         id: &'a str,
         items: &'a [ClipboardItem],
@@ -376,7 +416,7 @@ impl Clipboard {
     }
 
     /// 読み取りの失敗の返事。OSC 52 では中身の無い返事にする。答えを待つ OSC 52 の読み取りが無ければ `None`。
-    pub(crate) fn reply_read_error<'a>(
+    fn reply_read_error<'a>(
         &mut self,
         id: &'a str,
         error: ClipboardReadError,

@@ -13,7 +13,8 @@
 //! `xterm::MouseButton`・`xterm::Report`・`kitty::MOUSE_LEAVE` を使う。
 //!
 //! 端末に渡すときの決め方もここに置く。同じ位置の動きを続けて送らないこと（`Reporter`）、窓から出たことを報告する
-//! モード、ホイールをマウスの報告にするか矢印キーにするか（`wheel_action`）。いまのモード（[`MouseProtocol`]・
+//! モード、ホイールをマウスの報告にするか矢印キーにするか（`wheel_action`）と、ホイールを何回分か送るときに送るもの
+//! （`Reporter::wheel`）。いまのモード（[`MouseProtocol`]・
 //! [`MouseEncoding`]）は端末本体が持ち（[`Terminal::modes`](crate::Terminal::modes)）、報告は
 //! [`Terminal::report_mouse`](crate::Terminal::report_mouse)・
 //! [`Terminal::report_mouse_leave`](crate::Terminal::report_mouse_leave)・
@@ -453,6 +454,37 @@ impl Reporter {
         self.last_move = None;
         Some(Encoded::Leave)
     }
+
+    /// ホイールの操作（`event.button`。`event.action` は見ない）を `count` 回分送るときに、何を送るか
+    /// （[`Wheel`]）。扱い方は [`wheel_action`] と同じで、`alt_screen` は代替画面か。報告は押したときの形にする。
+    /// 報告を 1 つでも送るなら、覚えた動きを忘れる（[`Reporter::report`] と同じ）。
+    pub(crate) fn wheel(
+        &mut self,
+        protocol: MouseProtocol,
+        encoding: MouseEncoding,
+        alt_screen: bool,
+        event: &MouseEvent,
+        count: usize,
+    ) -> Wheel {
+        let reporting = protocol != MouseProtocol::None;
+        match wheel_action(event.button, event.shift, reporting, alt_screen) {
+            WheelAction::Report => {
+                let mut e = *event;
+                e.action = MouseAction::Press;
+                let report = if count == 0 {
+                    None
+                } else {
+                    self.report(protocol, encoding, &e)
+                };
+                Wheel::Report(report, count)
+            }
+            WheelAction::CursorKeys => match alt_scroll(event.button, count) {
+                Some(scroll) => Wheel::AltScroll(scroll),
+                None => Wheel::Ignored(WheelAction::None),
+            },
+            action => Wheel::Ignored(action),
+        }
+    }
 }
 
 /// ホイールのボタン `button`（[`MouseButton::WheelUp`] など）の操作を、端末がどう扱うか。`shift` は Shift を
@@ -504,7 +536,7 @@ pub(crate) struct AltScroll(pub(crate) ScrollDir, pub(crate) usize);
 
 /// ホイールのボタン `button` を `count` 回分、代替画面で送る矢印キー（[`AltScroll`]）にする。上
 /// （[`MouseButton::WheelUp`]）は上、ほかは下。`count` が 0 なら何も送らない（`None`）。
-pub(crate) fn alt_scroll(button: MouseButton, count: usize) -> Option<AltScroll> {
+fn alt_scroll(button: MouseButton, count: usize) -> Option<AltScroll> {
     if count == 0 {
         return None;
     }
@@ -514,6 +546,30 @@ pub(crate) fn alt_scroll(button: MouseButton, count: usize) -> Option<AltScroll>
         ScrollDir::Down
     };
     Some(AltScroll(dir, count))
+}
+
+/// ホイールの操作を `count` 回分送った結果（[`Reporter::wheel`]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wheel {
+    /// マウスの報告（[`WheelAction::Report`]）。報告 1 つ（今のモードと書き方で表せなければ `None`）を、
+    /// 数（`.1`。0 でもよい）だけ続けて送る。
+    Report(Option<Encoded>, usize),
+    /// 代替画面の矢印キー（[`WheelAction::CursorKeys`]）。キーのバイト列にするのは端末がする。
+    AltScroll(AltScroll),
+    /// 何も送らない。扱い（[`WheelAction::Scrollback`]・[`WheelAction::None`]、`count` が 0 の矢印キーは
+    /// [`WheelAction::None`]）を返す。
+    Ignored(WheelAction),
+}
+
+impl Wheel {
+    /// 呼ぶ側に返す扱い。
+    pub(crate) fn action(self) -> WheelAction {
+        match self {
+            Wheel::Report(..) => WheelAction::Report,
+            Wheel::AltScroll(_) => WheelAction::CursorKeys,
+            Wheel::Ignored(action) => action,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -58,8 +58,9 @@
 //! - `source`: ドラッグを始める側の状態と遷移（`source::DragSource`）。
 //!
 //! 2 つの側は互いの状態を読まない。両側に関わる処理（分けて送られるデータが上限を超えたときのドラッグの
-//! 失敗と、リセット）は、ここが呼ぶ順を決める。状態は端末が持ち、呼ぶ側の API（[`crate::Terminal`] の
-//! `drop_*`・`drag_*`）は端末の側（`terminal/transfer.rs`）にある。
+//! 失敗と、リセット）は、ここが呼ぶ順を決める。状態は端末が持つ。呼ぶ側の働きかけ（[`crate::Terminal`] の
+//! `drop_*`・`drag_*`）は、端末が `Answer` にして `Dnd::answer` に渡し、返ったパケットを出口に入れる
+//! （`terminal/dispatch.rs`）。
 
 mod packet;
 mod send;
@@ -527,9 +528,9 @@ impl Output {
 #[derive(Debug, Default)]
 pub(crate) struct Dnd {
     chain: Option<Chain>,
-    /// ドロップを受ける側。呼ぶ側の API（`Terminal::drop_*`）が直に呼ぶ。
+    /// ドロップを受ける側。呼ぶ側の答えは [`Dnd::answer`] から渡す。読むだけの API（`Terminal::drop_accepting` など）は直に読む。
     pub(crate) target: DropTarget,
-    /// ドラッグを始める側。呼ぶ側の API（`Terminal::drag_*`）が直に呼ぶ。
+    /// ドラッグを始める側。呼ぶ側の答えは [`Dnd::answer`] から渡す。読むだけの API（`Terminal::drag_offers_enabled` など）は直に読む。
     pub(crate) source: DragSource,
 }
 
@@ -650,6 +651,116 @@ impl Dnd {
             Some(EventType::Dropped | EventType::RequestError | EventType::Query) | None => {
                 Output::default()
             }
+        }
+    }
+}
+
+/// 呼ぶ側の働きかけ（[`crate::Terminal`] の `drop_*`・`drag_*`）。[`Dnd::answer`] が、PTY へ送るパケットにする。
+/// 各項目の意味は、同じ名前の `Terminal` のメソッドを見ること。
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Answer<'a> {
+    /// ドラッグが窓の上を動いた（`t=m`）。
+    DropMove {
+        /// 位置。
+        location: DndLocation,
+        /// ドラッグされているものの MIME の種類。
+        mimes: &'a [String],
+        /// 許す操作。
+        allowed: DndOperations,
+    },
+    /// ドラッグが窓から出た。
+    DropLeave,
+    /// ドロップされた（`t=M`）。
+    DropDrop {
+        /// 位置。
+        location: DndLocation,
+        /// 落とされたものの MIME の種類。
+        mimes: &'a [String],
+        /// 許す操作。
+        allowed: DndOperations,
+        /// ドラッグがこの窓から始まったか。
+        from_this_window: bool,
+    },
+    /// ドロップのデータの頼みに、データで答える。
+    DropData {
+        /// 頼み。
+        request: &'a DropRequest,
+        /// データの形。
+        form: DropForm,
+        /// データ。
+        data: &'a [u8],
+    },
+    /// ドロップのデータの頼みに、エラーで答える（`t=R`）。
+    DropError {
+        /// 頼み。
+        request: &'a DropRequest,
+        /// エラー。
+        error: DndError,
+        /// 説明。
+        description: &'a str,
+    },
+    /// ドラッグの身振りを見つけた（`t=o`）。
+    DragGesture(DndLocation),
+    /// OS のドラッグが始まった（`t=E ; OK`）。
+    DragStarted,
+    /// ドラッグを始められなかった、または止める（`t=E`）。
+    DragError {
+        /// エラー。
+        error: DndError,
+        /// 説明。
+        description: &'a str,
+    },
+    /// ドラッグが受け入れられた（`t=e:x=1`）。MIME の種類の番号（0 始まり）。
+    DragAccepted(u32),
+    /// 相手が行いそうな操作が変わった（`t=e:x=2`）。
+    DragAction(Option<DndOperation>),
+    /// ドラッグが相手に落とされた（`t=e:x=3`）。
+    DragDropped,
+    /// ドラッグが終わった（`t=e:x=4`）。真ならユーザーが取り消した。
+    DragFinished(bool),
+    /// MIME の種類の番号（0 始まり）のデータを頼む（`t=e:x=5`）。
+    DragDataRequest(u32),
+    /// `text/uri-list` の項目の番号（1 始まり）を頼む（`t=k`）。
+    DragEntryRequest(u32),
+}
+
+impl Dnd {
+    /// 呼ぶ側の働きかけを、ドロップを受ける側かドラッグを始める側に渡し、PTY へ送るパケットを返す。送らないとき
+    /// （受け付けていない・申し出ていないなど）は `None`。答えでイベントは出ない。
+    pub(crate) fn answer<'a>(&mut self, answer: Answer<'a>) -> Option<Outgoing<'a>> {
+        let (target, source) = (&mut self.target, &mut self.source);
+        match answer {
+            Answer::DropMove {
+                location,
+                mimes,
+                allowed,
+            } => target.drop_move(location, mimes, allowed),
+            Answer::DropLeave => target.drop_leave(),
+            Answer::DropDrop {
+                location,
+                mimes,
+                allowed,
+                from_this_window,
+            } => target.drop_drop(location, mimes, allowed, from_this_window),
+            Answer::DropData {
+                request,
+                form,
+                data,
+            } => target.drop_data_reply(request, form, data),
+            Answer::DropError {
+                request,
+                error,
+                description,
+            } => target.drop_error_reply(request, error, description),
+            Answer::DragGesture(location) => source.drag_gesture(location),
+            Answer::DragStarted => source.drag_started(),
+            Answer::DragError { error, description } => source.drag_error(error, description),
+            Answer::DragAccepted(index) => source.drag_accepted(index),
+            Answer::DragAction(operation) => source.drag_action(operation),
+            Answer::DragDropped => source.drag_dropped(),
+            Answer::DragFinished(canceled) => source.drag_finished(canceled),
+            Answer::DragDataRequest(index) => source.drag_data_request(index),
+            Answer::DragEntryRequest(index) => source.drag_entry_request(index),
         }
     }
 }
