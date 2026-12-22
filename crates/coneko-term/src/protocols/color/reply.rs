@@ -31,24 +31,50 @@ fn write_osc_start(out: &mut Vec<u8>) {
     crate::support::vt::osc::write_start(out);
 }
 
-/// OSC 21 の返答を 1 つにまとめて、`out` の後ろに書く。
+/// 色の問い合わせへの返答 1 つ。色の OSC の実行（[`super::apply`]）が出す順に返し、端末が
+/// [`Reply::write`] で PTY へ書く。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reply {
+    /// xterm の問い合わせ（OSC 4・10〜12）1 つへの返答（[`write_query_reply`]）。
+    Xterm {
+        /// 問い合わせた色。
+        target: XtermTarget,
+        /// 答える色。
+        colour: Rgb,
+        /// 頼みの終わり（返答も同じ終わりで書く）。
+        terminator: Terminator,
+    },
+    /// OSC 21 の問い合わせ全部への返答。1 つの OSC 21 にまとめて書いたもの（[`ControlReply`]）。
+    Control(Vec<u8>),
+}
+
+impl Reply {
+    /// 返答のバイト列を `out` の後ろに書く。
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Reply::Xterm {
+                target,
+                colour,
+                terminator,
+            } => write_query_reply(out, *target, *colour, *terminator),
+            Reply::Control(bytes) => out.extend_from_slice(bytes),
+        }
+    }
+}
+
+/// OSC 21 の返答を 1 つにまとめて書く。
 ///
 /// 形は `ESC ] 21 ; キー=色 ; unknown=… ST`。項目が 1 つも無ければ何も書かない。
-#[derive(Debug)]
-pub struct ControlReply<'o> {
-    out: &'o mut Vec<u8>,
+#[derive(Debug, Default)]
+pub struct ControlReply {
+    out: Vec<u8>,
     items: usize,
 }
 
-impl<'o> ControlReply<'o> {
-    /// `out` の後ろに書く返答を始める。
-    pub fn new(out: &'o mut Vec<u8>) -> Self {
-        ControlReply { out, items: 0 }
-    }
-
+impl ControlReply {
     fn item(&mut self) {
         if self.items == 0 {
-            write_osc_start(self.out);
+            write_osc_start(&mut self.out);
             let _ = write!(self.out, "{};", u32::from(KittyOsc::ColourControl));
         } else {
             self.out.push(KEY_SEPARATOR);
@@ -73,7 +99,7 @@ impl<'o> ControlReply<'o> {
         self.item();
         self.out.extend_from_slice(UNKNOWN_KEY.as_bytes());
         self.out.push(KEY_VALUE_SEPARATOR);
-        let mut b64 = Base64::new(self.out);
+        let mut b64 = Base64::new(&mut self.out);
         for chunk in key.utf8_chunks() {
             b64.extend(chunk.valid().as_bytes());
             if !chunk.invalid().is_empty() {
@@ -87,13 +113,13 @@ impl<'o> ControlReply<'o> {
         b64.finish();
     }
 
-    /// 返答を終える。項目が 1 つでもあれば終わりを書いて真を返し、無ければ何も書かずに偽を返す。
-    pub fn finish(self, terminator: Terminator) -> bool {
+    /// 返答を終える。項目が 1 つでもあれば終わりを書いた返答を返し、無ければ `None`。
+    pub fn finish(mut self, terminator: Terminator) -> Option<Vec<u8>> {
         if self.items == 0 {
-            return false;
+            return None;
         }
-        terminator.write(self.out);
-        true
+        terminator.write(&mut self.out);
+        Some(self.out)
     }
 }
 
@@ -189,22 +215,17 @@ mod tests {
 
     #[test]
     fn control_replies() {
-        let mut out = b"before".to_vec();
-        let mut reply = ControlReply::new(&mut out);
+        let mut reply = ControlReply::default();
         reply.colour(b"foreground", Some([0xff, 0, 0x0a]));
         reply.colour(b"cursor_text", None);
         reply.unknown(b"nonsense");
         reply.colour(b"007", Some([1, 2, 3]));
-        assert!(reply.finish(Terminator::St));
         assert_eq!(
-        out,
-        b"before\x1b]21;foreground=rgb:ff/00/0a;cursor_text=;unknown=bm9uc2Vuc2U;007=rgb:01/02/03\x1b\\"
-    );
+            reply.finish(Terminator::St).as_deref(),
+            Some(&b"\x1b]21;foreground=rgb:ff/00/0a;cursor_text=;unknown=bm9uc2Vuc2U;007=rgb:01/02/03\x1b\\"[..])
+        );
 
-        let mut out = Vec::new();
-        let reply = ControlReply::new(&mut out);
-        assert!(!reply.finish(Terminator::Bel));
-        assert!(out.is_empty());
+        assert_eq!(ControlReply::default().finish(Terminator::Bel), None);
     }
 
     #[test]
@@ -221,10 +242,9 @@ mod tests {
             (b"x\xe3", b"eO+/vQ"),
             (b"\xe3\x81", b"77+9"),
         ] {
-            let mut out = Vec::new();
-            let mut reply = ControlReply::new(&mut out);
+            let mut reply = ControlReply::default();
             reply.unknown(key);
-            assert!(reply.finish(Terminator::Bel));
+            let out = reply.finish(Terminator::Bel).expect("返答");
             let mut expected = b"\x1b]21;unknown=".to_vec();
             expected.extend_from_slice(encoded);
             expected.push(0x07);

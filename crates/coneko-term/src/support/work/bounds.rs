@@ -478,13 +478,13 @@ fn replies_are_counted_as_work() {
 #[test]
 fn replies_written_whole_are_counted_as_work() {
     // `replies_are_counted_as_work` の DSR は `State::reply_with` を通る。こちらは `State::reply_bytes` を
-    // 通る返答（色の問い合わせ）。同じ長さで答えを出さない、読めない色の指定との差が、答えの長さ
+    // 通る返答（マウスポインターの形の問い合わせ）。同じ長さで答えを出さない、形を積む命令との差が、答えの長さ
     let mut term = Terminal::new(3, 10);
-    assert_eq!(term.write_budgeted(b"\x1b]10;!\x07", u64::MAX), 7);
+    assert_eq!(term.write_budgeted(b"\x1b]22;>text\x07", u64::MAX), 11);
     assert!(term.take_output().is_empty());
     let silent = term.work_spent();
-    assert_eq!(term.write_budgeted(b"\x1b]10;?\x07", u64::MAX), 7);
+    assert_eq!(term.write_budgeted(b"\x1b]22;?text\x07", u64::MAX), 11);
     let reply = term.take_output();
-    assert!(reply.starts_with(b"\x1b]10;rgb:"), "{reply:?}");
+    assert!(reply.starts_with(b"\x1b]22;"), "{reply:?}");
     assert_eq!(term.work_spent(), silent + reply.len() as u64);
 }
