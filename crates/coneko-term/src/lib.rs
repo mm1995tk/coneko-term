@@ -80,9 +80,6 @@ mod terminal;
 
 pub use terminal::{Event, Modes, Terminal, UnhandledReply};
 
-// 0.3 の公開パス。#332 の最後の PR で消す（新しいパスは `screen::selection`・`screen::urls`）。
-pub use screen::{selection, urls};
-
 /// このライブラリの版を返す。
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
