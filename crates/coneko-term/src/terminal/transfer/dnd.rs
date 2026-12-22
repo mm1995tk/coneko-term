@@ -36,36 +36,46 @@
 //!   鍵だけを使う。別の `t` のパケットが割り込んだら、途中のものを捨てる。
 //! - 知らない `t`・不正な鍵・不正な数は捨てる。
 //!
-//! パケットの読み方（キー・数・`t` の読み方）とバイト列の書き方は、コーデック（`crate::codec::command::transfer::dnd`）が
-//! 受け持つ。ここは、パケットをまたぐ状態・上限・どの誤りを返すかの判断・イベントだけを持つ。
+//! キー・値・区切り・決まった値の定義は `terminal-control-functions` の `kitty::dnd` のものを使う。パケット 1 つの
+//! 読み方（キー・数・`t` の読み方）とバイト列の書き方は、バイト列と命令の型だけを扱う関数（`packet`・`send`）
+//! にしてある。それ以外の、パケットをまたぐ状態・上限・どの誤りを返すかの判断・イベントは、ここと 2 つの側が持つ。
 //!
 //! 書き出すバイト列は、どのメソッドも引数の `out` に書く。PTY からの入力で出たもの（問い合わせの返事・断り）
 //! と、呼ぶ側の公開のメソッドで出たものは、渡す `out` で分ける（前者は返事の予算を通す。`State` を参照）。
 //!
 //! # 作り
 //!
-//! - ここ（共通側）: イベントの型、2 つの側をまとめる [`Dnd`]、分けて送られるパケットの組み立て、
-//!   問い合わせの返事、`t` ごとの振り分け、イベントの列、リセット、呼ぶ側の API（`impl Terminal`）。
+//! - ここ（共通側）: 両側と読み書きで使う型（位置・操作・誤り・データの頼みと答えの形・ドラッグの項目など）、
+//!   イベントの型、2 つの側をまとめる [`Dnd`]、分けて送られるパケットの組み立て、問い合わせの返事、`t` ごとの
+//!   振り分け、イベントの列、リセット、呼ぶ側の API（`impl Terminal`）。
+//! - `packet`: 受け取ったパケット 1 つの読み取り（[`packet::Command`]・[`packet::Meta`]・データの頼み）と、
+//!   ペイロード（MIME の種類の並び・誤り・base64）の読み方。
+//! - `send`: PTY へ出すパケットの書き出しと、上限を超えるデータの分け方。
 //! - `target`: ドロップを受ける側の状態と遷移（[`target::DropTarget`]）。
 //! - `source`: ドラッグを始める側の状態と遷移（[`source::DragSource`]）。
 //!
 //! 2 つの側は互いの状態を読まない。両側に関わる処理（分けて送られるデータが上限を超えたときのドラッグの
 //! 失敗と、リセット）は、ここが呼ぶ順を決める。
 
+mod packet;
+mod send;
 pub(in crate::terminal) mod source;
 pub(in crate::terminal) mod target;
+
+use terminal_control_functions::kitty::dnd::{
+    DropOperation, ImageFormat, OfferedOperations, ENTRY_FILE, ENTRY_SYMLINK, ERROR_UNKNOWN,
+    LEFT_WINDOW, OPACITY_SCALE,
+};
 
 use crate::terminal::outbox::Outbox;
 use crate::terminal::state::Sink;
 use crate::terminal::Event;
-
-use crate::codec::command::transfer::dnd::{self as codec, EventType, Meta, Packet};
-pub use crate::codec::command::transfer::dnd::{
-    DndError, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
-    DragImageFormat, DropForm, DropRequest,
-};
 use crate::terminal::Terminal;
+pub(in crate::terminal) use packet::{from_osc, Command};
+use packet::{Meta, Packet};
 pub use source::{DragImage, DragOffer};
+/// `t` の値（[`Meta::event_type`]）と、`t=o` の `x` の値（[`Meta::offer_switch`]）。
+pub use terminal_control_functions::kitty::dnd::{EventType, OfferSwitch};
 
 use source::{DragSource, MAX_PRESENT_BYTES};
 use target::DropTarget;
@@ -82,6 +92,311 @@ const MAX_MIME_LEN: usize = 255;
 const MAX_MACHINE_ID: usize = 256;
 /// エラーの説明の長さの上限（字）。
 const MAX_DESCRIPTION: usize = 256;
+
+/// ドラッグの位置。セルは左上が (0, 0)。画素は左上からのずれ。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DndLocation {
+    /// セルの x。
+    pub x: i32,
+    /// セルの y。
+    pub y: i32,
+    /// 画素の x。
+    pub pixel_x: i32,
+    /// 画素の y。
+    pub pixel_y: i32,
+}
+
+impl DndLocation {
+    /// ドラッグが窓から出たことを表す位置（`x`・`y` が [`LEFT_WINDOW`]、画素は 0）。
+    pub const LEFT_WINDOW: DndLocation = DndLocation {
+        x: LEFT_WINDOW,
+        y: LEFT_WINDOW,
+        pixel_x: 0,
+        pixel_y: 0,
+    };
+}
+
+/// ドロップやドラッグの操作。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DndOperation {
+    /// コピー（1）。
+    Copy,
+    /// 移動（2）。
+    Move,
+}
+
+impl DndOperation {
+    fn number(self) -> u32 {
+        match self {
+            DndOperation::Copy => u32::from(DropOperation::Copy),
+            DndOperation::Move => u32::from(DropOperation::Move),
+        }
+    }
+
+    /// `o` の値から。0（断った・決めていない）は `Some(None)`、知らない値は `None`。
+    pub fn from_code(code: i32) -> Option<Option<DndOperation>> {
+        match DropOperation::try_from(u32::try_from(code).ok()?).ok()? {
+            DropOperation::None => Some(None),
+            DropOperation::Copy => Some(Some(DndOperation::Copy)),
+            DropOperation::Move => Some(Some(DndOperation::Move)),
+        }
+    }
+}
+
+/// 許す操作の組（1 が copy、2 が move、3 が両方）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DndOperations {
+    /// コピーを許す。
+    pub copy: bool,
+    /// 移動を許す。
+    pub r#move: bool,
+}
+
+impl DndOperations {
+    /// 仕様の数（1・2・3）から。0 や知らない値は `None`。
+    pub fn from_bits(bits: u8) -> Option<DndOperations> {
+        Some(match OfferedOperations::try_from(u32::from(bits)).ok()? {
+            OfferedOperations::Copy => DndOperations {
+                copy: true,
+                r#move: false,
+            },
+            OfferedOperations::Move => DndOperations {
+                copy: false,
+                r#move: true,
+            },
+            OfferedOperations::Either => DndOperations {
+                copy: true,
+                r#move: true,
+            },
+        })
+    }
+
+    /// 仕様の数（1・2・3、どちらも許さないなら 0）。
+    pub fn bits(self) -> u8 {
+        let copy = if self.copy {
+            u32::from(OfferedOperations::Copy)
+        } else {
+            0
+        };
+        let r#move = if self.r#move {
+            u32::from(OfferedOperations::Move)
+        } else {
+            0
+        };
+        (copy | r#move) as u8
+    }
+}
+
+/// ターミナルが答えるエラー（POSIX の記号名）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DndError {
+    /// 無い。
+    Enoent,
+    /// 不正。
+    Einval,
+    /// 知らないエラー。
+    Eunknown,
+    /// 許されない。
+    Eperm,
+    /// 入出力のエラー。
+    Eio,
+    /// 頼みが多すぎる。
+    Emfile,
+    /// 資源が足りない。
+    Enomem,
+    /// 大きすぎる。
+    Efbig,
+}
+
+impl DndError {
+    /// 誤りの名前（`ENOENT` など）。
+    pub fn code(self) -> &'static str {
+        match self {
+            DndError::Enoent => "ENOENT",
+            DndError::Einval => "EINVAL",
+            DndError::Eunknown => ERROR_UNKNOWN,
+            DndError::Eperm => "EPERM",
+            DndError::Eio => "EIO",
+            DndError::Emfile => "EMFILE",
+            DndError::Enomem => "ENOMEM",
+            DndError::Efbig => "EFBIG",
+        }
+    }
+}
+
+/// ドロップされたデータの頼み。鍵は仕様の `x`・`y`・`Y`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropRequest {
+    /// `t=r:x=idx`: 落とされた一覧の `index` 番目（1 始まり）の MIME の種類のデータ。
+    Data {
+        /// 1 始まりの番号。
+        index: u32,
+    },
+    /// `t=r:x=idx:y=subidx`: `text/uri-list`（`index` 番目の種類）の `sub_index` 番目の項目
+    /// （遠くの機械からのドロップ）。
+    Entry {
+        /// `text/uri-list` の、MIME の種類の中の番号（1 始まり）。
+        index: u32,
+        /// 一覧の中の項目の番号（1 始まり）。
+        sub_index: u32,
+    },
+    /// `t=r:Y=handle:x=num`: ディレクトリ（`handle`）の `index` 番目（1 始まり）の項目。
+    DirEntry {
+        /// ディレクトリの handle。
+        handle: u32,
+        /// ディレクトリの中の番号（1 始まり）。
+        index: u32,
+    },
+    /// `t=r:Y=handle`: ディレクトリを読み終えた。handle を捨ててよい。
+    DirClose {
+        /// ディレクトリの handle。
+        handle: u32,
+    },
+}
+
+/// 組めなかった頼み（[`DropRequest::from_meta`]）。断りの `t=R` に、届いたキーをそのまま付けて返すため。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RejectedRequest {
+    /// `x`。
+    pub x: Option<i32>,
+    /// `y`。
+    pub y: Option<i32>,
+    /// `Y`。
+    pub pixel_y: Option<i32>,
+}
+
+/// データの答えの形（`X` 鍵）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropForm {
+    /// MIME の種類のデータ（[`DropRequest::Data`] への答え）。`remote` が真なら、送り元が別の
+    /// 機械（`X=1`、`text/uri-list` の答えにだけ付ける）。
+    Mime {
+        /// 送り元が、プログラムとは別の機械か。
+        remote: bool,
+    },
+    /// 普通のファイルの中身。
+    File,
+    /// シンボリックリンク。データはリンク先。
+    Symlink,
+    /// ディレクトリ。データは、中の項目を NUL で区切った一覧。`u32` は handle（0 と 1 以外）。
+    Directory(u32),
+}
+
+impl DropForm {
+    /// ディレクトリの handle に使えない値（ふつうのファイルとシンボリックリンクを表す値）か。
+    pub fn is_reserved_handle(handle: u32) -> bool {
+        [ENTRY_FILE, ENTRY_SYMLINK]
+            .into_iter()
+            .any(|v| u32::try_from(v) == Ok(handle))
+    }
+}
+
+/// 画像の形式（`y` 鍵）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragImageFormat {
+    /// 24 ビットの RGB（sRGB）。
+    Rgb,
+    /// 32 ビットの RGBA（sRGB）。
+    Rgba,
+    /// PNG。
+    Png,
+    /// UTF-8 のテキスト。ターミナルが描く。
+    Text,
+}
+
+impl DragImageFormat {
+    /// `y` の値から（省略は 0、字）。知らない値は `None`。
+    pub fn from_code(code: Option<i32>) -> Option<DragImageFormat> {
+        Some(
+            match ImageFormat::try_from(u32::try_from(code.unwrap_or(0)).ok()?).ok()? {
+                ImageFormat::Text => DragImageFormat::Text,
+                ImageFormat::Rgb => DragImageFormat::Rgb,
+                ImageFormat::Rgba => DragImageFormat::Rgba,
+                ImageFormat::Png => DragImageFormat::Png,
+            },
+        )
+    }
+
+    /// 1 画素のバイト数（生の画素の形式だけ）。
+    pub fn bytes_per_pixel(self) -> Option<u64> {
+        match self {
+            DragImageFormat::Rgb => Some(3),
+            DragImageFormat::Rgba => Some(4),
+            DragImageFormat::Png | DragImageFormat::Text => None,
+        }
+    }
+}
+
+/// 字の画像の不透明度（`o`、省略は 0）。0 から [`OPACITY_SCALE`] の外なら `None`。
+fn opacity(code: Option<i32>) -> Option<u32> {
+    u32::try_from(code.unwrap_or(0))
+        .ok()
+        .filter(|&o| o <= OPACITY_SCALE)
+}
+
+/// 遠くの機械へのドラッグで、プログラムが返した項目の形（`X` 鍵）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragEntryForm {
+    /// 普通のファイルの中身。
+    File,
+    /// シンボリックリンク。データはリンク先。
+    Symlink,
+    /// ディレクトリ。データは、中の項目を NUL で区切った一覧。`u32` は handle。
+    Directory(u32),
+}
+
+impl DragEntryForm {
+    /// `X` の値から（省略は 0、ふつうのファイル）。負なら `None`。
+    pub fn from_code(code: Option<i32>) -> Option<DragEntryForm> {
+        match code.unwrap_or(ENTRY_FILE) {
+            ENTRY_FILE => Some(DragEntryForm::File),
+            ENTRY_SYMLINK => Some(DragEntryForm::Symlink),
+            h if h > ENTRY_SYMLINK => Some(DragEntryForm::Directory(h as u32)),
+            _ => None,
+        }
+    }
+}
+
+/// 遠くの機械へのドラッグで、項目を指す鍵（仕様の `x`・`y`・`Y`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DragEntryKey {
+    /// `text/uri-list` の中の番号（1 始まり）。
+    pub index: u32,
+    /// ディレクトリの中の項目の番号（1 始まり）。トップの項目なら 0。
+    pub sub_index: u32,
+    /// 親のディレクトリの handle。トップの項目なら 0。
+    pub parent: u32,
+}
+
+/// 断りの `t=R` に付けるキー。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RequestKeys {
+    /// キーを付けない（ドロップの前の終わりの知らせなど）。
+    None,
+    /// 組めた頼みのキー。
+    Request(DropRequest),
+    /// 組めなかった頼みの、届いたキー（`x`・`y`・`Y` の順）。
+    Rejected(RejectedRequest),
+}
+
+/// ドラッグの申し出の出来事（`t=e`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DragNotice {
+    /// 受け取られた。`u32` は、相手が欲しがっていそうな MIME の種類の番号（0 始まり）。
+    Accepted(u32),
+    /// しそうな操作が変わった。
+    ActionChanged(Option<DndOperation>),
+    /// ドロップされた。
+    Dropped,
+    /// 終わった。`canceled` が真なら、使う人がやめた。
+    Finished {
+        /// 使う人がやめたか。
+        canceled: bool,
+    },
+    /// データの頼み。`u32` は MIME の種類の番号（0 始まり）。
+    DataRequest(u32),
+}
 
 /// OSC 72 から出るイベント。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,7 +508,7 @@ fn valid_mime(m: &str) -> bool {
 
 /// 空白で区切った MIME の一覧。多すぎれば `Efbig`、UTF-8 でない・不正な種類があれば `Einval`。
 fn parse_mimes(payload: &[u8]) -> Result<Vec<String>, DndError> {
-    let mimes: Vec<String> = codec::mime_types(payload)
+    let mimes: Vec<String> = packet::mime_types(payload)
         .ok_or(DndError::Einval)?
         .map(str::to_string)
         .collect();
@@ -241,7 +556,7 @@ impl Dnd {
         let Packet { meta, payload } = packet;
         if meta.event_type() == Some(EventType::Query) {
             // 問い合わせは、分けて送られている途中でもよい。
-            codec::write_query_reply(replies, meta.id);
+            send::write_query_reply(replies, meta.id);
             return;
         }
         if let Some(chain) = &mut self.chain {
@@ -316,7 +631,7 @@ pub(in crate::terminal) fn flush_events(dnd: &mut Dnd, outbox: &mut Outbox) {
 
 /// OSC 72。PTY からの入力で出た返事（問い合わせの返事・断り）は、ここで渡す領域に書かせ、返答の残り枠を通す。
 /// 1 回の入力で出た返事（パケットの並び）は、まとめて 1 つの返事として扱う。
-pub(in crate::terminal) fn osc(dnd: &mut Dnd, mut sink: Sink<'_>, command: codec::Command<'_>) {
+pub(in crate::terminal) fn osc(dnd: &mut Dnd, mut sink: Sink<'_>, command: Command<'_>) {
     let Some(packet) = command.packet() else {
         return;
     };
@@ -524,5 +839,69 @@ impl Terminal {
             .send_with(|out| self.state.dnd.source.drag_entry_request(out, index));
         self.state.flush_dnd_events();
         ok
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_image_format_and_opacity() {
+        assert_eq!(
+            DragImageFormat::from_code(None),
+            Some(DragImageFormat::Text)
+        );
+        assert_eq!(
+            DragImageFormat::from_code(Some(24)),
+            Some(DragImageFormat::Rgb)
+        );
+        assert_eq!(
+            DragImageFormat::from_code(Some(32)),
+            Some(DragImageFormat::Rgba)
+        );
+        assert_eq!(
+            DragImageFormat::from_code(Some(100)),
+            Some(DragImageFormat::Png)
+        );
+        assert_eq!(DragImageFormat::from_code(Some(1)), None);
+        assert_eq!(DragImageFormat::from_code(Some(-24)), None);
+        assert_eq!(opacity(None), Some(0));
+        assert_eq!(opacity(Some(1024)), Some(1024));
+        assert_eq!(opacity(Some(1025)), None);
+        assert_eq!(opacity(Some(-1)), None);
+    }
+
+    #[test]
+    fn entry_forms_and_reserved_handles() {
+        assert_eq!(DragEntryForm::from_code(None), Some(DragEntryForm::File));
+        assert_eq!(
+            DragEntryForm::from_code(Some(1)),
+            Some(DragEntryForm::Symlink)
+        );
+        assert_eq!(
+            DragEntryForm::from_code(Some(9)),
+            Some(DragEntryForm::Directory(9))
+        );
+        assert_eq!(DragEntryForm::from_code(Some(-1)), None);
+        assert!(DropForm::is_reserved_handle(0));
+        assert!(DropForm::is_reserved_handle(1));
+        assert!(!DropForm::is_reserved_handle(2));
+    }
+
+    #[test]
+    fn operation_bits() {
+        assert_eq!(DndOperations::from_bits(0), None);
+        assert_eq!(DndOperations::from_bits(4), None);
+        for bits in 1..=3 {
+            assert_eq!(DndOperations::from_bits(bits).unwrap().bits(), bits);
+        }
+        assert_eq!(DndOperations::default().bits(), 0);
+    }
+
+    #[test]
+    fn error_codes() {
+        assert_eq!(DndError::Eunknown.code(), "EUNKNOWN");
+        assert_eq!(DndError::Emfile.code(), "EMFILE");
     }
 }

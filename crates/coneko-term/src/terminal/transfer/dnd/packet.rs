@@ -1,14 +1,28 @@
-//! OSC 72 の受信パケットからメタデータとドロップ要求を読み取る。
+//! OSC 72 の受け取ったパケット 1 つの読み取り（メタデータ・ドロップの頼み）と、ペイロード（MIME の種類の並び・
+//! 誤り・base64）の読み方。
+//!
+//! ここは、1 つの OSC を読んで値にすること（[`Command::packet`]）と、ペイロードを読むこと（[`mime_types`]・
+//! [`error_payload`]）だけをする。分けて送られたペイロード（`m=1`）の組み立ては共通側（[`super`]）がする。
+//!
+//! # 数と語の読み方
+//!
+//! 変更の前の読み方を保つ。OSC 5113（[`super::super::file_transfer`]）とは読み方が違う。
+//!
+//! - `i`・`o`・`x`・`y`・`X`・`Y`: `str::parse::<i64>` と同じ（先頭の `+` か `-` を 1 つ、先頭の `0` を受ける）。
+//!   `i32` に収まらなければパケットを読まない。`i` は負でも読まない。
+//! - `m`: 字の並びがちょうど `1` のときだけ続きあり。ほかは全部続きなし。
+//! - `t`: ちょうど 1 字。0 字か 2 字以上ならパケットを読まない。知らない字もそのまま持つ。
+//! - 同じキーが何度もあれば後のものを読み、`=` の無い項目と知らないキーは読み飛ばす。
 
-use super::{
-    DndOperation, DndOperations, DropRequest, EventType, OfferSwitch, RejectedRequest, Terminator,
-};
-use crate::vt::osc;
 use terminal_control_functions::kitty::dnd::{
-    MetadataKey, More, ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
-    METADATA_END, START_DRAG_X,
+    MetadataKey, More, ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, ERROR_SEPARATOR, ERROR_UNKNOWN,
+    KEY_SEPARATOR, KEY_VALUE_SEPARATOR, METADATA_END, MIME_SEPARATOR, START_DRAG_X, URI_LIST_MIME,
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+
+use super::{DndOperation, DndOperations, DropRequest, EventType, OfferSwitch, RejectedRequest};
+use crate::vt::osc::Terminator;
+use crate::vt::{base64, osc};
 
 /// ドラッグとドロップの OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,12 +217,66 @@ impl DropRequest {
 /// OSC の中身をドラッグとドロップの命令にする。Ps（最初の `;` の前）がちょうど `72` でなければ `None`
 /// （`072` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::packet`] が `None`）。
 #[inline]
-pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
     (KittyOsc::try_from(number) == Ok(KittyOsc::DragAndDrop)).then_some(Command {
         data,
         terminator: Terminator::from_bell(bell_terminated),
     })
+}
+
+// ---- ペイロード ----
+
+/// ペイロードの MIME の種類の並び（空白で区切る）。UTF-8 でなければ `None`。
+///
+/// 仕様の区切りは空白 1 字（[`MIME_SEPARATOR`]）だが、変更の前の挙動を保つため、ほかの ASCII の空白
+/// （タブ・改行など）も区切りとして受け、続いた区切りは 1 つとして読む。
+pub(super) fn mime_types(payload: &[u8]) -> Option<std::str::SplitAsciiWhitespace<'_>> {
+    std::str::from_utf8(payload)
+        .ok()
+        .map(str::split_ascii_whitespace)
+}
+
+/// MIME の種類を、区切り（[`MIME_SEPARATOR`]）でつないだテキストにする。
+pub(super) fn join_mime_types<'m>(mimes: impl IntoIterator<Item = &'m str>) -> String {
+    let mut text = String::new();
+    for (i, m) in mimes.into_iter().enumerate() {
+        if i > 0 {
+            text.push(MIME_SEPARATOR as char);
+        }
+        text.push_str(m);
+    }
+    text
+}
+
+/// `text/uri-list`（[`URI_LIST_MIME`]）か。
+pub(super) fn is_uri_list(mime: &str) -> bool {
+    mime == URI_LIST_MIME
+}
+
+/// 誤りのペイロード（`名前[:説明]`）を読む。名前は英大文字・数字・`_` だけを 32 字まで残し、空なら
+/// [`ERROR_UNKNOWN`]。説明はそのまま返す（字の制限は呼ぶ側がする）。
+pub(super) fn error_payload(payload: &[u8]) -> (String, String) {
+    let text = String::from_utf8_lossy(payload);
+    let (name, description) = text
+        .split_once(ERROR_SEPARATOR as char)
+        .unwrap_or((&text, ""));
+    let name: String = name
+        .chars()
+        .filter(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+        .take(32)
+        .collect();
+    let name = if name.is_empty() {
+        ERROR_UNKNOWN.to_string()
+    } else {
+        name
+    };
+    (name, description.to_string())
+}
+
+/// ペイロードの base64（詰め物は省いてよい）を戻す。読めなければ `None`。
+pub(super) fn decode(payload: &[u8]) -> Option<Vec<u8>> {
+    base64::decode_trailing_padding(payload)
 }
 
 #[cfg(test)]
@@ -422,5 +490,36 @@ mod tests {
         );
         // 先頭が `0` の Ps は型を割り当てない
         assert_eq!(kinds[2], (b"072;t=q".to_vec(), true, "raw".to_string()));
+    }
+
+    #[test]
+    fn mime_type_lists() {
+        let mimes: Vec<&str> = mime_types(b" text/plain\timage/png  ").unwrap().collect();
+        assert_eq!(mimes, ["text/plain", "image/png"]);
+        assert!(mime_types(b"\xff").is_none());
+        assert_eq!(join_mime_types(["a/b", "c/d"]), "a/b c/d");
+        assert_eq!(join_mime_types([]), "");
+        assert!(is_uri_list("text/uri-list"));
+        assert!(!is_uri_list("text/plain"));
+    }
+
+    #[test]
+    fn error_name_and_description() {
+        assert_eq!(
+            error_payload(b"ENOENT:no such file"),
+            ("ENOENT".to_string(), "no such file".to_string())
+        );
+        assert_eq!(
+            error_payload(b"e-x:a:b"),
+            ("EUNKNOWN".to_string(), "a:b".to_string())
+        );
+        assert_eq!(error_payload(b""), ("EUNKNOWN".to_string(), String::new()));
+        assert_eq!(error_payload(&[b'A'; 40]).0.len(), 32);
+    }
+
+    // OSC 72 は末尾の余分な詰め物を許す。厳密な復号を選ぶとこの入力を拒否してしまう。
+    #[test]
+    fn accepts_extra_base64_padding() {
+        assert_eq!(decode(b"YWJj=").unwrap(), b"abc");
     }
 }

@@ -1,11 +1,14 @@
-//! kitty の clipboard protocol（OSC 5522）と xterm の OSC 52 の、組み立てとイベント。
+//! kitty の clipboard protocol（OSC 5522）と xterm の OSC 52: 命令の読み取りと返事の書き出し、書き込みの
+//! 組み立てとイベント。
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/clipboard/>
 //!
-//! 1 つの OSC を読むことと、PTY へ返す返事のバイト列を書くことは、コーデック
-//! （`crate::codec::command::transfer::clipboard`）がする。ここでは、読んだパケットを組み立ててイベント
-//! （[`crate::Event::ClipboardWrite`]、[`crate::Event::ClipboardRead`]）にするところと、返事の形を選ぶところまでを
-//! 行う。OS のクリップボードにつなぐことと、読み取りを許すかどうかの判断は呼ぶ側（GUI）がする。
+//! 番号・キー・値・区切りの定義は `terminal-control-functions` の `xterm` と `kitty::clipboard` のものを使う。
+//!
+//! 1 つの OSC を読んで値にすること（[`Command::request`]）と、PTY へ返す返事のバイト列を書くことは、バイト列と
+//! 命令の型だけを扱う関数でする。その上で、読んだパケットを組み立ててイベント（[`crate::Event::ClipboardWrite`]、
+//! [`crate::Event::ClipboardRead`]）にするところと、返事の形を選ぶところまでを行う。OS のクリップボードに
+//! つなぐことと、読み取りを許すかどうかの判断は呼ぶ側（GUI）がする。
 //!
 //! - 書き込み（`type=write`、`type=wdata`、`type=walias`）は、MIME の種類ごとのデータを溜めて、
 //!   終わりの `type=wdata`（`mime` もデータも無い）が来たところで 1 つのイベントにする。別名
@@ -36,29 +39,34 @@
 //!
 //! # 作り
 //!
-//! - ここ（共通側）: 公開の型、2 つの命令をまとめる [`Clipboard`]、命令の振り分け、呼ぶ側の答えを
-//!   `id` で OSC 52 と OSC 5522 に振り分けること、イベントと返事の出口（[`osc`]）、呼ぶ側の API
-//!   （`impl Terminal`）、両方で使う書き込みの大きさの上限。
-//! - `osc52`: OSC 52 の書き込みのイベント化と、答えを待つ読み取りの対応付け（[`osc52::Osc52`]）。
-//! - `osc5522`: OSC 5522 の分けて送られる書き込みの組み立て・MIME の種類・別名と、読み取りの頼み、
-//!   その返事（[`osc5522::Osc5522`]）。
+//! - ここ（共通側）: 公開の型、2 つの OSC をまとめた命令の型（[`Command`]）とその読み取り（[`from_osc`]）、
+//!   2 つの命令の状態をまとめる [`Clipboard`]、命令の振り分け、呼ぶ側の答えを `id` で OSC 52 と OSC 5522 に
+//!   振り分けること、イベントと返事の出口（[`osc`]）、呼ぶ側の API（`impl Terminal`）、両方で使う書き込みの
+//!   大きさの上限。
+//! - `osc52`: OSC 52 の中身（`Pc ; Pd`）の読み取りと返事の書き出し、書き込みのイベント化と、答えを待つ
+//!   読み取りの対応付け（[`osc52::Osc52`]）。
+//! - `osc5522`: OSC 5522 のパケットの読み取りと返事の書き出し、分けて送られる書き込みの組み立て・MIME の
+//!   種類・別名と、読み取りの頼み、その返事（[`osc5522::Osc5522`]）。
 //!
 //! 2 つの命令は互いの状態を読まない。
 
 pub(in crate::terminal) mod osc52;
 pub(in crate::terminal) mod osc5522;
 
-use crate::codec::command::transfer::clipboard::{self as codec, Request};
-#[cfg(test)]
-use crate::vt::base64;
+use terminal_control_functions::kitty::clipboard::METADATA_END;
+use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
 
-pub use crate::codec::command::transfer::clipboard::{
-    ClipboardLocation, ClipboardReadError, ClipboardWriteError,
-};
+use osc52::Selection;
+use osc5522::Packet;
 
 use crate::terminal::state::Sink;
 use crate::terminal::Event;
 use crate::terminal::Terminal;
+#[cfg(test)]
+use crate::vt::base64;
+use crate::vt::osc;
+use crate::vt::osc::Terminator;
 use crate::work;
 
 /// 1 つの書き込みの大きさの上限（バイト）。OSC 52 と OSC 5522 で同じ。仕様（OSC 5522）は 64 MB 以上を
@@ -71,6 +79,134 @@ pub(in crate::terminal) use base64::decode as decode_base64;
 /// テストで使う base64 の書き方。
 #[cfg(test)]
 pub(in crate::terminal) use base64::encode as encode_base64;
+
+/// どちらのクリップボードか。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClipboardLocation {
+    /// OS の主のクリップボード（`loc` が無いとき）。
+    #[default]
+    Clipboard,
+    /// primary selection（`loc=primary`）。
+    Primary,
+}
+
+/// 書き込みの返事のエラー。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ClipboardWriteError {
+    /// 入出力のエラー。
+    Eio,
+    /// パケットが不正。
+    Einval,
+    /// 書き込み先（primary selection）が無い。
+    Enosys,
+    /// 許されない。
+    Eperm,
+    /// 一時的に使えない。
+    Ebusy,
+    /// 大きすぎる。
+    Efbig,
+}
+
+/// 読み取りの返事のエラー。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ClipboardReadError {
+    /// 頼まれた場所が無い（`loc=primary` に対応していないなど）。
+    Enosys,
+    /// 許されない。
+    Eperm,
+    /// 一時的に使えない。
+    Ebusy,
+}
+
+/// クリップボードの OSC の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Function {
+    /// xterm の OSC 52（`52 ; Pc ; Pd`）。
+    Selection,
+    /// kitty の OSC 5522（`5522 ; メタデータ ; ペイロード`）。
+    Kitty,
+}
+
+/// クリップボードの OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Command<'a> {
+    function: Function,
+    data: &'a [u8],
+    terminator: Terminator,
+}
+
+impl<'a> Command<'a> {
+    /// OSC の種類。
+    pub fn function(self) -> Function {
+        self.function
+    }
+
+    /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
+    pub fn number(self) -> u32 {
+        match self.function {
+            Function::Selection => u32::from(XtermOsc::ManipulateSelectionData),
+            Function::Kitty => u32::from(KittyOsc::Clipboard),
+        }
+    }
+
+    /// OSC の中身全部（`ESC ]` の後から終端の前まで。`52;c;?` など）。
+    pub fn data(self) -> &'a [u8] {
+        self.data
+    }
+
+    /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
+    pub fn text(self) -> &'a [u8] {
+        osc::split(self.data).1
+    }
+
+    /// OSC の終わり。
+    pub fn terminator(self) -> Terminator {
+        self.terminator
+    }
+
+    /// 中身を読む。Ps の後に `;` が無いもの、読めない形のものは `None`。
+    ///
+    /// - OSC 52: `Pc ; Pd` の `;` が無い、`Pc` に知らない字がある（`c` `p` `q` `s` `0`〜`7` 以外）。
+    /// - OSC 5522: メタデータが UTF-8 でない。
+    pub fn request(self) -> Option<Request<'a>> {
+        let sep = self.data.iter().position(|&b| b == METADATA_END)?;
+        let rest = &self.data[sep + 1..];
+        match self.function {
+            Function::Selection => osc52::selection(rest).map(Request::Selection),
+            Function::Kitty => osc5522::packet(rest).map(Request::Packet),
+        }
+    }
+}
+
+/// クリップボードの OSC の中身。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request<'a> {
+    /// OSC 52。
+    Selection(Selection<'a>),
+    /// OSC 5522 のパケット 1 つ。
+    Packet(Packet<'a>),
+}
+
+/// OSC の中身をクリップボードの命令にする。Ps（最初の `;` の前）がちょうど `52` か `5522` でなければ `None`
+/// （`0052` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::request`] が `None`）。
+#[inline]
+pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+    let number = osc::number(osc::split(data).0)?;
+    let function = match XtermOsc::try_from(number) {
+        Ok(XtermOsc::ManipulateSelectionData) => Function::Selection,
+        _ => match KittyOsc::try_from(number) {
+            Ok(KittyOsc::Clipboard) => Function::Kitty,
+            _ => return None,
+        },
+    };
+    Some(Command {
+        function,
+        data,
+        terminator: Terminator::from_bell(bell_terminated),
+    })
+}
 
 /// 1 つの MIME の種類のデータ。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -126,7 +262,7 @@ impl Clipboard {
     }
 
     /// クリップボードの OSC（52・5522）を 1 つ処理する。
-    pub(in crate::terminal) fn command(&mut self, command: codec::Command<'_>) -> Option<Output> {
+    pub(in crate::terminal) fn command(&mut self, command: Command<'_>) -> Option<Output> {
         match command.request()? {
             Request::Selection(s) => self.osc52.command(s, command.terminator()),
             Request::Packet(p) => self.osc5522.packet(&p),
@@ -183,11 +319,11 @@ impl Clipboard {
 pub(in crate::terminal) fn osc(
     clipboard: &mut Clipboard,
     mut sink: Sink<'_>,
-    command: codec::Command<'_>,
+    command: Command<'_>,
 ) {
     match clipboard.command(command) {
         Some(Output::Event(ev)) => {
-            if let (codec::Function::Kitty, Event::ClipboardWrite(w)) = (command.function(), &ev) {
+            if let (Function::Kitty, Event::ClipboardWrite(w)) = (command.function(), &ev) {
                 let bytes: usize = w.items.iter().map(|i| i.data.len()).sum();
                 sink.charge(work::cells(bytes));
             }
@@ -230,5 +366,68 @@ impl Terminal {
     pub fn clipboard_read_reply_error(&mut self, id: &str, error: ClipboardReadError) {
         let out = self.state.clipboard.reply_read_error(id, error);
         self.queue_output(&out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! 2 つの OSC をまとめた命令の読み取りのテスト。期待値はバイトのリテラルで書き、テストする側のコードから
+    //! 作らない。OSC 52 と OSC 5522 の中身の読み方は、それぞれのファイルのテストにある。
+
+    use super::*;
+    use crate::terminal::decode::testing::{decode_all_splits, Ev};
+
+    #[test]
+    fn numbers() {
+        let c = from_osc(b"52;c;?", true).unwrap();
+        assert_eq!(c.function(), Function::Selection);
+        assert_eq!(c.number(), 52);
+        assert_eq!(c.text(), b"c;?");
+        assert_eq!(c.data(), b"52;c;?");
+        assert_eq!(c.terminator(), Terminator::Bel);
+        let c = from_osc(b"5522;type=read", false).unwrap();
+        assert_eq!(c.function(), Function::Kitty);
+        assert_eq!(c.number(), 5522);
+        assert_eq!(c.terminator(), Terminator::St);
+        for other in [
+            &b"052;c;?"[..],
+            b"05522;type=read",
+            b"53;c;?",
+            b"5523;",
+            b"",
+            b"x",
+        ] {
+            assert_eq!(from_osc(other, false), None, "{other:?}");
+        }
+        // `;` が無ければ、命令ではあるが中身は読まない
+        assert_eq!(from_osc(b"52", false).unwrap().request(), None);
+        assert_eq!(from_osc(b"5522", false).unwrap().request(), None);
+    }
+
+    /// クリップボードの命令を続けて送る。
+    /// 番号、本文、終端が隣の命令と混ざらず、先頭にゼロのある番号は未解釈のまま届く。
+    #[test]
+    fn clipboard_osc_is_typed() {
+        let events = decode_all_splits(
+            b"\x1b]52;c;?\x07\x1b]5522;type=read;Lg==\x1b\\\x1b]052;c;?\x07\x1b]5522\x07",
+        );
+        let kinds: Vec<(&str, Vec<u8>, bool)> = events
+            .iter()
+            .map(|e| match e {
+                Ev::Clipboard { data, bell, .. } => ("clipboard", data.clone(), *bell),
+                Ev::Osc(data, bell) => ("raw", data.clone(), *bell),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("clipboard", b"52;c;?".to_vec(), true),
+                ("clipboard", b"5522;type=read;Lg==".to_vec(), false),
+                // 先頭が `0` の Ps は型を割り当てない
+                ("raw", b"052;c;?".to_vec(), true),
+                ("clipboard", b"5522".to_vec(), true),
+            ]
+        );
     }
 }

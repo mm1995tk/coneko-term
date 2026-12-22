@@ -9,13 +9,12 @@
 
 use std::collections::HashSet;
 
-use crate::codec::command::transfer::dnd::{
-    self as codec, EventType, Meta, RejectedRequest, RequestKeys,
-};
-
+use super::packet::{self, Meta};
+use super::send;
 use super::{
     clean_text, parse_machine_id, parse_mimes, valid_mime, DndError, DndEvent, DndLocation,
-    DndOperations, DropForm, DropRequest, MAX_DESCRIPTION, MAX_MIMES,
+    DndOperations, DropForm, DropRequest, EventType, RejectedRequest, RequestKeys, MAX_DESCRIPTION,
+    MAX_MIMES,
 };
 
 /// 答え待ちのデータの頼みの数の上限。超えたら `EMFILE` でドロップを終わらせる（仕様）。
@@ -65,7 +64,7 @@ pub(in crate::terminal) struct DropTarget {
 }
 
 fn mimes_text(mimes: &[String]) -> String {
-    codec::join_mime_types(
+    packet::join_mime_types(
         mimes
             .iter()
             .filter(|m| valid_mime(m))
@@ -158,7 +157,7 @@ impl DropTarget {
 
     /// 受ける側の `t=R`。
     fn drop_error(&self, out: &mut Vec<u8>, keys: RequestKeys, e: DndError, description: &str) {
-        codec::write_drop_error(
+        send::write_drop_error(
             out,
             keys,
             self.id,
@@ -188,7 +187,7 @@ impl DropTarget {
         let is_list = |index: u32| {
             s.dropped
                 .get(index as usize - 1)
-                .is_some_and(|m| codec::is_uri_list(m))
+                .is_some_and(|m| packet::is_uri_list(m))
         };
         match *req {
             DropRequest::Data { index } => {
@@ -298,7 +297,7 @@ impl DropTarget {
             String::new()
         };
         self.session.announced = valid;
-        codec::write_drop_position(out, false, loc, allowed, self.id, &text);
+        send::write_drop_position(out, false, loc, allowed, self.id, &text);
         true
     }
 
@@ -307,7 +306,7 @@ impl DropTarget {
             return false;
         }
         self.session = Session::default();
-        codec::write_drop_position(
+        send::write_drop_position(
             out,
             false,
             DndLocation::LEFT_WINDOW,
@@ -338,7 +337,7 @@ impl DropTarget {
             from_self,
             ..Session::default()
         };
-        codec::write_drop_position(out, true, loc, allowed, self.id, &text);
+        send::write_drop_position(out, true, loc, allowed, self.id, &text);
         true
     }
 
@@ -361,7 +360,7 @@ impl DropTarget {
             self.session.handles.insert(h);
         }
         self.session.pending = self.session.pending.saturating_sub(1);
-        codec::write_drop_data(out, req, form, self.id, data);
+        send::write_drop_data(out, req, form, self.id, data);
     }
 
     pub(super) fn drop_error_reply(

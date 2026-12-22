@@ -31,11 +31,11 @@ use super::input::kitty_keyboard;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
 use super::shell::{program_status, prompt};
 use super::text::{charsets, print, sgr, text_sizing};
+use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{notification, pointer_shape, title};
 use super::{modes, report, state};
-use crate::codec::command::{graphics, transfer};
+use crate::codec::command::graphics;
 use crate::vt::parser::{Params, Parser, Perform};
-use transfer::{clipboard, dnd, file_transfer};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1394,8 +1394,8 @@ mod tests {
                 pointer_shape::from_osc(data, true).is_some(),
                 text_sizing::from_osc(data, true).is_some(),
                 program_status::from_osc(data, true).is_some(),
-                crate::codec::command::transfer::dnd::from_osc(data, true).is_some(),
-                crate::codec::command::transfer::file_transfer::from_osc(data, true).is_some(),
+                dnd::from_osc(data, true).is_some(),
+                file_transfer::from_osc(data, true).is_some(),
             ];
             assert!(claims.iter().filter(|&&c| c).count() <= 1, "{data:?}");
         }
