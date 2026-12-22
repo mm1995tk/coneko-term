@@ -30,14 +30,14 @@ mod dirty_rows;
 mod erase;
 #[path = "screen/print.rs"]
 mod print;
+#[path = "screen/reflow.rs"]
+mod reflow;
 #[path = "screen/resize.rs"]
 mod resize;
 #[path = "screen/scroll.rs"]
 mod scroll;
 #[path = "screen/wrap.rs"]
 mod wrap;
-#[path = "screen/reflow.rs"]
-mod reflow;
 
 fn row_text(s: &Screen, y: usize) -> String {
     s.row(y)

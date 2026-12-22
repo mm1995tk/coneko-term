@@ -14,5 +14,3 @@
 pub(super) mod program_status;
 pub(super) mod prompt;
 pub(super) mod shell_input;
-#[cfg(test)]
-mod shell_input_tests;

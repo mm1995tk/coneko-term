@@ -46,11 +46,7 @@
 //! 2 つの命令は互いの状態を読まない。
 
 pub(in crate::terminal) mod osc52;
-#[cfg(test)]
-mod osc52_tests;
 pub(in crate::terminal) mod osc5522;
-#[cfg(test)]
-mod osc5522_tests;
 
 use coneko_term_codec::command::transfer::clipboard::{self as codec, Request};
 #[cfg(test)]

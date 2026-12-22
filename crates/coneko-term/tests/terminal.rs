@@ -35,44 +35,44 @@ use coneko_term::Terminal;
 mod c0;
 #[path = "terminal/charsets.rs"]
 mod charsets;
+#[path = "terminal/color.rs"]
+mod color;
 #[path = "terminal/cursor.rs"]
 mod cursor;
+#[path = "terminal/cursor_moves.rs"]
+mod cursor_moves;
+#[path = "terminal/dnd_file_transfer.rs"]
+mod dnd_file_transfer;
 #[path = "terminal/edit.rs"]
 mod edit;
 #[path = "terminal/erase.rs"]
 mod erase;
-#[path = "terminal/invalid_input.rs"]
-mod invalid_input;
-#[path = "terminal/osc.rs"]
-mod osc;
-#[path = "terminal/sgr.rs"]
-mod sgr;
-#[path = "terminal/state.rs"]
-mod state;
-#[path = "terminal/cursor_moves.rs"]
-mod cursor_moves;
 #[path = "terminal/erase_to_scrollback.rs"]
 mod erase_to_scrollback;
+#[path = "terminal/invalid_input.rs"]
+mod invalid_input;
 #[path = "terminal/multi_cursor.rs"]
 mod multi_cursor;
-#[path = "terminal/rect.rs"]
-mod rect;
-#[path = "terminal/unscroll.rs"]
-mod unscroll;
-#[path = "terminal/sgr_edge.rs"]
-mod sgr_edge;
-#[path = "terminal/text_sizing.rs"]
-mod text_sizing;
-#[path = "terminal/color.rs"]
-mod color;
-#[path = "terminal/theme.rs"]
-mod theme;
+#[path = "terminal/osc.rs"]
+mod osc;
 #[path = "terminal/program_status.rs"]
 mod program_status;
 #[path = "terminal/prompt.rs"]
 mod prompt;
-#[path = "terminal/dnd_file_transfer.rs"]
-mod dnd_file_transfer;
+#[path = "terminal/rect.rs"]
+mod rect;
+#[path = "terminal/sgr.rs"]
+mod sgr;
+#[path = "terminal/sgr_edge.rs"]
+mod sgr_edge;
+#[path = "terminal/state.rs"]
+mod state;
+#[path = "terminal/text_sizing.rs"]
+mod text_sizing;
+#[path = "terminal/theme.rs"]
+mod theme;
+#[path = "terminal/unscroll.rs"]
+mod unscroll;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)

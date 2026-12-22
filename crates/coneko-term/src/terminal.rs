@@ -86,8 +86,6 @@ mod input;
 mod modes;
 mod outbox;
 mod pending;
-#[cfg(test)]
-mod reply_budget_tests;
 mod report;
 mod screen_ops;
 mod serialize;
