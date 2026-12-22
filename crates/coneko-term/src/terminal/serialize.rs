@@ -62,28 +62,26 @@
 //!
 //! # 担当
 //!
-//! この親は、書く順番（初期化・画像のデータ・主画面・代替画面・色・モード・カーソル）と、1 枚の画面の
-//! 書き方（scrollback・見えている行・タブ位置・スクロール範囲・保存したカーソル・カーソル）を持つ。
+//! この親は、書く順番（初期化・画像のデータ・主画面・代替画面・色・モード・カーソル）を持つ。
 //!
+//! - [`buffer`] は、1 枚の画面（scrollback・見えている行・タブ位置・スクロール範囲・保存したカーソル・カーソル）の書き方。
 //! - [`images`] は、書き出す画像の選び方（容量の上限）と、画像のデータ・配置の書き方。
 //! - [`lines`] は、行のセルと折り返しのつながり・複数のセルにまたがる字の書き方。
 //! - [`attrs`] は、字の属性（SGR）の差分と、テーマから変わった色の書き方。
 
 mod attrs;
+mod buffer;
 mod images;
 mod lines;
-#[cfg(test)]
-mod tests;
 
 use std::collections::HashSet;
 
 use super::{MouseEncoding, MouseProtocol, Terminal};
-use crate::screen::cell::{Attrs, Content};
-use crate::screen::{Buffer, CursorShape, Line};
+use crate::screen::cell::Attrs;
+use crate::screen::CursorShape;
 use coneko_term_codec::command::input::keyboard;
 use coneko_term_codec::command::mode::{self, AnsiMode, Mode, PrivateMode};
 use coneko_term_codec::command::screen::cursor::{self, Appearance, RestoreMotion, Shape};
-use coneko_term_codec::command::screen::{erase, index, scroll, tab};
 use coneko_term_codec::command::shell::prompt::{self, PromptMark};
 use coneko_term_codec::command::terminal;
 
@@ -254,87 +252,490 @@ impl Out {
             keyboard::write_keyboard_push(&mut self.buf, f);
         }
     }
+}
 
-    /// 1 枚分の画面を書く。`scrollback` が真なら、新しいほうから `max_scrollback` 行の scrollback も。
-    fn buffer(&mut self, buf: &Buffer, max_scrollback: usize, scrollback: bool) {
-        let (rows, cols) = (buf.rows, buf.cols);
-        if scrollback {
-            let total = buf.scrollback_len();
-            let n = total.min(max_scrollback);
-            if n > 0 {
-                let lines: Vec<&Line> = buf.all_lines().skip(total - n).take(n).collect();
-                self.rows(&lines, cols, rows, false);
-                // 書いた行を、画面の外（scrollback）へ押し出す。
-                self.set_pen(Attrs::default());
-                self.cup(0, rows - 1);
-                for _ in 0..n.min(rows) {
-                    index::write_line_feed(&mut self.buf);
-                }
-            }
-        }
-        let lines: Vec<&Line> = (0..rows).map(|y| buf.line(y)).collect();
-        self.rows(&lines, cols, rows, true);
-        self.set_pen(Attrs::default());
+#[cfg(test)]
+mod tests {
+    //! 画面の書き出し（[`Terminal::serialize`]）のテスト。
+    //!
+    //! 書き出したバイト列を新しい端末に書き戻し、画面・履歴・カーソル・モード・色・画像が元と同じになることを
+    //! 確かめる。ここには書き出し全体（書く順番・代替画面・モード・シェルの印）の検査と、決まった場面の
+    //! 書き出すバイト列のハッシュの固定（`serialized_bytes_are_unchanged`）を置く。属性・行・1 枚の画面・
+    //! 画像の検査は、それぞれの実装（`attrs`・`lines`・`buffer`・`images`）の中のテストにあり、
+    //! ここの書き戻しの道具（`replay` など）を使う。
+    //! 公開 API だけで書き戻しを確かめる結合テストは `tests/public_api_compat.rs` にある。
 
-        // タブ位置が初めのままでなければ、置き直す。
-        let default_tabs: Vec<bool> = (0..cols).map(|x| x % 8 == 0 && x != 0).collect();
-        if buf.tabs != default_tabs {
-            tab::write_clear_all_tabs(&mut self.buf);
-            for (x, _) in buf.tabs.iter().enumerate().filter(|(_, &t)| t) {
-                self.cha(x);
-                tab::write_tab_set(&mut self.buf);
-            }
-        }
-        // スクロール範囲（決めるとカーソルが左上へ行く）。
-        if (buf.scroll_top, buf.scroll_bottom) != (0, rows - 1) {
-            scroll::write_scroll_region(
-                &mut self.buf,
-                num(buf.scroll_top + 1),
-                num(buf.scroll_bottom + 1),
+    use crate::screen::Buffer;
+    use crate::terminal::*;
+
+    pub(super) const ROWS: usize = 6;
+
+    pub(super) const COLS: usize = 20;
+
+    pub(super) fn term() -> Terminal {
+        Terminal::new(ROWS, COLS)
+    }
+
+    pub(super) fn w(t: &mut Terminal, s: &str) {
+        t.write(s.as_bytes());
+        t.take_output();
+    }
+
+    pub(super) fn same_buffer(a: &Buffer, b: &Buffer, what: &str) {
+        assert_eq!(a.lines.len(), b.lines.len(), "{what}: line count");
+        for (i, (x, y)) in a.lines.iter().zip(b.lines.iter()).enumerate() {
+            assert_eq!(x.cells(), y.cells(), "{what}: cells of line {i}");
+            assert_eq!(
+                x.is_wrapped(),
+                y.is_wrapped(),
+                "{what}: wrapped of line {i}"
             );
+            assert_eq!(x.is_input(), y.is_input(), "{what}: input of line {i}");
         }
-        if let Some(s) = buf.saved {
-            self.place_cursor(buf, s.x, s.y, s.pending_wrap, false);
-            self.set_pen(s.attrs);
-            cursor::write_save_cursor(&mut self.buf);
+        assert_eq!(a.cursor, b.cursor, "{what}: cursor");
+        assert_eq!(a.saved, b.saved, "{what}: saved cursor");
+        assert_eq!(
+            (a.scroll_top, a.scroll_bottom),
+            (b.scroll_top, b.scroll_bottom),
+            "{what}: scroll region"
+        );
+        assert_eq!(a.tabs, b.tabs, "{what}: tabs");
+    }
+
+    /// `a` を書き出して新しい端末に書き、同じ状態になったかを確かめる。書いた端末を返す。
+    pub(super) fn replay(a: &Terminal, max: usize) -> Terminal {
+        let bytes = a.serialize(max);
+        let mut b = Terminal::new(a.screen().rows(), a.screen().cols());
+        b.write(&bytes);
+        assert!(
+            b.take_output().is_empty(),
+            "serialized bytes must not ask anything"
+        );
+        assert!(
+            b.take_events().is_empty(),
+            "serialized bytes must not raise events"
+        );
+        let (sa, sb) = (a.screen(), b.screen());
+        let ((pa, aa), (pb, ab)) = (sa.buffers(), sb.buffers());
+        same_buffer(pa, pb, "primary");
+        if sa.is_alt_screen() {
+            same_buffer(aa, ab, "alt");
         }
-        // 動いていない主画面のカーソル。動いている画面のカーソルは、最後に置き直す。
-        self.place_cursor(
-            buf,
-            buf.cursor.x,
-            buf.cursor.y,
-            buf.cursor.pending_wrap,
-            false,
+        assert_eq!(sa.is_alt_screen(), sb.is_alt_screen());
+        assert_eq!(sa.cursor(), sb.cursor());
+        assert_eq!(sa.pen, sb.pen);
+        assert_eq!(sa.wraparound, sb.wraparound);
+        assert_eq!(sa.insert_mode, sb.insert_mode);
+        assert_eq!(a.modes(), b.modes());
+        assert_eq!(a.state.keyboard_flags, b.state.keyboard_flags);
+        assert_eq!(a.state.colours.colors(), b.state.colours.colors());
+        // 書き出し直しても同じ。
+        assert_eq!(bytes, b.serialize(max));
+        b
+    }
+
+    // ---- 画像 ----
+
+    /// 生の RGB の画像（`w` x `h`、画素はすべて `seed`）を送る。`keys` は送る命令のキー（`a=` など）。
+    pub(super) fn rgb(t: &mut Terminal, keys: &str, w_: u32, h: u32, seed: u8) {
+        let data = vec![seed; (w_ * h * 3) as usize];
+        let b64 = crate::terminal::transfer::clipboard::encode_base64(&data);
+        w(
+            t,
+            &format!("\x1b_G{keys},f=24,s={w_},v={h},q=2;{b64}\x1b\\"),
         );
     }
 
-    /// カーソルを置く。`origin` が真なら、スクロール範囲の上端からの行で。折り返し待ちは、
-    /// 右端のセルの字を書き直して作る（字は変わらない）。
-    fn place_cursor(&mut self, buf: &Buffer, x: usize, y: usize, pending: bool, origin: bool) {
-        let row = if origin {
-            y.saturating_sub(buf.scroll_top)
-        } else {
-            y
-        };
-        self.cup(x, row);
-        if !pending {
-            return;
+    #[test]
+    fn alternate_screen() {
+        let mut t = term();
+        for i in 0..15 {
+            w(&mut t, &format!("primary {i}\r\n"));
         }
-        let cells = buf.line(y).cells();
-        let Some(cell) = cells.get(x) else { return };
-        let (at, cell) = match cell.content {
-            Content::WideTail if x > 0 => (x - 1, &cells[x - 1]),
-            _ => (x, cell),
-        };
-        if matches!(cell.content, Content::Char(_) | Content::Cluster(_)) {
-            self.cup(at, row);
-            self.set_pen(cell.attrs);
-            self.text(cell);
-        } else if cell.content == Content::Empty {
-            // 空のセルは字を書けない。空白を書いてから ECH で消す（ECH は折り返し待ちを動かさない）。
-            self.set_pen(cell.attrs);
-            self.buf.push(b' ');
-            erase::write_erase_characters(&mut self.buf, 1);
+        w(&mut t, "\x1b[3;5H\x1b[1mprompt\x1b[0m");
+        // 1049 は主画面のカーソルを保存して、代替画面へ。
+        w(&mut t, "\x1b[?1049h\x1b[2J\x1b[H");
+        w(
+            &mut t,
+            "\x1b[44malt top\x1b[0m\x1b[4;3H\x1b[4:3munder\x1b[0m\x1b[?25l",
+        );
+        w(&mut t, "\x1b[2;4r\x1b[6;10H");
+        let b = replay(&t, 5000);
+        assert!(b.screen().is_alt_screen());
+        // 主画面へ戻ると、保存したカーソルと主画面の中身が元と同じ。
+        let mut a = t;
+        let mut b = b;
+        w(&mut a, "\x1b[?1049l");
+        w(&mut b, "\x1b[?1049l");
+        same_buffer(
+            a.screen().buffers().0,
+            b.screen().buffers().0,
+            "primary after leaving",
+        );
+        assert_eq!(a.screen().cursor(), b.screen().cursor());
+    }
+
+    #[test]
+    fn cursor_shape_and_visibility() {
+        for style in 1..=6 {
+            let mut t = term();
+            w(&mut t, &format!("hi\x1b[{style} q"));
+            replay(&t, 5000);
+        }
+        let mut t = term();
+        w(&mut t, "hi\x1b[?25l\x1b[?7l\x1b[4h\x1b[20h");
+        let b = replay(&t, 5000);
+        assert!(!b.screen().cursor_visible);
+    }
+
+    #[test]
+    fn kitty_keyboard_flags_with_pushed_levels() {
+        let mut t = term();
+        w(&mut t, "\x1b[>1u\x1b[>5u\x1b[>0u\x1b[>9u");
+        w(&mut t, "\x1b[?1049h\x1b[>3u\x1b[>16u");
+        let b = replay(&t, 5000);
+        assert_eq!(b.keyboard_flags(), 16);
+        assert_eq!(b.state.keyboard_flags[0].entries(), [1, 5, 0, 9]);
+        assert_eq!(b.state.keyboard_flags[1].entries(), [3, 16]);
+        // 降ろすと、積んだ段が出てくる。
+        let mut b = b;
+        w(&mut b, "\x1b[<1u");
+        assert_eq!(b.keyboard_flags(), 3);
+        w(&mut b, "\x1b[?1049l");
+        assert_eq!(b.keyboard_flags(), 9);
+        w(&mut b, "\x1b[<1u");
+        assert_eq!(b.keyboard_flags(), 0);
+    }
+
+    #[test]
+    fn mouse_and_other_dec_modes() {
+        let cases = [
+            "\x1b[?9h",
+            "\x1b[?1000h\x1b[?1005h",
+            "\x1b[?1002h\x1b[?1006h",
+            "\x1b[?1003h\x1b[?1015h",
+            "\x1b[?1000h\x1b[?1016h",
+            "\x1b[?2004h\x1b[?1004h\x1b[?1h\x1b[?45h\x1b[?66h\x1b[?5522h",
+            "\x1b[?2026h",
+        ];
+        for c in cases {
+            let mut t = term();
+            w(&mut t, c);
+            let b = replay(&t, 5000);
+            assert_eq!(b.modes(), t.modes(), "{c:?}");
+        }
+        let mut t = term();
+        w(&mut t, "\x1b[?1002h\x1b[?1006h\x1b[?2004h");
+        let b = replay(&t, 5000);
+        assert_eq!(b.modes().mouse_protocol, MouseProtocol::Drag);
+        assert_eq!(b.modes().mouse_encoding, MouseEncoding::Sgr);
+        assert!(b.modes().bracketed_paste);
+    }
+
+    #[test]
+    fn no_queries_in_the_bytes() {
+        let mut t = term();
+        // 昔の問い合わせが入った出力を書いたあとの状態。
+        t.write(
+            b"\x1b[?2026$p\x1b[?2027$p\x1b[?u\x1b[c\x1b[>c\x1b[6n\x1b]11;?\x07\x1b[#R\x1b[?7501$p",
+        );
+        assert!(!t.take_output().is_empty());
+        w(&mut t, "prompt$ ");
+        let bytes = t.serialize(5000);
+        let mut b = term();
+        b.write(&bytes);
+        assert!(b.take_output().is_empty());
+        // 書き出した結果は、問い合わせを含む末尾の文字列を持たない。
+        let s = String::from_utf8_lossy(&bytes);
+        assert!(!s.contains("$p"));
+        assert!(!s.contains("?u"));
+        assert!(!s.contains("6n"));
+    }
+
+    #[test]
+    fn replayed_terminal_keeps_working() {
+        let mut t = term();
+        for i in 0..10 {
+            w(&mut t, &format!("l{i}\r\n"));
+        }
+        let mut b = replay(&t, 5000);
+        let mut a = t;
+        w(&mut a, "more\r\ntext");
+        w(&mut b, "more\r\ntext");
+        same_buffer(
+            a.screen().buffers().0,
+            b.screen().buffers().0,
+            "after more writes",
+        );
+    }
+
+    #[test]
+    fn shell_input_lines_survive_a_write_back() {
+        let mut t = term();
+        w(
+            &mut t,
+            "\x1b]133;A\x07$ \x1b]133;B\x07echo https://a.b/\r\n\x1b]133;C\x07https://a.b/\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07ls",
+        );
+        assert!(t.screen().row(0).is_input());
+        assert!(!t.screen().row(1).is_input());
+        assert!(t.screen().row(2).is_input());
+        let b = replay(&t, 100);
+        assert!(b.screen().row(0).is_input());
+        assert!(!b.screen().row(1).is_input());
+        assert!(b.screen().row(2).is_input());
+        // 書き戻したあとも、シェルの入力は続く
+        let mut b = b;
+        w(&mut b, "x\r\n");
+        assert!(b.screen().row(2).is_input());
+    }
+
+    #[test]
+    fn a_terminal_without_shell_marks_serializes_without_them() {
+        let mut t = term();
+        w(&mut t, "plain\r\ntext");
+        assert!(!String::from_utf8_lossy(&t.serialize(10)).contains("133"));
+    }
+
+    #[test]
+    fn shell_output_lines_stay_output_after_a_write_back() {
+        let mut t = term();
+        w(
+            &mut t,
+            "\x1b]133;A\x07$ \x1b]133;B\x07echo hi\r\n\x1b]133;C\x07hi\r\n",
+        );
+        let mut b = replay(&t, 100);
+        assert!(b.screen().row(0).is_input());
+        assert!(!b.screen().row(1).is_input());
+        // 出力の途中で書き戻しても、続けて書いた行は出力の行のまま
+        w(&mut b, "more\r\n");
+        assert!(!b.screen().row(2).is_input());
+    }
+
+    // ---- 書き出しのバイト列を固定する ----
+
+    /// 書き出しのバイト列の FNV-1a（Rust の版によらず同じ値）。
+    fn fnv(bytes: &[u8]) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    }
+
+    /// 通常画面: 属性・色・全角・合成した字・タブ位置・スクロール範囲・保存したカーソル・折り返し待ち・
+    /// OSC 66・変えた色・カーソルの形・モード・シェルの入力の印。
+    fn fixed_primary() -> Terminal {
+        let mut t = term();
+        w(&mut t, "\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07");
+        w(
+            &mut t,
+            "\x1b[1;4:3;38;2;1;2;3;48;5;100;58;5;9mstyled\x1b[0m \x1b[7;9;2;5;8;3mx\x1b[4:2;58;2;9;8;7my\x1b[m",
+        );
+        w(
+            &mut t,
+            "\r\n\u{3042}\u{3044}e\u{301} \u{1F468}\u{200D}\u{1F469}",
+        );
+        w(&mut t, "\x1b]133;D;0\x07");
+        w(
+            &mut t,
+            "\r\n\x1b[41mab\x1b[0m\x1b[5Gcd\x1b[10G\x1b[42m\x1b[3X\x1b[0m",
+        );
+        w(
+            &mut t,
+            "\x1b[4;3H\x1b]66;s=2;ab\x07 \x1b]66;n=1:d=3:v=1:h=2;x\x07",
+        );
+        w(&mut t, "\x1b[3g\x1b[4G\x1bH\x1b[11G\x1bH");
+        w(&mut t, "\x1b[2;3H\x1b[1;31m\x1b7\x1b[m");
+        w(
+            &mut t,
+            "\x1b]4;1;rgb:12/34/56\x07\x1b]4;200;#abcdef\x07\x1b]10;#102030\x07\x1b]11;#405060\x07\x1b]12;#708090\x07",
+        );
+        w(
+            &mut t,
+            "\x1b[?1h\x1b[?45h\x1b=\x1b[?1004h\x1b[?2004h\x1b[?2026h\x1b[?5522h\x1b[?1002h\x1b[?1006h\x1b[?7l\x1b[?25l\x1b[4h\x1b[20h\x1b[5 q",
+        );
+        w(&mut t, "\x1b[2;5r\x1b[?6h\x1b[3;1H");
+        w(&mut t, "\x1b[3;4m");
+        t
+    }
+
+    /// 折り返し待ちのカーソル（右端の字と、空のセル）。
+    fn fixed_pending_wrap() -> [Terminal; 2] {
+        let mut a = term();
+        w(&mut a, &"z".repeat(COLS));
+        w(&mut a, &"w".repeat(COLS - 2));
+        w(&mut a, "\u{3042}");
+        let mut b = term();
+        w(&mut b, &"q".repeat(COLS));
+        w(&mut b, "\x1b[1X");
+        [a, b]
+    }
+
+    /// 代替画面: 主画面と代替画面の中身、キーボードのフラグの積み重ね、マウスの別の書き方。
+    fn fixed_alternate() -> Terminal {
+        let mut t = term();
+        w(&mut t, "main\r\nscreen\x1b[>1u\x1b[>5u\x1b[2;3H\x1b7");
+        w(&mut t, "\x1b[?1049h\x1b[>3u\x1b[3;3Halt \x1b[44mbg\x1b[m");
+        w(&mut t, "\x1b[3;4r\x1b[?9h\x1b[?1015h\x1b[1 q");
+        t
+    }
+
+    /// 履歴: 折り返した行・全角の折り返し・背景だけのセル・背景つきの空行・高い字。
+    fn fixed_scrollback() -> Terminal {
+        let mut t = term();
+        for i in 0..30 {
+            w(&mut t, &format!("\x1b[3{}mline {i}\x1b[0m\r\n", i % 8));
+            if i % 7 == 0 {
+                w(&mut t, &"a".repeat(COLS * 2 + 5));
+                w(&mut t, "\r\n");
+                w(&mut t, &format!("{}\u{3042}tail\r\n", "b".repeat(COLS - 1)));
+                w(&mut t, "\x1b[45m\x1b[2K\x1b[m\r\n");
+                w(&mut t, "\x1b]66;s=2;T\x07\r\n\r\n");
+            }
+        }
+        w(&mut t, "\x1b[?1000h\x1b[?1005h\x1b[3 q");
+        t
+    }
+
+    /// 画像: 分割して送る大きな画像・番号つきの画像・画面と履歴の配置・仮の配置・代替画面の配置。
+    fn fixed_images() -> Terminal {
+        let mut t = term();
+        // base64 で 4096 字を超える画像（分けて送る）。
+        rgb(&mut t, "a=t,i=7", 60, 60, 9);
+        w(
+            &mut t,
+            "\x1b[1;6H\x1b_Ga=p,i=7,p=1,c=2,r=2,z=-1,x=3,y=4,w=10,h=12,X=2,Y=3,C=1,q=2\x1b\\",
+        );
+        w(&mut t, "\x1b[2;4H\x1b_Ga=p,i=7,p=2,C=1,q=2\x1b\\");
+        rgb(&mut t, "a=t,I=3", 2, 2, 4);
+        w(
+            &mut t,
+            "\x1b[3;5H\x1b_Ga=p,I=3,p=5,c=3,r=1,z=4,C=1,q=2\x1b\\",
+        );
+        rgb(&mut t, "a=t,i=42", 2, 1, 5);
+        w(&mut t, "\x1b_Ga=p,i=42,U=1,c=2,r=1,q=2\x1b\\");
+        for i in 0..8 {
+            w(&mut t, &format!("ls {i}\r\n"));
+        }
+        w(&mut t, &"y".repeat(COLS * 2 + 3));
+        w(&mut t, "\x1b[2A\x1b_Ga=p,i=7,p=9,C=1,q=2\x1b\\");
+        w(&mut t, &"\r\n".repeat(8));
+        rgb(&mut t, "a=t,i=8", 3, 3, 6);
+        w(
+            &mut t,
+            "\x1b[?1049h\x1b[3;3H\x1b_Ga=p,i=8,c=4,r=2,C=1,q=2\x1b\\",
+        );
+        t
+    }
+
+    /// 書き出しのバイト列が、コーデックへ移す前と同じか。値は移す前のコードで取った。
+    #[test]
+    fn serialized_bytes_are_unchanged() {
+        let [wrap_a, wrap_b] = fixed_pending_wrap();
+        let images = fixed_images();
+        let got = [
+            fnv(&fixed_primary().serialize(5000)),
+            fnv(&wrap_a.serialize(5000)),
+            fnv(&wrap_b.serialize(5000)),
+            fnv(&fixed_alternate().serialize(5000)),
+            fnv(&fixed_scrollback().serialize(5000)),
+            fnv(&fixed_scrollback().serialize(10)),
+            fnv(&images.serialize(5000)),
+            fnv(&images.serialize(2)),
+            fnv(&images.serialize_with_image_base64_limit(5000, 16)),
+        ];
+        // 移す前の値。
+        let expected: [u64; 9] = [
+            0x8ecd_633e_1f32_e268,
+            0xa8e4_2fac_3958_c4b1,
+            0xd53b_0b28_3a53_80aa,
+            0xc706_60dc_24bc_a19d,
+            0xd518_0402_c79f_8ec9,
+            0xb97d_0c4d_45fd_ebbf,
+            0xd1e8_b429_18f8_c25a,
+            0xacc8_304a_5042_e738,
+            0xa1be_f8b5_68a2_f940,
+        ];
+        assert_eq!(got, expected, "{got:#x?}");
+    }
+
+    /// [`serialized_bytes_are_unchanged`] の場面が、書き出しの道を一通り通っているか。
+    #[test]
+    fn fixed_scenes_cover_every_sequence() {
+        let s = |b: Vec<u8>| String::from_utf8(b).unwrap();
+        let primary = s(fixed_primary().serialize(5000));
+        for part in [
+            "\x1b]133;C\x07",
+            "\x1b]133;B\x07",
+            "\x1b]133;D\x07",
+            "4:3",
+            "4:2",
+            ";38;2;1;2;3",
+            ";48;5;100",
+            ";58;5;9",
+            ";7;",
+            "\x1b]66;s=2:w=",
+            ":n=1:d=3:v=1:h=2;x",
+            "\x1b[3g",
+            "\x1bH",
+            "\x1b[2;5r",
+            "\x1b7",
+            "\x1b]4;1;rgb:12/34/56\x1b\\",
+            "\x1b]10;",
+            "\x1b]11;",
+            "\x1b]12;",
+            "\x1b[?1002h",
+            "\x1b[?1006h",
+            "\x1b[?7l",
+            "\x1b[?25l",
+            "\x1b[?6h",
+            "\x1b[4h",
+            "\x1b[20h",
+            "\x1b[5 q",
+            "X",
+        ] {
+            assert!(primary.contains(part), "primary: {part:?}");
+        }
+        let [a, b] = fixed_pending_wrap();
+        assert!(s(b.serialize(5000)).contains(" \x1b[1X"));
+        assert!(s(a.serialize(5000)).contains("\x1b[2;19H\u{3042}"));
+        let alt = s(fixed_alternate().serialize(5000));
+        for part in [
+            "\x1b[?1047h",
+            "\x1b[>1u\x1b[>5u",
+            "\x1b[>3u",
+            "\x1b[?9h",
+            "\x1b[?1015h",
+            "\x1b[1 q",
+        ] {
+            assert!(alt.contains(part), "alternate: {part:?}");
+        }
+        let back = s(fixed_scrollback().serialize(5000));
+        for part in [
+            "\r\n",
+            "\x1b[?1000h",
+            "\x1b[?1005h",
+            "\x1b[3 q",
+            "\x1b]66;s=2",
+        ] {
+            assert!(back.contains(part), "scrollback: {part:?}");
+        }
+        let images = s(fixed_images().serialize(5000));
+        for part in [
+            ",m=1;",
+            "\x1b_Gm=1;",
+            "\x1b_Gm=0;",
+            "a=t,i=7,f=24,s=60,v=60,q=2",
+            ",I=3,",
+            "U=1",
+            "c=2,r=2,z=-1",
+            "x=3,y=4,w=10,h=12,X=2,Y=3",
+            "\x1b[?1047h",
+            "\x1b[2A\x1b[4G\x1b_Ga=p,i=7,p=9,",
+            "\x1b_Ga=p,i=7,p=2,w=60,h=60,C=1,q=2",
+        ] {
+            assert!(images.contains(part), "images: {part:?}");
         }
     }
 }

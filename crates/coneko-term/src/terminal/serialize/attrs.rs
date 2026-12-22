@@ -68,3 +68,51 @@ fn colour(c: Color) -> Option<rendition::Colour> {
         Color::Rgb(r, g, b) => Some(rendition::Colour::Rgb(r, g, b)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! 字の属性（SGR）の差分と、テーマから変わった色の書き出し。
+    //!
+    //! 書き戻しの検査の道具（`replay` など）は、親（`serialize.rs`）のテストに置く。
+
+    use super::super::tests::*;
+
+    #[test]
+    fn primary_screen_with_attributes_and_scrollback() {
+        let mut t = term();
+        for i in 0..30 {
+            w(&mut t, &format!("\x1b[3{}mline {i}\x1b[0m\r\n", i % 8));
+        }
+        w(
+            &mut t,
+            "\x1b[1;4:3;38;2;1;2;3;48;5;100;58;5;9mstyled\x1b[0m \x1b[7;9;2mx\x1b[m plain",
+        );
+        w(
+            &mut t,
+            "\r\n\u{3042}\u{3044}e\u{301} \u{1F468}\u{200D}\u{1F469}",
+        );
+        assert!(t.screen().scrollback_len() > 20);
+        replay(&t, 5000);
+    }
+
+    #[test]
+    fn background_only_cells_and_gaps() {
+        let mut t = term();
+        w(&mut t, "\x1b[44m\x1b[2K\x1b[0m");
+        w(
+            &mut t,
+            "\r\n\x1b[41mab\x1b[0m\x1b[5Gcd\x1b[10G\x1b[42m\x1b[3X\x1b[0m",
+        );
+        replay(&t, 5000);
+    }
+
+    #[test]
+    fn changed_colors() {
+        let mut t = term();
+        w(
+            &mut t,
+            "\x1b]4;1;rgb:12/34/56\x07\x1b]10;#102030\x07\x1b]11;#405060\x07\x1b]12;#708090\x07",
+        );
+        replay(&t, 5000);
+    }
+}

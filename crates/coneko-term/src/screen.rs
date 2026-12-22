@@ -10,8 +10,6 @@
 mod buffer;
 pub mod cell;
 mod extra_cursors;
-#[cfg(test)]
-mod tests;
 
 use unicode_width::UnicodeWidthChar;
 
