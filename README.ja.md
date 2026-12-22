@@ -66,7 +66,6 @@ npx http-server . -a 127.0.0.1 -p 8080 -c-1
 | [npm の coneko-term](https://www.npmjs.com/package/coneko-term) | ブラウザー API、TypeScript の型、Canvas 描画、WASM。 |
 | [coneko-term-wasm](https://github.com/mm1995tk/coneko-term/blob/main/crates/coneko-term-wasm/README.md) | JavaScript と Rust をつなぐ内部バインディング。npm パッケージに含めて配布します。 |
 | [coneko-term](https://github.com/mm1995tk/coneko-term/blob/main/crates/coneko-term/README.md) | ブラウザーに依存しない Rust の端末本体。画面とスクロールバックを管理します。 |
-| [coneko-term-codec](https://github.com/mm1995tk/coneko-term/blob/main/crates/coneko-term-codec/README.md) | バイト列を命令に変換し、返答、報告、画面復元用の命令を書き出します。 |
 | [terminal-control-functions](https://github.com/mm1995tk/coneko-term/blob/main/crates/terminal-control-functions/README.md) | ECMA-48、DEC、xterm、kitty などの識別子と値を定義します。`no_std` で依存先はありません。 |
 
 - [ブラウザー API](https://github.com/mm1995tk/coneko-term/blob/main/docs/browser.ja.md) では描画、URL、選択、入力とアプリとの接続を説明します。

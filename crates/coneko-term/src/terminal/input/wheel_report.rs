@@ -12,10 +12,10 @@
 //! ピクセルから行・列への換算と端数、一続きの動きの軸の固定、履歴の表示位置はホストが受け持つ。ここは、ホストが
 //! 数えた行（列）の数を受け取る。
 
+use crate::codec::command::input::keyboard::key::{Key, KeyEvent};
+use crate::codec::command::input::keyboard::report::{write_legacy, LegacyOptions};
 use crate::mouse::{MouseButton, MouseEvent, WheelAction};
 use crate::terminal::Terminal;
-use coneko_term_codec::command::input::keyboard::key::{Key, KeyEvent};
-use coneko_term_codec::command::input::keyboard::report::{write_legacy, LegacyOptions};
 
 impl Terminal {
     /// ホイールのボタン `button`（[`MouseButton::WheelUp`] など）の操作を、いまの端末がどう扱うか。何も送らない。

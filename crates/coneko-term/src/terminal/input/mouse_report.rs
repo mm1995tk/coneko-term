@@ -63,7 +63,7 @@ impl Terminal {
         self.last_mouse_move = None;
         self.state
             .outbox
-            .send_with(coneko_term_codec::command::input::mouse::write_leave);
+            .send_with(crate::codec::command::input::mouse::write_leave);
         true
     }
 }

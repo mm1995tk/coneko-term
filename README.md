@@ -66,7 +66,6 @@ The Rust crates and guides below describe the `main` branch. Published versions 
 | [coneko-term on npm](https://www.npmjs.com/package/coneko-term) | Browser API, TypeScript types, Canvas renderer and WASM. |
 | [coneko-term-wasm](https://github.com/mm1995tk/coneko-term/blob/main/crates/coneko-term-wasm/README.md) | Internal bindings between JavaScript and Rust. Distributed in the npm package. |
 | [coneko-term](https://github.com/mm1995tk/coneko-term/blob/main/crates/coneko-term/README.md) | Browser-independent Rust terminal, screen and scrollback. |
-| [coneko-term-codec](https://github.com/mm1995tk/coneko-term/blob/main/crates/coneko-term-codec/README.md) | Decode bytes into commands and encode replies, reports and commands for restoring a screen. |
 | [terminal-control-functions](https://github.com/mm1995tk/coneko-term/blob/main/crates/terminal-control-functions/README.md) | Protocol identifiers and values for ECMA-48, DEC, xterm, kitty and other standards. Dependency-free `no_std` Rust. |
 
 - [Browser API](https://github.com/mm1995tk/coneko-term/blob/main/docs/browser.md) covers rendering, URLs, selection, input and host integration.

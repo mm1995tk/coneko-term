@@ -2,7 +2,7 @@
 //! （idle・working・done・blocked・error）を端末へ伝える。
 //!
 //! 報告の読み方（上限・文法の確かめ）と問い合わせへの返答のバイト列は、コーデック
-//! （`coneko_term_codec::command::shell::program_status`）が持つ。ここでは、記録（id ごとに 1 つ）を持ち、記録が変わったら [`ProgramStatusChange`] を
+//! （`crate::codec::command::shell::program_status`）が持つ。ここでは、記録（id ごとに 1 つ）を持ち、記録が変わったら [`ProgramStatusChange`] を
 //! [`Event`] として出すところまで受け持つ。何をどう見せるか（タブの印、通知など）は
 //! 呼ぶ側が決める。
 //!
@@ -16,15 +16,15 @@
 //! - done・error の記録は、窓がフォーカスを得たとき（[`Terminal::set_focus`](crate::terminal::Terminal::set_focus)）
 //!   か、キーを押したとき（[`Terminal::program_status_key_pressed`](crate::terminal::Terminal::program_status_key_pressed)）に消える。
 
+use crate::codec::command::shell::program_status::{self as codec, ID_SEGMENT_SEPARATOR};
+pub use crate::codec::command::shell::program_status::{ProgramKind, ProgramState};
 use crate::terminal::outbox::Outbox;
 use crate::terminal::state::Sink;
 use crate::terminal::Event;
 use crate::terminal::Terminal;
-use coneko_term_codec::command::shell::program_status::{self as codec, ID_SEGMENT_SEPARATOR};
-pub use coneko_term_codec::command::shell::program_status::{ProgramKind, ProgramState};
 
 /// 端末ごとの記録の数の上限（規格の上限。規格の下限は 64）。あふれたら、最後に変わったのが一番古い記録を消す。
-pub(in crate::terminal) use coneko_term_codec::command::shell::program_status::MAX_RECORDS;
+pub(in crate::terminal) use crate::codec::command::shell::program_status::MAX_RECORDS;
 
 /// 記録の中身。
 #[derive(Clone, Debug, PartialEq, Eq)]

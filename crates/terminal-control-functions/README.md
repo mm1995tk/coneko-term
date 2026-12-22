@@ -23,8 +23,8 @@ fn main() {
 
 Both `ESC [ K` and `ESC [ 2 K` have this key. The parameter `2` changes the
 range to erase. In the [coneko-term workspace](https://github.com/mm1995tk/coneko-term),
-`coneko-term-codec` parses the bytes and interprets that parameter.
-`coneko-term` clears the affected cells.
+`coneko-term` parses the bytes, interprets that parameter and clears the
+affected cells.
 
 [Published Rust API](https://docs.rs/terminal-control-functions/latest/terminal_control_functions/) ·
 [Current definitions](https://github.com/mm1995tk/coneko-term/blob/main/crates/terminal-control-functions/src/lib.rs)

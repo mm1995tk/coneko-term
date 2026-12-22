@@ -4,10 +4,10 @@
 //! 返事に要る `Pc` と終わりの字を、呼ぶ側が答えるまで覚えておく。返事の形は共通側（[`super`]）の
 //! 説明を参照。
 
-use coneko_term_codec::command::transfer::clipboard::{
+use crate::codec::command::transfer::clipboard::{
     self as codec, Selection, SelectionData, Terminator,
 };
-use coneko_term_codec::support::base64;
+use crate::codec::support::base64;
 
 use super::{ClipboardItem, ClipboardReadRequest, ClipboardWrite, Output, MAX_WRITE_BYTES};
 use crate::terminal::Event;
@@ -135,7 +135,7 @@ mod tests {
     //! どの場所をイベントにするか・捨てるかと、読み取りと答えの対応付けを見る。`Terminal` の入力から
     //! 呼ぶ側の答えまでの流れは結合テスト（`tests/clipboard.rs`）に置く。
 
-    use coneko_term_codec::command::transfer::clipboard::{self as codec, Request};
+    use crate::codec::command::transfer::clipboard::{self as codec, Request};
 
     use super::super::osc52::{Osc52, MAX_READS};
     use super::super::*;

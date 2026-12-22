@@ -1,10 +1,10 @@
 //! 貼り付け（bracketed paste、DECSET 2004）を PTY への出口に入れる。
 //!
 //! 囲むかどうかは [`Modes`](crate::terminal::Modes) の `bracketed_paste` が決め、バイト列（改行の変換、
-//! 囲みの印、中身からの印の除去）はコーデックの `coneko_term_codec::command::input::paste` が作る。
+//! 囲みの印、中身からの印の除去）はコーデックの `crate::codec::command::input::paste` が作る。
 
+use crate::codec::command::input::paste;
 use crate::terminal::Terminal;
-use coneko_term_codec::command::input::paste;
 
 impl Terminal {
     /// 貼り付ける。改行（LF と CR LF）は CR にそろえ、bracketed paste（`CSI ? 2004 h`）が有効なら

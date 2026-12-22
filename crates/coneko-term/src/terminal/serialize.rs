@@ -2,7 +2,7 @@
 //! （[`Terminal::serialize`]）。
 //!
 //! ここは、画面から何をどの順で書くか、書くか書かないか（テーマから変わった色だけ、など）、属性の差分、
-//! 画像の選び方を決める。各命令のバイト列は [`coneko_term_codec::command`] の各機能が書き出す。
+//! 画像の選び方を決める。各命令のバイト列は [`crate::codec::command`] の各機能が書き出す。
 //!
 //! 書き出すもの:
 //!
@@ -77,13 +77,13 @@ mod lines;
 use std::collections::HashSet;
 
 use super::{MouseEncoding, MouseProtocol, Terminal};
+use crate::codec::command::input::keyboard;
+use crate::codec::command::mode::{self, AnsiMode, Mode, PrivateMode};
+use crate::codec::command::screen::cursor::{self, Appearance, RestoreMotion, Shape};
+use crate::codec::command::shell::prompt::{self, PromptMark};
+use crate::codec::command::terminal;
 use crate::screen::cell::Attrs;
 use crate::screen::CursorShape;
-use coneko_term_codec::command::input::keyboard;
-use coneko_term_codec::command::mode::{self, AnsiMode, Mode, PrivateMode};
-use coneko_term_codec::command::screen::cursor::{self, Appearance, RestoreMotion, Shape};
-use coneko_term_codec::command::shell::prompt::{self, PromptMark};
-use coneko_term_codec::command::terminal;
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;
 
@@ -200,7 +200,7 @@ impl Terminal {
     }
 }
 
-/// 出力と、いま書き手に効いている属性。命令のバイト列は [`coneko_term_codec::command`] の各機能が書き出す。
+/// 出力と、いま書き手に効いている属性。命令のバイト列は [`crate::codec::command`] の各機能が書き出す。
 #[derive(Default)]
 struct Out {
     buf: Vec<u8>,

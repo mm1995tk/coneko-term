@@ -5,10 +5,10 @@
 //! 不正・大きすぎる書き込みへの返事と、次の `type=write` までの読み捨ては、共通側（[`super`]）の
 //! 説明を参照。
 
-use coneko_term_codec::command::transfer::clipboard::{
+use crate::codec::command::transfer::clipboard::{
     self as codec, ClipboardLocation, ClipboardReadError, ClipboardWriteError, Packet, Type,
 };
-use coneko_term_codec::support::base64;
+use crate::codec::support::base64;
 
 use super::{ClipboardItem, ClipboardReadRequest, ClipboardWrite, Output, MAX_WRITE_BYTES};
 use crate::terminal::Event;
@@ -244,7 +244,7 @@ mod tests {
     //! ここでは組み立て・上限・どの返事を選ぶかだけを見る。`Terminal` の入力から呼ぶ側の答えまでの流れは
     //! 結合テスト（`tests/clipboard.rs`）に置く。
 
-    use coneko_term_codec::command::transfer::clipboard::{self as codec, Request};
+    use crate::codec::command::transfer::clipboard::{self as codec, Request};
 
     use super::super::osc5522::{Osc5522, MAX_ITEMS, MAX_READ_MIMES};
     use super::super::*;

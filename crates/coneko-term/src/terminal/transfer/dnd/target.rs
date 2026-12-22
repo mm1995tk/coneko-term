@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use coneko_term_codec::command::transfer::dnd::{
+use crate::codec::command::transfer::dnd::{
     self as codec, EventType, Meta, RejectedRequest, RequestKeys,
 };
 

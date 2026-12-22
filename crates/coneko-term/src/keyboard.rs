@@ -6,7 +6,7 @@
 //!   出口に入れる。送る前にバイト列を見たいときは [`Terminal::encode_key`](crate::Terminal::encode_key)。
 //! - 端末なしで形を選ぶ: [`encode`] に [`KeyModes`] を渡す。
 //!
-//! 型はコーデック（`coneko_term_codec::command::input::keyboard::key`）が定義し、ここで再公開する。バイト列の
+//! 型はコーデック（`crate::codec::command::input::keyboard::key`）が定義し、ここで再公開する。バイト列の
 //! 書き方（従来の形式の `write_legacy`、kitty の形式の `write_kitty`）もコーデックが受け持つ。ここは、端末の状態から
 //! どの形で送るか（送らない・従来の形式・kitty の形式）を決める。
 //!
@@ -83,14 +83,14 @@
 //! assert_eq!(upper_a.key, Key::Char('a'));
 //! ```
 
-pub use coneko_term_codec::command::input::keyboard::key::{
+pub use crate::codec::command::input::keyboard::key::{
     AlternateKeys, FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey, Modifiers,
 };
 
-use coneko_term_codec::command::input::keyboard::report::{
+use crate::codec::command::input::keyboard::report::{
     is_legacy_text, write_kitty, write_legacy, KittyFields, LegacyOptions,
 };
-use coneko_term_codec::command::input::keyboard::{
+use crate::codec::command::input::keyboard::{
     DISAMBIGUATE_ESCAPE_CODES, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_EVENT_TYPES,
 };
 

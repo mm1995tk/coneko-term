@@ -1,4 +1,4 @@
-//! 振り分け。コーデック（`coneko_term_codec::command::Decoder`）が分けた命令を 1 つずつ受け取り、命令の
+//! 振り分け。コーデック（`crate::codec::command::Decoder`）が分けた命令を 1 つずつ受け取り、命令の
 //! 種類ごとに、読み書きする状態の項目だけを借りて個別の操作を呼ぶ。命令はためず、その場で実行する。
 //!
 //! 腕は次の 3 種類にそろえる。
@@ -41,11 +41,11 @@ use super::text::{print, sgr, text_sizing};
 use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{notification, pointer_shape, title};
 use super::{images, modes, report};
+use crate::codec::command::colour::stack::Syntax;
+use crate::codec::command::shell::prompt::Command as Prompt;
+use crate::codec::command::terminal as terminal_codec;
+use crate::codec::command::{Command, Handler, Raw};
 use crate::work;
-use coneko_term_codec::command::colour::stack::Syntax;
-use coneko_term_codec::command::shell::prompt::Command as Prompt;
-use coneko_term_codec::command::terminal as terminal_codec;
-use coneko_term_codec::command::{Command, Handler, Raw};
 
 /// OSC 133 の番号。
 const PROMPT: u32 = Prompt::NUMBER;

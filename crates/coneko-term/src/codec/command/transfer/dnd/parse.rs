@@ -1,0 +1,397 @@
+//! OSC 72 の受信パケットからメタデータとドロップ要求を読み取る。
+
+use super::{
+    DndOperation, DndOperations, DropRequest, EventType, OfferSwitch, RejectedRequest, Terminator,
+};
+use crate::codec::support::osc;
+use terminal_control_functions::kitty::dnd::{
+    MetadataKey, More, ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
+    METADATA_END, START_DRAG_X,
+};
+use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+
+/// ドラッグとドロップの OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Command<'a> {
+    data: &'a [u8],
+    terminator: Terminator,
+}
+
+impl<'a> Command<'a> {
+    /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
+    pub fn number(self) -> u32 {
+        u32::from(KittyOsc::DragAndDrop)
+    }
+
+    /// OSC の中身全部（`ESC ]` の後から終端の前まで）。
+    pub fn data(self) -> &'a [u8] {
+        self.data
+    }
+
+    /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
+    pub fn text(self) -> &'a [u8] {
+        osc::split(self.data).1
+    }
+
+    /// OSC の終わり。
+    pub fn terminator(self) -> Terminator {
+        self.terminator
+    }
+
+    /// 中身を読む。Ps の後に `;` が無い、メタデータが UTF-8 でない、数が読めない（`i32` に収まらない・`i` が
+    /// 負）、`t` が 1 字でないものは `None`。
+    pub fn packet(self) -> Option<Packet<'a>> {
+        let sep = self.data.iter().position(|&b| b == METADATA_END)?;
+        let (meta, payload) = osc::split(&self.data[sep + 1..]);
+        Some(Packet {
+            meta: Meta::parse(std::str::from_utf8(meta).ok()?)?,
+            payload,
+        })
+    }
+}
+
+/// 1 つのパケットのメタデータ。`o`・`x`・`y`・`X`・`Y` の意味は `t` ごとに違うので、数のまま持つ。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Meta {
+    /// `t` の 1 字（省略は `a`）。知らない字もそのまま持つ（分けて送っている途中に別の `t` が来たかを見るため）。
+    pub kind: char,
+    /// `t` が書いてあったか（分けて送る続きのパケットは `t` を省いてよい）。
+    pub kind_given: bool,
+    /// `m` がちょうど `1`（続きの塊がある）。
+    pub more: bool,
+    /// `i`（省略は 0）。
+    pub id: u32,
+    /// `o`。
+    pub operation: Option<i32>,
+    /// `x`。
+    pub x: Option<i32>,
+    /// `y`。
+    pub y: Option<i32>,
+    /// `X`。
+    pub pixel_x: Option<i32>,
+    /// `Y`。
+    pub pixel_y: Option<i32>,
+}
+
+impl Meta {
+    fn parse(meta: &str) -> Option<Meta> {
+        let mut m = Meta {
+            kind: u8::from(EventType::AcceptDrops) as char,
+            kind_given: false,
+            more: false,
+            id: 0,
+            operation: None,
+            x: None,
+            y: None,
+            pixel_x: None,
+            pixel_y: None,
+        };
+        for kv in meta.split(KEY_SEPARATOR as char) {
+            let Some((k, v)) = kv.split_once(KEY_VALUE_SEPARATOR as char) else {
+                continue;
+            };
+            let key = match k.as_bytes() {
+                [b] => MetadataKey::try_from(*b).ok(),
+                _ => None,
+            };
+            let int = || v.parse::<i64>().ok().and_then(|n| i32::try_from(n).ok());
+            match key {
+                Some(MetadataKey::EventType) => {
+                    let mut cs = v.chars();
+                    m.kind = cs.next().filter(|_| cs.next().is_none())?;
+                    m.kind_given = true;
+                }
+                Some(MetadataKey::More) => {
+                    m.more = osc::number(v.as_bytes()).and_then(|n| More::try_from(n).ok())
+                        == Some(More::Remaining)
+                }
+                Some(MetadataKey::Id) => m.id = u32::try_from(int()?).ok()?,
+                Some(MetadataKey::Operation) => m.operation = Some(int()?),
+                Some(MetadataKey::X) => m.x = Some(int()?),
+                Some(MetadataKey::Y) => m.y = Some(int()?),
+                Some(MetadataKey::PixelX) => m.pixel_x = Some(int()?),
+                Some(MetadataKey::PixelY) => m.pixel_y = Some(int()?),
+                None => {}
+            }
+        }
+        Some(m)
+    }
+
+    /// `t` を規格の値として読む。知らない字なら `None`。
+    pub fn event_type(&self) -> Option<EventType> {
+        EventType::try_from(u8::try_from(self.kind).ok()?).ok()
+    }
+
+    /// データを運ぶ出来事（`t=p`・`t=e`・`t=k`）か。分けて送る上限と、上限を超えたときにドラッグを止めるかが違う。
+    pub fn carries_data(&self) -> bool {
+        matches!(
+            self.event_type(),
+            Some(EventType::PresentData | EventType::OfferEvent | EventType::RemoteData)
+        )
+    }
+
+    /// `t=a` で、ペイロードが機械の ID だけのパケットか（`x` が [`ACCEPT_MACHINE_ID_X`]）。
+    pub fn is_machine_id(&self) -> bool {
+        self.x == Some(ACCEPT_MACHINE_ID_X)
+    }
+
+    /// `t=o` の `x`。申し出の切り替えでなければ `None`。
+    pub fn offer_switch(&self) -> Option<OfferSwitch> {
+        OfferSwitch::try_from(u32::try_from(self.x?).ok()?).ok()
+    }
+
+    /// `o` をドロップの操作として読む（省略は 0）。知らない値なら `None`。
+    pub fn drop_operation(&self) -> Option<Option<DndOperation>> {
+        DndOperation::from_code(self.operation.unwrap_or(0))
+    }
+
+    /// `t=o` の `o` を申し出る操作として読む（省略は 0、読めない）。
+    pub fn offered_operations(&self) -> Option<DndOperations> {
+        u8::try_from(self.operation.unwrap_or(0))
+            .ok()
+            .and_then(DndOperations::from_bits)
+    }
+
+    /// `t=P` の `x` がドラッグを始める値（[`START_DRAG_X`]、省略は 0）か。
+    pub fn starts_drag(&self) -> bool {
+        self.x.unwrap_or(0) == START_DRAG_X
+    }
+
+    /// `t=E` の `y` がドラッグ全体をやめる値（[`CANCEL_DRAG_Y`]）か。
+    pub fn cancels_drag(&self) -> bool {
+        self.y == Some(CANCEL_DRAG_Y)
+    }
+}
+
+/// OSC 72 のパケット 1 つ（`メタデータ ; ペイロード`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Packet<'a> {
+    /// メタデータ。
+    pub meta: Meta,
+    /// ペイロード（base64 かテキストのまま）。
+    pub payload: &'a [u8],
+}
+
+impl DropRequest {
+    /// `t=r` のメタデータから頼みを組む。データの頼みでなく、ドロップの終わり（`x` も `Y` も無い）なら
+    /// `None`。頼みとして組めなければ `Some(Err(…))`。
+    pub fn from_meta(meta: &Meta) -> Option<Result<DropRequest, RejectedRequest>> {
+        if meta.x.is_none() && meta.pixel_y.is_none() {
+            return None;
+        }
+        let positive = |n: Option<i32>| n.and_then(|n| u32::try_from(n).ok()).filter(|&n| n >= 1);
+        let handle = meta.pixel_y.map(|h| u32::try_from(h).unwrap_or(u32::MAX));
+        let req = match (handle, meta.x, meta.y) {
+            (Some(handle), None, _) => Some(DropRequest::DirClose { handle }),
+            (Some(handle), Some(_), _) => {
+                positive(meta.x).map(|index| DropRequest::DirEntry { handle, index })
+            }
+            (None, Some(_), Some(_)) => positive(meta.x)
+                .zip(positive(meta.y))
+                .map(|(index, sub_index)| DropRequest::Entry { index, sub_index }),
+            (None, Some(_), None) => positive(meta.x).map(|index| DropRequest::Data { index }),
+            (None, None, _) => None,
+        };
+        Some(req.ok_or(RejectedRequest {
+            x: meta.x,
+            y: meta.y,
+            pixel_y: meta.pixel_y,
+        }))
+    }
+}
+
+/// OSC の中身をドラッグとドロップの命令にする。Ps（最初の `;` の前）がちょうど `72` でなければ `None`
+/// （`072` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::packet`] が `None`）。
+#[inline]
+pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+    let number = osc::number(osc::split(data).0)?;
+    (KittyOsc::try_from(number) == Ok(KittyOsc::DragAndDrop)).then_some(Command {
+        data,
+        terminator: Terminator::from_bell(bell_terminated),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packet_of(data: &[u8]) -> Option<Packet<'_>> {
+        from_osc(data, false).expect("72").packet()
+    }
+
+    fn meta(data: &[u8]) -> Meta {
+        packet_of(data).expect("読めるパケット").meta
+    }
+
+    #[test]
+    fn numbers_and_semicolon() {
+        let c = from_osc(b"72;t=q;x", true).unwrap();
+        assert_eq!(c.number(), 72);
+        assert_eq!(c.text(), b"t=q;x");
+        assert_eq!(c.data(), b"72;t=q;x");
+        assert_eq!(c.terminator(), Terminator::Bel);
+        for other in [&b"072;t=q"[..], b"71;t=q", b"", b"7"] {
+            assert_eq!(from_osc(other, false), None, "{other:?}");
+        }
+        // `;` が無ければ読まない。`72;` は `t` を省いた `t=a` の空のパケット
+        assert_eq!(packet_of(b"72"), None);
+        let p = packet_of(b"72;").unwrap();
+        assert_eq!(p.meta.kind, 'a');
+        assert!(!p.meta.kind_given);
+        assert_eq!(p.payload, b"");
+    }
+
+    #[test]
+    fn metadata_and_payload() {
+        let p = packet_of(b"72;t=m:i=7:o=2:x=1:y=-2:X=30:Y=40:m=1;text/plain a;b").unwrap();
+        assert_eq!(
+            p.meta,
+            Meta {
+                kind: 'm',
+                kind_given: true,
+                more: true,
+                id: 7,
+                operation: Some(2),
+                x: Some(1),
+                y: Some(-2),
+                pixel_x: Some(30),
+                pixel_y: Some(40),
+            }
+        );
+        assert_eq!(p.payload, b"text/plain a;b");
+        assert_eq!(p.meta.event_type(), Some(EventType::DropMove));
+    }
+
+    #[test]
+    fn numbers_are_read_like_str_parse() {
+        // `+` と先頭の `0` を受ける
+        assert_eq!(meta(b"72;x=+5").x, Some(5));
+        assert_eq!(meta(b"72;x=05").x, Some(5));
+        assert_eq!(meta(b"72;y=-0").y, Some(0));
+        // 読めない数・i32 に収まらない数・負の `i` は、パケットごと読まない
+        for bad in [
+            &b"72;x=a"[..],
+            b"72;x=",
+            b"72;x=2147483648",
+            b"72;i=-1",
+            b"72;o=1.5",
+            b"72;x=++1",
+        ] {
+            assert_eq!(packet_of(bad), None, "{bad:?}");
+        }
+        assert_eq!(meta(b"72;x=-2147483648").x, Some(i32::MIN));
+    }
+
+    #[test]
+    fn more_is_exactly_one() {
+        assert!(meta(b"72;m=1").more);
+        for not_more in [
+            &b"72;m=01"[..],
+            b"72;m=2",
+            b"72;m=",
+            b"72;m=+1",
+            b"72;m=0",
+            b"72;m=x",
+        ] {
+            assert!(!meta(not_more).more, "{not_more:?}");
+        }
+        // 後のものを読む
+        assert!(!meta(b"72;m=1:m=0").more);
+    }
+
+    #[test]
+    fn kind_is_one_char() {
+        assert_eq!(meta(b"72;t=z").kind, 'z');
+        assert_eq!(meta(b"72;t=z").event_type(), None);
+        assert_eq!(meta("72;t=日".as_bytes()).kind, '日');
+        assert_eq!(packet_of(b"72;t=ab"), None);
+        assert_eq!(packet_of(b"72;t="), None);
+        assert_eq!(packet_of(b"72;t=a\xff"), None);
+    }
+
+    #[test]
+    fn unknown_keys_and_items_without_equals_are_skipped() {
+        let m = meta(b"72;t=r:zz=1:x:q=3:x=2");
+        assert_eq!(m.kind, 'r');
+        assert_eq!(m.x, Some(2));
+        // 知らないキーの値は読まない（数でなくてよい）
+        assert_eq!(meta(b"72;Z=abc").x, None);
+    }
+
+    #[test]
+    fn meta_helpers() {
+        assert!(meta(b"72;t=p").carries_data());
+        assert!(meta(b"72;t=e").carries_data());
+        assert!(meta(b"72;t=k").carries_data());
+        assert!(!meta(b"72;t=a").carries_data());
+        assert!(meta(b"72;t=a:x=1").is_machine_id());
+        assert!(!meta(b"72;t=a:x=2").is_machine_id());
+        assert_eq!(
+            meta(b"72;t=o:x=1").offer_switch(),
+            Some(OfferSwitch::Enable)
+        );
+        assert_eq!(
+            meta(b"72;t=o:x=2").offer_switch(),
+            Some(OfferSwitch::Disable)
+        );
+        assert_eq!(meta(b"72;t=o:x=3").offer_switch(), None);
+        assert_eq!(meta(b"72;t=o").offer_switch(), None);
+        assert_eq!(meta(b"72;t=m").drop_operation(), Some(None));
+        assert_eq!(
+            meta(b"72;t=m:o=2").drop_operation(),
+            Some(Some(DndOperation::Move))
+        );
+        assert_eq!(meta(b"72;t=m:o=3").drop_operation(), None);
+        assert_eq!(meta(b"72;t=m:o=-1").drop_operation(), None);
+        assert_eq!(
+            meta(b"72;t=o:o=3").offered_operations(),
+            Some(DndOperations {
+                copy: true,
+                r#move: true
+            })
+        );
+        assert_eq!(meta(b"72;t=o").offered_operations(), None);
+        assert_eq!(meta(b"72;t=o:o=256").offered_operations(), None);
+        assert!(meta(b"72;t=P:x=-1").starts_drag());
+        assert!(!meta(b"72;t=P").starts_drag());
+        assert!(meta(b"72;t=E:y=-1").cancels_drag());
+        assert!(!meta(b"72;t=E").cancels_drag());
+    }
+
+    #[test]
+    fn drop_requests() {
+        let req = |data: &[u8]| DropRequest::from_meta(&meta(data));
+        assert_eq!(req(b"72;t=r:o=1"), None);
+        assert_eq!(req(b"72;t=r:x=2"), Some(Ok(DropRequest::Data { index: 2 })));
+        assert_eq!(
+            req(b"72;t=r:x=2:y=3"),
+            Some(Ok(DropRequest::Entry {
+                index: 2,
+                sub_index: 3
+            }))
+        );
+        assert_eq!(
+            req(b"72;t=r:Y=5:x=1"),
+            Some(Ok(DropRequest::DirEntry {
+                handle: 5,
+                index: 1
+            }))
+        );
+        assert_eq!(
+            req(b"72;t=r:Y=5"),
+            Some(Ok(DropRequest::DirClose { handle: 5 }))
+        );
+        assert_eq!(
+            req(b"72;t=r:Y=-1"),
+            Some(Ok(DropRequest::DirClose { handle: u32::MAX }))
+        );
+        assert_eq!(
+            req(b"72;t=r:x=0:y=-1"),
+            Some(Err(RejectedRequest {
+                x: Some(0),
+                y: Some(-1),
+                pixel_y: None
+            }))
+        );
+    }
+}

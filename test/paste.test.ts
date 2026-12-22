@@ -1,5 +1,5 @@
 // 貼り付け（Terminal.paste）の検査。変換は Rust 本体の `Terminal::paste` がする。ここでは、onData に出る
-// バイト列が Rust の単体テスト（crates/coneko-term-codec/src/command/input/paste.rs）と同じ結果になること、
+// バイト列が Rust の単体テスト（crates/coneko-term/src/codec/command/input/paste.rs）と同じ結果になること、
 // Rust に移す前の TypeScript の実装と同じ結果になること、通常の input には変換がかからないことを確かめる。
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

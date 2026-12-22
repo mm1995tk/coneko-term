@@ -4,10 +4,10 @@
 //! 画面・文字集合（保存と復元）・モード（読むだけ）を受け取って、決まった移動先を画面に当てる。
 
 use super::cursor_move;
+use crate::codec::command::screen::cursor::{self, Motion};
 use crate::screen::{CursorShape, Screen};
 use crate::terminal::text::charsets::Charsets;
 use crate::terminal::Modes;
-use coneko_term_codec::command::screen::cursor::{self, Motion};
 
 /// カーソルの命令。
 pub(in crate::terminal) fn cursor(

@@ -5,11 +5,11 @@
 //! [`crate::keyboard::encode`] がこのフラグを読んで決める。
 //!
 //! 命令の読み分け（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）と、問い合わせの返答のバイト列は
-//! コーデック（`coneko_term_codec::command::input::keyboard`）が受け持つ。ここはフラグの積み重ねを持ち、
+//! コーデック（`crate::codec::command::input::keyboard`）が受け持つ。ここはフラグの積み重ねを持ち、
 //! 対応しないビットを捨てる。
 
+use crate::codec::command::input::keyboard::{self, Function, SetMode};
 use crate::terminal::state::Sink;
-use coneko_term_codec::command::input::keyboard::{self, Function, SetMode};
 
 /// 対応しているフラグ（1・2・4・8・16）。ほかのビットは捨てる（アプリに、効いていないフラグを
 /// 効いていると思わせないため）。

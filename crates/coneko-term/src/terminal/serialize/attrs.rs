@@ -1,10 +1,10 @@
 //! 色と字の属性: ペン（SGR）の差分と、テーマから変わった色だけを書く。
 
 use super::Out;
+use crate::codec::command::colour::{self, Dynamic, XtermTarget};
+use crate::codec::command::text::rendition::{self, Attribute};
 use crate::screen::cell::{AttrFlags, Attrs, Color, UnderlineStyle};
 use crate::terminal::{Colors, Theme};
-use coneko_term_codec::command::colour::{self, Dynamic, XtermTarget};
-use coneko_term_codec::command::text::rendition::{self, Attribute};
 
 impl Out {
     /// 属性を `a` にする。いまと同じなら何も書かない。既定に戻してから、既定でない属性を並べる。

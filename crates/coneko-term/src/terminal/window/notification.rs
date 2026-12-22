@@ -3,7 +3,7 @@
 //! 仕様: <https://sw.kovidgoyal.net/kitty/desktop-notifications/>
 //!
 //! 1 つの OSC（塊）を読むことと、PTY へ返す返事のバイト列を書くことは、コーデック
-//! （`coneko_term_codec::command::window::notification`）がする。ここでは、読んだ塊を組み立ててイベント
+//! （`crate::codec::command::window::notification`）がする。ここでは、読んだ塊を組み立ててイベント
 //! （[`crate::Event::Notification`] など）にするところまでを行う。OS の通知を出すことと、アイコンの画像
 //! （`p=icon`）の読み込みはしない。
 //!
@@ -16,13 +16,13 @@
 //!   そのまま入るので、制御文字を通さないため。コーデックが確かめる）。
 //! - 知らない `p`、読めない値、大きすぎる通知は捨てる。
 
+use crate::codec::command::window::notification::{self as codec, Chunk, PayloadType};
+use crate::codec::support::base64;
 use crate::terminal::outbox::Outbox;
 use crate::terminal::Event;
-use coneko_term_codec::command::window::notification::{self as codec, Chunk, PayloadType};
-use coneko_term_codec::support::base64;
 
+pub use crate::codec::command::window::notification::{Actions, NotificationSupport, When};
 use crate::terminal::Terminal;
-pub use coneko_term_codec::command::window::notification::{Actions, NotificationSupport, When};
 
 /// 1 つの通知の中身の大きさの上限（バイト）。超えた通知は捨てる。
 const MAX_PAYLOAD: usize = 256 * 1024;

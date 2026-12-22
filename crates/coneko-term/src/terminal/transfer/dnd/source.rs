@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use coneko_term_codec::command::transfer::dnd::{
+use crate::codec::command::transfer::dnd::{
     self as codec, DragNotice, EventType, Meta, OfferSwitch,
 };
 

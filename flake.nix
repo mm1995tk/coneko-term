@@ -54,7 +54,7 @@
           formatting = treefmtEval.config.build.check self;
           # cargo test（全 crate）
           cargo-test = packages.cargoTest;
-          # crate どうしの依存の向き（WASM → 本体 → コーデック → 規格定義）。scripts/check-crate-deps.mjs
+          # 依存の向き（crate どうしと、本体の中のモジュールどうし）。scripts/check-crate-deps.mjs
           crate-deps = packages.crateDeps;
           # 公開する crate の決め方（scripts/publish-crates.mjs）のテスト
           publish-crates = packages.publishCrates;

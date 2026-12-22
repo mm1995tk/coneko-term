@@ -1,7 +1,7 @@
 //! 入力の状態と報告: kitty keyboard protocol のフラグ（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）と、
 //! マウスの報告（DECSET 9・1000・1002・1003 と、書き方の 1005・1006・1015・1016）、貼り付け（DECSET 2004）。
 //!
-//! コーデックの `coneko_term_codec::command::input`（`keyboard`・`mouse`・`paste`）に対応する。命令の読み分けと
+//! コーデックの `crate::codec::command::input`（`keyboard`・`mouse`・`paste`）に対応する。命令の読み分けと
 //! 報告や返答のバイト列はコーデックが受け持ち、ここは端末の状態に応じて何を覚え、何を報告するかを決める。
 //! キー入力とマウスのイベントの型と、報告の形の選択は crate 直下の [`crate::keyboard`]・[`crate::mouse`] にある。
 //!

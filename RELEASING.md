@@ -25,7 +25,7 @@ GitHub Actions の「リリース」（[`release.yml`](.github/workflows/release
 ## release.yml がすること
 
 1. `release`: `ref` が main と `diagnosed` の祖先であることを確かめ、その上で、`scripts/bump-version.sh` で版を上げる（`Cargo.toml` の `[workspace.package]` と `[workspace.dependencies]`・`Cargo.lock`・`package.json`・`package-lock.json`。書き換えるのは `scripts/set-version.sh`）。上げた版で `nix flake check` を回す。通ったらコミットし、タグ `vX.Y.Z` を打ち、main と `release` ブランチと一緒に push する。`ref` の後に main が進んでいれば、版のコミットはマージのコミットで main に入る（次の版を main の版から上げるため）。GitHub Release を作る（リリースノートは自動生成）。
-2. `crates-io`: タグから `node scripts/publish-crates.mjs publish`。公開できる crate のうち、その版が crates.io にまだ無いものを `cargo publish --workspace` で出す。依存の順（外部規格の定義 `terminal-control-functions` → コーデック `coneko-term-codec` → 本体 `coneko-term`）と、前の crate が index に載るまでの待ちは cargo に任せる。
+2. `crates-io`: タグから `node scripts/publish-crates.mjs publish`。公開できる crate のうち、その版が crates.io にまだ無いものを `cargo publish --workspace` で出す。依存の順（外部規格の定義 `terminal-control-functions` → 本体 `coneko-term`）と、前の crate が index に載るまでの待ちは cargo に任せる。
 3. `npm`: タグから `nix build .#npm` で作った tarball を `npm publish`（provenance 付き）。`nix flake check` でテスト済みの tarball をそのまま配る。
 
 `nix flake check` が落ちたら、コミットもタグも push しない。

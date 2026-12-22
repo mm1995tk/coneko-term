@@ -1,6 +1,6 @@
 //! データの受け渡し: クリップボード（OSC 52・OSC 5522）・drag and drop（OSC 72）・ファイル転送（OSC 5113）。
 //!
-//! コーデックの `coneko_term_codec::command::transfer`（`clipboard`・`dnd`・`file_transfer`）に対応する。
+//! コーデックの `crate::codec::command::transfer`（`clipboard`・`dnd`・`file_transfer`）に対応する。
 //! 1 つの OSC の読み方と、PTY へ出すパケットのバイト列はコーデックが受け持つ。ここは、分けて送られた
 //! パケットを組み立ててイベント（[`Event`](super::Event)）にすることと、呼ぶ側の答えを返事にすることを
 //! する。OS のクリップボードやドラッグとドロップにつなぐこと、ファイルの読み書き、許すかどうかの判断は

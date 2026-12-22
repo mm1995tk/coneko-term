@@ -1,15 +1,15 @@
 //! kitty の mouse pointer shapes（OSC 22）の、形の積み重ね。
 //! <https://sw.kovidgoyal.net/kitty/pointer-shapes/>
 //!
-//! 本文の読み方と返答のバイト列は、コーデック（`coneko_term_codec::command::window::pointer_shape`）が持つ。ここは、形を
+//! 本文の読み方と返答のバイト列は、コーデック（`crate::codec::command::window::pointer_shape`）が持つ。ここは、形を
 //! 主画面と代替画面で別々の積み重ねに持つことと、問い合わせに何を答えるかを決めることだけをする。
 //! 空なら、使う形は呼ぶ側（ブラウザー）の自由。マウスの報告が有効かどうかには関わらない。
 
-use crate::terminal::state::Sink;
-use crate::terminal::Terminal;
-use coneko_term_codec::command::window::pointer_shape::{
+use crate::codec::command::window::pointer_shape::{
     self as codec, Answer, QueryItem, QueryName, Request, Shape, Support,
 };
+use crate::terminal::state::Sink;
+use crate::terminal::Terminal;
 
 /// 積み重ねの最大の長さ（仕様の下限は 16）。あふれたら一番下を捨てる。
 pub(in crate::terminal) const MAX_STACK: usize = 32;

@@ -42,8 +42,10 @@
 //! クリップボード・drag and drop・ファイル転送・通知の返事は、[`Terminal`] の `clipboard_*`・`drop_*`・
 //! `drag_*`・`file_transfer_*`・`notification_*` で始まるメソッドで、型は [`terminal`] にある。
 //!
-//! 低水準のパーサーは再公開していない。要るときは `coneko_term_codec::support::parser` を直に使う。
+//! 低水準のパーサーは [`codec::support::parser`] にある。
 #![warn(missing_docs)]
+
+pub mod codec;
 
 pub mod screen;
 

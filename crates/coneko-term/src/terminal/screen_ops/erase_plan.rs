@@ -5,8 +5,8 @@
 //! 画面への反映（[`apply`]）は、決まった計画の通りに画面を変えるだけで、範囲は決めない。
 //! 消す仕事量（カーソル・背景色・画像配置・追加カーソル）は、計画の中身から決まる。
 
+use crate::codec::command::screen::erase::{InLine, InPage};
 use crate::screen::Screen;
-use coneko_term_codec::command::screen::erase::{InLine, InPage};
 
 /// 1 行の中で消す桁の範囲 `x0..x1`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

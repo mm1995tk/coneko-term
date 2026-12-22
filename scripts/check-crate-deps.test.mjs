@@ -1,6 +1,7 @@
 // scripts/check-crate-deps.mjs のテスト。nix flake check の crate-deps で回す（node --test）。
 //
 // 一時ディレクトリに、このリポジトリのルートと各 crate の Cargo.toml を写し、空の src/lib.rs を置いたワークスペースを作る。
+// 本体の crate（coneko-term）だけは、モジュールの向きを見るために src と tests を丸ごと写す。
 // 写しただけのもの（正常な構成）で検査が通ること、禁止した依存を足したもので検査が失敗し、その依存が違反として出ることを確かめる。
 // 実物の Cargo.toml を写すので、cargo が開発用・ビルド用・条件付きの依存を実際にどう表すかも一緒に確かめられる。
 import assert from "node:assert/strict";
@@ -16,9 +17,7 @@ const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const script = path.join(repo, "scripts", "check-crate-deps.mjs");
 
 const SPEC = "crates/terminal-control-functions";
-const CODEC = "crates/coneko-term-codec";
 const CORE = "crates/coneko-term";
-const FOO = "crates/coneko-term-foo";
 
 function workspace() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "crate-deps-"));
@@ -28,7 +27,13 @@ function workspace() {
     if (!fs.existsSync(manifest)) continue;
     fs.mkdirSync(path.join(dir, "crates", name, "src"), { recursive: true });
     fs.copyFileSync(manifest, path.join(dir, "crates", name, "Cargo.toml"));
-    fs.writeFileSync(path.join(dir, "crates", name, "src", "lib.rs"), "");
+    if (`crates/${name}` === CORE) {
+      for (const sub of ["src", "tests"]) {
+        fs.cpSync(path.join(repo, CORE, sub), path.join(dir, CORE, sub), { recursive: true });
+      }
+    } else {
+      fs.writeFileSync(path.join(dir, "crates", name, "src", "lib.rs"), "");
+    }
   }
   return dir;
 }
@@ -41,20 +46,6 @@ function addDep(dir, crate, table, line) {
   if (at >= 0) lines.splice(at + 1, 0, line);
   else lines.push("", `[${table}]`, line);
   fs.writeFileSync(file, lines.join("\n"));
-}
-
-// 規則に無い crate（coneko-term-foo）をワークスペースに足す
-function addFoo(dir) {
-  const root = path.join(dir, "Cargo.toml");
-  const text = fs.readFileSync(root, "utf8");
-  assert.ok(text.includes("members = ["));
-  fs.writeFileSync(root, text.replace("members = [", `members = [\n  "${FOO}",`));
-  fs.mkdirSync(path.join(dir, FOO, "src"), { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, FOO, "Cargo.toml"),
-    '[package]\nname = "coneko-term-foo"\nversion = "0.0.0"\nedition = "2021"\n\n[dependencies]\n',
-  );
-  fs.writeFileSync(path.join(dir, FOO, "src", "lib.rs"), "");
 }
 
 function run(dir) {
@@ -76,6 +67,28 @@ function assertFails(dir, violation) {
   assert.deepEqual(errors, [`error: ${violation}: 禁止した依存`], r.stderr);
 }
 
+// 本体の crate のファイルを書く（無ければ作る）。rel は crates/coneko-term からの相対のパス
+function writeCore(dir, rel, text) {
+  const file = path.join(dir, CORE, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+}
+
+// 本体の crate のファイルの末尾に足す
+function appendCore(dir, rel, text) {
+  fs.appendFileSync(path.join(dir, CORE, rel), text);
+}
+
+// 失敗し、出る違反が 1 件で、その場所が where で始まり、理由に reason を含むこと
+function assertModuleFails(dir, where, reason) {
+  const r = run(dir);
+  assert.equal(r.status, 1, `通ってしまった:\n${r.stdout}${r.stderr}`);
+  const errors = r.stderr.split("\n").filter((l) => l.startsWith("error: "));
+  assert.equal(errors.length, 1, r.stderr);
+  assert.ok(errors[0].startsWith(`error: ${where}`), r.stderr);
+  assert.ok(errors[0].includes(reason), r.stderr);
+}
+
 test("正常な構成（このリポジトリの Cargo.toml を写しただけ）は通る", () => {
   assertPasses(workspace());
 });
@@ -86,7 +99,7 @@ test("このリポジトリそのものも通る", () => {
 });
 
 test("規則に出てくる crate がワークスペースに無ければ失敗する", () => {
-  assert.equal(check({ packages: [] }).length, 3);
+  assert.equal(check({ packages: [] }).length, 1);
 });
 
 // 規格定義: どの crate にも、どの種類でも依存しない
@@ -114,84 +127,98 @@ test("規格定義 → 外部の crate（条件付き）", () => {
   assertFails(dir, "terminal-control-functions -> memchr (target cfg(unix))");
 });
 
-test("規格定義 → コーデック", () => {
+test("規格定義 → 本体", () => {
   const dir = workspace();
-  addDep(dir, SPEC, "dependencies", 'coneko-term-codec = { path = "../coneko-term-codec" }');
-  assertFails(dir, "terminal-control-functions -> coneko-term-codec");
+  addDep(dir, SPEC, "dependencies", 'coneko-term = { path = "../coneko-term" }');
+  assertFails(dir, "terminal-control-functions -> coneko-term");
 });
 
-// コーデック: 本体・WASM に依存しない（ワークスペースの crate を経由した間接の依存も）
-test("コーデック → 本体（開発用）", () => {
+// 本体は規格定義に直接依存してよい（コーデックを本体へまとめたため。Issue #318）
+test("本体 → 規格定義 は通る", () => {
   const dir = workspace();
-  addDep(dir, CODEC, "dev-dependencies", 'coneko-term = { path = "../coneko-term" }');
-  assertFails(dir, "coneko-term-codec -> coneko-term (dev)");
-});
-
-test("コーデック → WASM（通常）", () => {
-  const dir = workspace();
-  addDep(dir, CODEC, "dependencies", 'coneko-term-wasm = { path = "../coneko-term-wasm" }');
-  assertFails(dir, "coneko-term-codec -> coneko-term-wasm");
-});
-
-test("コーデック → crates.io の本体（同じ名前）", () => {
-  const dir = workspace();
-  addDep(dir, CODEC, "dependencies", 'coneko-term = "0.2"');
-  assertFails(dir, "coneko-term-codec -> coneko-term");
-});
-
-test("コーデック → 規則に無い crate → 本体", () => {
-  const dir = workspace();
-  addFoo(dir);
-  addDep(dir, FOO, "dependencies", 'coneko-term = { path = "../coneko-term" }');
-  addDep(dir, CODEC, "dependencies", 'coneko-term-foo = { path = "../coneko-term-foo" }');
-  assertFails(dir, "coneko-term-codec -> coneko-term-foo -> coneko-term");
-});
-
-test("コーデック →（開発用）規則に無い crate → 本体", () => {
-  const dir = workspace();
-  addFoo(dir);
-  addDep(dir, FOO, "dependencies", 'coneko-term = { path = "../coneko-term" }');
-  addDep(dir, CODEC, "dev-dependencies", 'coneko-term-foo = { path = "../coneko-term-foo" }');
-  assertFails(dir, "coneko-term-codec -> coneko-term-foo -> coneko-term");
-});
-
-test("コーデック → 規則に無い crate →（開発用）本体 は通る（間の crate の開発用の依存はビルドに入らない）", () => {
-  const dir = workspace();
-  addFoo(dir);
-  addDep(dir, FOO, "dev-dependencies", 'coneko-term = { path = "../coneko-term" }');
-  addDep(dir, CODEC, "dependencies", 'coneko-term-foo = { path = "../coneko-term-foo" }');
+  const core = fs.readFileSync(path.join(dir, CORE, "Cargo.toml"), "utf8");
+  assert.match(core, /^terminal-control-functions\.workspace = true$/m);
   assertPasses(dir);
 });
 
-// 本体: 規格定義に直接依存しない（コーデック経由は許す）
-test("本体 → 規格定義（通常）", () => {
+// 本体の中のモジュール: 変換（codec）は端末の状態のモジュールを使わない
+const CODEC_FILE = "src/codec/command/screen/erase.rs";
+const CODEC_AT = `${CORE}/${CODEC_FILE}:`;
+
+test("変換 → 端末（crate::terminal）", () => {
   const dir = workspace();
-  addDep(dir, CORE, "dependencies", 'terminal-control-functions = { path = "../terminal-control-functions" }');
-  assertFails(dir, "coneko-term -> terminal-control-functions");
+  appendCore(dir, CODEC_FILE, "\nuse crate::terminal::Terminal;\n");
+  assertModuleFails(dir, CODEC_AT, "crate::terminal を使っている");
 });
 
-test("本体 → 規格定義（ビルド用）", () => {
+test("変換 → 画面（crate::screen、関数の中）", () => {
   const dir = workspace();
-  addDep(dir, CORE, "build-dependencies", 'terminal-control-functions = { path = "../terminal-control-functions" }');
-  assertFails(dir, "coneko-term -> terminal-control-functions (build)");
+  appendCore(dir, CODEC_FILE, "\nfn f() -> usize { crate::screen::Screen::new(1, 1).rows() }\n");
+  assertModuleFails(dir, CODEC_AT, "crate::screen を使っている");
 });
 
-test("本体 → 規格定義（optional）", () => {
+test("変換 → crate::{...} のまとめた書き方", () => {
   const dir = workspace();
-  addDep(dir, CORE, "dependencies", 'terminal-control-functions = { path = "../terminal-control-functions", optional = true }');
-  assertFails(dir, "coneko-term -> terminal-control-functions (optional)");
+  appendCore(dir, CODEC_FILE, "\nuse crate::{codec, keyboard};\n");
+  assertModuleFails(dir, CODEC_AT, "crate::{...}");
 });
 
-test("本体 → 規格定義（別名）", () => {
+test("変換 → super:: で codec の外へ", () => {
   const dir = workspace();
-  addDep(dir, CORE, "dependencies", 'spec = { package = "terminal-control-functions", path = "../terminal-control-functions" }');
-  assertFails(dir, "coneko-term -> terminal-control-functions (as spec)");
+  // codec/command/screen/erase.rs は 4 段目なので、super:: を 4 回たどると crate の根に着く
+  appendCore(dir, CODEC_FILE, "\nuse super::super::super::super::terminal;\n");
+  assertModuleFails(dir, CODEC_AT, "super:: で codec の外へ出ている");
 });
 
-test("本体 → コーデック（→ 規格定義）は通る", () => {
+test("変換 → codec の中・コメント・文字列 は通る", () => {
   const dir = workspace();
-  // 本体はコーデックに依存している（写したワークスペースにも、その依存がそのまま入っている）
-  const core = fs.readFileSync(path.join(dir, CORE, "Cargo.toml"), "utf8");
-  assert.match(core, /^coneko-term-codec\.workspace = true$/m);
+  appendCore(
+    dir,
+    CODEC_FILE,
+    '\n// crate::terminal\n/* crate::screen /* 入れ子 */ crate::screen */\nconst _S: &str = "crate::terminal";\nconst _R: &str = r#"crate::screen "x""#;\nconst _C: char = \'"\';\nuse super::super::super::support as _support;\nuse crate::codec::support as _support2;\n',
+  );
+  assertPasses(dir);
+});
+
+test("規則に出てくるモジュール（codec）が無ければ失敗する", () => {
+  const dir = workspace();
+  fs.rmSync(path.join(dir, CORE, "src", "codec"), { recursive: true });
+  fs.rmSync(path.join(dir, CORE, "src", "codec.rs"));
+  assertModuleFails(dir, `${CORE}/src/codec:`, "無い");
+});
+
+// 変換の関数は端末の状態を引数に取らない
+test("変換の関数 → 端末の状態を引数に取る（codec の外でも）", () => {
+  const dir = workspace();
+  writeCore(dir, "src/terminal/extra.rs", "pub fn write_title(out: &mut Vec<u8>, state: &State) {}\n");
+  assertModuleFails(dir, `${CORE}/src/terminal/extra.rs:1:`, "write_title が端末の状態（State）");
+});
+
+test("変換の関数 → 型の引数のある関数で画面を引数に取る", () => {
+  const dir = workspace();
+  writeCore(dir, "src/terminal/extra.rs", "\npub fn from_csi<'a>(\n    params: &'a [u8],\n    screen: &mut Screen,\n) {}\n");
+  assertModuleFails(dir, `${CORE}/src/terminal/extra.rs:2:`, "from_csi が端末の状態（Screen）");
+});
+
+test("変換の関数 → self のメソッドと #[cfg(test)] の mod の中は通る", () => {
+  const dir = workspace();
+  writeCore(
+    dir,
+    "src/terminal/extra.rs",
+    "impl Terminal {\n    pub fn write_pending(&self) -> bool { true }\n}\n#[cfg(test)]\nmod tests {\n    fn write_all(t: &mut Terminal) { let _ = '}'; }\n}\n",
+  );
+  assertPasses(dir);
+});
+
+// 結合テストは規格定義を使わない
+test("結合テスト → 規格定義", () => {
+  const dir = workspace();
+  writeCore(dir, "tests/extra.rs", "use terminal_control_functions::ecma48::C0;\n");
+  assertModuleFails(dir, `${CORE}/tests/extra.rs:1:`, "結合テストが外部規格の定義を使っている");
+});
+
+test("結合テスト → 規格定義（コメントの中）は通る", () => {
+  const dir = workspace();
+  writeCore(dir, "tests/extra.rs", "// terminal_control_functions の値を固定のバイト列で確かめる\n");
   assertPasses(dir);
 });

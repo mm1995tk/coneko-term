@@ -81,8 +81,8 @@ v0.2.5, see the
 
 ## Where it fits
 
-In this source tree, `coneko-term-codec` decodes the byte stream and
-`coneko-term` applies the commands to the screen. The core also uses
+`coneko-term` decodes the byte stream into commands and applies them to the
+screen. The core also uses
 `unicode-width` to determine how many cells text occupies. It has no browser
 dependency. For a browser renderer, see the
 [TypeScript package](https://github.com/mm1995tk/coneko-term).

@@ -1,12 +1,10 @@
 //! kitty の text sizing protocol（OSC 66）の字を、どのセルにどう置くかを決める。
 //! <https://sw.kovidgoyal.net/kitty/text-sizing-protocol/>
 //!
-//! メタデータと字の読み方・範囲の確かめは、コーデック（`coneko_term_codec::command::text::text_sizing`）が持つ。ここは、
+//! メタデータと字の読み方・範囲の確かめは、コーデック（`crate::codec::command::text::text_sizing`）が持つ。ここは、
 //! ふつうの字として書くか、複数のセルにまたがる四角に分けるかを決め、四角の幅を字の幅から決める。
 
-use coneko_term_codec::command::text::text_sizing::{
-    HorizontalAlignment, SizedText, VerticalAlignment,
-};
+use crate::codec::command::text::text_sizing::{HorizontalAlignment, SizedText, VerticalAlignment};
 use unicode_width::UnicodeWidthStr;
 
 use super::text_writer::LastChar;
@@ -93,7 +91,7 @@ pub(in crate::terminal) fn layout(sized: SizedText<'_>) -> Parsed {
 pub(in crate::terminal) fn osc(
     pending: &mut Option<Pending>,
     last: &mut LastChar,
-    command: coneko_term_codec::command::text::text_sizing::Command<'_>,
+    command: crate::codec::command::text::text_sizing::Command<'_>,
 ) {
     match command.sized_text().map(layout) {
         Some(Parsed::Plain(text)) => {
@@ -117,7 +115,7 @@ mod tests {
     /// `data` は `66;` より後ろ（`メタデータ;字`）。コーデックで読んでから置き方に分ける。
     fn parse(data: &[u8]) -> Option<Parsed> {
         let data = [b"66;", data].concat();
-        coneko_term_codec::command::text::text_sizing::from_osc(&data, true)
+        crate::codec::command::text::text_sizing::from_osc(&data, true)
             .and_then(|c| c.sized_text())
             .map(layout)
     }
