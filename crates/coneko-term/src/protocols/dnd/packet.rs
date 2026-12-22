@@ -21,8 +21,9 @@ use terminal_control_functions::kitty::dnd::{
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
 use super::{DndOperation, DndOperations, DropRequest, EventType, OfferSwitch, RejectedRequest};
-use crate::support::vt::osc::Terminator;
-use crate::support::vt::{base64, osc};
+use crate::support::base64;
+use crate::vt::osc;
+use crate::vt::osc::Terminator;
 
 /// ドラッグとドロップの OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

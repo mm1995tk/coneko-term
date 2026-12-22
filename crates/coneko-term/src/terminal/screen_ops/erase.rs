@@ -7,10 +7,10 @@
 
 use super::erase_plan;
 use crate::screen::Screen;
-use crate::support::vt::parser::Params;
-use crate::support::vt::sequence::{count, write_csi};
 use crate::support::work;
 use crate::support::work::WorkMeter;
+use crate::vt::parser::Params;
+use crate::vt::sequence::{count, write_csi};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey};
 use terminal_control_functions::{kitty, xterm};
 

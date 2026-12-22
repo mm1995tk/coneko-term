@@ -1,10 +1,10 @@
-//! バイト列を型付きの命令に分ける所。[`Decoder`] がパーサー（[`crate::support::vt::parser`]）の結果を
+//! バイト列を型付きの命令に分ける所。[`Decoder`] がパーサー（[`crate::vt::parser`]）の結果を
 //! 各機能の読み取りの関数（`from_*`）に渡して [`Command`] を組み立て、[`Handler`] に渡す。
 //! 振り分けて実行するのは `super::dispatch`。
 //!
 //! # 受信した命令の渡し方
 //!
-//! [`Decoder`] がバイト列を [`crate::support::vt::parser::Parser`] で分け、分けたものを 1 つずつ [`Command`] にして、
+//! [`Decoder`] がバイト列を [`crate::vt::parser::Parser`] で分け、分けたものを 1 つずつ [`Command`] にして、
 //! その場で [`Handler::command`] に渡す。命令をためる所は無い。[`Command`] はパーサーの持つ領域
 //! （パラメーター・中間バイト・文字列）を借りるだけで、命令ごとの確保はしない。
 //!
@@ -36,7 +36,7 @@ use crate::protocols::shell::{program_status, prompt};
 use crate::protocols::text::{charsets, print, sgr, text_sizing};
 use crate::protocols::window::{pointer_shape, title};
 use crate::protocols::{modes, report};
-use crate::support::vt::parser::{Params, Parser, Perform};
+use crate::vt::parser::{Params, Parser, Perform};
 use crate::{clipboard, dnd, file_transfer};
 
 /// パーサーが分けた命令 1 つ。
@@ -105,7 +105,7 @@ pub enum Command<'a> {
     Raw(Raw<'a>),
 }
 
-/// 型を割り当てていないシーケンス。中身はパーサーが分けたまま（[`crate::support::vt::parser::Perform`] の各メソッドの引数と同じ）。
+/// 型を割り当てていないシーケンス。中身はパーサーが分けたまま（[`crate::vt::parser::Perform`] の各メソッドの引数と同じ）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Raw<'a> {
     /// ESC シーケンス。`ESC [ intermediates ] final_byte`。
@@ -191,7 +191,7 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    /// OSC・DCS・APC の中身の長さの上限を既定（[`crate::support::vt::parser::DEFAULT_MAX_STRING_LEN`]）にして作る。
+    /// OSC・DCS・APC の中身の長さの上限を既定（[`crate::vt::parser::DEFAULT_MAX_STRING_LEN`]）にして作る。
     pub fn new() -> Self {
         Decoder {
             parser: Parser::new(),
@@ -472,11 +472,11 @@ pub(crate) mod testing {
     use crate::protocols::shell::prompt::PromptMark;
     use crate::protocols::text::charsets;
     use crate::protocols::text::sgr::Attribute;
-    use crate::support::vt::osc::Terminator;
-    use crate::support::vt::parser::Params;
     use crate::terminal::screen_ops::cursor::{self, Appearance, Motion};
     use crate::terminal::screen_ops::{erase, lines, multi_cursor, rect, tab};
     use crate::terminal::state;
+    use crate::vt::osc::Terminator;
+    use crate::vt::parser::Params;
     use terminal_control_functions::ecma48::ControlSequence;
 
     /// 端末の中の命令（カーソル・スクロール範囲・端末そのもの）の型。機能（`crate::protocols`）のテストが、

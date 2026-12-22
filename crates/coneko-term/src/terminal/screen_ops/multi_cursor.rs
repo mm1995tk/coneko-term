@@ -21,10 +21,10 @@
 pub(in crate::terminal) use terminal_control_functions::kitty::multi_cursor::Command as Capability;
 
 use crate::screen::{ExtraCursorColor, ExtraCursorShape, Screen};
-use crate::support::vt::parser::{Params, ParamsIter};
-use crate::support::vt::sequence::{single_intermediate, write_csi_groups};
 use crate::support::work::WorkMeter;
 use crate::terminal::state::Sink;
+use crate::vt::parser::{Params, ParamsIter};
+use crate::vt::sequence::{single_intermediate, write_csi_groups};
 use terminal_control_functions::ecma48::CsiKey;
 use terminal_control_functions::kitty::multi_cursor::{ColourSpace, CoordinateType};
 use terminal_control_functions::kitty::ControlSequence;

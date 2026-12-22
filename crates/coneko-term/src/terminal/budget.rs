@@ -19,8 +19,8 @@ mod bench;
 
 use crate::protocols::graphics::{MAX_IMAGES, MAX_VIRTUALS};
 use crate::screen::{Screen, MAX_EXTRA_CURSORS, MAX_PLACEMENTS};
-use crate::support::vt::parser::MAX_PARAMS;
 use crate::terminal::{Event, Terminal};
+use crate::vt::parser::MAX_PARAMS;
 
 /// 画面の大きさと、スクロールバックの行数。
 #[derive(Clone, Copy, Debug)]

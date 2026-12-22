@@ -30,8 +30,8 @@ use request::{Query, Request};
 use spec::parse_spec;
 pub use theme::{Rgb, Theme};
 
-use crate::support::vt::osc::Terminator;
-use crate::support::vt::sequence::write_decimal;
+use crate::vt::osc::Terminator;
+use crate::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
@@ -174,7 +174,7 @@ impl<'a> Command<'a> {
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
     pub fn text(self) -> &'a [u8] {
-        crate::support::vt::osc::split(self.data).1
+        crate::vt::osc::split(self.data).1
     }
 
     /// OSC の終わり。
@@ -187,7 +187,7 @@ impl<'a> Command<'a> {
 /// `111`・`112`・`21` でなければ `None`（`0004` などは扱わない）。
 #[inline]
 pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
-    let number = crate::support::vt::osc::number(crate::support::vt::osc::split(data).0)?;
+    let number = crate::vt::osc::number(crate::vt::osc::split(data).0)?;
     let function = match XtermOsc::try_from(number) {
         Ok(XtermOsc::ChangeColourNumber) => Function::Palette,
         Ok(XtermOsc::ChangeForegroundColour) => Function::Dynamic(Dynamic::Foreground),
@@ -211,7 +211,7 @@ pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>
 
 /// 色を決める（`OSC 4 ; 番号 ; rgb:rr/gg/bb ST`・`OSC 10 ; rgb:rr/gg/bb ST` など）。色は 8 ビットずつ書く。
 pub(crate) fn write_colour(out: &mut Vec<u8>, target: XtermTarget, colour: Rgb) {
-    crate::support::vt::osc::write_start(out);
+    crate::vt::osc::write_start(out);
     match target {
         XtermTarget::Palette(i) => {
             write_decimal(out, u64::from(u32::from(XtermOsc::ChangeColourNumber)));

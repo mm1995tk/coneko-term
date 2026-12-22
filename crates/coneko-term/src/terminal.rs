@@ -47,7 +47,7 @@
 //! [`crate::protocols::shell`]・[`crate::protocols::graphics`]・[`crate::protocols::text`]・[`crate::protocols::modes`]・
 //! [`crate::protocols::report`]・[`crate::protocols::window`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、
 //! 自分の状態と実行を持ち、実行の結果（PTY へ返す返答、ホストへ知らせるもの、持ち越して書く字、端末にしてほしい
-//! カーソルの操作）を値で返す。それを出口に入れ、[`Event`] にするのは端末がする。依存の向きは `support` ← 機能 ← 端末で、
+//! カーソルの操作）を値で返す。それを出口に入れ、[`Event`] にするのは端末がする。依存の向きは `support` ← `vt`・`screen` ← 機能 ← 端末で、
 //! 機能は端末を使わない。このモジュールは公開しない（公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、
 //! crate の根が再公開する）。
 //!
@@ -59,7 +59,7 @@
 //!   アプリの入力の命令（`input.rs` の `Input`）を作って `Terminal::input` に渡すだけの 1 行にしてある。機能ごとに
 //!   `// ----` の見出しで分ける。
 //! - 命令の流れ:
-//!   - `decode.rs`: バイト列を各機能の命令の型に分ける（`Command`・`Decoder`）。パーサーは `support::vt::parser`、
+//!   - `decode.rs`: バイト列を各機能の命令の型に分ける（`Command`・`Decoder`）。パーサーは `vt::parser`、
 //!     命令の型と読み取り（`from_*`）は各機能が持ち、ここはそれを呼んで 1 つの `Command` にまとめる。
 //!   - `input.rs`: アプリからの入力（キー・マウス・ホイール・貼り付け・フォーカス・大きさ・ホストの答えなど）の命令
 //!     （`Input`）と、ホストが処理しない要求への既定の応答（[`UnhandledReply`]）を答えの命令に変えること。

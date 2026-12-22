@@ -64,9 +64,9 @@ use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
 use osc52::Selection;
 use osc5522::Packet;
 
-use crate::support::vt::osc;
-use crate::support::vt::osc::Terminator;
 use crate::support::work::{self, WorkMeter};
+use crate::vt::osc;
+use crate::vt::osc::Terminator;
 
 /// 1 つの書き込みの大きさの上限（バイト）。OSC 52 と OSC 5522 で同じ。仕様（OSC 5522）は 64 MB 以上を
 /// 受けることを求める。

@@ -69,7 +69,7 @@ npx http-server . -a 127.0.0.1 -p 8080 -c-1
 | [terminal-control-functions](https://github.com/mm1995tk/coneko-term/blob/main/crates/terminal-control-functions/README.md) | ECMA-48、DEC、xterm、kitty などの識別子と値を定義します。`no_std` で依存先はありません。 |
 
 - [ブラウザー API](https://github.com/mm1995tk/coneko-term/blob/main/docs/browser.ja.md) では描画、URL、選択、入力とアプリとの接続を説明します。
-- [アーキテクチャ](https://github.com/mm1995tk/coneko-term/blob/main/docs/architecture.ja.md) ではデータの流れ、処理の分割、画面の保存を追います。
+- [アーキテクチャ](https://github.com/mm1995tk/coneko-term/blob/main/docs/architecture.ja.md) ではデータの流れ、本体の層と 1 回の書き込みの流れの図、処理の分割、画面の保存を追います。
 - [プロトコルの対応状況](https://github.com/mm1995tk/coneko-term/blob/main/docs/protocol-support.ja.md) では機能、上限、未対応の項目、アプリの責務を確認できます。
 - [v0.2.5 からの移行](https://github.com/mm1995tk/coneko-term/blob/main/docs/migration.ja.md) では、廃止した Rust と npm の API の代わり、初期化手順、移行の例を確認できます。
 - [v0.3 から v0.4 への移行](https://github.com/mm1995tk/coneko-term/blob/main/docs/migration.ja.md#v03-から-v04-への移行) では、v0.4 で置き場所が変わった Rust のパスと、その代わりを確認できます。npm パッケージは変わりません。

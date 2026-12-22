@@ -26,7 +26,7 @@
 /// 報告の種類と書き方の値は、モード（[`crate::Modes`]）と共有するので `terminal-control-functions` に置く。
 pub use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
-use crate::support::vt::sequence::write_csi;
+use crate::vt::sequence::write_csi;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::MOUSE_LEAVE;
 // 報告の Cb のボタンの番号。

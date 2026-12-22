@@ -7,8 +7,8 @@
 //! 振り分けがする。
 
 use super::ColorState;
-use crate::support::vt::parser::Params;
-use crate::support::vt::sequence::{first_param, single_intermediate, write_csi};
+use crate::vt::parser::Params;
+use crate::vt::sequence::{first_param, single_intermediate, write_csi};
 use terminal_control_functions::ecma48::CsiKey;
 use terminal_control_functions::kitty::OperatingSystemCommand;
 use terminal_control_functions::xterm::ControlSequence;
@@ -101,12 +101,11 @@ pub fn from_csi<'a>(
 /// （`;` の付いたもの、先頭に `0` の付いたものは `None`）。
 #[inline]
 pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'static>> {
-    let function =
-        match OperatingSystemCommand::try_from(crate::support::vt::osc::number(data)?).ok()? {
-            OperatingSystemCommand::PushColours => Function::Push { index: 0 },
-            OperatingSystemCommand::PopColours => Function::Pop { index: 0 },
-            _ => return None,
-        };
+    let function = match OperatingSystemCommand::try_from(crate::vt::osc::number(data)?).ok()? {
+        OperatingSystemCommand::PushColours => Function::Push { index: 0 },
+        OperatingSystemCommand::PopColours => Function::Pop { index: 0 },
+        _ => return None,
+    };
     Some(Command {
         function,
         syntax: Syntax::Osc { bell_terminated },

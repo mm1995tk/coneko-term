@@ -9,8 +9,8 @@
 //! - [`rendition`]・[`apply`] は、読んだ属性 1 つを、セルの属性（[`Attrs`]）に当てる。
 
 use crate::screen::{self, AttrFlags, Attrs, Color, Screen};
-use crate::support::vt::parser::{Params, ParamsIter};
-use crate::support::vt::sequence::{single_intermediate, write_decimal};
+use crate::vt::parser::{Params, ParamsIter};
+use crate::vt::sequence::{single_intermediate, write_decimal};
 use terminal_control_functions::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C0, C1};
 use terminal_control_functions::kitty;

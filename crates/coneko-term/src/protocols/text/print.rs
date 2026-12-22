@@ -8,8 +8,8 @@
 
 use super::charsets::Charsets;
 use crate::screen::Screen;
-use crate::support::vt::parser::Params;
-use crate::support::vt::sequence::count;
+use crate::vt::parser::Params;
+use crate::vt::sequence::count;
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey};
 use unicode_width::UnicodeWidthChar;
 
