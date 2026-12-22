@@ -43,7 +43,7 @@ use super::state::{self, forward_osc, sink, text_writer, State};
 use super::text::{print, sgr, text_sizing};
 use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{notification, pointer_shape, title};
-use super::{images, modes, report};
+use super::{modes, report};
 use crate::support::work;
 
 /// OSC 133 の番号。
@@ -143,14 +143,7 @@ impl Handler for State {
             }
             Command::Graphics(c) => {
                 self.charge(work::DISPATCH + work::cells(c.body_len()));
-                images::Images {
-                    graphics: &mut self.graphics,
-                    screen: &mut self.screen,
-                    pending: &mut self.pending,
-                    outbox: &mut self.outbox,
-                    work: &mut self.work,
-                }
-                .command(c);
+                self.graphics_command(c);
             }
             // 色の積み上げは、1 つの命令が CSI の形と OSC の形を持つ。OSC の形（30001・30101）の中身は番号だけ
             // （`;` も先頭の `0` も無いときだけ、読み取り（`Decoder`）がこの命令にする）なので、中身の長さは番号の桁数。
