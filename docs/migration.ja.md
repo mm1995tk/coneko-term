@@ -183,7 +183,7 @@ crate `coneko-term-codec`（端末のバイト列と型付きの命令の変換�
 | `coneko_term::terminal::{Terminal, Event}` | `coneko_term::{Terminal, Event}`（v0.3 でも使えたパス） |
 | `coneko_term::terminal::Modes` | `coneko_term::Modes` |
 | `coneko_term::terminal::UnhandledReply` | `coneko_term::UnhandledReply` |
-| `coneko_term::terminal::{MouseEncoding, MouseProtocol}` | `coneko_term::mouse::{MouseEncoding, MouseProtocol}` |
+| `coneko_term::terminal::{MouseEncoding, MouseProtocol}` | `coneko_term::mouse::{MouseEncoding, MouseProtocol}`。定義は `terminal_control_functions::xterm` に移り、ここから再公開します（値の種類は同じ）。`#[non_exhaustive]` ではなくなりました |
 | `coneko_term::terminal::{ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite, ClipboardWriteError}` | `coneko_term::clipboard::{…}` |
 | `coneko_term::terminal::{DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragImage, DragImageFormat, DragOffer, DropForm, DropRequest}` | `coneko_term::dnd::{…}` |
 | `coneko_term::terminal::{FileTransferData, FileTransferError, FileTransferEvent, FileTransferFile, FileTransferListing, FileTransferStart, FileType, FileCompression, FileTransmission}` | `coneko_term::file_transfer::{…}` |

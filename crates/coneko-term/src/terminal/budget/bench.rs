@@ -8,7 +8,7 @@
 //! あたりの時間」を出す。仕事量の数え方（[`crate::support::work`]）を変えたときに、どの入力でも 1 回の時間が
 //! 揃っているかを見るために使う。
 
-use super::inputs::{self as inputs, Dims};
+use super::Dims;
 use crate::terminal::Terminal;
 use std::time::{Duration, Instant};
 
@@ -65,7 +65,7 @@ fn budget_bench() {
             cols,
             scrollback: SCROLLBACK,
         };
-        for case in inputs::all(dims) {
+        for case in super::all(dims) {
             let input = case.input(usize::MAX);
             // 機械の揺れを除くため、3 回測って、1 回の最大の時間がいちばん小さかった回を使う
             let m = (0..3)
@@ -91,7 +91,7 @@ fn budget_bench() {
         }
     }
     // ふつうの出力の速さ: `write`（1 回で全部）と、予算つきの書き込みの繰り返し
-    let text = inputs::plain_text(4 << 20);
+    let text = super::plain_text(4 << 20);
     for (rows, cols) in [(24, 80), (200, 500)] {
         let dims = Dims {
             rows,

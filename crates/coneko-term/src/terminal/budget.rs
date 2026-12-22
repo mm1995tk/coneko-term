@@ -1,18 +1,340 @@
-//! 予算つきの書き込み（[`Terminal::write_budgeted`]）のテスト。
+//! 予算つきの書き込み（[`Terminal::write_budgeted`]）の検査。テストのときだけ使う。
 //!
-//! 確かめることは 3 つ。
+//! 前半は、検査と子の道具が使う、全機能にまたがる入力（[`Case`]）。仕事の重さが入力の長さに比例しない
+//! 入力を、種類ごとに集めてある。
+//!
+//! 後半は検査。確かめることは 3 つ。
 //!
 //! - 1 回の書き込みの仕事量が「予算 + 1 歩の最大」を超えない。「1 歩の最大」は、入力の種類ごとの値を
 //!   使う（全部の種類でいちばん大きい値を使うと、字を書く歩みが大きすぎても見逃す）。
 //! - 数え役に頼らない確かめ: 字をたくさん書く入力を書き切るまでの呼び出しの回数が、書くセルの数から
 //!   決まる下限より多い。
 //! - どう区切っても、[`Terminal::write`] で 1 回で書いたのと同じ結果になる。
+//!
+//! 子（ふだんは動かない）: 同じ入力を使う、変更の前後の比較（`before_after`）と、重さの計測（`bench`）。
+//! 仕事量の数え方と計器は [`crate::support::work`] にある。
 
-use super::inputs::{self as inputs, Case, Dims};
+mod before_after;
+mod bench;
+
 use crate::protocols::graphics::{MAX_IMAGES, MAX_VIRTUALS};
-use crate::screen::{MAX_EXTRA_CURSORS, MAX_PLACEMENTS};
+use crate::screen::{Screen, MAX_EXTRA_CURSORS, MAX_PLACEMENTS};
 use crate::support::vt::parser::MAX_PARAMS;
 use crate::terminal::{Event, Terminal};
+
+/// 画面の大きさと、スクロールバックの行数。
+#[derive(Clone, Copy, Debug)]
+struct Dims {
+    rows: usize,
+    cols: usize,
+    scrollback: usize,
+}
+
+impl Dims {
+    fn terminal(self) -> Terminal {
+        Terminal::with_screen(Screen::with_scrollback(
+            self.rows,
+            self.cols,
+            self.scrollback,
+        ))
+    }
+}
+
+/// 入力 1 つ。`setup` を先に（`write` で）書いてから、`unit` を `count` 回並べたものを測る。
+/// テストは、速く終わるように `unit` を少ない回数だけ並べる。
+struct Case {
+    name: &'static str,
+    setup: Vec<u8>,
+    unit: Vec<u8>,
+    count: usize,
+}
+
+impl Case {
+    /// `unit` を、多くても `max` 回並べた入力。
+    fn input(&self, max: usize) -> Vec<u8> {
+        self.unit.repeat(self.count.min(max))
+    }
+}
+
+/// `unit` を、合わせて `total` バイトほどになる回数だけ並べる入力。
+fn case(name: &'static str, setup: &[u8], unit: &[u8], total: usize) -> Case {
+    Case {
+        name,
+        setup: setup.to_vec(),
+        unit: unit.to_vec(),
+        count: (total / unit.len()).max(1),
+    }
+}
+
+fn repeat(unit: &[u8], total: usize) -> Vec<u8> {
+    let n = (total / unit.len()).max(1);
+    unit.repeat(n)
+}
+
+/// ふつうの出力（英数字の行）。`total` バイトほど。
+fn plain_text(total: usize) -> Vec<u8> {
+    repeat(
+        b"The quick brown fox jumps over the lazy dog 0123456789 abcdefghijklmnopqrstuvwxyz\r\n",
+        total,
+    )
+}
+
+/// 色の付いた出力。
+fn colored_text(total: usize) -> Vec<u8> {
+    repeat(
+        b"\x1b[1;32mok\x1b[0m \x1b[38;5;208mwarning\x1b[0m: something happened here\r\n",
+        total,
+    )
+}
+
+/// 画面とスクロールバックを字で埋める。
+fn fill_scrollback(d: Dims) -> Vec<u8> {
+    let mut line = vec![b'x'; d.cols.saturating_sub(1).max(1)];
+    line.extend_from_slice(b"\r\n");
+    line.repeat(d.rows + d.scrollback + 1)
+}
+
+/// 画面を、大きさを変えた字（OSC 66 の `s=2`）で埋める。
+fn fill_sized(d: Dims) -> Vec<u8> {
+    let mut out = Vec::new();
+    for _ in 0..d.rows / 2 {
+        out.extend_from_slice(b"\x1b]66;s=2;");
+        out.extend(std::iter::repeat_n(b'a', (d.cols / 2).min(4096)));
+        out.extend_from_slice(b"\x1b\\\r\n\n");
+    }
+    out
+}
+
+/// 1x1 の RGBA の画像を ID `id` で送る。
+fn image(id: u32) -> Vec<u8> {
+    format!("\x1b_Ga=t,f=32,s=1,v=1,i={id},q=2;AAAAAA==\x1b\\").into_bytes()
+}
+
+/// 画像を `n` 個と、仮の配置を `n` 個。
+fn many_images(n: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    for id in 1..=n {
+        out.extend(image(id));
+        out.extend(format!("\x1b_Ga=p,U=1,i={id},c=1,r=1,q=2\x1b\\").into_bytes());
+    }
+    out
+}
+
+/// OSC 66 の字（`meta` はメタデータ、`n` は字の数）。
+fn osc66(meta: &str, n: usize) -> Vec<u8> {
+    let mut out = format!("\x1b]66;{meta};").into_bytes();
+    out.extend(std::iter::repeat_n(b'a', n));
+    out.extend_from_slice(b"\x1b\\");
+    out
+}
+
+/// 字を書く歩み（残りを書く歩みを含む）と改行だけでできた入力。1 歩の重さが、画面の行数と桁数で
+/// 決まる（スクロールバックの行数や、溜めた文字列の長さに比例しない）。
+fn text_cases(d: Dims) -> Vec<Case> {
+    vec![
+        case("plain text", b"", &plain_text(1), 64 << 10),
+        case("colored text", b"", &colored_text(1), 64 << 10),
+        case("line feeds", b"", b"\n", 64 << 10),
+        case("rep", b"a", b"\x1b[65535b", 512),
+        case("rep, insert mode", b"\x1b[4ha", b"\x1b[65535b", 64),
+        case("rep, wide", "あ".as_bytes(), b"\x1b[65535b", 256),
+        case("osc 66 scaled", b"", &osc66("s=7", 4096), 16 << 10),
+        case("osc 66 scaled, small", b"", &osc66("s=2", 4096), 16 << 10),
+        case("osc 66 plain", b"", &osc66("", 4096), 16 << 10),
+        case(
+            "osc 66 plain, insert mode",
+            b"\x1b[4h",
+            &osc66("", 4096),
+            16 << 10,
+        ),
+        case(
+            "line feeds over scaled text",
+            &fill_sized(d),
+            b"\n",
+            4 << 10,
+        ),
+        case("text, insert mode", b"\x1b[4h", b"abcdefgh\r", 16 << 10),
+        case(
+            "image placement that scrolls",
+            &image(1),
+            b"\x1b_Ga=p,i=1,c=1,r=10000,q=2\x1b\\",
+            1 << 10,
+        ),
+    ]
+}
+
+/// 画面の全体やスクロールバックに触るシーケンスの並び。1 歩の重さが、画面のセルの数と
+/// スクロールバックのセルの数で決まる。
+fn screen_cases(d: Dims) -> Vec<Case> {
+    let full = fill_scrollback(d);
+    let reset_after_text = {
+        let mut unit = full.clone();
+        unit.extend_from_slice(b"\x1bc");
+        unit
+    };
+    vec![
+        case("erase display", &full, b"\x1b[2J", 4 << 10),
+        case("erase below", &full, b"\x1b[H\x1b[J", 4 << 10),
+        case("erase to scrollback", &full, b"x\x1b[22J", 4 << 10),
+        case("clear scrollback", &full, b"\x1b[3J", 1),
+        case("insert lines", &full, b"\x1b[H\x1b[999L", 4 << 10),
+        case("delete lines", &full, b"\x1b[H\x1b[999M", 4 << 10),
+        case("scroll up", &full, b"\x1b[999S", 4 << 10),
+        case("scroll down", &full, b"\x1b[999T", 4 << 10),
+        case("unscroll", &full, b"\x1b[999+T", 4 << 10),
+        case("reverse index", &full, b"\x1b[H\x1bM", 4 << 10),
+        case("screen alignment", &full, b"\x1b#8", 4 << 10),
+        case(
+            "alternate screen",
+            &full,
+            b"\x1b[?1049h\x1b[?1049l",
+            4 << 10,
+        ),
+        case("reset", &full, b"\x1bc", 1 << 10),
+        case("reset after text", b"", &reset_after_text, 1),
+        case("insert cells", &full, b"\x1b[H\x1b[250@", 4 << 10),
+        case("delete cells", &full, b"\x1b[H\x1b[250P", 4 << 10),
+        case("erase cells", &full, b"\x1b[H\x1b[999X", 4 << 10),
+        case("tabs without stops", b"\x1b[3g", b"\r\t", 4 << 10),
+        case("tabs forward", b"", b"\r\x1b[999I", 4 << 10),
+        case("tabs backward", b"", b"\x1b[999G\x1b[999Z", 4 << 10),
+        case(
+            "cursor moves",
+            b"",
+            b"\x1b[A\x1b[3B\x1b[0C\x1b[2D\x1b[E\x1b[F\x1b[5G\x1b[3d\x1b[2;7H\x1b[f\x1b[2e\x1b[3a\x1b[4`\x1b[I\x1b[Z\x1b[2:5A\x1b[1;2C\x1b[?5A\x08\t\r",
+            4 << 10,
+        ),
+        case(
+            "attributes in a rectangle",
+            &full,
+            b"\x1b[;;;;1;3;4;5;7;9;31;42;1;3;4;5;7;9;31;42;1;3;4;5;7;9;31;42$r",
+            4 << 10,
+        ),
+        case(
+            "reverse attributes in a rectangle",
+            &full,
+            b"\x1b[2*x\x1b[;;;;1;3;4;5;7$t",
+            4 << 10,
+        ),
+    ]
+}
+
+/// 状態の一覧（追加のカーソル・画像・仮の配置・配置）をなめるシーケンスの並び。1 歩の重さが、
+/// 一覧の上限（と画面の大きさ）で決まる。
+fn list_cases() -> Vec<Case> {
+    let images = many_images(4096);
+    let placed = {
+        let mut v = many_images(64);
+        for i in 0..4096u32 {
+            v.extend(format!("\x1b_Ga=p,i={},c=1,r=1,C=1,q=2\x1b\\", i % 64 + 1).into_bytes());
+        }
+        v
+    };
+    let new_ids: Vec<u8> = (5000..5256).flat_map(image).collect();
+    vec![
+        case(
+            "extra cursors, set and clear",
+            b"",
+            b"\x1b[>1;4 q\x1b[>0;4 q",
+            4 << 10,
+        ),
+        case(
+            "extra cursors, reshape",
+            b"\x1b[>1;4 q",
+            b"\x1b[>2;4;4;4;4;4;4;4;4;4;4;4;4;4;4 q",
+            4 << 10,
+        ),
+        case(
+            "extra cursors, report",
+            b"\x1b[>1;4 q",
+            b"\x1b[>100 q",
+            4 << 10,
+        ),
+        case("image, same id again", &images, &image(1), 8 << 10),
+        case("image, new ids", &images, &new_ids, 1),
+        case(
+            "image, by number",
+            &images,
+            b"\x1b_Ga=p,I=7,q=2\x1b\\",
+            4 << 10,
+        ),
+        case(
+            "image, virtual placement again",
+            &images,
+            b"\x1b_Ga=p,U=1,i=1,c=1,r=1,q=2\x1b\\",
+            4 << 10,
+        ),
+        case(
+            "image, delete by id",
+            &images,
+            b"\x1b_Ga=d,d=I,i=999999\x1b\\",
+            4 << 10,
+        ),
+        case(
+            "placements, replace",
+            &placed,
+            b"\x1b_Ga=p,i=1,p=7,c=1,r=1,C=1,q=2\x1b\\",
+            4 << 10,
+        ),
+        case(
+            "placements, delete and free",
+            &placed,
+            b"\x1b_Ga=d,d=A\x1b\\",
+            1,
+        ),
+        case(
+            "placements, delete at cell",
+            &placed,
+            b"\x1b_Ga=d,d=P,x=999,y=999\x1b\\",
+            4 << 10,
+        ),
+    ]
+}
+
+/// 文字列を終えるバイト 1 つで、溜めた文字列の全部を読み解く入力。文字列 1 つの長さは `len` バイトほど。
+/// 1 歩の重さが、文字列 1 つの長さで決まる（分けて送る画像では、塊 1 つの長さ。全部の塊の合計ではない）。
+fn string_cases(len: usize) -> Vec<Case> {
+    let long = |head: &[u8], len: usize| {
+        let mut v = head.to_vec();
+        v.extend(std::iter::repeat_n(b'A', len - 64));
+        v.extend_from_slice(b"\x1b\\");
+        v
+    };
+    let chunks = {
+        let mut v = Vec::new();
+        for i in 0..16 {
+            let head: &[u8] = if i == 0 {
+                b"\x1b_Ga=t,f=100,i=1,q=2,m=1;"
+            } else {
+                b"\x1b_Gm=1;"
+            };
+            // 4 文字に満たない端数を持ち越す長さにする
+            v.extend(long(head, len - 3));
+        }
+        v.extend_from_slice(b"\x1b_Gm=0;AAAA\x1b\\");
+        v
+    };
+    vec![
+        case("long title", b"", &long(b"\x1b]2;", len), 1),
+        case(
+            "long image",
+            b"",
+            &long(b"\x1b_Ga=t,f=100,i=1,q=2;", len),
+            1,
+        ),
+        case("image in chunks", b"", &chunks, 1),
+    ]
+}
+
+fn all(d: Dims) -> Vec<Case> {
+    let mut v = text_cases(d);
+    v.extend(screen_cases(d));
+    v.extend(list_cases());
+    v.extend(string_cases(2 << 20));
+    v
+}
+
+// ---- 上限の検査
 
 /// テストで使う画面の大きさ。スクロールバックは、速く終わるように既定より短くする。
 const DIMS: [Dims; 3] = [
@@ -99,33 +421,21 @@ fn assert_bounded(d: Dims, cases: Vec<Case>, repeats: usize, budgets: &[u64], st
 #[test]
 fn work_of_one_write_is_bounded_for_text() {
     for d in DIMS {
-        assert_bounded(
-            d,
-            inputs::text_cases(d),
-            3,
-            &[0, 1, 100, 4096],
-            text_step_max(d),
-        );
+        assert_bounded(d, text_cases(d), 3, &[0, 1, 100, 4096], text_step_max(d));
     }
 }
 
 #[test]
 fn work_of_one_write_is_bounded_for_screen_wide_operations() {
     for d in DIMS {
-        assert_bounded(
-            d,
-            inputs::screen_cases(d),
-            8,
-            &[0, 4096],
-            screen_step_max(d),
-        );
+        assert_bounded(d, screen_cases(d), 8, &[0, 4096], screen_step_max(d));
     }
 }
 
 #[test]
 fn work_of_one_write_is_bounded_for_lists() {
     let d = DIMS[0];
-    assert_bounded(d, inputs::list_cases(), 8, &[0, 4096], list_step_max(d));
+    assert_bounded(d, list_cases(), 8, &[0, 4096], list_step_max(d));
 }
 
 #[test]
@@ -133,13 +443,7 @@ fn work_of_one_write_is_bounded_for_long_strings() {
     let d = DIMS[0];
     // 分けて送る画像（塊 16 個）でも、1 歩の重さは塊 1 つの長さまで（全部の塊の合計ではない）
     let len = 64 << 10;
-    assert_bounded(
-        d,
-        inputs::string_cases(len),
-        1,
-        &[0, 4096],
-        string_step_max(d, len),
-    );
+    assert_bounded(d, string_cases(len), 1, &[0, 4096], string_step_max(d, len));
 }
 
 /// 数え役に頼らない確かめ。字をたくさん書く入力を、画面の大きさほどの予算で書き切るには、
@@ -401,7 +705,7 @@ fn ris_leaves_nothing_to_write() {
 /// 使っていない方のバッファに残った量も回収する。
 #[test]
 fn rebuilding_the_screen_keeps_the_work_not_yet_collected() {
-    let mut screen = crate::screen::Screen::new(5, 10);
+    let mut screen = Screen::new(5, 10);
     let s = &mut screen;
     for c in "abcdefghijklmnopqrstuvwxyz".chars() {
         s.print(c);

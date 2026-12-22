@@ -183,7 +183,7 @@ Some public paths of `coneko-term` moved too. Each feature (clipboard, drag and 
 | `coneko_term::terminal::{Terminal, Event}` | `coneko_term::{Terminal, Event}` (these paths already worked in v0.3) |
 | `coneko_term::terminal::Modes` | `coneko_term::Modes` |
 | `coneko_term::terminal::UnhandledReply` | `coneko_term::UnhandledReply` |
-| `coneko_term::terminal::{MouseEncoding, MouseProtocol}` | `coneko_term::mouse::{MouseEncoding, MouseProtocol}` |
+| `coneko_term::terminal::{MouseEncoding, MouseProtocol}` | `coneko_term::mouse::{MouseEncoding, MouseProtocol}`. They are now defined in `terminal_control_functions::xterm` and re-exported here (the same variants), and are no longer `#[non_exhaustive]` |
 | `coneko_term::terminal::{ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite, ClipboardWriteError}` | `coneko_term::clipboard::{…}` |
 | `coneko_term::terminal::{DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragImage, DragImageFormat, DragOffer, DropForm, DropRequest}` | `coneko_term::dnd::{…}` |
 | `coneko_term::terminal::{FileTransferData, FileTransferError, FileTransferEvent, FileTransferFile, FileTransferListing, FileTransferStart, FileType, FileCompression, FileTransmission}` | `coneko_term::file_transfer::{…}` |

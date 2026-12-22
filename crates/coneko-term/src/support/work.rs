@@ -20,18 +20,8 @@
 //! 使った仕事量を足し、予算に届いたかを見る。自動応答に使えるバイト数（返答の残り枠）は別の量で、端末の
 //! 出口が持つ。
 //!
-//! この下（テストのときだけ）: 予算つきの書き込みの検査が使う、全機能にまたがる入力（`inputs`）、
-//! 1 回の書き込みの仕事量の上限とどう区切っても同じ結果になることの検査（`bounds`）、同じ入力を使う
-//! 変更の前後の比較（`before_after`）と計測（`bench`）。
-
-#[cfg(test)]
-mod before_after;
-#[cfg(test)]
-mod bench;
-#[cfg(test)]
-mod bounds;
-#[cfg(test)]
-mod inputs;
+//! 予算つきの書き込みの検査（1 回の書き込みの仕事量の上限・どう区切っても同じ結果になること）は、
+//! `Terminal` の振る舞いの検査なので端末の側（`terminal/budget.rs`）にある。
 
 /// シーケンス 1 つ（C0 の制御・ESC・CSI・OSC・DCS・APC）の実行ごとに足す量。
 pub(crate) const DISPATCH: usize = 8;

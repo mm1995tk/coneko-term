@@ -41,12 +41,14 @@ const CORE = "crates/coneko-term";
 // そのモジュール（src/<module>.rs と src/<module>/ の下）が `crate::` で使ってよいのは、mayUse に挙げた直下のモジュールだけにする
 // （mayUse が "any" ならどれでもよい）。
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
-// #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは見ない（テストは命令をまとめる Decoder などを使ってよい）。
+// #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは、tests: true の規則のときだけ見る
+// （ほかの規則では、テストは命令をまとめる Decoder などを使ってよい）。
 // src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 4 つだけ）。
 // 依存の向きは support ← screen ← protocols ← terminal。protocols の中のプロトコルどうしは使い合わない（例外なし）。
 const MODULE_RULES = [
-  // 下回り（VT の構文・仕事量の数え方と計器）: 端末の機能と本体のモジュールを使わない。外部規格の定義は使ってよい
-  { module: "support", mayUse: ["support"], allowed: "support だけ" },
+  // 下回り（VT の構文・仕事量の数え方と計器）: 端末の機能と本体のモジュールを使わない。外部規格の定義は使ってよい。
+  // テストの中でも使わない（Terminal の振る舞いを確かめるテストは terminal の側に置く）
+  { module: "support", mayUse: ["support"], allowed: "support だけ", tests: true },
   // 画面: 全部のプロトコルが共有する状態。端末の本体は使わない
   { module: "screen", mayUse: ["support", "screen"], allowed: "support・screen だけ" },
   // プロトコル: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない。
@@ -246,6 +248,21 @@ function testOnlyFiles(src) {
   return only;
 }
 
+// ファイルの中の mod（`mod name { ... }`）の範囲（中身の始まりと終わり）を返す（コメントと文字列を除いたソースで使う）
+function inlineModules(code) {
+  const ranges = [];
+  for (const m of code.matchAll(/\bmod\s+\w+\s*\{/g)) {
+    const open = m.index + m[0].length - 1;
+    ranges.push([open, closingBrace(code, open)]);
+  }
+  return ranges;
+}
+
+// index の位置を囲むファイルの中の mod の数
+function nestingAt(ranges, index) {
+  return ranges.filter(([open, end]) => open < index && index < end).length;
+}
+
 function lineOf(code, index) {
   let n = 1;
   for (let i = 0; i < index; i++) if (code[i] === "\n") n++;
@@ -328,9 +345,11 @@ export function checkModules(root) {
     }
     if (rule.mayUse === "any") continue;
     const allowed = rule.allowed;
-    for (const file of files.filter((f) => !testOnly.has(f))) {
-      const code = blankTestModules(stripCommentsAndStrings(fs.readFileSync(file, "utf8")));
+    for (const file of rule.tests ? files : files.filter((f) => !testOnly.has(f))) {
+      const stripped = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
+      const code = rule.tests ? stripped : blankTestModules(stripped);
       const depth = moduleDepth(slash(path.relative(src, file)));
+      const inline = inlineModules(code);
       for (const m of code.matchAll(/\bcrate::(\{|\w+)/g)) {
         if (m[1] === "{") {
           errors.push(
@@ -340,9 +359,9 @@ export function checkModules(root) {
           errors.push(`${where(file, code, m.index)}: crate::${m[1]} を使っている（${rule.module} は ${allowed}を使う）`);
         }
       }
-      // super:: を depth 回たどると crate の根に着く（ファイルの中の mod の中では 1 段ずつ深くなるが、そこは数えない）
+      // super:: を depth 回たどると crate の根に着く（ファイルの中の mod の中では、その数だけ深くなる）
       for (const m of code.matchAll(/\b(?:super::)+/g)) {
-        if (m[0].length / "super::".length >= depth) {
+        if (m[0].length / "super::".length >= depth + nestingAt(inline, m.index)) {
           errors.push(`${where(file, code, m.index)}: super:: で ${rule.module} の外へ出ている（crate::<モジュール>:: と書く）`);
         }
       }
