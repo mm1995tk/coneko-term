@@ -26,11 +26,12 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
+use super::input::kitty_keyboard;
 use super::shell::{program_status, prompt};
 use super::text::{charsets, print, sgr, text_sizing};
 use super::window::{notification, pointer_shape, title};
 use super::{modes, report, state};
-use crate::codec::command::{colour, graphics, input::keyboard, screen, text, transfer};
+use crate::codec::command::{colour, graphics, screen, text, transfer};
 use crate::vt::parser::{Params, Parser, Perform};
 use screen::{cursor, edit, erase, index, multi_cursor, scroll, tab};
 use text::rect;
@@ -79,7 +80,7 @@ pub enum Command<'a> {
     /// 画面のスクロール（SU・SD・DECSTBM と kitty の unscroll）。
     Scroll(scroll::Command<'a>),
     /// kitty のキーボードのフラグ（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）。
-    Keyboard(keyboard::Command<'a>),
+    Keyboard(kitty_keyboard::Command<'a>),
     /// クリップボード（xterm の OSC 52・kitty の OSC 5522）。
     Clipboard(clipboard::Command<'a>),
     /// kitty の通知（OSC 99）。
@@ -375,7 +376,7 @@ fn csi<'a>(
     if let Some(c) = print::from_csi(params, intermediates, marker, action) {
         return Command::Repeat(c);
     }
-    if let Some(c) = keyboard::from_csi(params, intermediates, marker, action) {
+    if let Some(c) = kitty_keyboard::from_csi(params, intermediates, marker, action) {
         return Command::Keyboard(c);
     }
     Command::Raw(Raw::Csi {
@@ -461,10 +462,10 @@ pub(crate) mod testing {
     use super::{Command, Decoder, Handler, Raw};
     use crate::codec::command::colour;
     use crate::codec::command::colour::stack::Function as StackFunction;
-    use crate::codec::command::input::keyboard;
     use crate::codec::command::screen::cursor::{self, Appearance, Motion};
     use crate::codec::command::screen::{edit, erase, index, multi_cursor, scroll, tab};
     use crate::codec::command::text::rect;
+    use crate::terminal::input::kitty_keyboard;
     use crate::terminal::modes::{self, Keypad, Kind, Mode};
     use crate::terminal::report::Query;
     use crate::terminal::shell::prompt::PromptMark;
@@ -574,7 +575,7 @@ pub(crate) mod testing {
             params: Vec<Vec<u32>>,
         },
         Keyboard {
-            function: keyboard::Function,
+            function: kitty_keyboard::Function,
             params: Vec<Vec<u32>>,
         },
         /// kitty graphics の命令（制御データと、`;` の後のペイロード）。
@@ -1336,7 +1337,7 @@ mod tests {
                             edit::from_csi(p, intermediates, marker, action).is_some(),
                             tab::from_csi(p, intermediates, marker, action).is_some(),
                             print::from_csi(p, intermediates, marker, action).is_some(),
-                            keyboard::from_csi(p, intermediates, marker, action).is_some(),
+                            kitty_keyboard::from_csi(p, intermediates, marker, action).is_some(),
                         ];
                         assert!(
                             claims.iter().filter(|&&c| c).count() <= 1,

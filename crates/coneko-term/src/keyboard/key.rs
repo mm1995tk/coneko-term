@@ -25,7 +25,7 @@
 //! # 例
 //!
 //! ```
-//! use coneko_term::codec::command::input::keyboard::key::{
+//! use coneko_term::keyboard::{
 //!     AlternateKeys, Key, KeyEvent, KeyEventKind, Modifiers,
 //! };
 //!

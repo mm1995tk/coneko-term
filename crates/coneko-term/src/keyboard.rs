@@ -6,9 +6,16 @@
 //!   出口に入れる。送る前にバイト列を見たいときは [`Terminal::encode_key`](crate::Terminal::encode_key)。
 //! - 端末なしで形を選ぶ: [`encode`] に [`KeyModes`] を渡す。
 //!
-//! 型はコーデック（`crate::codec::command::input::keyboard::key`）が定義し、ここで再公開する。バイト列の
-//! 書き方（従来の形式の `write_legacy`、kitty の形式の `write_kitty`）もコーデックが受け持つ。ここは、端末の状態から
-//! どの形で送るか（送らない・従来の形式・kitty の形式）を決める。
+//! ここは、端末の状態からどの形で送るか（送らない・従来の形式・kitty の形式）を決め、決まった形のバイト列を書く。
+//! 書き出しは形ごとに、書き方の設定と書き出しの関数を 1 組ずつ子のモジュールに置く。
+//!
+//! - `key`: キー入力 1 つを表す型（[`KeyEvent`] など）。DOM や GUI に依らない。ここで再公開する。
+//! - `legacy`: 従来の形式（xterm と同じ。US 配列では xterm.js 6.0.0 と同じバイト列）。`write_legacy` と
+//!   `LegacyOptions`。
+//! - `kitty`: kitty の形式（`CSI ... u` と、従来の終端を使う `CSI ... ~` など）。`write_kitty` と `KittyFields`。
+//!
+//! 書き出しの関数は、決まった形のとおりに書くだけで、端末の状態を持たない。どれも `out` の後ろに足し、書いたかどうかを
+//! 返す。書かないときは `out` を変えない。
 //!
 //! # 入力元が受け持つこと
 //!
@@ -83,14 +90,18 @@
 //! assert_eq!(upper_a.key, Key::Char('a'));
 //! ```
 
-pub use crate::codec::command::input::keyboard::key::{
+mod key;
+mod kitty;
+mod legacy;
+
+pub use key::{
     AlternateKeys, FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey, Modifiers,
 };
+pub(crate) use legacy::{write_legacy, LegacyOptions};
 
-use crate::codec::command::input::keyboard::report::{
-    is_legacy_text, write_kitty, write_legacy, KittyFields, LegacyOptions,
-};
-use crate::codec::command::input::keyboard::{
+use kitty::{write_kitty, KittyFields};
+use legacy::is_legacy_text;
+use terminal_control_functions::kitty::keyboard::{
     DISAMBIGUATE_ESCAPE_CODES, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_EVENT_TYPES,
 };
 
@@ -239,6 +250,26 @@ fn main_key_of_keypad(key: Key) -> Key {
     }
 }
 
+/// 修飾キーのうち、Shift・Alt・Control・Super のどれを押しているか。
+#[derive(Clone, Copy)]
+struct Held {
+    shift: bool,
+    alt: bool,
+    ctrl: bool,
+    sup: bool,
+}
+
+impl Held {
+    fn of(modifiers: Modifiers) -> Self {
+        Self {
+            shift: modifiers.contains(Modifiers::SHIFT),
+            alt: modifiers.contains(Modifiers::ALT),
+            ctrl: modifiers.contains(Modifiers::CTRL),
+            sup: modifiers.contains(Modifiers::SUPER),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! 形の選び方の分岐。端末のモードとの組み合わせは `tests/key_report.rs` の表で確かめる。
@@ -359,6 +390,68 @@ mod tests {
             let (encoding, bytes) = enc(a.with_modifiers(m), 24);
             assert_eq!(encoding, KeyEncoding::Kitty);
             assert!(bytes.ends_with(b"u") && !bytes.ends_with(b";97u"), "{m:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    //! キー入力の書き出しの重さを測る（従来のベンチマーク `budget_bench` は端末への書き込みだけを測るため）。
+    //!
+    //! cargo test --release -p coneko-term key_report_bench -- --ignored --nocapture
+
+    use super::{
+        write_kitty, write_legacy, AlternateKeys, FunctionKey, Key, KeyEvent, KeyEventKind,
+        KittyFields, LegacyOptions, Modifiers,
+    };
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    #[test]
+    #[ignore]
+    fn key_report_bench() {
+        let events = [
+            KeyEvent::press(Key::Char('a')).with_text("a"),
+            KeyEvent::press(Key::Char('a'))
+                .with_modifiers(Modifiers::CTRL | Modifiers::SHIFT)
+                .with_alternates(AlternateKeys::NONE.with_shifted('A')),
+            KeyEvent::press(Key::Char('с'))
+                .with_modifiers(Modifiers::ALT)
+                .with_alternates(AlternateKeys::NONE.with_base_layout('c')),
+            KeyEvent::press(Key::Up).with_modifiers(Modifiers::SHIFT),
+            KeyEvent::press(Key::Function(FunctionKey::F5)).with_kind(KeyEventKind::Repeat),
+            KeyEvent::text_input("日本語"),
+        ];
+        const ROUNDS: usize = 1_000_000;
+        let mut out = Vec::with_capacity(64);
+        for (name, write) in [
+            (
+                "write_legacy",
+                (|out: &mut Vec<u8>, e: &KeyEvent<'_>| {
+                    write_legacy(
+                        out,
+                        e,
+                        LegacyOptions {
+                            application_cursor_keys: true,
+                        },
+                    )
+                }) as fn(&mut Vec<u8>, &KeyEvent<'_>) -> bool,
+            ),
+            ("write_kitty", |out, e| {
+                write_kitty(out, e, KittyFields::from_flags(31))
+            }),
+        ] {
+            let start = Instant::now();
+            let mut bytes = 0;
+            for _ in 0..ROUNDS {
+                for e in &events {
+                    out.clear();
+                    black_box(write(&mut out, black_box(e)));
+                    bytes += out.len();
+                }
+            }
+            let ns = start.elapsed().as_nanos() as f64 / (ROUNDS * events.len()) as f64;
+            println!("{name:<14} {ns:6.1} ns/key  ({bytes} bytes)");
         }
     }
 }

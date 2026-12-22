@@ -4,7 +4,7 @@
 //! （Page Up・Page Down は Control のときだけ修飾キーの値を付ける、Insert は修飾キーの値を付けない など）も保つ。
 //! xterm.js は Control・Alt つきの字を DOM の `keyCode` で決めるが、ここはキーの字で決める（[`write_legacy`]）。
 
-use super::super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, Modifiers};
+use super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, Modifiers};
 use super::Held;
 use crate::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
@@ -18,7 +18,7 @@ const ESC: u8 = C0::Esc as u8;
 
 /// 従来の形式の書き方の設定。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct LegacyOptions {
+pub(crate) struct LegacyOptions {
     /// アプリケーションカーソルキー（DECCKM）。修飾キーの無い矢印・Home・End を `SS3` で書く。
     pub application_cursor_keys: bool,
 }
@@ -47,7 +47,11 @@ pub struct LegacyOptions {
 /// - 字を書く場面で [`KeyEvent::text`] が空のとき。
 ///
 /// 修飾キーは Shift・Alt・Control・Super だけを xterm の値（Super は meta の 8）にし、Hyper・Meta とロックの状態は落とす。
-pub fn write_legacy(out: &mut Vec<u8>, event: &KeyEvent<'_>, options: LegacyOptions) -> bool {
+pub(crate) fn write_legacy(
+    out: &mut Vec<u8>,
+    event: &KeyEvent<'_>,
+    options: LegacyOptions,
+) -> bool {
     if event.kind == KeyEventKind::Release {
         return false;
     }
@@ -136,7 +140,7 @@ pub fn write_legacy(out: &mut Vec<u8>, event: &KeyEvent<'_>, options: LegacyOpti
 ///
 /// 字のキー・テンキーの数字と記号・[`Key::Unidentified`] を、Control・Alt・Super なしで押した（繰り返した）とき。
 /// ブラウザーは、この種類のキー入力の一部を keydown ではなく keypress・input で送るので、呼ぶ側が見分けるのに使う。
-pub fn is_legacy_text(event: &KeyEvent<'_>) -> bool {
+pub(super) fn is_legacy_text(event: &KeyEvent<'_>) -> bool {
     let held = Held::of(event.modifiers);
     if event.kind == KeyEventKind::Release || held.ctrl || held.alt || held.sup {
         return false;
@@ -411,7 +415,7 @@ fn us_shifted(a: u8) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::key::{AlternateKeys, ModifierKey};
+    use super::super::key::{AlternateKeys, ModifierKey};
     use super::*;
 
     const SHIFT: Modifiers = Modifiers::SHIFT;
