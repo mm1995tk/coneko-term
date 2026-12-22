@@ -1,8 +1,10 @@
-//! `a=p`・`a=T` の置き方の読み取りと、`a=d` の読み取り。
+//! `a=p`・`a=T` の置き方の読み取りと、`a=d` の読み取り。読み取った仕事（置く・消す）を画面に当てる所と、
+//! 画面に置いた配置を読む所（[`Graphics::placements`]）もここに置く。
 
 use super::keys::{Keys, Numbered};
 use super::protocol::{send, Fail, Target, EINVAL};
-use super::{Graphics, Image, Placement};
+use super::{placeholder, Graphics, Image, PlacedImage, Placement};
+use crate::screen::{Feed, Screen};
 use terminal_control_functions::kitty::graphics::{
     CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey, PlacementKind,
 };
@@ -28,9 +30,9 @@ pub(crate) struct PlaceKeys {
     virtual_placement: bool,
 }
 
-/// 画面に頼む仕事。
+/// 画面に頼む仕事。命令を読んだときにためておき、[`Graphics::apply_effects`] が画面に当てる。
 #[derive(Clone, Debug)]
-pub(crate) enum Effect {
+pub(super) enum Effect {
     /// カーソルの位置に置く。`move_cursor` は、置いたあとカーソルを動かすか。
     Place {
         placement: Placement,
@@ -42,7 +44,7 @@ pub(crate) enum Effect {
 
 /// `a=d` の対象。`x`・`y` は 1 始まり（kitty と同じ）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DeleteTarget {
+pub(super) enum DeleteTarget {
     /// 見えている配置すべて。
     All,
     /// 画像の配置。`placement` が 0 でなければその配置だけ。
@@ -63,7 +65,7 @@ pub(crate) enum DeleteTarget {
 
 /// `a=d` の中身。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DeleteSpec {
+pub(super) struct DeleteSpec {
     pub target: DeleteTarget,
     /// 大文字: 配置が無くなった画像のデータも捨てる。
     pub free: bool,
@@ -300,5 +302,115 @@ impl Graphics {
             target,
             free: delete.free,
         }));
+    }
+}
+
+// ---- 画面に当てる（命令が頼んだ仕事・捨てた画像）と、画面の配置を読む ----
+
+impl Graphics {
+    /// 捨てた画像の配置を消し、命令が頼んだ仕事（置く、消す）を画面に当てる。配置のあとのカーソルの
+    /// 行送りのうち、その場で終わらなかった分を返す（呼ぶ側が 1 歩ずつ送る）。
+    pub(super) fn apply_effects(&mut self, screen: &mut Screen) -> Option<Feed> {
+        let mut rest = None;
+        self.drop_removed(screen);
+        for effect in self.take_effects() {
+            match effect {
+                Effect::Place {
+                    mut placement,
+                    move_cursor,
+                } => {
+                    let c = screen.cursor();
+                    let (cols, rows) = (placement.cols as usize, placement.rows as usize);
+                    placement.col = c.x;
+                    screen.add_placement(placement);
+                    if move_cursor {
+                        // カーソルを下げる所だけをその場でし、送る行は 1 歩ずつ送る（行送りは
+                        // カーソルを動かさないので、先にカーソルを右へ動かしても同じ）。
+                        let feed = screen.feed_start(rows.saturating_sub(1));
+                        let y = screen.cursor().y;
+                        screen.set_cursor(c.x.saturating_add(cols), y);
+                        if !feed.is_done() {
+                            debug_assert!(rest.is_none());
+                            rest = Some(feed);
+                        }
+                    }
+                }
+                Effect::Delete(spec) => self.delete_placements(screen, spec),
+            }
+            self.drop_removed(screen);
+        }
+        rest
+    }
+
+    /// `a=d`。画面の配置を消し、大文字なら配置の無くなった画像も捨てる。
+    fn delete_placements(&mut self, screen: &mut Screen, spec: DeleteSpec) {
+        let rows = screen.rows() as i64;
+        let c = screen.cursor();
+        // 見えている画面にかかるか。
+        let visible = |row: i64, p: &Placement| row + i64::from(p.rows) > 0 && row < rows;
+        // 画面のセル (x, y)（0 始まり）にかかるか。
+        let covers = |row: i64, p: &Placement, x: usize, y: usize| {
+            let (y, r) = (y as i64, i64::from(p.rows));
+            row <= y && y < row + r && p.col <= x && x < p.col + p.cols as usize
+        };
+        // 1 始まりの値を 0 始まりに（0 は 1 と同じ）。
+        let cell = |v: u32| (v.max(1) - 1) as usize;
+        let hit = |row: i64, p: &Placement| match spec.target {
+            DeleteTarget::All => visible(row, p),
+            DeleteTarget::Image { id, placement } => {
+                p.image_id == id && (placement == 0 || p.placement_id == placement)
+            }
+            DeleteTarget::Cursor => visible(row, p) && covers(row, p, c.x, c.y),
+            DeleteTarget::Cell { x, y } => visible(row, p) && covers(row, p, cell(x), cell(y)),
+            DeleteTarget::CellZ { x, y, z } => {
+                visible(row, p) && p.z == z && covers(row, p, cell(x), cell(y))
+            }
+            DeleteTarget::Column(x) => {
+                let x = cell(x);
+                visible(row, p) && p.col <= x && x < p.col + p.cols as usize
+            }
+            DeleteTarget::Row(y) => {
+                let y = cell(y) as i64;
+                visible(row, p) && row <= y && y < row + i64::from(p.rows)
+            }
+            DeleteTarget::Z(z) => visible(row, p) && p.z == z,
+        };
+        let mut ids = screen.retain_placements(|row, p| !hit(row, p));
+        if let DeleteTarget::Image { id, .. } = spec.target {
+            ids.push(id);
+        }
+        if spec.free {
+            self.charge_freed(ids.len());
+            ids.sort_unstable();
+            ids.dedup();
+            for id in ids {
+                if !screen.image_is_placed(id) {
+                    self.remove(id);
+                }
+            }
+        }
+    }
+
+    /// 捨てた画像（送り直し・上限・`a=d` の大文字）の配置を、画面から消す。
+    pub(crate) fn drop_removed(&mut self, screen: &mut Screen) {
+        let removed = self.take_removed();
+        if !removed.is_empty() {
+            screen.drop_image_placements(&removed);
+        }
+    }
+
+    /// 画面に置いてある画像の配置を、上の行から順に。画面（今の主画面か代替画面）に置いたものと、
+    /// Unicode placeholder の字から導いたもの。スクロールバックの中のものも含む。
+    pub(crate) fn placements(&self, screen: &Screen) -> Vec<PlacedImage> {
+        let mut out: Vec<PlacedImage> = screen
+            .placements()
+            .into_iter()
+            .map(|(row, p)| PlacedImage {
+                row,
+                placement: p.clone(),
+            })
+            .collect();
+        out.extend(placeholder::derive(self, screen.rows_with_index()));
+        out
     }
 }
