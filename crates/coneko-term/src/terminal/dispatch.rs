@@ -36,7 +36,7 @@ use super::decode::{Command, Handler, Raw};
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
 use super::state::{self, forward_osc, push_program_status, sink, text_writer, State};
 use super::text::{print, sgr, text_sizing};
-use super::transfer::{clipboard, dnd, file_transfer};
+use super::transfer;
 use super::window::{self, pointer_shape, title};
 use super::{modes, report};
 use crate::color::{self, stack::Syntax};
@@ -188,7 +188,7 @@ impl Handler for State {
             }
             Command::Clipboard(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    clipboard::osc(&mut self.clipboard, sink!(self), c);
+                    transfer::clipboard_osc(&mut self.clipboard, sink!(self), c);
                 }
             }
             Command::Notification(c) => {
@@ -226,12 +226,12 @@ impl Handler for State {
             }
             Command::DragAndDrop(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    dnd::osc(&mut self.dnd, sink!(self), c);
+                    transfer::dnd_osc(&mut self.dnd, sink!(self), c);
                 }
             }
             Command::FileTransfer(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    file_transfer::osc(&mut self.file_transfer, &mut self.outbox, c);
+                    transfer::file_transfer_osc(&mut self.file_transfer, &mut self.outbox, c);
                 }
             }
 

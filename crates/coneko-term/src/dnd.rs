@@ -2,9 +2,9 @@
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/dnd-protocol/>
 //!
-//! ここでは、PTY から来るパケットを読んでイベント（[`crate::Event::Dnd`]）にするところと、
-//! 呼ぶ側（GUI）がドロップやドラッグの状況を渡す API からパケットを組んで PTY へ出すところまでを
-//! 行う。OS のドラッグとドロップにつなぐこと、ファイルを読む・書くことは呼ぶ側の仕事。
+//! ここでは、PTY から来るパケットを読んでイベント（[`DndEvent`]。端末が [`crate::Event::Dnd`] にする）にする
+//! ところと、呼ぶ側（GUI）がドロップやドラッグの状況を渡す API からパケットを組んで PTY へ出すバイト列にする
+//! ところまでを行う。OS のドラッグとドロップにつなぐこと、ファイルを読む・書くことは呼ぶ側の仕事。
 //!
 //! # ドロップを受ける（Accepting drops）
 //!
@@ -41,44 +41,43 @@
 //! にしてある。それ以外の、パケットをまたぐ状態・上限・どの誤りを返すかの判断・イベントは、ここと 2 つの側が持つ。
 //!
 //! 書き出すバイト列は、どのメソッドも引数の `out` に書く。PTY からの入力で出たもの（問い合わせの返事・断り）
-//! と、呼ぶ側の公開のメソッドで出たものは、渡す `out` で分ける（前者は返事の予算を通す。`State` を参照）。
+//! は `osc` が返し、端末が返答の残り枠を通して出す。呼ぶ側の公開のメソッドで出たものは、端末が渡す `out` に
+//! 書き、枠を通さずに出す。イベントは状態の列に溜め、端末が `Dnd::take_events` で取り出す。
 //!
 //! # 作り
 //!
 //! - ここ（共通側）: 両側と読み書きで使う型（位置・操作・誤り・データの頼みと答えの形・ドラッグの項目など）、
-//!   イベントの型、2 つの側をまとめる [`Dnd`]、分けて送られるパケットの組み立て、問い合わせの返事、`t` ごとの
-//!   振り分け、イベントの列、リセット、呼ぶ側の API（`impl Terminal`）。
-//! - `packet`: 受け取ったパケット 1 つの読み取り（[`packet::Command`]・[`packet::Meta`]・データの頼み）と、
+//!   イベントの型、2 つの側をまとめる `Dnd`、分けて送られるパケットの組み立て、問い合わせの返事、`t` ごとの
+//!   振り分け、イベントの列、リセット、命令 1 つの処理（`osc`）。
+//! - `packet`: 受け取ったパケット 1 つの読み取り（`packet::Command`・`packet::Meta`・データの頼み）と、
 //!   ペイロード（MIME の種類の並び・誤り・base64）の読み方。
 //! - `send`: PTY へ出すパケットの書き出しと、上限を超えるデータの分け方。
-//! - `target`: ドロップを受ける側の状態と遷移（[`target::DropTarget`]）。
-//! - `source`: ドラッグを始める側の状態と遷移（[`source::DragSource`]）。
+//! - `target`: ドロップを受ける側の状態と遷移（`target::DropTarget`）。
+//! - `source`: ドラッグを始める側の状態と遷移（`source::DragSource`）。
 //!
 //! 2 つの側は互いの状態を読まない。両側に関わる処理（分けて送られるデータが上限を超えたときのドラッグの
-//! 失敗と、リセット）は、ここが呼ぶ順を決める。
+//! 失敗と、リセット）は、ここが呼ぶ順を決める。状態は端末が持ち、呼ぶ側の API（[`crate::Terminal`] の
+//! `drop_*`・`drag_*`）は端末の側（`terminal/transfer.rs`）にある。
 
 mod packet;
 mod send;
-pub(in crate::terminal) mod source;
-pub(in crate::terminal) mod target;
+mod source;
+mod target;
 
 use terminal_control_functions::kitty::dnd::{
     DropOperation, ImageFormat, OfferedOperations, ENTRY_FILE, ENTRY_SYMLINK, ERROR_UNKNOWN,
     LEFT_WINDOW, OPACITY_SCALE,
 };
 
-use crate::terminal::outbox::Outbox;
-use crate::terminal::state::Sink;
-use crate::terminal::Event;
-use crate::terminal::Terminal;
-pub(in crate::terminal) use packet::{from_osc, Command};
+pub(crate) use packet::{from_osc, Command};
 use packet::{Meta, Packet};
 pub use source::{DragImage, DragOffer};
-/// `t` の値（[`Meta::event_type`]）と、`t=o` の `x` の値（[`Meta::offer_switch`]）。
-pub use terminal_control_functions::kitty::dnd::{EventType, OfferSwitch};
+// `t` の値（`Meta::event_type`）と、`t=o` の `x` の値（`Meta::offer_switch`）。
+use terminal_control_functions::kitty::dnd::{EventType, OfferSwitch};
 
-use source::{DragSource, MAX_PRESENT_BYTES};
-use target::DropTarget;
+pub(crate) use source::DragSource;
+use source::MAX_PRESENT_BYTES;
+pub(crate) use target::DropTarget;
 
 /// 分けて送られるデータ 1 つの上限（base64 のまま、バイト）。
 const MAX_DATA_CHAIN: usize = MAX_PRESENT_BYTES / 3 * 4 + 1024;
@@ -257,7 +256,7 @@ pub enum DropRequest {
 
 /// 組めなかった頼み（[`DropRequest::from_meta`]）。断りの `t=R` に、届いたキーをそのまま付けて返すため。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RejectedRequest {
+struct RejectedRequest {
     /// `x`。
     pub x: Option<i32>,
     /// `y`。
@@ -488,12 +487,14 @@ struct Chain {
 
 /// OSC 72 の状態。
 #[derive(Debug, Default)]
-pub(in crate::terminal) struct Dnd {
+pub(crate) struct Dnd {
     chain: Option<Chain>,
-    /// 両側が出すイベントの列。順序はここだけで決まる。
+    /// 両側が出すイベントの列。順序はここだけで決まる。端末が [`Dnd::take_events`] で取り出す。
     events: Vec<DndEvent>,
-    target: DropTarget,
-    source: DragSource,
+    /// ドロップを受ける側。呼ぶ側の API（`Terminal::drop_*`）が直に呼ぶ。
+    pub(crate) target: DropTarget,
+    /// ドラッグを始める側。呼ぶ側の API（`Terminal::drag_*`）が直に呼ぶ。
+    pub(crate) source: DragSource,
 }
 
 // ---- 文字列（両側で使う）----
@@ -538,21 +539,21 @@ fn chain_cap(meta: &Meta) -> usize {
 
 impl Dnd {
     /// 溜まったイベントを渡す。
-    pub(in crate::terminal) fn take_events(&mut self) -> Vec<DndEvent> {
+    pub(crate) fn take_events(&mut self) -> Vec<DndEvent> {
         std::mem::take(&mut self.events)
     }
 
     /// 全部捨てる（リセット）。受け付けていた・申し出ていたなら、それを知らせる。
     /// イベントの順は、ドロップの途中なら `DropFinished`、受け付けていたら `DropDisabled`、
     /// 申し出ていたら `DragDisabled`。
-    pub(in crate::terminal) fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.chain = None;
         self.target.reset(&mut self.events);
         self.source.reset(&mut self.events);
     }
 
     /// パケット 1 つを処理する。PTY への返事は `replies` に書く。
-    pub(in crate::terminal) fn packet(&mut self, packet: Packet<'_>, replies: &mut Vec<u8>) {
+    fn packet(&mut self, packet: Packet<'_>, replies: &mut Vec<u8>) {
         let Packet { meta, payload } = packet;
         if meta.event_type() == Some(EventType::Query) {
             // 問い合わせは、分けて送られている途中でもよい。
@@ -621,225 +622,15 @@ impl Dnd {
         }
     }
 }
-/// OSC 72 の状態が溜めたイベントを、イベントの列へ移す。PTY へ出すバイト列は、`Dnd` のメソッドが
-/// 引数の領域に直に書く（呼ぶ側の公開のメソッドなら出力、PTY からの入力なら返事。[`osc`]）。
-pub(in crate::terminal) fn flush_events(dnd: &mut Dnd, outbox: &mut Outbox) {
-    for ev in dnd.take_events() {
-        outbox.push_event(Event::Dnd(Box::new(ev)));
-    }
-}
 
-/// OSC 72。PTY からの入力で出た返事（問い合わせの返事・断り）は、ここで渡す領域に書かせ、返答の残り枠を通す。
-/// 1 回の入力で出た返事（パケットの並び）は、まとめて 1 つの返事として扱う。
-pub(in crate::terminal) fn osc(dnd: &mut Dnd, mut sink: Sink<'_>, command: Command<'_>) {
-    let Some(packet) = command.packet() else {
-        return;
-    };
+/// OSC 72 を 1 つ処理し、PTY からの入力で出た返事（問い合わせの返事・断り）を返す。1 回の入力で出た返事
+/// （パケットの並び）は、まとめて 1 つの返事にする。出たイベントは [`Dnd::take_events`] で取り出す。
+pub(crate) fn osc(dnd: &mut Dnd, command: Command<'_>) -> Vec<u8> {
     let mut replies = Vec::new();
-    dnd.packet(packet, &mut replies);
-    flush_events(dnd, sink.outbox);
-    if !replies.is_empty() {
-        sink.reply_bytes(&replies);
+    if let Some(packet) = command.packet() {
+        dnd.packet(packet, &mut replies);
     }
-}
-
-// ---- 呼ぶ側の API（OS のドラッグとドロップの状況を渡す）----
-
-impl Terminal {
-    /// プログラムがドロップを受け付けると言っているか（`t=a` のあと、`t=A` の前）。
-    /// 偽の間、`drop_*` は何もしない。
-    pub fn drop_accepting(&self) -> bool {
-        self.state.dnd.target.accepting()
-    }
-
-    /// プログラムが受け付けると言った MIME の種類（`t=a` のペイロード。空でもよい）。
-    pub fn drop_accepted_mimes(&self) -> &[String] {
-        self.state.dnd.target.mimes()
-    }
-
-    /// プログラムが `t=a:x=1` で渡した機械の ID。GUI は、自分の機械の ID と比べて、別の機械なら
-    /// [`DropForm::Mime`] の `remote` を真にする（知らない版の ID は別の機械として扱う）。
-    pub fn drop_machine_id(&self) -> Option<&str> {
-        self.state.dnd.target.machine_id()
-    }
-
-    /// ドラッグが窓の上を動いた。`mimes` はドラッグされているものの MIME の種類、`allowed` は
-    /// 許す操作。MIME の一覧は、最初の移動と変わったときだけ PTY へ付ける。受け付けていないとき・
-    /// 位置が負のときは何もせず、偽を返す。
-    pub fn drop_move(
-        &mut self,
-        location: DndLocation,
-        mimes: &[String],
-        allowed: DndOperations,
-    ) -> bool {
-        let ok = self.state.outbox.send_with(|out| {
-            self.state
-                .dnd
-                .target
-                .drop_move(out, location, mimes, allowed)
-        });
-        self.state.flush_dnd_events();
-        ok
-    }
-
-    /// ドラッグが窓から出た（`x`・`y` が -1 の `t=m`）。ドラッグの途中で持っていたデータは捨てる。
-    /// 窓の上に無かったときは何もせず、偽を返す。
-    pub fn drop_leave(&mut self) -> bool {
-        let ok = self
-            .state
-            .outbox
-            .send_with(|out| self.state.dnd.target.drop_leave(out));
-        self.state.flush_dnd_events();
-        ok
-    }
-
-    /// ドロップされた（`t=M`）。`mimes` は落とされたものの MIME の種類で、空ではいけない。
-    /// `from_this_window` は、ドラッグがこの窓から始まったか（真なら、遠くの機械向けの
-    /// ファイルの読み取りを `EPERM` で断る。仕様）。
-    pub fn drop_drop(
-        &mut self,
-        location: DndLocation,
-        mimes: &[String],
-        allowed: DndOperations,
-        from_this_window: bool,
-    ) -> bool {
-        let ok = self.state.outbox.send_with(|out| {
-            self.state
-                .dnd
-                .target
-                .drop_drop(out, location, mimes, allowed, from_this_window)
-        });
-        self.state.flush_dnd_events();
-        ok
-    }
-
-    /// [`DndEvent::DropRequest`] に、データで答える。データは全部を一度に渡す
-    /// （4096 バイトのパケットに分けて、終わりの空のパケットまで出す）。
-    pub fn drop_data_reply(&mut self, request: &DropRequest, form: DropForm, data: &[u8]) {
-        self.state.outbox.send_with(|out| {
-            self.state
-                .dnd
-                .target
-                .drop_data_reply(out, request, form, data)
-        });
-        self.state.flush_dnd_events();
-    }
-
-    /// [`DndEvent::DropRequest`] に、エラーで答える（`t=R`）。`description` は省いてよい。
-    pub fn drop_error_reply(&mut self, request: &DropRequest, error: DndError, description: &str) {
-        self.state.outbox.send_with(|out| {
-            self.state
-                .dnd
-                .target
-                .drop_error_reply(out, request, error, description)
-        });
-        self.state.flush_dnd_events();
-    }
-
-    /// プログラムがドラッグを始められると言っているか（`t=o:x=1` のあと、`t=o:x=2` の前）。
-    pub fn drag_offers_enabled(&self) -> bool {
-        self.state.dnd.source.enabled()
-    }
-
-    /// プログラムが `t=o:x=1` で渡した機械の ID。
-    pub fn drag_machine_id(&self) -> Option<&str> {
-        self.state.dnd.source.machine_id()
-    }
-
-    /// ドラッグの身振りを見つけた。プログラムへ `t=o`（位置つき）を送り、続く申し出を 1 回だけ
-    /// 受ける。申し出ていないとき・ドラッグの途中のときは何もせず、偽を返す。
-    pub fn drag_gesture(&mut self, location: DndLocation) -> bool {
-        let ok = self
-            .state
-            .outbox
-            .send_with(|out| self.state.dnd.source.drag_gesture(out, location));
-        self.state.flush_dnd_events();
-        ok
-    }
-
-    /// [`DndEvent::DragStart`] に答える: OS のドラッグが始まった（`t=E ; OK`）。
-    pub fn drag_started(&mut self) -> bool {
-        let ok = self
-            .state
-            .outbox
-            .send_with(|out| self.state.dnd.source.drag_started(out));
-        self.state.flush_dnd_events();
-        ok
-    }
-
-    /// [`DndEvent::DragStart`] に失敗で答える、またはドラッグを止める（`t=E`）。すでにユーザーが
-    /// 取り消していたら `Eperm`、画像が大きすぎれば `Efbig`。ドラッグの状態は捨てる。
-    pub fn drag_error(&mut self, error: DndError, description: &str) -> bool {
-        let ok = self
-            .state
-            .outbox
-            .send_with(|out| self.state.dnd.source.drag_error(out, error, description));
-        self.state.flush_dnd_events();
-        ok
-    }
-
-    /// ドラッグが受け入れられた（`t=e:x=1`）。`index` は、相手が欲しがりそうな MIME の種類（0 始まり）。
-    pub fn drag_accepted(&mut self, index: u32) -> bool {
-        let ok = self
-            .state
-            .outbox
-            .send_with(|out| self.state.dnd.source.drag_accepted(out, index));
-        self.state.flush_dnd_events();
-        ok
-    }
-
-    /// 相手が行いそうな操作が変わった（`t=e:x=2`）。`None` は受け付けない。
-    pub fn drag_action(&mut self, operation: Option<DndOperation>) -> bool {
-        let ok = self
-            .state
-            .outbox
-            .send_with(|out| self.state.dnd.source.drag_action(out, operation));
-        self.state.flush_dnd_events();
-        ok
-    }
-
-    /// ドラッグが相手に落とされた（`t=e:x=3`）。このあと [`DndEvent::DragData`] の頼みが来る。
-    pub fn drag_dropped(&mut self) -> bool {
-        let ok = self
-            .state
-            .outbox
-            .send_with(|out| self.state.dnd.source.drag_dropped(out));
-        self.state.flush_dnd_events();
-        ok
-    }
-
-    /// ドラッグが終わった（`t=e:x=4`）。`canceled` が真ならユーザーが取り消した。
-    /// ドラッグの状態は捨てる。
-    pub fn drag_finished(&mut self, canceled: bool) -> bool {
-        let ok = self
-            .state
-            .outbox
-            .send_with(|out| self.state.dnd.source.drag_finished(out, canceled));
-        self.state.flush_dnd_events();
-        ok
-    }
-
-    /// MIME の種類 `index`（0 始まり）のデータをプログラムに頼む（`t=e:x=5`）。答えは
-    /// [`DndEvent::DragData`] か [`DndEvent::DragDataError`]。
-    pub fn drag_data_request(&mut self, index: u32) -> bool {
-        let ok = self
-            .state
-            .outbox
-            .send_with(|out| self.state.dnd.source.drag_data_request(out, index));
-        self.state.flush_dnd_events();
-        ok
-    }
-
-    /// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目をプログラムに
-    /// 頼む（`t=k`）。答えは [`DndEvent::DragEntry`]。
-    pub fn drag_entry_request(&mut self, index: u32) -> bool {
-        let ok = self
-            .state
-            .outbox
-            .send_with(|out| self.state.dnd.source.drag_entry_request(out, index));
-        self.state.flush_dnd_events();
-        ok
-    }
+    replies
 }
 
 #[cfg(test)]

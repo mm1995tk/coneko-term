@@ -43,9 +43,9 @@
 //!
 //! - このファイル: [`Terminal`] の定義、初期化、書き込みの繰り返し（入力処理）、リセット、画面・モード・
 //!   イベントの基本の読み書き、PTY への出力の取り出し、フォーカスの報告。
-//! - 機能ごとの公開 API は、その機能を受け持つファイルの `impl Terminal` に置く。通知は `window.rs`、
-//!   クリップボードは `transfer/clipboard.rs`、drag and drop は `transfer/dnd.rs`、ファイル転送は
-//!   `transfer/file_transfer.rs`、画像は `images.rs`、ポインターの形は `window/pointer_shape.rs`、キー・マウス・
+//! - 機能ごとの公開 API は、端末の側のつなぎのファイルの `impl Terminal` に置く。通知は `window.rs`、
+//!   クリップボード・drag and drop・ファイル転送は `transfer.rs`（機能は [`crate::clipboard`]・[`crate::dnd`]・
+//!   [`crate::file_transfer`]）、画像は `images.rs`、ポインターの形は `window/pointer_shape.rs`、キー・マウス・
 //!   ホイールの報告と貼り付けは `input.rs`。プログラムの状態と色は、このファイルに置く。
 //! - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。どの機能の状態も、端末本体が
 //!   `State` の項目として持つ。
@@ -64,7 +64,8 @@
 //!   - `screen_ops`: 画面操作（カーソル・消去・行の操作・追加のカーソル・矩形の領域への属性）。
 //!     画面の状態そのものを持つ [`crate::screen`] に、命令を当てる側。
 //!   - `text`: 文字（字の書き込みと REP・文字集合・SGR・OSC 66）。
-//!   - `transfer`: クリップボード（OSC 52・5522）・drag and drop（OSC 72）・ファイル転送（OSC 5113）。
+//!   - `transfer`: クリップボード（OSC 52・5522）・drag and drop（OSC 72）・ファイル転送（OSC 5113）の機能と
+//!     出口をつなぐこと、その公開 API、ホストが処理しない要求への既定の応答（1 つのファイル）。
 //!   - `window`: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知（OSC 99 のイベントと答え。通知そのものは
 //!     [`crate::notification`]）。
 //! - `src/` 直下の機能（[`crate::color`]・[`crate::shell`]・[`crate::notification`] など）は、命令の型と読み書き、
@@ -88,24 +89,24 @@ pub(crate) mod text;
 mod transfer;
 mod window;
 
+pub use crate::clipboard::{
+    ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
+    ClipboardWriteError,
+};
 pub use crate::color::{ColorChanges, Colors, Rgb, Theme};
+pub use crate::dnd::{
+    DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
+    DragImage, DragImageFormat, DragOffer, DropForm, DropRequest,
+};
+pub use crate::file_transfer::{
+    FileCompression, FileTransferData, FileTransferError, FileTransferEvent, FileTransferFile,
+    FileTransferListing, FileTransferStart, FileTransmission, FileType,
+};
 pub use crate::mouse::{MouseEncoding, MouseProtocol};
 pub use crate::notification::{Actions, Notification, NotificationSupport, When};
 pub use crate::shell::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
 pub use modes::Modes;
-pub use transfer::clipboard::{
-    ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
-    ClipboardWriteError,
-};
-pub use transfer::dnd::{
-    DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
-    DragImage, DragImageFormat, DragOffer, DropForm, DropRequest,
-};
-pub use transfer::file_transfer::{
-    FileCompression, FileTransferData, FileTransferError, FileTransferEvent, FileTransferFile,
-    FileTransferListing, FileTransferStart, FileTransmission, FileType,
-};
-pub use transfer::unhandled::UnhandledReply;
+pub use transfer::UnhandledReply;
 
 use crate::screen::Screen;
 use decode::Decoder;

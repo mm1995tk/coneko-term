@@ -18,7 +18,7 @@ use super::{
 };
 
 /// 先に送るデータの合計の上限（バイト）。仕様は 64 MB 以上を受けることを求める。
-pub(in crate::terminal) const MAX_PRESENT_BYTES: usize = 64 * 1024 * 1024;
+pub(super) const MAX_PRESENT_BYTES: usize = 64 * 1024 * 1024;
 /// ドラッグの画像の合計の上限（バイト）。
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 /// 画像の数の上限。
@@ -168,7 +168,7 @@ struct ActiveDrag {
 
 /// ドラッグを始める側の状態。
 #[derive(Debug, Default)]
-pub(in crate::terminal) struct DragSource {
+pub(crate) struct DragSource {
     /// プログラムがドラッグを始められると言っているか（`t=o:x=1` のあと、`t=o:x=2` の前）。
     enabled: bool,
     /// `t=o:x=1` で渡された機械の ID。
@@ -505,15 +505,15 @@ impl DragSource {
 
     // ---- GUI から ----
 
-    pub(super) fn enabled(&self) -> bool {
+    pub(crate) fn enabled(&self) -> bool {
         self.enabled
     }
 
-    pub(super) fn machine_id(&self) -> Option<&str> {
+    pub(crate) fn machine_id(&self) -> Option<&str> {
         self.machine_id.as_deref()
     }
 
-    pub(super) fn drag_gesture(&mut self, out: &mut Vec<u8>, loc: DndLocation) -> bool {
+    pub(crate) fn drag_gesture(&mut self, out: &mut Vec<u8>, loc: DndLocation) -> bool {
         if !self.enabled || !matches!(self.drag, Drag::Idle) || loc.x < 0 || loc.y < 0 {
             return false;
         }
@@ -523,7 +523,7 @@ impl DragSource {
     }
 
     /// `DragStart` への答え（成功）。
-    pub(super) fn drag_started(&mut self, out: &mut Vec<u8>) -> bool {
+    pub(crate) fn drag_started(&mut self, out: &mut Vec<u8>) -> bool {
         let Drag::Starting { mimes, images } = self.drag else {
             return false;
         };
@@ -537,7 +537,7 @@ impl DragSource {
     }
 
     /// `DragStart` への答え（失敗）、またはドラッグを止める。`t=E` を出して、ドラッグを捨てる。
-    pub(super) fn drag_error(&mut self, out: &mut Vec<u8>, e: DndError, description: &str) -> bool {
+    pub(crate) fn drag_error(&mut self, out: &mut Vec<u8>, e: DndError, description: &str) -> bool {
         if matches!(self.drag, Drag::Idle) {
             return false;
         }
@@ -556,19 +556,19 @@ impl DragSource {
         matches!(self.drag, Drag::Active(_))
     }
 
-    pub(super) fn drag_accepted(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
+    pub(crate) fn drag_accepted(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
         self.drag_notice(out, DragNotice::Accepted(index))
     }
 
-    pub(super) fn drag_action(&mut self, out: &mut Vec<u8>, op: Option<DndOperation>) -> bool {
+    pub(crate) fn drag_action(&mut self, out: &mut Vec<u8>, op: Option<DndOperation>) -> bool {
         self.drag_notice(out, DragNotice::ActionChanged(op))
     }
 
-    pub(super) fn drag_dropped(&mut self, out: &mut Vec<u8>) -> bool {
+    pub(crate) fn drag_dropped(&mut self, out: &mut Vec<u8>) -> bool {
         self.drag_notice(out, DragNotice::Dropped)
     }
 
-    pub(super) fn drag_finished(&mut self, out: &mut Vec<u8>, canceled: bool) -> bool {
+    pub(crate) fn drag_finished(&mut self, out: &mut Vec<u8>, canceled: bool) -> bool {
         if !self.drag_notice(out, DragNotice::Finished { canceled }) {
             return false;
         }
@@ -576,7 +576,7 @@ impl DragSource {
         true
     }
 
-    pub(super) fn drag_data_request(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
+    pub(crate) fn drag_data_request(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
         let Drag::Active(a) = &self.drag else {
             return false;
         };
@@ -593,7 +593,7 @@ impl DragSource {
     }
 
     /// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目を頼む。
-    pub(super) fn drag_entry_request(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
+    pub(crate) fn drag_entry_request(&mut self, out: &mut Vec<u8>, index: u32) -> bool {
         if !self.drag_active() || index == 0 {
             return false;
         }

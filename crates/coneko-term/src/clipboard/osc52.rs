@@ -15,7 +15,6 @@ use super::{
 };
 use crate::support::vt::osc::Terminator;
 use crate::support::vt::{base64, osc};
-use crate::terminal::Event;
 
 /// OSC 52 の中身（`Pc ; Pd`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +100,7 @@ pub(super) fn is_osc52_id(id: &str) -> bool {
 
 /// OSC 52 の状態: 答えを待つ読み取りと、`id` の通し番号。
 #[derive(Debug, Default)]
-pub(in crate::terminal) struct Osc52 {
+pub(super) struct Osc52 {
     /// 答えを待つ読み取り（古い順）。
     reads: Vec<Read>,
     /// イベントに付けた `id` の通し番号。
@@ -136,16 +135,14 @@ impl Osc52 {
         }
         let data = base64::decode_unpadded(data)?;
         let id = self.next_id();
-        Some(Output::Event(Event::ClipboardWrite(Box::new(
-            ClipboardWrite {
-                id,
-                location,
-                items: vec![ClipboardItem {
-                    mime: TEXT_PLAIN.to_string(),
-                    data,
-                }],
-            },
-        ))))
+        Some(Output::Write(Box::new(ClipboardWrite {
+            id,
+            location,
+            items: vec![ClipboardItem {
+                mime: TEXT_PLAIN.to_string(),
+                data,
+            }],
+        })))
     }
 
     /// 読み取り（`Pd` が `?`）。扱わない場所だけなら、その場で中身の無い返事にする。
@@ -165,11 +162,11 @@ impl Osc52 {
             selection,
             terminator,
         });
-        Output::Event(Event::ClipboardRead {
+        Output::Read {
             id,
             location,
             request: ClipboardReadRequest::Mimes(vec![TEXT_PLAIN.to_string()]),
-        })
+        }
     }
 
     fn next_id(&mut self) -> String {
@@ -230,7 +227,7 @@ mod tests {
     /// 読み取りを頼み、イベントに付いた `id` を返す。
     fn read(c: &mut Osc52, body: &str, bell: bool) -> String {
         match send(c, body, bell) {
-            Some(Output::Event(Event::ClipboardRead { id, .. })) => id,
+            Some(Output::Read { id, .. }) => id,
             other => panic!("expected a read, got {other:?}"),
         }
     }
@@ -239,7 +236,7 @@ mod tests {
     fn write_selection_and_padding() {
         let mut c = Osc52::default();
         let mut loc = |s: &str| match send(&mut c, s, true) {
-            Some(Output::Event(Event::ClipboardWrite(w))) => {
+            Some(Output::Write(w)) => {
                 assert_eq!(w.items.len(), 1);
                 assert_eq!(w.items[0].mime, "text/plain");
                 Some((w.location, w.items[0].data.clone()))

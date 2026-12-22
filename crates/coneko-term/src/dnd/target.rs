@@ -18,7 +18,7 @@ use super::{
 };
 
 /// 答え待ちのデータの頼みの数の上限。超えたら `EMFILE` でドロップを終わらせる（仕様）。
-pub(in crate::terminal) const MAX_PENDING: usize = 64;
+const MAX_PENDING: usize = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Phase {
@@ -51,7 +51,7 @@ struct Session {
 
 /// ドロップを受ける側の状態。
 #[derive(Debug, Default)]
-pub(in crate::terminal) struct DropTarget {
+pub(crate) struct DropTarget {
     /// プログラムがドロップを受け付けているか（`t=a` のあと、`t=A` の前）。
     accepting: bool,
     /// 受け付けると言った MIME の種類。
@@ -263,19 +263,19 @@ impl DropTarget {
 
     // ---- GUI から ----
 
-    pub(super) fn accepting(&self) -> bool {
+    pub(crate) fn accepting(&self) -> bool {
         self.accepting
     }
 
-    pub(super) fn mimes(&self) -> &[String] {
+    pub(crate) fn mimes(&self) -> &[String] {
         &self.mimes
     }
 
-    pub(super) fn machine_id(&self) -> Option<&str> {
+    pub(crate) fn machine_id(&self) -> Option<&str> {
         self.machine_id.as_deref()
     }
 
-    pub(super) fn drop_move(
+    pub(crate) fn drop_move(
         &mut self,
         out: &mut Vec<u8>,
         loc: DndLocation,
@@ -301,7 +301,7 @@ impl DropTarget {
         true
     }
 
-    pub(super) fn drop_leave(&mut self, out: &mut Vec<u8>) -> bool {
+    pub(crate) fn drop_leave(&mut self, out: &mut Vec<u8>) -> bool {
         if !self.accepting || self.session.phase != Phase::Over {
             return false;
         }
@@ -317,7 +317,7 @@ impl DropTarget {
         true
     }
 
-    pub(super) fn drop_drop(
+    pub(crate) fn drop_drop(
         &mut self,
         out: &mut Vec<u8>,
         loc: DndLocation,
@@ -342,7 +342,7 @@ impl DropTarget {
     }
 
     /// データの答え。ドロップの途中でなければ出さない。
-    pub(super) fn drop_data_reply(
+    pub(crate) fn drop_data_reply(
         &mut self,
         out: &mut Vec<u8>,
         req: &DropRequest,
@@ -363,7 +363,7 @@ impl DropTarget {
         send::write_drop_data(out, req, form, self.id, data);
     }
 
-    pub(super) fn drop_error_reply(
+    pub(crate) fn drop_error_reply(
         &mut self,
         out: &mut Vec<u8>,
         req: &DropRequest,

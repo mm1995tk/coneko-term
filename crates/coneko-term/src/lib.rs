@@ -40,7 +40,8 @@
 //! | 画面を保存して復元する | [`Terminal::serialize`] |
 //!
 //! クリップボード・drag and drop・ファイル転送・通知の返事は、[`Terminal`] の `clipboard_*`・`drop_*`・
-//! `drag_*`・`file_transfer_*`・`notification_*` で始まるメソッドで、型は [`terminal`] にある。
+//! `drag_*`・`file_transfer_*`・`notification_*` で始まるメソッドで、型は [`clipboard`]・[`dnd`]・
+//! [`file_transfer`]・[`terminal`] にある。
 #![warn(missing_docs)]
 
 pub mod screen;
@@ -50,6 +51,12 @@ pub mod mouse;
 pub mod keyboard;
 
 pub mod graphics;
+
+pub mod clipboard;
+
+pub mod dnd;
+
+pub mod file_transfer;
 
 pub mod notification;
 

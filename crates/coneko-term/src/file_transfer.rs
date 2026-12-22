@@ -4,8 +4,8 @@
 //!
 //! キー・値・区切りの定義は `terminal-control-functions` の `kitty::file_transfer` のものを使う。
 //!
-//! ここでは、クライアント（ssh 先のプログラム）が送る命令を読んでイベント
-//! （[`crate::Event::FileTransfer`]）にするところと、その答え（`ac=status`・`ac=file`・`ac=data`・
+//! ここでは、クライアント（ssh 先のプログラム）が送る命令を読んでイベント（[`FileTransferEvent`]。端末が
+//! [`crate::Event::FileTransfer`] にする）にするところと、その答え（`ac=status`・`ac=file`・`ac=data`・
 //! `ac=end_data`）を PTY へ出すバイト列にするところまでを行う。許すかどうかの判断、ファイルの
 //! 読み書き、パスの検査は呼ぶ側（GUI）がする。coneko-term はファイルを読まず、書かず、`zip=zlib`
 //! の圧縮も読み解かない（バイト列のまま渡す）。rsync の署名と差分（`tt=rsync`）もバイト列のまま
@@ -17,17 +17,18 @@
 //!   でない、`file` に `fid` か `n` が無い、base64 や数が読めない、`ft`・`zip`・`tt`・`q` が知らない値）。
 //!   知らない鍵は仕様どおり無視する。捨てたものに返事は出さない。
 //! - `q`（quiet）は、`send`・`receive` で受けた値をセッションの `id` ごとに覚え（新しい 32 個まで）、
-//!   [`FileTransfer::status`] の返事から省く。`q=1` は成功の知らせ（`OK`・`STARTED`・`PROGRESS`・`CANCELED`）を、
+//!   状態の返事（`FileTransfer::status`）から省く。`q=1` は成功の知らせ（`OK`・`STARTED`・`PROGRESS`・`CANCELED`）を、
 //!   `q=2` はエラーも省く。データとファイルの一覧は省かない。
 //!
-//! 1 つの OSC を読んで値にすること（[`Command::request`]）と、返事のバイト列を書くこと（[`write_status`]・
-//! [`write_listing`]・[`write_data`]）は、バイト列と命令の型だけを扱う関数にしてある。状態（[`FileTransfer`]）は、
+//! 1 つの OSC を読んで値にすること（`Command::request`）と、返事のバイト列を書くこと（`write_status`・
+//! `write_listing`・`write_data`）は、バイト列と命令の型だけを扱う関数にしてある。状態（`FileTransfer`）は、
 //! セッションごとの `q` を覚えて返事を省くかを決めることと、base64 を戻してイベントにすることだけをする。
-//! PTY からの命令には返事を出さない（返事は全部、呼ぶ側の公開のメソッドから出る）。
+//! PTY からの命令には返事を出さない（返事は全部、呼ぶ側の公開のメソッドから出る）。状態は端末が持ち、
+//! 呼ぶ側の API（[`crate::Terminal`] の `file_transfer_*`）は端末の側（`terminal/transfer.rs`）にある。
 //!
 //! # 数と語の読み方
 //!
-//! 変更の前の読み方を保つ。OSC 72（[`super::dnd`]）とは読み方が違う。
+//! 変更の前の読み方を保つ。OSC 72（[`crate::dnd`]）とは読み方が違う。
 //!
 //! - 整数（`mod`・`prm`・`sz`）: 先頭の `-` を 1 つだけ受け、`+` は受けない。先頭の `0` は受ける。`i64` に
 //!   収まらなければ命令を読まない。`-1` は指定なし。`sz` は負なら指定なし、`prm` は `u32` に収まらなければ指定なし。
@@ -48,11 +49,8 @@ use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
 use crate::support::vt::osc::Terminator;
 use crate::support::vt::{base64, osc};
-use crate::terminal::outbox::Outbox;
-use crate::terminal::Event;
-use crate::terminal::Terminal;
 /// `st` の値のうち成功を表すもの（[`ReplyStatus::Success`]）と、`q` の値（[`Start::quiet`]）。
-pub use terminal_control_functions::kitty::file_transfer::{Quiet, Status};
+pub(crate) use terminal_control_functions::kitty::file_transfer::{Quiet, Status};
 
 /// ファイルの種類（`ft`）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -182,7 +180,7 @@ pub struct FileTransferListing {
 
 /// ファイルの転送の OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Command<'a> {
+pub(crate) struct Command<'a> {
     data: &'a [u8],
     terminator: Terminator,
 }
@@ -231,7 +229,7 @@ impl<'a> Command<'a> {
 
 /// ファイルの転送の命令の中身。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Request<'a> {
+pub(crate) enum Request<'a> {
     /// `ac=send`。
     Send(Start<'a>),
     /// `ac=receive`。
@@ -254,7 +252,7 @@ pub enum Request<'a> {
 
 /// `ac=send`・`ac=receive` の中身。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Start<'a> {
+pub(crate) struct Start<'a> {
     /// セッションの `id`。
     pub id: &'a str,
     /// `pw`（base64 のまま）。
@@ -267,7 +265,7 @@ pub struct Start<'a> {
 
 /// `ac=file` の中身。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct File<'a> {
+pub(crate) struct File<'a> {
     /// セッションの `id`。
     pub id: &'a str,
     /// `fid`。
@@ -292,7 +290,7 @@ pub struct File<'a> {
 
 /// `ac=data`・`ac=end_data` の中身。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Data<'a> {
+pub(crate) struct Data<'a> {
     /// セッションの `id`。
     pub id: &'a str,
     /// `fid`。
@@ -489,7 +487,7 @@ impl<'o> Packet<'o> {
 
 /// 状態の返事の `st`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::terminal) enum ReplyStatus<'a> {
+pub(crate) enum ReplyStatus<'a> {
     /// 成功（`OK`・`STARTED`・`PROGRESS`・`CANCELED`）。
     Success(Status),
     /// 失敗（`CODE[:message]`）。
@@ -498,7 +496,7 @@ pub(in crate::terminal) enum ReplyStatus<'a> {
 
 /// 状態の返事（`ac=status`）の中身。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::terminal) struct StatusReply<'a> {
+pub(crate) struct StatusReply<'a> {
     /// セッションの `id`。
     pub id: &'a str,
     /// `fid`。
@@ -545,7 +543,7 @@ fn write_status(out: &mut Vec<u8>, reply: &StatusReply<'_>) {
 }
 
 /// 受け取りの一覧の 1 項目（`ac=file`）を書く。
-fn write_listing(out: &mut Vec<u8>, id: &str, l: &FileTransferListing) {
+pub(crate) fn write_listing(out: &mut Vec<u8>, id: &str, l: &FileTransferListing) {
     let mut p = Packet::new(out, Action::File, id);
     p.safe(Key::FileId, Some(&l.request_id));
     // `st` は base64_string。一覧では、この項目自身の `fid` が入る。
@@ -570,7 +568,7 @@ fn write_listing(out: &mut Vec<u8>, id: &str, l: &FileTransferListing) {
 
 /// データを 4096 バイトごとのパケットにして書く。`last` なら、最後のパケットを `end_data` にする
 /// （データが空なら、データの無い `end_data` 1 つ）。
-fn write_data(out: &mut Vec<u8>, id: &str, file_id: &str, bytes: &[u8], last: bool) {
+pub(crate) fn write_data(out: &mut Vec<u8>, id: &str, file_id: &str, bytes: &[u8], last: bool) {
     let mut chunks: Vec<&[u8]> = bytes.chunks(MAX_CHUNK_BYTES).collect();
     if last && chunks.is_empty() {
         chunks.push(&[]);
@@ -592,7 +590,7 @@ fn write_data(out: &mut Vec<u8>, id: &str, file_id: &str, bytes: &[u8], last: bo
 /// OSC の中身をファイルの転送の命令にする。Ps（最初の `;` の前）がちょうど `5113` でなければ `None`
 /// （`05113` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::request`] が `None`）。
 #[inline]
-pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
     (KittyOsc::try_from(number) == Ok(KittyOsc::FileTransfer)).then_some(Command {
         data,
@@ -682,12 +680,12 @@ pub enum FileTransferEvent {
 
 /// 覚えているセッションの quiet。
 #[derive(Debug, Default)]
-pub(in crate::terminal) struct FileTransfer {
+pub(crate) struct FileTransfer {
     quiet: VecDeque<(String, Quiet)>,
 }
 
 impl FileTransfer {
-    pub(in crate::terminal) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.quiet.clear();
     }
 
@@ -706,18 +704,19 @@ impl FileTransfer {
             .map_or(Quiet::Verbose, |&(_, q)| q)
     }
 
-    /// 命令を読んでイベントにする。読めないもの・base64 が戻せないものは `None`（返事は出さない）。
-    pub(in crate::terminal) fn command(&mut self, command: Command<'_>) -> Option<Event> {
+    /// 命令を読んで、呼ぶ側に知らせるもの（端末が [`crate::Event::FileTransfer`] にする）にする。読めないもの・
+    /// base64 が戻せないものは `None`（返事は出さない。PTY からの命令には返事を出さない）。
+    pub(crate) fn command(&mut self, command: Command<'_>) -> Option<FileTransferEvent> {
         let ev = event(command.request()?)?;
         if let FileTransferEvent::Send(s) | FileTransferEvent::Receive(s) = &ev {
             let quiet = Quiet::try_from(u32::from(s.quiet)).unwrap_or(Quiet::Verbose);
             self.remember(&s.id, quiet);
         }
-        Some(Event::FileTransfer(Box::new(ev)))
+        Some(ev)
     }
 
     /// 状態の返事を `out` に書く。quiet に従って省くときは書かない。
-    pub(in crate::terminal) fn status(&self, out: &mut Vec<u8>, reply: &StatusReply<'_>) {
+    pub(crate) fn status(&self, out: &mut Vec<u8>, reply: &StatusReply<'_>) {
         let is_error = matches!(reply.status, ReplyStatus::Error(..));
         match self.quiet_of(reply.id) {
             Quiet::Silent => return,
@@ -776,138 +775,12 @@ fn event(request: Request<'_>) -> Option<FileTransferEvent> {
     })
 }
 
-/// OSC 5113。PTY からの命令には返事を出さない（返事は `Terminal::file_transfer_*` から出る）。
-pub(in crate::terminal) fn osc(
-    file_transfer: &mut FileTransfer,
-    outbox: &mut Outbox,
-    command: Command<'_>,
-) {
-    if let Some(ev) = file_transfer.command(command) {
-        outbox.push_event(ev);
-    }
-}
-
-// ---- 呼ぶ側の API（ファイル転送の命令への答え）----
-
-impl Terminal {
-    /// ファイル転送のセッションの始まり（[`FileTransferEvent::Send`]・[`FileTransferEvent::Receive`]）を
-    /// 許す（`status=OK`）。`file_id` が `Some` なら、そのファイル（ディレクトリ）の受け付け。
-    /// `size` は書き終えたバイト数（`end_data` のあと）、`name` は受け取りの一覧の終わりに付ける
-    /// ホームディレクトリ。`q` に従って、省くことがある。
-    pub fn file_transfer_ok(
-        &mut self,
-        id: &str,
-        file_id: Option<&str>,
-        size: Option<u64>,
-        name: Option<&str>,
-    ) {
-        self.file_transfer_status(StatusReply {
-            id,
-            file_id,
-            status: ReplyStatus::Success(Status::Ok),
-            size,
-            rsync: false,
-            name,
-        });
-    }
-
-    /// ファイルを受け付けた（`status=STARTED`）。`rsync` は、署名を送れる（`tt=rsync`）とき。
-    pub fn file_transfer_started(&mut self, id: &str, file_id: &str, rsync: bool) {
-        self.file_transfer_status(StatusReply {
-            id,
-            file_id: Some(file_id),
-            status: ReplyStatus::Success(Status::Started),
-            size: None,
-            rsync,
-            name: None,
-        });
-    }
-
-    /// データのパケットを書いた（`status=PROGRESS`）。`written` は、ここまでに書いたバイト数。
-    pub fn file_transfer_progress(&mut self, id: &str, file_id: &str, written: u64) {
-        self.file_transfer_status(StatusReply {
-            id,
-            file_id: Some(file_id),
-            status: ReplyStatus::Success(Status::Progress),
-            size: Some(written),
-            rsync: false,
-            name: None,
-        });
-    }
-
-    /// エラーで答える。`file_id` が `None` ならセッション全体のエラー（`finish` のときなど）。
-    /// `message` は省いてよい。
-    pub fn file_transfer_error(
-        &mut self,
-        id: &str,
-        file_id: Option<&str>,
-        error: FileTransferError,
-        message: &str,
-    ) {
-        self.file_transfer_status(StatusReply {
-            id,
-            file_id,
-            status: ReplyStatus::Error(error, message),
-            size: None,
-            rsync: false,
-            name: None,
-        });
-    }
-
-    /// セッションの始まりを断る（`status=EPERM:User refused the transfer`）。
-    pub fn file_transfer_refuse(&mut self, id: &str) {
-        self.file_transfer_error(
-            id,
-            None,
-            FileTransferError::Eperm,
-            "User refused the transfer",
-        );
-    }
-
-    /// 取り消し（[`FileTransferEvent::Cancel`]）に答える（`status=CANCELED`）。
-    pub fn file_transfer_canceled(&mut self, id: &str) {
-        self.file_transfer_status(StatusReply {
-            id,
-            file_id: None,
-            status: ReplyStatus::Success(Status::Canceled),
-            size: None,
-            rsync: false,
-            name: None,
-        });
-    }
-
-    /// 受け取りの一覧に項目を 1 つ足す（`ac=file`）。全部並べたら、`file_transfer_ok` に `name`
-    /// （ホームディレクトリ）を付けて終える。
-    pub fn file_transfer_listing(&mut self, id: &str, entry: &FileTransferListing) {
-        self.state
-            .outbox
-            .send_with(|out| write_listing(out, id, entry));
-    }
-
-    /// 受け取るファイルのデータを送る（`ac=data`、4096 バイトごとのパケット）。`last` が真なら、
-    /// 最後のパケットを `end_data` にする（`bytes` が空でも `end_data` を 1 つ送る）。圧縮と rsync の
-    /// 差分は、呼ぶ側が作ったバイト列をそのまま渡す。
-    pub fn file_transfer_data(&mut self, id: &str, file_id: &str, bytes: &[u8], last: bool) {
-        self.state
-            .outbox
-            .send_with(|out| write_data(out, id, file_id, bytes, last));
-    }
-
-    fn file_transfer_status(&mut self, reply: StatusReply) {
-        self.state
-            .outbox
-            .send_with(|out| self.state.file_transfer.status(out, &reply));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! ファイルの転送の命令のテスト。期待値はバイトのリテラルで書き、テストする側のコードから作らない。
 
     use super::*;
     use crate::terminal::decode::testing::{decode_all_splits, Ev};
-    use crate::terminal::transfer::clipboard::{decode_base64, encode_base64};
-    use crate::terminal::Terminal;
 
     fn request_of(data: &[u8]) -> Option<Request<'_>> {
         from_osc(data, false).expect("5113").request()
@@ -1193,364 +1066,31 @@ mod tests {
         assert_eq!(kinds[1], (b"5113".to_vec(), false, "None".to_string()));
     }
 
-    fn b64(s: &str) -> String {
-        encode_base64(s.as_bytes())
-    }
-
-    fn run(input: &str) -> (Terminal, Vec<FileTransferEvent>) {
-        let mut t = Terminal::new(5, 20);
-        t.write(input.as_bytes());
-        let evs = t
-            .take_events()
-            .into_iter()
-            .filter_map(|e| match e {
-                Event::FileTransfer(f) => Some(*f),
-                _ => None,
-            })
-            .collect();
-        (t, evs)
-    }
-
-    fn osc(body: &str) -> String {
-        format!("\x1b]5113;{body}\x1b\\")
-    }
-
-    fn out(t: &mut Terminal) -> String {
-        String::from_utf8(t.take_output()).unwrap()
-    }
-
-    #[test]
-    fn spec_example_serialization() {
-        let (_, evs) = run(&osc("ac=send;id=test;n=c29tZWZpbGU=;sz=3;d=AQID"));
-        assert_eq!(
-            evs,
-            vec![FileTransferEvent::Send(FileTransferStart {
-                id: "test".into(),
-                bypass: None,
-                quiet: 0,
-                paths: Some(3),
-            })]
-        );
-    }
-
-    #[test]
-    fn send_session_runs_to_the_end() {
-        let input = [
-            osc("ac=send;id=s1"),
-            osc(&format!(
-                "ac=file;id=s1;fid=f1;n={};mod=1700000000000000000;prm=420;zip=zlib;tt=rsync",
-                b64("/tmp/a.txt")
-            )),
-            osc(&format!(
-                "ac=file;id=s1;fid=f2;n={};ft=directory",
-                b64("~/d")
-            )),
-            osc("ac=data;id=s1;fid=f1;d=AQID"),
-            osc("ac=end_data;id=s1;fid=f1;d=BAU="),
-            osc("ac=finish;id=s1"),
-        ]
-        .concat();
-        let (mut t, evs) = run(&input);
-        assert_eq!(evs.len(), 6);
-        assert!(matches!(&evs[0], FileTransferEvent::Send(s) if s.id == "s1"));
-        assert_eq!(
-            evs[1],
-            FileTransferEvent::File(FileTransferFile {
-                id: "s1".into(),
-                file_id: "f1".into(),
-                name: "/tmp/a.txt".into(),
-                file_type: FileType::Regular,
-                compression: FileCompression::Zlib,
-                transmission: FileTransmission::Rsync,
-                mtime: Some(1_700_000_000_000_000_000),
-                permissions: Some(420),
-                size: None,
-                parent: None,
-            })
-        );
-        assert!(matches!(
-            &evs[2],
-            FileTransferEvent::File(f) if f.file_type == FileType::Directory && f.name == "~/d"
-        ));
-        assert_eq!(
-            evs[3],
-            FileTransferEvent::Data(FileTransferData {
-                id: "s1".into(),
-                file_id: "f1".into(),
-                data: vec![1, 2, 3],
-                end: false,
-            })
-        );
-        assert!(matches!(&evs[4], FileTransferEvent::Data(d) if d.end && d.data == [4, 5]));
-        assert_eq!(evs[5], FileTransferEvent::Finish { id: "s1".into() });
-
-        // 答え
-        t.file_transfer_ok("s1", None, None, None);
-        t.file_transfer_started("s1", "f1", true);
-        t.file_transfer_ok("s1", Some("f2"), None, None);
-        t.file_transfer_progress("s1", "f1", 3);
-        t.file_transfer_ok("s1", Some("f1"), Some(5), None);
-        t.file_transfer_error("s1", Some("f1"), FileTransferError::Eio, "Failed to write");
-        assert_eq!(
-            out(&mut t),
-            [
-                osc(&format!("ac=status;id=s1;st={}", b64("OK"))),
-                osc(&format!(
-                    "ac=status;id=s1;fid=f1;st={};tt=rsync",
-                    b64("STARTED")
-                )),
-                osc(&format!("ac=status;id=s1;fid=f2;st={}", b64("OK"))),
-                osc(&format!(
-                    "ac=status;id=s1;fid=f1;st={};sz=3",
-                    b64("PROGRESS")
-                )),
-                osc(&format!("ac=status;id=s1;fid=f1;st={};sz=5", b64("OK"))),
-                osc(&format!(
-                    "ac=status;id=s1;fid=f1;st={}",
-                    b64("EIO:Failed to write")
-                )),
-            ]
-            .concat()
-        );
-    }
-
-    #[test]
-    fn receive_session_runs_to_the_end() {
-        let input = [
-            osc("ac=receive;id=r1;sz=1"),
-            osc(&format!("ac=file;id=r1;fid=f1;n={}", b64("/some/dir"))),
-        ]
-        .concat();
-        let (mut t, evs) = run(&input);
-        assert!(matches!(&evs[0], FileTransferEvent::Receive(s) if s.paths == Some(1)));
-        assert!(matches!(&evs[1], FileTransferEvent::File(f) if f.name == "/some/dir"));
-
-        t.file_transfer_ok("r1", None, None, None);
-        t.file_transfer_listing(
-            "r1",
-            &FileTransferListing {
-                request_id: "f1".into(),
-                entry_id: "e1".into(),
-                name: "/some/dir".into(),
-                file_type: FileType::Directory,
-                mtime: Some(5),
-                permissions: Some(493),
-                size: None,
-                parent: None,
-                data: None,
-            },
-        );
-        t.file_transfer_listing(
-            "r1",
-            &FileTransferListing {
-                request_id: "f1".into(),
-                entry_id: "e2".into(),
-                name: "/some/dir/l".into(),
-                file_type: FileType::Symlink,
-                parent: Some("e1".into()),
-                data: Some(b"e1".to_vec()),
-                ..Default::default()
-            },
-        );
-        t.file_transfer_ok("r1", None, None, Some("/home/u"));
-        t.file_transfer_error(
-            "r1",
-            Some("f9"),
-            FileTransferError::Enoent,
-            "Does not exist",
-        );
-        t.file_transfer_data("r1", "e2", b"hello", true);
-        assert_eq!(
-            out(&mut t),
-            [
-                osc(&format!("ac=status;id=r1;st={}", b64("OK"))),
-                osc(&format!(
-                    "ac=file;id=r1;fid=f1;st={};n={};ft=directory;mod=5;prm=493",
-                    b64("e1"),
-                    b64("/some/dir")
-                )),
-                osc(&format!(
-                    "ac=file;id=r1;fid=f1;st={};n={};ft=symlink;pr=e1;d={}",
-                    b64("e2"),
-                    b64("/some/dir/l"),
-                    b64("e1")
-                )),
-                osc(&format!(
-                    "ac=status;id=r1;st={};n={}",
-                    b64("OK"),
-                    b64("/home/u")
-                )),
-                osc(&format!(
-                    "ac=status;id=r1;fid=f9;st={}",
-                    b64("ENOENT:Does not exist")
-                )),
-                osc(&format!("ac=end_data;id=r1;fid=e2;d={}", b64("hello"))),
-            ]
-            .concat()
-        );
-    }
-
-    #[test]
-    fn cancel_is_answered_with_canceled() {
-        let (mut t, evs) = run(&osc("ac=cancel;id=c1"));
-        assert_eq!(evs, vec![FileTransferEvent::Cancel { id: "c1".into() }]);
-        t.file_transfer_canceled("c1");
-        assert_eq!(
-            out(&mut t),
-            osc(&format!("ac=status;id=c1;st={}", b64("CANCELED")))
-        );
-    }
-
-    #[test]
-    fn refuse_is_eperm() {
-        let (mut t, _) = run(&osc("ac=send;id=x"));
-        t.file_transfer_refuse("x");
-        assert_eq!(
-            out(&mut t),
-            osc(&format!(
-                "ac=status;id=x;st={}",
-                b64("EPERM:User refused the transfer")
-            ))
-        );
-    }
-
-    #[test]
-    fn bypass_password_is_decoded() {
-        let pw = b64("sha256:abc");
-        let (_, evs) = run(&osc(&format!("ac=send;id=b;pw={pw};q=2")));
-        assert!(matches!(
-            &evs[0],
-            FileTransferEvent::Send(s) if s.bypass.as_deref() == Some("sha256:abc") && s.quiet == 2
-        ));
-    }
-
-    #[test]
-    fn quiet_levels_drop_replies() {
-        let (mut t, _) = run(&[osc("ac=send;id=q1;q=1"), osc("ac=send;id=q2;q=2")].concat());
-        t.file_transfer_ok("q1", None, None, None);
-        t.file_transfer_progress("q1", "f", 1);
-        t.file_transfer_canceled("q1");
-        t.file_transfer_error("q1", None, FileTransferError::Eio, "");
-        t.file_transfer_error("q2", None, FileTransferError::Eio, "");
-        t.file_transfer_ok("q2", None, None, None);
-        // 他のセッションと、データは省かない。
-        t.file_transfer_ok("q3", None, None, None);
-        t.file_transfer_data("q1", "f", b"x", false);
-        assert_eq!(
-            out(&mut t),
-            [
-                osc(&format!("ac=status;id=q1;st={}", b64("EIO"))),
-                osc(&format!("ac=status;id=q3;st={}", b64("OK"))),
-                osc(&format!("ac=data;id=q1;fid=f;d={}", b64("x"))),
-            ]
-            .concat()
-        );
-    }
-
-    #[test]
-    fn data_is_chunked_at_4096_bytes() {
-        let mut t = Terminal::new(2, 10);
-        t.file_transfer_data("d", "f", &vec![7u8; 4096 * 2 + 1], true);
-        let s = out(&mut t);
-        let packets: Vec<_> = s.split("\x1b\\").filter(|p| !p.is_empty()).collect();
-        assert_eq!(packets.len(), 3);
-        assert!(packets[0].contains("ac=data;"));
-        assert!(packets[1].contains("ac=data;"));
-        assert!(packets[2].contains("ac=end_data;"));
-        let len = |p: &str| {
-            decode_base64(p.rsplit_once("d=").unwrap().1.as_bytes())
-                .unwrap()
-                .len()
-        };
-        assert_eq!(
-            (len(packets[0]), len(packets[1]), len(packets[2])),
-            (4096, 4096, 1)
-        );
-
-        // 空のデータは、データの無い end_data 1 つ。
-        t.file_transfer_data("d", "f", b"", true);
-        assert_eq!(out(&mut t), osc("ac=end_data;id=d;fid=f"));
-        // last でない空のデータは何も出さない。
-        t.file_transfer_data("d", "f", b"", false);
-        assert!(out(&mut t).is_empty());
-    }
-
-    #[test]
-    fn unknown_and_malformed_packets_are_dropped() {
-        let cases = [
-            "ac=status;id=a;st=T0s=",
-            "ac=bogus;id=a",
-            "id=a",
-            "ac=send",
-            "ac=send;id=a b",
-            "ac=send;id=a;q=3",
-            "ac=send;id=a;pw=!!!",
-            "ac=send;id=a;sz=x",
-            "ac=file;id=a;n=Zg==",
-            "ac=file;id=a;fid=f",
-            "ac=file;id=a;fid=f;n=%%%",
-            "ac=file;id=a;fid=f;n=Zg==;ft=device",
-            "ac=file;id=a;fid=f;n=Zg==;zip=gzip",
-            "ac=file;id=a;fid=f;n=Zg==;tt=magic",
-            "ac=file;id=a;fid=f;n=Zg==;mod=1.5",
-            "ac=file;id=a;fid=f;n=/w==",
-            "ac=data;id=a;d=AQID",
-            "ac=data;id=a;fid=f;d=A",
-            "ac=finish",
-        ];
-        for c in cases {
-            let (mut t, evs) = run(&osc(c));
-            assert!(evs.is_empty(), "{c}");
-            assert!(out(&mut t).is_empty(), "{c}");
-        }
-    }
-
-    #[test]
-    fn unknown_keys_are_ignored_and_unspecified_is_none() {
-        let (_, evs) = run(&osc(&format!(
-            "ac=file;id=a;fid=f;n={};zzz=1;mod=-1;prm=-1;sz=-1;zip=none;tt=simple;ft=link",
-            b64("/x")
-        )));
-        assert_eq!(
-            evs,
-            vec![FileTransferEvent::File(FileTransferFile {
-                id: "a".into(),
-                file_id: "f".into(),
-                name: "/x".into(),
-                file_type: FileType::Link,
-                ..Default::default()
-            })]
-        );
-    }
-
-    #[test]
-    fn works_with_bel_terminator_and_split_writes() {
-        let mut t = Terminal::new(2, 10);
-        t.write(b"\x1b]5113;ac=fin");
-        assert!(t.take_events().is_empty());
-        t.write(b"ish;id=z\x07");
-        assert_eq!(t.take_events().len(), 1);
-    }
-
+    /// 覚えるセッションは新しい `MAX_SESSIONS` 個まで。古いものの quiet は忘れ、既定（省かない）に戻る。
     #[test]
     fn old_sessions_are_forgotten_past_the_cap() {
-        let mut t = Terminal::new(2, 10);
-        let mut input = String::new();
+        let mut ft = FileTransfer::default();
         for i in 0..=MAX_SESSIONS {
-            input.push_str(&osc(&format!("ac=send;id=s{i};q=2")));
+            let data = format!("5113;ac=send;id=s{i};q=2");
+            ft.command(from_osc(data.as_bytes(), false).unwrap())
+                .expect("send");
         }
-        t.write(input.as_bytes());
-        t.file_transfer_ok("s0", None, None, None);
-        assert!(!out(&mut t).is_empty());
-        t.file_transfer_ok("s1", None, None, None);
-        assert!(out(&mut t).is_empty());
-    }
-
-    #[test]
-    fn reset_forgets_quiet() {
-        let (mut t, _) = run(&osc("ac=send;id=q;q=2"));
-        t.reset();
-        t.file_transfer_ok("q", None, None, None);
-        assert!(!out(&mut t).is_empty());
+        let ok = |ft: &FileTransfer, id: &str| {
+            written(|o| {
+                ft.status(
+                    o,
+                    &StatusReply {
+                        id,
+                        file_id: None,
+                        status: ReplyStatus::Success(Status::Ok),
+                        size: None,
+                        rsync: false,
+                        name: None,
+                    },
+                )
+            })
+        };
+        assert!(!ok(&ft, "s0").is_empty());
+        assert!(ok(&ft, "s1").is_empty());
     }
 }

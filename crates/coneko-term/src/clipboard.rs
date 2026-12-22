@@ -5,10 +5,10 @@
 //!
 //! 番号・キー・値・区切りの定義は `terminal-control-functions` の `xterm` と `kitty::clipboard` のものを使う。
 //!
-//! 1 つの OSC を読んで値にすること（[`Command::request`]）と、PTY へ返す返事のバイト列を書くことは、バイト列と
-//! 命令の型だけを扱う関数でする。その上で、読んだパケットを組み立ててイベント（[`crate::Event::ClipboardWrite`]、
-//! [`crate::Event::ClipboardRead`]）にするところと、返事の形を選ぶところまでを行う。OS のクリップボードに
-//! つなぐことと、読み取りを許すかどうかの判断は呼ぶ側（GUI）がする。
+//! 1 つの OSC を読んで値にすること（`Command::request`）と、PTY へ返す返事のバイト列を書くことは、バイト列と
+//! 命令の型だけを扱う関数でする。その上で、読んだパケットを組み立てて外へ知らせるもの（端末がイベント
+//! [`crate::Event::ClipboardWrite`]・[`crate::Event::ClipboardRead`] にする）を返すところと、返事の形を選ぶ
+//! ところまでを行う。OS のクリップボードにつなぐことと、読み取りを許すかどうかの判断は呼ぶ側（GUI）がする。
 //!
 //! - 書き込み（`type=write`、`type=wdata`、`type=walias`）は、MIME の種類ごとのデータを溜めて、
 //!   終わりの `type=wdata`（`mime` もデータも無い）が来たところで 1 つのイベントにする。別名
@@ -39,19 +39,20 @@
 //!
 //! # 作り
 //!
-//! - ここ（共通側）: 公開の型、2 つの OSC をまとめた命令の型（[`Command`]）とその読み取り（[`from_osc`]）、
-//!   2 つの命令の状態をまとめる [`Clipboard`]、命令の振り分け、呼ぶ側の答えを `id` で OSC 52 と OSC 5522 に
-//!   振り分けること、イベントと返事の出口（[`osc`]）、呼ぶ側の API（`impl Terminal`）、両方で使う書き込みの
-//!   大きさの上限。
-//! - `osc52`: OSC 52 の中身（`Pc ; Pd`）の読み取りと返事の書き出し、書き込みのイベント化と、答えを待つ
-//!   読み取りの対応付け（[`osc52::Osc52`]）。
+//! - ここ（共通側）: 公開の型、2 つの OSC をまとめた命令の型（`Command`）とその読み取り（`from_osc`）、
+//!   2 つの命令の状態をまとめる `Clipboard`、命令の振り分け、呼ぶ側の答えを `id` で OSC 52 と OSC 5522 に
+//!   振り分けて返事のバイト列にすること、命令 1 つの処理（`osc`。外へ知らせるもの `Output` を返す）、
+//!   両方で使う書き込みの大きさの上限。
+//! - `osc52`: OSC 52 の中身（`Pc ; Pd`）の読み取りと返事の書き出し、書き込みの組み立てと、答えを待つ
+//!   読み取りの対応付け（`osc52::Osc52`）。
 //! - `osc5522`: OSC 5522 のパケットの読み取りと返事の書き出し、分けて送られる書き込みの組み立て・MIME の
-//!   種類・別名と、読み取りの頼み、その返事（[`osc5522::Osc5522`]）。
+//!   種類・別名と、読み取りの頼み、その返事（`osc5522::Osc5522`）。
 //!
-//! 2 つの命令は互いの状態を読まない。
+//! 2 つの命令は互いの状態を読まない。状態は端末が持ち、返したものをイベントと PTY への返事にすることと、
+//! 呼ぶ側の API（[`crate::Terminal`] の `clipboard_*`）は端末の側（`terminal/transfer.rs`）にある。
 
-pub(in crate::terminal) mod osc52;
-pub(in crate::terminal) mod osc5522;
+mod osc52;
+mod osc5522;
 
 use terminal_control_functions::kitty::clipboard::METADATA_END;
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
@@ -60,25 +61,13 @@ use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
 use osc52::Selection;
 use osc5522::Packet;
 
-#[cfg(test)]
-use crate::support::vt::base64;
 use crate::support::vt::osc;
 use crate::support::vt::osc::Terminator;
-use crate::support::work;
-use crate::terminal::state::Sink;
-use crate::terminal::Event;
-use crate::terminal::Terminal;
+use crate::support::work::{self, WorkMeter};
 
 /// 1 つの書き込みの大きさの上限（バイト）。OSC 52 と OSC 5522 で同じ。仕様（OSC 5522）は 64 MB 以上を
 /// 受けることを求める。
-pub(in crate::terminal) const MAX_WRITE_BYTES: usize = 64 * 1024 * 1024;
-
-/// テストで使う、厳密な base64 の読み方。
-#[cfg(test)]
-pub(in crate::terminal) use base64::decode as decode_base64;
-/// テストで使う base64 の書き方。
-#[cfg(test)]
-pub(in crate::terminal) use base64::encode as encode_base64;
+const MAX_WRITE_BYTES: usize = 64 * 1024 * 1024;
 
 /// どちらのクリップボードか。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,7 +111,7 @@ pub enum ClipboardReadError {
 
 /// クリップボードの OSC の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Function {
+pub(crate) enum Function {
     /// xterm の OSC 52（`52 ; Pc ; Pd`）。
     Selection,
     /// kitty の OSC 5522（`5522 ; メタデータ ; ペイロード`）。
@@ -131,7 +120,7 @@ pub enum Function {
 
 /// クリップボードの OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Command<'a> {
+pub(crate) struct Command<'a> {
     function: Function,
     data: &'a [u8],
     terminator: Terminator,
@@ -182,7 +171,7 @@ impl<'a> Command<'a> {
 
 /// クリップボードの OSC の中身。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Request<'a> {
+pub(crate) enum Request<'a> {
     /// OSC 52。
     Selection(Selection<'a>),
     /// OSC 5522 のパケット 1 つ。
@@ -192,7 +181,7 @@ pub enum Request<'a> {
 /// OSC の中身をクリップボードの命令にする。Ps（最初の `;` の前）がちょうど `52` か `5522` でなければ `None`
 /// （`0052` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::request`] が `None`）。
 #[inline]
-pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
     let function = match XtermOsc::try_from(number) {
         Ok(XtermOsc::ManipulateSelectionData) => Function::Selection,
@@ -237,11 +226,21 @@ pub enum ClipboardReadRequest {
     Mimes(Vec<String>),
 }
 
-/// クリップボードの OSC 1 つのうち、外へ知らせるもの。
+/// クリップボードの OSC 1 つのうち、外へ知らせるもの。端末が、書き込みと読み取りの頼みはホストへの
+/// イベント（`Event::ClipboardWrite`・`Event::ClipboardRead`）に、返事は PTY への自動の返事にする。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::terminal) enum Output {
-    /// 書き込みがそろった・読み取りを頼まれた。
-    Event(Event),
+pub(crate) enum Output {
+    /// 書き込みがそろった。
+    Write(Box<ClipboardWrite>),
+    /// 読み取りを頼まれた。
+    Read {
+        /// `id`（無ければ空）。答えに渡す。
+        id: String,
+        /// 読む先。
+        location: ClipboardLocation,
+        /// 頼まれたもの。
+        request: ClipboardReadRequest,
+    },
     /// ターミナル自身の返事（OSC 5522 の不正な書き込みへの返事、OSC 52 の扱わない場所の読み取りへの
     /// 中身の無い返事）。
     Reply(Vec<u8>),
@@ -249,20 +248,20 @@ pub(in crate::terminal) enum Output {
 
 /// クリップボードの状態。OSC 52 と OSC 5522 の状態を 1 つずつ持つ。
 #[derive(Debug, Default)]
-pub(in crate::terminal) struct Clipboard {
+pub(crate) struct Clipboard {
     osc52: osc52::Osc52,
     osc5522: osc5522::Osc5522,
 }
 
 impl Clipboard {
     /// 組み立て中の書き込みと、答えを待つ読み取りを捨てる。
-    pub(in crate::terminal) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.osc52.clear();
         self.osc5522.clear();
     }
 
     /// クリップボードの OSC（52・5522）を 1 つ処理する。
-    pub(in crate::terminal) fn command(&mut self, command: Command<'_>) -> Option<Output> {
+    fn command(&mut self, command: Command<'_>) -> Option<Output> {
         match command.request()? {
             Request::Selection(s) => self.osc52.command(s, command.terminator()),
             Request::Packet(p) => self.osc5522.packet(&p),
@@ -270,7 +269,7 @@ impl Clipboard {
     }
 
     /// 書き込みへの返事。OSC 52 の書き込みには返事が無い。
-    pub(in crate::terminal) fn reply_write(
+    pub(crate) fn reply_write(
         &mut self,
         id: &str,
         result: Result<(), ClipboardWriteError>,
@@ -282,7 +281,7 @@ impl Clipboard {
     }
 
     /// 種類の一覧への返事。OSC 52 は一覧を頼まないので、来たら中身の無い返事にする。
-    pub(in crate::terminal) fn reply_read_types(&mut self, id: &str, mimes: &[String]) -> Vec<u8> {
+    pub(crate) fn reply_read_types(&mut self, id: &str, mimes: &[String]) -> Vec<u8> {
         if osc52::is_osc52_id(id) {
             return self.osc52.answer(id, b"");
         }
@@ -290,11 +289,7 @@ impl Clipboard {
     }
 
     /// データの読み取りへの返事。OSC 52 には、`text/plain` の項目だけを入れる。
-    pub(in crate::terminal) fn reply_read_data(
-        &mut self,
-        id: &str,
-        items: &[ClipboardItem],
-    ) -> Vec<u8> {
+    pub(crate) fn reply_read_data(&mut self, id: &str, items: &[ClipboardItem]) -> Vec<u8> {
         if osc52::is_osc52_id(id) {
             return self.osc52.answer_items(id, items);
         }
@@ -302,11 +297,7 @@ impl Clipboard {
     }
 
     /// 読み取りの失敗の返事。OSC 52 では中身の無い返事にする。
-    pub(in crate::terminal) fn reply_read_error(
-        &mut self,
-        id: &str,
-        e: ClipboardReadError,
-    ) -> Vec<u8> {
+    pub(crate) fn reply_read_error(&mut self, id: &str, e: ClipboardReadError) -> Vec<u8> {
         if osc52::is_osc52_id(id) {
             return self.osc52.answer(id, b"");
         }
@@ -314,59 +305,19 @@ impl Clipboard {
     }
 }
 
-/// OSC 52・5522。分けて送られた 5522 の書き込みは、最後のパケットで全部をまとめて戻すので、その長さを
-/// 仕事量に足す。ターミナル自身の返事は、返答の残り枠を通す。
-pub(in crate::terminal) fn osc(
+/// OSC 52・5522 を 1 つ処理し、外へ知らせるものを返す。分けて送られた 5522 の書き込みは、最後のパケットで
+/// 全部をまとめて戻すので、その長さを仕事量に足す。
+pub(crate) fn osc(
     clipboard: &mut Clipboard,
-    mut sink: Sink<'_>,
+    work: &mut WorkMeter,
     command: Command<'_>,
-) {
-    match clipboard.command(command) {
-        Some(Output::Event(ev)) => {
-            if let (Function::Kitty, Event::ClipboardWrite(w)) = (command.function(), &ev) {
-                let bytes: usize = w.items.iter().map(|i| i.data.len()).sum();
-                sink.charge(work::cells(bytes));
-            }
-            sink.push_event(ev)
-        }
-        Some(Output::Reply(bytes)) => sink.reply_bytes(&bytes),
-        None => {}
+) -> Option<Output> {
+    let output = clipboard.command(command)?;
+    if let (Function::Kitty, Output::Write(w)) = (command.function(), &output) {
+        let bytes: usize = w.items.iter().map(|i| i.data.len()).sum();
+        work.charge(work::cells(bytes));
     }
-}
-
-// ---- 呼ぶ側の API（クリップボードの頼みへの答え）----
-
-impl Terminal {
-    /// クリップボードへの書き込み（[`Event::ClipboardWrite`]）に答える。成功なら `Ok(())`
-    /// （`status=DONE`）、書き込みを許さない・できないときはそのエラー。OSC 52 の書き込み（`id` が
-    /// `osc52:` で始まるもの）には返事が無いので、何も送らない。
-    pub fn clipboard_write_reply(&mut self, id: &str, result: Result<(), ClipboardWriteError>) {
-        let out = self.state.clipboard.reply_write(id, result);
-        self.queue_output(&out);
-    }
-
-    /// 種類の一覧の頼み（[`ClipboardReadRequest::Types`]）に答える。`mimes` が空なら、データの無い `OK` と `DONE` だけを返す。
-    /// OSC 52 の読み取りには、中身の無い OSC 52 の返事（`OSC 52 ; Pc ;`）を送る。
-    pub fn clipboard_read_reply_types(&mut self, id: &str, mimes: &[String]) {
-        let out = self.state.clipboard.reply_read_types(id, mimes);
-        self.queue_output(&out);
-    }
-
-    /// データの頼み（[`ClipboardReadRequest::Mimes`]）に答える。`items` は、頼まれた種類のうち
-    /// 渡せるもの。空なら、データの無い `OK` と `DONE` だけを返す。場所が無いときは `clipboard_read_reply_error` の `Enosys`。
-    /// OSC 52 の読み取りには、`text/plain` の項目だけを OSC 52 の形（`OSC 52 ; Pc ; base64`）で送る。
-    /// その項目が無ければ中身の無い返事。
-    pub fn clipboard_read_reply_data(&mut self, id: &str, items: &[ClipboardItem]) {
-        let out = self.state.clipboard.reply_read_data(id, items);
-        self.queue_output(&out);
-    }
-
-    /// 読み取りの頼み（[`Event::ClipboardRead`]）を断る・失敗を知らせる。許さないなら `Eperm`。
-    /// OSC 52 の読み取りには、どのエラーでも中身の無い OSC 52 の返事（`OSC 52 ; Pc ;`）を送る。
-    pub fn clipboard_read_reply_error(&mut self, id: &str, error: ClipboardReadError) {
-        let out = self.state.clipboard.reply_read_error(id, error);
-        self.queue_output(&out);
-    }
+    Some(output)
 }
 
 #[cfg(test)]
