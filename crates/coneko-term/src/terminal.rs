@@ -1,4 +1,4 @@
-//! ターミナル本体。バイト列を受け取り、コーデック（`crate::codec::command::Decoder`）が分けた命令で
+//! ターミナル本体。バイト列を受け取り、コーデック（`crate::terminal::decode::Decoder`）が分けた命令で
 //! 画面（[`crate::screen`]）を動かす。
 //!
 //! 対応するシーケンスは xterm.js 6.0.0 の対応表で Supported のもののうち、OSC 8（リンク）を
@@ -78,6 +78,7 @@ mod budget_bench;
 #[cfg(test)]
 mod budget_inputs;
 mod color;
+pub mod decode;
 mod dispatch;
 mod images;
 mod input;
@@ -113,8 +114,8 @@ pub use transfer::file_transfer::{
 pub use transfer::unhandled::UnhandledReply;
 pub use window::notification::{Actions, Notification, NotificationSupport, When};
 
-use crate::codec::command::Decoder;
 use crate::screen::Screen;
+use decode::Decoder;
 #[cfg(test)]
 use outbox::{MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
 use state::State;

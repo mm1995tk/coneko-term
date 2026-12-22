@@ -15,7 +15,7 @@ use coneko_term::codec::command::text::rendition::{self, Attribute, Colour, Unde
 use coneko_term::codec::command::text::text_sizing::{
     self, HorizontalAlignment, SizedText, VerticalAlignment,
 };
-use coneko_term::codec::command::{Command, Decoder, Handler};
+use coneko_term::terminal::decode::{Command, Decoder, Handler};
 
 struct Check<F>(F);
 

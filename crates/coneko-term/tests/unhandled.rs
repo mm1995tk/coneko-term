@@ -9,10 +9,10 @@
 //! - イベントを取り出すだけでは何も返さないこと（ホストが自分で答える・あとで答える場合に二重にしない）。
 //! - 応答の順序（呼んだ順）、宛先（OSC 52 の場所と終わりの字）、quiet の指定に従うこと。
 
-use coneko_term::codec::support::base64;
 use coneko_term::terminal::{
     ClipboardItem, DndEvent, DndLocation, DndOperations, DropForm, DropRequest, UnhandledReply,
 };
+use coneko_term::vt::base64;
 use coneko_term::{Event, Terminal};
 
 fn term() -> Terminal {

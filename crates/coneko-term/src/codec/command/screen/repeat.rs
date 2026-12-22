@@ -3,8 +3,8 @@
 //! 構文だけで決まること（機能・数の省略値）をここで読む。何を繰り返すか（直前の表示した字）と、
 //! 繰り返す回数の上限は端末本体が決める。
 
-use crate::codec::support::parser::Params;
-use crate::codec::support::sequence::count;
+use crate::vt::parser::Params;
+use crate::vt::sequence::count;
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey};
 
 /// REP（REPEAT、`CSI Pn b`、ECMA-48 8.3.103）。直前の字を、数だけ繰り返す。

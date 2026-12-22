@@ -16,8 +16,8 @@ use terminal_control_functions::kitty::clipboard::{
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 use terminal_control_functions::xterm::{self, OperatingSystemCommand as XtermOsc};
 
-pub use crate::codec::support::osc::Terminator;
-use crate::codec::support::{base64, osc};
+pub use crate::vt::osc::Terminator;
+use crate::vt::{base64, osc};
 /// OSC 5522 の `type` の値（[`Packet::kind`]）。
 pub use terminal_control_functions::kitty::clipboard::Type;
 
@@ -183,7 +183,7 @@ impl<'a> Selection<'a> {
 pub enum SelectionData<'a> {
     /// `?`。読み取りの頼み。
     Query,
-    /// 書き込むデータ（base64 のまま。[`crate::codec::support::base64::decode_unpadded`] で戻す）。
+    /// 書き込むデータ（base64 のまま。[`crate::vt::base64::decode_unpadded`] で戻す）。
     Write(&'a [u8]),
 }
 
@@ -673,7 +673,7 @@ mod tests {
             .split("\x1b\\")
             .filter(|p| p.contains("status=DATA"))
             .map(|p| {
-                crate::codec::support::base64::decode(p.rsplit(';').next().unwrap().as_bytes())
+                crate::vt::base64::decode(p.rsplit(';').next().unwrap().as_bytes())
                     .unwrap()
                     .len()
             })

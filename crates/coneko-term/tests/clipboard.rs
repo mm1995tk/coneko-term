@@ -6,10 +6,10 @@
 //! 端末への入力から呼ぶ側の答えまでを通さないと検査できないものに限る。各テストの頭のコメントに、
 //! ここに置く理由を書く。
 
-use coneko_term::codec::support::base64;
 use coneko_term::terminal::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWriteError,
 };
+use coneko_term::vt::base64;
 use coneko_term::{Event, Terminal};
 
 fn term() -> Terminal {

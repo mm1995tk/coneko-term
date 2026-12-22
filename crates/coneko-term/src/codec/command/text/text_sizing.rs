@@ -15,9 +15,9 @@ use terminal_control_functions::kitty::text_sizing::{
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
-use crate::codec::support::osc;
-pub use crate::codec::support::osc::Terminator;
-use crate::codec::support::sequence::write_decimal;
+use crate::vt::osc;
+pub use crate::vt::osc::Terminator;
+use crate::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
 /// `v`・`h` の値（[`SizedText::vertical`]・[`SizedText::horizontal`]）。
 pub use terminal_control_functions::kitty::text_sizing::{HorizontalAlignment, VerticalAlignment};

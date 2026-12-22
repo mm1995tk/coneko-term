@@ -11,7 +11,7 @@
 use terminal_control_functions::ecma48::{CsiKey, C0, C1};
 use terminal_control_functions::xterm::{PasteMarker, TILDE_KEY_FINAL};
 
-use crate::codec::support::sequence::write_csi;
+use crate::vt::sequence::write_csi;
 
 /// 印 `CSI n ~` の、CSI の後ろ（n の 3 桁と終端）。
 const fn marker_tail(marker: PasteMarker) -> [u8; 4] {

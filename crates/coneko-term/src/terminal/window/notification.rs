@@ -17,9 +17,9 @@
 //! - 知らない `p`、読めない値、大きすぎる通知は捨てる。
 
 use crate::codec::command::window::notification::{self as codec, Chunk, PayloadType};
-use crate::codec::support::base64;
 use crate::terminal::outbox::Outbox;
 use crate::terminal::Event;
+use crate::vt::base64;
 
 pub use crate::codec::command::window::notification::{Actions, NotificationSupport, When};
 use crate::terminal::Terminal;

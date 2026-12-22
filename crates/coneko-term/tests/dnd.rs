@@ -11,11 +11,11 @@
 //!   通すためにここに置く。
 //! - `Terminal` の公開メソッドから型へのつなぎを、一通りの流れで確かめるもの。
 
-use coneko_term::codec::support::base64;
 use coneko_term::terminal::{
     DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragOffer,
     DropForm, DropRequest,
 };
+use coneko_term::vt::base64;
 use coneko_term::{Event, Terminal};
 
 #[path = "dnd/source.rs"]

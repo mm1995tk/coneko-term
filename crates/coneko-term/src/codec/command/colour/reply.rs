@@ -28,7 +28,7 @@ pub fn write_query_reply(
 }
 
 fn write_osc_start(out: &mut Vec<u8>) {
-    crate::codec::support::osc::write_start(out);
+    crate::vt::osc::write_start(out);
 }
 
 /// OSC 21 の返答を 1 つにまとめて、`out` の後ろに書く。

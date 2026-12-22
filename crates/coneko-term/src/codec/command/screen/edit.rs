@@ -5,8 +5,8 @@
 //!
 //! 値の定義は `terminal-control-functions` の ECMA-48 のものを使う。
 
-use crate::codec::support::parser::Params;
-use crate::codec::support::sequence::count;
+use crate::vt::parser::Params;
+use crate::vt::sequence::count;
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey};
 
 /// 挿入・削除の命令 1 つ。

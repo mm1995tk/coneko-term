@@ -4,8 +4,8 @@
 //! ECMA-48・DEC・kitty のものを使う。スクロールの範囲（原点モードでの読み替えを含む）と、画面の大きさに
 //! 合わせた範囲の丸め、戻せる行の数は端末本体が決める。
 
-use crate::codec::support::parser::Params;
-use crate::codec::support::sequence::{count, first_param, param, single_intermediate, write_csi};
+use crate::vt::parser::Params;
+use crate::vt::sequence::{count, first_param, param, single_intermediate, write_csi};
 use terminal_control_functions::ecma48::{self, CsiKey};
 use terminal_control_functions::{dec, kitty};
 

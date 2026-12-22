@@ -26,7 +26,7 @@ use terminal_control_functions::kitty::dnd::{
     LEFT_WINDOW, OPACITY_SCALE,
 };
 
-pub use crate::codec::support::osc::Terminator;
+pub use crate::vt::osc::Terminator;
 pub use parse::{from_osc, Command, Meta, Packet};
 pub use payload::{decode, error_payload, is_uri_list, join_mime_types, mime_types};
 /// `t` の値（[`Meta::event_type`]）と、`t=o` の `x` の値（[`Meta::offer_switch`]）。

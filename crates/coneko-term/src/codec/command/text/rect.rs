@@ -4,8 +4,8 @@
 //! スクロール範囲・画面の大きさ）と、DECRARA でどの属性を反転するかは端末本体が決める。
 
 use crate::codec::command::text::rendition::{Attributes, ColourRule};
-use crate::codec::support::parser::Params;
-use crate::codec::support::sequence::{first_param, param, single_intermediate};
+use crate::vt::parser::Params;
+use crate::vt::sequence::{first_param, param, single_intermediate};
 use terminal_control_functions::dec::{AttributeChangeExtent, ControlSequence};
 use terminal_control_functions::ecma48::CsiKey;
 

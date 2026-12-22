@@ -9,7 +9,7 @@ use crate::codec::command::graphics::{
     Command as Apc, Compression, DisplayKey, Format, FrameKey, ImageKey, Keys, Medium, Numbered,
     Request, Response, Target, TransmissionKey,
 };
-use crate::codec::support::base64::Base64Decoder;
+use crate::vt::base64::Base64Decoder;
 
 /// 幅・高さの上限（kitty と同じ）。
 const MAX_DIMENSION: u32 = 10000;

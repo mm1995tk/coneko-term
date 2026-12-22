@@ -175,9 +175,32 @@ test("変換 → codec の中・コメント・文字列 は通る", () => {
   appendCore(
     dir,
     CODEC_FILE,
-    '\n// crate::terminal\n/* crate::screen /* 入れ子 */ crate::screen */\nconst _S: &str = "crate::terminal";\nconst _R: &str = r#"crate::screen "x""#;\nconst _C: char = \'"\';\nuse super::super::super::support as _support;\nuse crate::codec::support as _support2;\n',
+    '\n// crate::terminal\n/* crate::screen /* 入れ子 */ crate::screen */\nconst _S: &str = "crate::terminal";\nconst _R: &str = r#"crate::screen "x""#;\nconst _C: char = \'"\';\nuse super::super::super::mode as _mode;\nuse crate::codec::command as _command;\n',
   );
   assertPasses(dir);
+});
+
+test("変換 → vt と #[cfg(test)] の mod の中の端末 は通る", () => {
+  const dir = workspace();
+  appendCore(
+    dir,
+    CODEC_FILE,
+    "\nuse crate::vt::parser::Params;\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::Decoder;\n}\n",
+  );
+  assertPasses(dir);
+});
+
+// VT の構文: 端末の機能のモジュール（codec を含む）を使わない
+test("vt → 変換（crate::codec）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/vt/sequence.rs", "\nuse crate::codec::command::mode;\n");
+  assertModuleFails(dir, `${CORE}/src/vt/sequence.rs:`, "crate::codec を使っている");
+});
+
+test("vt → 端末（super:: で上がる）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/vt/sequence.rs", "\nuse super::super::terminal;\n");
+  assertModuleFails(dir, `${CORE}/src/vt/sequence.rs:`, "super:: で vt の外へ出ている");
 });
 
 test("規則に出てくるモジュール（codec）が無ければ失敗する", () => {

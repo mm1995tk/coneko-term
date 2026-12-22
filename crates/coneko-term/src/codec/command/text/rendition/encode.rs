@@ -1,7 +1,7 @@
 //! 画面の復元に使う文字装飾の書き出し。
 
 use super::{Attribute, Colour, UnderlineStyle};
-use crate::codec::support::sequence::write_decimal;
+use crate::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
 use terminal_control_functions::ecma48::{self, ControlSequence, C0, C1};
 use terminal_control_functions::kitty;

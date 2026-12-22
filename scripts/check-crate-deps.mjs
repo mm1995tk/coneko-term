@@ -34,9 +34,12 @@ const CORE = "crates/coneko-term";
 // 本体の中のモジュールの規則。module は src の直下のモジュールの名前。
 // そのモジュール（src/<module>.rs と src/<module>/ の下）が `crate::` で使ってよいのは、mayUse に挙げた直下のモジュールだけにする。
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
+// #[cfg(test)] の mod の中は見ない（テストは命令をまとめる Decoder などを使ってよい）。
 const MODULE_RULES = [
+  // VT の構文（パーサー・Base64・共通の構文部品）: 端末の機能のモジュールを使わない。外部規格の定義は使ってよい
+  { module: "vt", mayUse: ["vt"] },
   // 変換（コーデック）: 端末の状態（terminal・screen など）を使わない。外部規格の定義は使ってよい
-  { module: "codec", mayUse: ["codec"] },
+  { module: "codec", mayUse: ["codec", "vt"] },
 ];
 
 // 変換の関数（from_*・write_*）が引数に取ってはいけない、端末の状態の型。
@@ -252,7 +255,7 @@ export function checkModules(root) {
     }
     const allowed = rule.mayUse.join("・");
     for (const file of files) {
-      const code = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
+      const code = blankTestModules(stripCommentsAndStrings(fs.readFileSync(file, "utf8")));
       const depth = moduleDepth(slash(path.relative(src, file)));
       for (const m of code.matchAll(/\bcrate::(\{|\w+)/g)) {
         if (m[1] === "{") {

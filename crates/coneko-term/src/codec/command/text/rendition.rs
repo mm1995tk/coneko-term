@@ -8,8 +8,8 @@ mod encode;
 
 pub use encode::write_rendition;
 
-use crate::codec::support::parser::{Params, ParamsIter};
-use crate::codec::support::sequence::single_intermediate;
+use crate::vt::parser::{Params, ParamsIter};
+use crate::vt::sequence::single_intermediate;
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey};
 use terminal_control_functions::kitty;
 use terminal_control_functions::t416::ColourSpecification;
