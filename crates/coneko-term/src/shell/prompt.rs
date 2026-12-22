@@ -1,18 +1,16 @@
 //! シェル連携のプロンプトの印（OSC 133）: 命令の読み取りと書き出し、その実行。
 //!
 //! 値の定義は `terminal-control-functions` の `finalterm` のものを使う。シェルの入力の状態の進め方は
-//! [`super::shell_input`] にある（画面には触らない）。ここは、印を読むことと書き出すこと、印を記録して行に
-//! 付けること、新しいプロンプトで古いプログラムの状態の記録を消すことをする。呼ぶ側が OSC を拾うかどうかの
-//! 登録は端末本体が持つ。
+//! 親の [`ShellInput`] にある。ここは、印を読むことと書き出すこと、印を記録して行に付けること、新しい
+//! プロンプトで古いプログラムの状態の記録を消すことをする。呼ぶ側が OSC を拾うかどうかの登録と、消した記録を
+//! イベントにすることは端末（`crate::terminal`）がする。
 
-pub(in crate::terminal) use terminal_control_functions::finalterm::PromptMark;
+pub(crate) use terminal_control_functions::finalterm::PromptMark;
 
-use super::program_status::{self, Records};
-use super::shell_input::ShellInput;
+use super::program_status::{self, ProgramStatusChange, Records};
+use super::ShellInput;
 use crate::screen::Screen;
 use crate::support::vt::sequence::write_decimal;
-use crate::terminal::outbox::Outbox;
-use crate::terminal::text::text_writer;
 use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
 use terminal_control_functions::finalterm::OperatingSystemCommand;
 
@@ -47,7 +45,7 @@ impl<'a> Command<'a> {
 /// Ps は 10 進の数として読む。空・数字以外を含む・`u32` に収まらない・先頭が `0` で 2 桁以上のものは `None`
 /// （`0133` は 133 として扱わない）。
 #[inline]
-pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
     let number = crate::support::vt::osc::number(&data[..end])?;
     match OperatingSystemCommand::try_from(number) {
@@ -65,7 +63,7 @@ pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Optio
 }
 
 /// シェル連携の印（`OSC 133 ; 印 BEL`）。
-pub(in crate::terminal) fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
+pub(crate) fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
     crate::support::vt::osc::write_start(out);
     write_decimal(
         out,
@@ -79,23 +77,21 @@ pub(in crate::terminal) fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark
 
 /// 印を見て、シェルが入力を受けている間かどうかを覚え、カーソルのある行に印を付ける。呼ぶ側が 133 を拾う
 /// （`register_osc`）ときも、これは呼ぶ。`A`・`B` で始まり、`C`・`D` で終わる。
-pub(in crate::terminal) fn mark(shell: &mut ShellInput, screen: &mut Screen, command: Command<'_>) {
+pub(crate) fn mark(shell: &mut ShellInput, screen: &mut Screen, command: Command<'_>) {
     if let Some(mark) = command.mark {
         if let Some(line) = shell.mark(mark) {
-            text_writer::apply_line_mark(screen, line);
+            line.apply(screen);
         }
     }
 }
 
 /// 呼ぶ側が 133 を拾わないときの処理。新しいシェルのプロンプト（`A`）なら、動いている・待っている状態の
-/// 記録は、もう古いので消す。
-pub(in crate::terminal) fn prompt(
-    records: &mut Records,
-    outbox: &mut Outbox,
-    command: Command<'_>,
-) {
+/// 記録は、もう古いので消す。消えた記録を返す。
+pub(crate) fn prompt(records: &mut Records, command: Command<'_>) -> Vec<ProgramStatusChange> {
     if command.mark == Some(PromptMark::PromptStart) {
-        program_status::drop_running(records, outbox);
+        program_status::drop_running(records)
+    } else {
+        Vec::new()
     }
 }
 

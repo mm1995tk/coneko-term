@@ -4,7 +4,7 @@
 //! （[`TextWriter`]）。画面は書き、シェルの入力の状態は読むだけ、直前の字は書く。
 
 use crate::screen::Screen;
-use crate::terminal::shell::shell_input::{LineMark, ShellInput};
+use crate::shell::ShellInput;
 use unicode_width::UnicodeWidthChar;
 
 /// 直前に書いた字（REP で繰り返す）。
@@ -28,14 +28,6 @@ impl LastChar {
     }
 }
 
-/// 画面の行に印を付ける。
-pub(in crate::terminal) fn apply_line_mark(screen: &mut Screen, mark: LineMark) {
-    match mark {
-        LineMark::Input => screen.mark_input(),
-        LineMark::PromptStart => screen.mark_prompt_start(),
-    }
-}
-
 /// 字を書くときに借りる状態。
 pub(in crate::terminal) struct TextWriter<'a> {
     pub(in crate::terminal) screen: &'a mut Screen,
@@ -49,7 +41,7 @@ impl TextWriter<'_> {
     pub(in crate::terminal) fn put(&mut self, c: char) {
         self.screen.print(c);
         if let Some(mark) = self.shell.line_mark_for_text() {
-            apply_line_mark(self.screen, mark);
+            mark.apply(self.screen);
         }
         self.last.remember(c);
     }

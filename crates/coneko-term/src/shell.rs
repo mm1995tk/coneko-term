@@ -1,22 +1,46 @@
-//! シェルの入力の状態（OSC 133 の印から決まる）。
+//! シェル: シェル連携のプロンプトの印（OSC 133）とシェルの入力の状態、プログラムの状態の報告（OSC 7501）。
 //!
-//! 印を受け取って状態を進め、画面の行に付ける印（[`LineMark`]）を返す。画面には触らないので、
-//! 画面を用意せずに確かめられる。印を行に付けるのは呼ぶ側（[`crate::terminal::text::text_writer`] と OSC 133 の処理）。
+//! ここは、シェルの入力の状態（`ShellInput`）を持つ。OSC 133 の印を受け取って状態を進め、画面の行に付ける印
+//! （`LineMark`）を決める。印を付けるのは [`crate::screen::Screen`] の行で、字を書くとき（端末の字の書き込み）と
+//! OSC 133 の実行（`prompt::mark`）が `LineMark::apply` で付ける。
+//!
+//! 実行は、自分の状態と命令を受け取り、自分の出力（PTY へ返す返答、記録の変化 [`ProgramStatusChange`]）を返す。
+//! 返答を出口に入れること、記録の変化をイベント（[`crate::Event::ProgramStatus`]）にすること、呼ぶ側への公開の
+//! メソッド（[`crate::Terminal::program_status`] など）は端末（`crate::terminal`）がする。
+//!
+//! - `prompt` は、OSC 133 の読み書きと実行（印の記録と、新しいプロンプトでの古い記録の削除）。
+//! - `program_status` は、OSC 7501 の読み書き、記録（id ごとに 1 つ）と実行。
 
-use super::prompt::PromptMark;
+pub(crate) mod program_status;
+pub(crate) mod prompt;
+
+pub use program_status::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
+
+use crate::screen::Screen;
+use prompt::PromptMark;
 
 /// 画面の行に付ける印。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::terminal) enum LineMark {
+pub(crate) enum LineMark {
     /// シェルが入力を受けている行（`Screen::mark_input`）。
     Input,
     /// プロンプトの始まりの行（`Screen::mark_prompt_start`）。幅が変わったときの組み直しに使う。
     PromptStart,
 }
 
+impl LineMark {
+    /// 画面のカーソルのある行に印を付ける。
+    pub(crate) fn apply(self, screen: &mut Screen) {
+        match self {
+            LineMark::Input => screen.mark_input(),
+            LineMark::PromptStart => screen.mark_prompt_start(),
+        }
+    }
+}
+
 /// シェルの入力の状態。既定値は、入力を受けておらず、`C` もまだ受け取っていない。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::terminal) struct ShellInput {
+pub(crate) struct ShellInput {
     /// シェルが入力を受けている間（OSC 133 の `A`・`B` から `C`・`D` まで）。この間に書いた行に印をつける。
     input: bool,
     /// シェルが OSC 133 の `C` を一度でも出したか。出していないシェル（`A` だけ、`A` と `D` だけ）では、入力の行と
@@ -27,7 +51,7 @@ pub(in crate::terminal) struct ShellInput {
 impl ShellInput {
     /// OSC 133 の印を受け取って状態を進め、カーソルのある行に付ける印を返す。`A`・`B` で入力が
     /// 始まり、`C`・`D` で終わる。
-    pub(in crate::terminal) fn mark(&mut self, mark: PromptMark) -> Option<LineMark> {
+    fn mark(&mut self, mark: PromptMark) -> Option<LineMark> {
         match mark {
             PromptMark::PromptStart => {
                 self.input = true;
@@ -46,22 +70,22 @@ impl ShellInput {
     }
 
     /// 字を 1 つ書いたとき、その行に付ける印。
-    pub(in crate::terminal) fn line_mark_for_text(&self) -> Option<LineMark> {
+    pub(crate) fn line_mark_for_text(&self) -> Option<LineMark> {
         self.input.then_some(LineMark::Input)
     }
 
     /// シェルが入力を受けている間か（画面の書き出しが使う）。
-    pub(in crate::terminal) fn is_taking_input(&self) -> bool {
+    pub(crate) fn is_taking_input(&self) -> bool {
         self.input
     }
 
     /// シェルが `C` を一度でも出したか（画面の書き出しが使う）。
-    pub(in crate::terminal) fn marks_output(&self) -> bool {
+    pub(crate) fn marks_output(&self) -> bool {
         self.marks_output
     }
 
     /// 既定値に戻す（RIS）。
-    pub(in crate::terminal) fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         *self = ShellInput::default();
     }
 }
@@ -70,8 +94,8 @@ impl ShellInput {
 mod tests {
     //! シェルの入力の状態（`ShellInput`）の動き。端末や画面を作らずに確かめる。
 
-    use super::super::prompt::PromptMark;
-    use super::super::shell_input::{LineMark, ShellInput};
+    use super::prompt::PromptMark;
+    use super::{LineMark, ShellInput};
 
     #[test]
     fn default_is_not_taking_input() {

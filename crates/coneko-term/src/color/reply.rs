@@ -148,7 +148,7 @@ impl<'o> Base64<'o> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::color::Dynamic;
+    use crate::color::Dynamic;
 
     #[test]
     fn xterm_replies() {

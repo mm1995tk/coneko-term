@@ -77,12 +77,12 @@ mod lines;
 use std::collections::HashSet;
 
 use super::modes::{self, AnsiMode, Mode, PrivateMode};
-use super::shell::prompt::{self, PromptMark};
 use super::state;
 use super::{MouseEncoding, MouseProtocol, Terminal};
 use crate::keyboard::flags::write_keyboard_push;
 use crate::screen::cell::Attrs;
 use crate::screen::CursorShape;
+use crate::shell::prompt::{self, PromptMark};
 use crate::terminal::screen_ops::cursor::{self, Appearance, RestoreMotion, Shape};
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;

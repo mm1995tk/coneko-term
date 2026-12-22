@@ -3,12 +3,12 @@
 //!
 //! 値の定義は `terminal-control-functions` の `xterm` と `kitty` のものを使う。積んだ色と積み具合は
 //! 色の状態（[`ColorState`]）が持ち、ここでは命令をその出し入れにする（[`colour_stack`]）。
-//! 色の積み上げの OSC の形を呼ぶ側へ転送するかは、振り分け（[`crate::terminal::dispatch`]）が決める。
+//! 色の積み上げの OSC の形を呼ぶ側へ転送するかと、返事を出口に入れることは、端末（`crate::terminal`）の
+//! 振り分けがする。
 
-use super::color_control::ColorState;
+use super::ColorState;
 use crate::support::vt::parser::Params;
 use crate::support::vt::sequence::{first_param, single_intermediate, write_csi};
-use crate::terminal::state::Sink;
 use terminal_control_functions::ecma48::CsiKey;
 use terminal_control_functions::kitty::OperatingSystemCommand;
 use terminal_control_functions::xterm::ControlSequence;
@@ -133,20 +133,17 @@ impl Reply {
     }
 }
 
-/// XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS と OSC 30001・30101。
-pub(in crate::terminal) fn colour_stack(
-    colours: &mut ColorState,
-    mut sink: Sink<'_>,
-    command: Command<'_>,
-) {
+/// XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS と OSC 30001・30101。XTREPORTCOLORS には、PTY へ返す返答を返す。
+pub(crate) fn colour_stack(colours: &mut ColorState, command: Command<'_>) -> Option<Reply> {
     match command.function {
         Function::Push { index } => colours.push(index as usize),
         Function::Pop { index } => colours.pop(index as usize),
         Function::Report => {
             let (index, count) = colours.stack_report();
-            sink.reply_with(|out| Reply { index, count }.write(out));
+            return Some(Reply { index, count });
         }
     }
+    None
 }
 
 #[cfg(test)]
