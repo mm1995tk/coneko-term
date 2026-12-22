@@ -6,7 +6,6 @@
 //! 書き込みの繰り返し（[`super::Terminal`] の `run`）だけ。何が初期化されるか（画面・文字集合・モード・画像・
 //! 通知など）は [`State::full_reset`] が、BEL をどう知らせるかは振り分けが決める。
 
-use super::input::kitty_keyboard::KeyboardFlagStack;
 use super::outbox::Outbox;
 use super::pending::Pending;
 use super::text::charsets::Charsets;
@@ -18,6 +17,7 @@ use super::window::pointer_shape;
 use super::{Event, Modes};
 use crate::color::ColorState;
 use crate::graphics::Graphics;
+use crate::keyboard::flags::KeyboardFlagStack;
 use crate::notification;
 use crate::screen::Screen;
 use crate::shell::program_status::{self, ProgramStatusChange};

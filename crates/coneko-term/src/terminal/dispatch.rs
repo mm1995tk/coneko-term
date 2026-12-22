@@ -33,14 +33,14 @@
 //! 繰り返しが回収する。
 
 use super::decode::{Command, Handler, Raw};
-use super::input::kitty_keyboard;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
 use super::state::{self, forward_osc, push_program_status, sink, text_writer, State};
 use super::text::{print, sgr, text_sizing};
 use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{self, pointer_shape, title};
-use super::{images, modes, report};
+use super::{modes, report};
 use crate::color::{self, stack::Syntax};
+use crate::keyboard;
 use crate::shell::program_status::{self, Output as ProgramStatusOutput};
 use crate::shell::prompt::{self, Command as Prompt};
 use crate::support::work;
@@ -138,18 +138,13 @@ impl Handler for State {
             Command::Keyboard(c) => {
                 self.charge(work::DISPATCH);
                 let stack = &mut self.keyboard_flags[usize::from(self.screen.is_alt_screen())];
-                kitty_keyboard::keyboard(stack, sink!(self), c);
+                if let Some(reply) = keyboard::flags::apply(stack, c) {
+                    sink!(self).reply_bytes(&reply);
+                }
             }
             Command::Graphics(c) => {
                 self.charge(work::DISPATCH + work::cells(c.body_len()));
-                images::Images {
-                    graphics: &mut self.graphics,
-                    screen: &mut self.screen,
-                    pending: &mut self.pending,
-                    outbox: &mut self.outbox,
-                    work: &mut self.work,
-                }
-                .command(c);
+                self.graphics_command(c);
             }
             // 色の積み上げは、1 つの命令が CSI の形と OSC の形を持つ。OSC の形（30001・30101）の中身は番号だけ
             // （`;` も先頭の `0` も無いときだけ、読み取り（`Decoder`）がこの命令にする）なので、中身の長さは番号の桁数。

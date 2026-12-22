@@ -1,12 +1,12 @@
 //! kitty keyboard protocol のモードのフラグ（<https://sw.kovidgoyal.net/kitty/keyboard-protocol/>）の命令
-//! （`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）の読み取りと、フラグの積み重ね、問い合わせへの返答やフラグの保存用の
-//! 命令の書き出し。
+//! （`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）の読み取りと、フラグの積み重ね（[`KeyboardFlagStack`]）、
+//! 命令の実行（[`apply`]）、問い合わせへの返答やフラグの保存用の命令の書き出し。
 //!
 //! 値の定義は `terminal-control-functions` の `kitty::keyboard` と `kitty::ControlSequence` を使う。
 //!
 //! フラグは積み重ね（スタック）で持つ。いまのフラグは一番上の値で、空なら 0。主画面と
-//! 代替画面で別々のスタックを持つ（仕様どおり）。対応しないビットは積むときに捨てる。キー入力をどの形で送るかは、
-//! [`crate::keyboard::encode`] がこのフラグを読んで決める。
+//! 代替画面で別々のスタックを持つ（仕様どおり）。2 つのスタックは端末本体が持ち、いまの画面のものをここに渡す。
+//! 対応しないビットは積むときに捨てる。キー入力をどの形で送るかは、[`super::encode`] がこのフラグを読んで決める。
 
 // 一番上のフラグの変え方（`CSI = flags ; mode u` の mode）と、フラグのビット（対応するフラグを決めるのに使う）。
 use terminal_control_functions::kitty::keyboard::{
@@ -16,7 +16,6 @@ use terminal_control_functions::kitty::keyboard::{
 
 use crate::support::vt::parser::Params;
 use crate::support::vt::sequence::{first_param, param, single_intermediate, write_csi};
-use crate::terminal::state::Sink;
 use terminal_control_functions::ecma48::CsiKey;
 use terminal_control_functions::kitty::ControlSequence;
 
@@ -71,7 +70,7 @@ impl Function {
 /// どの値も、欄のサブパラメーターの先頭だけを読む。読まない欄（`CSI > 1;2 u` の 2 など）は見ない。
 /// `CSI = flags ; mode u` の mode が定義に無いときも `None`（端末は何もしない）。
 #[inline]
-pub(in crate::terminal) fn from_csi<'a>(
+pub(crate) fn from_csi<'a>(
     params: &'a Params,
     intermediates: &[u8],
     marker: Option<u8>,
@@ -108,7 +107,7 @@ fn write_flags(out: &mut Vec<u8>, flags: u32) {
 }
 
 /// kitty のキーボードのフラグを積む（`CSI > flags u`）。
-pub(in crate::terminal) fn write_keyboard_push(out: &mut Vec<u8>, flags: u32) {
+pub(crate) fn write_keyboard_push(out: &mut Vec<u8>, flags: u32) {
     write_csi(
         out,
         ControlSequence::PushKeyboardFlags.key(),
@@ -177,28 +176,26 @@ impl KeyboardFlagStack {
     }
 }
 
-/// キーボードのフラグの命令を、今の画面の積み重ね（`stack`）に当てる。問い合わせには返事を出す。
-pub(in crate::terminal) fn keyboard(
-    stack: &mut KeyboardFlagStack,
-    mut sink: Sink<'_>,
-    command: Command<'_>,
-) {
+/// キーボードのフラグの命令を、今の画面の積み重ね（`stack`）に当てる。問い合わせには、PTY へ返す返事
+/// （`CSI ? flags u`）を返す。ほかの命令は何も返さない。
+pub(crate) fn apply(stack: &mut KeyboardFlagStack, command: Command<'_>) -> Option<Vec<u8>> {
     match command.function {
         Function::Push { flags } => stack.push(flags),
         Function::Pop { count } => stack.pop(count as usize),
         Function::Set { flags, mode } => stack.modify(flags, u32::from(mode)),
         Function::Query => {
-            let flags = stack.flags();
-            sink.reply_with(|out| write_flags(out, flags));
+            let mut reply = Vec::new();
+            write_flags(&mut reply, stack.flags());
+            return Some(reply);
         }
     }
+    None
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, ps, raw_csi, Ev};
+    use crate::terminal::decode::testing::{bytes, check_one};
     use crate::terminal::decode::Command;
-    use crate::terminal::screen_ops::cursor;
 
     #[test]
     fn keyboard_flags_reply() {
@@ -269,40 +266,6 @@ mod tests {
         check(b'?', &[&[5]], Query);
         let invalid = Params::from_groups(&[&[1], &[4]]);
         assert_eq!(super::from_csi(&invalid, b"", Some(b'='), b'u'), None);
-    }
-
-    /// u で終わる CSI を印で振り分ける。
-    /// キーボード操作、未対応の指定、印のないカーソル復元を区別する。
-    #[test]
-    fn keyboard_commands() {
-        use super::Function as F;
-        assert_eq!(
-            decode_all_splits(b"\x1b[>1;2u\x1b[<u\x1b[=5;2u\x1b[?u\x1b[=1;4u\x1b[>1 u\x1b[u"),
-            vec![
-                Ev::Keyboard {
-                    function: F::Push { flags: 1 },
-                    params: ps(&[&[1], &[2]])
-                },
-                Ev::Keyboard {
-                    function: F::Pop { count: 1 },
-                    params: vec![]
-                },
-                Ev::Keyboard {
-                    function: F::Set {
-                        flags: 5,
-                        mode: super::SetMode::Set
-                    },
-                    params: ps(&[&[5], &[2]])
-                },
-                Ev::Keyboard {
-                    function: F::Query,
-                    params: vec![]
-                },
-                raw_csi(&[&[1], &[4]], b"", Some(b'='), b'u'),
-                raw_csi(&[&[1]], b" ", Some(b'>'), b'u'),
-                Ev::Cursor(cursor::Command::RestoreSco),
-            ]
-        );
     }
 
     /// キーボードのフラグがスタックへの追加として読み戻せる。
