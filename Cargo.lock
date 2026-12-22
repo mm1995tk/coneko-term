@@ -16,7 +16,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "coneko-term"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "coneko-term-codec",
  "unicode-width",
@@ -24,14 +24,14 @@ dependencies = [
 
 [[package]]
 name = "coneko-term-codec"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "terminal-control-functions",
 ]
 
 [[package]]
 name = "coneko-term-wasm"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "coneko-term",
  "wasm-bindgen",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "terminal-control-functions"
-version = "0.2.5"
+version = "0.3.0"
 
 [[package]]
 name = "unicode-ident"
