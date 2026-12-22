@@ -11,7 +11,8 @@ use terminal_control_functions::kitty::clipboard::METADATA_END;
 use terminal_control_functions::xterm::{self, OperatingSystemCommand as XtermOsc};
 
 use super::{
-    ClipboardItem, ClipboardLocation, ClipboardReadRequest, ClipboardWrite, Output, MAX_WRITE_BYTES,
+    ClipboardItem, ClipboardLocation, ClipboardReadRequest, ClipboardWrite, Output, Reply,
+    MAX_WRITE_BYTES,
 };
 use crate::support::vt::osc::Terminator;
 use crate::support::vt::{base64, osc};
@@ -77,7 +78,12 @@ pub(super) fn selection(rest: &[u8]) -> Option<Selection<'_>> {
 }
 
 /// OSC 52 の読み取りへの返事（`ESC ] 52 ; Pc ; base64`）を、`terminator` で終えて書く。
-fn write_selection_reply(out: &mut Vec<u8>, selection: &[u8], data: &[u8], terminator: Terminator) {
+pub(super) fn write_selection_reply(
+    out: &mut Vec<u8>,
+    selection: &[u8],
+    data: &[u8],
+    terminator: Terminator,
+) {
     osc::write_start(out);
     let _ = write!(out, "{}", u32::from(XtermOsc::ManipulateSelectionData));
     out.push(METADATA_END);
@@ -149,9 +155,11 @@ impl Osc52 {
     fn read(&mut self, s: &Selection<'_>, terminator: Terminator) -> Output {
         let selection = s.reply_selection().to_vec();
         let Some(location) = s.location else {
-            let mut out = Vec::new();
-            write_selection_reply(&mut out, &selection, b"", terminator);
-            return Output::Reply(out);
+            return Output::Reply(Reply::Selection {
+                selection,
+                data: b"",
+                terminator,
+            });
         };
         let id = self.next_id();
         if self.reads.len() >= MAX_READS {
@@ -174,19 +182,23 @@ impl Osc52 {
         format!("{OSC52_ID}{}", self.seq)
     }
 
-    /// 答えを待つ読み取りを取り出し、`data` を入れた返事にする。待っていなければ空。
-    pub(super) fn answer(&mut self, id: &str, data: &[u8]) -> Vec<u8> {
-        let Some(i) = self.reads.iter().position(|r| r.id == id) else {
-            return Vec::new();
-        };
+    /// 答えを待つ読み取りを取り出し、`data` を入れた返事にする。待っていなければ `None`。
+    pub(super) fn answer<'a>(&mut self, id: &str, data: &'a [u8]) -> Option<Reply<'a>> {
+        let i = self.reads.iter().position(|r| r.id == id)?;
         let r = self.reads.remove(i);
-        let mut out = Vec::new();
-        write_selection_reply(&mut out, &r.selection, data, r.terminator);
-        out
+        Some(Reply::Selection {
+            selection: r.selection,
+            data,
+            terminator: r.terminator,
+        })
     }
 
     /// `items` のうち `text/plain`（引数は問わない）の項目で答える。無ければ中身の無い返事。
-    pub(super) fn answer_items(&mut self, id: &str, items: &[ClipboardItem]) -> Vec<u8> {
+    pub(super) fn answer_items<'a>(
+        &mut self,
+        id: &str,
+        items: &'a [ClipboardItem],
+    ) -> Option<Reply<'a>> {
         let text = items.iter().find(|i| {
             i.mime
                 .split(';')
@@ -210,6 +222,15 @@ mod tests {
     //! （`tests/clipboard.rs`）に置く。
 
     use super::super::osc52::{write_selection_reply, Osc52, Selection, SelectionData, MAX_READS};
+
+    /// 答え（[`Osc52::answer`] など）が書く返事。答えが無ければ空。
+    fn written(reply: Option<Reply<'_>>) -> Vec<u8> {
+        let mut out = Vec::new();
+        if let Some(r) = reply {
+            r.write(&mut out);
+        }
+        out
+    }
     use super::super::osc5522::clean_id;
     use super::super::*;
 
@@ -288,18 +309,18 @@ mod tests {
         let bel = read(&mut c, "c;?", true);
         let st = read(&mut c, "p;?", false);
         // 答える順は頼みの順でなくてよい。
-        assert_eq!(c.answer(&st, b"x"), b"\x1b]52;p;eA==\x1b\\");
-        assert_eq!(c.answer(&bel, b"ab"), b"\x1b]52;c;YWI=\x07");
+        assert_eq!(written(c.answer(&st, b"x")), b"\x1b]52;p;eA==\x1b\\");
+        assert_eq!(written(c.answer(&bel, b"ab")), b"\x1b]52;c;YWI=\x07");
         // 2 度目の答えと、知らない `id` には何も出さない。
-        assert_eq!(c.answer(&bel, b"ab"), b"");
-        assert_eq!(c.answer("osc52:999", b"ab"), b"");
+        assert_eq!(written(c.answer(&bel, b"ab")), b"");
+        assert_eq!(written(c.answer("osc52:999", b"ab")), b"");
     }
 
     #[test]
     fn answer_items_picks_text_plain() {
         let mut c = Osc52::default();
         let id = read(&mut c, "c;?", true);
-        let out = c.answer_items(
+        let out = written(c.answer_items(
             &id,
             &[
                 ClipboardItem {
@@ -311,24 +332,22 @@ mod tests {
                     data: b"ab".to_vec(),
                 },
             ],
-        );
+        ));
         assert_eq!(out, b"\x1b]52;c;YWI=\x07");
         // `text/plain` が無ければ中身の無い返事。
         let id = read(&mut c, "c;?", true);
-        assert_eq!(c.answer_items(&id, &[]), b"\x1b]52;c;\x07");
+        assert_eq!(written(c.answer_items(&id, &[])), b"\x1b]52;c;\x07");
     }
 
     #[test]
     fn a_read_of_an_unhandled_selection_is_answered_at_once() {
         let mut c = Osc52::default();
-        assert_eq!(
-            send(&mut c, "0;?", true),
-            Some(Output::Reply(b"\x1b]52;0;\x07".to_vec()))
-        );
-        assert_eq!(
-            send(&mut c, "q;?", false),
-            Some(Output::Reply(b"\x1b]52;q;\x1b\\".to_vec()))
-        );
+        let reply = |c: &mut Osc52, body, bell| match send(c, body, bell) {
+            Some(Output::Reply(r)) => written(Some(r)),
+            other => panic!("expected a reply, got {other:?}"),
+        };
+        assert_eq!(reply(&mut c, "0;?", true), b"\x1b]52;0;\x07");
+        assert_eq!(reply(&mut c, "q;?", false), b"\x1b]52;q;\x1b\\");
     }
 
     #[test]
@@ -339,8 +358,8 @@ mod tests {
         for _ in 1..MAX_READS {
             read(&mut c, "c;?", true);
         }
-        assert_eq!(c.answer(&first, b""), b"");
-        assert_eq!(c.answer(&second, b""), b"\x1b]52;c;\x07");
+        assert_eq!(written(c.answer(&first, b"")), b"");
+        assert_eq!(written(c.answer(&second, b"")), b"\x1b]52;c;\x07");
     }
 
     #[test]
@@ -348,7 +367,7 @@ mod tests {
         let mut c = Osc52::default();
         let id = read(&mut c, "c;?", true);
         c.clear();
-        assert_eq!(c.answer(&id, b"x"), b"");
+        assert_eq!(written(c.answer(&id, b"x")), b"");
         // 通し番号は続くので、前の `id` に答えが混ざらない。
         assert_ne!(read(&mut c, "c;?", true), id);
     }

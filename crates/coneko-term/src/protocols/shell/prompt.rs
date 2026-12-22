@@ -75,9 +75,9 @@ pub(crate) fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
 
 // ---- 実行 ----
 
-/// 印を見て、シェルが入力を受けている間かどうかを覚え、カーソルのある行に印を付ける。呼ぶ側が 133 を拾う
-/// （`register_osc`）ときも、これは呼ぶ。`A`・`B` で始まり、`C`・`D` で終わる。
-pub(crate) fn mark(shell: &mut ShellInput, screen: &mut Screen, command: Command<'_>) {
+/// OSC 133 の実行。印を見て、シェルが入力を受けている間かどうかを覚え、カーソルのある行に印を付ける。呼ぶ側が
+/// 133 を拾う（`register_osc`）ときも、これは呼ぶ。`A`・`B` で始まり、`C`・`D` で終わる。外へ知らせるものは無い。
+pub(crate) fn apply(shell: &mut ShellInput, screen: &mut Screen, command: Command<'_>) {
     if let Some(mark) = command.mark {
         if let Some(line) = shell.mark(mark) {
             line.apply(screen);
@@ -85,9 +85,9 @@ pub(crate) fn mark(shell: &mut ShellInput, screen: &mut Screen, command: Command
     }
 }
 
-/// 呼ぶ側が 133 を拾わないときの処理。新しいシェルのプロンプト（`A`）なら、動いている・待っている状態の
-/// 記録は、もう古いので消す。消えた記録を返す。
-pub(crate) fn prompt(records: &mut Records, command: Command<'_>) -> Vec<ProgramStatusChange> {
+/// 呼ぶ側が 133 を拾わないときの、プログラムの状態の記録の始末。新しいシェルのプロンプト（`A`）なら、動いている・
+/// 待っている状態の記録は、もう古いので消す。消えた記録を返す。
+pub(crate) fn drop_stale(records: &mut Records, command: Command<'_>) -> Vec<ProgramStatusChange> {
     if command.mark == Some(PromptMark::PromptStart) {
         program_status::drop_running(records)
     } else {

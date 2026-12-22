@@ -74,13 +74,13 @@ impl Terminal {
     /// 位置が前と同じ動きは、続けて報告しない（`false`）。
     pub fn report_mouse(&mut self, event: &MouseEvent) -> bool {
         let m = &self.state.modes;
-        let Some(bytes) = self
+        let Some(report) = self
             .mouse_reporter
             .report(m.mouse_protocol, m.mouse_encoding, event)
         else {
             return false;
         };
-        self.state.outbox.send(&bytes);
+        self.state.outbox.send_with(|out| report.write(out));
         true
     }
 
@@ -89,13 +89,13 @@ impl Terminal {
     /// 報告（`CSI < 163 ; 0 ; 0 M`）を出口に入れて `true`。位置は仕様で無視されるので 0 にする。
     pub fn report_mouse_leave(&mut self) -> bool {
         let m = &self.state.modes;
-        let Some(bytes) = self
+        let Some(report) = self
             .mouse_reporter
             .report_leave(m.mouse_protocol, m.mouse_encoding)
         else {
             return false;
         };
-        self.state.outbox.send(&bytes);
+        self.state.outbox.send_with(|out| report.write(out));
         true
     }
 

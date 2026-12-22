@@ -2,13 +2,13 @@
 //!
 //! ここは、シェルの入力の状態（`ShellInput`）を持つ。OSC 133 の印を受け取って状態を進め、画面の行に付ける印
 //! （`LineMark`）を決める。印を付けるのは [`crate::screen::Screen`] の行で、字を書くとき（端末の字の書き込み）と
-//! OSC 133 の実行（`prompt::mark`）が `LineMark::apply` で付ける。
+//! OSC 133 の実行（`prompt::apply`）が `LineMark::apply` で付ける。
 //!
 //! 実行は、自分の状態と命令を受け取り、自分の出力（PTY へ返す返答、記録の変化 [`ProgramStatusChange`]）を返す。
 //! 返答を出口に入れること、記録の変化をイベント（[`crate::Event::ProgramStatus`]）にすること、呼ぶ側への公開の
 //! メソッド（[`crate::Terminal::program_status`] など）は端末（`crate::terminal`）がする。
 //!
-//! - `prompt` は、OSC 133 の読み書きと実行（印の記録と、新しいプロンプトでの古い記録の削除）。
+//! - `prompt` は、OSC 133 の読み書きと実行（印の記録 `apply` と、新しいプロンプトでの古い記録の削除 `drop_stale`）。
 //! - `program_status` は、OSC 7501 の読み書き、記録（id ごとに 1 つ）と実行。
 
 pub(crate) mod program_status;

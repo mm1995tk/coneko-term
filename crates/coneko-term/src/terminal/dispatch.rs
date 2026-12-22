@@ -139,7 +139,7 @@ impl Handler for State {
                 self.charge(work::DISPATCH);
                 let stack = &mut self.keyboard_flags[usize::from(self.screen.is_alt_screen())];
                 if let Some(reply) = keyboard::flags::apply(stack, c) {
-                    sink!(self).reply_bytes(&reply);
+                    sink!(self).reply_with(|out| reply.write(out));
                 }
             }
             Command::Graphics(c) => {
@@ -161,7 +161,7 @@ impl Handler for State {
                     }
                 };
                 if go {
-                    if let Some(reply) = color::stack::colour_stack(&mut self.colours, c) {
+                    if let Some(reply) = color::stack::apply(&mut self.colours, c) {
                         sink!(self).reply_with(|out| reply.write(out));
                     }
                 }
@@ -171,9 +171,9 @@ impl Handler for State {
             // 133 は、呼ぶ側が拾うときも、シェルの入力の状態は見る（転送の前に印を記録する）。
             Command::Prompt(c) => {
                 self.charge(work::DISPATCH + work::cells(c.data.len()));
-                prompt::mark(&mut self.shell_input, &mut self.screen, c);
+                prompt::apply(&mut self.shell_input, &mut self.screen, c);
                 if !forward_osc(&self.osc_handlers, &mut self.outbox, PROMPT, c.text()) {
-                    let gone = prompt::prompt(&mut self.program_status, c);
+                    let gone = prompt::drop_stale(&mut self.program_status, c);
                     push_program_status(&mut self.outbox, gone);
                 }
             }
@@ -181,8 +181,8 @@ impl Handler for State {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
                     let mut sink = sink!(self);
                     // xterm の問い合わせは、返事 1 つずつ返答の残り枠を判定する
-                    for reply in color::colour(&mut self.colours, c) {
-                        sink.reply_bytes(&reply);
+                    for reply in color::apply(&mut self.colours, c) {
+                        sink.reply_with(|out| reply.write(out));
                     }
                 }
             }
@@ -214,9 +214,10 @@ impl Handler for State {
             }
             Command::ProgramStatus(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    match program_status::osc(&mut self.program_status, c) {
-                        Some(ProgramStatusOutput::Reply(terminator)) => sink!(self)
-                            .reply_with(|out| program_status::write_query_reply(out, terminator)),
+                    match program_status::apply(&mut self.program_status, c) {
+                        Some(ProgramStatusOutput::Reply(reply)) => {
+                            sink!(self).reply_with(|out| reply.write(out))
+                        }
                         Some(ProgramStatusOutput::Changes(changes)) => {
                             push_program_status(&mut self.outbox, changes)
                         }

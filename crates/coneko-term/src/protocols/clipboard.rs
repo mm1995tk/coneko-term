@@ -41,7 +41,7 @@
 //!
 //! - ここ（共通側）: 公開の型、2 つの OSC をまとめた命令の型（`Command`）とその読み取り（`from_osc`）、
 //!   2 つの命令の状態をまとめる `Clipboard`、命令の振り分け、呼ぶ側の答えを `id` で OSC 52 と OSC 5522 に
-//!   振り分けて返事のバイト列にすること、命令 1 つの処理（`osc`。外へ知らせるもの `Output` を返す）、
+//!   振り分けて返事（`Reply`）にすること、命令 1 つの処理（`apply`。外へ知らせるもの `Output` を返す）、
 //!   両方で使う書き込みの大きさの上限。
 //! - `osc52`: OSC 52 の中身（`Pc ; Pd`）の読み取りと返事の書き出し、書き込みの組み立てと、答えを待つ
 //!   読み取りの対応付け（`osc52::Osc52`）。
@@ -53,6 +53,8 @@
 
 mod osc52;
 mod osc5522;
+
+use std::borrow::Cow;
 
 use terminal_control_functions::kitty::clipboard::METADATA_END;
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
@@ -243,7 +245,71 @@ pub(crate) enum Output {
     },
     /// ターミナル自身の返事（OSC 5522 の不正な書き込みへの返事、OSC 52 の扱わない場所の読み取りへの
     /// 中身の無い返事）。
-    Reply(Vec<u8>),
+    Reply(Reply<'static>),
+}
+
+/// PTY へ送る返事 1 つ。命令への返事（[`Output::Reply`]）と、呼ぶ側の答え（[`Clipboard`] の `reply_*`）から
+/// 作る。端末が [`Reply::write`] で出口に書く。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Reply<'a> {
+    /// OSC 52 の読み取りへの返事（`OSC 52 ; Pc ; base64`）。
+    Selection {
+        /// 返事に入れる `Pc`。
+        selection: Vec<u8>,
+        /// 渡すデータ（base64 にする前）。空なら中身の無い返事。
+        data: &'a [u8],
+        /// 頼みの終わりの字（返事も同じ字で終える）。
+        terminator: Terminator,
+    },
+    /// OSC 5522 の書き込みへの返事。成功なら `status=DONE`、失敗ならそのエラー。
+    Write {
+        /// 書き込みの `id`。
+        id: Cow<'a, str>,
+        /// 結果。
+        result: Result<(), ClipboardWriteError>,
+    },
+    /// OSC 5522 の読み取りの失敗の返事。
+    ReadError {
+        /// 読み取りの `id`。
+        id: &'a str,
+        /// エラー。
+        error: ClipboardReadError,
+    },
+    /// OSC 5522 の種類の一覧への返事。
+    ReadTypes {
+        /// 読み取りの `id`。
+        id: &'a str,
+        /// 渡せる種類。
+        mimes: &'a [String],
+    },
+    /// OSC 5522 のデータの読み取りへの返事。
+    ReadData {
+        /// 読み取りの `id`。
+        id: &'a str,
+        /// 渡すデータ。
+        items: &'a [ClipboardItem],
+    },
+}
+
+impl Reply<'_> {
+    /// 返事のバイト列を `out` の後ろに書く。
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Reply::Selection {
+                selection,
+                data,
+                terminator,
+            } => osc52::write_selection_reply(out, selection, data, *terminator),
+            Reply::Write { id, result } => osc5522::write_write_reply(out, id, *result),
+            Reply::ReadError { id, error } => osc5522::write_read_error(out, id, *error),
+            Reply::ReadTypes { id, mimes } => osc5522::write_read_types_reply(out, id, mimes),
+            Reply::ReadData { id, items } => osc5522::write_read_data_reply(
+                out,
+                id,
+                items.iter().map(|i| (i.mime.as_str(), i.data.as_slice())),
+            ),
+        }
+    }
 }
 
 /// クリップボードの状態。OSC 52 と OSC 5522 の状態を 1 つずつ持つ。
@@ -268,46 +334,63 @@ impl Clipboard {
         }
     }
 
-    /// 書き込みへの返事。OSC 52 の書き込みには返事が無い。
-    pub(crate) fn reply_write(
+    /// 書き込みへの返事。OSC 52 の書き込みには返事が無い（`None`）。
+    pub(crate) fn reply_write<'a>(
         &mut self,
-        id: &str,
+        id: &'a str,
         result: Result<(), ClipboardWriteError>,
-    ) -> Vec<u8> {
+    ) -> Option<Reply<'a>> {
         if osc52::is_osc52_id(id) {
-            return Vec::new();
+            return None;
         }
-        osc5522::write_reply(id, result)
+        Some(Reply::Write {
+            id: Cow::Borrowed(id),
+            result,
+        })
     }
 
-    /// 種類の一覧への返事。OSC 52 は一覧を頼まないので、来たら中身の無い返事にする。
-    pub(crate) fn reply_read_types(&mut self, id: &str, mimes: &[String]) -> Vec<u8> {
+    /// 種類の一覧への返事。OSC 52 は一覧を頼まないので、来たら中身の無い返事にする。答えを待つ OSC 52 の読み取りが
+    /// 無ければ `None`。
+    pub(crate) fn reply_read_types<'a>(
+        &mut self,
+        id: &'a str,
+        mimes: &'a [String],
+    ) -> Option<Reply<'a>> {
         if osc52::is_osc52_id(id) {
             return self.osc52.answer(id, b"");
         }
-        osc5522::read_types_reply(id, mimes)
+        Some(Reply::ReadTypes { id, mimes })
     }
 
-    /// データの読み取りへの返事。OSC 52 には、`text/plain` の項目だけを入れる。
-    pub(crate) fn reply_read_data(&mut self, id: &str, items: &[ClipboardItem]) -> Vec<u8> {
+    /// データの読み取りへの返事。OSC 52 には、`text/plain` の項目だけを入れる。答えを待つ OSC 52 の読み取りが
+    /// 無ければ `None`。
+    pub(crate) fn reply_read_data<'a>(
+        &mut self,
+        id: &'a str,
+        items: &'a [ClipboardItem],
+    ) -> Option<Reply<'a>> {
         if osc52::is_osc52_id(id) {
             return self.osc52.answer_items(id, items);
         }
-        osc5522::read_data_reply(id, items)
+        Some(Reply::ReadData { id, items })
     }
 
-    /// 読み取りの失敗の返事。OSC 52 では中身の無い返事にする。
-    pub(crate) fn reply_read_error(&mut self, id: &str, e: ClipboardReadError) -> Vec<u8> {
+    /// 読み取りの失敗の返事。OSC 52 では中身の無い返事にする。答えを待つ OSC 52 の読み取りが無ければ `None`。
+    pub(crate) fn reply_read_error<'a>(
+        &mut self,
+        id: &'a str,
+        error: ClipboardReadError,
+    ) -> Option<Reply<'a>> {
         if osc52::is_osc52_id(id) {
             return self.osc52.answer(id, b"");
         }
-        osc5522::read_error_reply(id, e)
+        Some(Reply::ReadError { id, error })
     }
 }
 
 /// OSC 52・5522 を 1 つ処理し、外へ知らせるものを返す。分けて送られた 5522 の書き込みは、最後のパケットで
 /// 全部をまとめて戻すので、その長さを仕事量に足す。
-pub(crate) fn osc(
+pub(crate) fn apply(
     clipboard: &mut Clipboard,
     work: &mut WorkMeter,
     command: Command<'_>,

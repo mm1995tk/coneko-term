@@ -50,7 +50,7 @@ pub enum Request<'a> {
         /// 動的にする色。
         target: Target,
     },
-    /// OSC 21 の知らないキー。返答は [`super::ControlReply::unknown`]。
+    /// OSC 21 の知らないキー。返答は [`super::reply::ControlReply::unknown`]。
     Unknown {
         /// 書かれたままのキー。
         key: &'a [u8],
@@ -60,9 +60,9 @@ pub enum Request<'a> {
 /// 色の問い合わせ。返答の形が xterm と kitty で違う。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Query<'a> {
-    /// xterm（OSC 4・10〜12）。問い合わせ 1 つに返答 1 つ（[`super::write_query_reply`]）。
+    /// xterm（OSC 4・10〜12）。問い合わせ 1 つに返答 1 つ（[`super::reply::write_query_reply`]）。
     Xterm(XtermTarget),
-    /// kitty（OSC 21）。返答は 1 つの OSC 21 にまとめる（[`super::ControlReply::colour`]）。
+    /// kitty（OSC 21）。返答は 1 つの OSC 21 にまとめる（[`super::reply::ControlReply::colour`]）。
     Control {
         /// 問い合わせた色。
         target: Target,

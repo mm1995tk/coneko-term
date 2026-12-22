@@ -1,6 +1,6 @@
 //! kitty keyboard protocol のモードのフラグ（<https://sw.kovidgoyal.net/kitty/keyboard-protocol/>）の命令
 //! （`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）の読み取りと、フラグの積み重ね（[`KeyboardFlagStack`]）、
-//! 命令の実行（[`apply`]）、問い合わせへの返答やフラグの保存用の命令の書き出し。
+//! 命令の実行（[`apply`]）、問い合わせへの返答（[`Reply`]）やフラグの保存用の命令の書き出し。
 //!
 //! 値の定義は `terminal-control-functions` の `kitty::keyboard` と `kitty::ControlSequence` を使う。
 //!
@@ -176,17 +176,31 @@ impl KeyboardFlagStack {
     }
 }
 
-/// キーボードのフラグの命令を、今の画面の積み重ね（`stack`）に当てる。問い合わせには、PTY へ返す返事
-/// （`CSI ? flags u`）を返す。ほかの命令は何も返さない。
-pub(crate) fn apply(stack: &mut KeyboardFlagStack, command: Command<'_>) -> Option<Vec<u8>> {
+/// 問い合わせ（`CSI ? u`）への返答（`CSI ? flags u`）。端末が [`Reply::write`] で PTY へ書く。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Reply {
+    /// 答えるフラグ（いまの画面の一番上の値）。
+    flags: u32,
+}
+
+impl Reply {
+    /// 返答のバイト列を `out` の後ろに書く。
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        write_flags(out, self.flags);
+    }
+}
+
+/// キーボードのフラグの命令を、今の画面の積み重ね（`stack`）に当てる。問い合わせには、PTY へ返す返答
+/// （[`Reply`]）を返す。ほかの命令は何も返さない。
+pub(crate) fn apply(stack: &mut KeyboardFlagStack, command: Command<'_>) -> Option<Reply> {
     match command.function {
         Function::Push { flags } => stack.push(flags),
         Function::Pop { count } => stack.pop(count as usize),
         Function::Set { flags, mode } => stack.modify(flags, u32::from(mode)),
         Function::Query => {
-            let mut reply = Vec::new();
-            write_flags(&mut reply, stack.flags());
-            return Some(reply);
+            return Some(Reply {
+                flags: stack.flags(),
+            })
         }
     }
     None
@@ -266,6 +280,18 @@ mod tests {
         check(b'?', &[&[5]], Query);
         let invalid = Params::from_groups(&[&[1], &[4]]);
         assert_eq!(super::from_csi(&invalid, b"", Some(b'='), b'u'), None);
+    }
+
+    /// 問い合わせだけが返答を返し、返答はいまの一番上のフラグ（対応しないビットは捨てたもの）を書く。
+    #[test]
+    fn apply_replies_only_to_the_query() {
+        use crate::support::vt::parser::Params;
+        let params = Params::from_groups(&[&[0x3f]]);
+        let command = |marker| super::from_csi(&params, b"", Some(marker), b'u').unwrap();
+        let mut stack = super::KeyboardFlagStack::default();
+        assert_eq!(super::apply(&mut stack, command(b'>')), None);
+        let reply = super::apply(&mut stack, command(b'?')).expect("返答");
+        assert_eq!(bytes(|o| reply.write(o)), b"\x1b[?31u");
     }
 
     /// キーボードのフラグがスタックへの追加として読み戻せる。

@@ -60,7 +60,7 @@ pub(super) fn clipboard_osc(
     mut sink: Sink<'_>,
     command: clipboard::Command<'_>,
 ) {
-    match clipboard::osc(state, sink.work, command) {
+    match clipboard::apply(state, sink.work, command) {
         Some(clipboard::Output::Write(w)) => sink.push_event(Event::ClipboardWrite(w)),
         Some(clipboard::Output::Read {
             id,
@@ -71,7 +71,7 @@ pub(super) fn clipboard_osc(
             location,
             request,
         }),
-        Some(clipboard::Output::Reply(bytes)) => sink.reply_bytes(&bytes),
+        Some(clipboard::Output::Reply(reply)) => sink.reply_with(|out| reply.write(out)),
         None => {}
     }
 }
@@ -113,15 +113,15 @@ impl Terminal {
     /// （`status=DONE`）、書き込みを許さない・できないときはそのエラー。OSC 52 の書き込み（`id` が
     /// `osc52:` で始まるもの）には返事が無いので、何も送らない。
     pub fn clipboard_write_reply(&mut self, id: &str, result: Result<(), ClipboardWriteError>) {
-        let out = self.state.clipboard.reply_write(id, result);
-        self.queue_output(&out);
+        let reply = self.state.clipboard.reply_write(id, result);
+        self.send_clipboard_reply(reply);
     }
 
     /// 種類の一覧の頼み（[`ClipboardReadRequest::Types`](crate::protocols::clipboard::ClipboardReadRequest::Types)）に答える。`mimes` が空なら、データの無い `OK` と `DONE` だけを返す。
     /// OSC 52 の読み取りには、中身の無い OSC 52 の返事（`OSC 52 ; Pc ;`）を送る。
     pub fn clipboard_read_reply_types(&mut self, id: &str, mimes: &[String]) {
-        let out = self.state.clipboard.reply_read_types(id, mimes);
-        self.queue_output(&out);
+        let reply = self.state.clipboard.reply_read_types(id, mimes);
+        self.send_clipboard_reply(reply);
     }
 
     /// データの頼み（[`ClipboardReadRequest::Mimes`](crate::protocols::clipboard::ClipboardReadRequest::Mimes)）に答える。`items` は、頼まれた種類のうち
@@ -129,15 +129,22 @@ impl Terminal {
     /// OSC 52 の読み取りには、`text/plain` の項目だけを OSC 52 の形（`OSC 52 ; Pc ; base64`）で送る。
     /// その項目が無ければ中身の無い返事。
     pub fn clipboard_read_reply_data(&mut self, id: &str, items: &[ClipboardItem]) {
-        let out = self.state.clipboard.reply_read_data(id, items);
-        self.queue_output(&out);
+        let reply = self.state.clipboard.reply_read_data(id, items);
+        self.send_clipboard_reply(reply);
     }
 
     /// 読み取りの頼み（[`Event::ClipboardRead`]）を断る・失敗を知らせる。許さないなら `Eperm`。
     /// OSC 52 の読み取りには、どのエラーでも中身の無い OSC 52 の返事（`OSC 52 ; Pc ;`）を送る。
     pub fn clipboard_read_reply_error(&mut self, id: &str, error: ClipboardReadError) {
-        let out = self.state.clipboard.reply_read_error(id, error);
-        self.queue_output(&out);
+        let reply = self.state.clipboard.reply_read_error(id, error);
+        self.send_clipboard_reply(reply);
+    }
+
+    /// クリップボードの頼みへの答え（あれば）を出口に入れる（返答の残り枠は見ない）。
+    fn send_clipboard_reply(&mut self, reply: Option<clipboard::Reply<'_>>) {
+        if let Some(reply) = reply {
+            self.state.outbox.send_with(|out| reply.write(out));
+        }
     }
 }
 
