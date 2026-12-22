@@ -18,8 +18,10 @@
 //! [`Terminal::report_mouse`](crate::Terminal::report_mouse)・
 //! [`Terminal::report_mouse_leave`](crate::Terminal::report_mouse_leave)・
 //! [`Terminal::report_wheel`](crate::Terminal::report_wheel) が出口に入れる。
+//!
+//! キー入力（`crate::protocols::keyboard`）は使わない。代替画面のホイールは、送る矢印キーの向きと数
+//! （`AltScroll`）だけを返し、キーのバイト列にするのは端末（`crate::terminal`）がする。
 
-use crate::protocols::keyboard::{self, write_legacy, KeyEvent, LegacyOptions};
 use crate::support::vt::sequence::write_csi;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::MOUSE_LEAVE;
@@ -488,7 +490,7 @@ impl Reporter {
 /// 押しているか、`reporting` はマウスの報告が有効か、`alt_screen` は代替画面か。
 ///
 /// 1. マウスの報告が有効（DECSET 9・1000・1002・1003）なら、上下左右どれも報告する（Shift つきも）。
-/// 2. 報告が無効な代替画面では、Shift の無い上下だけを、上下の矢印キーにする（[`write_wheel_keys`]）。
+/// 2. 報告が無効な代替画面では、Shift の無い上下だけを、上下の矢印キーにする（[`alt_scroll`]）。
 /// 3. 報告が無効な主画面の上下は、ホストが履歴の表示位置を動かす。
 /// 4. ほかは何もしない。
 ///
@@ -517,29 +519,32 @@ pub(crate) fn wheel_action(
     }
 }
 
-/// ホイールの上（[`MouseButton::WheelUp`]）か下（それ以外）を、矢印キー `count` 個にして `out` の後ろに書く。
-/// DECCKM（`application_cursor_keys`）に従い、従来の形式（`CSI A`・`SS3 A`）で書く。kitty keyboard protocol の
-/// フラグは見ない（ホイールの出力は、フラグを積んでも変わらない）。
-pub(crate) fn write_wheel_keys(
-    out: &mut Vec<u8>,
-    button: MouseButton,
-    count: usize,
-    application_cursor_keys: bool,
-) {
-    let key = if button == MouseButton::WheelUp {
-        keyboard::Key::Up
-    } else {
-        keyboard::Key::Down
-    };
-    let options = LegacyOptions {
-        application_cursor_keys,
-    };
-    let start = out.len();
-    write_legacy(out, &KeyEvent::press(key), options);
-    let end = out.len();
-    for _ in 1..count {
-        out.extend_from_within(start..end);
+/// 代替画面のホイールを送る矢印キーの向き（[`AltScroll`]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScrollDir {
+    /// 上の矢印キー（[`MouseButton::WheelUp`]）。
+    Up,
+    /// 下の矢印キー（[`MouseButton::WheelDown`]）。
+    Down,
+}
+
+/// 報告が無効な代替画面でのホイール（[`WheelAction::CursorKeys`]）が送るもの。向き（`.0`）の矢印キーを、
+/// 数（`.1`、1 以上）だけ続けて送る。キーをどの形で書くかは端末（`crate::terminal`）が決める。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AltScroll(pub(crate) ScrollDir, pub(crate) usize);
+
+/// ホイールのボタン `button` を `count` 回分、代替画面で送る矢印キー（[`AltScroll`]）にする。上
+/// （[`MouseButton::WheelUp`]）は上、ほかは下。`count` が 0 なら何も送らない（`None`）。
+pub(crate) fn alt_scroll(button: MouseButton, count: usize) -> Option<AltScroll> {
+    if count == 0 {
+        return None;
     }
+    let dir = if button == MouseButton::WheelUp {
+        ScrollDir::Up
+    } else {
+        ScrollDir::Down
+    };
+    Some(AltScroll(dir, count))
 }
 
 #[cfg(test)]
@@ -558,6 +563,17 @@ mod tests {
 
     use MouseEncoding as E;
     use MouseProtocol as P;
+
+    /// 代替画面のホイールは、矢印キーの向きと数だけを返す（キーの書き方は端末が決める）。0 回なら何も送らない。
+    #[test]
+    fn alt_scroll_returns_the_direction_and_count() {
+        assert_eq!(alt_scroll(WheelUp, 0), None);
+        assert_eq!(alt_scroll(WheelUp, 2), Some(AltScroll(ScrollDir::Up, 2)));
+        assert_eq!(
+            alt_scroll(WheelDown, 1),
+            Some(AltScroll(ScrollDir::Down, 1))
+        );
+    }
 
     #[test]
     fn none_reports_nothing() {

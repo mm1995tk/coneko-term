@@ -43,16 +43,29 @@ const CORE = "crates/coneko-term";
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは見ない（テストは命令をまとめる Decoder などを使ってよい）。
 // src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 4 つだけ）。
-// 依存の向きは support ← screen ← protocols ← terminal。
+// 依存の向きは support ← screen ← protocols ← terminal。protocols の中のプロトコルどうしは使い合わない（PROTOCOL_ALLOWANCES）。
 const MODULE_RULES = [
   // 下回り（VT の構文・仕事量の数え方と計器）: 端末の機能と本体のモジュールを使わない。外部規格の定義は使ってよい
   { module: "support", mayUse: ["support"], allowed: "support だけ" },
   // 画面: 全部のプロトコルが共有する状態。端末の本体は使わない
   { module: "screen", mayUse: ["support", "screen"], allowed: "support・screen だけ" },
-  // プロトコル: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない
+  // プロトコル: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない。
+  // crate::protocols は自分のプロトコルを指すときだけ使える（ほかのプロトコルを使わないことは、下の PROTOCOL_ALLOWANCES の検査で見る）
   { module: "protocols", mayUse: ["support", "screen", "protocols"], allowed: "support・screen・protocols だけ" },
   // 端末の本体: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ
   { module: "terminal", mayUse: "any" },
+];
+
+// プロトコル（src/protocols/<名前>.rs と src/protocols/<名前>/ の下）は、ほかのプロトコルを使わない。
+// あるプロトコルの出力をほかのプロトコルの命令に変えるのは、端末の本体（terminal）だけがする（Elm で親が子の Msg を包む形）。
+// `crate::protocols::<名前>` と、`super::` で src/protocols まで上がってほかのプロトコルを指す書き方を見る。
+// src/protocols まで上がって `{...}` でまとめる書き方も違反にする（どのプロトコルを使うかが読めないため）。
+// #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは見ない（テストはほかのプロトコルを使ってよい）。
+// 例外は from が to を使ってよいもの。
+const PROTOCOL_ALLOWANCES = [
+  // 一時的（消す予定）: モード（Modes）が、マウスの報告のモードの型（MouseProtocol・MouseEncoding）を公開のフィールドに持つ。
+  // 2 つの型の置き場所が決まったら消す
+  { from: "modes", to: "mouse" },
 ];
 
 // 変換の関数（from_*・write_*）が引数に取ってはいけない、端末の状態の型。
@@ -337,6 +350,28 @@ export function checkModules(root) {
         if (m[0].length / "super::".length >= depth) {
           errors.push(`${where(file, code, m.index)}: super:: で ${rule.module} の外へ出ている（crate::<モジュール>:: と書く）`);
         }
+      }
+    }
+  }
+
+  const protocolFiles = rustFiles(path.join(src, "protocols")).filter((f) => !testOnly.has(f));
+  for (const file of protocolFiles) {
+    const rel = slash(path.relative(src, file));
+    // src/protocols/<名前>.rs か src/protocols/<名前>/... の <名前>
+    const own = rel.split("/")[1].replace(/\.rs$/, "");
+    const depth = moduleDepth(rel);
+    const code = blankTestModules(stripCommentsAndStrings(fs.readFileSync(file, "utf8")));
+    const uses = [];
+    for (const m of code.matchAll(/\bcrate::protocols::(\{|\w+)/g)) uses.push({ index: m.index, target: m[1] });
+    // super:: を depth - 1 回たどると src/protocols に着く
+    for (const m of code.matchAll(/\b((?:super::)+)(\{|\w+)/g)) {
+      if (m[1].length / "super::".length === depth - 1) uses.push({ index: m.index, target: m[2] });
+    }
+    for (const { index, target } of uses) {
+      if (target === "{") {
+        errors.push(`${where(file, code, index)}: protocols の {...} でまとめて使っている（どのプロトコルを使うかが読めない。プロトコルごとに書く）`);
+      } else if (target !== own && !PROTOCOL_ALLOWANCES.some((a) => a.from === own && a.to === target)) {
+        errors.push(`${where(file, code, index)}: ほかのプロトコル（${target}）を使っている（${own} は自分の出力を返し、組み合わせは terminal がする）`);
       }
     }
   }

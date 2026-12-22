@@ -1,14 +1,17 @@
 //! 端末への問い合わせ（DA・DSR・DECRQM）の読み取りと返答の書き出し、返答に入れる値の決め方。
 //!
 //! 値の定義は `terminal-control-functions` の `ecma48` と `dec` のものを使う。返答に入れる値（名乗る属性、
-//! カーソルの位置、モードの状態）をここで決めて [`Reply`] に入れて返す（[`apply`]）。返答の残り枠に
+//! カーソルの位置）をここで決めて [`Reply`] に入れて返す（[`apply`]）。返答の残り枠に
 //! 通して PTY へ書くのは端末（`crate::terminal`）。色の積み上げ（`CSI #` の 3 つ、OSC 30001・30101）は
 //! [`crate::protocols::color::stack`] が受け持つ。
+//!
+//! モード（`crate::protocols::modes`）は使わない。カーソルの位置に要る原点モード（DECOM）は値で受け取る。
+//! DECRQM は、問い合わせたモード（[`ModeQuery`]）を [`Output::ModeAsked`] で返し、端末がモードの状態
+//! （`terminal-control-functions` の `dec::ModeStatus`）を調べて [`ModeQuery::reply`] で返答にする。
 
 pub use terminal_control_functions::dec::ModeStatus;
 pub use terminal_control_functions::ecma48::DeviceStatus;
 
-use super::modes::{mode_status, Mode, Modes};
 use crate::screen::Screen;
 
 use crate::support::vt::parser::Params;
@@ -49,8 +52,14 @@ pub enum PositionForm {
     Decxcpr,
 }
 
-/// モードの名前空間（[`super::modes::Kind`] と同じ型）。
-pub use super::modes::Kind as ModeKind;
+/// DECRQM で問い合わせたモードの名前空間。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModeKind {
+    /// ANSI のモード（`CSI Pa $ p`）。
+    Ansi,
+    /// DEC の私用のモード（`CSI ? Pd $ p`）。
+    Private,
+}
 
 /// DECRQM で問い合わせたモード。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +68,16 @@ pub struct ModeQuery {
     pub kind: ModeKind,
     /// 書かれたままの番号（知らない番号も返答でそのまま返す）。
     pub number: u32,
+}
+
+impl ModeQuery {
+    /// このモードの状態 `status` を入れた返答（DECRPM）。
+    pub(crate) fn reply(self, status: ModeStatus) -> Reply<'static> {
+        Reply::Mode {
+            query: self,
+            status,
+        }
+    }
 }
 
 impl Query {
@@ -216,28 +235,31 @@ const SECONDARY_DEVICE_ATTRIBUTES: Reply<'static> = Reply::SecondaryDeviceAttrib
     rom: 0,
 };
 
-/// DA・DSR・DECRQM。問い合わせへの返答を返す。画面とモードは読むだけ。
-pub(crate) fn apply(screen: &Screen, modes: &Modes, command: Command<'_>) -> Reply<'static> {
-    match command.query {
+/// 問い合わせ 1 つの結果（[`apply`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Output {
+    /// そのまま書ける返答。
+    Reply(Reply<'static>),
+    /// DECRQM でモードを問い合わせた。返答に入れるモードの状態は端末が調べ、[`ModeQuery::reply`] で返答にする。
+    ModeAsked(ModeQuery),
+}
+
+/// DA・DSR・DECRQM。問い合わせへの返答か、問い合わせたモードを返す。画面は読むだけ。`origin` は原点モード
+/// （DECOM）が有効か（カーソルの位置の報告に使う）。
+pub(crate) fn apply(screen: &Screen, origin: bool, command: Command<'_>) -> Output {
+    Output::Reply(match command.query {
         Query::PrimaryDeviceAttributes => Reply::PrimaryDeviceAttributes(PRIMARY_DEVICE_ATTRIBUTES),
         Query::SecondaryDeviceAttributes => SECONDARY_DEVICE_ATTRIBUTES,
         Query::DeviceStatus => Reply::DeviceStatus(DeviceStatus::Ready),
-        Query::CursorPosition(form) => cursor_position(screen, modes, form),
-        Query::Mode(query) => Reply::Mode {
-            query,
-            status: mode_status(screen, modes, Mode::from_number(query.kind, query.number)),
-        },
-    }
+        Query::CursorPosition(form) => cursor_position(screen, origin, form),
+        Query::Mode(query) => return Output::ModeAsked(query),
+    })
 }
 
-/// CPR・DECXCPR に入れる位置。原点モードでは、スクロール範囲の上端から数える。
-fn cursor_position(screen: &Screen, modes: &Modes, form: PositionForm) -> Reply<'static> {
+/// CPR・DECXCPR に入れる位置。原点モード（`origin`）では、スクロール範囲の上端から数える。
+fn cursor_position(screen: &Screen, origin: bool, form: PositionForm) -> Reply<'static> {
     let c = screen.cursor();
-    let top = if modes.origin {
-        screen.scroll_region().0
-    } else {
-        0
-    };
+    let top = if origin { screen.scroll_region().0 } else { 0 };
     Reply::CursorPosition {
         form,
         row: c.y.saturating_sub(top) + 1,
@@ -324,6 +346,48 @@ mod tests {
         for (reply, expected) in cases {
             assert_eq!(written(|out| reply.write(out)), expected, "{reply:?}");
         }
+    }
+
+    /// 問い合わせはモードを使わない。DECRQM は問い合わせたモードを返し、状態を入れた返答は端末が作る。
+    /// カーソルの位置は、渡された原点モードの値でスクロール範囲の上端から数える。
+    #[test]
+    fn apply_returns_mode_queries_and_uses_the_origin_flag() {
+        use super::{apply, Command, ModeStatus, Output, Reply};
+        use crate::screen::Screen;
+        use crate::support::vt::parser::Params;
+        let params = Params::default();
+        let command = |query| Command {
+            query,
+            params: &params,
+        };
+        let mut screen = Screen::new(5, 10);
+        screen.set_scroll_region(2, 4);
+        screen.set_cursor(0, 3);
+        let query = ModeQuery {
+            kind: ModeKind::Private,
+            number: 2004,
+        };
+        assert_eq!(
+            apply(&screen, false, command(Query::Mode(query))),
+            Output::ModeAsked(query)
+        );
+        assert_eq!(
+            query.reply(ModeStatus::Set),
+            Reply::Mode {
+                query,
+                status: ModeStatus::Set,
+            }
+        );
+        let position = |origin| match apply(
+            &screen,
+            origin,
+            command(Query::CursorPosition(PositionForm::Cpr)),
+        ) {
+            Output::Reply(Reply::CursorPosition { row, .. }) => row,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(position(false), 4);
+        assert_eq!(position(true), 2);
     }
 
     fn report(query: Query, params: Vec<Vec<u32>>) -> Ev {
