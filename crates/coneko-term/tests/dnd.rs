@@ -1,9 +1,9 @@
 //! kitty の drag and drop protocol（OSC 72）の結合テスト。公開 API（[`Terminal::write`] と
 //! `drop_*`・`drag_*` のメソッド、イベント）だけを使う。
 //!
-//! 受ける側と始める側の状態遷移は、それぞれの型を直に動かす単体テスト
-//! （`src/terminal/transfer/dnd/target.rs`・`source.rs` の中のテスト）で検査する。ここに置くのは、
-//! 片側の型だけでは検査できないものに限る。各テストの頭のコメントに、ここに置く理由を書く。
+//! 受ける側と始める側の状態遷移は、それぞれ `target`・`source` のモジュールで、分けて送らないパケットを
+//! 書いて検査する。このファイルに直に置くのは、片側だけでは検査できないものに限る。各テストの頭の
+//! コメントに、ここに置く理由を書く。
 //!
 //! - 共通側が受け持つもの: 問い合わせ（`t=q`）の返事、分けて送られるパケット（`m=1`）の組み立て、
 //!   知らない・壊れたパケットの扱い、リセット。
@@ -17,6 +17,11 @@ use coneko_term::terminal::{
 };
 use coneko_term::{Event, Terminal};
 use coneko_term_codec::support::base64;
+
+#[path = "dnd/source.rs"]
+mod source;
+#[path = "dnd/target.rs"]
+mod target;
 
 fn term() -> Terminal {
     Terminal::new(10, 40)
@@ -400,7 +405,7 @@ fn too_much_presented_data_is_efbig() {
 }
 
 // 受ける側の入口（移動・答え・ドロップ・データの頼みと答え・終わり）を `Terminal` の公開メソッドで
-// 一通り通す。単体テストは型を直に呼ぶので、入口から型へのつなぎはここで確かめる。
+// 一通り通す。`source`・`target` のモジュールは片側ずつ見るので、両方を続けて通す流れはここで確かめる。
 #[test]
 fn full_drop_flow() {
     let mut t = term();
