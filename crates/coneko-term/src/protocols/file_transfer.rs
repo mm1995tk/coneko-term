@@ -17,14 +17,16 @@
 //!   でない、`file` に `fid` か `n` が無い、base64 や数が読めない、`ft`・`zip`・`tt`・`q` が知らない値）。
 //!   知らない鍵は仕様どおり無視する。捨てたものに返事は出さない。
 //! - `q`（quiet）は、`send`・`receive` で受けた値をセッションの `id` ごとに覚え（新しい 32 個まで）、
-//!   状態の返事（`FileTransfer::status`）から省く。`q=1` は成功の知らせ（`OK`・`STARTED`・`PROGRESS`・`CANCELED`）を、
+//!   状態の返事（`FileTransfer::reply`）から省く。`q=1` は成功の知らせ（`OK`・`STARTED`・`PROGRESS`・`CANCELED`）を、
 //!   `q=2` はエラーも省く。データとファイルの一覧は省かない。
 //!
 //! 1 つの OSC を読んで値にすること（`Command::request`）と、返事のバイト列を書くこと（`write_status`・
 //! `write_listing`・`write_data`）は、バイト列と命令の型だけを扱う関数にしてある。状態（`FileTransfer`）は、
 //! セッションごとの `q` を覚えて返事を省くかを決めることと、base64 を戻してイベントにすることだけをする。
-//! PTY からの命令には返事を出さない（返事は全部、呼ぶ側の公開のメソッドから出る）。状態は端末が持ち、
-//! 呼ぶ側の API（[`crate::Terminal`] の `file_transfer_*`）は端末の側（`terminal/transfer.rs`）にある。
+//! PTY からの命令には返事を出さない（返事は全部、呼ぶ側の公開のメソッドから出る）。命令は
+//! `FileTransfer::apply` がイベントを値で返し、答えは `FileTransfer::reply` が、書き方を持つ値（`Reply`）
+//! を省かなければそのまま返す。どちらも出口には書かない。状態は端末が持ち、呼ぶ側の API（[`crate::Terminal`]
+//! の `file_transfer_*`）は端末の側（`terminal/transfer.rs`）にある。
 //!
 //! # 数と語の読み方
 //!
@@ -511,6 +513,48 @@ pub(crate) struct StatusReply<'a> {
     pub name: Option<&'a str>,
 }
 
+/// PTY へ送る答え 1 つ。書き方を持つ値で、端末が [`Reply::write`] で出口に書く。`q` で省くかは
+/// [`FileTransfer::reply`] が決める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reply<'a> {
+    /// 状態の返事（`ac=status`）。`q` に従って省くことがある。
+    Status(StatusReply<'a>),
+    /// 受け取りの一覧の 1 項目（`ac=file`）。省かない。
+    Listing {
+        /// セッションの `id`。
+        id: &'a str,
+        /// 項目。
+        entry: &'a FileTransferListing,
+    },
+    /// 受け取るファイルのデータ（`ac=data`・`ac=end_data`、4096 バイトごとのパケット）。省かない。
+    Data {
+        /// セッションの `id`。
+        id: &'a str,
+        /// `fid`。
+        file_id: &'a str,
+        /// データ。
+        bytes: &'a [u8],
+        /// 最後のパケットを `end_data` にするか。
+        last: bool,
+    },
+}
+
+impl Reply<'_> {
+    /// 出口（`out`）の末尾に書く。
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        match *self {
+            Reply::Status(ref reply) => write_status(out, reply),
+            Reply::Listing { id, entry } => write_listing(out, id, entry),
+            Reply::Data {
+                id,
+                file_id,
+                bytes,
+                last,
+            } => write_data(out, id, file_id, bytes, last),
+        }
+    }
+}
+
 /// 状態の返事（`ac=status`）を書く。`q` で省くかどうかは呼ぶ側が決める。
 fn write_status(out: &mut Vec<u8>, reply: &StatusReply<'_>) {
     let mut p = Packet::new(out, Action::Status, reply.id);
@@ -543,7 +587,7 @@ fn write_status(out: &mut Vec<u8>, reply: &StatusReply<'_>) {
 }
 
 /// 受け取りの一覧の 1 項目（`ac=file`）を書く。
-pub(crate) fn write_listing(out: &mut Vec<u8>, id: &str, l: &FileTransferListing) {
+fn write_listing(out: &mut Vec<u8>, id: &str, l: &FileTransferListing) {
     let mut p = Packet::new(out, Action::File, id);
     p.safe(Key::FileId, Some(&l.request_id));
     // `st` は base64_string。一覧では、この項目自身の `fid` が入る。
@@ -568,7 +612,7 @@ pub(crate) fn write_listing(out: &mut Vec<u8>, id: &str, l: &FileTransferListing
 
 /// データを 4096 バイトごとのパケットにして書く。`last` なら、最後のパケットを `end_data` にする
 /// （データが空なら、データの無い `end_data` 1 つ）。
-pub(crate) fn write_data(out: &mut Vec<u8>, id: &str, file_id: &str, bytes: &[u8], last: bool) {
+fn write_data(out: &mut Vec<u8>, id: &str, file_id: &str, bytes: &[u8], last: bool) {
     let mut chunks: Vec<&[u8]> = bytes.chunks(MAX_CHUNK_BYTES).collect();
     if last && chunks.is_empty() {
         chunks.push(&[]);
@@ -706,7 +750,7 @@ impl FileTransfer {
 
     /// 命令を読んで、呼ぶ側に知らせるもの（端末が [`crate::Event::FileTransfer`] にする）にする。読めないもの・
     /// base64 が戻せないものは `None`（返事は出さない。PTY からの命令には返事を出さない）。
-    pub(crate) fn command(&mut self, command: Command<'_>) -> Option<FileTransferEvent> {
+    pub(crate) fn apply(&mut self, command: Command<'_>) -> Option<FileTransferEvent> {
         let ev = event(command.request()?)?;
         if let FileTransferEvent::Send(s) | FileTransferEvent::Receive(s) = &ev {
             let quiet = Quiet::try_from(u32::from(s.quiet)).unwrap_or(Quiet::Verbose);
@@ -715,15 +759,17 @@ impl FileTransfer {
         Some(ev)
     }
 
-    /// 状態の返事を `out` に書く。quiet に従って省くときは書かない。
-    pub(crate) fn status(&self, out: &mut Vec<u8>, reply: &StatusReply<'_>) {
-        let is_error = matches!(reply.status, ReplyStatus::Error(..));
-        match self.quiet_of(reply.id) {
-            Quiet::Silent => return,
-            Quiet::Errors if !is_error => return,
-            Quiet::Verbose | Quiet::Errors => {}
+    /// 呼ぶ側の答えを、送るなら返す。状態の返事は、quiet に従って省くとき `None`。一覧とデータは省かない。
+    pub(crate) fn reply<'a>(&self, reply: Reply<'a>) -> Option<Reply<'a>> {
+        let Reply::Status(status) = &reply else {
+            return Some(reply);
+        };
+        let is_error = matches!(status.status, ReplyStatus::Error(..));
+        match self.quiet_of(status.id) {
+            Quiet::Silent => None,
+            Quiet::Errors if !is_error => None,
+            Quiet::Verbose | Quiet::Errors => Some(reply),
         }
-        write_status(out, reply);
     }
 }
 
@@ -1072,25 +1118,21 @@ mod tests {
         let mut ft = FileTransfer::default();
         for i in 0..=MAX_SESSIONS {
             let data = format!("5113;ac=send;id=s{i};q=2");
-            ft.command(from_osc(data.as_bytes(), false).unwrap())
+            ft.apply(from_osc(data.as_bytes(), false).unwrap())
                 .expect("send");
         }
         let ok = |ft: &FileTransfer, id: &str| {
-            written(|o| {
-                ft.status(
-                    o,
-                    &StatusReply {
-                        id,
-                        file_id: None,
-                        status: ReplyStatus::Success(Status::Ok),
-                        size: None,
-                        rsync: false,
-                        name: None,
-                    },
-                )
-            })
+            ft.reply(Reply::Status(StatusReply {
+                id,
+                file_id: None,
+                status: ReplyStatus::Success(Status::Ok),
+                size: None,
+                rsync: false,
+                name: None,
+            }))
+            .is_some()
         };
-        assert!(!ok(&ft, "s0").is_empty());
-        assert!(ok(&ft, "s1").is_empty());
+        assert!(ok(&ft, "s0"));
+        assert!(!ok(&ft, "s1"));
     }
 }

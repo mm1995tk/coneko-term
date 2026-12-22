@@ -232,20 +232,15 @@ impl State {
         graphics.clear();
         notifications.clear();
         clipboard.clear();
-        dnd.reset();
+        let dnd_events = dnd.reset();
         file_transfer.clear();
         pointer_shapes.clear();
         saved_modes.clear();
         let gone = program_status.clear(None);
         push_program_status(outbox, gone);
         colours.reset();
-        // リセットで出るのはイベントだけ（PTY へ出すものは無い）
-        transfer::flush_dnd_events(dnd, outbox);
-    }
-
-    /// OSC 72 の状態が溜めたイベントを、イベントの列へ移す（公開のメソッドが呼ぶ）。
-    pub(super) fn flush_dnd_events(&mut self) {
-        transfer::flush_dnd_events(&mut self.dnd, &mut self.outbox);
+        // リセットで出るのはイベントだけ（PTY へ出すものは無い）。プログラムの状態の記録の変化のあとに入れる。
+        transfer::push_dnd_events(outbox, dnd_events);
     }
 
     /// 動いている・待っている状態の記録を消す（公開のメソッドが呼ぶ）。
