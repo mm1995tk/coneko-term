@@ -28,13 +28,13 @@
 
 use super::shell::{program_status, prompt};
 use super::text::{charsets, print, sgr, text_sizing};
+use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{notification, pointer_shape, title};
 use super::{modes, report, state};
-use crate::codec::command::{colour, graphics, input::keyboard, screen, text, transfer};
+use crate::codec::command::{colour, graphics, input::keyboard, screen, text};
 use crate::vt::parser::{Params, Parser, Perform};
 use screen::{cursor, edit, erase, index, multi_cursor, scroll, tab};
 use text::rect;
-use transfer::{clipboard, dnd, file_transfer};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1393,8 +1393,8 @@ mod tests {
                 pointer_shape::from_osc(data, true).is_some(),
                 text_sizing::from_osc(data, true).is_some(),
                 program_status::from_osc(data, true).is_some(),
-                crate::codec::command::transfer::dnd::from_osc(data, true).is_some(),
-                crate::codec::command::transfer::file_transfer::from_osc(data, true).is_some(),
+                dnd::from_osc(data, true).is_some(),
+                file_transfer::from_osc(data, true).is_some(),
             ];
             assert!(claims.iter().filter(|&&c| c).count() <= 1, "{data:?}");
         }

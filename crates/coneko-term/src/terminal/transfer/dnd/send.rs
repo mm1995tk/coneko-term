@@ -1,17 +1,20 @@
-//! PTY に送る OSC 72 のパケットを組み立て、上限を超えるデータを分割する。
+//! PTY に送る OSC 72 のパケットの書き出しと、上限を超えるデータの分け方。
 
-use super::{
-    DndError, DndLocation, DndOperation, DndOperations, DragNotice, DropForm, DropRequest,
-    EventType, RequestKeys, Terminator,
-};
-use crate::vt::{base64, osc};
 use std::io::Write as _;
+
 use terminal_control_functions::kitty::dnd::{
     DropOperation, FinishOutcome, MetadataKey, More, OfferEvent, ENTRY_SYMLINK, ERROR_SEPARATOR,
     KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_CHUNK_ENCODED_BYTES, METADATA_END, REMOTE_SOURCE_X,
     STATUS_OK,
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+
+use super::{
+    DndError, DndLocation, DndOperation, DndOperations, DragNotice, DropForm, DropRequest,
+    EventType, RequestKeys,
+};
+use crate::vt::osc::Terminator;
+use crate::vt::{base64, osc};
 
 /// 分けて送る生のデータの大きさ（base64 にすると、1 パケットの上限ちょうどになる）。
 const RAW_CHUNK: usize = MAX_CHUNK_ENCODED_BYTES / 4 * 3;
@@ -136,13 +139,13 @@ fn location(out: &mut Vec<u8>, loc: DndLocation) {
 }
 
 /// 対応の問い合わせ（`t=q`）への返事を書く。
-pub fn write_query_reply(out: &mut Vec<u8>, id: u32) {
+pub(super) fn write_query_reply(out: &mut Vec<u8>, id: u32) {
     packet(out, EventType::Query, |_| {}, None, id, b"");
 }
 
 /// ドラッグが窓の上で動いた（`t=m`）か、ドロップされた（`dropped` が真なら `t=M`）ことを書く。
-/// `mimes` は空白で区切った MIME の種類（[`join_mime_types`](super::join_mime_types)）。空なら書かない。
-pub fn write_drop_position(
+/// `mimes` は空白で区切った MIME の種類（[`join_mime_types`](super::packet::join_mime_types)）。空なら書かない。
+pub(super) fn write_drop_position(
     out: &mut Vec<u8>,
     dropped: bool,
     loc: DndLocation,
@@ -163,7 +166,7 @@ pub fn write_drop_position(
 }
 
 /// ドロップされたデータの頼みへの答え（`t=r`）を書く。データは base64 にして分ける。
-pub fn write_drop_data(
+pub(super) fn write_drop_data(
     out: &mut Vec<u8>,
     request: &DropRequest,
     form: DropForm,
@@ -186,7 +189,7 @@ pub fn write_drop_data(
 }
 
 /// ドロップの頼みへの誤り（`t=R`、ペイロードは `名前[:説明]`）を書く。
-pub fn write_drop_error(
+pub(super) fn write_drop_error(
     out: &mut Vec<u8>,
     keys: RequestKeys,
     id: u32,
@@ -219,7 +222,7 @@ pub fn write_drop_error(
 }
 
 /// ドラッグの誤り（`t=E`、`y` があれば MIME の種類の番号）を書く。ペイロードは `名前[:説明]`。
-pub fn write_drag_error(
+pub(super) fn write_drag_error(
     out: &mut Vec<u8>,
     y: Option<i32>,
     id: u32,
@@ -242,7 +245,7 @@ pub fn write_drag_error(
 }
 
 /// ドラッグを始められた（`t=E ; OK`）ことを書く。
-pub fn write_drag_started(out: &mut Vec<u8>, id: u32) {
+pub(super) fn write_drag_started(out: &mut Vec<u8>, id: u32) {
     packet(
         out,
         EventType::OfferError,
@@ -254,7 +257,7 @@ pub fn write_drag_started(out: &mut Vec<u8>, id: u32) {
 }
 
 /// ドラッグの身振り（`t=o` と位置）を書く。
-pub fn write_drag_gesture(out: &mut Vec<u8>, loc: DndLocation, id: u32) {
+pub(super) fn write_drag_gesture(out: &mut Vec<u8>, loc: DndLocation, id: u32) {
     packet(
         out,
         EventType::Offer,
@@ -266,7 +269,7 @@ pub fn write_drag_gesture(out: &mut Vec<u8>, loc: DndLocation, id: u32) {
 }
 
 /// ドラッグの申し出の出来事（`t=e`）を書く。
-pub fn write_drag_notice(out: &mut Vec<u8>, notice: DragNotice, id: u32) {
+pub(super) fn write_drag_notice(out: &mut Vec<u8>, notice: DragNotice, id: u32) {
     let keys = |out: &mut Vec<u8>| {
         let (event, rest) = match notice {
             DragNotice::Accepted(i) => (OfferEvent::Accepted, Some((MetadataKey::Y, i64::from(i)))),
@@ -303,7 +306,7 @@ pub fn write_drag_notice(out: &mut Vec<u8>, notice: DragNotice, id: u32) {
 }
 
 /// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目を頼む（`t=k`）ことを書く。
-pub fn write_remote_request(out: &mut Vec<u8>, index: u32, id: u32) {
+pub(super) fn write_remote_request(out: &mut Vec<u8>, index: u32, id: u32) {
     packet(
         out,
         EventType::RemoteData,
@@ -317,7 +320,7 @@ pub fn write_remote_request(out: &mut Vec<u8>, index: u32, id: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::command::transfer::dnd::RejectedRequest;
+    use crate::terminal::transfer::dnd::RejectedRequest;
 
     // 送信結果は実装と独立したバイト列と照合する。
     fn written(f: impl FnOnce(&mut Vec<u8>)) -> String {
