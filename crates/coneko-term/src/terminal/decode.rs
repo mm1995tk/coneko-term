@@ -26,16 +26,15 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
+use super::shell::{program_status, prompt};
+use super::window::{notification, pointer_shape, title};
 use crate::codec::command::{
-    colour, graphics, input::keyboard, mode, report, screen, shell, terminal, text, transfer,
-    window,
+    colour, graphics, input::keyboard, mode, report, screen, terminal, text, transfer,
 };
 use crate::vt::parser::{Params, Parser, Perform};
 use screen::{cursor, edit, erase, index, multi_cursor, repeat, scroll, tab};
-use shell::{program_status, prompt};
 use text::{charset, rect, rendition, text_sizing};
 use transfer::{clipboard, dnd, file_transfer};
-use window::{notification, pointer_shape, title};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -467,10 +466,10 @@ pub(crate) mod testing {
     use crate::codec::command::report::Query;
     use crate::codec::command::screen::cursor::{self, Appearance, Motion};
     use crate::codec::command::screen::{edit, erase, index, multi_cursor, scroll, tab};
-    use crate::codec::command::shell::prompt::PromptMark;
     use crate::codec::command::terminal;
     use crate::codec::command::text::rendition::Attribute;
     use crate::codec::command::text::{charset, rect};
+    use crate::terminal::shell::prompt::PromptMark;
     use crate::vt::parser::Params;
     use terminal_control_functions::ecma48::ControlSequence;
 
@@ -1678,8 +1677,9 @@ mod tests {
         //! そのスレッドの確保だけにする。印の無いスレッドでは、確保をそのまま [`System`] に渡すだけで、ほかのテストの
         //! 動きは変えない。
 
-        use crate::codec::command::{graphics, mode, text::rect, window::pointer_shape};
+        use crate::codec::command::{graphics, mode, text::rect};
         use crate::terminal::decode::{Command, Decoder, Handler};
+        use crate::terminal::window::pointer_shape;
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
 
