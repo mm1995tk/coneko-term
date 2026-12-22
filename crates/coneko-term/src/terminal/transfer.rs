@@ -1,5 +1,5 @@
-//! データの受け渡しの、端末の側: クリップボード（[`crate::clipboard`]）・drag and drop（[`crate::dnd`]）・
-//! ファイル転送（[`crate::file_transfer`]）の機能と、端末の出口（PTY へのバイト列とイベント）をつなぐ。
+//! データの受け渡しの、端末の側: クリップボード（[`crate::protocols::clipboard`]）・drag and drop（[`crate::protocols::dnd`]）・
+//! ファイル転送（[`crate::protocols::file_transfer`]）の機能と、端末の出口（PTY へのバイト列とイベント）をつなぐ。
 //!
 //! 機能は、自分の状態と命令（またはホストの答え）を受け取り、自分の出力（PTY へのバイト列と、ホストへ知らせる
 //! 値）を返すだけにしてある。ここが、その出力を出口に書き、[`Event`] にする。状態は端末本体の `State` が持つ
@@ -40,11 +40,13 @@
 use super::outbox::Outbox;
 use super::state::Sink;
 use super::{Event, Terminal};
-use crate::clipboard::{self, Clipboard, ClipboardItem, ClipboardReadError, ClipboardWriteError};
-use crate::dnd::{
+use crate::protocols::clipboard::{
+    self, Clipboard, ClipboardItem, ClipboardReadError, ClipboardWriteError,
+};
+use crate::protocols::dnd::{
     self, Dnd, DndError, DndEvent, DndLocation, DndOperation, DndOperations, DropForm, DropRequest,
 };
-use crate::file_transfer::{
+use crate::protocols::file_transfer::{
     self, FileTransfer, FileTransferError, FileTransferEvent, FileTransferListing, ReplyStatus,
     Status, StatusReply,
 };
@@ -115,14 +117,14 @@ impl Terminal {
         self.queue_output(&out);
     }
 
-    /// 種類の一覧の頼み（[`ClipboardReadRequest::Types`](crate::clipboard::ClipboardReadRequest::Types)）に答える。`mimes` が空なら、データの無い `OK` と `DONE` だけを返す。
+    /// 種類の一覧の頼み（[`ClipboardReadRequest::Types`](crate::protocols::clipboard::ClipboardReadRequest::Types)）に答える。`mimes` が空なら、データの無い `OK` と `DONE` だけを返す。
     /// OSC 52 の読み取りには、中身の無い OSC 52 の返事（`OSC 52 ; Pc ;`）を送る。
     pub fn clipboard_read_reply_types(&mut self, id: &str, mimes: &[String]) {
         let out = self.state.clipboard.reply_read_types(id, mimes);
         self.queue_output(&out);
     }
 
-    /// データの頼み（[`ClipboardReadRequest::Mimes`](crate::clipboard::ClipboardReadRequest::Mimes)）に答える。`items` は、頼まれた種類のうち
+    /// データの頼み（[`ClipboardReadRequest::Mimes`](crate::protocols::clipboard::ClipboardReadRequest::Mimes)）に答える。`items` は、頼まれた種類のうち
     /// 渡せるもの。空なら、データの無い `OK` と `DONE` だけを返す。場所が無いときは `clipboard_read_reply_error` の `Enosys`。
     /// OSC 52 の読み取りには、`text/plain` の項目だけを OSC 52 の形（`OSC 52 ; Pc ; base64`）で送る。
     /// その項目が無ければ中身の無い返事。
@@ -488,7 +490,7 @@ mod tests {
     //! `Terminal::file_transfer_*` の答えまでを通す検査。OSC 72・5113 のほかの読み方は
     //! `tests/terminal/dnd_file_transfer.rs` にある。
 
-    use crate::dnd::{DndLocation, DndOperations};
+    use crate::protocols::dnd::{DndLocation, DndOperations};
     use crate::terminal::*;
 
     const LOC: DndLocation = DndLocation {
@@ -524,9 +526,9 @@ mod tests {
     mod file_transfer {
         //! OSC 5113 の命令がイベントになることと、`Terminal::file_transfer_*` の答えのバイト列。期待値はバイトの
         //! リテラルで書き、テストする側のコードから作らない。命令の読み方と quiet の数の上限は
-        //! `crate::file_transfer` のテストにある。
+        //! `crate::protocols::file_transfer` のテストにある。
 
-        use crate::file_transfer::{
+        use crate::protocols::file_transfer::{
             FileCompression, FileTransferData, FileTransferError, FileTransferEvent,
             FileTransferFile, FileTransferListing, FileTransferStart, FileTransmission, FileType,
         };

@@ -1,8 +1,8 @@
 //! 色と字の属性: ペン（SGR）の差分と、テーマから変わった色だけを書く。
 
 use super::Out;
-use crate::color::{self, Dynamic, XtermTarget};
-use crate::color::{Colors, Theme};
+use crate::protocols::color::{self, Dynamic, XtermTarget};
+use crate::protocols::color::{Colors, Theme};
 use crate::screen::{AttrFlags, Attrs, Color, UnderlineStyle};
 use crate::terminal::text::sgr::{self, Attribute};
 

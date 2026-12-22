@@ -16,7 +16,7 @@ pub use terminal_control_functions::dec::ModeStatus;
 
 use super::screen_ops::cursor::{home_cursor, restore_cursor, save_cursor};
 use super::text::charsets::Charsets;
-use crate::mouse::{MouseEncoding, MouseProtocol};
+use crate::protocols::mouse::{MouseEncoding, MouseProtocol};
 use crate::screen::Screen;
 use std::collections::BTreeMap;
 

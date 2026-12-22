@@ -1,12 +1,12 @@
 //! kitty graphics（APC `G`）と端末のつなぎ。画像の持ち方・命令の読み方と実行・画面への当て方は
-//! [`crate::graphics`] にある。ここは、実行の出力（返事・残った行送り）を出口と持ち越しに書く所と、呼ぶ側が
+//! [`crate::protocols::graphics`] にある。ここは、実行の出力（返事・残った行送り）を出口と持ち越しに書く所と、呼ぶ側が
 //! 画像と配置を引く・アニメーションを進める・容量の上限とセルの大きさを変える公開 API（`impl Terminal`）を置く。
 
 use super::pending::Pending;
 use super::state::{sink, State};
 use super::Terminal;
-use crate::graphics::protocol;
-use crate::graphics::{Image, Output, PlacedImage};
+use crate::protocols::graphics::protocol;
+use crate::protocols::graphics::{Image, Output, PlacedImage};
 
 impl State {
     /// kitty graphics の命令（APC `G`）。画像の側に実行させ、返事を出口に入れ、残った行送りを持ち越す。
@@ -47,12 +47,12 @@ impl Terminal {
 
     /// 画像 `id` のいまのコマの表示時間が過ぎたと知らせ、次のコマへ進める。進んだら `true`。
     /// 止まっているとき、画像が無いとき、最後のコマで次を待つときは `false`。
-    /// 時計は持たないので、いつ呼ぶかは呼ぶ側が決める（表示時間は [`crate::graphics::Animation::gaps`]）。
+    /// 時計は持たないので、いつ呼ぶかは呼ぶ側が決める（表示時間は [`crate::protocols::graphics::Animation::gaps`]）。
     pub fn animation_step(&mut self, id: u32) -> bool {
         self.state.graphics.step_animation(id)
     }
 
-    /// 画像の合計の大きさの上限（バイト）。既定は [`crate::graphics::DEFAULT_QUOTA`]。
+    /// 画像の合計の大きさの上限（バイト）。既定は [`crate::protocols::graphics::DEFAULT_QUOTA`]。
     pub fn image_quota(&self) -> usize {
         self.state.graphics.quota()
     }
@@ -75,7 +75,7 @@ impl Terminal {
     }
 
     /// セルの大きさを教える。`c`・`r` が無い画像の配置の大きさを決めるのに使う。0 は無視する。
-    /// 既定は [`crate::graphics::DEFAULT_CELL_SIZE`]。
+    /// 既定は [`crate::protocols::graphics::DEFAULT_CELL_SIZE`]。
     pub fn set_cell_size(&mut self, width: u32, height: u32) {
         self.state.graphics.set_cell_size(width, height);
     }

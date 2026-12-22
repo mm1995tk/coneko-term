@@ -13,16 +13,16 @@ use super::text::text_writer::{LastChar, TextWriter};
 use super::transfer;
 use super::window::pointer_shape;
 use super::{Event, Modes};
-use crate::clipboard;
-use crate::color::ColorState;
-use crate::dnd;
-use crate::file_transfer;
-use crate::graphics::Graphics;
-use crate::keyboard::flags::KeyboardFlagStack;
-use crate::notification;
+use crate::protocols::clipboard;
+use crate::protocols::color::ColorState;
+use crate::protocols::dnd;
+use crate::protocols::file_transfer;
+use crate::protocols::graphics::Graphics;
+use crate::protocols::keyboard::flags::KeyboardFlagStack;
+use crate::protocols::notification;
+use crate::protocols::shell::program_status::{self, ProgramStatusChange};
+use crate::protocols::shell::ShellInput;
 use crate::screen::Screen;
-use crate::shell::program_status::{self, ProgramStatusChange};
-use crate::shell::ShellInput;
 use crate::support::work::WorkMeter;
 use terminal_control_functions::dec::HashFinal;
 use terminal_control_functions::ecma48::{IndependentControl, C0};
@@ -131,7 +131,7 @@ impl Sink<'_> {
     }
 }
 
-/// プログラムの状態の記録の変化（[`crate::shell::program_status`] が返したもの）を、イベントにして出口に入れる。
+/// プログラムの状態の記録の変化（[`crate::protocols::shell::program_status`] が返したもの）を、イベントにして出口に入れる。
 pub(super) fn push_program_status(outbox: &mut Outbox, changes: Vec<ProgramStatusChange>) {
     for c in changes {
         outbox.push_event(Event::ProgramStatus(Box::new(c)));

@@ -17,7 +17,7 @@ pub mod urls;
 
 use unicode_width::UnicodeWidthChar;
 
-use crate::graphics::Placement;
+use crate::protocols::graphics::Placement;
 use crate::support::work;
 pub(crate) use buffer::{Buffer, Feed};
 pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};

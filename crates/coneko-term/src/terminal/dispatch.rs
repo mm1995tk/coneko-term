@@ -39,10 +39,10 @@ use super::text::{print, sgr, text_sizing};
 use super::transfer;
 use super::window::{self, pointer_shape, title};
 use super::{modes, report};
-use crate::color::{self, stack::Syntax};
-use crate::keyboard;
-use crate::shell::program_status::{self, Output as ProgramStatusOutput};
-use crate::shell::prompt::{self, Command as Prompt};
+use crate::protocols::color::{self, stack::Syntax};
+use crate::protocols::keyboard;
+use crate::protocols::shell::program_status::{self, Output as ProgramStatusOutput};
+use crate::protocols::shell::prompt::{self, Command as Prompt};
 use crate::support::work;
 
 /// OSC 133 の番号。

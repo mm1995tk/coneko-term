@@ -2,18 +2,18 @@
 //! kitty keyboard protocol のフラグの命令の結果を出口に書く所。
 //!
 //! キー入力とマウスのイベントの型、報告の形の選択とバイト列の書き出し、フラグの積み重ねとその命令の実行は、
-//! crate 直下の [`crate::keyboard`]・[`crate::mouse`] にある。ここは、端末の状態（DECCKM・いまの画面のフラグ・
+//! crate 直下の [`crate::protocols::keyboard`]・[`crate::protocols::mouse`] にある。ここは、端末の状態（DECCKM・いまの画面のフラグ・
 //! マウスの報告のモード・代替画面か）を読んで機能に渡し、返ったバイト列を出口に入れる。
 //!
 //! 状態は端末本体が持つ。フラグの積み重ねは [`State`](super::state::State) の `keyboard_flags`（主画面と
 //! 代替画面で 1 つずつ）、マウスの報告のモードは [`Modes`](super::Modes)、同じ位置の動きを続けて報告しない
 //! ための記録は [`Terminal`] の `mouse_reporter`。
 //!
-//! - キー: [`Terminal::report_key`]・[`Terminal::encode_key`]。形の選択は [`crate::keyboard::encode`] に任せる。
+//! - キー: [`Terminal::report_key`]・[`Terminal::encode_key`]。形の選択は [`crate::protocols::keyboard::encode`] に任せる。
 //! - マウス: [`Terminal::report_mouse`]・[`Terminal::report_mouse_leave`]。報告するかと重複の見分けは
-//!   [`crate::mouse`] の記録が決める。
+//!   [`crate::protocols::mouse`] の記録が決める。
 //! - ホイール: [`Terminal::wheel_action`]・[`Terminal::report_wheel`]。マウスの報告か、代替画面の矢印キーかは
-//!   [`crate::mouse`] が決める。
+//!   [`crate::protocols::mouse`] が決める。
 //! - 貼り付け（ctlseqs の「Bracketed Paste Mode」、DECSET 2004）: [`Terminal::paste`] と、貼り付ける文字列 1 つを
 //!   PTY へ送るバイト列にする書き出し。キーボードにもマウスにも属さないので、ここに置く。
 //!
@@ -29,8 +29,10 @@
 use terminal_control_functions::ecma48::{CsiKey, C0, C1};
 use terminal_control_functions::xterm::{PasteMarker, TILDE_KEY_FINAL};
 
-use crate::keyboard::{self, KeyEncoding, KeyEvent, KeyModes};
-use crate::mouse::{self, MouseAction, MouseButton, MouseEvent, MouseProtocol, WheelAction};
+use crate::protocols::keyboard::{self, KeyEncoding, KeyEvent, KeyModes};
+use crate::protocols::mouse::{
+    self, MouseAction, MouseButton, MouseEvent, MouseProtocol, WheelAction,
+};
 use crate::support::vt::sequence::write_csi;
 use crate::terminal::Terminal;
 
@@ -246,8 +248,8 @@ mod tests {
     //! kitty のキーボードのフラグ（積む・降ろす・置き換え・問い合わせ・画面ごとの持ち方・積める数の上限）と、
     //! マウスの報告（境目の入力・窓から出たことの報告）、ホイール、貼り付けのテスト。
 
-    use crate::keyboard::flags::MAX_DEPTH as KEYBOARD_STACK_DEPTH;
-    use crate::mouse::{
+    use crate::protocols::keyboard::flags::MAX_DEPTH as KEYBOARD_STACK_DEPTH;
+    use crate::protocols::mouse::{
         encode, MouseAction, MouseButton, MouseEncoding, MouseEvent, MouseProtocol,
     };
     use crate::terminal::*;
@@ -574,7 +576,7 @@ mod tests {
     // ---- ホイール ----
 
     mod wheel {
-        use crate::mouse::{MouseAction, MouseButton, MouseEvent, WheelAction};
+        use crate::protocols::mouse::{MouseAction, MouseButton, MouseEvent, WheelAction};
         use crate::Terminal;
 
         fn wheel(button: MouseButton) -> MouseEvent {

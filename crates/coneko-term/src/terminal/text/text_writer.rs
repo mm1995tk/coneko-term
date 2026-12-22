@@ -3,8 +3,8 @@
 //! 字を書く処理は、端末の状態のうち画面・シェルの入力の状態・直前の字だけを借りる
 //! （[`TextWriter`]）。画面は書き、シェルの入力の状態は読むだけ、直前の字は書く。
 
+use crate::protocols::shell::ShellInput;
 use crate::screen::Screen;
-use crate::shell::ShellInput;
 use unicode_width::UnicodeWidthChar;
 
 /// 直前に書いた字（REP で繰り返す）。

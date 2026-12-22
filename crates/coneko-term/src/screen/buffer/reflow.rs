@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use super::{Buffer, Line};
-use crate::graphics::Placement;
+use crate::protocols::graphics::Placement;
 use crate::screen::cell::Cell;
 
 /// 組み直しのあとも追いかける位置（カーソルなど）。

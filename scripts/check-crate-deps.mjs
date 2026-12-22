@@ -32,32 +32,26 @@ const RULES = [
 // 本体の crate の場所（ワークスペースのルートから）
 const CORE = "crates/coneko-term";
 
-// 公開する機能（src の直下に terminal と兄弟で並べるもの。Issue #332）。機能を足したら、ここにも足す。
-const FEATURES = [
-  "screen",
-  "keyboard",
-  "mouse",
-  "clipboard",
-  "dnd",
-  "file_transfer",
-  "notification",
-  "color",
-  "shell",
-  "graphics",
-];
-
+// src の直下のモジュール（Issue #332 と、その後の apply の形の計画）。
+// - screen: 画面（公開）。
+// - protocols: プロトコルごとの部品（公開しない。使う側に見せる型は terminal が選んで出す）。
+// - support: 部品が共有する下回り。
+// - terminal: 端末の本体（命令を振り分け、副作用を受け持つ）。
 // 本体の中のモジュールの規則。module は src の直下のモジュールの名前。
 // そのモジュール（src/<module>.rs と src/<module>/ の下）が `crate::` で使ってよいのは、mayUse に挙げた直下のモジュールだけにする
 // （mayUse が "any" ならどれでもよい）。
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは見ない（テストは命令をまとめる Decoder などを使ってよい）。
-// src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、機能・terminal・support だけ）。
-// 依存の向きは support ← 機能 ← terminal。
+// src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 4 つだけ）。
+// 依存の向きは support ← screen ← protocols ← terminal。
+// screen が protocols を使うのは、画像の配置の型（protocols::graphics::Placement）だけ。配置の型を screen に移すまでの間（計画の 4 本目で直す）。
 const MODULE_RULES = [
   // 下回り（VT の構文・仕事量の数え方と計器）: 端末の機能と本体のモジュールを使わない。外部規格の定義は使ってよい
   { module: "support", mayUse: ["support"], allowed: "support だけ" },
-  // 機能: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない
-  ...FEATURES.map((module) => ({ module, mayUse: ["support", ...FEATURES], allowed: "support とほかの機能だけ" })),
+  // 画面: 全部のプロトコルが共有する状態。端末の本体は使わない
+  { module: "screen", mayUse: ["support", "screen", "protocols"], allowed: "support と protocols（画像の配置の型）だけ" },
+  // プロトコル: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない
+  { module: "protocols", mayUse: ["support", "screen", "protocols"], allowed: "support・screen・protocols だけ" },
   // 端末の本体: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ
   { module: "terminal", mayUse: "any" },
 ];
@@ -312,7 +306,7 @@ export function checkModules(root) {
   for (const module of topModules(src)) {
     if (!ruled.has(module)) {
       errors.push(
-        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは機能・terminal・support だけ。機能なら scripts/check-crate-deps.mjs の FEATURES に足す）`,
+        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは screen・protocols・support・terminal だけ）`,
       );
     }
   }

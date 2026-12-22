@@ -634,7 +634,7 @@ pub(super) fn cmd(data: &[u8]) -> Command<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graphics::keys::InvalidValue;
+    use crate::protocols::graphics::keys::InvalidValue;
     use crate::terminal::decode::testing::{decode_all_splits, Ev};
 
     #[test]
