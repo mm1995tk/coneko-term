@@ -2,7 +2,7 @@
 //! 書き出し。どちらも返事を抑え（`q=2`）、配置ではカーソルを動かさない（`C=1`）。APC を書く部品（[`Apc`]）は、
 //! 返事の書き出し（`super::protocol`）も使う。
 
-use crate::vt::sequence::write_decimal;
+use crate::support::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::graphics::{
     Action, Compression, CursorMovement, DisplayKey, Format, GeneralKey, ImageKey, More,
@@ -54,7 +54,7 @@ pub(crate) struct Placement {
 /// 画像のデータを送る（`a=t`、返事はさせない）。base64 を [`IMAGE_CHUNK`] 字ずつに分け、続きがあれば
 /// `m=1` でつなぐ。データが空なら何も書かない。
 pub(crate) fn write_image(out: &mut Vec<u8>, image: &Image<'_>) {
-    let data = crate::vt::base64::encode(image.data);
+    let data = crate::support::vt::base64::encode(image.data);
     let chunks = data.as_bytes().chunks(IMAGE_CHUNK);
     let count = chunks.len();
     for (k, chunk) in chunks.enumerate() {

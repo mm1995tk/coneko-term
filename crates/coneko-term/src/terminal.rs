@@ -49,14 +49,14 @@
 //!   `input/mouse_report.rs`、プログラムの状態は `shell/program_status.rs`、色は `color/color_control.rs`。
 //! - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。どの機能の状態も、端末本体が
 //!   `State` の項目として持つ。
-//! - `decode.rs`: バイト列を各機能の命令の型に分ける（`Command`・`Decoder`）。パーサーは [`crate::vt::parser`]、
+//! - `decode.rs`: バイト列を各機能の命令の型に分ける（`Command`・`Decoder`）。パーサーは `support::vt::parser`、
 //!   命令の型と読み取り（`from_*`）は各機能のファイルが持ち、ここはそれを呼んで 1 つの `Command` にまとめる。
 //! - `dispatch.rs`: `decode.rs` が分けた命令を 1 つずつ受け取り、仕事量を足し、OSC なら呼ぶ側への転送を確かめ、
 //!   読み書きする状態の項目だけを借りて個別の操作を呼ぶ。
 //! - 機能ごとのファイルと、機能ごとにまとめたモジュール: 命令の型と読み取り（`from_*`）・書き出し（`write_*`）、
 //!   個別の操作。操作は `State` 全体ではなく、引数の型に並べた項目だけを読み書きする。
 //!   - 機能をまたぐ処理は、この直下のファイルに置く。モード（`modes.rs`）・問い合わせへの返事
-//!     （`report.rs`）・出口（`outbox.rs`）・書きかけの持ち越し（`pending.rs`）・仕事量（`work_meter.rs`）・
+//!     （`report.rs`）・出口（`outbox.rs`）・書きかけの持ち越し（`pending.rs`）・仕事量（`support::work` の計器）・
 //!     画像（`images.rs`）・書き出し（`serialize.rs`）。
 //!   - まとめたモジュールは次の 7 つ。
 //!
@@ -69,15 +69,6 @@
 //!   - `shell`: シェルの入力の状態・プロンプトの印（OSC 133）・プログラムの状態（OSC 7501）。
 //!   - `window`: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知（OSC 99）。
 
-// 予算の検査が使う、全機能にまたがる入力（`budget_inputs`）と、同じ入力を使う比較（`before_after`）と
-// 計測（`budget_bench`）。1 回の書き込みの仕事量の検査は `work_meter` の、返事の量の検査は `outbox` の
-// 中のテストにある。
-#[cfg(test)]
-mod before_after;
-#[cfg(test)]
-mod budget_bench;
-#[cfg(test)]
-mod budget_inputs;
 mod color;
 // 画像のテスト（`crate::graphics`）が命令の型とテスト用の記録役（`decode::testing`）を使う
 pub(crate) mod decode;
@@ -96,7 +87,6 @@ mod state;
 pub(crate) mod text;
 mod transfer;
 mod window;
-mod work_meter;
 
 pub use color::color_control::{ColorChanges, Colors};
 pub use color::theme::{Rgb, Theme};

@@ -27,12 +27,12 @@ use terminal_control_functions::kitty::notification::{
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
+use crate::support::vt::base64;
+use crate::support::vt::osc;
+use crate::support::vt::osc::Terminator;
 use crate::terminal::outbox::Outbox;
 use crate::terminal::Event;
 use crate::terminal::Terminal;
-use crate::vt::base64;
-use crate::vt::osc;
-use crate::vt::osc::Terminator;
 /// `p` の値（[`Chunk::payload_type`]）。
 use terminal_control_functions::kitty::notification::PayloadType;
 
@@ -182,7 +182,7 @@ pub struct Chunk<'a> {
     pub report_close: Option<bool>,
     /// `w`（-1 以上）。範囲の外は読み飛ばす。
     pub timeout: Option<i32>,
-    /// `f`（base64 のまま。[`crate::vt::base64::decode_chunked`] で戻す。戻せなければ、値が無いものとして扱う）。
+    /// `f`（base64 のまま。[`crate::support::vt::base64::decode_chunked`] で戻す。戻せなければ、値が無いものとして扱う）。
     pub app_name: Option<&'a str>,
     /// `s`（base64 のまま。`f` と同じ）。
     pub sound: Option<&'a str>,

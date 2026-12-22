@@ -396,7 +396,7 @@ mod tests {
 
 #[cfg(test)]
 mod bench {
-    //! キー入力の書き出しの重さを測る（従来のベンチマーク `budget_bench` は端末への書き込みだけを測るため）。
+    //! キー入力の書き出しの重さを測る（従来のベンチマーク `support::work` の `bench` は端末への書き込みだけを測るため）。
     //!
     //! cargo test --release -p coneko-term key_report_bench -- --ignored --nocapture
 

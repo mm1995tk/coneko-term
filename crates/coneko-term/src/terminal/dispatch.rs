@@ -44,7 +44,7 @@ use super::text::{print, sgr, text_sizing};
 use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{notification, pointer_shape, title};
 use super::{images, modes, report};
-use crate::work;
+use crate::support::work;
 
 /// OSC 133 の番号。
 const PROMPT: u32 = Prompt::NUMBER;

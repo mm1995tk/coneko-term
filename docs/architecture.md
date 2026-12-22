@@ -8,12 +8,12 @@ Follow a single write, `term.write("A\x1b[2CB")`. On a blank line, it draws `A`,
 | --- | --- |
 | 1. [TypeScript](../src/terminal.ts) | Queue the input and pass it to the [WASM bindings](../crates/coneko-term-wasm/README.md) in slices. |
 | 2. [Rust terminal](../crates/coneko-term/src/terminal.rs) | `Terminal::run` feeds the bytes to the decoder and supplies the terminal state as its handler. |
-| 3. [VT parser](../crates/coneko-term/src/vt/parser.rs) | `vt::parser` recognizes characters and control sequences. |
+| 3. [VT parser](../crates/coneko-term/src/support/vt/parser.rs) | The VT parser (`support::vt::parser`, not public) recognizes characters and control sequences. |
 | 4. [Decoding](../crates/coneko-term/src/terminal/decode.rs) | `Decoder` turns each sequence into a typed `Command` with the readers (`from_*`) that each feature file keeps next to its state, and delivers it to the handler. |
 | 5. [Execution](../crates/coneko-term/src/terminal/dispatch.rs) | `State` passes each command to its feature file, which applies it to the screen and cursor. A cursor movement changes where the next character lands. |
 | 6. [Canvas](../src/renderer.ts) | The browser draws changed rows using system fonts. |
 
-The dependency order is `coneko-term-wasm → coneko-term → terminal-control-functions`. The leaf crate supplies protocol constants and types. It never sees terminal state. The Rust core has no browser dependency, so a native renderer such as one built on wgpu could use it, too. Inside the core, `vt` holds the VT syntax shared by every feature (the parser, Base64 and helpers for CSI and OSC) and uses no terminal module. Each feature uses `vt`, and `terminal/decode.rs` and `terminal/dispatch.rs` use the features.
+The dependency order is `coneko-term-wasm → coneko-term → terminal-control-functions`. The leaf crate supplies protocol constants and types. It never sees terminal state. The Rust core has no browser dependency, so a native renderer such as one built on wgpu could use it, too. Inside the core, `support` holds the internals shared by every feature: `support/vt` is the VT syntax (the parser, Base64 and helpers for CSI and OSC) and `support/work` counts the work of budgeted writes. `support` uses no terminal module. Each feature uses `support`, and `terminal/decode.rs` and `terminal/dispatch.rs` use the features.
 
 `Command` describes incoming commands. It is internal to the core; `Terminal` is the public entry point. For outgoing data, the core calls the writers (`write_*`) of each feature to build replies, mouse reports or sequences for saving the screen. The host owns the PTY and transport. See [browser integration](browser.md) and [protocol support](protocol-support.md).
 

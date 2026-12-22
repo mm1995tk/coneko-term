@@ -5,11 +5,11 @@
 //! ```
 //!
 //! 入力の種類ごとに、予算 [`BUDGET`] で書き切るまでの「呼び出しの回数・1 回の最大の時間・仕事量 1
-//! あたりの時間」を出す。仕事量の数え方（[`crate::work`]）を変えたときに、どの入力でも 1 回の時間が
+//! あたりの時間」を出す。仕事量の数え方（[`crate::support::work`]）を変えたときに、どの入力でも 1 回の時間が
 //! 揃っているかを見るために使う。
 
-use super::budget_inputs::{self as inputs, Dims};
-use super::Terminal;
+use super::inputs::{self as inputs, Dims};
+use crate::terminal::Terminal;
 use std::time::{Duration, Instant};
 
 /// 測るときのスクロールバックの行数（既定と同じ）。

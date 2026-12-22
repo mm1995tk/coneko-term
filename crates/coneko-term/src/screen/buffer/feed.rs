@@ -5,7 +5,7 @@
 //! スクロールバックの空の行の並び（[`super::gaps`]）として数える。
 
 use super::{Attrs, Buffer, Cell, Line};
-use crate::work;
+use crate::support::work;
 
 /// `index` を何回もする手続きの残り（[`Buffer::feed_start`]・[`Buffer::feed_step`]）。
 #[derive(Clone, Debug)]

@@ -13,9 +13,9 @@ use terminal_control_functions::xterm::{self, OperatingSystemCommand as XtermOsc
 use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadRequest, ClipboardWrite, Output, MAX_WRITE_BYTES,
 };
+use crate::support::vt::osc::Terminator;
+use crate::support::vt::{base64, osc};
 use crate::terminal::Event;
-use crate::vt::osc::Terminator;
-use crate::vt::{base64, osc};
 
 /// OSC 52 の中身（`Pc ; Pd`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +47,7 @@ impl<'a> Selection<'a> {
 pub enum SelectionData<'a> {
     /// `?`。読み取りの頼み。
     Query,
-    /// 書き込むデータ（base64 のまま。[`crate::vt::base64::decode_unpadded`] で戻す）。
+    /// 書き込むデータ（base64 のまま。[`crate::support::vt::base64::decode_unpadded`] で戻す）。
     Write(&'a [u8]),
 }
 

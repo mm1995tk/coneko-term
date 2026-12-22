@@ -8,12 +8,12 @@
 
 use crate::screen::cell::{AttrFlags, Attrs, UnderlineStyle};
 use crate::screen::Screen;
+use crate::support::vt::parser::Params;
+use crate::support::vt::sequence::{first_param, param, single_intermediate};
+use crate::support::work;
+use crate::support::work::WorkMeter;
 use crate::terminal::text::sgr::{self, Attribute, Attributes, ColourRule};
-use crate::terminal::work_meter::WorkMeter;
 use crate::terminal::Modes;
-use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, param, single_intermediate};
-use crate::work;
 use terminal_control_functions::dec::{AttributeChangeExtent, ControlSequence};
 use terminal_control_functions::ecma48::CsiKey;
 

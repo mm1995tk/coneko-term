@@ -12,8 +12,8 @@
 //! `Debug`、予算つきで書いたときの呼び出しの回数と仕事量の合計。内部の状態の `Debug` は、
 //! HashMap を含んで順序が揺れるので入れない。ハッシュは FNV-1a（Rust の版によらず同じ値）。
 
-use super::budget_inputs::{self as inputs, Case, Dims};
-use super::Terminal;
+use super::inputs::{self as inputs, Case, Dims};
+use crate::terminal::Terminal;
 
 /// 予算つきで書くときの予算。小さくして、シーケンスや書きかけの途中で区切れるようにする。
 const BUDGET: u64 = 64;

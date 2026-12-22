@@ -11,10 +11,10 @@
 
 use super::cursor::home_cursor;
 use crate::screen::Screen;
+use crate::support::vt::parser::Params;
+use crate::support::vt::sequence::{count, first_param, param, single_intermediate, write_csi};
 use crate::terminal::outbox::Outbox;
 use crate::terminal::{Event, Modes};
-use crate::vt::parser::Params;
-use crate::vt::sequence::{count, first_param, param, single_intermediate, write_csi};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C0, C1};
 use terminal_control_functions::{dec, kitty};
 

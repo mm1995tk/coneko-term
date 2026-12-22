@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 
 use super::cell::{Attrs, Cell, Content};
 use crate::graphics::Placement;
-use crate::work;
+use crate::support::work;
 
 mod feed;
 mod gaps;
@@ -175,7 +175,7 @@ pub(crate) struct Buffer {
     pub trimmed: u64,
     /// 画像の配置の数の見積もり。足すたびに増やし、数え直すまで減らさないので、本当の数以上。
     placements_bound: usize,
-    /// まだ回収していない仕事量（[`crate::work`]）。操作が足し、書き込みの繰り返しが取り出す。
+    /// まだ回収していない仕事量（[`crate::support::work`]）。操作が足し、書き込みの繰り返しが取り出す。
     pub work: u64,
     /// スクロールバックの中の、同じ空の行の並び（[`gaps`]）。前から順に。
     gaps: VecDeque<gaps::Gap>,

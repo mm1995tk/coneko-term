@@ -5,7 +5,7 @@
 //! 受け持つ。何行もの行送りを区切って進める手続きは [`super::feed`] にある。
 
 use super::{Attrs, Buffer, Line};
-use crate::work;
+use crate::support::work;
 
 impl Buffer {
     /// `lines` の `t..=b` を `k` 行ぶん上へ回す（`t + k` 番目の行が `t` 番目に来る）。ほかの行は動かさない。

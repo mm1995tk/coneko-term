@@ -60,14 +60,14 @@ use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
 use osc52::Selection;
 use osc5522::Packet;
 
+#[cfg(test)]
+use crate::support::vt::base64;
+use crate::support::vt::osc;
+use crate::support::vt::osc::Terminator;
+use crate::support::work;
 use crate::terminal::state::Sink;
 use crate::terminal::Event;
 use crate::terminal::Terminal;
-#[cfg(test)]
-use crate::vt::base64;
-use crate::vt::osc;
-use crate::vt::osc::Terminator;
-use crate::work;
 
 /// 1 つの書き込みの大きさの上限（バイト）。OSC 52 と OSC 5522 で同じ。仕様（OSC 5522）は 64 MB 以上を
 /// 受けることを求める。

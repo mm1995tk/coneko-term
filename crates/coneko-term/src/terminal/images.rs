@@ -5,11 +5,11 @@
 use super::outbox::Outbox;
 use super::pending::Pending;
 use super::state::Sink;
-use super::work_meter::WorkMeter;
 use super::Terminal;
 use crate::graphics::protocol;
 use crate::graphics::{DeleteSpec, DeleteTarget, Effect, Graphics, Image, PlacedImage, Placement};
 use crate::screen::Screen;
+use crate::support::work::WorkMeter;
 
 /// 画像の命令が借りる状態。画像・画面・持ち越し（配置のあとの行送り）を書き、返事を出す。
 pub(super) struct Images<'a> {

@@ -9,10 +9,10 @@
 use terminal_control_functions::kitty::pointer_shape::{Operation, NAME_SEPARATOR, NO_SHAPE};
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
+use crate::support::vt::osc;
+use crate::support::vt::osc::Terminator;
 use crate::terminal::state::Sink;
 use crate::terminal::Terminal;
-use crate::vt::osc;
-use crate::vt::osc::Terminator;
 /// 形の名前・問い合わせの名前・対応の有無（[`Names`]・[`QueryItem`]・[`Answer`]）。
 use terminal_control_functions::kitty::pointer_shape::{QueryName, Shape, Support};
 

@@ -14,7 +14,7 @@ mod extra_cursors;
 use unicode_width::UnicodeWidthChar;
 
 use crate::graphics::Placement;
-use crate::work;
+use crate::support::work;
 pub(crate) use buffer::{Buffer, Feed};
 pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
 pub use cell::{Align, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle};
@@ -74,7 +74,7 @@ pub struct Screen {
     /// 追加のカーソル（kitty の multiple cursors protocol）。主画面と代替画面で共有し、
     /// 画面の切り替えと RIS で空になる。
     pub extra_cursors: ExtraCursors,
-    /// まだ回収していない仕事量のうち、どちらのバッファのものでもない分（[`crate::work`]）。
+    /// まだ回収していない仕事量のうち、どちらのバッファのものでもない分（[`crate::support::work`]）。
     work: u64,
 }
 

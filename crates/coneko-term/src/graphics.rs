@@ -163,7 +163,7 @@ pub(crate) struct Graphics {
     effects: Vec<Effect>,
     /// 仮の配置（`U=1`）。画面には置かず、Unicode placeholder が引く。
     virtuals: Vec<Placement>,
-    /// まだ回収していない仕事量（[`crate::work`]）。
+    /// まだ回収していない仕事量（[`crate::support::work`]）。
     work: u64,
 }
 
@@ -244,7 +244,9 @@ impl Graphics {
 
     /// 一覧をなめた分の仕事量を足す（`n` は、なめた要素の数）。
     pub(super) fn charge(&mut self, n: usize) {
-        self.work = self.work.saturating_add(crate::work::cells(n) as u64);
+        self.work = self
+            .work
+            .saturating_add(crate::support::work::cells(n) as u64);
     }
 
     /// 画像の一覧を番号で探す（[`Graphics::get_by_number`]）分の仕事量を足す。画像 1 つごとに表を引く。

@@ -6,9 +6,9 @@
 
 use super::charsets::Charsets;
 use super::text_writer::{LastChar, TextWriter};
+use crate::support::vt::parser::Params;
+use crate::support::vt::sequence::count;
 use crate::terminal::pending::Pending;
-use crate::vt::parser::Params;
-use crate::vt::sequence::count;
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey};
 
 /// REP（REPEAT、`CSI Pn b`、ECMA-48 8.3.103）。直前の字を、数だけ繰り返す。

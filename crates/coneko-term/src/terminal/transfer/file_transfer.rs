@@ -46,11 +46,11 @@ use terminal_control_functions::kitty::file_transfer::{
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
+use crate::support::vt::osc::Terminator;
+use crate::support::vt::{base64, osc};
 use crate::terminal::outbox::Outbox;
 use crate::terminal::Event;
 use crate::terminal::Terminal;
-use crate::vt::osc::Terminator;
-use crate::vt::{base64, osc};
 /// `st` の値のうち成功を表すもの（[`ReplyStatus::Success`]）と、`q` の値（[`Start::quiet`]）。
 pub use terminal_control_functions::kitty::file_transfer::{Quiet, Status};
 
