@@ -405,7 +405,7 @@ fn too_much_presented_data_is_efbig() {
 }
 
 // 受ける側の入口（移動・答え・ドロップ・データの頼みと答え・終わり）を `Terminal` の公開メソッドで
-// 一通り通す。`source`・`target` のモジュールは片側ずつ見るので、両方を続けて通す流れはここで確かめる。
+// 一通り通す。`target` のモジュールは場面ごとに見るので、始めから終わりまでの流れはここで確かめる。
 #[test]
 fn full_drop_flow() {
     let mut t = term();
