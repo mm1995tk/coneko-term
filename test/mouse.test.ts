@@ -256,7 +256,8 @@ test("wheel: mouse reporting wins in every direction, on both screens", async ()
     const t = new Terminal({ cols: 20, rows: 5 });
     const box = collect(t);
     await write(t, setup);
-    assert.equal(t.handleWheel({ deltaY: -2, deltaMode: 1, col: 3, row: 2 }), true);
+    // 時刻はどれも与える（与えないと `performance.now()` になり、テストの進み具合で 2 つ目と同じ一続きの動きに入ることがある）
+    assert.equal(t.handleWheel({ deltaY: -2, deltaMode: 1, col: 3, row: 2, time: 0 }), true);
     assert.equal(t.handleWheel({ deltaY: 0, deltaX: 1, deltaMode: 1, col: 3, row: 2, time: 1000 }), true);
     // 横の動きは一続きの動きの間、軸を固定するので、間を空けて左へ
     assert.equal(t.handleWheel({ deltaY: 0, deltaX: -1, deltaMode: 1, col: 3, row: 2, time: 2000 }), true);
