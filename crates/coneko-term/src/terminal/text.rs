@@ -10,13 +10,7 @@
 //! - [`text_sizing`] は、OSC 66 の字を、ふつうの字として書くか、複数のセルの四角に分けるかを決める。
 
 pub(super) mod charsets;
-#[cfg(test)]
-mod charsets_tests;
 pub(super) mod print;
 pub(super) mod sgr;
-#[cfg(test)]
-mod sgr_tests;
 pub(super) mod text_sizing;
-#[cfg(test)]
-mod text_sizing_tests;
 pub(super) mod text_writer;

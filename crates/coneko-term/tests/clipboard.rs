@@ -2,7 +2,7 @@
 //! `clipboard_*_reply` のメソッド、イベント、PTY への出力）だけを使う。
 //!
 //! 組み立て・上限・場所の選び方は、それぞれの型を直に動かす単体テスト
-//! （`src/terminal/transfer/clipboard/osc52_tests.rs`・`osc5522_tests.rs`）で検査する。ここに置くのは、
+//! （`src/terminal/transfer/clipboard/osc52.rs`・`osc5522.rs` の中のテスト）で検査する。ここに置くのは、
 //! 端末への入力から呼ぶ側の答えまでを通さないと検査できないものに限る。各テストの頭のコメントに、
 //! ここに置く理由を書く。
 

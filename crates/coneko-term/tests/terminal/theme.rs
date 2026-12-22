@@ -1,6 +1,6 @@
 //! 256 色の既定の色（[`Theme::palette`]）。xterm の `256colres.pl` の式から、本体とは別に書いた期待値と比べる。
 
-use super::theme::{Rgb, Theme};
+use coneko_term::terminal::{Rgb, Theme};
 
 /// xterm の式で計算した `index` 番の色。16〜231 は 6x6x6 の立方体（段は 0 なら 0、それ以外は
 /// 55 + 40 × 段）、232〜255 は 24 段階の灰色（8 + 10 × 段）。

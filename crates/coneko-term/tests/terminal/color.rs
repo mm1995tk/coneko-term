@@ -1,7 +1,7 @@
 //! 色の OSC（4・10・11・12・104・110〜112 と、kitty の color control の OSC 21）と、色の積み重ね
 //! （`CSI # P`・`CSI # Q`・`CSI # R`・OSC 30001・30101）のテスト。
 
-use crate::terminal::*;
+use coneko_term::terminal::*;
 
 fn w(t: &mut Terminal, s: &str) {
     t.write(s.as_bytes());
@@ -680,17 +680,4 @@ fn colour_stack_osc_goes_to_the_host_when_registered() {
     // CSI の形は登録に関わらず積む。
     t.write(b"\x1b[#P\x1b[#R");
     assert_eq!(t.take_output(), b"\x1b[2;2#Q");
-}
-
-/// OSC の形の色の積み上げは、ほかの OSC と同じく、中身（番号だけ）の長さで仕事量を数える。
-#[test]
-fn colour_stack_osc_work_counts_its_number_like_other_oscs() {
-    let spent = |input: &[u8]| {
-        let mut t = term();
-        assert_eq!(t.write_budgeted(input, u64::MAX), input.len());
-        t.work_spent()
-    };
-    // 39999 は型の無い OSC（何もしない）。中身の長さは同じ 5
-    assert_eq!(spent(b"\x1b]30001\x07"), spent(b"\x1b]39999\x07"));
-    assert_eq!(spent(b"\x1b]30101\x1b\\"), spent(b"\x1b]39999\x1b\\"));
 }

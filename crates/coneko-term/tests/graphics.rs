@@ -14,7 +14,7 @@
 //!
 //! 内部の `Graphics` と `MAX_VIRTUALS` に依存する仮の配置の数の上限は、`src/graphics.rs` の中のテストで行う。
 //! Unicode placeholder の検査は `src/graphics/placeholder.rs` に、画像の配置による行送りを
-//! 処理量の上限ごとに区切る検査は `src/terminal/pending/image_feed_tests.rs` に置く。
+//! 処理量の上限ごとに区切る検査は `src/terminal/pending.rs` の中のテストに置く。
 
 use coneko_term::Terminal;
 

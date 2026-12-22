@@ -68,17 +68,15 @@
 //!   - `shell`: シェルの入力の状態・プロンプトの印（OSC 133）・プログラムの状態（OSC 7501）。
 //!   - `window`: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知（OSC 99）。
 
-// 予算の検査群。1 回の書き込みの仕事量（`budget_tests`）と返事の量（`reply_budget_tests`）が上限に収まり、
-// 区切り方で結果が変わらないことを、全機能にまたがる入力で確かめる。特定の機能の実装には属さないので、
-// 同じ入力（`budget_inputs`）を使う比較（`before_after`）と計測（`budget_bench`）と一緒に、端末の直下に置く。
+// 予算の検査が使う、全機能にまたがる入力（`budget_inputs`）と、同じ入力を使う比較（`before_after`）と
+// 計測（`budget_bench`）。1 回の書き込みの仕事量の検査は `work_meter` の、返事の量の検査は `outbox` の
+// 中のテストにある。
 #[cfg(test)]
 mod before_after;
 #[cfg(test)]
 mod budget_bench;
 #[cfg(test)]
 mod budget_inputs;
-#[cfg(test)]
-mod budget_tests;
 mod color;
 mod dispatch;
 mod images;
@@ -86,8 +84,6 @@ mod input;
 mod modes;
 mod outbox;
 mod pending;
-#[cfg(test)]
-mod reply_budget_tests;
 mod report;
 mod screen_ops;
 mod serialize;

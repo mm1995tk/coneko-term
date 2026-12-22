@@ -15,6 +15,4 @@
 
 pub(super) mod notification;
 pub(super) mod pointer_shape;
-#[cfg(test)]
-mod pointer_shape_tests;
 pub(super) mod title;

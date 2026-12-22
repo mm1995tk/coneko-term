@@ -2,11 +2,11 @@
 //! 仕様: <https://sw.kovidgoyal.net/kitty/misc-protocol/>
 //!
 //! ED の 0・1・2・3 は結合テスト（`tests/terminal/erase.rs`）が確かめる。追加のカーソルを消すことは
-//! `multi_cursor_tests.rs`、画像の配置を一緒に移すことは結合テスト（`tests/cross_feature/scrollback_clear.rs`）
+//! `tests/terminal/multi_cursor.rs`、画像の配置を一緒に移すことは結合テスト（`tests/cross_feature/scrollback_clear.rs`）
 //! が確かめる。
 
-use crate::screen::Content;
-use crate::terminal::*;
+use coneko_term::screen::Content;
+use coneko_term::terminal::*;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)

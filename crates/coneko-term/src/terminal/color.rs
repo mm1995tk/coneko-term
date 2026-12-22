@@ -8,10 +8,4 @@
 //! - [`theme`] は、呼ぶ側が与える既定の色（[`Theme`](theme::Theme)）。
 
 pub(super) mod color_control;
-#[cfg(test)]
-mod color_control_tests;
-#[cfg(test)]
-mod color_state_tests;
 pub(super) mod theme;
-#[cfg(test)]
-mod theme_tests;

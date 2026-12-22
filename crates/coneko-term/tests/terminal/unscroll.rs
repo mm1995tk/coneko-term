@@ -1,7 +1,7 @@
 //! kitty の unscrolling（`CSI n + T`）の動き。
 
-use crate::screen::Content;
-use crate::terminal::*;
+use coneko_term::screen::Content;
+use coneko_term::terminal::*;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)
@@ -78,7 +78,7 @@ fn keeps_attributes() {
     w(&mut t, "\x1b[1;31mA\x1b[0m\r\nB\r\nC");
     assert_eq!(t.screen().scrollback_len(), 1);
     let before = t.screen().scrollback_row(0).cells()[0].attrs;
-    assert_ne!(before, crate::screen::Attrs::default());
+    assert_ne!(before, coneko_term::screen::Attrs::default());
     w(&mut t, "\x1b[+T");
     let cell = t.screen().row(0).cells()[0].clone();
     assert_eq!(cell.content, Content::Char('A'));

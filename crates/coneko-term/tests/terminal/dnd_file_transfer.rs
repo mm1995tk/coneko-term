@@ -2,7 +2,7 @@
 //! 転送・自動の返事と呼ぶ側の出力の区別のテスト。1 つの OSC の読み方とパケットのバイト列は、
 //! `coneko_term_codec::command::transfer` の `dnd` と `file_transfer` のテストが確かめる。
 
-use crate::terminal::{DndEvent, DndLocation, DndOperations, Event, FileTransferEvent, Terminal};
+use coneko_term::terminal::{DndEvent, Event, FileTransferEvent, Terminal};
 
 /// 書いた後のイベント（`Debug` の書き方）と PTY への出力。
 fn run(input: &[u8], cuts: impl IntoIterator<Item = usize>) -> (String, Vec<u8>) {
@@ -34,13 +34,6 @@ fn file_transfer(t: &mut Terminal) -> Vec<FileTransferEvent> {
         })
         .collect()
 }
-
-const LOC: DndLocation = DndLocation {
-    x: 1,
-    y: 1,
-    pixel_x: 13,
-    pixel_y: 25,
-};
 
 /// 問い合わせ・分けて送る受け付け（途中の問い合わせと割り込み）・ドロップの前の頼み・組めない頼み・申し出・
 /// 身振りの前の申し出・始まる前のデータ・file transfer のセッションを 1 つにしたもの。
@@ -164,27 +157,4 @@ fn registered_numbers_are_forwarded_without_changing_state() {
     );
     assert!(t.take_output().is_empty());
     assert!(!t.drop_accepting());
-}
-
-#[test]
-fn automatic_replies_use_the_reply_budget_but_caller_output_does_not() {
-    let mut t = Terminal::new(5, 20);
-    t.write(b"\x1b]72;t=a;text/plain\x1b\\");
-    t.take_events();
-    // PTY からの問い合わせへの返事は、予算が無ければ出ない
-    t.write(b"\x1b]72;t=q:i=123456789");
-    t.exhaust_reply_budget();
-    t.write(b"\x1b\\");
-    assert!(t.take_output().is_empty());
-    // 呼ぶ側の公開のメソッドの出力は、予算に関係なく出る
-    assert!(t.drop_move(LOC, &["text/plain".to_string()], DndOperations::default()));
-    assert_eq!(
-        t.take_output(),
-        b"\x1b]72;t=m:x=1:y=1:X=13:Y=25:o=0;text/plain\x1b\\"
-    );
-    t.file_transfer_canceled("f");
-    assert_eq!(
-        t.take_output(),
-        b"\x1b]5113;ac=status;id=f;st=Q0FOQ0VMRUQ=\x1b\\"
-    );
 }

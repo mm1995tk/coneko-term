@@ -1,7 +1,7 @@
 //! kitty の Program Status Protocol（OSC 7501、改訂 0.4）のテスト。
 //! 例は仕様（<https://www.superlogical.com/rex/docs/build/program-status>）から。
 
-use crate::terminal::*;
+use coneko_term::terminal::*;
 
 fn term() -> Terminal {
     Terminal::new(3, 20)

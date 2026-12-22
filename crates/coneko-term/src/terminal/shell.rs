@@ -12,11 +12,5 @@
 //! - [`program_status`] は、記録（id ごとに 1 つ）と OSC 7501 の実行、その公開 API。
 
 pub(super) mod program_status;
-#[cfg(test)]
-mod program_status_tests;
 pub(super) mod prompt;
-#[cfg(test)]
-mod prompt_tests;
 pub(super) mod shell_input;
-#[cfg(test)]
-mod shell_input_tests;

@@ -1,7 +1,7 @@
 //! kitty の multiple cursors protocol の動き。
 
-use crate::screen::{ExtraCursorColor, ExtraCursorShape};
-use crate::terminal::*;
+use coneko_term::screen::{ExtraCursorColor, ExtraCursorShape};
+use coneko_term::terminal::*;
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)
@@ -274,7 +274,7 @@ fn resize_drops_cursors_outside_the_new_screen() {
 
 #[test]
 fn cursor_count_is_capped() {
-    use crate::screen::MAX_EXTRA_CURSORS;
+    use coneko_term::screen::MAX_EXTRA_CURSORS;
     let mut t = term(50, 200);
     w(&mut t, "\x1b[>1;4 q");
     assert_eq!(t.screen().extra_cursors.len(), MAX_EXTRA_CURSORS);
@@ -298,27 +298,6 @@ fn removing_a_rectangle_keeps_cursors_outside() {
     // 画面と重ならない四角は何もしない
     w(&mut t, "\x1b[>0;4:4:4:2:2 q");
     assert_eq!(cursors(&t), vec![(0, 0, Block), (9, 4, Block)]);
-}
-
-#[test]
-fn list_replies_follow_the_reply_budget() {
-    let mut t = term(50, 200);
-    let fill = "\x1b[>1;4 q";
-    w(&mut t, fill);
-    let query = "\x1b[>100 q".repeat(4096);
-    w(&mut t, &query);
-    let o = t.take_output();
-    let input = fill.len() + query.len();
-    assert!(
-        o.len() <= REPLY_BUDGET_PER_BYTE * input + MAX_REPLY_BUDGET,
-        "{}",
-        o.len()
-    );
-    // 返事は丸ごと入るか、入らないか
-    assert!(o.ends_with(b" q"));
-    // 短い返事は、それでも入る
-    w(&mut t, "\x1b[>101 q");
-    assert_eq!(out(&mut t), "\x1b[>101;30:0;40:0 q");
 }
 
 // ---- 境目の入力（サブパラメーター・読めない色・印や中間バイトの違い） ----
