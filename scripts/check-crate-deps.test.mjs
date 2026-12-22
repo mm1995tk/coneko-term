@@ -142,38 +142,39 @@ test("本体 → 規格定義 は通る", () => {
 });
 
 // 本体の中のモジュール: 変換（codec）は端末の状態のモジュールを使わない
-const CODEC_FILE = "src/codec/command/screen/erase.rs";
+// codec の中に試しのファイルを足して調べる（4 段目: codec::command::probe::extra）
+const CODEC_FILE = "src/codec/command/probe/extra.rs";
 const CODEC_AT = `${CORE}/${CODEC_FILE}:`;
 
 // #318 の途中: 機能を移し終えるまで codec は crate::terminal を使ってよいので、端末のほかのモジュールで確かめる
 test("変換 → 端末（crate::keyboard）", () => {
   const dir = workspace();
-  appendCore(dir, CODEC_FILE, "\nuse crate::keyboard::KeyEvent;\n");
+  writeCore(dir, CODEC_FILE, "\nuse crate::keyboard::KeyEvent;\n");
   assertModuleFails(dir, CODEC_AT, "crate::keyboard を使っている");
 });
 
 test("変換 → 画面（crate::screen、関数の中）", () => {
   const dir = workspace();
-  appendCore(dir, CODEC_FILE, "\nfn f() -> usize { crate::screen::Screen::new(1, 1).rows() }\n");
+  writeCore(dir, CODEC_FILE, "\nfn f() -> usize { crate::screen::Screen::new(1, 1).rows() }\n");
   assertModuleFails(dir, CODEC_AT, "crate::screen を使っている");
 });
 
 test("変換 → crate::{...} のまとめた書き方", () => {
   const dir = workspace();
-  appendCore(dir, CODEC_FILE, "\nuse crate::{codec, keyboard};\n");
+  writeCore(dir, CODEC_FILE, "\nuse crate::{codec, keyboard};\n");
   assertModuleFails(dir, CODEC_AT, "crate::{...}");
 });
 
 test("変換 → super:: で codec の外へ", () => {
   const dir = workspace();
-  // codec/command/screen/erase.rs は 4 段目なので、super:: を 4 回たどると crate の根に着く
-  appendCore(dir, CODEC_FILE, "\nuse super::super::super::super::terminal;\n");
+  // codec/command/probe/extra.rs は 4 段目なので、super:: を 4 回たどると crate の根に着く
+  writeCore(dir, CODEC_FILE, "\nuse super::super::super::super::terminal;\n");
   assertModuleFails(dir, CODEC_AT, "super:: で codec の外へ出ている");
 });
 
 test("変換 → codec の中・コメント・文字列 は通る", () => {
   const dir = workspace();
-  appendCore(
+  writeCore(
     dir,
     CODEC_FILE,
     '\n// crate::terminal\n/* crate::screen /* 入れ子 */ crate::screen */\nconst _S: &str = "crate::terminal";\nconst _R: &str = r#"crate::screen "x""#;\nconst _C: char = \'"\';\nuse super::super::super::mode as _mode;\nuse crate::codec::command as _command;\n',
@@ -183,7 +184,7 @@ test("変換 → codec の中・コメント・文字列 は通る", () => {
 
 test("変換 → vt と #[cfg(test)] の mod の中の端末 は通る", () => {
   const dir = workspace();
-  appendCore(
+  writeCore(
     dir,
     CODEC_FILE,
     "\nuse crate::vt::parser::Params;\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::Decoder;\n}\n",

@@ -61,9 +61,7 @@ impl Terminal {
             return false;
         }
         self.last_mouse_move = None;
-        self.state
-            .outbox
-            .send_with(crate::codec::command::input::mouse::write_leave);
+        self.state.outbox.send_with(crate::mouse::write_leave);
         true
     }
 }

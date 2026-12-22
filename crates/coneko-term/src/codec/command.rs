@@ -2,17 +2,12 @@
 //!
 //! 受信した命令の型は各機能のモジュールに置き、まとめた [`crate::terminal::decode::Command`] は
 //! [`crate::terminal::decode`] に置く。送信時は呼び出し側が各機能の書き出し関数に値を渡す。
-//! 例えばマウスの操作をアプリに報告するときは、端末本体が [`input::mouse::Report`] を組み立てて
-//! [`input::mouse::write_report`] を呼ぶ。送信専用のマウス報告は `Command` に含めない。
 //!
-//! - 画面操作は [`screen`]、矩形範囲の属性は [`text`]、色は [`colour`]、画像は [`graphics`] で扱う。
-//! - キーボードとマウスは [`input`] で扱う。
+//! - 画像は [`graphics`] で扱う。
 //!
 //! 画面の復元では、端末本体の `Terminal::serialize` が選んだ命令を 1 つずつバイト列にする。
-//! 例えば [`screen::cursor::write_motion`] は、指定された移動だけを出力バッファーの末尾に書き足す。
+//! 例えば端末本体のカーソルの `write_motion`（`terminal/screen_ops/cursor.rs`）は、指定された移動だけを
+//! 出力バッファーの末尾に書き足す。
 
 pub mod colour;
 pub mod graphics;
-pub mod input;
-pub mod screen;
-pub mod text;
