@@ -16,6 +16,7 @@ pub use terminal_control_functions::dec::ModeStatus;
 
 use super::screen_ops::cursor::{home_cursor, restore_cursor, save_cursor};
 use super::text::charsets::Charsets;
+use crate::mouse::{MouseEncoding, MouseProtocol};
 use crate::screen::Screen;
 use std::collections::BTreeMap;
 
@@ -172,41 +173,6 @@ pub(in crate::terminal) fn write_mode(out: &mut Vec<u8>, mode: Mode, on: bool) {
         (Kind::Private, false) => dec::ControlSequence::Decrst.key(),
     };
     write_csi(out, key, [u64::from(mode.number())]);
-}
-
-/// マウスの報告の種類（`CSI ? 9 h`、`1000`、`1002`、`1003`）。ここでは状態を持つだけで、
-/// 報告のバイト列を作るのは #10。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum MouseProtocol {
-    #[default]
-    /// 報告しない。
-    None,
-    /// 9。押したときだけ。
-    X10,
-    /// 1000。押したときと離したとき。
-    Vt200,
-    /// 1002。押したままの動きも。
-    Drag,
-    /// 1003。すべての動き。
-    Any,
-}
-
-/// マウスの報告の書き方（`CSI ? 1005 h`、`1006`、`1015`、`1016`）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum MouseEncoding {
-    #[default]
-    /// 既定（`CSI M` に 3 バイト）。
-    Default,
-    /// 1005。UTF-8。
-    Utf8,
-    /// 1006。SGR。
-    Sgr,
-    /// 1015。urxvt。
-    Urxvt,
-    /// 1016。ピクセル単位の SGR。
-    SgrPixels,
 }
 
 /// モードの状態。

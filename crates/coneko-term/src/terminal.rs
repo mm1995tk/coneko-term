@@ -45,8 +45,8 @@
 //!   イベントの基本の読み書き、PTY への出力の取り出し、フォーカスの報告。
 //! - 機能ごとの公開 API は、その機能を受け持つファイルの `impl Terminal` に置く。通知は `window/notification.rs`、
 //!   クリップボードは `transfer/clipboard.rs`、drag and drop は `transfer/dnd.rs`、ファイル転送は
-//!   `transfer/file_transfer.rs`、画像は `images.rs`、ポインターの形は `window/pointer_shape.rs`、マウスの報告は
-//!   `input/mouse_report.rs`、プログラムの状態は `shell/program_status.rs`、色は `color/color_control.rs`。
+//!   `transfer/file_transfer.rs`、画像は `images.rs`、ポインターの形は `window/pointer_shape.rs`、キー・マウス・
+//!   ホイールの報告と貼り付けは `input.rs`、プログラムの状態は `shell/program_status.rs`、色は `color/color_control.rs`。
 //! - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。どの機能の状態も、端末本体が
 //!   `State` の項目として持つ。
 //! - `decode.rs`: バイト列を各機能の命令の型に分ける（`Command`・`Decoder`）。パーサーは `support::vt::parser`、
@@ -57,14 +57,14 @@
 //!   個別の操作。操作は `State` 全体ではなく、引数の型に並べた項目だけを読み書きする。
 //!   - 機能をまたぐ処理は、この直下のファイルに置く。モード（`modes.rs`）・問い合わせへの返事
 //!     （`report.rs`）・出口（`outbox.rs`）・書きかけの持ち越し（`pending.rs`）・仕事量（`support::work` の計器）・
-//!     画像（`images.rs`）・書き出し（`serialize.rs`）。
-//!   - まとめたモジュールは次の 7 つ。
+//!     画像（`images.rs`）・書き出し（`serialize.rs`）・ホストからの入力（`input.rs`。キーボードとマウスの機能は
+//!     [`crate::keyboard`]・[`crate::mouse`] にあり、ここはそれを呼んで出口に入れる）。
+//!   - まとめたモジュールは次の 6 つ。
 //!
 //!   - `screen_ops`: 画面操作（カーソル・消去・行の操作・追加のカーソル・矩形の領域への属性）。
 //!     画面の状態そのものを持つ [`crate::screen`] に、命令を当てる側。
 //!   - `text`: 文字（字の書き込みと REP・文字集合・SGR・OSC 66）。
 //!   - `color`: 色（色の命令の読み書き・色の表と積み重ね・テーマ）。
-//!   - `input`: キーボード（kitty keyboard protocol のフラグ）とマウスの報告。
 //!   - `transfer`: クリップボード（OSC 52・5522）・drag and drop（OSC 72）・ファイル転送（OSC 5113）。
 //!   - `shell`: シェルの入力の状態・プロンプトの印（OSC 133）・プログラムの状態（OSC 7501）。
 //!   - `window`: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知（OSC 99）。
@@ -88,9 +88,10 @@ pub(crate) mod text;
 mod transfer;
 mod window;
 
+pub use crate::mouse::{MouseEncoding, MouseProtocol};
 pub use color::color_control::{ColorChanges, Colors};
 pub use color::theme::{Rgb, Theme};
-pub use modes::{Modes, MouseEncoding, MouseProtocol};
+pub use modes::Modes;
 pub use shell::program_status::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
 pub use transfer::clipboard::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
@@ -180,8 +181,8 @@ pub enum Event {
 pub struct Terminal {
     decoder: Decoder,
     state: State,
-    /// 直前に報告した動き。同じ位置の動きを続けて報告しないために覚える。
-    last_mouse_move: Option<input::mouse_report::MouseMoveKey>,
+    /// マウスの報告の記録（直前に報告した動き）。同じ位置の動きを続けて報告しないために覚える。
+    mouse_reporter: crate::mouse::Reporter,
 }
 
 impl Terminal {
@@ -194,7 +195,7 @@ impl Terminal {
     pub fn with_screen(screen: Screen) -> Terminal {
         Terminal {
             decoder: Decoder::new(),
-            last_mouse_move: None,
+            mouse_reporter: Default::default(),
             state: State::new(screen),
         }
     }
@@ -308,7 +309,7 @@ impl Terminal {
     pub fn reset(&mut self) {
         self.decoder = Decoder::new();
         self.state.full_reset();
-        self.last_mouse_move = None;
+        self.mouse_reporter = Default::default();
     }
 
     /// OSC の番号 `ident` を呼ぶ側で拾う。その番号の OSC は、ターミナルは処理せず

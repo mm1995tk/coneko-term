@@ -1,36 +1,253 @@
-//! 入力の状態と報告: kitty keyboard protocol のフラグ（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）と、
-//! マウスの報告（DECSET 9・1000・1002・1003 と、書き方の 1005・1006・1015・1016）、貼り付け（DECSET 2004）。
+//! ホストからの入力（キー・マウス・ホイール・貼り付け）を、端末の状態に応じて PTY への出口に入れる所と、
+//! kitty keyboard protocol のフラグの命令の結果を出口に書く所。
 //!
-//! キー入力とマウスのイベントの型と、報告の形の選択とバイト列の書き出しは crate 直下の [`crate::keyboard`]・
-//! [`crate::mouse`] にある。ここは端末の状態に応じて何を覚え、何を報告するかを決める。
+//! キー入力とマウスのイベントの型、報告の形の選択とバイト列の書き出し、フラグの積み重ねとその命令の実行は、
+//! crate 直下の [`crate::keyboard`]・[`crate::mouse`] にある。ここは、端末の状態（DECCKM・いまの画面のフラグ・
+//! マウスの報告のモード・代替画面か）を読んで機能に渡し、返ったバイト列を出口に入れる。
 //!
 //! 状態は端末本体が持つ。フラグの積み重ねは [`State`](super::state::State) の `keyboard_flags`（主画面と
 //! 代替画面で 1 つずつ）、マウスの報告のモードは [`Modes`](super::Modes)、同じ位置の動きを続けて報告しない
-//! ための記録は [`Terminal`](super::Terminal) の `last_mouse_move`。
+//! ための記録は [`Terminal`] の `mouse_reporter`。
 //!
-//! - [`key_report`] は、キー入力の報告の公開 API（`Terminal::report_key`・`Terminal::encode_key`）。DECCKM と
-//!   いまの画面のフラグを読み、形の選択は [`crate::keyboard::encode`] に任せる。
-//! - [`kitty_keyboard`] は、フラグの命令の読み取りと返答の書き出し、フラグの積み重ね
-//!   （[`KeyboardFlagStack`](kitty_keyboard::KeyboardFlagStack)）と命令の実行。
-//! - [`mouse_report`] は、マウスの報告の公開 API（`Terminal::report_mouse` など）と、重複を見分ける印。
-//! - [`paste`] は、貼り付けの公開 API（`Terminal::paste`）と、貼り付ける文字列のバイト列の書き出し。bracketed paste
-//!   （DECSET 2004）に応じて囲む。
-//! - [`wheel_report`] は、ホイールの公開 API（`Terminal::wheel_action`・`Terminal::report_wheel`）。マウスの報告か、
-//!   代替画面の矢印キーかを決める。
+//! - キー: [`Terminal::report_key`]・[`Terminal::encode_key`]。形の選択は [`crate::keyboard::encode`] に任せる。
+//! - マウス: [`Terminal::report_mouse`]・[`Terminal::report_mouse_leave`]。報告するかと重複の見分けは
+//!   [`crate::mouse`] の記録が決める。
+//! - ホイール: [`Terminal::wheel_action`]・[`Terminal::report_wheel`]。マウスの報告か、代替画面の矢印キーかは
+//!   [`crate::mouse`] が決める。
+//! - 貼り付け（ctlseqs の「Bracketed Paste Mode」、DECSET 2004）: [`Terminal::paste`] と、貼り付ける文字列 1 つを
+//!   PTY へ送るバイト列にする書き出し。キーボードにもマウスにも属さないので、ここに置く。
+//!
+//! # 貼り付け
+//!
+//! 値の定義は `terminal-control-functions` の `xterm::PasteMarker`・`xterm::TILDE_KEY_FINAL` を使う。
+//! 囲むかどうかは [`Modes`](super::Modes) の `bracketed_paste` が決める。
+//!
+//! 囲むときは、中身にある囲みの印（`ESC [ 200 ~`・`ESC [ 201 ~` と、8 ビットの CSI U+009B で始まる形）を
+//! 除く。中身に終わりの印が残ると、受け取るプログラムは貼り付けをそこで終わったと読み、残りを打鍵として
+//! 実行してしまうため（kitty・VTE と同じ）。
 
-pub(super) mod key_report;
-pub(super) mod kitty_keyboard;
-pub(super) mod mouse_report;
-pub(super) mod paste;
-pub(super) mod wheel_report;
+use terminal_control_functions::ecma48::{CsiKey, C0, C1};
+use terminal_control_functions::xterm::{PasteMarker, TILDE_KEY_FINAL};
+
+use crate::keyboard::{self, KeyEncoding, KeyEvent, KeyModes};
+use crate::mouse::{self, MouseAction, MouseButton, MouseEvent, MouseProtocol, WheelAction};
+use crate::support::vt::sequence::write_csi;
+use crate::terminal::Terminal;
+
+impl Terminal {
+    /// キー入力を、いまの DECCKM と、いまの画面（主画面・代替画面）の kitty のフラグに応じた形で `out` の後ろに書く。
+    /// 出口には入れない。何も書かなければ `out` を変えず、[`KeyEncoding::None`] を返す。
+    ///
+    /// 送る前にバイト列を見て決めたい入力元（ブラウザーは、字を keydown と keypress のどちらで送るかを結果から
+    /// 決める）が使う。送るときは [`Terminal::queue_output`] に渡す。そうでなければ [`Terminal::report_key`] を使う。
+    pub fn encode_key(&self, out: &mut Vec<u8>, event: &KeyEvent<'_>) -> KeyEncoding {
+        keyboard::encode(out, event, self.key_modes())
+    }
+
+    /// キー入力を報告する。[`Terminal::encode_key`] と同じ形で書いたバイト列を、[`Terminal::take_output`] の出口に
+    /// 入れる。何も送らなければ [`KeyEncoding::None`]。
+    ///
+    /// IME で確定した文字列は、キー入力ではないので、ここに渡さず [`Terminal::queue_output`] で字のまま送る。
+    pub fn report_key(&mut self, event: &KeyEvent<'_>) -> KeyEncoding {
+        let modes = self.key_modes();
+        self.state
+            .outbox
+            .send_with(|out| keyboard::encode(out, event, modes))
+    }
+
+    fn key_modes(&self) -> KeyModes {
+        KeyModes {
+            application_cursor_keys: self.state.modes.application_cursor_keys,
+            kitty_flags: self.keyboard_flags(),
+        }
+    }
+
+    /// マウスの報告が有効か（`CSI ? 9 h`、`1000`、`1002`、`1003` のどれか）。
+    pub fn mouse_reporting(&self) -> bool {
+        self.state.modes.mouse_protocol != MouseProtocol::None
+    }
+
+    /// マウスのイベントを報告する。今のモードが報告しないイベント（と、書き方で表せない位置）は
+    /// 何もせず `false`。報告するときは、バイト列を [`Terminal::take_output`] の出口に入れて `true`。
+    /// 位置が前と同じ動きは、続けて報告しない（`false`）。
+    pub fn report_mouse(&mut self, event: &MouseEvent) -> bool {
+        let m = &self.state.modes;
+        let Some(bytes) = self
+            .mouse_reporter
+            .report(m.mouse_protocol, m.mouse_encoding, event)
+        else {
+            return false;
+        };
+        self.state.outbox.send(&bytes);
+        true
+    }
+
+    /// マウスが窓から出たことを報告する（kitty の拡張）。ピクセル単位の SGR（`CSI ? 1016 h`）で、
+    /// すべての動きを報告する（`CSI ? 1003 h`）ときだけ、ボタン 3（押していない）の動きに 128 を足した
+    /// 報告（`CSI < 163 ; 0 ; 0 M`）を出口に入れて `true`。位置は仕様で無視されるので 0 にする。
+    pub fn report_mouse_leave(&mut self) -> bool {
+        let m = &self.state.modes;
+        let Some(bytes) = self
+            .mouse_reporter
+            .report_leave(m.mouse_protocol, m.mouse_encoding)
+        else {
+            return false;
+        };
+        self.state.outbox.send(&bytes);
+        true
+    }
+
+    /// ホイールのボタン `button`（[`MouseButton::WheelUp`] など）の操作を、いまの端末がどう扱うか。何も送らない。
+    /// `shift` は Shift を押しているか。
+    ///
+    /// ホストが行の数を数える前に、数えるかどうか（端数を持ち越すか）を決めるのに使う。
+    pub fn wheel_action(&self, button: MouseButton, shift: bool) -> WheelAction {
+        mouse::wheel_action(
+            button,
+            shift,
+            self.mouse_reporting(),
+            self.screen().is_alt_screen(),
+        )
+    }
+
+    /// ホイールの操作を `count` 回分（行か列の数）送る。`event.button` はホイールのボタン、`event.action` は
+    /// 見ない。扱い方は [`Terminal::wheel_action`] と同じで、送るものは [`Terminal::take_output`] の出口に入れる。
+    ///
+    /// - [`WheelAction::Report`]: `count` 回、[`Terminal::report_mouse`] と同じ報告を入れる。`count` が 0 でも
+    ///   `Report` を返す。
+    /// - [`WheelAction::CursorKeys`]: 上か下の矢印キーを `count` 個続けて入れる。`count` が 0 なら何もせず
+    ///   [`WheelAction::None`] を返す（ホストに既定の動きを任せる）。
+    /// - [`WheelAction::Scrollback`]・[`WheelAction::None`]: 何も送らず、そのまま返す。
+    pub fn report_wheel(&mut self, event: &MouseEvent, count: usize) -> WheelAction {
+        let action = self.wheel_action(event.button, event.shift);
+        match action {
+            WheelAction::Report => {
+                let mut e = *event;
+                e.action = MouseAction::Press;
+                for _ in 0..count {
+                    self.report_mouse(&e);
+                }
+                action
+            }
+            WheelAction::CursorKeys => {
+                if count == 0 {
+                    return WheelAction::None;
+                }
+                let application_cursor_keys = self.state.modes.application_cursor_keys;
+                self.state.outbox.send_with(|out| {
+                    mouse::write_wheel_keys(out, event.button, count, application_cursor_keys)
+                });
+                action
+            }
+            WheelAction::Scrollback | WheelAction::None => action,
+        }
+    }
+
+    /// 貼り付ける。改行（LF と CR LF）は CR にそろえ、bracketed paste（`CSI ? 2004 h`）が有効なら
+    /// `ESC [ 200 ~` と `ESC [ 201 ~` で囲む。囲むときは、中身にある囲みの印（7 ビットの `ESC [` と
+    /// 8 ビットの U+009B で始まる形）を除く。バイト列は [`Terminal::take_output`] の出口に入れる。
+    ///
+    /// 出口に何か入れたら `true`。空の文字列を囲まずに貼り付けたときだけ `false`。
+    /// キー入力などのバイト列には、この変換をしない（[`Terminal::queue_output`] を使う）。
+    pub fn paste(&mut self, text: &str) -> bool {
+        let bracketed = self.state.modes.bracketed_paste;
+        if text.is_empty() && !bracketed {
+            return false;
+        }
+        self.state
+            .outbox
+            .send_with(|out| write_paste(out, text, bracketed));
+        true
+    }
+}
+
+/// 印 `CSI n ~` の、CSI の後ろ（n の 3 桁と終端）。
+const fn marker_tail(marker: PasteMarker) -> [u8; 4] {
+    let n = marker as u32;
+    [
+        b'0' + (n / 100) as u8,
+        b'0' + (n / 10 % 10) as u8,
+        b'0' + (n % 10) as u8,
+        TILDE_KEY_FINAL,
+    ]
+}
+
+const START_TAIL: [u8; 4] = marker_tail(PasteMarker::Start);
+const END_TAIL: [u8; 4] = marker_tail(PasteMarker::End);
+/// 7 ビットの CSI（`ESC [`）。
+const CSI_7BIT: [u8; 2] = [C0::Esc as u8, C1::Csi.esc_final()];
+/// 8 ビットの CSI（U+009B）の UTF-8。
+const CSI_8BIT_UTF8: [u8; 2] = [0xC2, C1::Csi as u8];
+
+/// 貼り付ける `text` を `out` の末尾に書く。
+///
+/// 改行（LF と CR LF）は CR にそろえる（xterm.js と同じ。単独の CR はそのまま）。`bracketed` なら
+/// `ESC [ 200 ~` と `ESC [ 201 ~` で囲み、中身からは囲みの印を除く。印を除いたことで新しくできた印も
+/// 除く。前から順に写し、`~` を写すたびに末尾が印になっていれば取り除くので、1 回の走査で終わる。
+/// `bracketed` でなければ印は残す。
+fn write_paste(out: &mut Vec<u8>, text: &str, bracketed: bool) {
+    out.reserve(text.len() + if bracketed { 12 } else { 0 });
+    if bracketed {
+        write_marker(out, PasteMarker::Start);
+    }
+    // 中身の始まり。印を探すのはここから後ろだけ。
+    let body = out.len();
+    // 変える字（LF と、囲むときは印の終端）の間は、まとめて写す。
+    let mut rest = text.as_bytes();
+    while let Some(i) = rest
+        .iter()
+        .position(|&b| b == b'\n' || (bracketed && b == TILDE_KEY_FINAL))
+    {
+        out.extend_from_slice(&rest[..i]);
+        if rest[i] == b'\n' {
+            // CR LF の LF は捨てる。区切りの直前の字は LF か `~` なので、CR は同じ区切りの中にしか無い。
+            if i == 0 || rest[i - 1] != b'\r' {
+                out.push(b'\r');
+            }
+        } else {
+            out.push(TILDE_KEY_FINAL);
+            remove_trailing_marker(out, body);
+        }
+        rest = &rest[i + 1..];
+    }
+    out.extend_from_slice(rest);
+    if bracketed {
+        write_marker(out, PasteMarker::End);
+    }
+}
+
+/// 囲みの印 `ESC [ n ~` を書く。
+fn write_marker(out: &mut Vec<u8>, marker: PasteMarker) {
+    write_csi(
+        out,
+        CsiKey::new(None, None, TILDE_KEY_FINAL),
+        [u64::from(u32::from(marker))],
+    );
+}
+
+/// `out[body..]` の末尾が囲みの印なら、それを取り除く。
+fn remove_trailing_marker(out: &mut Vec<u8>, body: usize) {
+    let content = &out[body..];
+    let Some(head) = content.len().checked_sub(START_TAIL.len() + 2) else {
+        return;
+    };
+    let tail = &content[head + 2..];
+    if tail != START_TAIL && tail != END_TAIL {
+        return;
+    }
+    let csi = &content[head..head + 2];
+    if csi == CSI_8BIT_UTF8 || csi == CSI_7BIT {
+        out.truncate(body + head);
+    }
+}
 
 #[cfg(test)]
 mod tests {
     //! kitty のキーボードのフラグ（積む・降ろす・置き換え・問い合わせ・画面ごとの持ち方・積める数の上限）と、
-    //! マウスの報告（境目の入力・窓から出たことの報告）のテスト。
+    //! マウスの報告（境目の入力・窓から出たことの報告）、ホイール、貼り付けのテスト。
 
+    use crate::keyboard::flags::MAX_DEPTH as KEYBOARD_STACK_DEPTH;
     use crate::mouse::{encode, MouseAction, MouseButton, MouseEvent};
-    use crate::terminal::input::kitty_keyboard::MAX_DEPTH as KEYBOARD_STACK_DEPTH;
     use crate::terminal::*;
 
     fn term() -> Terminal {
@@ -350,5 +567,151 @@ mod tests {
         assert!(!t.report_mouse(&e));
         assert!(t.report_mouse_leave());
         assert!(t.report_mouse(&e));
+    }
+
+    // ---- ホイール ----
+
+    mod wheel {
+        use crate::mouse::{MouseAction, MouseButton, MouseEvent, WheelAction};
+        use crate::Terminal;
+
+        fn wheel(button: MouseButton) -> MouseEvent {
+            MouseEvent::new(button, MouseAction::Press, 0, 0)
+        }
+
+        fn out(t: &mut Terminal) -> String {
+            String::from_utf8(t.take_output()).unwrap()
+        }
+
+        #[test]
+        fn non_wheel_buttons_are_not_handled() {
+            let mut t = Terminal::new(3, 10);
+            t.write(b"\x1b[?1000h");
+            let e = wheel(MouseButton::Left);
+            assert_eq!(t.report_wheel(&e, 1), WheelAction::None);
+            assert_eq!(out(&mut t), "");
+        }
+
+        #[test]
+        fn copies_one_encoded_arrow_count_times() {
+            let mut t = Terminal::new(3, 10);
+            t.write(b"\x1b[?1049h\x1b[?1h");
+            assert_eq!(
+                t.report_wheel(&wheel(MouseButton::WheelDown), 3),
+                WheelAction::CursorKeys
+            );
+            assert_eq!(out(&mut t), "\x1bOB\x1bOB\x1bOB");
+        }
+    }
+
+    // ---- 貼り付け ----
+
+    mod paste {
+        use super::super::*;
+
+        fn paste(text: &str, bracketed: bool) -> String {
+            let mut out = Vec::new();
+            write_paste(&mut out, text, bracketed);
+            String::from_utf8(out).unwrap()
+        }
+
+        #[test]
+        fn newlines_become_cr() {
+            assert_eq!(paste("a\nb\r\nc\rd", false), "a\rb\rc\rd");
+            assert_eq!(paste("\r\r\n\n\r", false), "\r\r\r\r");
+            assert_eq!(paste("a\nb", true), "\x1b[200~a\rb\x1b[201~");
+        }
+
+        #[test]
+        fn empty_text() {
+            assert_eq!(paste("", false), "");
+            assert_eq!(paste("", true), "\x1b[200~\x1b[201~");
+        }
+
+        #[test]
+        fn wraps_and_keeps_text() {
+            assert_eq!(paste("x", true), "\x1b[200~x\x1b[201~");
+            assert_eq!(
+                paste("日本語\nテキスト", true),
+                "\x1b[200~日本語\rテキスト\x1b[201~"
+            );
+        }
+
+        #[test]
+        fn removes_markers_only_when_bracketed() {
+            assert_eq!(
+                paste("a\x1b[201~b\x1b[200~c", true),
+                "\x1b[200~abc\x1b[201~"
+            );
+            assert_eq!(
+                paste("a\u{9b}201~b\u{9b}200~c", true),
+                "\x1b[200~abc\x1b[201~"
+            );
+            assert_eq!(paste("a\x1b[201~b", false), "a\x1b[201~b");
+            assert_eq!(paste("a\u{9b}201~b", false), "a\u{9b}201~b");
+            // 印に似ていても、印でなければ残す
+            assert_eq!(
+                paste("\x1b[202~\x1b[2001~\x1b[20~\u{9b}20~", true),
+                "\x1b[200~\x1b[202~\x1b[2001~\x1b[20~\u{9b}20~\x1b[201~"
+            );
+            // 改行で分かれた印は印にならない
+            assert_eq!(paste("\x1b[20\n1~", true), "\x1b[200~\x1b[20\r1~\x1b[201~");
+        }
+
+        #[test]
+        fn removes_markers_made_by_removal() {
+            assert_eq!(paste("a\x1b[20\x1b[201~1~b", true), "\x1b[200~ab\x1b[201~");
+            assert_eq!(paste("\x1b\x1b[200~[201~", true), "\x1b[200~\x1b[201~");
+            assert_eq!(paste("\u{9b}2\u{9b}200~01~", true), "\x1b[200~\x1b[201~");
+        }
+
+        #[test]
+        fn nested_markers_take_linear_time() {
+            let n = 200_000;
+            let nested = "\x1b[20".repeat(n) + &"1~".repeat(n);
+            let started = std::time::Instant::now();
+            assert_eq!(paste(&nested, true), "\x1b[200~\x1b[201~");
+            assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        }
+
+        #[test]
+        fn large_text() {
+            let line = "0123456789abcdef日本語\r\n";
+            let text = line.repeat(100_000);
+            let want = format!(
+                "\x1b[200~{}\x1b[201~",
+                "0123456789abcdef日本語\r".repeat(100_000)
+            );
+            assert_eq!(paste(&text, true), want);
+        }
+
+        fn w(t: &mut Terminal, s: &str) {
+            t.write(s.as_bytes());
+        }
+
+        #[test]
+        fn paste_follows_mode_2004() {
+            let mut t = Terminal::new(3, 10);
+            assert!(t.paste("a\nb"));
+            assert_eq!(t.take_output(), b"a\rb");
+            w(&mut t, "\x1b[?2004h");
+            assert!(t.paste("one\r\ntwo\nthree\x1b[201~"));
+            assert_eq!(t.take_output(), b"\x1b[200~one\rtwo\rthree\x1b[201~");
+            assert!(t.paste(""));
+            assert_eq!(t.take_output(), b"\x1b[200~\x1b[201~");
+            w(&mut t, "\x1b[?2004l");
+            assert!(!t.paste(""));
+            assert!(t.take_output().is_empty());
+            assert!(t.paste("x\x1b[201~\ny"));
+            assert_eq!(t.take_output(), b"x\x1b[201~\ry");
+        }
+
+        #[test]
+        fn queue_output_is_not_pasted() {
+            let mut t = Terminal::new(3, 10);
+            w(&mut t, "\x1b[?2004h");
+            t.queue_output(b"a\n\x1b[201~");
+            assert_eq!(t.take_output(), b"a\n\x1b[201~");
+        }
     }
 }

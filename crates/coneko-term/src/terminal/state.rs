@@ -7,7 +7,6 @@
 //! 通知など）は [`State::full_reset`] が、BEL をどう知らせるかは振り分けが決める。
 
 use super::color::color_control::ColorState;
-use super::input::kitty_keyboard::KeyboardFlagStack;
 use super::outbox::Outbox;
 use super::pending::Pending;
 use super::shell::program_status;
@@ -21,6 +20,7 @@ use super::window::notification;
 use super::window::pointer_shape;
 use super::{Event, Modes};
 use crate::graphics::Graphics;
+use crate::keyboard::flags::KeyboardFlagStack;
 use crate::screen::Screen;
 use crate::support::work::WorkMeter;
 use terminal_control_functions::dec::HashFinal;

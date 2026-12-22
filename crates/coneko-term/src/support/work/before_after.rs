@@ -211,8 +211,9 @@ fn before_after_digest() {
 #[test]
 #[ignore = "prints every mouse report to compare before and after a change; run by hand"]
 fn mouse_report_table() {
-    use crate::mouse::{encode, MouseAction, MouseButton, MouseEvent};
-    use crate::terminal::{MouseEncoding, MouseProtocol};
+    use crate::mouse::{
+        encode, MouseAction, MouseButton, MouseEncoding, MouseEvent, MouseProtocol,
+    };
 
     let protocols = [
         ("none", MouseProtocol::None, "\x1b[?1003l"),

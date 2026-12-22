@@ -35,7 +35,6 @@
 use super::color::color_control;
 use super::color::stack::{self, Syntax};
 use super::decode::{Command, Handler, Raw};
-use super::input::kitty_keyboard;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
 use super::shell::prompt::Command as Prompt;
 use super::shell::{program_status, prompt};
@@ -44,6 +43,7 @@ use super::text::{print, sgr, text_sizing};
 use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{notification, pointer_shape, title};
 use super::{images, modes, report};
+use crate::keyboard;
 use crate::support::work;
 
 /// OSC 133 の番号。
@@ -139,7 +139,9 @@ impl Handler for State {
             Command::Keyboard(c) => {
                 self.charge(work::DISPATCH);
                 let stack = &mut self.keyboard_flags[usize::from(self.screen.is_alt_screen())];
-                kitty_keyboard::keyboard(stack, sink!(self), c);
+                if let Some(reply) = keyboard::flags::apply(stack, c) {
+                    sink!(self).reply_bytes(&reply);
+                }
             }
             Command::Graphics(c) => {
                 self.charge(work::DISPATCH + work::cells(c.body_len()));
