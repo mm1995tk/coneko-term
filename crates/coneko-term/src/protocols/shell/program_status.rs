@@ -25,8 +25,9 @@ use terminal_control_functions::rex::{
     MAX_TITLE_DECODED_BYTES, MAX_TITLE_ENCODED_BYTES, QUERY,
 };
 
-use crate::support::vt::osc::Terminator;
-use crate::support::vt::{base64, osc};
+use crate::support::base64;
+use crate::vt::osc;
+use crate::vt::osc::Terminator;
 /// `id` の部分どうしの区切り。
 use terminal_control_functions::rex::ID_SEGMENT_SEPARATOR;
 /// 端末ごとの記録の数の上限（規格の上限。規格の下限は 64）。あふれたら、最後に変わったのが一番古い記録を消す。

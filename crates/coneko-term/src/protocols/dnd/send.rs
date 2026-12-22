@@ -15,8 +15,9 @@ use super::{
     DndError, DndLocation, DndOperation, DndOperations, DragNotice, DropForm, DropRequest,
     EventType, RequestKeys,
 };
-use crate::support::vt::osc::Terminator;
-use crate::support::vt::{base64, osc};
+use crate::support::base64;
+use crate::vt::osc;
+use crate::vt::osc::Terminator;
 
 /// 分けて送る生のデータの大きさ（base64 にすると、1 パケットの上限ちょうどになる）。
 const RAW_CHUNK: usize = MAX_CHUNK_ENCODED_BYTES / 4 * 3;

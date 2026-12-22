@@ -28,7 +28,7 @@ pub fn write_query_reply(
 }
 
 fn write_osc_start(out: &mut Vec<u8>) {
-    crate::support::vt::osc::write_start(out);
+    crate::vt::osc::write_start(out);
 }
 
 /// 色の問い合わせへの返答 1 つ。色の OSC の実行（[`super::apply`]）が出す順に返し、端末が

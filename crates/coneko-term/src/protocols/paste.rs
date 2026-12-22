@@ -12,7 +12,7 @@
 use terminal_control_functions::ecma48::{CsiKey, C0, C1};
 use terminal_control_functions::xterm::{PasteMarker, TILDE_KEY_FINAL};
 
-use crate::support::vt::sequence::write_csi;
+use crate::vt::sequence::write_csi;
 
 /// PTY へ送る貼り付け 1 つ。書き方を持つ値で、端末が [`Paste::write`] で出口に書く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

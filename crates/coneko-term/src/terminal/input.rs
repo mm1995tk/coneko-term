@@ -471,7 +471,7 @@ mod tests {
             FileCompression, FileTransferData, FileTransferError, FileTransferEvent,
             FileTransferFile, FileTransferListing, FileTransferStart, FileTransmission, FileType,
         };
-        use crate::support::vt::base64;
+        use crate::support::base64;
         use crate::terminal::*;
 
         fn b64(s: &str) -> String {

@@ -10,7 +10,7 @@ pub(crate) use terminal_control_functions::finalterm::PromptMark;
 use super::program_status::{self, ProgramStatusChange, Records};
 use super::ShellInput;
 use crate::screen::Screen;
-use crate::support::vt::sequence::write_decimal;
+use crate::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
 use terminal_control_functions::finalterm::OperatingSystemCommand;
 
@@ -47,7 +47,7 @@ impl<'a> Command<'a> {
 #[inline]
 pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
-    let number = crate::support::vt::osc::number(&data[..end])?;
+    let number = crate::vt::osc::number(&data[..end])?;
     match OperatingSystemCommand::try_from(number) {
         Ok(OperatingSystemCommand::SemanticPrompt) => {}
         _ => return None,
@@ -64,13 +64,13 @@ pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>
 
 /// シェル連携の印（`OSC 133 ; 印 BEL`）。
 pub(crate) fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
-    crate::support::vt::osc::write_start(out);
+    crate::vt::osc::write_start(out);
     write_decimal(
         out,
         u64::from(u32::from(OperatingSystemCommand::SemanticPrompt)),
     );
     out.extend_from_slice(&[SEPARATOR, u8::from(mark)]);
-    crate::support::vt::osc::Terminator::Bel.write(out);
+    crate::vt::osc::Terminator::Bel.write(out);
 }
 
 // ---- 実行 ----

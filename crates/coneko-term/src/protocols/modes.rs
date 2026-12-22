@@ -25,8 +25,8 @@ use crate::screen::Screen;
 use std::collections::BTreeMap;
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
-use crate::support::vt::parser::{Params, ParamsIter};
-use crate::support::vt::sequence::{single_intermediate, write_csi};
+use crate::vt::parser::{Params, ParamsIter};
+use crate::vt::sequence::{single_intermediate, write_csi};
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{self, CsiKey};
 use terminal_control_functions::{contour, kitty, xterm};

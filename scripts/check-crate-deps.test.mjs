@@ -141,78 +141,87 @@ test("本体 → 規格定義 は通る", () => {
   assertPasses(dir);
 });
 
-// 本体の中のモジュール（依存の向きは support ← 機能 ← terminal）: 下回り（support）は端末の機能と本体のモジュールを使わない
-// support の中に試しのファイルを足して調べる（4 段目: support::vt::probe::extra）
-const VT_FILE = "src/support/vt/probe/extra.rs";
-const VT_AT = `${CORE}/${VT_FILE}:`;
+// 本体の中のモジュール（依存の向きは support ← vt・screen ← protocols ← terminal）
+// 試しのファイルは src/<モジュール>/probe/extra.rs に足して調べる（3 段目: <モジュール>::probe::extra）
+const probeFile = (module) => `src/${module}/probe/extra.rs`;
+const probeAt = (module) => `${CORE}/${probeFile(module)}:`;
 
 // 試しのファイルを書く。ファイルが 1 つだけのフォルダーは置き方の検査で別に落ちるので、隣に空のファイルも置く
-function writeVt(dir, text) {
-  writeCore(dir, VT_FILE, text);
-  writeCore(dir, "src/support/vt/probe/other.rs", "");
+function writeProbe(dir, module, text) {
+  writeCore(dir, probeFile(module), text);
+  writeCore(dir, `src/${module}/probe/other.rs`, "");
 }
 
+// 道具（support）は support だけを使う。テストの中でも同じ
 test("support → 端末（crate::terminal、今あるファイル）", () => {
   const dir = workspace();
-  appendCore(dir, "src/support/vt/sequence.rs", "\nuse crate::terminal::Terminal;\n");
-  assertModuleFails(dir, `${CORE}/src/support/vt/sequence.rs:`, "crate::terminal を使っている");
+  appendCore(dir, "src/support/work.rs", "\nuse crate::terminal::Terminal;\n");
+  assertModuleFails(dir, `${CORE}/src/support/work.rs:`, "crate::terminal を使っている");
+});
+
+test("support → VT の構文（crate::vt）", () => {
+  const dir = workspace();
+  writeProbe(dir, "support", "\nuse crate::vt::parser::Params;\n");
+  assertModuleFails(dir, probeAt("support"), "crate::vt を使っている（support は support だけを使う）");
 });
 
 test("support → キー入力（crate::keyboard）", () => {
   const dir = workspace();
-  writeVt(dir, "\nuse crate::keyboard::KeyEvent;\n");
-  assertModuleFails(dir, VT_AT, "crate::keyboard を使っている");
+  writeProbe(dir, "support", "\nuse crate::keyboard::KeyEvent;\n");
+  assertModuleFails(dir, probeAt("support"), "crate::keyboard を使っている");
 });
 
 test("support → 画面（crate::screen、関数の中）", () => {
   const dir = workspace();
-  writeVt(dir, "\nfn f() -> usize { crate::screen::Screen::new(1, 1).rows() }\n");
-  assertModuleFails(dir, VT_AT, "crate::screen を使っている");
+  writeProbe(dir, "support", "\nfn f() -> usize { crate::screen::Screen::new(1, 1).rows() }\n");
+  assertModuleFails(dir, probeAt("support"), "crate::screen を使っている");
 });
 
 test("support → crate::{...} のまとめた書き方", () => {
   const dir = workspace();
-  writeVt(dir, "\nuse crate::{support, keyboard};\n");
-  assertModuleFails(dir, VT_AT, "crate::{...}");
+  writeProbe(dir, "support", "\nuse crate::{support, keyboard};\n");
+  assertModuleFails(dir, probeAt("support"), "crate::{...}");
 });
 
-test("support → 端末（super:: で上がる）", () => {
+test("support → 端末（super:: で上がる、今あるファイル）", () => {
   const dir = workspace();
-  appendCore(dir, "src/support/vt/sequence.rs", "\nuse super::super::super::terminal;\n");
-  assertModuleFails(dir, `${CORE}/src/support/vt/sequence.rs:`, "super:: で support の外へ出ている");
+  appendCore(dir, "src/support/base64.rs", "\nuse super::super::terminal;\n");
+  assertModuleFails(dir, `${CORE}/src/support/base64.rs:`, "super:: で support の外へ出ている");
 });
 
-test("support → super:: で vt の外へ（深いファイルから）", () => {
+test("support → super:: で support の外へ（深いファイルから）", () => {
   const dir = workspace();
-  // support/vt/probe/extra.rs は 4 段目なので、super:: を 4 回たどると crate の根に着く
-  writeVt(dir, "\nuse super::super::super::super::terminal;\n");
-  assertModuleFails(dir, VT_AT, "super:: で support の外へ出ている");
+  // support/probe/extra.rs は 3 段目なので、super:: を 3 回たどると crate の根に着く
+  writeProbe(dir, "support", "\nuse super::super::super::vt;\n");
+  assertModuleFails(dir, probeAt("support"), "super:: で support の外へ出ている");
 });
 
 test("support → support の中・コメント・文字列 は通る", () => {
   const dir = workspace();
-  writeVt(
+  writeProbe(
     dir,
-    '\n// crate::terminal\n/* crate::screen /* 入れ子 */ crate::screen */\nconst _S: &str = "crate::terminal";\nconst _R: &str = r#"crate::screen "x""#;\nconst _C: char = \'"\';\nuse super::super::sequence as _sequence;\nuse crate::support::vt::parser as _parser;\n',
+    "support",
+    '\n// crate::terminal\n/* crate::screen /* 入れ子 */ crate::vt */\nconst _S: &str = "crate::terminal";\nconst _R: &str = r#"crate::screen "x""#;\nconst _C: char = \'"\';\nuse super::super::work as _work;\nuse crate::support::base64 as _base64;\n',
   );
   assertPasses(dir);
 });
 
-// support はテストの中でも support だけを使う（ほかの規則は、テストの中を見ない）
+// support はテストの中でも support だけを使う（screen・protocols の規則は、テストの中を見ない）
 test("support → #[cfg(test)] の mod の中の端末 は失敗する", () => {
   const dir = workspace();
-  writeVt(
+  writeProbe(
     dir,
-    "\nuse crate::support::vt::parser::Params;\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::Decoder;\n}\n",
+    "support",
+    "\nuse crate::support::base64;\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::Decoder;\n}\n",
   );
-  assertModuleFails(dir, VT_AT, "crate::terminal を使っている（support は support だけを使う）");
+  assertModuleFails(dir, probeAt("support"), "crate::terminal を使っている（support は support だけを使う）");
 });
 
 test("support → #[cfg(test)] の mod で読み込むファイルの中の端末 は失敗する", () => {
   const dir = workspace();
-  appendCore(dir, "src/support/vt.rs", "\n#[cfg(test)]\nmod probe;\n");
-  writeVt(dir, "\nuse crate::terminal::Terminal;\n");
-  assertModuleFails(dir, VT_AT, "crate::terminal を使っている");
+  appendCore(dir, "src/support.rs", "\n#[cfg(test)]\nmod probe;\n");
+  writeProbe(dir, "support", "\nuse crate::terminal::Terminal;\n");
+  assertModuleFails(dir, probeAt("support"), "crate::terminal を使っている");
 });
 
 test("support → #[cfg(test)] の mod の中の画面（今あるファイル） は失敗する", () => {
@@ -223,20 +232,20 @@ test("support → #[cfg(test)] の mod の中の画面（今あるファイル�
 
 test("support → #[cfg(test)] の mod の中の support・super:: は通る", () => {
   const dir = workspace();
-  // mod の中では 1 段深くなるので、super:: を 4 回たどっても support に着くだけ
-  writeVt(
+  // mod の中では 1 段深くなるので、super:: を 3 回たどっても support に着くだけ
+  writeProbe(
     dir,
-    "\nuse crate::support::vt::parser::Params;\n#[cfg(test)]\nmod more_tests {\n    use super::*;\n    use super::super::super::super::vt::sequence as _sequence;\n    use crate::support::work::WorkMeter;\n}\n",
+    "support",
+    "\nuse crate::support::base64;\n#[cfg(test)]\nmod more_tests {\n    use super::*;\n    use super::super::super::work as _work;\n    use crate::support::work::WorkMeter;\n}\n",
   );
   assertPasses(dir);
 });
 
 test("support → #[cfg(test)] の mod の中でも super:: で support の外へ出ると失敗する", () => {
   const dir = workspace();
-  writeVt(dir, "\n#[cfg(test)]\nmod more_tests {\n    use super::super::super::super::super::terminal;\n}\n");
-  assertModuleFails(dir, VT_AT, "super:: で support の外へ出ている");
+  writeProbe(dir, "support", "\n#[cfg(test)]\nmod more_tests {\n    use super::super::super::super::terminal;\n}\n");
+  assertModuleFails(dir, probeAt("support"), "super:: で support の外へ出ている");
 });
-
 
 test("規則に出てくるモジュール（support）が無ければ失敗する", () => {
   const dir = workspace();
@@ -245,11 +254,65 @@ test("規則に出てくるモジュール（support）が無ければ失敗す�
   assertModuleFails(dir, `${CORE}/src/support:`, "無い");
 });
 
-// プロトコル（src/protocols の下）は、support・画面・自分のプロトコルだけを使い、端末の本体を使わない
+// VT の構文（vt）は support と vt だけを使う。画面とは使い合わない。テストの中でも同じ
+test("vt → 画面（crate::screen）", () => {
+  const dir = workspace();
+  writeProbe(dir, "vt", "\nuse crate::screen::Screen;\n");
+  assertModuleFails(dir, probeAt("vt"), "crate::screen を使っている（vt は support・vt だけを使う）");
+});
+
+test("vt → 端末（crate::terminal、今あるファイル）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/vt/sequence.rs", "\nuse crate::terminal::Terminal;\n");
+  assertModuleFails(dir, `${CORE}/src/vt/sequence.rs:`, "crate::terminal を使っている");
+});
+
+test("vt → プロトコル（crate::protocols）", () => {
+  const dir = workspace();
+  writeProbe(dir, "vt", "\nuse crate::protocols::keyboard::KeyEvent;\n");
+  assertModuleFails(dir, probeAt("vt"), "crate::protocols を使っている");
+});
+
+test("vt → 端末（super:: で上がる、今あるファイル）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/vt/sequence.rs", "\nuse super::super::terminal;\n");
+  assertModuleFails(dir, `${CORE}/src/vt/sequence.rs:`, "super:: で vt の外へ出ている");
+});
+
+test("vt → support・vt の中 は通る", () => {
+  const dir = workspace();
+  writeProbe(
+    dir,
+    "vt",
+    "\nuse crate::support::base64 as _base64;\nuse crate::vt::parser as _parser;\nuse super::super::sequence as _sequence;\n",
+  );
+  assertPasses(dir);
+});
+
+test("vt → #[cfg(test)] の mod の中の画面 は失敗する", () => {
+  const dir = workspace();
+  writeProbe(dir, "vt", "\n#[cfg(test)]\nmod more_tests {\n    use crate::screen::Screen;\n}\n");
+  assertModuleFails(dir, probeAt("vt"), "crate::screen を使っている（vt は support・vt だけを使う）");
+});
+
+test("規則に出てくるモジュール（vt）が無ければ失敗する", () => {
+  const dir = workspace();
+  fs.rmSync(path.join(dir, CORE, "src", "vt"), { recursive: true });
+  fs.rmSync(path.join(dir, CORE, "src", "vt.rs"));
+  assertModuleFails(dir, `${CORE}/src/vt:`, "無い");
+});
+
+test("画面 → VT の構文（crate::vt）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/screen/buffer.rs", "\nuse crate::vt::parser::Params as _Params;\n");
+  assertModuleFails(dir, `${CORE}/src/screen/buffer.rs:`, "crate::vt を使っている（screen は support・screen だけを使う）");
+});
+
+// プロトコル（src/protocols の下）は、support・VT の構文・画面・自分のプロトコルだけを使い、端末の本体を使わない
 test("プロトコル → 端末（crate::terminal）", () => {
   const dir = workspace();
   appendCore(dir, "src/protocols/clipboard.rs", "\nuse crate::terminal::Event;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/clipboard.rs:`, "crate::terminal を使っている（protocols は support・screen・protocols だけを使う）");
+  assertModuleFails(dir, `${CORE}/src/protocols/clipboard.rs:`, "crate::terminal を使っている（protocols は support・vt・screen・protocols だけを使う）");
 });
 
 test("画面 → 端末（crate::Terminal、根の再公開）", () => {
@@ -279,8 +342,14 @@ test("プロトコル → 画面・自分のプロトコル・support は通る"
   appendCore(
     dir,
     "src/protocols/notification.rs",
-    "\nuse crate::screen::Screen as _Screen;\nuse crate::protocols::notification as _notification;\nuse crate::support::vt::osc as _osc;\n",
+    "\nuse crate::screen::Screen as _Screen;\nuse crate::protocols::notification as _notification;\nuse crate::support::base64 as _base64;\n",
   );
+  assertPasses(dir);
+});
+
+test("プロトコル → VT の構文（crate::vt）は通る", () => {
+  const dir = workspace();
+  appendCore(dir, "src/protocols/mouse.rs", "\nuse crate::vt::parser::Params as _Params;\nuse crate::vt::osc as _osc;\n");
   assertPasses(dir);
 });
 
@@ -347,7 +416,11 @@ test("src の直下の、規則の無いモジュール", () => {
   const dir = workspace();
   appendCore(dir, "src/lib.rs", "\npub mod extra;\n");
   writeCore(dir, "src/extra.rs", "");
-  assertModuleFails(dir, `${CORE}/src/extra:`, "src の直下のモジュールに規則が無い");
+  assertModuleFails(
+    dir,
+    `${CORE}/src/extra:`,
+    "src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・screen・protocols・terminal だけ）",
+  );
 });
 
 test("src の直下の、宣言を忘れたファイルも規則が要る", () => {

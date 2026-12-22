@@ -14,8 +14,8 @@ pub use terminal_control_functions::ecma48::DeviceStatus;
 
 use crate::screen::Screen;
 
-use crate::support::vt::parser::Params;
-use crate::support::vt::sequence::{first_param, single_intermediate, write_csi};
+use crate::vt::parser::Params;
+use crate::vt::sequence::{first_param, single_intermediate, write_csi};
 use terminal_control_functions::dec::{self, PrivateDeviceStatus};
 use terminal_control_functions::ecma48::{self, CsiKey};
 
@@ -354,7 +354,7 @@ mod tests {
     fn apply_returns_mode_queries_and_uses_the_origin_flag() {
         use super::{apply, Command, ModeStatus, Output, Reply};
         use crate::screen::Screen;
-        use crate::support::vt::parser::Params;
+        use crate::vt::parser::Params;
         let params = Params::default();
         let command = |query| Command {
             query,

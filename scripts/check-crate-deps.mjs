@@ -33,9 +33,10 @@ const RULES = [
 const CORE = "crates/coneko-term";
 
 // src の直下のモジュール（Issue #332 と、その後の apply の形の計画）。
+// - support: 端末に限らず使える道具（base64・仕事量の数え方と計器）。
+// - vt: 端末の線の上の形（VT の構文: パーサー・OSC と CSI の共通処理）。
 // - screen: 画面（公開）。
 // - protocols: プロトコルごとの部品（公開しない。使う側に見せる型は terminal が選んで出す）。
-// - support: 部品が共有する下回り。
 // - terminal: 端末の本体（命令を振り分け、副作用を受け持つ）。
 // 本体の中のモジュールの規則。module は src の直下のモジュールの名前。
 // そのモジュール（src/<module>.rs と src/<module>/ の下）が `crate::` で使ってよいのは、mayUse に挙げた直下のモジュールだけにする
@@ -43,17 +44,25 @@ const CORE = "crates/coneko-term";
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは、tests: true の規則のときだけ見る
 // （ほかの規則では、テストは命令をまとめる Decoder などを使ってよい）。
-// src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 4 つだけ）。
-// 依存の向きは support ← screen ← protocols ← terminal。protocols の中のプロトコルどうしは使い合わない（例外なし）。
+// src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 5 つだけ）。
+// 依存の向きは support ← vt・screen ← protocols ← terminal。vt と screen は使い合わない。
+// protocols の中のプロトコルどうしは使い合わない（例外なし）。
 const MODULE_RULES = [
-  // 下回り（VT の構文・仕事量の数え方と計器）: 端末の機能と本体のモジュールを使わない。外部規格の定義は使ってよい。
+  // 道具（base64・仕事量の数え方と計器）: 端末に限らず使えるもの。ほかのモジュールを使わない。外部規格の定義は使ってよい。
   // テストの中でも使わない（Terminal の振る舞いを確かめるテストは terminal の側に置く）
   { module: "support", mayUse: ["support"], allowed: "support だけ", tests: true },
-  // 画面: 全部のプロトコルが共有する状態。端末の本体は使わない
+  // VT の構文（パーサー・OSC と CSI の共通処理）: 線の上の形だけを扱い、画面・プロトコル・端末の本体を使わない。
+  // テストの中でも使わない
+  { module: "vt", mayUse: ["support", "vt"], allowed: "support・vt だけ", tests: true },
+  // 画面: 全部のプロトコルが共有する状態。VT の構文と端末の本体は使わない
   { module: "screen", mayUse: ["support", "screen"], allowed: "support・screen だけ" },
   // プロトコル: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない。
   // crate::protocols は自分のプロトコルを指すときだけ使える（ほかのプロトコルを使わないことは、下の検査で見る）
-  { module: "protocols", mayUse: ["support", "screen", "protocols"], allowed: "support・screen・protocols だけ" },
+  {
+    module: "protocols",
+    mayUse: ["support", "vt", "screen", "protocols"],
+    allowed: "support・vt・screen・protocols だけ",
+  },
   // 端末の本体: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ
   { module: "terminal", mayUse: "any" },
 ];
@@ -315,7 +324,7 @@ function moduleDepth(rel) {
  * 本体の crate のソースを MODULE_RULES・STATE_TYPES と突き合わせ、結合テストが外部規格の定義を使っていないかも見て、違反を説明する文字列の配列を返す。
  * 違反が無ければ空の配列。規則に出てくるモジュールが無いときも、1 件の違反として返す。
  * src の直下のモジュールに規則が無いときも違反として返す。
- * 各文字列は場所と理由（例: `crates/coneko-term/src/support/vt/osc.rs:12: crate::terminal を使っている（support は support だけを使う）`）。
+ * 各文字列は場所と理由（例: `crates/coneko-term/src/vt/osc.rs:12: crate::terminal を使っている（vt は support・vt だけを使う）`）。
  * @param {string} root ワークスペースのルート
  * @returns {string[]}
  */
@@ -330,7 +339,7 @@ export function checkModules(root) {
   for (const module of topModules(src)) {
     if (!ruled.has(module)) {
       errors.push(
-        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは screen・protocols・support・terminal だけ）`,
+        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・screen・protocols・terminal だけ）`,
       );
     }
   }

@@ -4,8 +4,8 @@
 //! 実行は画面のタブ位置を置き、消す。タブ位置への移動（HT・CHT・CBT）は [`super::cursor`]。
 
 use crate::screen::Screen;
-use crate::support::vt::parser::Params;
-use crate::support::vt::sequence::{first_param, write_csi};
+use crate::vt::parser::Params;
+use crate::vt::sequence::{first_param, write_csi};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C0, C1};
 
 /// タブ位置の命令。

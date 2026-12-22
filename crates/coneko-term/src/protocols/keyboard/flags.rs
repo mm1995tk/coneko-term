@@ -14,8 +14,8 @@ use terminal_control_functions::kitty::keyboard::{
     REPORT_ASSOCIATED_TEXT, REPORT_EVENT_TYPES,
 };
 
-use crate::support::vt::parser::Params;
-use crate::support::vt::sequence::{first_param, param, single_intermediate, write_csi};
+use crate::vt::parser::Params;
+use crate::vt::sequence::{first_param, param, single_intermediate, write_csi};
 use terminal_control_functions::ecma48::CsiKey;
 use terminal_control_functions::kitty::ControlSequence;
 
@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn keyboard_flags_and_counts() {
         use super::{Function::*, SetMode};
-        use crate::support::vt::parser::Params;
+        use crate::vt::parser::Params;
         let check = |marker, groups: &[&[u32]], expected| {
             let params = Params::from_groups(groups);
             let cmd = super::from_csi(&params, b"", Some(marker), b'u').unwrap();
@@ -285,7 +285,7 @@ mod tests {
     /// 問い合わせだけが返答を返し、返答はいまの一番上のフラグ（対応しないビットは捨てたもの）を書く。
     #[test]
     fn apply_replies_only_to_the_query() {
-        use crate::support::vt::parser::Params;
+        use crate::vt::parser::Params;
         let params = Params::from_groups(&[&[0x3f]]);
         let command = |marker| super::from_csi(&params, b"", Some(marker), b'u').unwrap();
         let mut stack = super::KeyboardFlagStack::default();

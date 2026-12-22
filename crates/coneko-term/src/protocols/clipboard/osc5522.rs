@@ -22,8 +22,9 @@ use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
     ClipboardWriteError, Output, Reply, MAX_WRITE_BYTES,
 };
-use crate::support::vt::osc::Terminator;
-use crate::support::vt::{base64, osc};
+use crate::support::base64;
+use crate::vt::osc;
+use crate::vt::osc::Terminator;
 /// OSC 5522 の `type` の値（[`Packet::kind`]）。
 pub use terminal_control_functions::kitty::clipboard::Type;
 
@@ -467,7 +468,7 @@ mod tests {
         MAX_READ_MIMES,
     };
     use super::super::*;
-    use crate::support::vt::base64;
+    use crate::support::base64;
 
     /// 1 つのパケットのデータの上限（規格の値）。
     const CHUNK: usize = 4096;
@@ -990,7 +991,7 @@ mod tests {
             .split("\x1b\\")
             .filter(|p| p.contains("status=DATA"))
             .map(|p| {
-                crate::support::vt::base64::decode(p.rsplit(';').next().unwrap().as_bytes())
+                crate::support::base64::decode(p.rsplit(';').next().unwrap().as_bytes())
                     .unwrap()
                     .len()
             })

@@ -8,12 +8,80 @@ Follow a single write, `term.write("A\x1b[2CB")`. On a blank line, it draws `A`,
 | --- | --- |
 | 1. [TypeScript](../src/terminal.ts) | Queue the input and pass it to the [WASM bindings](../crates/coneko-term-wasm/README.md) in slices. |
 | 2. [Rust terminal](../crates/coneko-term/src/terminal.rs) | `Terminal::run` feeds the bytes to the decoder and supplies the terminal state as its handler. |
-| 3. [VT parser](../crates/coneko-term/src/support/vt/parser.rs) | The VT parser (`support::vt::parser`, not public) recognizes characters and control sequences. |
+| 3. [VT parser](../crates/coneko-term/src/vt/parser.rs) | The VT parser (`vt::parser`, not public) recognizes characters and control sequences. |
 | 4. [Decoding](../crates/coneko-term/src/terminal/decode.rs) | `Decoder` turns each sequence into a typed `Command` with the readers (`from_*`) that each feature file keeps next to its state, and delivers it to the handler. |
 | 5. [Execution](../crates/coneko-term/src/terminal/dispatch.rs) | `dispatch.rs` passes each command to its feature, which updates its own state (here the screen and cursor) and returns its output, a value that says what happened, such as a typed reply that writes itself or something to tell the host. The terminal writes the reply to the outlet for the PTY or turns the output into an `Event`. A cursor movement changes where the next character lands. |
 | 6. [Canvas](../src/renderer.ts) | The browser draws changed rows using system fonts. |
 
-The dependency order is `coneko-term-wasm → coneko-term → terminal-control-functions`. The leaf crate supplies protocol constants and types. It never sees terminal state. The Rust core has no browser dependency, so a native renderer such as one built on wgpu could use it, too. Inside the core, four modules sit directly under `src/`: `screen` (the screen every protocol shares), `protocols` (one module per protocol: `keyboard`, `mouse`, `paste`, `clipboard`, `dnd`, `file_transfer`, `notification`, `color`, `shell`, `graphics`, `text`, `modes`, `report` and `window`), `support` (the internals shared by the protocols: `support/vt` is the VT syntax, the parser, Base64 and helpers for CSI and OSC, and `support/work` counts the work of budgeted writes; `support` uses only itself, in tests too) and `terminal`. Each protocol keeps its command types, readers (`from_*`), writers (`write_*`), state and execution, and returns its output as values. The dependencies point one way, `support` ← `screen` ← `protocols` ← `terminal`: a protocol never uses `terminal` and never uses another protocol (values that two protocols share, such as the mouse-reporting modes `MouseProtocol` and `MouseEncoding`, live in `terminal-control-functions`). A protocol returns what happened in its own output type, and `terminal` (decoding, dispatch and the public methods of `Terminal`) combines the protocols, turns one protocol's output into another protocol's call, and does the side effects. Input from the host app (keys, mouse, paste, focus, the host's answers) takes the same path as bytes from the PTY: each public method of `Terminal` that changes something builds a command, and dispatch applies it to the protocols. Under `terminal/`, `decode` turns bytes into commands, `input` turns host input into commands, `dispatch` calls each protocol's `apply` and sends the output to the outlet or turns it into an `Event` (and does the conversions between protocols), `state` holds every protocol's state, `outbox` keeps the reply budget and the events, `pending` carries what is half written to the next write, `serialize` saves and restores the screen, `screen_ops` applies screen operations, and `budget` holds the test-only checks of budgeted writes. [`lib.rs`](../crates/coneko-term/src/lib.rs) is the table of contents of the public API: `screen` is `pub mod`, `protocols`, `support` and `terminal` are private, and the public protocol modules and `Terminal`, `Event`, `Modes` and `UnhandledReply` are re-exported from `terminal`, so public paths such as `coneko_term::clipboard` stay the same. `scripts/check-crate-deps.mjs` checks the direction.
+The dependency order is `coneko-term-wasm → coneko-term → terminal-control-functions`. The leaf crate supplies protocol constants and types. It never sees terminal state. The Rust core has no browser dependency, so a native renderer such as one built on wgpu could use it, too.
+
+## Inside the core
+
+Five modules sit directly under `crates/coneko-term/src/`. An arrow points from a module to the module it uses.
+
+```mermaid
+flowchart TB
+  wasm["coneko-term-wasm"]
+  subgraph core["coneko-term"]
+    lib["lib.rs<br/>public table of contents"]
+    terminal["terminal<br/>decode, dispatch, side effects"]
+    protocols["protocols<br/>keyboard, mouse, graphics, …<br/>never use each other"]
+    vt["vt<br/>VT syntax"]
+    screen["screen<br/>cells, cursor, scrollback"]
+    support["support<br/>base64, work count"]
+  end
+  tcf["terminal-control-functions<br/>values of the standards"]
+
+  wasm --> lib
+  lib --> terminal
+  lib --> screen
+  terminal --> protocols
+  protocols --> vt
+  protocols --> screen
+  vt --> support
+  screen --> support
+  core -.->|every layer| tcf
+```
+
+- `support`: tools that are useful outside terminals too (`base64`, and `work`, which counts the work of budgeted writes). It uses only itself, in tests too.
+- `vt`: the formats on the terminal's wire. `vt::parser` splits bytes into characters and control sequences, and `vt::osc` and `vt::sequence` are the helpers for OSC and CSI. It uses only `support` and itself, in tests too.
+- `screen`: the screen every protocol shares (cells, cursor, scrollback, the alternate screen, `screen::selection` and `screen::urls`). It uses only `support` and itself. `vt` and `screen` never use each other.
+- `protocols`: one module per protocol (`keyboard`, `mouse`, `paste`, `clipboard`, `dnd`, `file_transfer`, `notification`, `color`, `shell`, `graphics`, `text`, `modes`, `report` and `window`). Each keeps its command types, readers (`from_*`), writers (`write_*`), state and `apply`. A protocol uses `support`, `vt`, `screen` and itself, never `terminal` and never another protocol (values that two protocols share, such as the mouse-reporting modes `MouseProtocol` and `MouseEncoding`, live in `terminal-control-functions`).
+- `terminal`: the shell. It may use anything. It combines the protocols, turns one protocol's output into another protocol's call, and does the side effects.
+
+[`lib.rs`](../crates/coneko-term/src/lib.rs) is the table of contents of the public API: `screen` is `pub mod`; `protocols`, `support`, `terminal` and `vt` are private; and the public protocol modules and `Terminal`, `Event`, `Modes` and `UnhandledReply` are re-exported from `terminal`, so public paths such as `coneko_term::clipboard` stay the same. `scripts/check-crate-deps.mjs` checks the direction.
+
+Bytes from the PTY and input from the host app take the same path. Each public method of `Terminal` that changes something builds a command, and dispatch applies it to the protocols.
+
+```mermaid
+flowchart LR
+  pty(["PTY"])
+  app(["App"])
+  parser["vt::parser"]
+  subgraph term["terminal"]
+    decode["decode"]
+    input["input"]
+    dispatch["dispatch"]
+    effects["write replies,<br/>make Event"]
+  end
+  protocol["protocol<br/>apply"]
+  output["output value<br/>what happened,<br/>typed reply"]
+  ptyOut(["PTY"])
+  appOut(["App"])
+
+  pty -- "bytes" --> parser
+  parser --> decode
+  decode -- "Command" --> dispatch
+  app -- "keys, mouse,<br/>host answers" --> input
+  input -- "Input" --> dispatch
+  dispatch -- "apply(state, …, command)" --> protocol
+  protocol --> output
+  output --> effects
+  effects -- "replies" --> ptyOut
+  effects -- "Event" --> appOut
+```
+
+Under `terminal/`, `decode` turns bytes into commands, `input` turns host input (keys, mouse, paste, focus, the host's answers) into commands, `dispatch` calls each protocol's `apply` and sends the output to the outlet or turns it into an `Event` (and does the conversions between protocols), `state` holds every protocol's state, `outbox` keeps the reply budget and the events, `pending` carries what is half written to the next write, `serialize` saves and restores the screen, `screen_ops` applies screen operations, and `budget` holds the test-only checks of budgeted writes.
 
 `Command` describes incoming commands. It is internal to the core; `Terminal` is the public entry point. For outgoing data, the core calls the writers (`write_*`) of each feature to build replies, mouse reports or sequences for saving the screen. The host owns the PTY and transport. See [browser integration](browser.md) and [protocol support](protocol-support.md).
 

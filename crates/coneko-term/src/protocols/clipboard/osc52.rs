@@ -14,8 +14,9 @@ use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadRequest, ClipboardWrite, Output, Reply,
     MAX_WRITE_BYTES,
 };
-use crate::support::vt::osc::Terminator;
-use crate::support::vt::{base64, osc};
+use crate::support::base64;
+use crate::vt::osc;
+use crate::vt::osc::Terminator;
 
 /// OSC 52 の中身（`Pc ; Pd`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +48,7 @@ impl<'a> Selection<'a> {
 pub enum SelectionData<'a> {
     /// `?`。読み取りの頼み。
     Query,
-    /// 書き込むデータ（base64 のまま。[`crate::support::vt::base64::decode_unpadded`] で戻す）。
+    /// 書き込むデータ（base64 のまま。[`crate::support::base64::decode_unpadded`] で戻す）。
     Write(&'a [u8]),
 }
 
