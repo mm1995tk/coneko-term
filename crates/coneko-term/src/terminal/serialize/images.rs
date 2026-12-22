@@ -4,9 +4,9 @@ use std::collections::HashSet;
 
 use super::{num, Out};
 use crate::codec::command::graphics::{self, Format};
-use crate::codec::command::screen::cursor::{self, RestoreMotion};
 use crate::graphics::{Graphics, Image, ImageFormat, Placement};
 use crate::screen::{Line, Screen};
+use crate::terminal::screen_ops::cursor::{self, RestoreMotion};
 
 /// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの
 /// 約 4/3 倍）で数える。

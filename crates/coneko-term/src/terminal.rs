@@ -86,7 +86,8 @@ mod modes;
 mod outbox;
 mod pending;
 mod report;
-mod screen_ops;
+// #318 の途中: 残った codec のテストが命令の型を使う
+pub(crate) mod screen_ops;
 mod serialize;
 mod shell;
 mod state;

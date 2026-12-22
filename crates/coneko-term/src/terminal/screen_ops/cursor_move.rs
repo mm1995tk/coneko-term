@@ -6,7 +6,7 @@
 //! 決まった移動先を画面に書くだけで、移動先は決めない。
 //! 折り返し待ちは、移動先へ動かすと必ず解ける（[`Screen::set_cursor`]・[`Screen::carriage_return`]）。
 
-use crate::codec::command::screen::cursor::Motion;
+use super::cursor::Motion;
 use crate::screen::Screen;
 
 /// 移動先の計算が読む画面の情報とモード。
@@ -76,7 +76,7 @@ fn down(y: usize, n: usize, limits: Limits) -> usize {
 /// 移動の命令の移動先。タブ位置が要る CHT・CBT は、ここでは決められないので `None`。
 /// 右端・下端を越える分は、画面が収める（[`Screen::set_cursor`]）。
 pub(in crate::terminal) fn destination(motion: Motion, from: Pos, limits: Limits) -> Option<Dest> {
-    // 数と位置は 1 以上（コーデックが省略値を当てている）
+    // 数と位置は 1 以上（読み取りが省略値を当てている）
     let count = |n: u32| n as usize;
     let at = |x: usize, y: usize| Dest {
         pos: Pos { x, y },
