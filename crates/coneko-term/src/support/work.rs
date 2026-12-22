@@ -13,8 +13,8 @@
 //! - 状態の大きさに比例する繰り返し（画像と配置の一覧・追加のカーソル・タブ位置など）: その場で、
 //!   なめた要素の数から足す。
 //!
-//! 画面（`Screen` と `Buffer`）と画像（`Graphics`）は「まだ回収していない量」を持ち、書き込みの
-//! 繰り返しが 1 歩ごとに取り出す。
+//! 画面（`Screen` と `Buffer`）は「まだ回収していない量」を持ち、書き込みの繰り返しが 1 歩ごとに取り出す。
+//! 画像（`Graphics`）は、命令 1 つの実行で使った量を出力に入れて返し、端末が計器に足す。
 //!
 //! 計器（[`WorkMeter`]）は、書き込み 1 回（[`crate::Terminal::write_budgeted`] か [`crate::Terminal::write`]）で
 //! 使った仕事量を足し、予算に届いたかを見る。自動応答に使えるバイト数（返答の残り枠）は別の量で、端末の
@@ -49,6 +49,8 @@ pub(crate) fn cells(n: usize) -> usize {
 #[derive(Debug, Default)]
 pub(crate) struct WorkMeter {
     spent: u64,
+    /// 書き込みの外（呼ぶ側の API）で使った量。次の書き込みの 1 歩目のあとに数える（[`WorkMeter::carry`]）。
+    carried: u64,
 }
 
 impl WorkMeter {
@@ -65,6 +67,18 @@ impl WorkMeter {
     /// 回収した量 `n` を足す。あふれず、上限で止まる。
     pub(crate) fn add(&mut self, n: u64) {
         self.spent = self.spent.saturating_add(n);
+    }
+
+    /// 書き込みの外で使った量 `n` を取っておく。画面の「まだ回収していない量」と同じく、次の書き込みの
+    /// 1 歩目のあとに [`WorkMeter::collect_carried`] で数える。あふれず、上限で止まる。
+    pub(crate) fn carry(&mut self, n: u64) {
+        self.carried = self.carried.saturating_add(n);
+    }
+
+    /// 取っておいた量を、今の書き込みで使った量に足す。
+    pub(crate) fn collect_carried(&mut self) {
+        let n = std::mem::take(&mut self.carried);
+        self.add(n);
     }
 
     /// 予算に届いたか。`budget` が `None`（予算なし）なら、いつも偽。
@@ -109,5 +123,17 @@ mod tests {
         m.charge(5);
         m.start();
         assert_eq!(m.spent(), 0);
+    }
+
+    #[test]
+    fn carried_work_survives_start_and_is_counted_once_when_collected() {
+        let mut m = WorkMeter::default();
+        m.carry(3);
+        m.start();
+        assert_eq!(m.spent(), 0);
+        m.collect_carried();
+        assert_eq!(m.spent(), 3);
+        m.collect_carried();
+        assert_eq!(m.spent(), 3);
     }
 }

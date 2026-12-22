@@ -22,8 +22,8 @@
 //!
 //! # 置く（配置）
 //!
-//! 配置（[`Placement`]）は、画像のどの部分を、どのセルから何セルぶんの大きさで、どの `z` で
-//! 置くかを表す。画面の行（`Line`）に付けて持つ。行が動けば配置も動き（スクロール、IL・DL、
+//! 配置（[`crate::screen::Placement`]）は、画像のどの部分を、どのセルから何セルぶんの大きさで、どの `z` で
+//! 置くかを表す。型は画面の側にあり、画面の行（`Line`）に付けて持つ。ここは、どこに置くかを決めて配置を作る。行が動けば配置も動き（スクロール、IL・DL、
 //! スクロールバックへの押し出し）、行が捨てられれば配置も消える。主画面と代替画面は別々に持つ
 //! （代替画面に入ると空から始まり、出ると捨てる）。画像のデータ自体は 1 つの表で共有する。
 //! 配置は [`crate::Terminal::placements`] で読む。
@@ -56,7 +56,7 @@
 //! `U=1` の `a=p`（`a=T` でもよい）は、画面に置かず、仮の配置（`c` x `r` セルの枠）として持つ。
 //! カーソルは動かない。[`PLACEHOLDER`] の字（前景色が画像の ID、下線の色が配置の番号、結合文字が行・列・
 //! ID の上位 8 ビット）は、ふつうの字としてセルに持ち、[`crate::Terminal::placements`] が読むたびに、
-//! 画像の該当する部分を描く配置（[`Placement::dest_size`] つき）にして返す。結合文字を省いたとき
+//! 画像の該当する部分を描く配置（[`crate::screen::Placement::dest_size`] つき）にして返す。結合文字を省いたとき
 //! の推し量りは、仕様の 3 つの規則を左から順に当てる。画像は枠に縦横比を保って収め、中央に置く。
 //! 仮の配置は、同じ画像の同じ番号で置き直すと置き換わる。`d=i`・`d=n`（と大文字）で消え、画像が
 //! 消えても消える。ほかの `d=` は触らない。
@@ -88,6 +88,7 @@ pub use animation::{Animation, FrameBase, FrameOp, PlayState, DEFAULT_GAP, MAX_F
 pub use placeholder::PLACEHOLDER;
 pub(crate) use protocol::Output;
 
+use crate::screen::Placement;
 use place::Effect;
 use std::collections::{HashMap, VecDeque};
 
@@ -165,47 +166,13 @@ pub(crate) struct Graphics {
     effects: Vec<Effect>,
     /// 仮の配置（`U=1`）。画面には置かず、Unicode placeholder が引く。
     virtuals: Vec<Placement>,
-    /// まだ回収していない仕事量（[`crate::support::work`]）。
+    /// 今の呼び出し（[`Graphics::execute`]・[`Graphics::set_quota`]）で使った仕事量（[`crate::support::work`]）。
+    /// 呼び出しの終わりに取り出して返すので、呼び出しの間は 0。
     work: u64,
 }
 
 /// セルの大きさの既定（画素。幅, 高さ）。
 pub const DEFAULT_CELL_SIZE: (u32, u32) = (10, 20);
-
-/// 画像の置き方（配置）。位置は、持っている行と `col` で決まる。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Placement {
-    /// 置く画像の ID。
-    pub image_id: u32,
-    /// 配置の番号（`p=`）。0 は番号が無い。
-    pub placement_id: u32,
-    /// 左上のセルの列（0 始まり）。
-    pub col: usize,
-    /// 元の画像の使う部分の左端（画素）。
-    pub src_x: u32,
-    /// 元の画像の使う部分の上端（画素）。
-    pub src_y: u32,
-    /// 元の画像の使う部分の幅（画素）。0 は右端まで（画像の大きさが分からないときだけ）。
-    pub src_w: u32,
-    /// 元の画像の使う部分の高さ（画素）。0 は下端まで（画像の大きさが分からないときだけ）。
-    pub src_h: u32,
-    /// 左上のセルの中でのずれ、横（画素）。セルの幅より小さい。
-    pub offset_x: u32,
-    /// 左上のセルの中でのずれ、縦（画素）。セルの高さより小さい。
-    pub offset_y: u32,
-    /// 使うセルの列数（1 以上）。
-    pub cols: u32,
-    /// 使うセルの行数（1 以上）。
-    pub rows: u32,
-    /// 重ねる順（`z=`）。負の値は字の下に描く。
-    pub z: i32,
-    /// `c` も `r` も無く、元の部分を拡大も縮小もせず（画素のまま）置くか。そうでなければ、
-    /// `cols` x `rows` のセルいっぱいに引き伸ばして描く。
-    pub native_size: bool,
-    /// 画素で決めた描く大きさ（幅, 高さ）。Unicode placeholder の配置が使う。`None` は
-    /// `native_size` と `cols` x `rows` で決める。
-    pub dest_size: Option<(u32, u32)>,
-}
 
 /// 画面に置いてある配置と、その位置。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,8 +206,8 @@ impl Default for Graphics {
 }
 
 impl Graphics {
-    /// まだ回収していない仕事量を取り出して 0 に戻す。
-    pub(crate) fn take_work(&mut self) -> u64 {
+    /// 今の呼び出しで使った仕事量を取り出して 0 に戻す。
+    fn take_work(&mut self) -> u64 {
         std::mem::take(&mut self.work)
     }
 
@@ -334,9 +301,11 @@ impl Graphics {
         std::mem::take(&mut self.effects)
     }
 
-    pub(crate) fn set_quota(&mut self, quota: usize) {
+    /// 上限を変える。超えている分は、古い画像から捨てる。使った仕事量を返す。
+    pub(crate) fn set_quota(&mut self, quota: usize) -> u64 {
         self.quota = quota;
         self.evict_to(quota);
+        self.take_work()
     }
 
     /// 全部捨てる。分割送信の途中も捨てる。

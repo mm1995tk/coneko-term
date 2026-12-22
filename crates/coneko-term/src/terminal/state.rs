@@ -183,10 +183,10 @@ impl State {
         self.work.charge(n);
     }
 
-    /// 画面と画像の側が溜めた仕事量を回収して、今の書き込みで使った量に足す。
+    /// 画面が溜めた仕事量と、書き込みの外で使って取っておいた量を回収して、今の書き込みで使った量に足す。
     pub(super) fn collect_work(&mut self) {
         self.work.add(self.screen.take_work());
-        self.work.add(self.graphics.take_work());
+        self.work.collect_carried();
     }
 
     /// 字を書く処理に、画面・シェルの入力の状態・直前の字だけを貸す（持ち越しの字を書くとき）。

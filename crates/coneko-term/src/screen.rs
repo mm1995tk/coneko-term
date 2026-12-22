@@ -8,16 +8,17 @@
 //! 左右のマージン（DECSLRM）は持たない。xterm.js 6.0.0 が対応していないため。
 //!
 //! 画面を読む道具は子のモジュールに置く。選択の範囲と選んだ字の取り出しは [`selection`]、URL の検出は [`urls`]。
+//! 画像の配置（[`Placement`]。セルに錨を下ろした画像の置き方）を行と一緒に持つ操作は `placement` に置く。
 
 mod buffer;
 mod cell;
 mod extra_cursors;
+mod placement;
 pub mod selection;
 pub mod urls;
 
 use unicode_width::UnicodeWidthChar;
 
-use crate::protocols::graphics::Placement;
 use crate::support::work;
 pub(crate) use buffer::{Buffer, Feed};
 pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
@@ -27,6 +28,7 @@ pub use cell::{
 // 字の大きさ（OSC 66）の `s` の最大。端末の OSC 66 の読み取りも使う
 pub(crate) use cell::MAX_SCALE;
 pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, MAX_EXTRA_CURSORS};
+pub use placement::Placement;
 
 /// スクロールバックの既定の行数。
 pub const DEFAULT_SCROLLBACK: usize = 5000;
@@ -594,26 +596,7 @@ impl Screen {
         b.cursor.pending_wrap = false;
     }
 
-    // ---- 画像の配置 ----
-
-    /// 今の画面（主画面か代替画面）にある配置と、その位置。上の行から順に。
-    /// 行は、見えている画面の一番上を 0 とし、スクロールバックの中は負。
-    pub fn placements(&self) -> Vec<(i64, &Placement)> {
-        let b = self.buf();
-        let base = b.scrollback_len() as i64;
-        let mut blanks = b.blank_counter();
-        let mut out = Vec::new();
-        for (i, line) in b.lines.iter().enumerate() {
-            if line.placements.is_empty() {
-                continue;
-            }
-            let row = (i + blanks.before(i)) as i64 - base;
-            for p in &line.placements {
-                out.push((row, p));
-            }
-        }
-        out
-    }
+    // ---- 画面を読む ----
 
     /// 今の画面の行のセルと、その行（見えている画面の一番上を 0 とし、スクロールバックの中は負）。
     pub(crate) fn rows_with_index(&self) -> impl Iterator<Item = (i64, &[Cell])> {
@@ -625,55 +608,6 @@ impl Screen {
             .iter()
             .enumerate()
             .map(move |(i, l)| ((i + blanks.before(i)) as i64 - base, l.cells()))
-    }
-
-    /// カーソルの行に配置を足す。位置の列は `p.col`。
-    pub(crate) fn add_placement(&mut self, p: Placement) {
-        let y = self.buf().cursor.y;
-        self.buf_mut().add_placement(y, p);
-    }
-
-    /// 今の画面の配置のうち、`keep` が偽を返したものを捨てる。捨てた配置の画像の ID を返す。
-    pub(crate) fn retain_placements(
-        &mut self,
-        keep: impl FnMut(i64, &Placement) -> bool,
-    ) -> Vec<u32> {
-        self.buf_mut().retain_placements(keep)
-    }
-
-    /// 画像が捨てられたので、その配置を主画面と代替画面の両方から消す。
-    pub(crate) fn drop_image_placements(&mut self, ids: &[u32]) {
-        // 配置 1 つごとに `ids` を探す
-        let mut seen = 0usize;
-        let mut keep = |_: i64, p: &Placement| {
-            seen += 1;
-            !ids.contains(&p.image_id)
-        };
-        self.primary.retain_placements(&mut keep);
-        self.alt.retain_placements(&mut keep);
-        self.charge(work::cells(seen.saturating_mul(ids.len())));
-    }
-
-    /// この画像の配置が主画面か代替画面にあるか。
-    pub(crate) fn image_is_placed(&mut self, id: u32) -> bool {
-        // 両方の画面の全部の行と配置を見る
-        for b in [&mut self.primary, &mut self.alt] {
-            b.charge_cells(b.lines.len());
-            b.charge_cells(b.placements_bound());
-        }
-        let has = |b: &Buffer| {
-            b.lines
-                .iter()
-                .any(|l| l.placements.iter().any(|p| p.image_id == id))
-        };
-        has(&self.primary) || has(&self.alt)
-    }
-
-    /// 見えている画面の配置をすべて消す。
-    pub(crate) fn clear_visible_placements(&mut self) {
-        let rows = self.rows() as i64;
-        self.buf_mut()
-            .retain_placements(|row, p| !(row + i64::from(p.rows) > 0 && row < rows));
     }
 
     // ---- 代替画面 ----

@@ -44,12 +44,11 @@ const CORE = "crates/coneko-term";
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは見ない（テストは命令をまとめる Decoder などを使ってよい）。
 // src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 4 つだけ）。
 // 依存の向きは support ← screen ← protocols ← terminal。
-// screen が protocols を使うのは、画像の配置の型（protocols::graphics::Placement）だけ。配置の型を screen に移すまでの間（計画の 4 本目で直す）。
 const MODULE_RULES = [
   // 下回り（VT の構文・仕事量の数え方と計器）: 端末の機能と本体のモジュールを使わない。外部規格の定義は使ってよい
   { module: "support", mayUse: ["support"], allowed: "support だけ" },
   // 画面: 全部のプロトコルが共有する状態。端末の本体は使わない
-  { module: "screen", mayUse: ["support", "screen", "protocols"], allowed: "support と protocols（画像の配置の型）だけ" },
+  { module: "screen", mayUse: ["support", "screen"], allowed: "support・screen だけ" },
   // プロトコル: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない
   { module: "protocols", mayUse: ["support", "screen", "protocols"], allowed: "support・screen・protocols だけ" },
   // 端末の本体: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ

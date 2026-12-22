@@ -390,16 +390,22 @@ pub(crate) struct Output {
     /// 配置のあとのカーソルの行送りのうち、その場で終わらなかった分。呼ぶ側が 1 歩ずつ送る
     /// （[`Screen::feed_step`]）。
     pub(crate) feed: Option<Feed>,
+    /// 画像の側で使った仕事量（[`crate::support::work`]）。画面の分は画面が溜める。
+    pub(crate) work: u64,
 }
 
 impl Graphics {
     /// APC `G` の命令 1 つを実行する。画像の表を書き、命令が頼んだ仕事（置く・消す）を画面に当て、
-    /// 返事と残った行送りを返す。仕事量は画像の側に溜め（[`Graphics::take_work`]）、画面の分は画面が溜める。
+    /// 返事と残った行送りと、画像の側で使った仕事量を返す。画面の分の仕事量は画面が溜める。
     pub(crate) fn execute(&mut self, apc: Command<'_>, screen: &mut Screen) -> Output {
         let mut reply = Vec::new();
         self.command(apc, &mut reply);
         let feed = self.apply_effects(screen);
-        Output { reply, feed }
+        Output {
+            reply,
+            feed,
+            work: self.take_work(),
+        }
     }
 
     /// APC `G` の命令 1 つを処理する。返事は `out` に入れる。分割送信の続きの塊か、どの動作かだけを決める。

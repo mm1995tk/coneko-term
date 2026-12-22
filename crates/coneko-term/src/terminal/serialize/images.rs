@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use super::{num, Out};
 use crate::protocols::graphics::restore;
-use crate::protocols::graphics::{Graphics, Image, ImageFormat, Placement};
-use crate::screen::{Line, Screen};
+use crate::protocols::graphics::{Graphics, Image, ImageFormat};
+use crate::screen::{Line, Placement, Screen};
 use crate::terminal::screen_ops::cursor::{self, RestoreMotion};
 use terminal_control_functions::kitty::graphics::Format;
 
@@ -161,7 +161,7 @@ mod tests {
     use crate::terminal::*;
 
     /// 両方の画面の配置（画面の別、行、配置）。
-    fn all_placements(t: &Terminal) -> Vec<(bool, i64, crate::protocols::graphics::Placement)> {
+    fn all_placements(t: &Terminal) -> Vec<(bool, i64, crate::screen::Placement)> {
         let (p, a) = t.screen().buffers();
         let mut out = Vec::new();
         for (alt, buf) in [(false, p), (true, a)] {
