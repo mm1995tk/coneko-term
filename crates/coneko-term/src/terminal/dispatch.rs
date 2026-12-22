@@ -1,5 +1,10 @@
-//! 振り分け。命令の読み取り（`super::decode::Decoder`）が分けた命令を 1 つずつ受け取り、命令の
-//! 種類ごとに、読み書きする状態の項目だけを借りて個別の操作を呼ぶ。命令はためず、その場で実行する。
+//! 振り分け。PTY からの命令（命令の読み取り `super::decode::Decoder` が分けた `Command`）と、アプリからの入力の
+//! 命令（[`Input`]、`input.rs`）を 1 つずつ受け取り、命令の種類ごとに、読み書きする状態の項目だけを借りて機能の
+//! 実行（`apply` など）を呼ぶ。返った出力を出口に入れ、[`super::Event`] にし、ある機能の出力をほかの機能の呼び出しに
+//! 変える（代替画面のホイールを矢印キーにするなど）。機能の決め事は機能が持ち、ここは当てて流すだけ。命令はためず、
+//! その場で実行する。
+//!
+//! # PTY からの命令（[`Handler::command`]）
 //!
 //! 腕は次の 3 種類にそろえる。
 //!
@@ -31,21 +36,37 @@
 //! `work::DISPATCH` を足し、画面と仕事量だけを渡して [`erase::erase`] を呼ぶ → `erase_plan::in_line` が
 //! 範囲と順序を決める → `erase_plan::apply` が画面を消す → 消したセルの分を画面が数え、書き込みの
 //! 繰り返しが回収する。
+//!
+//! # アプリからの入力（`Terminal::input`）
+//!
+//! [`super::Terminal`] の公開のメソッドが作った [`Input`] を当てる。仕事量は足さない（書き込みの外なので、画面と
+//! 画像の側が数えた分は次の書き込みで回収する）。PTY への出力は返答の残り枠を通さずに出口へ入れる
+//! （[`super::outbox::Outbox::send`]）。公開のメソッドが返す値は [`Outcome`] で返す。字の書き込みの経路
+//! （[`Handler::command`]）とは別の関数にしてあり、PTY からの命令はこちらを通らない。
 
-use super::decode::{Command, Handler, Raw};
-use super::desktop;
+use super::decode::{Command, Decoder, Handler, Raw};
+use super::input::Input;
+use super::outbox::Outbox;
 use super::pending::Pending;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
-use super::state::{self, forward_osc, push_program_status, sink, State};
-use super::transfer;
+use super::state::{self, forward_osc, push_dnd_events, push_program_status, sink, Sink, State};
+use super::{Event, Terminal};
+use crate::protocols::clipboard::{self, Clipboard};
 use crate::protocols::color::{self, stack::Syntax};
-use crate::protocols::keyboard;
+use crate::protocols::dnd::{self, Dnd};
+use crate::protocols::file_transfer::{self, FileTransfer};
+use crate::protocols::graphics::{self, protocol as graphics_protocol};
+use crate::protocols::keyboard::{self, write_legacy, Key, KeyEncoding, KeyEvent, LegacyOptions};
 use crate::protocols::modes::{self, Output as ModeOutput};
+use crate::protocols::mouse::{self, AltScroll, ScrollDir, WheelAction};
+use crate::protocols::notification::{self, Notifications};
+use crate::protocols::paste;
 use crate::protocols::report;
 use crate::protocols::shell::program_status::{self, Output as ProgramStatusOutput};
 use crate::protocols::shell::prompt::{self, Command as Prompt};
 use crate::protocols::text::text_sizing::{self, Parsed};
 use crate::protocols::text::{print, sgr};
+use crate::protocols::window::title;
 use crate::support::work;
 
 /// OSC 133 の番号。
@@ -194,17 +215,17 @@ impl Handler for State {
             }
             Command::Clipboard(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    transfer::clipboard_osc(&mut self.clipboard, sink!(self), c);
+                    clipboard_osc(&mut self.clipboard, sink!(self), c);
                 }
             }
             Command::Notification(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    desktop::notification_osc(&mut self.notifications, &mut self.outbox, c);
+                    notification_osc(&mut self.notifications, &mut self.outbox, c);
                 }
             }
             Command::Title(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    desktop::title_osc(&mut self.outbox, c);
+                    title_osc(&mut self.outbox, c);
                 }
             }
             Command::PointerShape(c) => {
@@ -243,12 +264,12 @@ impl Handler for State {
             }
             Command::DragAndDrop(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    transfer::dnd_osc(&mut self.dnd, sink!(self), c);
+                    dnd_osc(&mut self.dnd, sink!(self), c);
                 }
             }
             Command::FileTransfer(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    transfer::file_transfer_osc(&mut self.file_transfer, &mut self.outbox, c);
+                    file_transfer_osc(&mut self.file_transfer, &mut self.outbox, c);
                 }
             }
 
@@ -302,6 +323,21 @@ impl State {
         modes::mode_status(&self.screen, &self.modes, mode)
     }
 
+    /// kitty graphics の命令（APC `G`）。画像の側に実行させ、仕事量を計器に足し、返事を出口に入れ、
+    /// 残った行送りを持ち越す。
+    fn graphics_command(&mut self, command: graphics_protocol::Command<'_>) {
+        let graphics::Output { reply, feed, work } =
+            self.graphics.execute(command, &mut self.screen);
+        self.work.add(work);
+        if !reply.is_empty() {
+            sink!(self).reply_bytes(&reply);
+        }
+        if let Some(feed) = feed {
+            debug_assert!(self.pending.is_none());
+            self.pending = Some(Pending::Feed(feed));
+        }
+    }
+
     /// OSC の命令の入口。シーケンス 1 回分と中身の長さ `len` の分の仕事量を足し、呼ぶ側が番号 `number` を
     /// 登録していれば `text` を転送して偽を返す。偽なら、命令の操作は呼ばない。
     #[inline(always)]
@@ -319,4 +355,497 @@ fn decimal_len(mut n: u32) -> usize {
         len += 1;
     }
     len
+}
+
+// ---- PTY からの命令の、機能ごとの出口 ----
+
+/// OSC 52・5522。そろった書き込みと読み取りの頼みはイベントにし、ターミナル自身の返事は返答の残り枠を通す。
+/// 分けて送られた 5522 の書き込みをまとめて戻した長さは、機能が仕事量に足す。
+fn clipboard_osc(state: &mut Clipboard, mut sink: Sink<'_>, command: clipboard::Command<'_>) {
+    match clipboard::apply(state, sink.work, command) {
+        Some(clipboard::Output::Write(w)) => sink.push_event(Event::ClipboardWrite(w)),
+        Some(clipboard::Output::Read {
+            id,
+            location,
+            request,
+        }) => sink.push_event(Event::ClipboardRead {
+            id,
+            location,
+            request,
+        }),
+        Some(clipboard::Output::Reply(reply)) => sink.reply_with(|out| reply.write(out)),
+        None => {}
+    }
+}
+
+/// OSC 72。出たイベントをイベントの列へ入れ、PTY からの入力で出た返事（問い合わせの返事・断り）は、
+/// 返答の残り枠を通す。
+fn dnd_osc(state: &mut Dnd, mut sink: Sink<'_>, command: dnd::Command<'_>) {
+    let dnd::Output { reply, events } = dnd::apply(state, command);
+    push_dnd_events(sink.outbox, events);
+    if let Some(reply) = reply {
+        sink.reply_with(|out| reply.write(out));
+    }
+}
+
+/// OSC 5113。クライアントの命令をイベントにする。PTY からの命令には返事を出さない（返事は
+/// アプリからの入力 [`Input::FileTransfer`] から出る）。
+fn file_transfer_osc(
+    state: &mut FileTransfer,
+    outbox: &mut Outbox,
+    command: file_transfer::Command<'_>,
+) {
+    if let Some(ev) = state.apply(command) {
+        outbox.push_event(Event::FileTransfer(Box::new(ev)));
+    }
+}
+
+/// OSC 0・1・2。変わった名前を、アイコンの名前・窓の題名の順にイベントにする。
+fn title_osc(outbox: &mut Outbox, command: title::Command<'_>) {
+    let Some(changed) = title::apply(command) else {
+        return;
+    };
+    if let Some(name) = changed.icon_name {
+        outbox.push_event(Event::IconName(name));
+    }
+    if let Some(name) = changed.window_title {
+        outbox.push_event(Event::Title(name));
+    }
+}
+
+/// OSC 99。通知の組み立ての結果（そろった通知と、閉じる・問い合わせの頼み）をイベントにする。
+fn notification_osc(
+    notifications: &mut Notifications,
+    outbox: &mut Outbox,
+    command: notification::Command<'_>,
+) {
+    let ev = match notifications.apply(command) {
+        Some(notification::Output::Notification(n)) => Event::Notification(n),
+        Some(notification::Output::Close(id)) => Event::NotificationClose { id },
+        Some(notification::Output::Query(id)) => Event::NotificationQuery { id },
+        Some(notification::Output::Alive(id)) => Event::NotificationAlive { id },
+        None => return,
+    };
+    outbox.push_event(ev);
+}
+
+// ---- アプリからの入力 ----
+
+/// アプリからの入力を当てた結果のうち、公開のメソッドが返すもの。どの入力がどれを返すかは決まっていて、
+/// 公開のメソッドは自分の入力が返すものを取り出す（[`Outcome::sent`] など）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Outcome {
+    /// 返すものが無い。
+    Nothing,
+    /// 出口に何か入れたか（マウス・貼り付け・drag and drop）。
+    Sent(bool),
+    /// キー入力の書き方。
+    Key(KeyEncoding),
+    /// ホイールの扱い。
+    Wheel(WheelAction),
+    /// アニメーションが次のコマへ進んだか。
+    Stepped(bool),
+}
+
+impl Outcome {
+    /// 出口に何か入れたか。
+    pub(super) fn sent(self) -> bool {
+        matches!(self, Outcome::Sent(true))
+    }
+
+    /// キー入力の書き方。
+    pub(super) fn key(self) -> KeyEncoding {
+        match self {
+            Outcome::Key(encoding) => encoding,
+            _ => KeyEncoding::None,
+        }
+    }
+
+    /// ホイールの扱い。
+    pub(super) fn wheel(self) -> WheelAction {
+        match self {
+            Outcome::Wheel(action) => action,
+            _ => WheelAction::None,
+        }
+    }
+
+    /// アニメーションが進んだか。
+    pub(super) fn stepped(self) -> bool {
+        matches!(self, Outcome::Stepped(true))
+    }
+}
+
+impl Terminal {
+    /// アプリからの入力を 1 つ当てる。機能に渡し、返った出力を出口（返答の残り枠は通さない）とイベントに入れる。
+    pub(super) fn input(&mut self, input: Input<'_>) -> Outcome {
+        let state = &mut self.state;
+        match input {
+            Input::Key(event) => {
+                let modes = state.key_modes();
+                Outcome::Key(
+                    state
+                        .outbox
+                        .send_with(|out| keyboard::encode(out, event, modes)),
+                )
+            }
+            Input::Mouse(event) => {
+                let m = &state.modes;
+                let report = self
+                    .mouse_reporter
+                    .report(m.mouse_protocol, m.mouse_encoding, event);
+                Outcome::Sent(send(&mut state.outbox, report, |r, out| r.write(out)))
+            }
+            Input::MouseLeave => {
+                let m = &state.modes;
+                let report = self
+                    .mouse_reporter
+                    .report_leave(m.mouse_protocol, m.mouse_encoding);
+                Outcome::Sent(send(&mut state.outbox, report, |r, out| r.write(out)))
+            }
+            Input::Wheel { event, count } => {
+                let m = &state.modes;
+                let wheel = self.mouse_reporter.wheel(
+                    m.mouse_protocol,
+                    m.mouse_encoding,
+                    state.screen.is_alt_screen(),
+                    event,
+                    count,
+                );
+                match wheel {
+                    mouse::Wheel::Report(Some(report), count) => {
+                        for _ in 0..count {
+                            state.outbox.send_with(|out| report.write(out));
+                        }
+                    }
+                    // 代替画面のホイールは、矢印キーとしてキー入力の形で書く
+                    mouse::Wheel::AltScroll(scroll) => {
+                        let application_cursor_keys = m.application_cursor_keys;
+                        state.outbox.send_with(|out| {
+                            write_alt_scroll(out, scroll, application_cursor_keys)
+                        });
+                    }
+                    mouse::Wheel::Report(None, _) | mouse::Wheel::Ignored(_) => {}
+                }
+                Outcome::Wheel(wheel.action())
+            }
+            Input::Paste(text) => {
+                let pasted = paste::apply(state.modes.bracketed_paste, text);
+                Outcome::Sent(send(&mut state.outbox, pasted, |p, out| p.write(out)))
+            }
+            Input::Bytes(bytes) => {
+                state.outbox.send(bytes);
+                Outcome::Nothing
+            }
+            Input::Focus(focused) => {
+                if focused {
+                    state.drop_finished_program_status();
+                }
+                if state.modes.send_focus {
+                    state
+                        .outbox
+                        .send(if focused { b"\x1b[I" } else { b"\x1b[O" });
+                }
+                Outcome::Nothing
+            }
+            Input::Resize { rows, cols } => {
+                state.screen.resize(rows, cols);
+                Outcome::Nothing
+            }
+            Input::Reset => {
+                self.decoder = Decoder::new();
+                state.full_reset();
+                self.mouse_reporter = Default::default();
+                Outcome::Nothing
+            }
+            Input::RegisterOsc(ident) => {
+                if !state.osc_handlers.contains(&ident) {
+                    state.osc_handlers.push(ident);
+                }
+                Outcome::Nothing
+            }
+            Input::UnregisterOsc(ident) => {
+                state.osc_handlers.retain(|&i| i != ident);
+                Outcome::Nothing
+            }
+            Input::Theme(theme) => {
+                state.colours.set_theme(theme);
+                Outcome::Nothing
+            }
+            Input::ProgramExited => {
+                state.drop_running_program_status();
+                Outcome::Nothing
+            }
+            Input::KeyPressed => {
+                state.drop_finished_program_status();
+                Outcome::Nothing
+            }
+            Input::ImageQuota(bytes) => {
+                // 書き込みの外なので、画像の側の仕事量は、画面の分と同じく次の書き込みで数える
+                let work = state.graphics.set_quota(bytes);
+                state.work.carry(work);
+                state.graphics.drop_removed(&mut state.screen);
+                Outcome::Nothing
+            }
+            Input::CellSize { width, height } => {
+                state.graphics.set_cell_size(width, height);
+                Outcome::Nothing
+            }
+            Input::AnimationStep(id) => Outcome::Stepped(state.graphics.step_animation(id)),
+            Input::Clipboard(answer) => {
+                let reply = state.clipboard.answer(answer);
+                send(&mut state.outbox, reply, |r, out| r.write(out));
+                Outcome::Nothing
+            }
+            Input::Dnd(answer) => {
+                let packet = state.dnd.answer(answer);
+                Outcome::Sent(send(&mut state.outbox, packet, |p, out| p.write(out)))
+            }
+            Input::FileTransfer(reply) => {
+                // quiet に従って省くかは、機能の状態が決める
+                let reply = state.file_transfer.reply(reply);
+                send(&mut state.outbox, reply, |r, out| r.write(out));
+                Outcome::Nothing
+            }
+            Input::Notification(reply) => {
+                state.outbox.send_with(|out| reply.write(out));
+                Outcome::Nothing
+            }
+            // 既定の応答は、機能の答えの命令に変えて当てる
+            Input::Decline(event) => {
+                if let Some(reply) = event.unhandled_reply() {
+                    self.input(reply.input());
+                }
+                Outcome::Nothing
+            }
+            Input::Unhandled(reply) => {
+                self.input(reply.input());
+                Outcome::Nothing
+            }
+        }
+    }
+}
+
+/// 書き方を持つ値（あれば）を、返答の残り枠を通さずに出口へ入れる。入れたかを返す。
+fn send<T>(outbox: &mut Outbox, value: Option<T>, write: impl FnOnce(&T, &mut Vec<u8>)) -> bool {
+    let Some(value) = value else {
+        return false;
+    };
+    outbox.send_with(|out| write(&value, out));
+    true
+}
+
+/// 代替画面のホイール（[`AltScroll`]）を、上か下の矢印キーを数の分だけ続けて `out` の後ろに書く。
+/// DECCKM（`application_cursor_keys`）に従い、従来の形式（`CSI A`・`SS3 A`）で書く。kitty keyboard protocol の
+/// フラグは見ない（ホイールの出力は、フラグを積んでも変わらない）。キーを 1 つ書き、残りはその写しを並べる。
+/// マウス（[`mouse`]）の出力を、キー入力（[`keyboard`]）の書き方で書く、機能をまたぐ変換。
+fn write_alt_scroll(
+    out: &mut Vec<u8>,
+    AltScroll(dir, count): AltScroll,
+    application_cursor_keys: bool,
+) {
+    let key = match dir {
+        ScrollDir::Up => Key::Up,
+        ScrollDir::Down => Key::Down,
+    };
+    let options = LegacyOptions {
+        application_cursor_keys,
+    };
+    let start = out.len();
+    write_legacy(out, &KeyEvent::press(key), options);
+    let end = out.len();
+    for _ in 1..count {
+        out.extend_from_within(start..end);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! kitty のキーボードのフラグの命令（積む・降ろす・置き換え・問い合わせ・画面ごとの持ち方・積める数の上限）を、
+    //! 端末への書き込みから通すテスト。
+
+    use crate::protocols::keyboard::flags::MAX_DEPTH as KEYBOARD_STACK_DEPTH;
+    use crate::terminal::*;
+
+    fn term() -> Terminal {
+        Terminal::new(3, 10)
+    }
+
+    fn w(t: &mut Terminal, s: &str) {
+        t.write(s.as_bytes());
+    }
+
+    fn out(t: &mut Terminal) -> String {
+        String::from_utf8(t.take_output()).unwrap()
+    }
+
+    fn stack(t: &Terminal) -> Vec<u32> {
+        t.state.active_keyboard_flags().entries().to_vec()
+    }
+
+    /// カーソルの位置（列, 行）。
+    fn pos(t: &Terminal) -> (usize, usize) {
+        let c = t.screen().cursor();
+        (c.x, c.y)
+    }
+
+    // ---- kitty のキーボードのフラグ ----
+
+    #[test]
+    fn keyboard_push_reads_only_the_first_value() {
+        let mut t = term();
+        // 2 つ目より後の欄は見ない
+        w(&mut t, "\x1b[>1;2u");
+        assert_eq!(stack(&t), [1]);
+        // サブパラメーターは先頭だけ
+        w(&mut t, "\x1b[>3:5u");
+        assert_eq!(stack(&t), [1, 3]);
+        // 空の欄は 0
+        w(&mut t, "\x1b[>;4u");
+        assert_eq!(stack(&t), [1, 3, 0]);
+        // 知らないビットは捨てる
+        w(&mut t, "\x1b[>65535u");
+        assert_eq!(stack(&t), [1, 3, 0, 31]);
+        assert!(out(&mut t).is_empty());
+    }
+
+    #[test]
+    fn keyboard_pop_counts() {
+        let mut t = term();
+        w(&mut t, "\x1b[>1u\x1b[>2u\x1b[>4u\x1b[>8u");
+        // 0 は 1 つ
+        w(&mut t, "\x1b[<0u");
+        assert_eq!(stack(&t), [1, 2, 4]);
+        // 2 つ目より後の欄は見ない
+        w(&mut t, "\x1b[<2;9u");
+        assert_eq!(stack(&t), [1]);
+        w(&mut t, "\x1b[<4294967295u");
+        assert!(stack(&t).is_empty());
+    }
+
+    #[test]
+    fn keyboard_set_modes_at_the_edges() {
+        let mut t = term();
+        // mode 0 は置き換え
+        w(&mut t, "\x1b[=5;0u");
+        assert_eq!(stack(&t), [5]);
+        // 知らない mode は何もしない
+        w(&mut t, "\x1b[=1;4u");
+        assert_eq!(stack(&t), [5]);
+        // mode のサブパラメーターも先頭だけ
+        w(&mut t, "\x1b[=2:3;2:3u");
+        assert_eq!(stack(&t), [7]);
+        // flags の省略は 0（置き換えで 0 になる）
+        w(&mut t, "\x1b[=u");
+        assert_eq!(stack(&t), [0]);
+        assert!(out(&mut t).is_empty());
+    }
+
+    #[test]
+    fn keyboard_query_ignores_parameters() {
+        let mut t = term();
+        w(&mut t, "\x1b[>9u\x1b[?5u\x1b[?1;2u");
+        assert_eq!(out(&mut t), "\x1b[?9u\x1b[?9u");
+    }
+
+    #[test]
+    fn keyboard_sequences_with_an_intermediate_do_nothing() {
+        let mut t = term();
+        w(&mut t, "\x1b[>1 u\x1b[>1$u\x1b[=1 u\x1b[? u");
+        assert!(stack(&t).is_empty());
+        assert!(out(&mut t).is_empty());
+    }
+
+    #[test]
+    fn kitty_flags_query_push_pop() {
+        let mut t = term();
+        w(&mut t, "\x1b[?u");
+        assert_eq!(out(&mut t), "\x1b[?0u");
+        w(&mut t, "\x1b[>1u");
+        assert_eq!(t.keyboard_flags(), 1);
+        w(&mut t, "\x1b[?u");
+        assert_eq!(out(&mut t), "\x1b[?1u");
+        // 空のパラメーターは 0 を積む
+        w(&mut t, "\x1b[>u");
+        assert_eq!(t.keyboard_flags(), 0);
+        w(&mut t, "\x1b[<u");
+        assert_eq!(t.keyboard_flags(), 1);
+        w(&mut t, "\x1b[<u");
+        assert_eq!(t.keyboard_flags(), 0);
+        // 積んでいる数より多く降ろしても panic せず、0 になる
+        w(&mut t, "\x1b[>1u\x1b[>1u\x1b[<99u");
+        assert_eq!(t.keyboard_flags(), 0);
+        w(&mut t, "\x1b[<u");
+        assert_eq!(t.keyboard_flags(), 0);
+    }
+
+    #[test]
+    fn kitty_flags_set_modes() {
+        let mut t = term();
+        w(&mut t, "\x1b[=1u"); // mode 省略 = 置き換え
+        assert_eq!(t.keyboard_flags(), 1);
+        w(&mut t, "\x1b[=1;3u"); // 引く
+        assert_eq!(t.keyboard_flags(), 0);
+        w(&mut t, "\x1b[=1;2u"); // 足す
+        assert_eq!(t.keyboard_flags(), 1);
+        w(&mut t, "\x1b[=0;1u"); // 置き換え
+        assert_eq!(t.keyboard_flags(), 0);
+        w(&mut t, "\x1b[=1;9u"); // 知らない mode は捨てる
+        assert_eq!(t.keyboard_flags(), 0);
+        // 2・4・8・16 も立つ。ほかのビット（32 以上）は捨てる
+        w(&mut t, "\x1b[=31u");
+        assert_eq!(t.keyboard_flags(), 31);
+        w(&mut t, "\x1b[>30u");
+        assert_eq!(t.keyboard_flags(), 30);
+        w(&mut t, "\x1b[?u");
+        assert_eq!(out(&mut t), "\x1b[?30u");
+        w(&mut t, "\x1b[=255;1u");
+        assert_eq!(t.keyboard_flags(), 31);
+        w(&mut t, "\x1b[=8;3u"); // 8 だけ引く
+        assert_eq!(t.keyboard_flags(), 23);
+        w(&mut t, "\x1b[=32u");
+        assert_eq!(t.keyboard_flags(), 0);
+    }
+
+    #[test]
+    fn kitty_flags_are_per_screen() {
+        let mut t = term();
+        w(&mut t, "\x1b[>1u");
+        w(&mut t, "\x1b[?1049h");
+        assert_eq!(t.keyboard_flags(), 0);
+        w(&mut t, "\x1b[?u");
+        assert_eq!(out(&mut t), "\x1b[?0u");
+        w(&mut t, "\x1b[>1u\x1b[>0u\x1b[<u");
+        assert_eq!(t.keyboard_flags(), 1);
+        w(&mut t, "\x1b[?1049l");
+        assert_eq!(t.keyboard_flags(), 1);
+        w(&mut t, "\x1b[<u");
+        assert_eq!(t.keyboard_flags(), 0);
+        w(&mut t, "\x1b[?1049h");
+        assert_eq!(t.keyboard_flags(), 1);
+    }
+
+    #[test]
+    fn kitty_stack_drops_oldest_when_full() {
+        let mut t = term();
+        w(&mut t, "\x1b[>0u");
+        for _ in 0..KEYBOARD_STACK_DEPTH {
+            w(&mut t, "\x1b[>1u");
+        }
+        // 最初に積んだ 0 は捨てられている。全部降ろすと 0 になるが、深さは上限のまま
+        w(&mut t, &"\x1b[<u".repeat(KEYBOARD_STACK_DEPTH - 1));
+        assert_eq!(t.keyboard_flags(), 1);
+        w(&mut t, "\x1b[<u");
+        assert_eq!(t.keyboard_flags(), 0);
+    }
+
+    #[test]
+    fn kitty_flags_reset_and_csi_u_restore_cursor_unchanged() {
+        let mut t = term();
+        w(&mut t, "\x1b[>1u\x1bc");
+        assert_eq!(t.keyboard_flags(), 0);
+        // パラメーターの無い CSI u はカーソルの復元のまま
+        w(&mut t, "\x1b[2;3H\x1b[s\x1b[1;1H\x1b[u");
+        assert_eq!(pos(&t), (2, 1));
+        assert!(out(&mut t).is_empty());
+    }
 }

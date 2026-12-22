@@ -25,8 +25,8 @@
 //! セッションごとの `q` を覚えて返事を省くかを決めることと、base64 を戻してイベントにすることだけをする。
 //! PTY からの命令には返事を出さない（返事は全部、呼ぶ側の公開のメソッドから出る）。命令は
 //! `FileTransfer::apply` がイベントを値で返し、答えは `FileTransfer::reply` が、書き方を持つ値（`Reply`）
-//! を省かなければそのまま返す。どちらも出口には書かない。状態は端末が持ち、呼ぶ側の API（[`crate::Terminal`]
-//! の `file_transfer_*`）は端末の側（`terminal/transfer.rs`）にある。
+//! を省かなければそのまま返す。どちらも出口には書かない。状態は端末が持ち、呼ぶ側の答え（[`crate::Terminal`]
+//! の `file_transfer_*`）は、端末が `Reply`（状態の返事は `Reply::ok` などで作る）にして渡す（`terminal/dispatch.rs`）。
 //!
 //! # 数と語の読み方
 //!
@@ -539,7 +539,88 @@ pub(crate) enum Reply<'a> {
     },
 }
 
-impl Reply<'_> {
+impl<'a> Reply<'a> {
+    /// セッションの始まりか、ファイル（`file_id`）の受け付けを許す（`status=OK`）。`size` は書き終えたバイト数、
+    /// `name` は受け取りの一覧の終わりに付けるホームディレクトリ。
+    pub(crate) fn ok(
+        id: &'a str,
+        file_id: Option<&'a str>,
+        size: Option<u64>,
+        name: Option<&'a str>,
+    ) -> Reply<'a> {
+        Reply::Status(StatusReply {
+            id,
+            file_id,
+            status: ReplyStatus::Success(Status::Ok),
+            size,
+            rsync: false,
+            name,
+        })
+    }
+
+    /// ファイルを受け付けた（`status=STARTED`）。`rsync` は、署名を送れる（`tt=rsync`）とき。
+    pub(crate) fn started(id: &'a str, file_id: &'a str, rsync: bool) -> Reply<'a> {
+        Reply::Status(StatusReply {
+            id,
+            file_id: Some(file_id),
+            status: ReplyStatus::Success(Status::Started),
+            size: None,
+            rsync,
+            name: None,
+        })
+    }
+
+    /// データのパケットを書いた（`status=PROGRESS`）。`written` は、ここまでに書いたバイト数。
+    pub(crate) fn progress(id: &'a str, file_id: &'a str, written: u64) -> Reply<'a> {
+        Reply::Status(StatusReply {
+            id,
+            file_id: Some(file_id),
+            status: ReplyStatus::Success(Status::Progress),
+            size: Some(written),
+            rsync: false,
+            name: None,
+        })
+    }
+
+    /// エラー。`file_id` が `None` ならセッション全体のエラー。
+    pub(crate) fn error(
+        id: &'a str,
+        file_id: Option<&'a str>,
+        error: FileTransferError,
+        message: &'a str,
+    ) -> Reply<'a> {
+        Reply::Status(StatusReply {
+            id,
+            file_id,
+            status: ReplyStatus::Error(error, message),
+            size: None,
+            rsync: false,
+            name: None,
+        })
+    }
+
+    /// セッションの始まりを断る（`status=EPERM:User refused the transfer`）。
+    pub(crate) fn refuse(id: &'a str) -> Reply<'a> {
+        Reply::error(
+            id,
+            None,
+            FileTransferError::Eperm,
+            "User refused the transfer",
+        )
+    }
+
+    /// 取り消しに答える（`status=CANCELED`）。
+    pub(crate) fn canceled(id: &'a str) -> Reply<'a> {
+        Reply::Status(StatusReply {
+            id,
+            file_id: None,
+            status: ReplyStatus::Success(Status::Canceled),
+            size: None,
+            rsync: false,
+            name: None,
+        })
+    }
+
     /// 出口（`out`）の末尾に書く。
     pub(crate) fn write(&self, out: &mut Vec<u8>) {
         match *self {

@@ -8,14 +8,14 @@
 
 use super::outbox::Outbox;
 use super::pending::Pending;
-use super::transfer;
 use super::{Event, Modes};
 use crate::protocols::clipboard;
 use crate::protocols::color::ColorState;
-use crate::protocols::dnd;
+use crate::protocols::dnd::{self, DndEvent};
 use crate::protocols::file_transfer;
 use crate::protocols::graphics::Graphics;
 use crate::protocols::keyboard::flags::KeyboardFlagStack;
+use crate::protocols::keyboard::KeyModes;
 use crate::protocols::notification;
 use crate::protocols::shell::program_status::{self, ProgramStatusChange};
 use crate::protocols::shell::ShellInput;
@@ -122,6 +122,13 @@ impl Sink<'_> {
 pub(super) fn push_program_status(outbox: &mut Outbox, changes: Vec<ProgramStatusChange>) {
     for c in changes {
         outbox.push_event(Event::ProgramStatus(Box::new(c)));
+    }
+}
+
+/// drag and drop（OSC 72）の状態が返したイベントを、イベントの列へ入れる。PTY からの入力のあとと、リセットのあとに呼ぶ。
+pub(super) fn push_dnd_events(outbox: &mut Outbox, events: Vec<DndEvent>) {
+    for ev in events {
+        outbox.push_event(Event::Dnd(Box::new(ev)));
     }
 }
 
@@ -246,7 +253,7 @@ impl State {
         push_program_status(outbox, gone);
         colours.reset();
         // リセットで出るのはイベントだけ（PTY へ出すものは無い）。プログラムの状態の記録の変化のあとに入れる。
-        transfer::push_dnd_events(outbox, dnd_events);
+        push_dnd_events(outbox, dnd_events);
     }
 
     /// 動いている・待っている状態の記録を消す（公開のメソッドが呼ぶ）。
@@ -264,6 +271,14 @@ impl State {
     /// 今の画面（主画面か代替画面か）の、kitty keyboard protocol のフラグの積み重ね。
     pub(super) fn active_keyboard_flags(&self) -> &KeyboardFlagStack {
         &self.keyboard_flags[usize::from(self.screen.is_alt_screen())]
+    }
+
+    /// キー入力の書き方を決めるモード（DECCKM と、今の画面の kitty のフラグ）。
+    pub(super) fn key_modes(&self) -> KeyModes {
+        KeyModes {
+            application_cursor_keys: self.modes.application_cursor_keys,
+            kitty_flags: self.active_keyboard_flags().flags(),
+        }
     }
 }
 

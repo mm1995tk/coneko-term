@@ -3,7 +3,7 @@
 //! クリップボード・drag and drop・ファイル転送の 3 つの機能をまたいで、端末への入力からイベント、
 //! 既定の応答、PTY への出力までを公開 API だけで通す。答えの形そのものは各機能のテスト
 //! （`tests/clipboard.rs`・`tests/dnd.rs`、`src/protocols/clipboard`・`src/protocols/dnd`・`src/protocols/file_transfer` と
-//! `src/terminal/transfer.rs` の単体テスト）で検査するので、ここでは次を確かめる。
+//! `src/terminal/input.rs` の単体テスト）で検査するので、ここでは次を確かめる。
 //!
 //! - 要求ごとに、`EPERM`・中身の無い返事・`CANCELED`・返事無し、のどれになるか。
 //! - イベントを取り出すだけでは何も返さないこと（ホストが自分で答える・あとで答える場合に二重にしない）。
