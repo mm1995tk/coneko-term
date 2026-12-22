@@ -31,11 +31,11 @@ use super::input::kitty_keyboard;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
 use super::shell::{program_status, prompt};
 use super::text::{charsets, print, sgr, text_sizing};
-use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{notification, pointer_shape, title};
 use super::{modes, report, state};
 use crate::graphics::protocol as graphics;
 use crate::support::vt::parser::{Params, Parser, Perform};
+use crate::{clipboard, dnd, file_transfer};
 
 /// パーサーが分けた命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

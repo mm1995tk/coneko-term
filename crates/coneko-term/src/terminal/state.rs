@@ -14,12 +14,13 @@ use super::shell::program_status;
 use super::shell::shell_input::ShellInput;
 use super::text::charsets::Charsets;
 use super::text::text_writer::{LastChar, TextWriter};
-use super::transfer::clipboard;
-use super::transfer::dnd;
-use super::transfer::file_transfer;
+use super::transfer;
 use super::window::notification;
 use super::window::pointer_shape;
 use super::{Event, Modes};
+use crate::clipboard;
+use crate::dnd;
+use crate::file_transfer;
 use crate::graphics::Graphics;
 use crate::screen::Screen;
 use crate::support::work::WorkMeter;
@@ -232,12 +233,12 @@ impl State {
         program_status::push_changes(outbox, gone);
         colours.reset();
         // リセットで出るのはイベントだけ（PTY へ出すものは無い）
-        dnd::flush_events(dnd, outbox);
+        transfer::flush_dnd_events(dnd, outbox);
     }
 
     /// OSC 72 の状態が溜めたイベントを、イベントの列へ移す（公開のメソッドが呼ぶ）。
     pub(super) fn flush_dnd_events(&mut self) {
-        dnd::flush_events(&mut self.dnd, &mut self.outbox);
+        transfer::flush_dnd_events(&mut self.dnd, &mut self.outbox);
     }
 
     /// 動いている・待っている状態の記録を消す（公開のメソッドが呼ぶ）。

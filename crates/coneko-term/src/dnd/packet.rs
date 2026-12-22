@@ -6,7 +6,7 @@
 //!
 //! # 数と語の読み方
 //!
-//! 変更の前の読み方を保つ。OSC 5113（[`super::super::file_transfer`]）とは読み方が違う。
+//! 変更の前の読み方を保つ。OSC 5113（[`crate::file_transfer`]）とは読み方が違う。
 //!
 //! - `i`・`o`・`x`・`y`・`X`・`Y`: `str::parse::<i64>` と同じ（先頭の `+` か `-` を 1 つ、先頭の `0` を受ける）。
 //!   `i32` に収まらなければパケットを読まない。`i` は負でも読まない。
@@ -190,7 +190,7 @@ pub struct Packet<'a> {
 impl DropRequest {
     /// `t=r` のメタデータから頼みを組む。データの頼みでなく、ドロップの終わり（`x` も `Y` も無い）なら
     /// `None`。頼みとして組めなければ `Some(Err(…))`。
-    pub fn from_meta(meta: &Meta) -> Option<Result<DropRequest, RejectedRequest>> {
+    pub(super) fn from_meta(meta: &Meta) -> Option<Result<DropRequest, RejectedRequest>> {
         if meta.x.is_none() && meta.pixel_y.is_none() {
             return None;
         }
@@ -218,7 +218,7 @@ impl DropRequest {
 /// OSC の中身をドラッグとドロップの命令にする。Ps（最初の `;` の前）がちょうど `72` でなければ `None`
 /// （`072` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::packet`] が `None`）。
 #[inline]
-pub(in crate::terminal) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
     (KittyOsc::try_from(number) == Ok(KittyOsc::DragAndDrop)).then_some(Command {
         data,

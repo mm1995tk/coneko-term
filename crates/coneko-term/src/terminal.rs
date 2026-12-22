@@ -44,8 +44,8 @@
 //! - このファイル: [`Terminal`] の定義、初期化、書き込みの繰り返し（入力処理）、リセット、画面・モード・
 //!   イベントの基本の読み書き、PTY への出力の取り出し、フォーカスの報告。
 //! - 機能ごとの公開 API は、その機能を受け持つファイルの `impl Terminal` に置く。通知は `window/notification.rs`、
-//!   クリップボードは `transfer/clipboard.rs`、drag and drop は `transfer/dnd.rs`、ファイル転送は
-//!   `transfer/file_transfer.rs`、画像は `images.rs`、ポインターの形は `window/pointer_shape.rs`、マウスの報告は
+//!   クリップボード・drag and drop・ファイル転送は `transfer.rs`（機能は [`crate::clipboard`]・[`crate::dnd`]・
+//!   [`crate::file_transfer`]）、画像は `images.rs`、ポインターの形は `window/pointer_shape.rs`、マウスの報告は
 //!   `input/mouse_report.rs`、プログラムの状態は `shell/program_status.rs`、色は `color/color_control.rs`。
 //! - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）。どの機能の状態も、端末本体が
 //!   `State` の項目として持つ。
@@ -65,7 +65,8 @@
 //!   - `text`: 文字（字の書き込みと REP・文字集合・SGR・OSC 66）。
 //!   - `color`: 色（色の命令の読み書き・色の表と積み重ね・テーマ）。
 //!   - `input`: キーボード（kitty keyboard protocol のフラグ）とマウスの報告。
-//!   - `transfer`: クリップボード（OSC 52・5522）・drag and drop（OSC 72）・ファイル転送（OSC 5113）。
+//!   - `transfer`: クリップボード（OSC 52・5522）・drag and drop（OSC 72）・ファイル転送（OSC 5113）の機能と
+//!     出口をつなぐこと、その公開 API、ホストが処理しない要求への既定の応答（1 つのファイル）。
 //!   - `shell`: シェルの入力の状態・プロンプトの印（OSC 133）・プログラムの状態（OSC 7501）。
 //!   - `window`: 題名（OSC 0・1・2）・ポインターの形（OSC 22）・通知（OSC 99）。
 
@@ -88,23 +89,23 @@ pub(crate) mod text;
 mod transfer;
 mod window;
 
+pub use crate::clipboard::{
+    ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
+    ClipboardWriteError,
+};
+pub use crate::dnd::{
+    DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
+    DragImage, DragImageFormat, DragOffer, DropForm, DropRequest,
+};
+pub use crate::file_transfer::{
+    FileCompression, FileTransferData, FileTransferError, FileTransferEvent, FileTransferFile,
+    FileTransferListing, FileTransferStart, FileTransmission, FileType,
+};
 pub use color::color_control::{ColorChanges, Colors};
 pub use color::theme::{Rgb, Theme};
 pub use modes::{Modes, MouseEncoding, MouseProtocol};
 pub use shell::program_status::{ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange};
-pub use transfer::clipboard::{
-    ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
-    ClipboardWriteError,
-};
-pub use transfer::dnd::{
-    DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey,
-    DragImage, DragImageFormat, DragOffer, DropForm, DropRequest,
-};
-pub use transfer::file_transfer::{
-    FileCompression, FileTransferData, FileTransferError, FileTransferEvent, FileTransferFile,
-    FileTransferListing, FileTransferStart, FileTransmission, FileType,
-};
-pub use transfer::unhandled::UnhandledReply;
+pub use transfer::UnhandledReply;
 pub use window::notification::{Actions, Notification, NotificationSupport, When};
 
 use crate::screen::Screen;

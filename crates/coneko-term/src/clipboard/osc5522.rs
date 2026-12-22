@@ -23,7 +23,6 @@ use super::{
 };
 use crate::support::vt::osc::Terminator;
 use crate::support::vt::{base64, osc};
-use crate::terminal::Event;
 /// OSC 5522 の `type` の値（[`Packet::kind`]）。
 pub use terminal_control_functions::kitty::clipboard::Type;
 
@@ -131,7 +130,7 @@ impl<'a> MimeTypes<'a> {
 /// OSC 5522 の状態: 組み立て中の書き込み（同時に 1 つ）。エラーのあとは空にして、次の `type=write`
 /// まで書き込みのパケットを読み捨てる。
 #[derive(Debug, Default)]
-pub(in crate::terminal) struct Osc5522 {
+pub(super) struct Osc5522 {
     pending: Option<Pending>,
 }
 
@@ -191,7 +190,7 @@ impl Osc5522 {
                 return Some(error(&p.id, ClipboardWriteError::Einval));
             }
             return Some(match p.finish() {
-                Ok(w) => Output::Event(Event::ClipboardWrite(Box::new(w))),
+                Ok(w) => Output::Write(Box::new(w)),
                 Err((id, e)) => error(&id, e),
             });
         };
@@ -294,11 +293,11 @@ fn read(p: &Packet<'_>) -> Option<Output> {
     } else {
         ClipboardReadRequest::Mimes(mimes)
     };
-    Some(Output::Event(Event::ClipboardRead {
+    Some(Output::Read {
         id: clean_id(p.id),
         location,
         request,
-    }))
+    })
 }
 
 /// `mime` の値（base64）を戻して、MIME の種類として読む。
@@ -492,12 +491,13 @@ mod tests {
         MAX_READ_MIMES,
     };
     use super::super::*;
+    use crate::support::vt::base64;
 
     /// 1 つのパケットのデータの上限（規格の値）。
     const CHUNK: usize = 4096;
 
     fn b64(s: &str) -> String {
-        encode_base64(s.as_bytes())
+        base64::encode(s.as_bytes())
     }
 
     fn item(mime: &str, data: &[u8]) -> ClipboardItem {
@@ -537,7 +537,7 @@ mod tests {
         /// 出したものが、そろった書き込み 1 つだけであること。
         fn write(&mut self) -> ClipboardWrite {
             match self.take().as_slice() {
-                [Output::Event(Event::ClipboardWrite(w))] => (**w).clone(),
+                [Output::Write(w)] => (**w).clone(),
                 other => panic!("expected one write, got {other:?}"),
             }
         }
@@ -564,7 +564,7 @@ mod tests {
         h.send(&format!(
             "type=wdata:mime={};{}",
             b64("image/png"),
-            encode_base64(&[0x89, b'P', b'N', b'G'])
+            base64::encode(&[0x89, b'P', b'N', b'G'])
         ));
         assert!(h.take().is_empty());
         h.send("type=wdata");
@@ -755,7 +755,7 @@ mod tests {
     fn too_big_is_efbig() {
         let mut h = H::default();
         h.send("type=write");
-        let chunk = encode_base64(&vec![0u8; CHUNK]);
+        let chunk = base64::encode(&vec![0u8; CHUNK]);
         let packet = format!("type=wdata:mime={};{chunk}", b64("a/b"));
         for _ in 0..=(MAX_WRITE_BYTES / CHUNK) {
             h.send(&packet);
@@ -788,19 +788,19 @@ mod tests {
         assert_eq!(
             h.take(),
             vec![
-                Output::Event(Event::ClipboardRead {
+                Output::Read {
                     id: "r1".into(),
                     location: ClipboardLocation::Clipboard,
                     request: ClipboardReadRequest::Mimes(vec![
                         "text/plain".into(),
                         "image/png".into()
                     ]),
-                }),
-                Output::Event(Event::ClipboardRead {
+                },
+                Output::Read {
                     id: "".into(),
                     location: ClipboardLocation::Primary,
                     request: ClipboardReadRequest::Types,
-                }),
+                },
             ]
         );
     }
@@ -832,10 +832,10 @@ mod tests {
             b64(&mimes(MAX_READ_MIMES).join(" "))
         ));
         match h.take().as_slice() {
-            [Output::Event(Event::ClipboardRead {
+            [Output::Read {
                 request: ClipboardReadRequest::Mimes(m),
                 ..
-            })] => assert_eq!(m.len(), MAX_READ_MIMES),
+            }] => assert_eq!(m.len(), MAX_READ_MIMES),
             other => panic!("{other:?}"),
         }
         h.send(&format!(
