@@ -68,3 +68,37 @@ pub fn from_csi<'a>(
     };
     Some(Command { function, params })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Function;
+    use crate::terminal::decode::testing::{decode_all_splits, ps, Ev};
+
+    /// 回数の書き方を変えながら挿入・削除の命令を続けて送る。省略と 0 は 1 回、
+    /// 複数の値があれば先頭を回数として扱い、元の引数は命令ごとにそのまま残す。
+    #[test]
+    fn count_commands_route_by_final_byte() {
+        use Function as E;
+        assert_eq!(
+            decode_all_splits(b"\x1b[@\x1b[0P\x1b[;L\x1b[0;9M"),
+            vec![
+                Ev::Edit {
+                    function: E::InsertCharacters(1),
+                    params: ps(&[])
+                },
+                Ev::Edit {
+                    function: E::DeleteCharacters(1),
+                    params: ps(&[&[0]])
+                },
+                Ev::Edit {
+                    function: E::InsertLines(1),
+                    params: ps(&[&[0], &[0]])
+                },
+                Ev::Edit {
+                    function: E::DeleteLines(1),
+                    params: ps(&[&[0], &[9]])
+                },
+            ]
+        );
+    }
+}

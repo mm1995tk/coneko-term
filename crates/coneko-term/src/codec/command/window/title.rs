@@ -92,6 +92,7 @@ pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terminal::decode::testing::{decode_all_splits, typed_osc};
 
     #[test]
     fn numbers() {
@@ -125,5 +126,29 @@ mod tests {
         assert_eq!(title(b"2"), None);
         assert_eq!(from_osc(b"2", true).unwrap().text(), b"");
         assert_eq!(from_osc(b"0;x;y", true).unwrap().text(), b"x;y");
+    }
+
+    /// 題名の OSC を続けて送り、振り分けと入力順を確かめる。先頭にゼロのある番号は未解釈のまま届く。
+    #[test]
+    fn title_osc_is_typed() {
+        let kinds = typed_osc(&decode_all_splits(
+            b"\x1b]0;a\x07\x1b]1;b\x1b\\\x1b]2\x07\x1b]02;x\x07",
+        ));
+        let s = |v: &str| v.to_string();
+        assert_eq!(
+            kinds,
+            vec![
+                (
+                    "title",
+                    b"0;a".to_vec(),
+                    true,
+                    s("IconNameAndWindowTitle Some([97])")
+                ),
+                ("title", b"1;b".to_vec(), false, s("IconName Some([98])")),
+                ("title", b"2".to_vec(), true, s("WindowTitle None")),
+                // 先頭が `0` の Ps は型を割り当てない
+                ("raw", b"02;x".to_vec(), true, s("")),
+            ]
+        );
     }
 }

@@ -199,6 +199,9 @@ mod tests {
     //! 字の大きさの命令のテスト。期待値はリテラルで書く。
 
     use super::*;
+    use crate::codec::command::text::text_sizing;
+    use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, typed_osc};
+    use crate::terminal::decode::Command;
 
     fn read(data: &'static [u8]) -> Option<SizedText<'static>> {
         from_osc(data, true).expect("OSC 66").sized_text()
@@ -335,5 +338,64 @@ mod tests {
     #[test]
     fn max_scale_matches_the_standard() {
         assert_eq!(MAX_SCALE, 7);
+    }
+
+    /// 字の大きさの OSC が型付きの命令になる。番号だけのもの（中身の無いもの）も、この機能の命令になる。
+    #[test]
+    fn text_sizing_osc_is_typed() {
+        let kinds = typed_osc(&decode_all_splits(b"\x1b]66;s=2;ab\x1b\\\x1b]66\x07"));
+        let s = |v: &str| v.to_string();
+        assert_eq!(
+            kinds,
+            vec![
+                (
+                    "text sizing",
+                    b"66;s=2;ab".to_vec(),
+                    false,
+                    s("Some(SizedText { scale: 2, width: 0, numerator: 0, denominator: 0, vertical: Top, horizontal: Left, text: \"ab\" })")
+                ),
+                ("text sizing", b"66".to_vec(), true, s("None")),
+            ]
+        );
+    }
+
+    /// 文字サイズの整数倍率と分数倍率を読み戻し、位置合わせと本文が保たれる。
+    #[test]
+    fn sized_text() {
+        let whole = SizedText {
+            scale: 2,
+            width: 1,
+            numerator: 0,
+            denominator: 0,
+            vertical: VerticalAlignment::Top,
+            horizontal: HorizontalAlignment::Left,
+            text: "ab",
+        };
+        let b = bytes(|o| text_sizing::write_sized_text(o, &whole));
+        assert_eq!(b, b"\x1b]66;s=2:w=1;ab\x1b\\");
+        check_one(&b, |cmd| {
+            let Command::TextSizing(t) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+            assert_eq!(t.sized_text(), Some(whole));
+        });
+
+        let fraction = SizedText {
+            scale: 1,
+            width: 1,
+            numerator: 1,
+            denominator: 3,
+            vertical: VerticalAlignment::Bottom,
+            horizontal: HorizontalAlignment::Centre,
+            text: "x",
+        };
+        let b = bytes(|o| text_sizing::write_sized_text(o, &fraction));
+        assert_eq!(b, b"\x1b]66;s=1:w=1:n=1:d=3:v=1:h=2;x\x1b\\");
+        check_one(&b, |cmd| {
+            let Command::TextSizing(t) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+            assert_eq!(t.sized_text(), Some(fraction));
+        });
     }
 }

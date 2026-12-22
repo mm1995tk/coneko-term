@@ -230,6 +230,9 @@ fn hex2(v: u8) -> [u8; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::command::colour;
+    use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, Ev};
+    use crate::terminal::decode::Command;
 
     #[test]
     fn numbers_and_functions() {
@@ -280,5 +283,117 @@ mod tests {
         assert_eq!(text(b"4;1;?"), b"1;?");
         assert_eq!(text(b"104;"), b"");
         assert_eq!(text(b"104"), b"");
+    }
+
+    /// パレット、既定色、個別の色の OSC を続けて読み、色の要求の種類と終端が各命令に対応するかを見る。
+    #[test]
+    fn colour_osc_is_typed() {
+        use colour::{Dynamic, Function, Query, Request, Target, XtermTarget};
+        let ev = |function, data: &[u8], bell, requests: Vec<Request<'_>>| Ev::Colour {
+            function,
+            data: data.to_vec(),
+            bell,
+            requests: format!("{requests:?}"),
+        };
+        assert_eq!(
+            decode_all_splits(b"\x1b]4;1;?\x07\x1b]10;?;red\x1b\\\x1b]104\x07"),
+            vec![
+                ev(
+                    Function::Palette,
+                    b"4;1;?",
+                    true,
+                    vec![Request::Query(Query::Xterm(XtermTarget::Palette(1)))]
+                ),
+                ev(
+                    Function::Dynamic(Dynamic::Foreground),
+                    b"10;?;red",
+                    false,
+                    vec![
+                        Request::Query(Query::Xterm(XtermTarget::Dynamic(Dynamic::Foreground))),
+                        Request::Set {
+                            target: Target::Background,
+                            colour: [255, 0, 0]
+                        },
+                    ]
+                ),
+                ev(
+                    Function::ResetPalette,
+                    b"104",
+                    true,
+                    vec![Request::ResetPalette]
+                ),
+            ]
+        );
+        assert_eq!(
+            decode_all_splits(b"\x1b]21;cursor=?;x\x1b\\"),
+            vec![ev(
+                Function::Control,
+                b"21;cursor=?;x",
+                false,
+                vec![
+                    Request::Query(Query::Control {
+                        target: Target::Cursor,
+                        key: b"cursor"
+                    }),
+                    Request::Unknown { key: b"x" },
+                ]
+            )]
+        );
+    }
+
+    /// 色の番号に似ていても、先頭のゼロや不正な区切りがある OSC は生のまま渡す。
+    #[test]
+    fn other_colour_like_osc_stay_raw() {
+        for data in [&b"0004;1;?"[..], b"04;?", b"4?", b"0104", b"13;?"] {
+            let mut input = b"\x1b]".to_vec();
+            input.extend_from_slice(data);
+            input.push(0x07);
+            assert_eq!(
+                decode_all_splits(&input),
+                vec![Ev::Osc(data.to_vec(), true)],
+                "{data:?}"
+            );
+        }
+    }
+
+    /// パレットと前景・背景・カーソルの色を読み戻し、変更先と RGB 値を確認する。
+    #[test]
+    fn colours() {
+        let cases: [(XtermTarget, Target, &[u8]); 4] = [
+            (
+                XtermTarget::Palette(200),
+                Target::Palette(200),
+                b"\x1b]4;200;rgb:12/34/ab\x1b\\",
+            ),
+            (
+                XtermTarget::Dynamic(Dynamic::Foreground),
+                Target::Foreground,
+                b"\x1b]10;rgb:12/34/ab\x1b\\",
+            ),
+            (
+                XtermTarget::Dynamic(Dynamic::Background),
+                Target::Background,
+                b"\x1b]11;rgb:12/34/ab\x1b\\",
+            ),
+            (
+                XtermTarget::Dynamic(Dynamic::Cursor),
+                Target::Cursor,
+                b"\x1b]12;rgb:12/34/ab\x1b\\",
+            ),
+        ];
+        for (target, read, want) in cases {
+            let b = bytes(|o| colour::write_colour(o, target, [0x12, 0x34, 0xab]));
+            assert_eq!(b, want, "{target:?}");
+            let request = Request::Set {
+                target: read,
+                colour: [0x12, 0x34, 0xab],
+            };
+            check_one(&b, |cmd| {
+                let Command::Colour(c) = cmd else {
+                    panic!("想定外の命令: {cmd:?}")
+                };
+                assert_eq!(c.requests().collect::<Vec<_>>(), [request]);
+            });
+        }
     }
 }

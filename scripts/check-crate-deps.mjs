@@ -48,12 +48,7 @@ const STATE_TYPES = ["State", "Screen", "Terminal", "Buffer"];
 
 // 結合テスト（tests/）は外部規格の定義を使わない。規格の値は固定のバイト列で書く
 // （規格の定義の定数を使うと、規格の値を確かめるテストが定義の誤りを見つけられない）。
-// TESTS_MAY_USE_SPEC は、そのうえで使ってよい場所（tests/ からの相対のパス。/ で終わるものはその下全部）。
-const TESTS_MAY_USE_SPEC = [
-  // もとの coneko-term-codec の結合テスト。命令の型の欄が規格の定義の型なので、それを名前で引いている。
-  // 機能ごとにまとめ直す PR（Issue #318 の 3〜9 番目）で、公開 API の結合テストか実装の横の単体テストへ移して消す
-  "codec_command/",
-];
+// 例外は置かない（src の #[cfg(test)] の mod の中の単体テストは、この検査の対象外）。
 
 function metadata(root) {
   const out = execFileSync("cargo", ["metadata", "--no-deps", "--offline", "--format-version", "1"], {
@@ -233,7 +228,7 @@ function moduleDepth(rel) {
 }
 
 /**
- * 本体の crate のソースを MODULE_RULES・STATE_TYPES・TESTS_MAY_USE_SPEC と突き合わせ、違反を説明する文字列の配列を返す。
+ * 本体の crate のソースを MODULE_RULES・STATE_TYPES と突き合わせ、結合テストが外部規格の定義を使っていないかも見て、違反を説明する文字列の配列を返す。
  * 違反が無ければ空の配列。規則に出てくるモジュールが無いときも、1 件の違反として返す。
  * 各文字列は場所と理由（例: `crates/coneko-term/src/codec/command.rs:12: crate::terminal を使っている（codec は codec だけを使う）`）。
  * @param {string} root ワークスペースのルート
@@ -295,8 +290,6 @@ export function checkModules(root) {
 
   const tests = path.join(root, CORE, "tests");
   for (const file of rustFiles(tests)) {
-    const rel = slash(path.relative(tests, file));
-    if (TESTS_MAY_USE_SPEC.some((p) => (p.endsWith("/") ? rel.startsWith(p) : rel === p))) continue;
     const code = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
     for (const m of code.matchAll(/\bterminal_control_functions\b/g)) {
       errors.push(`${where(file, code, m.index)}: 結合テストが外部規格の定義を使っている（規格の値は固定のバイト列で書く）`);

@@ -123,6 +123,8 @@ pub fn write_erase_characters(out: &mut Vec<u8>, n: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::command::screen::erase;
+    use crate::terminal::decode::testing::{bytes, decode_all_splits, Ev};
 
     fn check(action: u8, groups: &[&[u32]], expected: Function) {
         let params = Params::from_groups(groups);
@@ -161,5 +163,75 @@ mod tests {
         ] {
             check(b'K', &[&[n]], Function::InLine(scope));
         }
+    }
+
+    fn erase_ev(function: Function, params: &[&[u32]]) -> Ev {
+        Ev::Erase {
+            function,
+            params: params.iter().map(|p| p.to_vec()).collect(),
+        }
+    }
+
+    /// 同じ引数 2 を渡しても、終端が J なら画面全体、K なら行全体の消去として届く。
+    #[test]
+    fn page_and_line_erasure_are_distinct() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[2J\x1b[2K"),
+            vec![
+                erase_ev(Function::InPage(InPage::All), &[&[2]]),
+                erase_ev(Function::InLine(InLine::All), &[&[2]])
+            ]
+        );
+    }
+
+    /// 消去範囲には最初の値だけを使い、パーサーが読んだ空欄やサブパラメーターも命令に残す。
+    #[test]
+    fn erase_uses_first_value_and_keeps_params() {
+        let page = Function::InPage;
+        assert_eq!(
+            decode_all_splits(b"\x1b[;J\x1b[2;5J\x1b[2:1J\x1b[99999999999J\x1b[;2K"),
+            vec![
+                erase_ev(page(InPage::ToEnd), &[&[0], &[0]]),
+                erase_ev(page(InPage::All), &[&[2], &[5]]),
+                erase_ev(page(InPage::All), &[&[2, 1]]),
+                erase_ev(page(InPage::Other(u32::MAX)), &[&[u32::MAX]]),
+                erase_ev(Function::InLine(InLine::ToEnd), &[&[0], &[2]]),
+            ]
+        );
+    }
+
+    /// 私用の印や中間バイトを含む消去命令を、通常の行・画面消去に誤分類しない。
+    #[test]
+    fn erase_with_marker_or_intermediate_stays_raw() {
+        let csi = |params: Vec<Vec<u32>>, inter: &[u8], marker, action| Ev::Csi {
+            params,
+            inter: inter.to_vec(),
+            marker,
+            action,
+        };
+        assert_eq!(
+            decode_all_splits(b"\x1b[?2J\x1b[?2K\x1b[2$J\x1b[>K"),
+            vec![
+                csi(vec![vec![2]], b"", Some(b'?'), b'J'),
+                csi(vec![vec![2]], b"", Some(b'?'), b'K'),
+                csi(vec![vec![2]], b"$", None, b'J'),
+                csi(vec![], b"", Some(b'>'), b'K'),
+            ]
+        );
+    }
+
+    /// ECH の回数には先頭の値を使い、元の引数はそのまま残す。
+    #[test]
+    fn erase_characters_count_uses_first_value() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[2;9X"),
+            vec![erase_ev(Function::Characters(2), &[&[2], &[9]])]
+        );
+    }
+
+    /// 消す字の数を、ECH の書き方で書き出す。
+    #[test]
+    fn erase_characters_is_written() {
+        assert_eq!(bytes(|o| erase::write_erase_characters(o, 3)), b"\x1b[3X");
     }
 }

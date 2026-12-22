@@ -176,6 +176,7 @@ fn cmd(data: &[u8]) -> Command<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terminal::decode::testing::{decode_all_splits, Ev};
 
     #[test]
     fn only_g_is_graphics() {
@@ -260,5 +261,19 @@ mod tests {
         assert!(!cmd(b"Gm=2").more());
         assert!(!cmd(b"Gm=x").more());
         assert!(cmd(b"Gm=01").more());
+    }
+
+    /// G で始まる APC が画像命令になる。
+    /// 本文中のセミコロンを含め、制御部と画像データの境界を保つ。
+    #[test]
+    fn kitty_graphics_is_typed() {
+        assert_eq!(
+            decode_all_splits(b"\x1b_Ga=q\x1b\\\x1b_Ga=T,f=100;iVBO;Rw==\x1b\\\x1b_G\x1b\\"),
+            vec![
+                Ev::Graphics(b"a=q".to_vec(), None),
+                Ev::Graphics(b"a=T,f=100".to_vec(), Some(b"iVBO;Rw==".to_vec())),
+                Ev::Graphics(vec![], None),
+            ]
+        );
     }
 }

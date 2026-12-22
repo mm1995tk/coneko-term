@@ -400,7 +400,13 @@ pub fn write_mode(out: &mut Vec<u8>, mode: Mode, on: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{AnsiMode, Kind, Mode, PrivateMode};
+    use super::{AnsiMode, Keypad, Kind, Mode, PrivateMode};
+    use crate::codec::command::mode;
+    use crate::codec::command::screen::{cursor, scroll};
+    use crate::terminal::decode::testing::{
+        bytes, check_one, decode_all_splits, ps, raw_csi, Ev, ModeOp,
+    };
+    use crate::terminal::decode::Command;
 
     /// モードの番号の表。番号はリテラルで書く（規格の値を誤って変えたら見つけられるように）。
     #[test]
@@ -446,6 +452,109 @@ mod tests {
         }
         for n in [0, 1, 25, 4294967295] {
             assert_eq!(AnsiMode::from_number(n), AnsiMode::Other(n));
+        }
+    }
+
+    /// 印の有無でモードの保存・復元とカーソル保存・スクロール領域設定を区別し、未知のモード番号も維持する。
+    #[test]
+    fn mode_commands() {
+        use PrivateMode as P;
+        assert_eq!(
+            decode_all_splits(b"\x1b[?1;25:1;9999h\x1b[4;20;25l\x1b[?s\x1b[?1000;1049r\x1b=\x1b>"),
+            vec![
+                Ev::Mode {
+                    op: ModeOp::Set(
+                        Kind::Private,
+                        vec![
+                            Mode::Private(P::CursorKeys),
+                            Mode::Private(P::CursorVisible),
+                            Mode::Private(P::Other(9999)),
+                        ]
+                    ),
+                    params: ps(&[&[1], &[25, 1], &[9999]]),
+                },
+                Ev::Mode {
+                    op: ModeOp::Reset(
+                        Kind::Ansi,
+                        vec![
+                            Mode::Ansi(AnsiMode::Insert),
+                            Mode::Ansi(AnsiMode::LinefeedNewline),
+                            Mode::Ansi(AnsiMode::Other(25)),
+                        ]
+                    ),
+                    params: ps(&[&[4], &[20], &[25]]),
+                },
+                Ev::Mode {
+                    op: ModeOp::Save(None),
+                    params: vec![],
+                },
+                Ev::Mode {
+                    op: ModeOp::Restore(Some(vec![
+                        Mode::Private(P::NormalMouse),
+                        Mode::Private(P::AlternateScreenSaveCursor),
+                    ])),
+                    params: ps(&[&[1000], &[1049]]),
+                },
+                Ev::Mode {
+                    op: ModeOp::Keypad(Keypad::Application),
+                    params: vec![],
+                },
+                Ev::Mode {
+                    op: ModeOp::Keypad(Keypad::Numeric),
+                    params: vec![],
+                },
+            ]
+        );
+        // 印・中間バイトの違うもの、中間バイト付きの ESC（SCOSC・DECSTBM は、型を割り当てた別の機能）
+        assert_eq!(
+            decode_all_splits(b"\x1b[>1h\x1b[?1!h\x1b[?1$h\x1b[s\x1b[r\x1b[>s\x1b#="),
+            vec![
+                raw_csi(&[&[1]], b"", Some(b'>'), b'h'),
+                raw_csi(&[&[1]], b"!", Some(b'?'), b'h'),
+                raw_csi(&[&[1]], b"$", Some(b'?'), b'h'),
+                Ev::Cursor(cursor::Command::SaveSco),
+                Ev::Scroll {
+                    function: scroll::Function::SetRegion(scroll::Region {
+                        top: 1,
+                        bottom: None,
+                    }),
+                    params: vec![],
+                },
+                raw_csi(&[], b"", Some(b'>'), b's'),
+                Ev::Esc(b"#".to_vec(), b'='),
+            ]
+        );
+    }
+
+    /// ANSI と私用モードの区別、モード番号、設定と解除の向きが保たれる。
+    #[test]
+    fn modes() {
+        let cases: [(Mode, bool, &[u8]); 5] = [
+            (Mode::Private(PrivateMode::CursorKeys), true, b"\x1b[?1h"),
+            (
+                Mode::Private(PrivateMode::ClipboardPasteEvents),
+                false,
+                b"\x1b[?5522l",
+            ),
+            (
+                Mode::Private(PrivateMode::AlternateScreenClear),
+                true,
+                b"\x1b[?1047h",
+            ),
+            (Mode::Ansi(AnsiMode::Insert), true, b"\x1b[4h"),
+            (Mode::Ansi(AnsiMode::LinefeedNewline), false, b"\x1b[20l"),
+        ];
+        for (mode, on, want) in cases {
+            let b = bytes(|o| mode::write_mode(o, mode, on));
+            assert_eq!(b, want, "{mode:?}");
+            check_one(&b, |cmd| {
+                let modes = match cmd {
+                    Command::Mode(mode::Command::Set(m)) if on => m,
+                    Command::Mode(mode::Command::Reset(m)) if !on => m,
+                    _ => panic!("想定外の命令: {cmd:?}"),
+                };
+                assert!(modes.into_iter().eq([mode]));
+            });
         }
     }
 }

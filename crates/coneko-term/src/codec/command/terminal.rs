@@ -44,3 +44,28 @@ pub fn from_control(byte: u8) -> Option<Command> {
 pub fn write_reset(out: &mut Vec<u8>) {
     out.extend_from_slice(&[u8::from(C0::Esc), u8::from(IndependentControl::Ris)]);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terminal::decode::testing::{bytes, decode_all_splits, Ev};
+
+    /// ESC 命令と制御文字を混ぜ、リセット、画面調整、ベルが入力順に届くかを見る。
+    #[test]
+    fn terminal_commands() {
+        assert_eq!(
+            decode_all_splits(b"\x1bc\x1b#8\x07"),
+            vec![
+                Ev::Terminal(Command::FullReset),
+                Ev::Terminal(Command::AlignmentTest),
+                Ev::Terminal(Command::Bell),
+            ]
+        );
+    }
+
+    /// RIS の書き出し。
+    #[test]
+    fn reset_is_written() {
+        assert_eq!(bytes(write_reset), b"\x1bc");
+    }
+}

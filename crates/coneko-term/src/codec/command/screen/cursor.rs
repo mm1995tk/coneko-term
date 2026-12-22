@@ -274,6 +274,8 @@ mod tests {
     //! カーソルの命令のテスト。入力と期待値はバイトと数のリテラルで書き、規格の定義の crate の定数を使わない。
 
     use super::*;
+    use crate::codec::command::screen::cursor;
+    use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, ps, raw_csi, Ev};
     use crate::terminal::decode::{Command as Any, Decoder, Handler};
 
     /// 受け取った命令を、比べやすい形にしたもの。
@@ -500,5 +502,112 @@ mod tests {
         check(&[&[2], &[9]], Some((Block, false)));
         check(&[&[3, 1]], Some((Underline, true)));
         check(&[&[0], &[2]], Some((Block, true)));
+    }
+
+    /// CSI と ESC のカーソル保存・復元を区別する。
+    /// 引数を伴う CSI は別の構文として残す。
+    #[test]
+    fn cursor_save_and_restore_by_csi() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[s\x1b[u\x1b7\x1b8"),
+            vec![
+                Ev::Cursor(cursor::Command::SaveSco),
+                Ev::Cursor(cursor::Command::RestoreSco),
+                Ev::Cursor(cursor::Command::Save),
+                Ev::Cursor(cursor::Command::Restore),
+            ]
+        );
+        // パラメーターが 1 つでもあるものは、命令にしない
+        assert_eq!(
+            decode_all_splits(b"\x1b[1s\x1b[0u\x1b[;s\x1b[:u"),
+            vec![
+                raw_csi(&[&[1]], b"", None, b's'),
+                raw_csi(&[&[0]], b"", None, b'u'),
+                raw_csi(&[&[0], &[0]], b"", None, b's'),
+                raw_csi(&[&[0, 0]], b"", None, b'u'),
+            ]
+        );
+    }
+
+    /// カーソルの形の命令が、自分の引数をそのまま受け取る。
+    #[test]
+    fn style_keeps_its_parameters() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[3 q"),
+            vec![Ev::CursorStyle {
+                appearance: Some(Appearance {
+                    shape: cursor::Shape::Underline,
+                    blinking: true
+                }),
+                params: ps(&[&[3]])
+            }]
+        );
+    }
+
+    /// カーソル保存の書き出しを読み戻す。
+    #[test]
+    fn save_cursor_is_read_back() {
+        assert_eq!(bytes(cursor::write_save_cursor), b"\x1b7");
+        check_one(&bytes(cursor::write_save_cursor), |cmd| {
+            let Any::Cursor(cursor::Command::Save) = cmd else {
+                panic!("想定外の命令: {cmd:?}")
+            };
+        });
+    }
+
+    /// 位置指定と相対移動を読み戻し、行・列の順序と移動方向を確認する。
+    #[test]
+    fn motions() {
+        let cases: [(RestoreMotion, &[u8], cursor::Motion); 4] = [
+            (
+                RestoreMotion::Position { row: 3, column: 12 },
+                b"\x1b[3;12H",
+                cursor::Motion::Position { row: 3, column: 12 },
+            ),
+            (
+                RestoreMotion::Column(7),
+                b"\x1b[7G",
+                cursor::Motion::Column(7),
+            ),
+            (RestoreMotion::Up(2), b"\x1b[2A", cursor::Motion::Up(2)),
+            (
+                RestoreMotion::Down(15),
+                b"\x1b[15B",
+                cursor::Motion::Down(15),
+            ),
+        ];
+        for (m, want, read) in cases {
+            let b = bytes(|o| cursor::write_motion(o, m));
+            assert_eq!(b, want, "{m:?}");
+            check_one(&b, |cmd| {
+                let Any::Cursor(cursor::Command::Move(movement)) = cmd else {
+                    panic!("想定外の命令: {cmd:?}")
+                };
+                assert_eq!(movement.motion, read);
+            });
+        }
+    }
+
+    /// カーソルの形と点滅を書き出して読み戻す。
+    #[test]
+    fn cursor_styles_are_read_back() {
+        for (shape, blinking, want) in [
+            (Shape::Block, true, b"\x1b[1 q"),
+            (Shape::Block, false, b"\x1b[2 q"),
+            (Shape::Underline, true, b"\x1b[3 q"),
+            (Shape::Underline, false, b"\x1b[4 q"),
+            (Shape::Bar, true, b"\x1b[5 q"),
+            (Shape::Bar, false, b"\x1b[6 q"),
+        ] {
+            let appearance = Appearance { shape, blinking };
+            let b = bytes(|o| cursor::write_cursor_style(o, appearance));
+            assert_eq!(b, want);
+            check_one(&b, |cmd| {
+                let Any::Cursor(cursor::Command::Style(style)) = cmd else {
+                    panic!("想定外の命令: {cmd:?}")
+                };
+                assert_eq!(style.appearance, Some(appearance));
+            });
+        }
     }
 }

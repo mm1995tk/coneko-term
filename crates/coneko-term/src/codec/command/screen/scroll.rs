@@ -101,6 +101,8 @@ pub fn write_scroll_region(out: &mut Vec<u8>, top: u32, bottom: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::command::screen::scroll;
+    use crate::terminal::decode::testing::{bytes, decode_all_splits, ps, raw_csi, Ev};
 
     #[test]
     fn scroll_region_values() {
@@ -127,5 +129,91 @@ mod tests {
             );
             assert_eq!(cmd.params, &params);
         }
+    }
+
+    /// 中間バイト + を含む T を通常の下スクロールと区別し、不正な引数や印がある場合は生の CSI に残す。
+    #[test]
+    fn unscroll_commands() {
+        use scroll::Function::Unscroll;
+        assert_eq!(
+            decode_all_splits(b"\x1b[+T\x1b[0+T\x1b[5:1+T\x1b[1;2+T\x1b[1$T\x1b[?1+T"),
+            vec![
+                Ev::Scroll {
+                    function: Unscroll(1),
+                    params: vec![],
+                },
+                Ev::Scroll {
+                    function: Unscroll(1),
+                    params: ps(&[&[0]]),
+                },
+                Ev::Scroll {
+                    function: Unscroll(5),
+                    params: ps(&[&[5, 1]]),
+                },
+                raw_csi(&[&[1], &[2]], b"+", None, b'T'),
+                raw_csi(&[&[1]], b"$", None, b'T'),
+                raw_csi(&[&[1]], b"+", Some(b'?'), b'T'),
+            ]
+        );
+    }
+
+    /// 空欄も一つの引数に数える。
+    /// 複数の引数を持つ SU・SD・unscroll を誤って実行可能な命令にしない。
+    #[test]
+    fn scroll_with_more_than_one_param_stays_raw() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[2;9S\x1b[1;2T\x1b[;S\x1b[5;T\x1b[1;2+T"),
+            vec![
+                raw_csi(&[&[2], &[9]], b"", None, b'S'),
+                raw_csi(&[&[1], &[2]], b"", None, b'T'),
+                raw_csi(&[&[0], &[0]], b"", None, b'S'),
+                raw_csi(&[&[5], &[0]], b"", None, b'T'),
+                raw_csi(&[&[1], &[2]], b"+", None, b'T'),
+            ]
+        );
+    }
+
+    /// 回数の書き方を変えながら SU・SD を続けて送る。
+    /// 先頭の値を回数として扱い、元の引数は命令ごとにそのまま残す。
+    #[test]
+    fn scroll_counts_route_by_final_byte() {
+        use scroll::Function as S;
+        assert_eq!(
+            decode_all_splits(b"\x1b[5:7S\x1b[3T"),
+            vec![
+                Ev::Scroll {
+                    function: S::Up(5),
+                    params: ps(&[&[5, 7]])
+                },
+                Ev::Scroll {
+                    function: S::Down(3),
+                    params: ps(&[&[3]])
+                },
+            ]
+        );
+    }
+
+    /// 空欄を含む領域指定で、命令が自分の引数をそのまま受け取る。
+    #[test]
+    fn region_keeps_its_parameters() {
+        assert_eq!(
+            decode_all_splits(b"\x1b[;4r"),
+            vec![Ev::Scroll {
+                function: scroll::Function::SetRegion(scroll::Region {
+                    top: 1,
+                    bottom: Some(4)
+                }),
+                params: ps(&[&[0], &[4]])
+            }]
+        );
+    }
+
+    /// スクロール領域を DECSTBM で書き出す。
+    #[test]
+    fn scroll_region_is_written() {
+        assert_eq!(
+            bytes(|o| scroll::write_scroll_region(o, 2, 5)),
+            b"\x1b[2;5r"
+        );
     }
 }

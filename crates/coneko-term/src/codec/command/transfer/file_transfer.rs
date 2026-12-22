@@ -581,6 +581,7 @@ mod tests {
     //! ファイルの転送の命令のテスト。期待値はバイトのリテラルで書き、テストする側のコードから作らない。
 
     use super::*;
+    use crate::terminal::decode::testing::{decode_all_splits, Ev};
 
     fn request_of(data: &[u8]) -> Option<Request<'_>> {
         from_osc(data, false).expect("5113").request()
@@ -845,5 +846,24 @@ mod tests {
     fn decoding_values() {
         assert_eq!(decode("YQ==").unwrap(), b"a");
         assert_eq!(decode("YQ"), None);
+    }
+
+    /// OSC 5113 を振り分ける。番号だけのもの（本文の無いもの）も、この機能の命令になる。
+    #[test]
+    fn file_transfer_osc_is_typed() {
+        let events = decode_all_splits(b"\x1b]5113;ac=finish;id=a\x07\x1b]5113\x1b\\");
+        let kinds: Vec<(Vec<u8>, bool, String)> = events
+            .iter()
+            .map(|e| match e {
+                Ev::TypedOsc {
+                    data, bell, value, ..
+                } => (data.clone(), *bell, value.clone()),
+                Ev::Osc(data, bell) => (data.clone(), *bell, "raw".into()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(kinds.len(), 2);
+        assert_eq!(kinds[0].2, r#"Some(Finish { id: "a" })"#);
+        assert_eq!(kinds[1], (b"5113".to_vec(), false, "None".to_string()));
     }
 }

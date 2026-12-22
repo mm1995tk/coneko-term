@@ -70,6 +70,10 @@ pub fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
 
 #[cfg(test)]
 mod tests {
+    use crate::codec::command::shell::prompt::{self, PromptMark};
+    use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, Ev};
+    use crate::terminal::decode::Command;
+
     #[test]
     fn prompt_text_is_after_first_separator() {
         let text = |data: &'static [u8]| {
@@ -96,6 +100,84 @@ mod tests {
             let cmd = super::from_osc(data, true).unwrap();
             assert_eq!(cmd.mark, None);
             assert_eq!(cmd.data, data);
+        }
+    }
+
+    fn prompt(mark: Option<PromptMark>, data: &[u8], bell: bool) -> Ev {
+        Ev::Prompt {
+            mark,
+            data: data.to_vec(),
+            bell,
+        }
+    }
+
+    /// 同じプロンプト開始命令を BEL と ST で続けて送る。
+    /// 型付き命令になっても各終端の違いを区別できる。
+    #[test]
+    fn prompt_terminator_is_kept() {
+        assert_eq!(
+            decode_all_splits(b"\x1b]133;A\x07\x1b]133;A\x1b\\"),
+            vec![
+                prompt(Some(PromptMark::PromptStart), b"133;A", true),
+                prompt(Some(PromptMark::PromptStart), b"133;A", false),
+            ]
+        );
+    }
+
+    /// OSC 133 の印を認識した後も、終了コードやプロンプトの追加情報を元のバイト列のまま渡す。
+    #[test]
+    fn prompt_extra_params_are_kept_as_is() {
+        let evs = decode_all_splits(b"\x1b]133;D;0\x07\x1b]133;A;aid=1;cl=m\x07");
+        assert_eq!(
+            evs,
+            vec![
+                prompt(Some(PromptMark::CommandFinished), b"133;D;0", true),
+                prompt(Some(PromptMark::PromptStart), b"133;A;aid=1;cl=m", true),
+            ]
+        );
+    }
+
+    /// OSC 133 に似た番号や不正な番号をシェル連携の命令に誤分類せず、元のデータを返す。
+    #[test]
+    fn other_osc_numbers_stay_raw() {
+        for data in [
+            &b"0133;A"[..],
+            b"00133;A",
+            b"1330;A",
+            b"13;A",
+            b"133A",
+            b"4294967296133;A",
+            b";133;A",
+            b"02;t",
+            b"",
+        ] {
+            let mut input = b"\x1b]".to_vec();
+            input.extend_from_slice(data);
+            input.push(0x07);
+            assert_eq!(
+                decode_all_splits(&input),
+                vec![Ev::Osc(data.to_vec(), true)],
+                "{data:?}"
+            );
+        }
+    }
+
+    /// OSC 133 の終端が BEL であり、コマンドの開始・実行・終了を区別できる。
+    #[test]
+    fn prompt_marks() {
+        for (mark, want) in [
+            (PromptMark::CommandStart, b"\x1b]133;B\x07"),
+            (PromptMark::CommandExecuted, b"\x1b]133;C\x07"),
+            (PromptMark::CommandFinished, b"\x1b]133;D\x07"),
+        ] {
+            let b = bytes(|o| prompt::write_prompt_mark(o, mark));
+            assert_eq!(b, want);
+            check_one(&b, |cmd| {
+                let Command::Prompt(p) = cmd else {
+                    panic!("想定外の命令: {cmd:?}")
+                };
+                assert_eq!(p.mark, Some(mark));
+            });
         }
     }
 }
