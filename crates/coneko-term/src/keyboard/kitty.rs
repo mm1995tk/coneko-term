@@ -6,9 +6,7 @@
 //! どのキーを kitty の形式で送るか（kitty のフラグ 1 と 8）は呼ぶ側が決める。ここは、渡されたキー入力を
 //! [`KittyFields`] の欄を付けて書くだけ。
 
-use super::super::key::{
-    FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey, Modifiers,
-};
+use super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey, Modifiers};
 use super::Held;
 use crate::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
@@ -24,7 +22,7 @@ use terminal_control_functions::kitty::Report;
 /// kitty のフラグの数ではなく欄ごとの値にしているのは、フラグ 1 と 8 が「どのキーを kitty の形式で送るか」を
 /// 決めるもので、書き方には関わらないため。フラグの数から作るときは [`KittyFields::from_flags`] を使う。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct KittyFields {
+pub(super) struct KittyFields {
     /// 修飾キーの欄に、繰り返し（`:2`）と離した（`:3`）を書く（フラグ 2）。
     ///
     /// `false` なら、繰り返しは押したときと同じに書き、離したときは何も書かない。
@@ -51,6 +49,7 @@ pub struct KittyFields {
 
 impl KittyFields {
     /// 欄を付けない。
+    #[allow(dead_code)] // #318: 使い道を最後の PR で決める
     pub const NONE: Self = Self {
         event_type: false,
         alternates: false,
@@ -75,7 +74,7 @@ impl KittyFields {
 
 /// kitty の形式でのキーの番号と終端。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct KittyKey {
+struct KittyKey {
     /// キーの番号。終端が `u` なら字のコードポイントか機能キーの番号、ほかの終端なら番号の欄に書く数。
     pub number: u32,
     /// 終端。`u`・`~`、または `A`・`B`・`C`・`D`・`H`・`F`・`P`・`Q`・`S`。
@@ -97,7 +96,7 @@ impl KittyKey {
 ///   キーを替えて決める。
 /// - テンキーの真ん中のキーは `57427 u`。文書の表は `1 E` か `57427 ~` と書くが、Rust に移す前の TypeScript の実装と
 ///   同じバイト列にしている。
-pub const fn kitty_key(key: Key) -> KittyKey {
+const fn kitty_key(key: Key) -> KittyKey {
     let functional = match key {
         Key::Char(c) => return u_key(c as u32),
         Key::Unidentified => return u_key(UNIDENTIFIED_KEY),
@@ -233,7 +232,7 @@ const fn modifier_key(key: ModifierKey) -> FunctionalKey {
 /// 修飾キーの値は、[`KeyEvent::modifiers`] の 8 つのビットの和に 1 を足したもの。ただし
 /// [`KittyFields::lock_modifiers`] が `false` なら、Caps Lock と Num Lock のビットを落としてから足す。関連する字は、離したときでなく、
 /// 字に制御文字（U+0020 未満、DEL、C1）が無いときだけ書く。
-pub fn write_kitty(out: &mut Vec<u8>, event: &KeyEvent<'_>, fields: KittyFields) -> bool {
+pub(super) fn write_kitty(out: &mut Vec<u8>, event: &KeyEvent<'_>, fields: KittyFields) -> bool {
     let event_type = match (event.kind, fields.event_type) {
         (KeyEventKind::Release, false) => return false,
         (KeyEventKind::Release, true) => EventType::Release,
@@ -319,7 +318,7 @@ fn is_control(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::key::AlternateKeys;
+    use super::super::key::AlternateKeys;
     use super::*;
 
     const SHIFT: Modifiers = Modifiers::SHIFT;
