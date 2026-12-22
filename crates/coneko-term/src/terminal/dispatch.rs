@@ -1,4 +1,4 @@
-//! 振り分け。コーデック（`crate::codec::command::Decoder`）が分けた命令を 1 つずつ受け取り、命令の
+//! 振り分け。コーデック（`crate::terminal::decode::Decoder`）が分けた命令を 1 つずつ受け取り、命令の
 //! 種類ごとに、読み書きする状態の項目だけを借りて個別の操作を呼ぶ。命令はためず、その場で実行する。
 //!
 //! 腕は次の 3 種類にそろえる。
@@ -33,6 +33,7 @@
 //! 繰り返しが回収する。
 
 use super::color::color_control;
+use super::decode::{Command, Handler, Raw};
 use super::input::kitty_keyboard;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect};
 use super::shell::{program_status, prompt};
@@ -44,7 +45,6 @@ use super::{images, modes, report};
 use crate::codec::command::colour::stack::Syntax;
 use crate::codec::command::shell::prompt::Command as Prompt;
 use crate::codec::command::terminal as terminal_codec;
-use crate::codec::command::{Command, Handler, Raw};
 use crate::work;
 
 /// OSC 133 の番号。

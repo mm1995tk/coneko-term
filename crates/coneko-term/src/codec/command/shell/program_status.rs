@@ -13,8 +13,8 @@ use terminal_control_functions::rex::{
     MAX_TITLE_DECODED_BYTES, MAX_TITLE_ENCODED_BYTES, QUERY,
 };
 
-pub use crate::codec::support::osc::Terminator;
-use crate::codec::support::{base64, osc};
+pub use crate::vt::osc::Terminator;
+use crate::vt::{base64, osc};
 /// 記録の数の上限と、`id` の部分どうしの区切り（端末本体の記録が使う）。
 pub use terminal_control_functions::rex::{ID_SEGMENT_SEPARATOR, MAX_RECORDS};
 

@@ -3,8 +3,8 @@
 //! 値の定義は `terminal-control-functions` のもの（ECMA-48 の ED・EL と、xterm・kitty が足した ED の値）を使う。
 //! 省略の値・定義に無い値の扱いはここで決める。実際に消す範囲と、スクロールバック・画像の扱いは端末本体が持つ。
 
-use crate::codec::support::parser::Params;
-use crate::codec::support::sequence::{count, write_csi};
+use crate::vt::parser::Params;
+use crate::vt::sequence::{count, write_csi};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey};
 use terminal_control_functions::{kitty, xterm};
 

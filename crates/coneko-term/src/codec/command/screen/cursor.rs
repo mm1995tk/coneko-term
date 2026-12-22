@@ -6,8 +6,8 @@
 
 pub use terminal_control_functions::ecma48::ControlSequence;
 
-use crate::codec::support::parser::Params;
-use crate::codec::support::sequence::{first_param, single_intermediate, write_csi};
+use crate::vt::parser::Params;
+use crate::vt::sequence::{first_param, single_intermediate, write_csi};
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{CsiKey, C0};
 use terminal_control_functions::xterm;
@@ -274,7 +274,7 @@ mod tests {
     //! カーソルの命令のテスト。入力と期待値はバイトと数のリテラルで書き、規格の定義の crate の定数を使わない。
 
     use super::*;
-    use crate::codec::command::{Command as Any, Decoder, Handler};
+    use crate::terminal::decode::{Command as Any, Decoder, Handler};
 
     /// 受け取った命令を、比べやすい形にしたもの。
     #[derive(Debug, PartialEq, Eq)]

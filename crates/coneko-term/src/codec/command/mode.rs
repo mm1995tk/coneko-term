@@ -7,8 +7,8 @@
 
 pub use terminal_control_functions::dec::ModeStatus;
 
-use crate::codec::support::parser::{Params, ParamsIter};
-use crate::codec::support::sequence::{single_intermediate, write_csi};
+use crate::vt::parser::{Params, ParamsIter};
+use crate::vt::sequence::{single_intermediate, write_csi};
 use terminal_control_functions::dec::{self, EscFinal};
 use terminal_control_functions::ecma48::{self, CsiKey};
 use terminal_control_functions::{contour, kitty, xterm};

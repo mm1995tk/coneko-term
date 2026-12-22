@@ -17,8 +17,8 @@ pub use terminal_control_functions::kitty::keyboard::{
     REPORT_ASSOCIATED_TEXT, REPORT_EVENT_TYPES,
 };
 
-use crate::codec::support::parser::Params;
-use crate::codec::support::sequence::{first_param, param, single_intermediate, write_csi};
+use crate::vt::parser::Params;
+use crate::vt::sequence::{first_param, param, single_intermediate, write_csi};
 use terminal_control_functions::ecma48::CsiKey;
 use terminal_control_functions::kitty::ControlSequence;
 
@@ -130,7 +130,7 @@ mod tests {
     #[test]
     fn keyboard_flags_and_counts() {
         use super::{Function::*, SetMode};
-        use crate::codec::support::parser::Params;
+        use crate::vt::parser::Params;
         let check = |marker, groups: &[&[u32]], expected| {
             let params = Params::from_groups(groups);
             let cmd = super::from_csi(&params, b"", Some(marker), b'u').unwrap();

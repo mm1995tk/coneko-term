@@ -10,7 +10,8 @@ Instructions for coding agents working in this repository. Humans: see the "Deve
   - `crates/coneko-term`: the core. It must not depend on the browser (no `wasm-bindgen`, no `web-sys`), so a native GPU renderer can use it too.
   - `crates/coneko-term-wasm`: the `wasm-bindgen` bindings. Keep it thin.
   - `crates/terminal-control-functions`: the identifiers and values of the external standards (ECMA-48, DEC, xterm, kitty). It is `no_std` and depends on no other crate (no dev or build dependencies either). No terminal state.
-  - `crates/coneko-term/src/codec`: the conversion between bytes and typed commands (parsing, and building replies). It was the crate `coneko-term-codec` until issue #318, which is merging it into the core feature by feature. It uses only itself and `terminal-control-functions`, not the rest of the core.
+  - `crates/coneko-term/src/vt`: the VT syntax shared by every feature (the parser, Base64, and helpers for CSI and OSC). It uses only itself and `terminal-control-functions`.
+  - `crates/coneko-term/src/codec`: the conversion between bytes and the commands of each feature (reading, and building replies). It was the crate `coneko-term-codec` until issue #318, which is merging it into the core feature by feature. It uses only itself, `vt` and `terminal-control-functions`, not the rest of the core. `terminal/decode.rs` gathers the commands into `Command` and `Decoder`.
   - Dependencies point one way: WASM bindings → core → `terminal-control-functions`. The crate of the external standards is not named `coneko-term-...` because it holds only standard protocols, nothing specific to coneko-term. It is published to crates.io with the core (issue #191).
   - Dependencies between the crates of the workspace are written once, in `[workspace.dependencies]` of the root `Cargo.toml`, with `path` and `version = "=X.Y.Z"` (the same version as `[workspace.package]`; `scripts/set-version.sh` rewrites both). In a crate, write `<name>.workspace = true`.
   - `release.yml` publishes every crate that is not `publish = false` with `scripts/publish-crates.mjs`, in dependency order. The WASM bindings are never published as a crate (the script stops if they are publishable). See [RELEASING.md](RELEASING.md).
@@ -36,7 +37,7 @@ Run every command from the root of the repository.
   After adding or changing a `uses:` in `.github/workflows/`, update `.github/workflows/actions.lock` (`gh actions-lock`).
 - **Direction of the dependencies**: `scripts/check-crate-deps.mjs` (the `crate-deps` check of `nix flake check`) fails when:
   - `terminal-control-functions` depends on any crate. It reads `cargo metadata --no-deps`. Every kind of dependency counts: normal, dev, build, target-specific (`[target.'cfg(...)'.dependencies]`) and optional, matched by the real package name.
-  - a file of `crates/coneko-term/src/codec` uses another module of the core (`crate::terminal`, `crate::{...}`, or `super::` up to the crate root).
+  - a file of `crates/coneko-term/src/vt` uses another module of the core, or a file of `crates/coneko-term/src/codec` uses a module other than `codec` and `vt` (`crate::terminal`, `crate::{...}`, or `super::` up to the crate root). `#[cfg(test)]` modules are not checked.
   - a function named `from_*` or `write_*` in `crates/coneko-term/src` takes `State`, `Screen`, `Terminal` or `Buffer` as an argument. Conversions take only bytes and command types (methods with `self` and `#[cfg(test)]` modules are not checked).
   - a file of `crates/coneko-term/tests` uses `terminal_control_functions`. Write the values of the standards as fixed bytes. `tests/codec_command/` is excepted until issue #318 moves those tests.
 
@@ -63,6 +64,6 @@ main に入れることと、外に出すことを分けている（skill `relea
 - 重い CI: 無し
 - リリースのやり方:
   - 安定版: ワークフロー `release.yml`（入力 `bump`）・週に 1 回・承認なし
-  - 次の版: v0.2.5 の次は、`bump` を `minor` にして v0.3.0 で出す（major の 1.0.0 にはしない）。v0.2.5 の後に公開 API の重複した入口を廃止した（Issue #263・PR #312）ので、patch で出すと `^0.2.5` で依存する利用側が移行の前に取り込んでしまう。v0.3.0 を出した後は当てはまらないので、この行は消してよい
+  - 次の版: Issue #318（codec を本体にまとめる）が終わるまで出さない。途中の main は公開 API が移る途中で、patch で出すと `^0.3.0` で依存する利用側が壊れる。終わったら、所有者に確かめてから `bump` を `minor` にして v0.4.0 で出す。v0.4.0 を出した後は当てはまらないので、この行は消してよい
 - 外に出る経路: `release.yml`（版のコミットを main に入れ、タグ `vX.Y.Z`・GitHub Release・`release` ブランチ・crates.io の crate・npm のパッケージを出す）
 - main から直接出る経路: 無し

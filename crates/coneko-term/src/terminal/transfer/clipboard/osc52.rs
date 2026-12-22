@@ -7,7 +7,7 @@
 use crate::codec::command::transfer::clipboard::{
     self as codec, Selection, SelectionData, Terminator,
 };
-use crate::codec::support::base64;
+use crate::vt::base64;
 
 use super::{ClipboardItem, ClipboardReadRequest, ClipboardWrite, Output, MAX_WRITE_BYTES};
 use crate::terminal::Event;

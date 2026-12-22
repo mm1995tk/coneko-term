@@ -26,8 +26,8 @@ use terminal_control_functions::kitty::file_transfer::{
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
-pub use crate::codec::support::osc::Terminator;
-use crate::codec::support::{base64, osc};
+pub use crate::vt::osc::Terminator;
+use crate::vt::{base64, osc};
 /// `st` の値のうち成功を表すもの（[`ReplyStatus::Success`]）と、`q` の値（[`Start::quiet`]）。
 pub use terminal_control_functions::kitty::file_transfer::{Quiet, Status};
 

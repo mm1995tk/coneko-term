@@ -1,7 +1,7 @@
 //! kitty graphics の APC の書き出しと、画面の復元用の画像・配置の送信。
 
 use super::Format;
-use crate::codec::support::sequence::write_decimal;
+use crate::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::graphics::{
     Action, Compression, CursorMovement, DisplayKey, GeneralKey, ImageKey, More, PlacementKind,
@@ -52,7 +52,7 @@ pub struct Placement {
 /// 画像のデータを送る（`a=t`、返事はさせない）。base64 を [`IMAGE_CHUNK`] 字ずつに分け、続きがあれば
 /// `m=1` でつなぐ。データが空なら何も書かない。
 pub fn write_image(out: &mut Vec<u8>, image: &Image<'_>) {
-    let data = crate::codec::support::base64::encode(image.data);
+    let data = crate::vt::base64::encode(image.data);
     let chunks = data.as_bytes().chunks(IMAGE_CHUNK);
     let count = chunks.len();
     for (k, chunk) in chunks.enumerate() {

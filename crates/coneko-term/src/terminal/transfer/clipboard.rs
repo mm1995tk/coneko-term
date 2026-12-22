@@ -50,7 +50,7 @@ pub(in crate::terminal) mod osc5522;
 
 use crate::codec::command::transfer::clipboard::{self as codec, Request};
 #[cfg(test)]
-use crate::codec::support::base64;
+use crate::vt::base64;
 
 pub use crate::codec::command::transfer::clipboard::{
     ClipboardLocation, ClipboardReadError, ClipboardWriteError,

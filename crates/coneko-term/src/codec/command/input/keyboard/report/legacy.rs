@@ -6,7 +6,7 @@
 
 use super::super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, Modifiers};
 use super::Held;
-use crate::codec::support::sequence::write_decimal;
+use crate::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
 use terminal_control_functions::ecma48::{C0, C1, DEL, SS3};
 use terminal_control_functions::xterm::{

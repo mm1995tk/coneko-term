@@ -8,7 +8,7 @@
 /// 報告の Cb のボタンの番号。
 pub use terminal_control_functions::xterm::MouseButton as Button;
 
-use crate::codec::support::sequence::write_csi;
+use crate::vt::sequence::write_csi;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::MOUSE_LEAVE;
 use terminal_control_functions::xterm::{

@@ -6,8 +6,8 @@
 /// 対応の問い合わせの返答に並べる項目（最初のパラメーターの値）。
 pub use terminal_control_functions::kitty::multi_cursor::Command as Capability;
 
-use crate::codec::support::parser::{Params, ParamsIter};
-use crate::codec::support::sequence::{single_intermediate, write_csi_groups};
+use crate::vt::parser::{Params, ParamsIter};
+use crate::vt::sequence::{single_intermediate, write_csi_groups};
 use terminal_control_functions::ecma48::CsiKey;
 use terminal_control_functions::kitty::multi_cursor::{ColourSpace, CoordinateType};
 use terminal_control_functions::kitty::ControlSequence;

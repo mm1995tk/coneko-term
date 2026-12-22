@@ -5,7 +5,7 @@
 //! 確保だけにする。
 
 use coneko_term::codec::command::{graphics, mode, text::rect, window::pointer_shape};
-use coneko_term::codec::command::{Command, Decoder, Handler};
+use coneko_term::terminal::decode::{Command, Decoder, Handler};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
