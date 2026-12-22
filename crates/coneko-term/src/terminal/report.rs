@@ -1,20 +1,16 @@
-//! 端末への問い合わせ（DA・DSR・DECRQM）の読み取りと返答の書き出し、返答に入れる値の決め方と、色の積み上げ
-//! （`CSI #` の 3 つ、OSC 30001・30101）の実行。
+//! 端末への問い合わせ（DA・DSR・DECRQM）の読み取りと返答の書き出し、返答に入れる値の決め方。
 //!
 //! 値の定義は `terminal-control-functions` の `ecma48` と `dec` のものを使う。返答に入れる値（名乗る属性、
-//! カーソルの位置、モードの状態、色の積み具合）をここで決めて [`Reply`] に入れ、返答の残り枠
-//! （[`Sink::reply_with`]）に通す。色の積み上げの命令の読み分けと返答のバイト列は
-//! `crate::codec::command::colour::stack` が受け持つ。色の積み上げの OSC の形を呼ぶ側へ転送するかは、振り分け
-//! （[`super::dispatch`]）が決める。
+//! カーソルの位置、モードの状態）をここで決めて [`Reply`] に入れ、返答の残り枠
+//! （[`Sink::reply_with`]）に通す。色の積み上げ（`CSI #` の 3 つ、OSC 30001・30101）は
+//! [`super::color::stack`] が受け持つ。
 
 pub use terminal_control_functions::dec::ModeStatus;
 pub use terminal_control_functions::ecma48::DeviceStatus;
 
-use super::color::color_control::ColorState;
 use super::modes::{mode_status, Mode};
 use super::state::Sink;
 use super::Modes;
-use crate::codec::command::colour::stack::{self as colour_stack, Function};
 use crate::screen::Screen;
 
 use crate::vt::parser::Params;
@@ -255,22 +251,6 @@ fn cursor_position(screen: &Screen, modes: &Modes, form: PositionForm) -> Reply<
         form,
         row: c.y.saturating_sub(top) + 1,
         column: c.x + 1,
-    }
-}
-
-/// XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS と OSC 30001・30101。
-pub(super) fn colour_stack(
-    colours: &mut ColorState,
-    mut sink: Sink<'_>,
-    command: colour_stack::Command<'_>,
-) {
-    match command.function {
-        Function::Push { index } => colours.push(index as usize),
-        Function::Pop { index } => colours.pop(index as usize),
-        Function::Report => {
-            let (index, count) = colours.stack_report();
-            sink.reply_with(|out| colour_stack::Reply { index, count }.write(out));
-        }
     }
 }
 

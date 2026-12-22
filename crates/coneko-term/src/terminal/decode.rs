@@ -26,12 +26,13 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
+use super::color;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
 use super::shell::{program_status, prompt};
 use super::text::{charsets, print, sgr, text_sizing};
 use super::window::{notification, pointer_shape, title};
 use super::{modes, report, state};
-use crate::codec::command::{colour, graphics, input::keyboard, transfer};
+use crate::codec::command::{graphics, input::keyboard, transfer};
 use crate::vt::parser::{Params, Parser, Perform};
 use transfer::{clipboard, dnd, file_transfer};
 
@@ -60,13 +61,13 @@ pub enum Command<'a> {
     /// シェル連携のプロンプトの印（OSC 133）。
     Prompt(prompt::Command<'a>),
     /// 色の設定・問い合わせ・既定に戻す命令（OSC 4・10〜12・104・110〜112・21）。
-    Colour(colour::Command<'a>),
+    Colour(color::Command<'a>),
     /// 行・画面・文字の消去（ED・EL・ECH）。
     Erase(erase::Command<'a>),
     /// 端末への問い合わせ（DA・DSR・DECRQM）。
     Report(report::Command<'a>),
     /// 色の積み上げ（XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS・OSC 30001・OSC 30101）。
-    ColourStack(colour::stack::Command<'a>),
+    ColourStack(color::stack::Command<'a>),
     /// SGR（字の属性）。
     Rendition(sgr::Command<'a>),
     /// 矩形の範囲の属性（DECCARA・DECRARA・DECSACE）。
@@ -347,7 +348,7 @@ fn csi<'a>(
     if let Some(c) = report::from_csi(params, intermediates, marker, action) {
         return Command::Report(c);
     }
-    if let Some(c) = colour::stack::from_csi(params, intermediates, marker, action) {
+    if let Some(c) = color::stack::from_csi(params, intermediates, marker, action) {
         return Command::ColourStack(c);
     }
     if let Some(c) = cursor::from_csi(params, intermediates, marker, action) {
@@ -390,10 +391,10 @@ fn osc(data: &[u8], bell_terminated: bool) -> Command<'_> {
     if let Some(c) = prompt::from_osc(data, bell_terminated) {
         return Command::Prompt(c);
     }
-    if let Some(c) = colour::from_osc(data, bell_terminated) {
+    if let Some(c) = color::from_osc(data, bell_terminated) {
         return Command::Colour(c);
     }
-    if let Some(c) = colour::stack::from_osc(data, bell_terminated) {
+    if let Some(c) = color::stack::from_osc(data, bell_terminated) {
         return Command::ColourStack(c);
     }
     if let Some(c) = clipboard::from_osc(data, bell_terminated) {
@@ -458,9 +459,9 @@ fn apc(data: &[u8]) -> Command<'_> {
 #[cfg(test)]
 pub(crate) mod testing {
     use super::{Command, Decoder, Handler, Raw};
-    use crate::codec::command::colour;
-    use crate::codec::command::colour::stack::Function as StackFunction;
     use crate::codec::command::input::keyboard;
+    use crate::terminal::color;
+    use crate::terminal::color::stack::Function as StackFunction;
     use crate::terminal::modes::{self, Keypad, Kind, Mode};
     use crate::terminal::report::Query;
     use crate::terminal::screen_ops::cursor::{self, Appearance, Motion};
@@ -469,6 +470,7 @@ pub(crate) mod testing {
     use crate::terminal::state;
     use crate::terminal::text::charsets;
     use crate::terminal::text::sgr::Attribute;
+    use crate::vt::osc::Terminator;
     use crate::vt::parser::Params;
     use terminal_control_functions::ecma48::ControlSequence;
 
@@ -529,7 +531,7 @@ pub(crate) mod testing {
         },
         /// 色の命令。要求の並びは `Debug` の書き方で比べる（借りた領域を持ち出さないため）。
         Colour {
-            function: colour::Function,
+            function: color::Function,
             data: Vec<u8>,
             bell: bool,
             requests: String,
@@ -685,54 +687,54 @@ pub(crate) mod testing {
                 },
                 Command::Clipboard(c) => Ev::Clipboard {
                     data: c.data().to_vec(),
-                    bell: c.terminator() == colour::Terminator::Bel,
+                    bell: c.terminator() == Terminator::Bel,
                     request: format!("{:?}", c.request()),
                 },
                 Command::DragAndDrop(c) => Ev::TypedOsc {
                     kind: "dnd",
                     data: c.data().to_vec(),
-                    bell: c.terminator() == colour::Terminator::Bel,
+                    bell: c.terminator() == Terminator::Bel,
                     value: format!("{:?}", c.packet()),
                 },
                 Command::FileTransfer(c) => Ev::TypedOsc {
                     kind: "file transfer",
                     data: c.data().to_vec(),
-                    bell: c.terminator() == colour::Terminator::Bel,
+                    bell: c.terminator() == Terminator::Bel,
                     value: format!("{:?}", c.request()),
                 },
                 Command::Notification(c) => Ev::Notification {
                     data: c.data().to_vec(),
-                    bell: c.terminator() == colour::Terminator::Bel,
+                    bell: c.terminator() == Terminator::Bel,
                     chunk: format!("{:?}", c.chunk()),
                 },
                 Command::Title(c) => Ev::TypedOsc {
                     kind: "title",
                     data: c.data().to_vec(),
-                    bell: c.terminator() == colour::Terminator::Bel,
+                    bell: c.terminator() == Terminator::Bel,
                     value: format!("{:?} {:?}", c.function(), c.title()),
                 },
                 Command::PointerShape(c) => Ev::TypedOsc {
                     kind: "pointer",
                     data: c.data().to_vec(),
-                    bell: c.terminator() == colour::Terminator::Bel,
+                    bell: c.terminator() == Terminator::Bel,
                     value: format!("{:?}", c.request()),
                 },
                 Command::TextSizing(c) => Ev::TypedOsc {
                     kind: "text sizing",
                     data: c.data().to_vec(),
-                    bell: c.terminator() == colour::Terminator::Bel,
+                    bell: c.terminator() == Terminator::Bel,
                     value: format!("{:?}", c.sized_text()),
                 },
                 Command::ProgramStatus(c) => Ev::TypedOsc {
                     kind: "status",
                     data: c.data().to_vec(),
-                    bell: c.terminator() == colour::Terminator::Bel,
+                    bell: c.terminator() == Terminator::Bel,
                     value: format!("{:?}", c.report()),
                 },
                 Command::Colour(c) => Ev::Colour {
                     function: c.function(),
                     data: c.data().to_vec(),
-                    bell: c.terminator() == colour::Terminator::Bel,
+                    bell: c.terminator() == Terminator::Bel,
                     requests: format!("{:?}", c.requests().collect::<Vec<_>>()),
                 },
                 Command::Erase(c) => Ev::Erase {
@@ -744,11 +746,11 @@ pub(crate) mod testing {
                     params: groups(c.params),
                 },
                 Command::ColourStack(c) => match c.syntax {
-                    colour::stack::Syntax::Csi(params) => Ev::ColourStackCsi {
+                    color::stack::Syntax::Csi(params) => Ev::ColourStackCsi {
                         function: c.function,
                         params: groups(params),
                     },
-                    colour::stack::Syntax::Osc { bell_terminated } => Ev::ColourStackOsc {
+                    color::stack::Syntax::Osc { bell_terminated } => Ev::ColourStackOsc {
                         function: c.function,
                         bell: bell_terminated,
                     },
@@ -1324,7 +1326,7 @@ mod tests {
                         let claims = [
                             erase::from_csi(p, intermediates, marker, action).is_some(),
                             report::from_csi(p, intermediates, marker, action).is_some(),
-                            colour::stack::from_csi(p, intermediates, marker, action).is_some(),
+                            color::stack::from_csi(p, intermediates, marker, action).is_some(),
                             cursor::from_csi(p, intermediates, marker, action).is_some(),
                             sgr::from_csi(p, intermediates, marker, action).is_some(),
                             rect::from_csi(p, intermediates, marker, action).is_some(),
@@ -1383,8 +1385,8 @@ mod tests {
         ] {
             let claims = [
                 prompt::from_osc(data, true).is_some(),
-                colour::from_osc(data, true).is_some(),
-                colour::stack::from_osc(data, true).is_some(),
+                color::from_osc(data, true).is_some(),
+                color::stack::from_osc(data, true).is_some(),
                 clipboard::from_osc(data, true).is_some(),
                 notification::from_osc(data, true).is_some(),
                 title::from_osc(data, true).is_some(),

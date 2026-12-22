@@ -5,7 +5,7 @@
 //! 例えばマウスの操作をアプリに報告するときは、端末本体が [`input::mouse::Report`] を組み立てて
 //! [`input::mouse::write_report`] を呼ぶ。送信専用のマウス報告は `Command` に含めない。
 //!
-//! - 色は [`colour`]、画像は [`graphics`] で扱う。
+//! - 画像は [`graphics`] で扱う。
 //! - キーボードとマウスは [`input`]、データの転送は [`transfer`] で扱う。
 //!
 //! 画面の復元では、端末本体の `Terminal::serialize` が選んだ命令を 1 つずつバイト列にする。

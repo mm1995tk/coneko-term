@@ -33,6 +33,7 @@
 //! 繰り返しが回収する。
 
 use super::color::color_control;
+use super::color::stack::{self, Syntax};
 use super::decode::{Command, Handler, Raw};
 use super::input::kitty_keyboard;
 use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
@@ -43,7 +44,6 @@ use super::text::{print, sgr, text_sizing};
 use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{notification, pointer_shape, title};
 use super::{images, modes, report};
-use crate::codec::command::colour::stack::Syntax;
 use crate::work;
 
 /// OSC 133 の番号。
@@ -167,7 +167,7 @@ impl Handler for State {
                     }
                 };
                 if go {
-                    report::colour_stack(&mut self.colours, sink!(self), c);
+                    stack::colour_stack(&mut self.colours, sink!(self), c);
                 }
             }
 

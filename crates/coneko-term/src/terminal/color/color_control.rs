@@ -1,13 +1,14 @@
-//! 色の表（OSC 4・10・11・12・104・110〜112 と kitty の OSC 21 で読み書きする色）と、色の積み重ね
-//! （XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS・OSC 30001・OSC 30101）。
+//! 色の表（OSC 4・10・11・12・104・110〜112 と kitty の OSC 21 で読み書きする色）と色の状態（テーマ・
+//! 色の積み重ね（XTPUSHCOLORS・XTPOPCOLORS・OSC 30001・OSC 30101）の段・変わった印）、色の OSC の実行。
 //!
-//! OSC の中身の読み方と返答のバイト列は、コーデック（`crate::codec::command::colour`）が受け持つ。
+//! OSC の中身の読み方と返答のバイト列は親の [`super`]（[`super::request`]・[`super::reply`]）、積み重ねの
+//! 命令の読み書きと実行は [`super::stack`] にある。
 //!
 //! 色の表（[`Colors`]）は 1 つで、OSC 4・10・11・12 と OSC 21 のどちらで書いても、もう一方から読める。
 //! 既定の色は [`Theme`] が持つ。
 
 use super::theme::{Rgb, Theme};
-use crate::codec::command::colour::{self, ControlReply, Query, Request, Target};
+use super::{self as color, ControlReply, Query, Request, Target};
 use crate::terminal::state::Sink;
 use crate::terminal::Terminal;
 
@@ -348,7 +349,7 @@ impl ColorStack {
 pub(in crate::terminal) fn colour(
     colours: &mut ColorState,
     mut sink: Sink<'_>,
-    command: colour::Command<'_>,
+    command: color::Command<'_>,
 ) {
     let terminator = command.terminator();
     let mut colors = colours.edit();
@@ -364,7 +365,7 @@ pub(in crate::terminal) fn colour(
             Request::Query(Query::Xterm(target)) => {
                 if let Some(c) = colors.get(target.into()) {
                     let mut reply = Vec::new();
-                    colour::write_query_reply(&mut reply, target, c, terminator);
+                    color::write_query_reply(&mut reply, target, c, terminator);
                     sink.reply_bytes(&reply);
                 }
             }
@@ -407,37 +408,12 @@ impl Terminal {
 }
 
 #[cfg(test)]
-mod tests {
-    //! 色の積み上げの OSC の仕事量の検査。仕事量は公開しないため、ここで確かめる。
-    //! 色の OSC のほかの動きは `tests/terminal/color.rs` にある。
-
-    use crate::terminal::*;
-
-    fn term() -> Terminal {
-        Terminal::new(3, 10)
-    }
-
-    /// OSC の形の色の積み上げは、ほかの OSC と同じく、中身（番号だけ）の長さで仕事量を数える。
-    #[test]
-    fn colour_stack_osc_work_counts_its_number_like_other_oscs() {
-        let spent = |input: &[u8]| {
-            let mut t = term();
-            assert_eq!(t.write_budgeted(input, u64::MAX), input.len());
-            t.work_spent()
-        };
-        // 39999 は型の無い OSC（何もしない）。中身の長さは同じ 5
-        assert_eq!(spent(b"\x1b]30001\x07"), spent(b"\x1b]39999\x07"));
-        assert_eq!(spent(b"\x1b]30101\x1b\\"), spent(b"\x1b]39999\x1b\\"));
-    }
-}
-
-#[cfg(test)]
 mod color_state_tests {
     //! 色の状態（`ColorState`）の動き。端末や画面を作らずに確かめる。
 
     use super::super::color_control::{ColorChanges, ColorState, Colors};
     use super::super::theme::Theme;
-    use crate::codec::command::colour::Target;
+    use crate::terminal::color::Target;
 
     const RED: [u8; 3] = [0xff, 0, 0];
 
