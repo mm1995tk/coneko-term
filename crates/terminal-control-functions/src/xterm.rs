@@ -262,6 +262,40 @@ pub const MOUSE_MOTION: u32 = 32;
 /// 既定の書き方（`CSI M Cb Cx Cy`）で、Cb・Cx・Cy のそれぞれに足す数。足した値を 1 バイトで書く。
 pub const MOUSE_OFFSET: u32 = 32;
 
+/// マウスの報告の種類（[`PrivateMode::X10Mouse`]・[`PrivateMode::NormalMouse`]・[`PrivateMode::ButtonEventMouse`]・
+/// [`PrivateMode::AnyEventMouse`]）。どのイベントを報告するかを決める。4 つのモードはどれか 1 つだけが有効になる。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MouseProtocol {
+    #[default]
+    /// 報告しない。
+    None,
+    /// 9。押したときだけ。
+    X10,
+    /// 1000。押したときと離したとき。
+    Vt200,
+    /// 1002。押したままの動きも。
+    Drag,
+    /// 1003。すべての動き。
+    Any,
+}
+
+/// マウスの報告の書き方（[`PrivateMode::Utf8Mouse`]・[`PrivateMode::SgrMouse`]・[`PrivateMode::UrxvtMouse`]・
+/// [`PrivateMode::SgrPixelsMouse`]）。4 つのモードはどれか 1 つだけが有効になる。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MouseEncoding {
+    #[default]
+    /// 既定（`CSI M` に 3 バイト）。
+    Default,
+    /// 1005。UTF-8。
+    Utf8,
+    /// 1006。SGR。
+    Sgr,
+    /// 1015。urxvt。
+    Urxvt,
+    /// 1016。ピクセル単位の SGR。
+    SgrPixels,
+}
+
 byte_enum! {
     /// キーの送り方（ctlseqs の「PC-Style Function Keys」）のうち、`SS3 final` か `CSI 1 ; m final` で送るキーの終端。
     ///

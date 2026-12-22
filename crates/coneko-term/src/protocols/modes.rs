@@ -21,9 +21,9 @@
 //! この表でモードを名指しする。
 pub use terminal_control_functions::dec::ModeStatus;
 
-use crate::protocols::mouse::{MouseEncoding, MouseProtocol};
 use crate::screen::Screen;
 use std::collections::BTreeMap;
+use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
 use crate::support::vt::parser::{Params, ParamsIter};
 use crate::support::vt::sequence::{single_intermediate, write_csi};

@@ -80,11 +80,11 @@ use super::state;
 use super::Terminal;
 use crate::protocols::keyboard::flags::write_keyboard_push;
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
-use crate::protocols::mouse::{MouseEncoding, MouseProtocol};
 use crate::protocols::shell::prompt::{self, PromptMark};
 use crate::screen::Attrs;
 use crate::screen::CursorShape;
 use crate::terminal::screen_ops::cursor::{self, Appearance, RestoreMotion, Shape};
+use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;
 
@@ -266,9 +266,9 @@ mod tests {
     //! ここの書き戻しの道具（`replay` など）を使う。
     //! 公開 API だけで書き戻しを確かめる結合テストは `tests/public_api_compat.rs` にある。
 
-    use crate::protocols::mouse::{MouseEncoding, MouseProtocol};
     use crate::screen::Buffer;
     use crate::terminal::*;
+    use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
     pub(super) const ROWS: usize = 6;
 

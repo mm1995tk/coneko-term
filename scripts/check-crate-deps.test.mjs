@@ -291,13 +291,13 @@ test("プロトコル → 自分の子（super:: で自分の中）は通る", (
   assertPasses(dir);
 });
 
-test("プロトコル → 一時的な例外（modes → mouse）は通る", () => {
+test("プロトコル → modes が mouse を使うのも違反（例外なし）", () => {
   const dir = workspace();
   appendCore(dir, "src/protocols/modes.rs", "\nuse crate::protocols::mouse::MouseEvent as _MouseEvent;\n");
-  assertPasses(dir);
+  assertModuleFails(dir, `${CORE}/src/protocols/modes.rs:`, "ほかのプロトコル（mouse）を使っている");
 });
 
-test("プロトコル → 例外は逆向きには効かない（mouse → modes）", () => {
+test("プロトコル → mouse が modes を使うのも違反", () => {
   const dir = workspace();
   appendCore(dir, "src/protocols/mouse.rs", "\nuse crate::protocols::modes::Modes as _Modes;\n");
   assertModuleFails(dir, `${CORE}/src/protocols/mouse.rs:`, "ほかのプロトコル（modes）を使っている");

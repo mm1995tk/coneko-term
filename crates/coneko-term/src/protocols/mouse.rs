@@ -22,6 +22,9 @@
 //! キー入力（`crate::protocols::keyboard`）は使わない。代替画面のホイールは、送る矢印キーの向きと数
 //! （`AltScroll`）だけを返し、キーのバイト列にするのは端末（`crate::terminal`）がする。
 
+/// 報告の種類と書き方の値は、モード（[`crate::Modes`]）と共有するので `terminal-control-functions` に置く。
+pub use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
+
 use crate::support::vt::sequence::write_csi;
 use terminal_control_functions::ecma48::{C0, C1};
 use terminal_control_functions::kitty::MOUSE_LEAVE;
@@ -137,40 +140,6 @@ pub enum WheelAction {
     /// 端末は何も送らず、ホストも扱わない（ブラウザーなどの既定の動きに任せる）。代替画面での横の操作と
     /// Shift つきの操作、主画面での横の操作、ホイールでないボタン。
     None,
-}
-
-/// マウスの報告の種類（`CSI ? 9 h`、`1000`、`1002`、`1003`）。どのイベントを報告するかを決める。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum MouseProtocol {
-    #[default]
-    /// 報告しない。
-    None,
-    /// 9。押したときだけ。
-    X10,
-    /// 1000。押したときと離したとき。
-    Vt200,
-    /// 1002。押したままの動きも。
-    Drag,
-    /// 1003。すべての動き。
-    Any,
-}
-
-/// マウスの報告の書き方（`CSI ? 1005 h`、`1006`、`1015`、`1016`）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum MouseEncoding {
-    #[default]
-    /// 既定（`CSI M` に 3 バイト）。
-    Default,
-    /// 1005。UTF-8。
-    Utf8,
-    /// 1006。SGR。
-    Sgr,
-    /// 1015。urxvt。
-    Urxvt,
-    /// 1016。ピクセル単位の SGR。
-    SgrPixels,
 }
 
 /// `protocol` が、このイベントを報告するか。X10 は修飾キーを報告しないので、
