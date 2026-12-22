@@ -198,21 +198,45 @@ test("support → support の中・コメント・文字列 は通る", () => {
   assertPasses(dir);
 });
 
-test("support → #[cfg(test)] の mod の中の端末 は通る", () => {
+// support はテストの中でも support だけを使う（ほかの規則は、テストの中を見ない）
+test("support → #[cfg(test)] の mod の中の端末 は失敗する", () => {
   const dir = workspace();
   writeVt(
     dir,
     "\nuse crate::support::vt::parser::Params;\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::Decoder;\n}\n",
   );
-  assertPasses(dir);
+  assertModuleFails(dir, VT_AT, "crate::terminal を使っている（support は support だけを使う）");
 });
 
-test("support → #[cfg(test)] の mod で読み込むファイルの中の端末 は通る", () => {
+test("support → #[cfg(test)] の mod で読み込むファイルの中の端末 は失敗する", () => {
   const dir = workspace();
   appendCore(dir, "src/support/vt.rs", "\n#[cfg(test)]\nmod probe;\n");
   writeVt(dir, "\nuse crate::terminal::Terminal;\n");
+  assertModuleFails(dir, VT_AT, "crate::terminal を使っている");
+});
+
+test("support → #[cfg(test)] の mod の中の画面（今あるファイル） は失敗する", () => {
+  const dir = workspace();
+  appendCore(dir, "src/support/work.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::screen::Screen;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/support/work.rs:`, "crate::screen を使っている");
+});
+
+test("support → #[cfg(test)] の mod の中の support・super:: は通る", () => {
+  const dir = workspace();
+  // mod の中では 1 段深くなるので、super:: を 4 回たどっても support に着くだけ
+  writeVt(
+    dir,
+    "\nuse crate::support::vt::parser::Params;\n#[cfg(test)]\nmod more_tests {\n    use super::*;\n    use super::super::super::super::vt::sequence as _sequence;\n    use crate::support::work::WorkMeter;\n}\n",
+  );
   assertPasses(dir);
 });
+
+test("support → #[cfg(test)] の mod の中でも super:: で support の外へ出ると失敗する", () => {
+  const dir = workspace();
+  writeVt(dir, "\n#[cfg(test)]\nmod more_tests {\n    use super::super::super::super::super::terminal;\n}\n");
+  assertModuleFails(dir, VT_AT, "super:: で support の外へ出ている");
+});
+
 
 test("規則に出てくるモジュール（support）が無ければ失敗する", () => {
   const dir = workspace();

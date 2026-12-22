@@ -5,14 +5,14 @@
 //! ```
 //!
 //! 入力ごとに、`write` で 1 回で書いた結果と、予算つきの書き込み（[`Terminal::write_budgeted`]）で
-//! 小さく区切って書いた結果の、ハッシュを 1 行ずつ出す。変更の前の作業コピー（このファイルだけを
+//! 小さく区切って書いた結果の、ハッシュを 1 行ずつ出す。変更の前の作業コピー（`budget.rs` とこのファイルを
 //! 足したもの）と変更の後とで回し、出力を `diff` で比べる。
 //!
 //! ハッシュに入れるもの: `serialize` の結果、PTY への出力、イベントの並び（`Debug`）、画面の
 //! `Debug`、予算つきで書いたときの呼び出しの回数と仕事量の合計。内部の状態の `Debug` は、
 //! HashMap を含んで順序が揺れるので入れない。ハッシュは FNV-1a（Rust の版によらず同じ値）。
 
-use super::inputs::{self as inputs, Case, Dims};
+use super::{Case, Dims};
 use crate::terminal::Terminal;
 
 /// 予算つきで書くときの予算。小さくして、シーケンスや書きかけの途中で区切れるようにする。
@@ -100,10 +100,10 @@ fn random_input(seed: u64, len: usize) -> Vec<u8> {
 }
 
 fn cases(d: Dims) -> Vec<Case> {
-    let mut v = inputs::text_cases(d);
-    v.extend(inputs::screen_cases(d));
-    v.extend(inputs::list_cases());
-    v.extend(inputs::string_cases(64 * 1024));
+    let mut v = super::text_cases(d);
+    v.extend(super::screen_cases(d));
+    v.extend(super::list_cases());
+    v.extend(super::string_cases(64 * 1024));
     v
 }
 
