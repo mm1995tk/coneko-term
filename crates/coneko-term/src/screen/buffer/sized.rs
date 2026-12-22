@@ -292,7 +292,7 @@ impl Buffer {
 #[cfg(test)]
 mod tests {
     //! 複数のセルにまたがる字（[`super::super::sized`]）を `Buffer` の上で確かめる。OSC 66 の命令から通した
-    //! 検査は `crate::terminal::text` の `text_sizing_tests` にあり、ここではそこで見ていない、
+    //! 検査は 結合テスト（`tests/terminal/text_sizing.rs`）にあり、ここではそこで見ていない、
     //! 字の一部を壊したときに残りが全部の行から消えること、触った行の dirty の印、全角の字との重なりを見る。
 
     use super::super::*;
