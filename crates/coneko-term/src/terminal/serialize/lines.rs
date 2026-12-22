@@ -1,12 +1,12 @@
 //! 行と折り返し・複数のセルにまたがる字: 行のセルを書き、折り返しでつながる行を行の頭へ行かずに続けて書く。
 
 use super::Out;
-use crate::codec::command::screen::{erase, index};
 use crate::codec::command::text::text_sizing::{
     self, HorizontalAlignment, SizedText, VerticalAlignment,
 };
 use crate::screen::cell::{Attrs, Cell, Color, Content, SizedBlock};
 use crate::screen::{Align, Line};
+use crate::terminal::screen_ops::{erase, lines};
 
 impl Out {
     pub(super) fn text(&mut self, cell: &Cell) {
@@ -35,7 +35,7 @@ impl Out {
                     self.cup(0, i);
                 } else if i > 0 {
                     self.set_pen(Attrs::default());
-                    index::write_line_break(&mut self.buf);
+                    lines::write_line_break(&mut self.buf);
                 }
             }
             self.input_state(line.is_input());

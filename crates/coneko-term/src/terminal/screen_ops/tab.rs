@@ -1,8 +1,9 @@
-//! タブ位置の命令（HTS・TBC）。
+//! タブ位置の命令（HTS・TBC）の読み取りと書き出し、その実行。
 //!
-//! 構文だけで決まること（機能・消し方の値）をここで読む。タブ位置の持ち方と、初期のタブ位置は端末本体が決める。
-//! タブ位置への移動（HT・CHT・CBT）は [`crate::codec::command::screen::cursor`]。
+//! 読み取りは、構文だけで決まること（機能・消し方の値）を読む。タブ位置と初期のタブ位置は画面が持ち、
+//! 実行は画面のタブ位置を置き、消す。タブ位置への移動（HT・CHT・CBT）は [`super::cursor`]。
 
+use crate::screen::Screen;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, write_csi};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C0, C1};
@@ -50,7 +51,10 @@ impl Scope {
 
 /// ESC シーケンスをタブ位置の命令にする。HTS でなければ `None`。
 #[inline]
-pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command<'static>> {
+pub(in crate::terminal) fn from_esc(
+    intermediates: &[u8],
+    final_byte: u8,
+) -> Option<Command<'static>> {
     if !intermediates.is_empty() {
         return None;
     }
@@ -65,7 +69,7 @@ pub fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command<'static>
 /// 私用の印も中間バイトも無いものだけを受ける。値は最初のパラメーターの最初の値で、パラメーターが無ければ 0。
 /// 2 つ目以降のパラメーターとサブパラメーターは使わない。
 #[inline]
-pub fn from_csi<'a>(
+pub(in crate::terminal) fn from_csi<'a>(
     params: &'a Params,
     intermediates: &[u8],
     marker: Option<u8>,
@@ -84,7 +88,7 @@ pub fn from_csi<'a>(
 }
 
 /// TBC で、タブ位置を全部消す（`CSI 3 g`）。
-pub fn write_clear_all_tabs(out: &mut Vec<u8>) {
+pub(in crate::terminal) fn write_clear_all_tabs(out: &mut Vec<u8>) {
     write_csi(
         out,
         ControlSequence::Tbc.key(),
@@ -93,15 +97,27 @@ pub fn write_clear_all_tabs(out: &mut Vec<u8>) {
 }
 
 /// HTS（`ESC H`）。いまの列をタブ位置にする。
-pub fn write_tab_set(out: &mut Vec<u8>) {
+pub(in crate::terminal) fn write_tab_set(out: &mut Vec<u8>) {
     out.extend_from_slice(&[u8::from(C0::Esc), C1::Hts.esc_final()]);
+}
+
+/// HTS・TBC。タブ位置は画面が持つ。
+pub(in crate::terminal) fn tab_stops(screen: &mut Screen, command: Command<'_>) {
+    match command {
+        Command::Set => screen.set_tab_stop(),
+        Command::Clear(clear) => match clear.scope {
+            Scope::AtCursor => screen.clear_tab_stop(),
+            Scope::All => screen.clear_all_tab_stops(),
+            Scope::Other(_) => {}
+        },
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::command::screen::tab;
     use crate::terminal::decode::testing::{bytes, decode_all_splits, ps, Ev, TabOp};
+    use crate::terminal::screen_ops::tab;
 
     #[test]
     fn tab_stop_commands() {

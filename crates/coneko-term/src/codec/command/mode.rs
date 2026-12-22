@@ -402,11 +402,11 @@ pub fn write_mode(out: &mut Vec<u8>, mode: Mode, on: bool) {
 mod tests {
     use super::{AnsiMode, Keypad, Kind, Mode, PrivateMode};
     use crate::codec::command::mode;
-    use crate::codec::command::screen::{cursor, scroll};
     use crate::terminal::decode::testing::{
         bytes, check_one, decode_all_splits, ps, raw_csi, Ev, ModeOp,
     };
     use crate::terminal::decode::Command;
+    use crate::terminal::screen_ops::{cursor, lines};
 
     /// モードの番号の表。番号はリテラルで書く（規格の値を誤って変えたら見つけられるように）。
     #[test]
@@ -514,7 +514,7 @@ mod tests {
                 raw_csi(&[&[1]], b"$", Some(b'?'), b'h'),
                 Ev::Cursor(cursor::Command::SaveSco),
                 Ev::Scroll {
-                    function: scroll::Function::SetRegion(scroll::Region {
+                    function: lines::ScrollFunction::SetRegion(lines::Region {
                         top: 1,
                         bottom: None,
                     }),

@@ -2,7 +2,7 @@
 //!
 //! 値の定義は `terminal-control-functions` の `ecma48::Sgr`・`xterm::Sgr`・`kitty::Sgr`・
 //! `kitty::UnderlineStyle`・`t416::ColourSpecification` を使う。読んだ属性をどのセルにどう当てるかは
-//! 端末本体が決める。[`Attributes`] は DECCARA・DECRARA（[`crate::codec::command::text::rect`]）も使う。
+//! 端末本体が決める。[`Attributes`] は DECCARA・DECRARA（端末本体の `terminal/screen_ops/rect.rs`）も使う。
 
 mod encode;
 

@@ -10,7 +10,8 @@
 //! - モードの切り替えや保存は [`mode`]、端末への問い合わせと返答は [`report`]、ベルやリセットは [`terminal`] で扱う。
 //!
 //! 画面の復元では、端末本体の `Terminal::serialize` が選んだ命令を 1 つずつバイト列にする。
-//! 例えば [`screen::cursor::write_motion`] は、指定された移動だけを出力バッファーの末尾に書き足す。
+//! 例えば端末本体のカーソルの `write_motion`（`terminal/screen_ops/cursor.rs`）は、指定された移動だけを
+//! 出力バッファーの末尾に書き足す。
 
 pub mod colour;
 pub mod graphics;

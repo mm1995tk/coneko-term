@@ -2,10 +2,9 @@
 //! （折り返し待ちを含む）を書く。
 
 use super::{num, Out};
-use crate::codec::command::screen::cursor;
-use crate::codec::command::screen::{erase, index, scroll, tab};
 use crate::screen::cell::{Attrs, Content};
 use crate::screen::{Buffer, Line};
+use crate::terminal::screen_ops::{cursor, erase, lines, tab};
 
 impl Out {
     /// 1 枚分の画面を書く。`scrollback` が真なら、新しいほうから `max_scrollback` 行の scrollback も。
@@ -21,7 +20,7 @@ impl Out {
                 self.set_pen(Attrs::default());
                 self.cup(0, rows - 1);
                 for _ in 0..n.min(rows) {
-                    index::write_line_feed(&mut self.buf);
+                    lines::write_line_feed(&mut self.buf);
                 }
             }
         }
@@ -40,7 +39,7 @@ impl Out {
         }
         // スクロール範囲（決めるとカーソルが左上へ行く）。
         if (buf.scroll_top, buf.scroll_bottom) != (0, rows - 1) {
-            scroll::write_scroll_region(
+            lines::write_scroll_region(
                 &mut self.buf,
                 num(buf.scroll_top + 1),
                 num(buf.scroll_bottom + 1),
