@@ -1,18 +1,94 @@
-//! xterm の OSC 52（`OSC 52 ; Pc ; Pd`）の、書き込みのイベント化と、答えを待つ読み取りの対応付け。
+//! xterm の OSC 52（`OSC 52 ; Pc ; Pd`）: 中身の読み取りと返事の書き出し、書き込みのイベント化と、
+//! 答えを待つ読み取りの対応付け。
 //!
 //! 書き込みは 1 つのシーケンスでそろうので、状態を持たない。読み取りは、イベントに付けた `id` と、
 //! 返事に要る `Pc` と終わりの字を、呼ぶ側が答えるまで覚えておく。返事の形は共通側（[`super`]）の
 //! 説明を参照。
 
-use crate::codec::command::transfer::clipboard::{
-    self as codec, Selection, SelectionData, Terminator,
+use std::io::Write as _;
+
+use terminal_control_functions::kitty::clipboard::METADATA_END;
+use terminal_control_functions::xterm::{self, OperatingSystemCommand as XtermOsc};
+
+use super::{
+    ClipboardItem, ClipboardLocation, ClipboardReadRequest, ClipboardWrite, Output, MAX_WRITE_BYTES,
 };
-use crate::vt::base64;
-
-use super::{ClipboardItem, ClipboardReadRequest, ClipboardWrite, Output, MAX_WRITE_BYTES};
 use crate::terminal::Event;
+use crate::vt::osc::Terminator;
+use crate::vt::{base64, osc};
 
-/// OSC 52 のイベントの `id` の頭。OSC 5522 の `id` には `:` が入らない（[`codec::clean_id`]）。
+/// OSC 52 の中身（`Pc ; Pd`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Selection<'a> {
+    /// `Pc`。字は `c` `p` `q` `s` `0`〜`7` だけと確かめてある。
+    pub selection: &'a [u8],
+    /// 読み書きする場所。`c` があるか `Pc` が空なら主のクリップボード、`c` が無くて `p` か `s` があれば
+    /// primary selection。secondary selection（`q`）と cut buffer（`0`〜`7`）だけのときは `None`
+    /// （扱わない）。
+    pub location: Option<ClipboardLocation>,
+    /// `Pd`。
+    pub data: SelectionData<'a>,
+}
+
+impl<'a> Selection<'a> {
+    /// 読み取りの返答に書く `Pc`。`Pc` が空なら `c`（主のクリップボードを読んだので）。
+    pub fn reply_selection(&self) -> &'a [u8] {
+        const CLIPBOARD: &[u8] = &[xterm::Selection::Clipboard as u8];
+        if self.selection.is_empty() {
+            CLIPBOARD
+        } else {
+            self.selection
+        }
+    }
+}
+
+/// OSC 52 の `Pd`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionData<'a> {
+    /// `?`。読み取りの頼み。
+    Query,
+    /// 書き込むデータ（base64 のまま。[`crate::vt::base64::decode_unpadded`] で戻す）。
+    Write(&'a [u8]),
+}
+
+pub(super) fn selection(rest: &[u8]) -> Option<Selection<'_>> {
+    let sep = rest.iter().position(|&b| b == METADATA_END)?;
+    let (pc, pd) = (&rest[..sep], &rest[sep + 1..]);
+    if !pc.iter().all(|&b| xterm::Selection::try_from(b).is_ok()) {
+        return None;
+    }
+    let has = |s: xterm::Selection| pc.contains(&u8::from(s));
+    let location = if pc.is_empty() || has(xterm::Selection::Clipboard) {
+        Some(ClipboardLocation::Clipboard)
+    } else if has(xterm::Selection::Primary) || has(xterm::Selection::Select) {
+        Some(ClipboardLocation::Primary)
+    } else {
+        None
+    };
+    let data = if pd == [xterm::QUERY] {
+        SelectionData::Query
+    } else {
+        SelectionData::Write(pd)
+    };
+    Some(Selection {
+        selection: pc,
+        location,
+        data,
+    })
+}
+
+/// OSC 52 の読み取りへの返事（`ESC ] 52 ; Pc ; base64`）を、`terminator` で終えて書く。
+fn write_selection_reply(out: &mut Vec<u8>, selection: &[u8], data: &[u8], terminator: Terminator) {
+    osc::write_start(out);
+    let _ = write!(out, "{}", u32::from(XtermOsc::ManipulateSelectionData));
+    out.push(METADATA_END);
+    out.extend_from_slice(selection);
+    out.push(METADATA_END);
+    out.extend_from_slice(base64::encode(data).as_bytes());
+    terminator.write(out);
+}
+
+/// OSC 52 のイベントの `id` の頭。OSC 5522 の `id` には `:` が入らない（[`super::osc5522::clean_id`]）。
 const OSC52_ID: &str = "osc52:";
 /// 答えを待つ読み取りの数の上限。超えたら古いものを忘れる（その答えは出さない）。
 pub(super) const MAX_READS: usize = 64;
@@ -77,7 +153,7 @@ impl Osc52 {
         let selection = s.reply_selection().to_vec();
         let Some(location) = s.location else {
             let mut out = Vec::new();
-            codec::write_selection_reply(&mut out, &selection, b"", terminator);
+            write_selection_reply(&mut out, &selection, b"", terminator);
             return Output::Reply(out);
         };
         let id = self.next_id();
@@ -108,7 +184,7 @@ impl Osc52 {
         };
         let r = self.reads.remove(i);
         let mut out = Vec::new();
-        codec::write_selection_reply(&mut out, &r.selection, data, r.terminator);
+        write_selection_reply(&mut out, &r.selection, data, r.terminator);
         out
     }
 
@@ -128,22 +204,22 @@ impl Osc52 {
 
 #[cfg(test)]
 mod tests {
-    //! OSC 52 の状態（[`Osc52`]）の単体テスト。
+    //! OSC 52 の中身の読み取りと返事の書き出し、状態（[`Osc52`]）の単体テスト。
     //!
-    //! `Terminal` を通さず、型を直に動かして、出したイベントと返事を見る。シーケンスは仕様の形の文字列から
-    //! コーデックで読む。`Pc` の読み方と返事のバイト列の書き方はコーデックのテストが確かめるので、ここでは
-    //! どの場所をイベントにするか・捨てるかと、読み取りと答えの対応付けを見る。`Terminal` の入力から
-    //! 呼ぶ側の答えまでの流れは結合テスト（`tests/clipboard.rs`）に置く。
+    //! `Pc` の読み方と返事のバイト列は、期待値をバイトのリテラルで書き、テストする側のコードから作らない。
+    //! 状態は `Terminal` を通さず、型を直に動かして、出したイベントと返事を見る。シーケンスは仕様の形の
+    //! 文字列から [`from_osc`](super::super::from_osc) で読む。ここでは、どの場所をイベントにするか・捨てるかと、
+    //! 読み取りと答えの対応付けを見る。`Terminal` の入力から呼ぶ側の答えまでの流れは結合テスト
+    //! （`tests/clipboard.rs`）に置く。
 
-    use crate::codec::command::transfer::clipboard::{self as codec, Request};
-
-    use super::super::osc52::{Osc52, MAX_READS};
+    use super::super::osc52::{write_selection_reply, Osc52, Selection, SelectionData, MAX_READS};
+    use super::super::osc5522::clean_id;
     use super::super::*;
 
     /// `52;` に続く文字列を 1 つのシーケンスとして渡す。`bell` は BEL で終わったか。
     fn send(c: &mut Osc52, body: &str, bell: bool) -> Option<Output> {
         let data = format!("52;{body}");
-        let command = codec::from_osc(data.as_bytes(), bell).expect("OSC 52");
+        let command = from_osc(data.as_bytes(), bell).expect("OSC 52");
         match command.request() {
             Some(Request::Selection(s)) => c.command(s, command.terminator()),
             None => None,
@@ -206,7 +282,7 @@ mod tests {
         assert_ne!(a, b);
         assert!(osc52::is_osc52_id(&a) && osc52::is_osc52_id(&b));
         // OSC 5522 の `id` には `:` が入らないので、OSC 52 のものと見なさない。
-        assert!(!osc52::is_osc52_id(&codec::clean_id("osc52:1")));
+        assert!(!osc52::is_osc52_id(&clean_id("osc52:1")));
     }
 
     #[test]
@@ -278,5 +354,65 @@ mod tests {
         assert_eq!(c.answer(&id, b"x"), b"");
         // 通し番号は続くので、前の `id` に答えが混ざらない。
         assert_ne!(read(&mut c, "c;?", true), id);
+    }
+
+    fn request(data: &[u8]) -> Option<Request<'_>> {
+        from_osc(data, false).expect("52 か 5522").request()
+    }
+
+    fn sel(data: &[u8]) -> Selection<'_> {
+        match request(data) {
+            Some(Request::Selection(s)) => s,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn out(f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+        let mut v = Vec::new();
+        f(&mut v);
+        v
+    }
+
+    #[test]
+    fn selection_locations() {
+        let s = sel(b"52;c;?");
+        assert_eq!(s.selection, b"c");
+        assert_eq!(s.location, Some(ClipboardLocation::Clipboard));
+        assert_eq!(s.data, SelectionData::Query);
+        assert_eq!(s.reply_selection(), b"c");
+        let s = sel(b"52;;aGk=");
+        assert_eq!(s.location, Some(ClipboardLocation::Clipboard));
+        assert_eq!(s.data, SelectionData::Write(b"aGk="));
+        assert_eq!(s.reply_selection(), b"c");
+        assert_eq!(sel(b"52;pc;?").location, Some(ClipboardLocation::Clipboard));
+        assert_eq!(sel(b"52;p;?").location, Some(ClipboardLocation::Primary));
+        assert_eq!(sel(b"52;s0;?").location, Some(ClipboardLocation::Primary));
+        assert_eq!(sel(b"52;s0;?").reply_selection(), b"s0");
+        assert_eq!(sel(b"52;q;?").location, None);
+        assert_eq!(sel(b"52;01234567;?").location, None);
+        // `?` のほかに字があれば書き込み
+        assert_eq!(sel(b"52;c;??").data, SelectionData::Write(b"??"));
+        assert_eq!(sel(b"52;c;").data, SelectionData::Write(b""));
+    }
+
+    #[test]
+    fn selection_rejections() {
+        assert_eq!(request(b"52;c"), None);
+        assert_eq!(request(b"52;"), None);
+        assert_eq!(request(b"52;x;?"), None);
+        assert_eq!(request(b"52;c8;?"), None);
+        assert_eq!(request(b"52;C;?"), None);
+    }
+
+    #[test]
+    fn selection_reply() {
+        assert_eq!(
+            out(|o| write_selection_reply(o, b"c", b"hi", Terminator::Bel)),
+            b"\x1b]52;c;aGk=\x07"
+        );
+        assert_eq!(
+            out(|o| write_selection_reply(o, b"p", b"", Terminator::St)),
+            b"\x1b]52;p;\x1b\\"
+        );
     }
 }

@@ -26,16 +26,17 @@
 //!
 //! # 例 2: 行の消去 `CSI K`
 //!
-//! `ESC`・`[`・`K` の各バイトを読む（各 1）→ `K` でパーサーが CSI を終え、コーデックの
+//! `ESC`・`[`・`K` の各バイトを読む（各 1）→ `K` でパーサーが CSI を終え、読み取りの
 //! `erase::from_csi` が `Command::Erase`（行の消去・カーソルから行末）にする → [`Handler::command`] が
 //! `work::DISPATCH` を足し、画面と仕事量だけを渡して [`erase::erase`] を呼ぶ → `erase_plan::in_line` が
 //! 範囲と順序を決める → `erase_plan::apply` が画面を消す → 消したセルの分を画面が数え、書き込みの
 //! 繰り返しが回収する。
 
 use super::color::color_control;
+use super::color::stack::{self, Syntax};
 use super::decode::{Command, Handler, Raw};
 use super::input::kitty_keyboard;
-use super::screen_ops::{cursor, erase, lines, multi_cursor, rect};
+use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
 use super::shell::prompt::Command as Prompt;
 use super::shell::{program_status, prompt};
 use super::state::{self, forward_osc, sink, text_writer, State};
@@ -43,7 +44,6 @@ use super::text::{print, sgr, text_sizing};
 use super::transfer::{clipboard, dnd, file_transfer};
 use super::window::{notification, pointer_shape, title};
 use super::{images, modes, report};
-use crate::codec::command::colour::stack::Syntax;
 use crate::work;
 
 /// OSC 133 の番号。
@@ -77,7 +77,7 @@ impl Handler for State {
             }
             Command::Tab(c) => {
                 self.charge(work::DISPATCH);
-                lines::tab_stops(&mut self.screen, c);
+                tab::tab_stops(&mut self.screen, c);
             }
             Command::Edit(c) => {
                 self.charge(work::DISPATCH);
@@ -167,7 +167,7 @@ impl Handler for State {
                     }
                 };
                 if go {
-                    report::colour_stack(&mut self.colours, sink!(self), c);
+                    stack::colour_stack(&mut self.colours, sink!(self), c);
                 }
             }
 

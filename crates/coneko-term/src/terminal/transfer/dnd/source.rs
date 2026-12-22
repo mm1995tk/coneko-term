@@ -9,13 +9,12 @@
 
 use std::collections::HashMap;
 
-use crate::codec::command::transfer::dnd::{
-    self as codec, DragNotice, EventType, Meta, OfferSwitch,
-};
-
+use super::packet::{self, Meta};
+use super::send;
 use super::{
-    clean_text, parse_machine_id, parse_mimes, DndError, DndEvent, DndLocation, DndOperation,
-    DndOperations, DragEntryForm, DragEntryKey, DragImageFormat, MAX_DESCRIPTION,
+    clean_text, opacity, parse_machine_id, parse_mimes, DndError, DndEvent, DndLocation,
+    DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragImageFormat, DragNotice,
+    EventType, OfferSwitch, MAX_DESCRIPTION,
 };
 
 /// 先に送るデータの合計の上限（バイト）。仕様は 64 MB 以上を受けることを求める。
@@ -59,7 +58,7 @@ pub struct DragOffer {
 
 /// `POSIX の記号名[:説明]`。
 fn parse_error(payload: &[u8]) -> (String, String) {
-    let (name, description) = codec::error_payload(payload);
+    let (name, description) = packet::error_payload(payload);
     (name, clean_text(&description, MAX_DESCRIPTION))
 }
 
@@ -126,7 +125,7 @@ impl Builder {
             return Err(DndError::Einval);
         };
         let format = DragImageFormat::from_code(meta.y).ok_or(DndError::Einval)?;
-        let opacity = codec::opacity(meta.operation).ok_or(DndError::Einval)?;
+        let opacity = opacity(meta.operation).ok_or(DndError::Einval)?;
         let img = DragImage {
             format,
             width,
@@ -216,7 +215,7 @@ impl DragSource {
 
     /// 始める側の `t=E`（説明なし）。
     fn drag_error_packet(&self, out: &mut Vec<u8>, y: Option<i32>, e: DndError) {
-        codec::write_drag_error(out, y, self.id, e, "");
+        send::write_drag_error(out, y, self.id, e, "");
     }
 
     /// エラーを返して、ドラッグを捨てる。
@@ -320,7 +319,7 @@ impl DragSource {
             self.drag_error_packet(out, None, DndError::Eperm);
             return;
         };
-        let Some(bytes) = codec::decode(payload) else {
+        let Some(bytes) = packet::decode(payload) else {
             self.fail(out, events, DndError::Einval);
             return;
         };
@@ -394,7 +393,7 @@ impl DragSource {
             self.drag_error_packet(out, Some(y), DndError::Einval);
             return;
         };
-        let Some(bytes) = codec::decode(payload) else {
+        let Some(bytes) = packet::decode(payload) else {
             a.data.remove(&index);
             events.push(DndEvent::DragDataError {
                 index,
@@ -480,7 +479,7 @@ impl DragSource {
             sub_index: u(meta.y).unwrap_or(0),
             parent: u(meta.pixel_y).unwrap_or(0),
         };
-        let Some(bytes) = codec::decode(payload) else {
+        let Some(bytes) = packet::decode(payload) else {
             self.fail(out, events, DndError::Einval);
             return;
         };
@@ -519,7 +518,7 @@ impl DragSource {
             return false;
         }
         self.gesture = true;
-        codec::write_drag_gesture(out, loc, self.id);
+        send::write_drag_gesture(out, loc, self.id);
         true
     }
 
@@ -533,7 +532,7 @@ impl DragSource {
             images,
             ..ActiveDrag::default()
         });
-        codec::write_drag_started(out, self.id);
+        send::write_drag_started(out, self.id);
         true
     }
 
@@ -543,7 +542,7 @@ impl DragSource {
             return false;
         }
         self.drag = Drag::Idle;
-        codec::write_drag_error(
+        send::write_drag_error(
             out,
             None,
             self.id,
@@ -589,7 +588,7 @@ impl DragSource {
         if !self.drag_active() {
             return false;
         }
-        codec::write_drag_notice(out, notice, self.id);
+        send::write_drag_notice(out, notice, self.id);
         true
     }
 
@@ -598,7 +597,7 @@ impl DragSource {
         if !self.drag_active() || index == 0 {
             return false;
         }
-        codec::write_remote_request(out, index, self.id);
+        send::write_remote_request(out, index, self.id);
         true
     }
 }

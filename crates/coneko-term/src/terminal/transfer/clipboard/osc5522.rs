@@ -1,22 +1,132 @@
-//! kitty の clipboard protocol（OSC 5522）の、書き込みの組み立てと読み取りの頼み、その返事。
+//! kitty の clipboard protocol（OSC 5522）: パケットの読み取りと返事の書き出し、書き込みの組み立てと
+//! 読み取りの頼み。
+//!
+//! パケットを読むこと（[`packet`]）と、`id`・`mime`・MIME の種類の並びを読むこと（[`clean_id`]・[`mime`]・
+//! [`mime_types`]）と、返事のバイト列を書くことは、バイト列と値だけを扱う関数でする。
 //!
 //! 書き込みは、`type=write` で始まり、MIME の種類ごとの `type=wdata` と別名の `type=walias` を溜め、
 //! 終わりの `type=wdata` で 1 つの [`ClipboardWrite`] にする。組み立て中の書き込みは同時に 1 つ。
 //! 不正・大きすぎる書き込みへの返事と、次の `type=write` までの読み捨ては、共通側（[`super`]）の
 //! 説明を参照。
 
-use crate::codec::command::transfer::clipboard::{
-    self as codec, ClipboardLocation, ClipboardReadError, ClipboardWriteError, Packet, Type,
-};
-use crate::vt::base64;
+use std::io::Write as _;
 
-use super::{ClipboardItem, ClipboardReadRequest, ClipboardWrite, Output, MAX_WRITE_BYTES};
+use terminal_control_functions::kitty::clipboard::{
+    is_identifier_byte, MetadataKey, Status, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, LIST_MIME_TYPES,
+    MAX_CHUNK_BYTES, METADATA_END,
+};
+use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+
+use super::{
+    ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
+    ClipboardWriteError, Output, MAX_WRITE_BYTES,
+};
 use crate::terminal::Event;
+use crate::vt::osc::Terminator;
+use crate::vt::{base64, osc};
+/// OSC 5522 の `type` の値（[`Packet::kind`]）。
+pub use terminal_control_functions::kitty::clipboard::Type;
 
 /// 1 つの書き込みの MIME の種類の数の上限（別名を広げたあとの数）。
 pub(super) const MAX_ITEMS: usize = 256;
 /// 1 つの読み取りの頼みに書ける MIME の種類の数の上限。超えた頼みは捨てる。
 pub(super) const MAX_READ_MIMES: usize = 256;
+
+/// OSC 5522 のパケット 1 つ（`メタデータ ; ペイロード`）。同じキーが何度もあれば、後のものを読む。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Packet<'a> {
+    /// `type`。無い・知らない値なら `None`。
+    pub kind: Option<Type>,
+    /// `id`（無ければ空）。使えない字を取り除く前のもの。[`clean_id`] で取り除く。
+    pub id: &'a str,
+    /// `loc`。無いか空なら主のクリップボード、`primary` なら primary selection、知らない値なら `None`。
+    pub location: Option<ClipboardLocation>,
+    /// `mime`（base64 のまま。[`mime`] で戻す）。
+    pub mime: Option<&'a str>,
+    /// ペイロード（base64 のまま）。
+    pub payload: &'a [u8],
+}
+
+pub(super) fn packet(rest: &[u8]) -> Option<Packet<'_>> {
+    let (meta, payload) = osc::split(rest);
+    let meta = std::str::from_utf8(meta).ok()?;
+    let mut p = Packet {
+        kind: None,
+        id: "",
+        location: Some(ClipboardLocation::Clipboard),
+        mime: None,
+        payload,
+    };
+    for kv in meta.split(KEY_SEPARATOR as char) {
+        let Some((k, v)) = kv.split_once(KEY_VALUE_SEPARATOR as char) else {
+            continue;
+        };
+        match MetadataKey::try_from(k.as_bytes()) {
+            Ok(MetadataKey::Type) => p.kind = Type::try_from(v.as_bytes()).ok(),
+            Ok(MetadataKey::Identifier) => p.id = v,
+            Ok(MetadataKey::Location) => p.location = location(v),
+            Ok(MetadataKey::Mime) => p.mime = Some(v),
+            Ok(MetadataKey::Status | MetadataKey::Password | MetadataKey::Name) | Err(_) => {}
+        }
+    }
+    Some(p)
+}
+
+fn location(loc: &str) -> Option<ClipboardLocation> {
+    use terminal_control_functions::kitty::clipboard::Location;
+    if loc.is_empty() {
+        return Some(ClipboardLocation::Clipboard);
+    }
+    match Location::try_from(loc.as_bytes()) {
+        Ok(Location::Primary) => Some(ClipboardLocation::Primary),
+        Err(_) => None,
+    }
+}
+
+/// OSC 5522 の `id` から、使えない字（英字・数字と `_` `+` `.` `-` 以外）を取り除く。`id` は返答にそのまま
+/// 入るので、制御文字などを通さないため（仕様）。
+pub(super) fn clean_id(id: &str) -> String {
+    id.chars()
+        .filter(|&c| c.is_ascii() && is_identifier_byte(c as u8))
+        .collect()
+}
+
+/// OSC 5522 の `mime` を base64 から戻したものを、MIME の種類として読む。UTF-8 で、空でなく、制御文字と
+/// 空白を含まないものだけを受ける。
+fn mime(decoded: &[u8]) -> Option<&str> {
+    let mime = std::str::from_utf8(decoded).ok()?;
+    (!mime.is_empty() && !mime.chars().any(|c| c.is_control() || c.is_whitespace())).then_some(mime)
+}
+
+/// OSC 5522 の `type=read`・`type=walias` のペイロードを base64 から戻したものを、MIME の種類の並びとして
+/// 読む。UTF-8 でなければ `None`。
+fn mime_types(decoded: &[u8]) -> Option<MimeTypes<'_>> {
+    std::str::from_utf8(decoded)
+        .ok()
+        .map(|text| MimeTypes { text })
+}
+
+/// MIME の種類の並び（[`mime_types`]）。
+///
+/// 仕様の区切りは空白 1 字（`kitty::clipboard::MIME_SEPARATOR`）だが、変更の前の挙動を保つため、ほかの
+/// ASCII の空白（タブ・改行など）も区切りとして受け、続いた区切りは 1 つとして読む。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MimeTypes<'a> {
+    text: &'a str,
+}
+
+impl<'a> MimeTypes<'a> {
+    /// MIME の種類を前から 1 つずつ。
+    pub fn iter(self) -> std::str::SplitAsciiWhitespace<'a> {
+        self.text.split_ascii_whitespace()
+    }
+
+    /// 種類の一覧の頼み（並びがちょうど `.` 1 つ）か。
+    pub fn is_list_request(self) -> bool {
+        let mut it = self.iter();
+        it.next() == Some(LIST_MIME_TYPES) && it.next().is_none()
+    }
+}
 
 /// OSC 5522 の状態: 組み立て中の書き込み（同時に 1 つ）。エラーのあとは空にして、次の `type=write`
 /// まで書き込みのパケットを読み捨てる。
@@ -55,7 +165,7 @@ impl Osc5522 {
     fn start_write(&mut self, p: &Packet<'_>) -> Option<Output> {
         // 新しい書き込みは、途中のものを捨てて始める。
         self.pending = None;
-        let id = codec::clean_id(p.id);
+        let id = clean_id(p.id);
         let Some(location) = p.location else {
             return Some(error(&id, ClipboardWriteError::Einval));
         };
@@ -71,7 +181,7 @@ impl Osc5522 {
 
     fn wdata(&mut self, packet: &Packet<'_>) -> Option<Output> {
         let mut p = self.pending.take()?;
-        let id = codec::clean_id(packet.id);
+        let id = clean_id(packet.id);
         if !id.is_empty() {
             p.id = id;
         }
@@ -108,14 +218,14 @@ impl Osc5522 {
 
     fn walias(&mut self, packet: &Packet<'_>) -> Option<Output> {
         let mut p = self.pending.take()?;
-        let id = codec::clean_id(packet.id);
+        let id = clean_id(packet.id);
         if !id.is_empty() {
             p.id = id;
         }
         let decoded = base64::decode(packet.payload);
         let names = decoded
             .as_deref()
-            .and_then(codec::mime_types)
+            .and_then(mime_types)
             .map(|m| m.iter().map(str::to_string).collect::<Vec<_>>());
         let (Some(target), Some(names)) = (packet.mime.and_then(decode_mime), names) else {
             return Some(error(&p.id, ClipboardWriteError::Einval));
@@ -174,7 +284,7 @@ impl Pending {
 fn read(p: &Packet<'_>) -> Option<Output> {
     let location = p.location?;
     let decoded = base64::decode(p.payload)?;
-    let types = codec::mime_types(&decoded)?;
+    let types = mime_types(&decoded)?;
     let mimes: Vec<String> = types.iter().map(str::to_string).collect();
     if mimes.is_empty() || mimes.len() > MAX_READ_MIMES {
         return None;
@@ -185,7 +295,7 @@ fn read(p: &Packet<'_>) -> Option<Output> {
         ClipboardReadRequest::Mimes(mimes)
     };
     Some(Output::Event(Event::ClipboardRead {
-        id: codec::clean_id(p.id),
+        id: clean_id(p.id),
         location,
         request,
     }))
@@ -194,40 +304,172 @@ fn read(p: &Packet<'_>) -> Option<Output> {
 /// `mime` の値（base64）を戻して、MIME の種類として読む。
 fn decode_mime(b64: &str) -> Option<String> {
     let decoded = base64::decode(b64.as_bytes())?;
-    codec::mime(&decoded).map(str::to_string)
+    mime(&decoded).map(str::to_string)
 }
 
 fn error(id: &str, e: ClipboardWriteError) -> Output {
     Output::Reply(write_reply(id, Err(e)))
 }
 
-// ---- PTY へ送る返事（バイト列はコーデックが書く） ----
+// ---- PTY へ送る返事 ----
+
+impl ClipboardWriteError {
+    fn status(self) -> Status {
+        match self {
+            ClipboardWriteError::Eio => Status::Io,
+            ClipboardWriteError::Einval => Status::Invalid,
+            ClipboardWriteError::Enosys => Status::NotSupported,
+            ClipboardWriteError::Eperm => Status::PermissionDenied,
+            ClipboardWriteError::Ebusy => Status::Busy,
+            ClipboardWriteError::Efbig => Status::TooBig,
+        }
+    }
+}
+
+impl ClipboardReadError {
+    fn status(self) -> Status {
+        match self {
+            ClipboardReadError::Enosys => Status::NotSupported,
+            ClipboardReadError::Eperm => Status::PermissionDenied,
+            ClipboardReadError::Ebusy => Status::Busy,
+        }
+    }
+}
+
+/// `ESC ] 5522 ; 鍵 [: id=…] [; 中身] ESC \` を書く。`id` は取り除いてから書く。
+fn write_packet(out: &mut Vec<u8>, meta: &[(MetadataKey, &str)], id: &str, payload: &[u8]) {
+    osc::write_start(out);
+    let _ = write!(out, "{}", u32::from(KittyOsc::Clipboard));
+    out.push(METADATA_END);
+    for (i, (k, v)) in meta.iter().enumerate() {
+        if i > 0 {
+            out.push(KEY_SEPARATOR);
+        }
+        out.extend_from_slice(k.name().as_bytes());
+        out.push(KEY_VALUE_SEPARATOR);
+        out.extend_from_slice(v.as_bytes());
+    }
+    let id = clean_id(id);
+    if !id.is_empty() {
+        out.push(KEY_SEPARATOR);
+        out.extend_from_slice(MetadataKey::Identifier.name().as_bytes());
+        out.push(KEY_VALUE_SEPARATOR);
+        out.extend_from_slice(id.as_bytes());
+    }
+    if !payload.is_empty() {
+        out.push(METADATA_END);
+        out.extend_from_slice(payload);
+    }
+    Terminator::St.write(out);
+}
+
+/// 書き込みの返事を書く。成功なら `status=DONE`、失敗ならそのエラー。
+fn write_write_reply(out: &mut Vec<u8>, id: &str, result: Result<(), ClipboardWriteError>) {
+    let status = match result {
+        Ok(()) => Status::Done,
+        Err(e) => e.status(),
+    };
+    write_packet(
+        out,
+        &[
+            (MetadataKey::Type, Type::Write.name()),
+            (MetadataKey::Status, status.name()),
+        ],
+        id,
+        b"",
+    );
+}
+
+/// 読み取りの失敗の返事（`status=OK` の代わりに送る）を書く。
+fn write_read_error(out: &mut Vec<u8>, id: &str, e: ClipboardReadError) {
+    read_status(out, id, e.status());
+}
+
+fn read_status(out: &mut Vec<u8>, id: &str, status: Status) {
+    write_packet(
+        out,
+        &[
+            (MetadataKey::Type, Type::Read.name()),
+            (MetadataKey::Status, status.name()),
+        ],
+        id,
+        b"",
+    );
+}
+
+/// データを 4096 バイトごとのパケットにして、`status=DATA` で並べる。
+fn data_packets(out: &mut Vec<u8>, id: &str, mime: &str, data: &[u8]) {
+    let mime = base64::encode(mime.as_bytes());
+    let meta = [
+        (MetadataKey::Type, Type::Read.name()),
+        (MetadataKey::Status, Status::Data.name()),
+        (MetadataKey::Mime, mime.as_str()),
+    ];
+    if data.is_empty() {
+        write_packet(out, &meta, id, b"");
+    }
+    for chunk in data.chunks(MAX_CHUNK_BYTES) {
+        write_packet(out, &meta, id, base64::encode(chunk).as_bytes());
+    }
+}
+
+/// 種類の一覧（`.`）への返事を書く。`mimes` が空なら、データの無い `OK` と `DONE` だけを書く。
+///
+/// 一覧は、`mime` が `.` の `status=DATA` に、空白で区切った MIME の種類を入れて送る。
+fn write_read_types_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str, mimes: &[S]) {
+    read_status(out, id, Status::Ok);
+    if !mimes.is_empty() {
+        let mut list = Vec::new();
+        for (i, m) in mimes.iter().enumerate() {
+            if i > 0 {
+                list.push(terminal_control_functions::kitty::clipboard::MIME_SEPARATOR);
+            }
+            list.extend_from_slice(m.as_ref().as_bytes());
+        }
+        data_packets(out, id, LIST_MIME_TYPES, &list);
+    }
+    read_status(out, id, Status::Done);
+}
+
+/// データの読み取りへの返事を書く。`items`（MIME の種類とデータ）が空（頼まれた種類のデータが 1 つも無い）なら、
+/// データの無い `OK` と `DONE` だけを書く。場所が無いときは [`write_read_error`] を使う。
+fn write_read_data_reply<'i>(
+    out: &mut Vec<u8>,
+    id: &str,
+    items: impl IntoIterator<Item = (&'i str, &'i [u8])>,
+) {
+    read_status(out, id, Status::Ok);
+    for (mime, data) in items {
+        data_packets(out, id, mime, data);
+    }
+    read_status(out, id, Status::Done);
+}
 
 /// 書き込みの返事。成功なら `status=DONE`、失敗ならそのエラー。
 pub(super) fn write_reply(id: &str, result: Result<(), ClipboardWriteError>) -> Vec<u8> {
     let mut out = Vec::new();
-    codec::write_write_reply(&mut out, id, result);
+    write_write_reply(&mut out, id, result);
     out
 }
 
 /// 読み取りの失敗の返事（`status=OK` の代わりに送る）。
 pub(super) fn read_error_reply(id: &str, e: ClipboardReadError) -> Vec<u8> {
     let mut out = Vec::new();
-    codec::write_read_error(&mut out, id, e);
+    write_read_error(&mut out, id, e);
     out
 }
 
 /// 種類の一覧（`.`）への返事。`mimes` が空なら、データの無い `OK` と `DONE` だけを返す。
 pub(super) fn read_types_reply(id: &str, mimes: &[String]) -> Vec<u8> {
     let mut out = Vec::new();
-    codec::write_read_types_reply(&mut out, id, mimes);
+    write_read_types_reply(&mut out, id, mimes);
     out
 }
 
 /// データの読み取りへの返事。`items` が空なら、データの無い `OK` と `DONE` だけを返す。
 pub(super) fn read_data_reply(id: &str, items: &[ClipboardItem]) -> Vec<u8> {
     let mut out = Vec::new();
-    codec::write_read_data_reply(
+    write_read_data_reply(
         &mut out,
         id,
         items.iter().map(|i| (i.mime.as_str(), i.data.as_slice())),
@@ -237,16 +479,18 @@ pub(super) fn read_data_reply(id: &str, items: &[ClipboardItem]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    //! OSC 5522 の状態（[`Osc5522`]）の単体テスト。
+    //! OSC 5522 のパケットの読み取りと返事の書き出し、状態（[`Osc5522`]）の単体テスト。
     //!
-    //! `Terminal` を通さず、型を直に動かして、出したイベントと返事を見る。パケットは仕様の形の文字列から
-    //! コーデックで読む。返事のバイト列の書き方と base64 の読み方はコーデックのテストが確かめるので、
-    //! ここでは組み立て・上限・どの返事を選ぶかだけを見る。`Terminal` の入力から呼ぶ側の答えまでの流れは
-    //! 結合テスト（`tests/clipboard.rs`）に置く。
+    //! パケットの読み方と返事のバイト列は、期待値をバイトのリテラルで書き、テストする側のコードから作らない。
+    //! 状態は `Terminal` を通さず、型を直に動かして、出したイベントと返事を見る。パケットは仕様の形の文字列
+    //! から [`from_osc`](super::super::from_osc) で読む。ここでは組み立て・上限・どの返事を選ぶかを見る。
+    //! `Terminal` の入力から呼ぶ側の答えまでの流れは結合テスト（`tests/clipboard.rs`）に置く。
 
-    use crate::codec::command::transfer::clipboard::{self as codec, Request};
-
-    use super::super::osc5522::{Osc5522, MAX_ITEMS, MAX_READ_MIMES};
+    use super::super::osc5522::{
+        clean_id, mime, mime_types, write_read_data_reply, write_read_error,
+        write_read_types_reply, write_write_reply, Osc5522, Packet, Type, MAX_ITEMS,
+        MAX_READ_MIMES,
+    };
     use super::super::*;
 
     /// 1 つのパケットのデータの上限（規格の値）。
@@ -275,7 +519,7 @@ mod tests {
         fn send_with(&mut self, body: &str, bell: bool) {
             let data = format!("5522;{body}");
             let Some(Request::Packet(p)) =
-                codec::from_osc(data.as_bytes(), bell).and_then(|c| c.request())
+                from_osc(data.as_bytes(), bell).and_then(|c| c.request())
             else {
                 panic!("OSC 5522 のパケットとして読めない: {body:?}");
             };
@@ -621,5 +865,160 @@ mod tests {
         assert_eq!(h.write().items.len(), MAX_ITEMS);
         write(&mut h, MAX_ITEMS + 1);
         assert_eq!(h.reply(), b"\x1b]5522;type=write:status=EFBIG\x1b\\");
+    }
+
+    fn request(data: &[u8]) -> Option<Request<'_>> {
+        from_osc(data, false).expect("52 か 5522").request()
+    }
+
+    fn pkt(data: &[u8]) -> Packet<'_> {
+        match request(data) {
+            Some(Request::Packet(p)) => p,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn out(f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+        let mut v = Vec::new();
+        f(&mut v);
+        v
+    }
+
+    #[test]
+    fn packet_keys() {
+        let p = pkt(b"5522;type=wdata:id=a b:mime=dGV4dC9wbGFpbg==;aGk=");
+        assert_eq!(p.kind, Some(Type::WriteData));
+        assert_eq!(p.id, "a b");
+        assert_eq!(p.location, Some(ClipboardLocation::Clipboard));
+        assert_eq!(p.mime, Some("dGV4dC9wbGFpbg=="));
+        assert_eq!(p.payload, b"aGk=");
+        // 後のキーが勝つ。`=` の無いもの・知らないキーは読み飛ばす
+        let p = pkt(b"5522;type=read:type=write:loc=primary:junk:pw=x:id=1:id=2");
+        assert_eq!(p.kind, Some(Type::Write));
+        assert_eq!(p.id, "2");
+        assert_eq!(p.location, Some(ClipboardLocation::Primary));
+        assert_eq!(p.payload, b"");
+        assert_eq!(pkt(b"5522;type=walias").kind, Some(Type::WriteAlias));
+        assert_eq!(pkt(b"5522;type=read").kind, Some(Type::Read));
+        assert_eq!(pkt(b"5522;type=bogus").kind, None);
+        assert_eq!(pkt(b"5522;").kind, None);
+        assert_eq!(
+            pkt(b"5522;loc=").location,
+            Some(ClipboardLocation::Clipboard)
+        );
+        assert_eq!(pkt(b"5522;loc=secondary").location, None);
+        // ペイロードの中の `;` はペイロードのまま
+        assert_eq!(pkt(b"5522;type=wdata;a;b").payload, b"a;b");
+        // メタデータが UTF-8 でなければ読まない
+        assert_eq!(request(b"5522;type=read:id=\xff;"), None);
+    }
+
+    #[test]
+    fn decoded_contents() {
+        assert_eq!(clean_id("a b\x1b[c_+.-日"), "abc_+.-");
+        assert_eq!(mime(b"text/plain"), Some("text/plain"));
+        assert_eq!(mime(b""), None);
+        assert_eq!(mime(b"text plain"), None);
+        assert_eq!(mime(b"text\tplain"), None);
+        assert_eq!(mime(b"text\x7f"), None);
+        assert_eq!(mime(b"\xff"), None);
+
+        let m = mime_types(b"text/plain  image/png\t\nx").unwrap();
+        assert_eq!(
+            m.iter().collect::<Vec<_>>(),
+            ["text/plain", "image/png", "x"]
+        );
+        assert!(!m.is_list_request());
+        // 規格の区切り（空白 1 字）でも分ける
+        let sep = terminal_control_functions::kitty::clipboard::MIME_SEPARATOR;
+        let joined = [b"a".as_slice(), &[sep], b"b"].concat();
+        assert_eq!(mime_types(&joined).unwrap().iter().count(), 2);
+        assert!(mime_types(b".").unwrap().is_list_request());
+        assert!(mime_types(b" . ").unwrap().is_list_request());
+        assert!(!mime_types(b". .").unwrap().is_list_request());
+        assert!(!mime_types(b".x").unwrap().is_list_request());
+        assert_eq!(mime_types(b"").unwrap().iter().count(), 0);
+        assert_eq!(mime_types(b"\xff"), None);
+    }
+
+    #[test]
+    fn write_replies() {
+        assert_eq!(
+            out(|o| write_write_reply(o, "", Ok(()))),
+            b"\x1b]5522;type=write:status=DONE\x1b\\"
+        );
+        assert_eq!(
+            out(|o| write_write_reply(o, "a b", Err(ClipboardWriteError::Eperm))),
+            b"\x1b]5522;type=write:status=EPERM:id=ab\x1b\\"
+        );
+        for (e, code) in [
+            (ClipboardWriteError::Eio, &b"EIO"[..]),
+            (ClipboardWriteError::Einval, b"EINVAL"),
+            (ClipboardWriteError::Enosys, b"ENOSYS"),
+            (ClipboardWriteError::Ebusy, b"EBUSY"),
+            (ClipboardWriteError::Efbig, b"EFBIG"),
+        ] {
+            let want = [&b"\x1b]5522;type=write:status="[..], code, b"\x1b\\"].concat();
+            assert_eq!(out(|o| write_write_reply(o, "", Err(e))), want);
+        }
+    }
+
+    #[test]
+    fn read_replies() {
+        assert_eq!(
+            out(|o| write_read_error(o, "i", ClipboardReadError::Enosys)),
+            b"\x1b]5522;type=read:status=ENOSYS:id=i\x1b\\"
+        );
+        assert_eq!(
+            out(|o| write_read_error(o, "", ClipboardReadError::Eperm)),
+            b"\x1b]5522;type=read:status=EPERM\x1b\\"
+        );
+        assert_eq!(
+            out(|o| write_read_error(o, "", ClipboardReadError::Ebusy)),
+            b"\x1b]5522;type=read:status=EBUSY\x1b\\"
+        );
+        assert_eq!(
+            out(|o| write_read_data_reply(o, "i", [("text/plain", &b"hi"[..])])),
+            &b"\x1b]5522;type=read:status=OK:id=i\x1b\\\
+               \x1b]5522;type=read:status=DATA:mime=dGV4dC9wbGFpbg==:id=i;aGk=\x1b\\\
+               \x1b]5522;type=read:status=DONE:id=i\x1b\\"[..]
+        );
+        assert_eq!(
+            out(|o| write_read_data_reply(o, "", [("a/b", &b""[..])])),
+            &b"\x1b]5522;type=read:status=OK\x1b\\\
+               \x1b]5522;type=read:status=DATA:mime=YS9i\x1b\\\
+               \x1b]5522;type=read:status=DONE\x1b\\"[..]
+        );
+        assert_eq!(
+            out(|o| write_read_data_reply(o, "", [])),
+            &b"\x1b]5522;type=read:status=OK\x1b\\\x1b]5522;type=read:status=DONE\x1b\\"[..]
+        );
+        assert_eq!(
+            out(|o| write_read_types_reply(o, "", &["text/plain", "image/png"])),
+            &b"\x1b]5522;type=read:status=OK\x1b\\\
+               \x1b]5522;type=read:status=DATA:mime=Lg==;dGV4dC9wbGFpbiBpbWFnZS9wbmc=\x1b\\\
+               \x1b]5522;type=read:status=DONE\x1b\\"[..]
+        );
+        assert_eq!(
+            out(|o| write_read_types_reply::<&str>(o, "", &[])),
+            &b"\x1b]5522;type=read:status=OK\x1b\\\x1b]5522;type=read:status=DONE\x1b\\"[..]
+        );
+    }
+
+    #[test]
+    fn data_is_split_into_4096_byte_packets() {
+        let data = vec![0u8; 4096 * 2 + 1];
+        let o = out(|o| write_read_data_reply(o, "", [("a/b", &data[..])]));
+        let text = String::from_utf8(o).unwrap();
+        let sizes: Vec<usize> = text
+            .split("\x1b\\")
+            .filter(|p| p.contains("status=DATA"))
+            .map(|p| {
+                crate::vt::base64::decode(p.rsplit(';').next().unwrap().as_bytes())
+                    .unwrap()
+                    .len()
+            })
+            .collect();
+        assert_eq!(sizes, [4096, 4096, 1]);
     }
 }

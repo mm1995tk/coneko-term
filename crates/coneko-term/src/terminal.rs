@@ -62,7 +62,7 @@
 //!   - `screen_ops`: 画面操作（カーソル・消去・行の操作・追加のカーソル・矩形の領域への属性）。
 //!     画面の状態そのものを持つ [`crate::screen`] に、命令を当てる側。
 //!   - `text`: 文字（字の書き込みと REP・文字集合・SGR・OSC 66）。
-//!   - `color`: 色（色の表と積み重ね・テーマ）。
+//!   - `color`: 色（色の命令の読み書き・色の表と積み重ね・テーマ）。
 //!   - `input`: キーボード（kitty keyboard protocol のフラグ）とマウスの報告。
 //!   - `transfer`: クリップボード（OSC 52・5522）・drag and drop（OSC 72）・ファイル転送（OSC 5113）。
 //!   - `shell`: シェルの入力の状態・プロンプトの印（OSC 133）・プログラムの状態（OSC 7501）。
@@ -77,7 +77,8 @@ mod before_after;
 mod budget_bench;
 #[cfg(test)]
 mod budget_inputs;
-mod color;
+// codec に残した色の値の読み取りの再公開（`crate::codec::command::colour`）が使う。#318 で codec を消すまで
+pub(crate) mod color;
 pub mod decode;
 mod dispatch;
 mod images;
@@ -86,7 +87,8 @@ mod modes;
 mod outbox;
 mod pending;
 mod report;
-mod screen_ops;
+// #318 の途中: 残った codec のテストが命令の型を使う
+pub(crate) mod screen_ops;
 mod serialize;
 mod shell;
 mod state;

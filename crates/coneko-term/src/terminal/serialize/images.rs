@@ -3,10 +3,10 @@
 use std::collections::HashSet;
 
 use super::{num, Out};
-use crate::codec::command::screen::cursor::{self, RestoreMotion};
 use crate::graphics::restore;
 use crate::graphics::{Graphics, Image, ImageFormat, Placement};
 use crate::screen::{Line, Screen};
+use crate::terminal::screen_ops::cursor::{self, RestoreMotion};
 use terminal_control_functions::kitty::graphics::Format;
 
 /// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの
