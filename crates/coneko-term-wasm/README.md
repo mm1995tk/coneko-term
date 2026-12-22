@@ -24,8 +24,13 @@ sources directly. Generated files are overwritten on the next build.
 
 - Keep terminal behavior in the Rust core and Canvas drawing in
   [the renderer](../../src/renderer.ts).
-- Keep the cell layout in [the bindings](src/lib.rs) and `src/terminal.ts`
-  in sync. `cells_ptr()` points to a reusable row buffer in WASM memory.
-  Copy any data you need to keep before reading another row.
+- The bindings follow the feature layout of the Rust core. Put a method of
+  `WasmTerminal` in the module of its feature under
+  [src/terminal/](src/terminal.rs) (for example, keys in
+  `src/terminal/input/key_report.rs`). Host events are in
+  [src/event.rs](src/event.rs).
+- Keep the cell layout in [the row export](src/terminal/rows.rs) and
+  `src/terminal.ts` in sync. `cells_ptr()` points to a reusable row buffer
+  in WASM memory. Copy any data you need to keep before reading another row.
 - Match the `wasm-bindgen` version in [Cargo.toml](Cargo.toml) to the
   `wasm-bindgen-cli` version in the Nix shell. A mismatch can stop the build.
