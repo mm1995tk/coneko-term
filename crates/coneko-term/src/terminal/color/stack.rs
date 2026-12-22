@@ -1,8 +1,12 @@
-//! 色の積み上げ（xterm の XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS と、kitty の OSC 30001・30101）。
+//! 色の積み上げ（xterm の XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS と、kitty の OSC 30001・30101）の
+//! 読み取りと返答の書き出し、命令の実行。
 //!
 //! 値の定義は `terminal-control-functions` の `xterm` と `kitty` のものを使う。積んだ色と積み具合は
-//! 端末本体が持つ。
+//! 色の状態（[`ColorState`]）が持ち、ここでは命令をその出し入れにする（[`colour_stack`]）。
+//! 色の積み上げの OSC の形を呼ぶ側へ転送するかは、振り分け（[`crate::terminal::dispatch`]）が決める。
 
+use super::color_control::ColorState;
+use crate::terminal::state::Sink;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, single_intermediate, write_csi};
 use terminal_control_functions::ecma48::CsiKey;
@@ -127,10 +131,45 @@ impl Reply {
     }
 }
 
+/// XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS と OSC 30001・30101。
+pub(in crate::terminal) fn colour_stack(
+    colours: &mut ColorState,
+    mut sink: Sink<'_>,
+    command: Command<'_>,
+) {
+    match command.function {
+        Function::Push { index } => colours.push(index as usize),
+        Function::Pop { index } => colours.pop(index as usize),
+        Function::Report => {
+            let (index, count) = colours.stack_report();
+            sink.reply_with(|out| Reply { index, count }.write(out));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Function as StackFunction;
     use crate::terminal::decode::testing::{decode_all_splits, Ev};
+    use crate::terminal::Terminal;
+
+    fn term() -> Terminal {
+        Terminal::new(3, 10)
+    }
+
+    /// OSC の形の色の積み上げは、ほかの OSC と同じく、中身（番号だけ）の長さで仕事量を数える。
+    /// 仕事量は公開しないため、ここで確かめる。色の OSC のほかの動きは `tests/terminal/color.rs` にある。
+    #[test]
+    fn colour_stack_osc_work_counts_its_number_like_other_oscs() {
+        let spent = |input: &[u8]| {
+            let mut t = term();
+            assert_eq!(t.write_budgeted(input, u64::MAX), input.len());
+            t.work_spent()
+        };
+        // 39999 は型の無い OSC（何もしない）。中身の長さは同じ 5
+        assert_eq!(spent(b"\x1b]30001\x07"), spent(b"\x1b]39999\x07"));
+        assert_eq!(spent(b"\x1b]30101\x1b\\"), spent(b"\x1b]39999\x1b\\"));
+    }
 
     #[test]
     fn rejects_other_osc_numbers_and_extra_parameters() {
