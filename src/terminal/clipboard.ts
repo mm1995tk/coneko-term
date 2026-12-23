@@ -46,13 +46,7 @@ export interface ClipboardReadRequest {
 
 /** 書き込みの答え。`DONE` は成功。 */
 export type ClipboardWriteStatus =
-  | "DONE"
-  | "EIO"
-  | "EINVAL"
-  | "ENOSYS"
-  | "EPERM"
-  | "EBUSY"
-  | "EFBIG";
+  "DONE" | "EIO" | "EINVAL" | "ENOSYS" | "EPERM" | "EBUSY" | "EFBIG";
 
 /** 読み取りを断る・失敗を知らせる答え。 */
 export type ClipboardReadError = "ENOSYS" | "EPERM" | "EBUSY";
