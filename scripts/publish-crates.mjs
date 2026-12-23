@@ -1,24 +1,21 @@
 // ワークスペースの crate を、依存の順に crates.io へ公開する（公開済みの版は飛ばす）。
 // release.yml の crates-io ジョブと、check.yml の公開の予行（publish-dry-run）が使う。
 //
-// 使い方: node scripts/publish-crates.mjs <pending|publish|dry-run|unlock>
+// 使い方: node scripts/publish-crates.mjs <pending|publish|dry-run>
 //   pending : 公開する crate のうち、今の版が crates.io にまだ無いものの名前を 1 行ずつ標準出力に出す（無ければ何も出さない）
 //   publish : 今の版が crates.io にまだ無い crate を公開する（cargo publish --workspace）。全部公開済みなら何もしない
 //   dry-run : publish と同じ crate を、公開せずに検証する（--dry-run --allow-dirty。版を仮の版にした作業ツリーで回す）
-//   unlock  : NEVER_PUBLISH 以外の crate の `publish = false` を Cargo.toml から消す。CI の「公開する状態の予行」専用で、
-//             作業ツリーを書き換えるだけでコミットしない（未公開の crate がそのまま公開できる形かを、外す前から確かめるため）
 //
 // 公開する crate は Cargo.toml の `publish` で決まる（`publish = false` でないもの）。名前は並べない。
 // 依存の順（外部規格の定義 → 本体）と、前の crate が crates.io の index に載るまでの待ちは cargo に任せる。
 // cargo publish --workspace は、まとめて出す crate を一時的なローカルの registry に置いて検証するので、
 // 依存先が crates.io にまだ無くても検証できる。途中で落ちたら、もう一度回せば公開済みのものを除いて続きから出る。
 import { execFileSync, spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // crate として公開しない crate。WASM バインディングは npm のパッケージに入れて配る。
-// 公開できる形（`publish = false` でない）になっていたら止める。unlock もこれには触らない
+// 公開できる形（`publish = false` でない）になっていたら止める
 export const NEVER_PUBLISH = ["coneko-term-wasm"];
 
 const USER_AGENT = "coneko-term-release (https://github.com/mm1995tk/coneko-term)";
@@ -91,54 +88,10 @@ async function publishedSet(crates) {
   return published;
 }
 
-/**
- * crate の Cargo.toml の [package] から `publish = false` の行を消した文字列を返す。消す行が無ければ null。
- * @param {string} text Cargo.toml の中身
- * @returns {string | null}
- */
-export function removePublishFalse(text) {
-  const lines = text.split("\n");
-  let table = null;
-  let removed = false;
-  const kept = lines.filter((line) => {
-    const header = line.match(/^\s*\[([^\]]+)\]\s*(#.*)?$/);
-    if (header) table = header[1].trim();
-    if (table === "package" && /^\s*publish\s*=\s*false\s*(#.*)?$/.test(line)) {
-      removed = true;
-      return false;
-    }
-    return true;
-  });
-  return removed ? kept.join("\n") : null;
-}
-
-/**
- * NEVER_PUBLISH 以外のワークスペースの crate から `publish = false` を消す（Cargo.toml を書き換える）。
- * 消した後に、NEVER_PUBLISH 以外が全部公開できる形で、NEVER_PUBLISH は公開できない形のままであることを確かめる。
- * @param {string} root ワークスペースのルート
- */
-export function unlock(root) {
-  const meta = metadata(root);
-  for (const pkg of meta.packages) {
-    if (NEVER_PUBLISH.includes(pkg.name) || publishable(pkg)) continue;
-    const text = fs.readFileSync(pkg.manifest_path, "utf8");
-    const next = removePublishFalse(text);
-    if (next == null) throw new Error(`${pkg.name}: ${pkg.manifest_path} の [package] に publish = false の行が無い`);
-    fs.writeFileSync(pkg.manifest_path, next);
-    console.error(`${pkg.name}: publish = false を外した（作業ツリーだけ）`);
-  }
-  // 外した結果、NEVER_PUBLISH 以外が全部公開できる形になったことを確かめる
-  const after = metadata(root);
-  const locked = after.packages.filter((p) => !NEVER_PUBLISH.includes(p.name) && !publishable(p));
-  if (locked.length > 0) throw new Error(`publish = false を外せなかった: ${locked.map((p) => p.name).join(", ")}`);
-  cratesToPublish(after);
-}
-
 async function main(command) {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-  if (command === "unlock") return unlock(root);
   if (!["pending", "publish", "dry-run"].includes(command)) {
-    throw new Error("使い方: node scripts/publish-crates.mjs <pending|publish|dry-run|unlock>");
+    throw new Error("使い方: node scripts/publish-crates.mjs <pending|publish|dry-run>");
   }
   const crates = cratesToPublish(metadata(root));
   const published = await publishedSet(crates);
