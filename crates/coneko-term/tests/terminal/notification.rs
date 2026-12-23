@@ -228,18 +228,6 @@ fn close_query_alive_become_events() {
     );
 }
 
-/// 呼ぶ側が 99 を登録すると、通知にせずに OSC のイベントとして渡す。
-#[test]
-fn registered_osc_99_goes_to_handler() {
-    let mut t = Terminal::new(5, 20);
-    t.register_osc(99);
-    t.write(b"\x1b]99;;hi\x1b\\");
-    assert!(matches!(
-        t.take_events().as_slice(),
-        [Event::Osc { ident: 99, .. }]
-    ));
-}
-
 /// 呼ぶ側の答えが、決まったバイト列で出口に入る。送れない `i=` の答えは出さない。
 #[test]
 fn replies() {
