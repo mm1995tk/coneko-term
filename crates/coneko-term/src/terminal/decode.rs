@@ -26,11 +26,12 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
-use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
+use super::screen_ops::{cursor, erase, lines, rect, tab};
 use super::state;
 use crate::protocols::color;
 use crate::protocols::graphics::protocol as graphics;
 use crate::protocols::keyboard;
+use crate::protocols::multi_cursor;
 use crate::protocols::notification;
 use crate::protocols::shell::{program_status, prompt};
 use crate::protocols::text::{charsets, print, sgr, text_sizing};
@@ -468,12 +469,13 @@ pub(crate) mod testing {
     use crate::protocols::color::stack::Function as StackFunction;
     use crate::protocols::keyboard;
     use crate::protocols::modes::{self, Keypad, Kind, Mode};
+    use crate::protocols::multi_cursor;
     use crate::protocols::report::Query;
     use crate::protocols::shell::prompt::PromptMark;
     use crate::protocols::text::charsets;
     use crate::protocols::text::sgr::Attribute;
     use crate::terminal::screen_ops::cursor::{self, Appearance, Motion};
-    use crate::terminal::screen_ops::{erase, lines, multi_cursor, rect, tab};
+    use crate::terminal::screen_ops::{erase, lines, rect, tab};
     use crate::terminal::state;
     use crate::vt::osc::Terminator;
     use crate::vt::parser::Params;

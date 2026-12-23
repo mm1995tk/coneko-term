@@ -19,7 +19,7 @@ mod bench;
 
 use crate::protocols::graphics::{MAX_IMAGES, MAX_VIRTUALS};
 use crate::screen::{Screen, MAX_EXTRA_CURSORS, MAX_PLACEMENTS};
-use crate::terminal::{Event, Terminal};
+use crate::terminal::{Event, Terminal, MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
 use crate::vt::parser::MAX_PARAMS;
 
 /// 画面の大きさと、スクロールバックの行数。
@@ -791,4 +791,27 @@ fn replies_written_whole_are_counted_as_work() {
     let reply = term.take_output();
     assert!(reply.starts_with(b"\x1b]22;"), "{reply:?}");
     assert_eq!(term.work_spent(), silent + reply.len() as u64);
+}
+
+#[test]
+fn list_replies_follow_the_reply_budget() {
+    // 追加のカーソルの一覧の返事（[`crate::protocols::multi_cursor`]）が、返答の残り枠に収まる。枠の大きさは
+    // 公開しないため、ここで確かめる
+    let mut t = Terminal::new(50, 200);
+    let fill = "\x1b[>1;4 q";
+    t.write(fill.as_bytes());
+    let query = "\x1b[>100 q".repeat(4096);
+    t.write(query.as_bytes());
+    let o = t.take_output();
+    let input = fill.len() + query.len();
+    assert!(
+        o.len() <= REPLY_BUDGET_PER_BYTE * input + MAX_REPLY_BUDGET,
+        "{}",
+        o.len()
+    );
+    // 返事は丸ごと入るか、入らないか
+    assert!(o.ends_with(b" q"));
+    // 短い返事は、それでも入る
+    t.write(b"\x1b[>101 q");
+    assert_eq!(t.take_output(), b"\x1b[>101;30:0;40:0 q");
 }

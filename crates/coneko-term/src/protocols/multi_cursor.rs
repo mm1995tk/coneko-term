@@ -14,15 +14,16 @@
 //! 知らない値は捨てて、何も変えない。
 //!
 //! 値の定義は `terminal-control-functions` の `kitty::multi_cursor` を使う。読み取り（[`from_csi`]）と
-//! 返答の書き出し（`write_*`）は、書かれたままの値を扱う。実行は、カーソルを画面のどこに置くか
-//! （画面の外の座標を捨てる・四角を画面に収める）を決め、置いたカーソルと色を画面に持たせる。
+//! 返答の書き出し（`write_*`）は、書かれたままの値を扱う。実行（[`apply`]）は、カーソルを画面のどこに置くか
+//! （画面の外の座標を捨てる・四角を画面に収める）を決め、置いたカーソルと色を画面に持たせる。追加のカーソルの
+//! 状態は画面（[`crate::screen::ExtraCursors`]）が持つ。問い合わせには返答（[`Reply`]）を値で返し、返答の残り枠に
+//! 通して PTY へ書くのは端末（`crate::terminal`）。
 
-/// 対応の問い合わせの返答に並べる項目（最初のパラメーターの値）。
-pub(in crate::terminal) use terminal_control_functions::kitty::multi_cursor::Command as Capability;
+// 対応の問い合わせの返答に並べる項目（最初のパラメーターの値）。
+use terminal_control_functions::kitty::multi_cursor::Command as Capability;
 
-use crate::screen::{ExtraCursorColor, ExtraCursorShape, Screen};
+use crate::screen::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, Screen};
 use crate::support::work::WorkMeter;
-use crate::terminal::state::Sink;
 use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::{single_intermediate, write_csi_groups};
 use terminal_control_functions::ecma48::CsiKey;
@@ -93,7 +94,7 @@ pub enum CursorColour {
     Indexed(u8),
 }
 
-/// 形を当てる座標 1 つ。値は 1 から数えた、書かれたままのもの（画面に収めるのは端末本体）。
+/// 形を当てる座標 1 つ。値は 1 から数えた、書かれたままのもの（画面に収めるのは [`apply`]）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     /// 種類 0。主のカーソルの位置。
@@ -124,7 +125,7 @@ impl<'a> Command<'a> {
     /// [`Function::Place`] の座標を、書かれた順に読む（確保しない）。ほかの操作では空。
     ///
     /// 種類が定義に無い欄と、組や四角に足りない数は飛ばす。
-    pub(in crate::terminal) fn targets(self) -> Targets<'a> {
+    pub(crate) fn targets(self) -> Targets<'a> {
         let mut groups = self.params.iter();
         // 最初の欄は形。`Place` でなければ、欄を全部読み終えた形にする
         groups.next();
@@ -140,7 +141,7 @@ impl<'a> Command<'a> {
 
 /// [`Command::targets`] のイテレーター。
 #[derive(Clone)]
-pub(in crate::terminal) struct Targets<'a> {
+pub(crate) struct Targets<'a> {
     groups: ParamsIter<'a>,
     /// 読んでいる途中の欄（種類と、残りの座標）。
     current: Option<(CoordinateType, &'a [u32])>,
@@ -211,7 +212,7 @@ fn colour(spec: &[u32]) -> Option<CursorColour> {
 ///
 /// 最初の値（サブパラメーターの先頭）が定義に無いとき・30・40 の色が読めないときも `None`（端末は何もしない）。
 #[inline]
-pub(in crate::terminal) fn from_csi<'a>(
+pub(crate) fn from_csi<'a>(
     params: &'a Params,
     intermediates: &[u8],
     marker: Option<u8>,
@@ -273,7 +274,7 @@ impl CursorColour {
 }
 
 /// 対応の問い合わせへの返答（`CSI > Ps ; … SP q`）を `out` の後ろに書く。`supported` は対応する項目。
-pub(in crate::terminal) fn write_support(out: &mut Vec<u8>, supported: &[Capability]) {
+fn write_support(out: &mut Vec<u8>, supported: &[Capability]) {
     write_csi_groups(
         out,
         ControlSequence::MultipleCursors.key(),
@@ -283,10 +284,7 @@ pub(in crate::terminal) fn write_support(out: &mut Vec<u8>, supported: &[Capabil
 
 /// 置いたカーソルの問い合わせへの返答（`CSI > 100 ; 形:2:y:x ; … SP q`）を `out` の後ろに書く。
 /// `cursors` は `(形, 行, 列)` で、行と列は 1 から数える。
-pub(in crate::terminal) fn write_cursors(
-    out: &mut Vec<u8>,
-    cursors: impl IntoIterator<Item = (Shape, usize, usize)>,
-) {
+fn write_cursors(out: &mut Vec<u8>, cursors: impl IntoIterator<Item = (Shape, usize, usize)>) {
     let points = u64::from(u32::from(CoordinateType::Points));
     let head = Group::of(&[u32::from(Capability::QueryCursors).into()]);
     let cursors = cursors.into_iter().map(|(shape, row, column)| {
@@ -300,11 +298,7 @@ pub(in crate::terminal) fn write_cursors(
 }
 
 /// 色の問い合わせへの返答（`CSI > 101 ; 30:色 ; 40:色 SP q`）を `out` の後ろに書く。
-pub(in crate::terminal) fn write_colours(
-    out: &mut Vec<u8>,
-    text: CursorColour,
-    cursor: CursorColour,
-) {
+fn write_colours(out: &mut Vec<u8>, text: CursorColour, cursor: CursorColour) {
     let field = |which: Capability, c: CursorColour| {
         let mut g = Group::of(&[u32::from(which).into()]);
         for v in c.values() {
@@ -401,19 +395,49 @@ fn colour_of(c: ExtraCursorColor) -> CursorColour {
     }
 }
 
-/// `CSI > ... SP q`。画面の追加のカーソルを書き、問い合わせには返事を出す。
-pub(in crate::terminal) fn multi_cursor(
-    screen: &mut Screen,
-    mut sink: Sink<'_>,
+/// 問い合わせへの返答。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Reply<'a> {
+    /// 対応の問い合わせへの返答（`CSI > 1;2;3;29;30;40;100;101 SP q`）。
+    Support,
+    /// 置いたカーソルの問い合わせへの返答（`CSI > 100 ; 形:2:y:x ; … SP q`）。画面の追加のカーソルを読んで書く。
+    Cursors(&'a ExtraCursors),
+    /// 色の問い合わせへの返答（`CSI > 101 ; 30:色 ; 40:色 SP q`）。
+    Colours {
+        /// カーソルの下の字の色。
+        text: CursorColour,
+        /// カーソルの色。
+        cursor: CursorColour,
+    },
+}
+
+impl Reply<'_> {
+    /// 返答のバイト列を `out` の後ろに書く。
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        match *self {
+            Reply::Support => write_support(out, &SUPPORTED),
+            Reply::Cursors(cursors) => write_cursors(
+                out,
+                cursors.iter().map(|(x, y, s)| (shape_of(s), y + 1, x + 1)),
+            ),
+            Reply::Colours { text, cursor } => write_colours(out, text, cursor),
+        }
+    }
+}
+
+/// `CSI > ... SP q`。画面の追加のカーソルを書き、問い合わせには返答を返す。置いた・消したセルの分と、
+/// 一覧の問い合わせで読むカーソルの数を仕事量に足す。
+pub(crate) fn apply<'s>(
+    screen: &'s mut Screen,
+    work: &mut WorkMeter,
     command: Command<'_>,
-) {
-    let mut out = Vec::new();
+) -> Option<Reply<'s>> {
     match command.function {
-        Function::QuerySupport => write_support(&mut out, &SUPPORTED),
+        Function::QuerySupport => return Some(Reply::Support),
         Function::Place(s) => {
             let s = s.map(shape);
             for target in command.targets() {
-                set_extra_cursors(screen, sink.work, s, target);
+                set_extra_cursors(screen, work, s, target);
             }
         }
         Function::SetColour { target, colour } => {
@@ -424,21 +448,18 @@ pub(in crate::terminal) fn multi_cursor(
             }
         }
         Function::QueryCursors => {
-            sink.charge(screen.extra_cursors.len());
-            let cursors = screen.extra_cursors.iter();
-            write_cursors(
-                &mut out,
-                cursors.map(|(x, y, s)| (shape_of(s), y + 1, x + 1)),
-            );
+            work.charge(screen.extra_cursors.len());
+            return Some(Reply::Cursors(&screen.extra_cursors));
         }
         Function::QueryColours => {
             let c = &screen.extra_cursors;
-            write_colours(&mut out, colour_of(c.text_color), colour_of(c.cursor_color));
+            return Some(Reply::Colours {
+                text: colour_of(c.text_color),
+                cursor: colour_of(c.cursor_color),
+            });
         }
     }
-    if !out.is_empty() {
-        sink.reply_bytes(&out);
-    }
+    None
 }
 
 /// 座標 1 つに形を当てる。
@@ -518,13 +539,12 @@ fn set_rect(
 
 #[cfg(test)]
 mod tests {
-    //! 命令の読み取りと返答の書き出しのテストと、一覧の返事が返答の残り枠に収まるかの検査。枠の大きさは
-    //! 公開しないため、ここで確かめる。追加のカーソルのほかの動きは `tests/terminal/multi_cursor.rs` にある。
+    //! 命令の読み取りと返答の書き出しのテスト。一覧の返事が返答の残り枠に収まるかの検査は、枠の大きさを
+    //! 持つ端末（`crate::terminal` の `budget.rs`）にある。追加のカーソルのほかの動きは
+    //! `tests/terminal/multi_cursor.rs` にある。
 
+    use crate::protocols::multi_cursor;
     use crate::terminal::decode::testing::{decode_all_splits, ps, raw_csi, Ev};
-    use crate::terminal::screen_ops::{cursor, multi_cursor};
-    use crate::terminal::*;
-    use cursor::Appearance;
 
     #[test]
     fn multi_cursor_replies() {
@@ -646,55 +666,22 @@ mod tests {
                 },
             ]
         );
-        // 知らない値・読めない色・印の無いもの（DECSCUSR）・中間バイトが 2 つ
+        // 知らない値・読めない色・印の無いもの（DECSCUSR。形の読み方はカーソルの命令のテストにある）・
+        // 中間バイトが 2 つ
+        let evs = decode_all_splits(b"\x1b[>7 q\x1b[>40;5:300 q\x1b[>30 q\x1b[2 q\x1b[>! q");
         assert_eq!(
-            decode_all_splits(b"\x1b[>7 q\x1b[>40;5:300 q\x1b[>30 q\x1b[2 q\x1b[>! q"),
-            vec![
+            evs[..3],
+            [
                 raw_csi(&[&[7]], b" ", Some(b'>'), b'q'),
                 raw_csi(&[&[40], &[5, 300]], b" ", Some(b'>'), b'q'),
                 raw_csi(&[&[30]], b" ", Some(b'>'), b'q'),
-                Ev::CursorStyle {
-                    appearance: Some(Appearance {
-                        shape: cursor::Shape::Block,
-                        blinking: false,
-                    }),
-                    params: ps(&[&[2]]),
-                },
-                raw_csi(&[], b"! ", Some(b'>'), b'q'),
             ]
         );
-    }
-
-    fn term(rows: usize, cols: usize) -> Terminal {
-        Terminal::new(rows, cols)
-    }
-
-    fn w(t: &mut Terminal, s: &str) {
-        t.write(s.as_bytes());
-    }
-
-    fn out(t: &mut Terminal) -> String {
-        String::from_utf8(t.take_output()).unwrap()
-    }
-
-    #[test]
-    fn list_replies_follow_the_reply_budget() {
-        let mut t = term(50, 200);
-        let fill = "\x1b[>1;4 q";
-        w(&mut t, fill);
-        let query = "\x1b[>100 q".repeat(4096);
-        w(&mut t, &query);
-        let o = t.take_output();
-        let input = fill.len() + query.len();
         assert!(
-            o.len() <= REPLY_BUDGET_PER_BYTE * input + MAX_REPLY_BUDGET,
-            "{}",
-            o.len()
+            matches!(&evs[3], Ev::CursorStyle { params, .. } if *params == ps(&[&[2]])),
+            "{:?}",
+            evs[3]
         );
-        // 返事は丸ごと入るか、入らないか
-        assert!(o.ends_with(b" q"));
-        // 短い返事は、それでも入る
-        w(&mut t, "\x1b[>101 q");
-        assert_eq!(out(&mut t), "\x1b[>101;30:0;40:0 q");
+        assert_eq!(evs[4..], [raw_csi(&[], b"! ", Some(b'>'), b'q')]);
     }
 }

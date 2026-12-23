@@ -46,7 +46,7 @@ flowchart TB
 - `support`: 端末に限らず使える道具（`base64` と、予算つきの書き込みの仕事量を数える `work`）。テストの中でも自分だけを使います。
 - `vt`: 端末の線の上の形（VT の構文）。`vt::parser` がバイト列を文字と制御シーケンスに分け、`vt::osc` と `vt::sequence` が OSC と CSI の共通部品です。テストの中でも `support` と自分だけを使います。
 - `screen`: どのプロトコルも共有する画面（セル・カーソル・スクロールバック・代替画面、`screen::selection`・`screen::urls`）。`support` と自分だけを使います。`vt` と `screen` は互いに使いません。
-- `protocols`: プロトコルごとのモジュール（`keyboard`・`mouse`・`paste`・`clipboard`・`dnd`・`file_transfer`・`notification`・`color`・`shell`・`graphics`・`text`・`modes`・`report`・`window`）。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・状態・`apply` を持ちます。プロトコルは `support`・`vt`・`screen` と自分を使い、`terminal` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。
+- `protocols`: プロトコルごとのモジュール（`keyboard`・`mouse`・`paste`・`clipboard`・`dnd`・`file_transfer`・`notification`・`color`・`shell`・`graphics`・`text`・`modes`・`report`・`window`・`multi_cursor`）。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・状態・`apply` を持ちます。プロトコルは `support`・`vt`・`screen` と自分を使い、`terminal` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。
 - `terminal`: 殻。何を使ってもかまいません。プロトコルを組み合わせ、あるプロトコルの出力をほかのプロトコルの呼び出しに変え、副作用を受け持ちます。
 
 [`lib.rs`](../crates/coneko-term/src/lib.rs) は公開の目次です。`screen` は `pub mod`、`protocols`・`support`・`terminal`・`vt` は非公開で、公開するプロトコルのモジュールと `Terminal`・`Event`・`Modes`・`UnhandledReply` は `terminal` から再公開します。そのため `coneko_term::clipboard` のような公開のパスは変わりません。向きは `scripts/check-crate-deps.mjs` が検査します。

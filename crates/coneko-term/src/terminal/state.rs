@@ -91,11 +91,6 @@ macro_rules! sink {
 pub(super) use sink;
 
 impl Sink<'_> {
-    /// 仕事量を足す。あふれず、上限で止まる。
-    pub(super) fn charge(&mut self, n: usize) {
-        self.work.charge(n);
-    }
-
     /// 入力への返事（自動応答）を出口に入れる（[`Outbox::reply`]）。返答の残り枠に足りなければ、
     /// その返事は丸ごと捨てる。捨てる返事も、作った長さを仕事量に数える。呼ぶ側が起こした出力
     /// （キー・マウス・フォーカス・アプリケーションが答えるデータ）は、[`Outbox::send`] で入れる。
