@@ -219,12 +219,10 @@ impl DropRequest {
 /// OSC の中身をドラッグとドロップの命令にする。Ps（最初の `;` の前）がちょうど `72` でなければ `None`
 /// （`072` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::packet`] が `None`）。
 #[inline]
-pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
-    (KittyOsc::try_from(number) == Ok(KittyOsc::DragAndDrop)).then_some(Command {
-        data,
-        terminator: Terminator::from_bell(bell_terminated),
-    })
+    (KittyOsc::try_from(number) == Ok(KittyOsc::DragAndDrop))
+        .then_some(Command { data, terminator })
 }
 
 // ---- ペイロード ----
@@ -287,7 +285,7 @@ mod tests {
     use crate::vt::parser::read_osc;
 
     fn packet_of(data: &[u8]) -> Option<Packet<'_>> {
-        from_osc(data, false).expect("72").packet()
+        from_osc(data, Terminator::St).expect("72").packet()
     }
 
     fn meta(data: &[u8]) -> Meta {
@@ -296,13 +294,13 @@ mod tests {
 
     #[test]
     fn numbers_and_semicolon() {
-        let c = from_osc(b"72;t=q;x", true).unwrap();
+        let c = from_osc(b"72;t=q;x", Terminator::Bel).unwrap();
         assert_eq!(c.number(), 72);
         assert_eq!(c.text(), b"t=q;x");
         assert_eq!(c.data(), b"72;t=q;x");
         assert_eq!(c.terminator(), Terminator::Bel);
         for other in [&b"072;t=q"[..], b"71;t=q", b"", b"7"] {
-            assert_eq!(from_osc(other, false), None, "{other:?}");
+            assert_eq!(from_osc(other, Terminator::St), None, "{other:?}");
         }
         // `;` が無ければ読まない。`72;` は `t` を省いた `t=a` の空のパケット
         assert_eq!(packet_of(b"72"), None);
@@ -472,8 +470,8 @@ mod tests {
     fn drag_and_drop_osc_is_typed() {
         let kinds = read_osc(
             b"\x1b]72;t=q\x07\x1b]72\x1b\\\x1b]072;t=q\x07",
-            |d, bell| {
-                from_osc(d, bell).map(|c| {
+            |d, terminator| {
+                from_osc(d, terminator).map(|c| {
                     let value = format!("{:?}", c.packet());
                     (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
                 })

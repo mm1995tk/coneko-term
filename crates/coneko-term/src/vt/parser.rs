@@ -20,6 +20,7 @@
 //! - CSI・ESC の途中に 0x80〜0xFF が来たら、そのシーケンスを捨てて Ground で読み直す。
 //! - SOS と PM は読み捨てる。
 
+use super::osc::Terminator;
 use terminal_control_functions::ecma48::{
     sequence_byte::{
         DIGIT_FIRST, DIGIT_LAST, FINAL_FIRST, FINAL_LAST, INTERMEDIATE_FIRST, INTERMEDIATE_LAST,
@@ -175,8 +176,8 @@ pub trait Perform {
     ) {
     }
 
-    /// OSC。`data` は ESC ] の後から終端の前まで。`bell_terminated` は BEL で終わったとき真。
-    fn osc_dispatch(&mut self, _data: &[u8], _bell_terminated: bool) {}
+    /// OSC。`data` は ESC ] の後から終端の前まで。`terminator` は終わりの字（BEL か ST）。
+    fn osc_dispatch(&mut self, _data: &[u8], _terminator: Terminator) {}
 
     /// DCS。`data` は最終バイトの後から ST の前まで。
     fn dcs_dispatch(
@@ -557,14 +558,14 @@ impl Parser {
     fn string_byte<P: Perform>(&mut self, p: &mut P, b: u8) {
         match b {
             ESC => {
-                self.finish_string(p, false);
+                self.finish_string(p, Terminator::St);
                 self.enter_escape(true);
             }
             CAN | SUB => {
                 self.state = State::Ground;
                 p.execute(b);
             }
-            BEL if self.state == State::OscString => self.finish_string(p, true),
+            BEL if self.state == State::OscString => self.finish_string(p, Terminator::Bel),
             _ => {
                 let keep = match self.state {
                     // OSC の中の C0 と DEL は読み捨てる。
@@ -579,9 +580,10 @@ impl Parser {
         }
     }
 
-    fn finish_string<P: Perform>(&mut self, p: &mut P, bell: bool) {
+    /// 文字列を終える。`terminator` は OSC の終わりの字（DCS と APC は ST でしか終わらないので見ない）。
+    fn finish_string<P: Perform>(&mut self, p: &mut P, terminator: Terminator) {
         match self.state {
-            State::OscString => p.osc_dispatch(&self.data, bell),
+            State::OscString => p.osc_dispatch(&self.data, terminator),
             State::ApcString => p.apc_dispatch(&self.data),
             State::DcsPassthrough => p.dcs_dispatch(
                 &self.params,
@@ -616,7 +618,7 @@ pub(crate) enum Sequence<'a> {
     },
     Osc {
         data: &'a [u8],
-        bell_terminated: bool,
+        terminator: Terminator,
     },
     Dcs {
         params: &'a Params,
@@ -669,11 +671,8 @@ pub(crate) fn read_each<T>(bytes: &[u8], f: impl FnMut(Sequence<'_>) -> T) -> Ve
                 action,
             });
         }
-        fn osc_dispatch(&mut self, data: &[u8], bell_terminated: bool) {
-            self.push(Sequence::Osc {
-                data,
-                bell_terminated,
-            });
+        fn osc_dispatch(&mut self, data: &[u8], terminator: Terminator) {
+            self.push(Sequence::Osc { data, terminator });
         }
         fn dcs_dispatch(
             &mut self,
@@ -719,15 +718,12 @@ pub(crate) fn read_csi<T>(
     })
 }
 
-/// 単体テスト用。`bytes` を分けたもの（どれも OSC）の 1 つずつに、OSC の中身と BEL で終わったかで `f` を
+/// 単体テスト用。`bytes` を分けたもの（どれも OSC）の 1 つずつに、OSC の中身と終わりの字で `f` を
 /// 呼んだ結果を並べる。OSC でないものが混ざっていたら panic する。
 #[cfg(test)]
-pub(crate) fn read_osc<T>(bytes: &[u8], mut f: impl FnMut(&[u8], bool) -> T) -> Vec<T> {
+pub(crate) fn read_osc<T>(bytes: &[u8], mut f: impl FnMut(&[u8], Terminator) -> T) -> Vec<T> {
     read_each(bytes, |s| match s {
-        Sequence::Osc {
-            data,
-            bell_terminated,
-        } => f(data, bell_terminated),
+        Sequence::Osc { data, terminator } => f(data, terminator),
         other => panic!("OSC ではない: {other:?}"),
     })
 }
@@ -757,7 +753,7 @@ mod tests {
             marker: Option<u8>,
             action: u8,
         },
-        Osc(Vec<u8>, bool),
+        Osc(Vec<u8>, Terminator),
         Dcs {
             params: Vec<Vec<u32>>,
             inter: Vec<u8>,
@@ -793,8 +789,8 @@ mod tests {
                 action: a,
             });
         }
-        fn osc_dispatch(&mut self, d: &[u8], bell: bool) {
-            self.0.push(Ev::Osc(d.to_vec(), bell));
+        fn osc_dispatch(&mut self, d: &[u8], t: Terminator) {
+            self.0.push(Ev::Osc(d.to_vec(), t));
         }
         fn dcs_dispatch(&mut self, p: &Params, i: &[u8], m: Option<u8>, a: u8, d: &[u8]) {
             self.0.push(Ev::Dcs {
@@ -1087,11 +1083,11 @@ mod tests {
     fn osc_terminated_by_bel_and_st() {
         assert_eq!(
             parse(b"\x1b]0;title\x07"),
-            vec![Ev::Osc(b"0;title".to_vec(), true)]
+            vec![Ev::Osc(b"0;title".to_vec(), Terminator::Bel)]
         );
         assert_eq!(
             parse(b"\x1b]0;title\x1b\\x"),
-            vec![Ev::Osc(b"0;title".to_vec(), false), Ev::Print('x')]
+            vec![Ev::Osc(b"0;title".to_vec(), Terminator::St), Ev::Print('x')]
         );
     }
 
@@ -1105,12 +1101,12 @@ mod tests {
         let ev = parse_all_splits(&input);
         let mut want = b"2;".to_vec();
         want.extend_from_slice(text.as_bytes());
-        assert_eq!(ev, vec![Ev::Osc(want, true)]);
+        assert_eq!(ev, vec![Ev::Osc(want, Terminator::Bel)]);
         assert!(text.as_bytes().contains(&0x9C));
         // 生の 0x9C だけでも終わらない。
         assert_eq!(
             parse(&[0x1B, b']', b'0', b';', 0x9C, 0x07]),
-            vec![Ev::Osc(vec![b'0', b';', 0x9C], true)]
+            vec![Ev::Osc(vec![b'0', b';', 0x9C], Terminator::Bel)]
         );
     }
 
@@ -1118,7 +1114,7 @@ mod tests {
     fn osc_c0_is_dropped_and_can_sub_cancel() {
         assert_eq!(
             parse(b"\x1b]0;a\nb\x00c\x07"),
-            vec![Ev::Osc(b"0;abc".to_vec(), true)]
+            vec![Ev::Osc(b"0;abc".to_vec(), Terminator::Bel)]
         );
         assert_eq!(
             parse(b"\x1b]0;abc\x18d"),
@@ -1135,7 +1131,7 @@ mod tests {
         assert_eq!(
             parse(b"\x1b]0;a\x1b[1m"),
             vec![
-                Ev::Osc(b"0;a".to_vec(), false),
+                Ev::Osc(b"0;a".to_vec(), Terminator::St),
                 csi(&[&[1]], &[], None, b'm')
             ]
         );
@@ -1147,19 +1143,19 @@ mod tests {
         assert_eq!(
             ev,
             vec![
-                Ev::Osc(b"8;;https://example.com".to_vec(), false),
+                Ev::Osc(b"8;;https://example.com".to_vec(), Terminator::St),
                 Ev::Print('l'),
                 Ev::Print('i'),
                 Ev::Print('n'),
                 Ev::Print('k'),
-                Ev::Osc(b"8;;".to_vec(), true),
+                Ev::Osc(b"8;;".to_vec(), Terminator::Bel),
             ]
         );
     }
 
     #[test]
     fn empty_osc_is_dispatched() {
-        assert_eq!(parse(b"\x1b]\x07"), vec![Ev::Osc(vec![], true)]);
+        assert_eq!(parse(b"\x1b]\x07"), vec![Ev::Osc(vec![], Terminator::Bel)]);
     }
 
     // ---- DCS ----
@@ -1332,7 +1328,7 @@ mod tests {
         assert_eq!(
             rec.0,
             vec![
-                Ev::Osc(b"0;ab".to_vec(), true),
+                Ev::Osc(b"0;ab".to_vec(), Terminator::Bel),
                 Ev::Apc(b"Gabc".to_vec()),
                 Ev::Dcs {
                     params: vec![],
@@ -1354,7 +1350,7 @@ mod tests {
         input.extend(std::iter::repeat_n(b'a', DEFAULT_MAX_STRING_LEN + 100));
         input.push(0x07);
         match &parse(&input)[0] {
-            Ev::Osc(d, true) => assert_eq!(d.len(), DEFAULT_MAX_STRING_LEN),
+            Ev::Osc(d, Terminator::Bel) => assert_eq!(d.len(), DEFAULT_MAX_STRING_LEN),
             e => panic!("{:?}", std::mem::discriminant(e)),
         }
     }
@@ -1524,10 +1520,11 @@ mod tests {
                 ));
             }
 
-            fn osc_dispatch(&mut self, data: &[u8], bell_terminated: bool) {
+            fn osc_dispatch(&mut self, data: &[u8], terminator: Terminator) {
                 self.out.push(format!(
-                    "osc {} {bell_terminated}",
-                    String::from_utf8_lossy(data)
+                    "osc {} {}",
+                    String::from_utf8_lossy(data),
+                    terminator == Terminator::Bel
                 ));
             }
 

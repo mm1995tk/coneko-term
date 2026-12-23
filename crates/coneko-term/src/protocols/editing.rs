@@ -53,9 +53,8 @@ pub(crate) enum Command<'a> {
     Erase(erase::Command<'a>),
     /// タブ位置（HTS・TBC）。
     Tab(tab::Command<'a>),
-    /// DECALN（`ESC # 8`）。画面を `E` で埋める。読み取りは、端末そのものへの命令（BEL・RIS）といっしょに
-    /// 端末がする。
-    AlignmentTest,
+    /// DECALN（`ESC # 8`）。画面を `E` で埋める。
+    AlignmentTest(lines::AlignmentTest),
 }
 
 /// 実行で起きたことのうち、端末がほかの機能に伝えるもの。
@@ -80,7 +79,7 @@ pub(crate) fn apply(screen: &mut Screen, modes: Modes, command: Command<'_>) -> 
         Command::Scroll(c) => lines::scroll(screen, modes.origin, c),
         Command::Erase(c) => erase::erase(screen, c),
         Command::Tab(c) => tab::tab_stops(screen, c),
-        Command::AlignmentTest => lines::alignment_test(screen),
+        Command::AlignmentTest(c) => lines::alignment_test(screen, c),
     }
     None
 }

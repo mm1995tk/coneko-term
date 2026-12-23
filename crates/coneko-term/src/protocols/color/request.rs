@@ -238,10 +238,14 @@ fn control_target(key: &[u8]) -> Option<Target> {
 mod tests {
     use super::*;
     use crate::protocols::color::from_osc;
+    use crate::vt::osc::Terminator;
 
     /// OSC の中身（BEL で終わったもの）を読んだ要求の並び。
     fn requests(data: &[u8]) -> Vec<Request<'_>> {
-        from_osc(data, true).expect("色の OSC").requests().collect()
+        from_osc(data, Terminator::Bel)
+            .expect("色の OSC")
+            .requests()
+            .collect()
     }
 
     fn set(target: Target, colour: Rgb) -> Request<'static> {

@@ -77,7 +77,7 @@ impl<'a> Command<'a> {
 /// OSC の中身を題名の命令にする。Ps（最初の `;` の前）がちょうど 0・1・2 でなければ `None`
 /// （`02` のような先頭が `0` の 2 桁以上のものも `None`）。
 #[inline]
-pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let function = match XtermOsc::try_from(osc::number(osc::split(data).0)?).ok()? {
         XtermOsc::IconNameAndWindowTitle => Function::IconNameAndWindowTitle,
         XtermOsc::IconName => Function::IconName,
@@ -87,7 +87,7 @@ pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>
     Some(Command {
         function,
         data,
-        terminator: Terminator::from_bell(bell_terminated),
+        terminator,
     })
 }
 
@@ -134,31 +134,31 @@ mod tests {
             (b"1;a", Function::IconName),
             (b"2;a", Function::WindowTitle),
         ] {
-            let c = from_osc(data, true).expect("title");
+            let c = from_osc(data, Terminator::Bel).expect("title");
             assert_eq!(c.function(), function);
             assert_eq!(c.terminator(), Terminator::Bel);
         }
-        assert_eq!(from_osc(b"0;a", true).unwrap().number(), 0);
-        assert_eq!(from_osc(b"1;a", true).unwrap().number(), 1);
-        assert_eq!(from_osc(b"2;a", false).unwrap().number(), 2);
+        assert_eq!(from_osc(b"0;a", Terminator::Bel).unwrap().number(), 0);
+        assert_eq!(from_osc(b"1;a", Terminator::Bel).unwrap().number(), 1);
+        assert_eq!(from_osc(b"2;a", Terminator::St).unwrap().number(), 2);
         assert_eq!(
-            from_osc(b"2;a", false).unwrap().terminator(),
+            from_osc(b"2;a", Terminator::St).unwrap().terminator(),
             Terminator::St
         );
         for data in [&b"02;a"[..], b"3;a", b"4;1;?", b"", b";a", b"20;a", b"2a;x"] {
-            assert_eq!(from_osc(data, true), None, "{data:?}");
+            assert_eq!(from_osc(data, Terminator::Bel), None, "{data:?}");
         }
     }
 
     #[test]
     fn title_is_after_first_separator() {
-        let title = |data: &'static [u8]| from_osc(data, true).unwrap().title();
+        let title = |data: &'static [u8]| from_osc(data, Terminator::Bel).unwrap().title();
         assert_eq!(title(b"2;a;b"), Some(&b"a;b"[..]));
         assert_eq!(title(b"2;"), Some(&b""[..]));
         assert_eq!(title(b"2;\xff"), Some(&b"\xff"[..]));
         assert_eq!(title(b"2"), None);
-        assert_eq!(from_osc(b"2", true).unwrap().text(), b"");
-        assert_eq!(from_osc(b"0;x;y", true).unwrap().text(), b"x;y");
+        assert_eq!(from_osc(b"2", Terminator::Bel).unwrap().text(), b"");
+        assert_eq!(from_osc(b"0;x;y", Terminator::Bel).unwrap().text(), b"x;y");
     }
 
     /// 題名の OSC を続けて送り、振り分けと入力順を確かめる。先頭にゼロのある番号は未解釈のまま届く。
@@ -166,8 +166,8 @@ mod tests {
     fn title_osc_is_typed() {
         let kinds = read_osc(
             b"\x1b]0;a\x07\x1b]1;b\x1b\\\x1b]2\x07\x1b]02;x\x07",
-            |d, bell| {
-                from_osc(d, bell).map(|c| {
+            |d, terminator| {
+                from_osc(d, terminator).map(|c| {
                     let value = format!("{:?} {:?}", c.function(), c.title());
                     (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
                 })

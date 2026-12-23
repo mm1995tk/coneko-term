@@ -46,9 +46,9 @@
 
 use super::decode::{Command, Decoder, Handler, Raw};
 use super::input::Input;
-use super::outbox::Outbox;
+use super::outbox::{forward_osc, push_dnd_events, push_program_status, sink, Outbox, Sink};
 use super::pending::Pending;
-use super::state::{self, forward_osc, push_dnd_events, push_program_status, sink, Sink, State};
+use super::state::{self, State};
 use super::{Event, Terminal};
 use crate::protocols::clipboard::{self, Clipboard};
 use crate::protocols::color::{self, stack::Syntax};
@@ -115,6 +115,10 @@ impl Handler for State {
                 self.charge(work::DISPATCH);
                 self.edit(editing::Command::Erase(c));
             }
+            Command::AlignmentTest(c) => {
+                self.charge(work::DISPATCH);
+                self.edit(editing::Command::AlignmentTest(c));
+            }
             Command::Repeat(c) => {
                 self.charge(work::DISPATCH);
                 if let Some(r) = print::repeat(&self.last_char, c) {
@@ -130,7 +134,6 @@ impl Handler for State {
                     state::Command::Bell => self.outbox.push_event(Event::Bell),
                     // RIS は全部の項目を初期化するので、`State` 全体を渡す
                     state::Command::FullReset => self.full_reset(),
-                    state::Command::AlignmentTest => self.edit(editing::Command::AlignmentTest),
                 }
             }
             Command::Report(c) => {
