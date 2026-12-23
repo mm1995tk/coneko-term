@@ -1,18 +1,16 @@
 //! 行送り（IND・NEL・RI と LF・VT・FF）・挿入と削除（ICH・DCH・IL・DL）・スクロール（SU・SD・DECSTBM と
-//! kitty の unscroll）の命令の読み取りと書き出し、その実行と、BEL・DECALN の実行。
+//! kitty の unscroll）の命令の読み取りと書き出し、その実行と、DECALN の実行。
 //!
 //! 読み取りは、構文だけで決まること（機能・数と範囲の省略値）を読む。値の定義は `terminal-control-functions` の
 //! ECMA-48・DEC・kitty のものを使う。行送りの命令は、モードを参照せずに読む。
 //!
-//! 実行はどれも画面だけを書く（BEL は出口だけ）。モードは読むだけ。行の移動とスクロール範囲の端での
-//! スクロール、挿入と削除の範囲（スクロール範囲・画面の端・空いた所を埋める属性）、戻せる行の数は画面が決める。
-//! LF・VT・FF で行頭へも動くか（改行のモード LNM）と、スクロールの範囲（原点モードでの読み替えと、画面の
+//! 実行はどれも画面だけを書く。モードは値（LNM・DECOM が立っているか）で受け取る。行の移動とスクロール範囲の
+//! 端でのスクロール、挿入と削除の範囲（スクロール範囲・画面の端・空いた所を埋める属性）、戻せる行の数は画面が
+//! 決める。LF・VT・FF で行頭へも動くか（改行のモード LNM）と、スクロールの範囲（原点モードでの読み替えと、画面の
 //! 大きさに合わせた丸め）は、実行で決める。
 
 use super::cursor::home_cursor;
 use crate::screen::Screen;
-use crate::terminal::outbox::Outbox;
-use crate::terminal::{Event, Modes};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{count, first_param, param, single_intermediate, write_csi};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C0, C1};
@@ -44,10 +42,7 @@ pub enum Control {
 
 /// ESC シーケンスを行送りの命令にする。そうでなければ `None`。
 #[inline]
-pub(in crate::terminal) fn index_from_esc(
-    intermediates: &[u8],
-    final_byte: u8,
-) -> Option<IndexCommand> {
+pub(crate) fn index_from_esc(intermediates: &[u8], final_byte: u8) -> Option<IndexCommand> {
     if !intermediates.is_empty() {
         return None;
     }
@@ -63,7 +58,7 @@ pub(in crate::terminal) fn index_from_esc(
 
 /// C0 の制御を行送りの命令にする（LF・VT・FF）。ほかの制御なら `None`。
 #[inline]
-pub(in crate::terminal) fn index_from_control(byte: u8) -> Option<IndexCommand> {
+pub(crate) fn index_from_control(byte: u8) -> Option<IndexCommand> {
     match C0::try_from(byte).ok()? {
         C0::Lf => Some(IndexCommand::LineFeed(Control::Lf)),
         C0::Vt => Some(IndexCommand::LineFeed(Control::Vt)),
@@ -73,12 +68,12 @@ pub(in crate::terminal) fn index_from_control(byte: u8) -> Option<IndexCommand> 
 }
 
 /// CR LF。
-pub(in crate::terminal) fn write_line_break(out: &mut Vec<u8>) {
+pub(crate) fn write_line_break(out: &mut Vec<u8>) {
     out.extend_from_slice(&[u8::from(C0::Cr), u8::from(C0::Lf)]);
 }
 
 /// LF。
-pub(in crate::terminal) fn write_line_feed(out: &mut Vec<u8>) {
+pub(crate) fn write_line_feed(out: &mut Vec<u8>) {
     out.push(u8::from(C0::Lf));
 }
 
@@ -109,7 +104,7 @@ pub enum EditFunction {
 impl EditFunction {
     /// この操作のキー（終端バイト）。
     #[cfg(test)]
-    pub(in crate::terminal) const fn key(self) -> CsiKey {
+    pub(crate) const fn key(self) -> CsiKey {
         match self {
             EditFunction::InsertCharacters(_) => ControlSequence::Ich.key(),
             EditFunction::DeleteCharacters(_) => ControlSequence::Dch.key(),
@@ -124,7 +119,7 @@ impl EditFunction {
 /// 私用の印も中間バイトも無いものだけを受ける。数は最初のパラメーターの最初の値で、無いか 0 なら 1。
 /// サブパラメーターの 2 つ目以降と、2 つ目以降のパラメーターは読み捨てる。
 #[inline]
-pub(in crate::terminal) fn edit_from_csi<'a>(
+pub(crate) fn edit_from_csi<'a>(
     params: &'a Params,
     intermediates: &[u8],
     marker: Option<u8>,
@@ -180,7 +175,7 @@ pub struct Region {
 impl ScrollFunction {
     /// この操作のキー（印・中間バイト・終端バイト）。
     #[cfg(test)]
-    pub(in crate::terminal) const fn key(self) -> CsiKey {
+    pub(crate) const fn key(self) -> CsiKey {
         match self {
             ScrollFunction::Up(_) => ecma48::ControlSequence::Su.key(),
             ScrollFunction::Down(_) => ecma48::ControlSequence::Sd.key(),
@@ -195,7 +190,7 @@ impl ScrollFunction {
 /// パラメーターが 2 つ以上の SU・SD・unscroll（`CSI 1;2 S`・`CSI 1;2 + T`）は `None`（端末は何もしない）。
 /// DECSTBM は、最初の 2 つのパラメーターの最初の値を上と下にして、ほかは読み捨てる。
 #[inline]
-pub(in crate::terminal) fn scroll_from_csi<'a>(
+pub(crate) fn scroll_from_csi<'a>(
     params: &'a Params,
     intermediates: &[u8],
     marker: Option<u8>,
@@ -225,7 +220,7 @@ pub(in crate::terminal) fn scroll_from_csi<'a>(
 }
 
 /// DECSTBM（`CSI 上 ; 下 r`）。行は 1 から数える。
-pub(in crate::terminal) fn write_scroll_region(out: &mut Vec<u8>, top: u32, bottom: u32) {
+pub(crate) fn write_scroll_region(out: &mut Vec<u8>, top: u32, bottom: u32) {
     write_csi(
         out,
         dec::ControlSequence::Decstbm.key(),
@@ -233,8 +228,8 @@ pub(in crate::terminal) fn write_scroll_region(out: &mut Vec<u8>, top: u32, bott
     );
 }
 
-/// IND・NEL・RI と LF・VT・FF。LF・VT・FF で行頭へも動くかは、改行のモード（LNM）で決める。
-pub(in crate::terminal) fn index(screen: &mut Screen, modes: &Modes, command: IndexCommand) {
+/// IND・NEL・RI と LF・VT・FF。LF・VT・FF で行頭へも動くかは、改行のモード（LNM、`linefeed_newline`）で決める。
+pub(super) fn index(screen: &mut Screen, linefeed_newline: bool, command: IndexCommand) {
     match command {
         IndexCommand::Index => screen.index(),
         IndexCommand::NextLine => {
@@ -244,7 +239,7 @@ pub(in crate::terminal) fn index(screen: &mut Screen, modes: &Modes, command: In
         IndexCommand::ReverseIndex => screen.reverse_index(),
         IndexCommand::LineFeed(_) => {
             screen.index();
-            if modes.linefeed_newline {
+            if linefeed_newline {
                 screen.carriage_return();
             }
         }
@@ -252,7 +247,7 @@ pub(in crate::terminal) fn index(screen: &mut Screen, modes: &Modes, command: In
 }
 
 /// ICH・DCH・IL・DL。
-pub(in crate::terminal) fn edit(screen: &mut Screen, command: EditCommand<'_>) {
+pub(super) fn edit(screen: &mut Screen, command: EditCommand<'_>) {
     match command.function {
         EditFunction::InsertCharacters(n) => screen.insert_cells(n as usize),
         EditFunction::DeleteCharacters(n) => screen.delete_cells(n as usize),
@@ -261,35 +256,31 @@ pub(in crate::terminal) fn edit(screen: &mut Screen, command: EditCommand<'_>) {
     }
 }
 
-/// SU・SD・DECSTBM と kitty の unscroll。スクロールの範囲は、ここで画面の大きさに合わせて決める。
-pub(in crate::terminal) fn scroll(screen: &mut Screen, modes: &Modes, command: ScrollCommand<'_>) {
+/// SU・SD・DECSTBM と kitty の unscroll。スクロールの範囲は、ここで画面の大きさに合わせて決める。`origin` は
+/// 原点モード（DECOM）が立っているか（範囲を決めた後のカーソルの左上）。
+pub(super) fn scroll(screen: &mut Screen, origin: bool, command: ScrollCommand<'_>) {
     match command.function {
         ScrollFunction::Up(n) => screen.scroll_up_discard(n as usize),
         ScrollFunction::Down(n) => screen.scroll_down(n as usize),
-        ScrollFunction::SetRegion(region) => set_scroll_region(screen, modes, region),
+        ScrollFunction::SetRegion(region) => set_scroll_region(screen, origin, region),
         ScrollFunction::Unscroll(n) => screen.unscroll(n as usize),
     }
 }
 
-fn set_scroll_region(screen: &mut Screen, modes: &Modes, region: Region) {
+fn set_scroll_region(screen: &mut Screen, origin: bool, region: Region) {
     let rows = screen.rows();
     let top = region.top as usize;
     let bottom = region.bottom.map_or(rows, |b| b as usize).min(rows);
     if top == 1 && bottom == rows {
         screen.reset_scroll_region();
-        home_cursor(screen, modes);
+        home_cursor(screen, origin);
     } else if top >= 1 && screen.set_scroll_region(top - 1, bottom - 1) {
-        home_cursor(screen, modes);
+        home_cursor(screen, origin);
     }
 }
 
-/// BEL。
-pub(in crate::terminal) fn bell(outbox: &mut Outbox) {
-    outbox.push_event(Event::Bell);
-}
-
 /// DECALN。
-pub(in crate::terminal) fn alignment_test(screen: &mut Screen) {
+pub(super) fn alignment_test(screen: &mut Screen) {
     screen.fill_with('E');
 }
 

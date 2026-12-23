@@ -487,8 +487,8 @@ test("置き方 → 層の名前のファイル", () => {
 
 test("置き方 → テストだけのファイル", () => {
   const dir = workspace();
-  writeCore(dir, "src/terminal/screen_ops/cursor_tests.rs", "");
-  assertModuleFails(dir, `${CORE}/src/terminal/screen_ops/cursor_tests.rs:`, "テストだけのファイル");
+  writeCore(dir, "src/protocols/editing/cursor_tests.rs", "");
+  assertModuleFails(dir, `${CORE}/src/protocols/editing/cursor_tests.rs:`, "テストだけのファイル");
 });
 
 test("置き方 → ファイルが 2 つのフォルダーと、中身で名付けた子は通る", () => {

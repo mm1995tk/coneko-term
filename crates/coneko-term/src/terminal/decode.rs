@@ -26,9 +26,9 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
-use super::screen_ops::{cursor, erase, lines, tab};
 use super::state;
 use crate::protocols::color;
+use crate::protocols::editing::{cursor, erase, lines, tab};
 use crate::protocols::graphics::protocol as graphics;
 use crate::protocols::keyboard;
 use crate::protocols::multi_cursor;
@@ -467,6 +467,8 @@ pub(crate) mod testing {
     use super::{Command, Decoder, Handler, Raw};
     use crate::protocols::color;
     use crate::protocols::color::stack::Function as StackFunction;
+    use crate::protocols::editing::cursor::{self, Appearance, Motion};
+    use crate::protocols::editing::{erase, lines, tab};
     use crate::protocols::keyboard;
     use crate::protocols::modes::{self, Keypad, Kind, Mode};
     use crate::protocols::multi_cursor;
@@ -476,17 +478,13 @@ pub(crate) mod testing {
     use crate::protocols::text::rect;
     use crate::protocols::text::sgr::Attribute;
     use crate::screen::Extent;
-    use crate::terminal::screen_ops::cursor::{self, Appearance, Motion};
-    use crate::terminal::screen_ops::{erase, lines, tab};
     use crate::terminal::state;
     use crate::vt::osc::Terminator;
     use crate::vt::parser::Params;
     use terminal_control_functions::ecma48::ControlSequence;
 
-    /// 端末の中の命令（カーソル・スクロール範囲・端末そのもの）の型。機能（`crate::protocols`）のテストが、
+    /// 端末そのものへの命令（BEL・RIS・DECALN）の型。機能（`crate::protocols`）のテストが、
     /// 自分の命令と並べて読んだ結果の期待値に書く。
-    pub(crate) use crate::terminal::screen_ops::cursor::Command as CursorCommand;
-    pub(crate) use crate::terminal::screen_ops::lines::{Region, ScrollFunction};
     pub(crate) use crate::terminal::state::Command as TerminalCommand;
 
     /// 命令が借用している引数や本文をコピーし、次の入力を処理した後でも命令列を比較できるようにする。
@@ -1082,9 +1080,9 @@ mod tests {
         TabOp,
     };
     use super::*;
+    use crate::protocols::editing::erase::Function;
     use crate::protocols::modes::{Keypad, Kind};
     use crate::protocols::text::charsets::{Designation, GraphicSet, LockingShift};
-    use crate::terminal::screen_ops::erase::Function;
     use terminal_control_functions::dec::{self, EscFinal};
     use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
     use terminal_control_functions::{kitty, xterm};

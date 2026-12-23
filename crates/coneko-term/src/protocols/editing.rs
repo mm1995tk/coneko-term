@@ -1,0 +1,86 @@
+//! 画面の編集。ECMA-48 の編集・カーソル・書式の関数（と DEC・xterm・kitty が足したもの）の読み取りと書き出し、
+//! その実行: カーソル・消去・行の操作（行送り・挿入と削除・スクロール）・タブ位置と DECALN。追加のカーソル
+//! （kitty の multiple cursors protocol）は `multi_cursor`、矩形の領域への属性（DECCARA・DECRARA・DECSACE）は
+//! `text::rect` の受け持ち。
+//!
+//! 子の各ファイルが、命令の型と読み取り（`from_*`）・書き出し（`write_*`）と、命令を画面
+//! （[`crate::screen::Screen`]）に当てる操作を並べて持つ。画面の状態そのもの（セル・カーソル・スクロール範囲・
+//! タブ位置・履歴）とその更新の手続きは [`crate::screen`] が持つ。位置や範囲の決め方が込み入った命令は、命令を
+//! 画面の型に読み替えて画面に渡し、決め方は画面に任せる（カーソルの移動先は `Screen::move_cursor`・
+//! `Screen::step_back`、消去の範囲と順序は `Screen::erase`）。
+//!
+//! このファイルは、子が共有するもの（命令が読むモードの値 [`Modes`]・出力 [`Output`]）と、実行の入口
+//! [`apply`] を持つ。この機能は自分の状態を持たない（状態はどれも画面にある）。モードは値で受け取り、
+//! 端末が自分のモードから作る。カーソルの保存と復元は、カーソルに付く状態（文字集合）もいっしょに保存と
+//! 復元するので、「保存した」「戻した」を出力で返し、文字集合の保存と復元は端末がする。
+//!
+//! - [`cursor`] が受け持つもの: カーソルの保存と復元・移動と位置指定・形・BS・HT・CR。
+//! - [`erase`] が受け持つもの: ED・EL・ECH。
+//! - [`lines`] が受け持つもの: IND・NEL・RI・LF・VT・FF・ICH・DCH・IL・DL・スクロール・DECALN。
+//! - [`tab`] が受け持つもの: HTS・TBC。
+
+pub(crate) mod cursor;
+pub(crate) mod erase;
+pub(crate) mod lines;
+pub(crate) mod tab;
+
+use crate::screen::Screen;
+
+/// 編集の命令が読むモード。端末が自分のモードから作って渡す（この機能はモードを書かない）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Modes {
+    /// 原点モード（DECOM）。位置指定・スクロール範囲を決めた後の左上・戻したカーソルを、スクロール範囲で
+    /// 読み替える。
+    pub(crate) origin: bool,
+    /// 逆方向の折り返し（xterm の 45）。行頭の BS で、前の行の終わりへ戻る。
+    pub(crate) reverse_wraparound: bool,
+    /// 改行のモード（LNM）。LF・VT・FF で行頭へも動く。
+    pub(crate) linefeed_newline: bool,
+}
+
+/// 編集の命令。命令の読み取りが分けた種類ごとの命令を、実行の入口 1 つで受けるために包む。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Command<'a> {
+    /// カーソルの命令（保存と復元、移動と位置指定、形、BS・HT・CR）。
+    Cursor(cursor::Command<'a>),
+    /// 行送り（IND・NEL・RI と LF・VT・FF）。
+    Index(lines::IndexCommand),
+    /// 文字と行の挿入・削除（ICH・DCH・IL・DL）。
+    Edit(lines::EditCommand<'a>),
+    /// 画面のスクロール（SU・SD・DECSTBM と kitty の unscroll）。
+    Scroll(lines::ScrollCommand<'a>),
+    /// 行・画面・文字の消去（ED・EL・ECH）。
+    Erase(erase::Command<'a>),
+    /// タブ位置（HTS・TBC）。
+    Tab(tab::Command<'a>),
+    /// DECALN（`ESC # 8`）。画面を `E` で埋める。読み取りは、端末そのものへの命令（BEL・RIS）といっしょに
+    /// 端末がする。
+    AlignmentTest,
+}
+
+/// 実行で起きたことのうち、端末がほかの機能に伝えるもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Output {
+    /// カーソルを保存した（DECSC・SCOSC）。カーソルに付く状態（文字集合）も保存する。
+    CursorSaved,
+    /// 保存したカーソルを戻した（DECRC・SCORC）。カーソルに付く状態（文字集合）も戻す。
+    CursorRestored,
+}
+
+/// 編集の命令を画面に当てる。ほかの機能に伝えることがあれば返す（ほとんどの命令は `None`）。
+///
+/// 呼ぶ所ごとに展開させ、命令の種類で分ける `match` と出力の `match` を消す（CR・LF・BS・HT と
+/// カーソルの移動は多い）。
+#[inline(always)]
+pub(crate) fn apply(screen: &mut Screen, modes: Modes, command: Command<'_>) -> Option<Output> {
+    match command {
+        Command::Cursor(c) => return cursor::apply(screen, modes, c),
+        Command::Index(c) => lines::index(screen, modes.linefeed_newline, c),
+        Command::Edit(c) => lines::edit(screen, c),
+        Command::Scroll(c) => lines::scroll(screen, modes.origin, c),
+        Command::Erase(c) => erase::erase(screen, c),
+        Command::Tab(c) => tab::tab_stops(screen, c),
+        Command::AlignmentTest => lines::alignment_test(screen),
+    }
+    None
+}

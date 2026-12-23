@@ -78,12 +78,12 @@ use std::collections::HashSet;
 
 use super::state;
 use super::Terminal;
+use crate::protocols::editing::cursor::{self, Appearance, RestoreMotion, Shape};
 use crate::protocols::keyboard::flags::write_keyboard_push;
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
 use crate::protocols::shell::prompt::{self, PromptMark};
 use crate::screen::Attrs;
 use crate::screen::CursorShape;
-use crate::terminal::screen_ops::cursor::{self, Appearance, RestoreMotion, Shape};
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;

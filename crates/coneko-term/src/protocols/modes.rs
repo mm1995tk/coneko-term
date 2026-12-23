@@ -738,9 +738,10 @@ impl PrivateMode {
 #[cfg(test)]
 mod tests {
     use super::{AnsiMode, Keypad, Kind, Mode, PrivateMode};
+    use crate::protocols::editing::cursor::Command as CursorCommand;
+    use crate::protocols::editing::lines::{Region, ScrollFunction};
     use crate::terminal::decode::testing::{
-        bytes, check_one, decode_all_splits, ps, raw_csi, CursorCommand, Ev, ModeOp, Region,
-        ScrollFunction,
+        bytes, check_one, decode_all_splits, ps, raw_csi, Ev, ModeOp,
     };
     use crate::terminal::decode::Command;
 

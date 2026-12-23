@@ -589,6 +589,7 @@ mod tests {
     /// 解釈できない指定は生の CSI に残す。
     #[test]
     fn multi_cursor_commands() {
+        use crate::protocols::editing::cursor::{self, Appearance};
         use multi_cursor::{ColourTarget, CursorColour, Function as F, Shape, Target as T};
         assert_eq!(
             decode_all_splits(b"\x1b[> q\x1b[>1;2:1:2:3;0;4;4:1:1:2:2:9;7:1 q\x1b[>29:5 q"),
@@ -668,20 +669,21 @@ mod tests {
         );
         // 知らない値・読めない色・印の無いもの（DECSCUSR。形の読み方はカーソルの命令のテストにある）・
         // 中間バイトが 2 つ
-        let evs = decode_all_splits(b"\x1b[>7 q\x1b[>40;5:300 q\x1b[>30 q\x1b[2 q\x1b[>! q");
         assert_eq!(
-            evs[..3],
-            [
+            decode_all_splits(b"\x1b[>7 q\x1b[>40;5:300 q\x1b[>30 q\x1b[2 q\x1b[>! q"),
+            vec![
                 raw_csi(&[&[7]], b" ", Some(b'>'), b'q'),
                 raw_csi(&[&[40], &[5, 300]], b" ", Some(b'>'), b'q'),
                 raw_csi(&[&[30]], b" ", Some(b'>'), b'q'),
+                Ev::CursorStyle {
+                    appearance: Some(Appearance {
+                        shape: cursor::Shape::Block,
+                        blinking: false,
+                    }),
+                    params: ps(&[&[2]]),
+                },
+                raw_csi(&[], b"! ", Some(b'>'), b'q'),
             ]
         );
-        assert!(
-            matches!(&evs[3], Ev::CursorStyle { params, .. } if *params == ps(&[&[2]])),
-            "{:?}",
-            evs[3]
-        );
-        assert_eq!(evs[4..], [raw_csi(&[], b"! ", Some(b'>'), b'q')]);
     }
 }

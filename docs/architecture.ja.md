@@ -46,7 +46,7 @@ flowchart TB
 - `support`: 端末に限らず使える道具（`base64` と、予算つきの書き込みの仕事量を数える `work`）。テストの中でも自分だけを使います。
 - `vt`: 端末の線の上の形（VT の構文）。`vt::parser` がバイト列を文字と制御シーケンスに分け、`vt::osc` と `vt::sequence` が OSC と CSI の共通部品です。テストの中でも `support` と自分だけを使います。
 - `screen`: どのプロトコルも共有する画面（セル・カーソル・スクロールバック・代替画面、`screen::selection`・`screen::urls`）。`support` と自分だけを使います。`vt` と `screen` は互いに使いません。
-- `protocols`: プロトコルごとのモジュール（`keyboard`・`mouse`・`paste`・`clipboard`・`dnd`・`file_transfer`・`notification`・`color`・`shell`・`graphics`・`text`・`modes`・`report`・`window`・`multi_cursor`）。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・状態・`apply` を持ちます。プロトコルは `support`・`vt`・`screen` と自分を使い、`terminal` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。
+- `protocols`: プロトコルごとのモジュール（`keyboard`・`mouse`・`paste`・`clipboard`・`dnd`・`file_transfer`・`notification`・`color`・`shell`・`graphics`・`text`・`modes`・`report`・`window`・`multi_cursor`・`editing`）。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・状態・`apply` を持ちます。プロトコルは `support`・`vt`・`screen` と自分を使い、`terminal` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。
 - `terminal`: 殻。何を使ってもかまいません。プロトコルを組み合わせ、あるプロトコルの出力をほかのプロトコルの呼び出しに変え、副作用を受け持ちます。
 
 [`lib.rs`](../crates/coneko-term/src/lib.rs) は公開の目次です。`screen` は `pub mod`、`protocols`・`support`・`terminal`・`vt` は非公開で、公開するプロトコルのモジュールと `Terminal`・`Event`・`Modes`・`UnhandledReply` は `terminal` から再公開します。そのため `coneko_term::clipboard` のような公開のパスは変わりません。向きは `scripts/check-crate-deps.mjs` が検査します。
@@ -81,7 +81,7 @@ flowchart LR
   effects -- "Event" --> appOut
 ```
 
-`terminal/` の下では、`decode` がバイト列を命令にし、`input` がアプリの入力（キー・マウス・貼り付け・フォーカス・ホストの答え）を命令にし、`dispatch` が各プロトコルの `apply` を呼んで出力を出口に入れるか `Event` にし（プロトコルをまたぐ変換もここ）、`state` が全プロトコルの状態を持ち、`outbox` が返事の残り枠とイベントを持ち、`pending` が書きかけを次の書き込みへ持ち越し、`serialize` が画面を保存・復元し、`screen_ops` が画面の操作を当て、`budget` が予算つきの書き込みの検査（テストのときだけ）を持ちます。
+`terminal/` の下では、`decode` がバイト列を命令にし、`input` がアプリの入力（キー・マウス・貼り付け・フォーカス・ホストの答え）を命令にし、`dispatch` が各プロトコルの `apply` を呼んで出力を出口に入れるか `Event` にし（プロトコルをまたぐ変換もここ）、`state` が全プロトコルの状態を持ち、`outbox` が返事の残り枠とイベントを持ち、`pending` が書きかけを次の書き込みへ持ち越し、`serialize` が画面を保存・復元し、`budget` が予算つきの書き込みの検査（テストのときだけ）を持ちます。
 
 `Command` は受信した命令を表します。本体の内部の型で、外から使う入口は `Terminal` です。端末が返答やマウスの報告、画面の保存用の命令を書き出すときは、本体から各機能の書き出し関数（`write_*`）を呼びます。PTY と通信経路の管理はアプリ側の担当です。[ブラウザーとの接続](browser.ja.md)と[プロトコルの対応状況](protocol-support.ja.md)も参照してください。
 

@@ -2,19 +2,17 @@
 //! 形（DECSCUSR）の読み取りと書き出し、その実行。
 //!
 //! 読み取り（`from_*`）は、構文だけで決まること（機能・省略値・行と列の順）を読む。書き出し（`write_*`）は、
-//! 画面の復元に使う。実行は、画面・文字集合（保存と復元）・モード（読むだけ）を受け取って、移動を画面の型
+//! 画面の復元に使う。実行は、画面とモードの値（[`Modes`]）を受け取って、移動を画面の型
 //! （[`crate::screen::Motion`]。位置は 0 から数える）に読み替えて画面に渡す。移動先（スクロール範囲・原点モード・
 //! 逆方向の折り返し・画面の端）とタブ位置への移動は、画面（`Screen::move_cursor`・`Screen::step_back`）が決める。
+//! 保存と復元は画面のカーソルを保存して戻し、カーソルに付く状態（文字集合）のために、そうしたことを出力で返す。
 
-pub(in crate::terminal) use terminal_control_functions::ecma48::ControlSequence;
-
-use crate::protocols::text::charsets::Charsets;
+use super::{Modes, Output};
 use crate::screen::{self, CursorShape, Screen};
-use crate::terminal::Modes;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, single_intermediate, write_csi};
 use terminal_control_functions::dec::{self, EscFinal};
-use terminal_control_functions::ecma48::{CsiKey, C0};
+use terminal_control_functions::ecma48::{ControlSequence, CsiKey, C0};
 use terminal_control_functions::xterm;
 
 /// カーソルの命令。
@@ -121,10 +119,7 @@ pub enum Motion {
 
 /// ESC シーケンスをカーソルの命令にする。カーソルの命令でなければ `None`。
 #[inline]
-pub(in crate::terminal) fn from_esc(
-    intermediates: &[u8],
-    final_byte: u8,
-) -> Option<Command<'static>> {
+pub(crate) fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command<'static>> {
     if !intermediates.is_empty() {
         return None;
     }
@@ -143,7 +138,7 @@ pub(in crate::terminal) fn from_esc(
 /// 形（DECSCUSR）は、中間バイトが SP 1 つで私用の印が無いものを受ける。値は最初のパラメーターの最初の値で、
 /// 無ければ 0。保存と復元（SCOSC・SCORC）は、パラメーターが 1 つも無いものだけを受ける（`CSI 1 s` は `None`）。
 #[inline]
-pub(in crate::terminal) fn from_csi<'a>(
+pub(crate) fn from_csi<'a>(
     params: &'a Params,
     intermediates: &[u8],
     marker: Option<u8>,
@@ -217,7 +212,7 @@ fn appearance(n: u32) -> Option<Appearance> {
 
 /// C0 の制御をカーソルの命令にする（BS・HT・CR）。ほかの制御なら `None`。
 #[inline]
-pub(in crate::terminal) fn from_control(byte: u8) -> Option<Command<'static>> {
+pub(crate) fn from_control(byte: u8) -> Option<Command<'static>> {
     match C0::try_from(byte).ok()? {
         C0::Bs => Some(Command::Backspace),
         C0::Ht => Some(Command::Tab),
@@ -229,7 +224,7 @@ pub(in crate::terminal) fn from_control(byte: u8) -> Option<Command<'static>> {
 /// 画面の復元に使うカーソルの移動。行と列は 1 から数える。
 /// 受信用の [`Motion`] のうち、書き出す 4 種類だけを表す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::terminal) enum RestoreMotion {
+pub(crate) enum RestoreMotion {
     /// CUP（`CSI 行 ; 列 H`）。
     Position {
         /// 行。
@@ -246,7 +241,7 @@ pub(in crate::terminal) enum RestoreMotion {
 }
 
 /// カーソルの移動を CUP・CHA・CUU・CUD のいずれかで書き出す。
-pub(in crate::terminal) fn write_motion(out: &mut Vec<u8>, motion: RestoreMotion) {
+pub(crate) fn write_motion(out: &mut Vec<u8>, motion: RestoreMotion) {
     match motion {
         RestoreMotion::Position { row, column } => write_csi(
             out,
@@ -260,12 +255,12 @@ pub(in crate::terminal) fn write_motion(out: &mut Vec<u8>, motion: RestoreMotion
 }
 
 /// DECSC（`ESC 7`）。
-pub(in crate::terminal) fn write_save_cursor(out: &mut Vec<u8>) {
+pub(crate) fn write_save_cursor(out: &mut Vec<u8>) {
     out.extend_from_slice(&[u8::from(C0::Esc), u8::from(EscFinal::Decsc)]);
 }
 
 /// DECSCUSR（`CSI n SP q`、1〜6）。
-pub(in crate::terminal) fn write_cursor_style(out: &mut Vec<u8>, appearance: Appearance) {
+pub(crate) fn write_cursor_style(out: &mut Vec<u8>, appearance: Appearance) {
     let n = match (appearance.shape, appearance.blinking) {
         (Shape::Block, true) => u32::from(dec::CursorStyle::BlinkingBlock),
         (Shape::Block, false) => u32::from(dec::CursorStyle::SteadyBlock),
@@ -277,44 +272,32 @@ pub(in crate::terminal) fn write_cursor_style(out: &mut Vec<u8>, appearance: App
     write_csi(out, dec::ControlSequence::Decscusr.key(), [u64::from(n)]);
 }
 
-/// カーソルの命令。
-pub(in crate::terminal) fn cursor(
-    screen: &mut Screen,
-    charsets: &mut Charsets,
-    modes: &Modes,
-    command: Command<'_>,
-) {
+/// カーソルの命令。保存と復元は、そうしたことを返す（ほかは `None`）。原点モードで戻したカーソルは、行を
+/// スクロール範囲に収める。
+#[inline]
+pub(super) fn apply(screen: &mut Screen, modes: Modes, command: Command<'_>) -> Option<Output> {
     match command {
-        Command::Save | Command::SaveSco => save_cursor(screen, charsets),
-        Command::Restore | Command::RestoreSco => restore_cursor(screen, charsets, modes),
+        Command::Save | Command::SaveSco => {
+            screen.save_cursor();
+            return Some(Output::CursorSaved);
+        }
+        Command::Restore | Command::RestoreSco => {
+            screen.restore_cursor();
+            screen.restrict_cursor_to_region(modes.origin);
+            return Some(Output::CursorRestored);
+        }
         Command::Move(m) => screen.move_cursor(screen_motion(m.motion), modes.origin),
         Command::Style(style) => set_cursor_style(screen, style.appearance),
         Command::Backspace => screen.step_back(modes.reverse_wraparound),
         Command::Tab => screen.tab(),
         Command::CarriageReturn => screen.carriage_return(),
     }
+    None
 }
 
 /// カーソルを左上へ。原点モードではスクロール範囲の左上。
-pub(in crate::terminal) fn home_cursor(screen: &mut Screen, modes: &Modes) {
-    screen.move_cursor(screen::Motion::Position { y: 0, x: 0 }, modes.origin);
-}
-
-/// DECSC（と 1048・1049）。カーソルと文字集合を保存する。
-pub(in crate::terminal) fn save_cursor(screen: &mut Screen, charsets: &mut Charsets) {
-    screen.save_cursor();
-    charsets.save();
-}
-
-/// DECRC（と 1048・1049）。カーソルと文字集合を戻す。原点モードでは、行をスクロール範囲に収める。
-pub(in crate::terminal) fn restore_cursor(
-    screen: &mut Screen,
-    charsets: &mut Charsets,
-    modes: &Modes,
-) {
-    screen.restore_cursor();
-    charsets.restore();
-    screen.restrict_cursor_to_region(modes.origin);
+pub(crate) fn home_cursor(screen: &mut Screen, origin: bool) {
+    screen.move_cursor(screen::Motion::Position { y: 0, x: 0 }, origin);
 }
 
 /// 移動を画面の型にする。数はそのまま、1 から数えた位置は 0 から数える（どれも読み取りで 1 以上）。
@@ -360,9 +343,9 @@ mod tests {
     //! `tests/terminal/cursor_moves.rs` にもある。
 
     use super::*;
+    use crate::protocols::editing::cursor;
     use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, ps, raw_csi, Ev};
     use crate::terminal::decode::{Command as Any, Decoder, Handler};
-    use crate::terminal::screen_ops::cursor;
     use crate::terminal::*;
 
     /// 受け取った命令を、比べやすい形にしたもの。
