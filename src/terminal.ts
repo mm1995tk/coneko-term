@@ -1466,8 +1466,20 @@ function setFocused(s: TerminalState, focused: boolean): void {
   s.renderer?.touch();
 }
 
+/**
+ * 描画をつなぐ（`open` が作った描画も、テストの偽の canvas の描画も、ここでつなぐ）。セルの画素の大きさも
+ * コアに教える。
+ */
+export function attachRenderer(
+  s: TerminalState,
+  renderer: CanvasRenderer,
+): void {
+  s.renderer = renderer;
+  syncCellSize(s);
+}
+
 /** セルの画素の大きさをコアに教える（`c`・`r` が無い画像の置く大きさを決めるのに使う）。 */
-export function syncCellSize(s: TerminalState): void {
+function syncCellSize(s: TerminalState): void {
   const cell = s.renderer?.deviceCellSize();
   if (cell) core(s).set_cell_size(cell.width, cell.height);
 }
@@ -1502,8 +1514,7 @@ function open(s: TerminalState, host: HTMLElement): void {
     renderSource(s),
     renderOptions(s),
   );
-  s.renderer = renderer;
-  syncCellSize(s);
+  attachRenderer(s, renderer);
   renderer.onCellSizeChange((size) => {
     syncCellSize(s);
     for (const l of [...s.listeners.cellSize]) l(size);
