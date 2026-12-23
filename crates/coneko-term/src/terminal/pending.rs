@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 
 /// 1 つのシーケンスがする仕事のうち、まだしていない分。字をたくさん書くシーケンス（REP・OSC 66）と、
 /// 行をたくさん送る画像の配置は、その場ではせずにここへ置き、書き込みの繰り返しが 1 歩ずつ進める。字の分は、
-/// 文字（[`crate::protocols::text`]）が返した書く字（REP の字と回数・OSC 66 の置き方）から作る。
+/// 文字（[`crate::protocols::display::text`]）が返した書く字（REP の字と回数・OSC 66 の置き方）から作る。
 /// 残りがある間は、新しいバイトを読まない（だから、どこで区切っても最後の画面は同じになる）。
 #[derive(Debug)]
 pub(super) enum Pending {

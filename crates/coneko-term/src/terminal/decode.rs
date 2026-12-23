@@ -27,16 +27,17 @@
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
 use super::state;
-use crate::protocols::color;
-use crate::protocols::editing::{cursor, erase, lines, tab};
-use crate::protocols::graphics::protocol as graphics;
-use crate::protocols::keyboard;
-use crate::protocols::multi_cursor;
-use crate::protocols::notification;
-use crate::protocols::text::{charsets, print, rect, sgr, text_sizing};
-use crate::protocols::window::{pointer_shape, title};
-use crate::protocols::{modes, report};
-use crate::protocols::{program_status, prompt};
+use crate::protocols::display::editing::{cursor, erase, lines, tab};
+use crate::protocols::display::graphics::protocol as graphics;
+use crate::protocols::display::multi_cursor;
+use crate::protocols::display::prompt;
+use crate::protocols::display::text::{charsets, print, rect, sgr, text_sizing};
+use crate::protocols::external::color;
+use crate::protocols::external::notification;
+use crate::protocols::external::window::{pointer_shape, title};
+use crate::protocols::external::{program_status, report};
+use crate::protocols::input::keyboard;
+use crate::protocols::modes;
 use crate::vt::osc::Terminator;
 use crate::vt::parser::{Params, Parser, Perform};
 use crate::{clipboard, dnd, file_transfer};
@@ -473,9 +474,9 @@ mod tests {
     //! - どの機能のものでもない制御と、型の無いシーケンス（[`Raw`]）の扱い。
 
     use super::*;
-    use crate::protocols::editing::erase::Function;
+    use crate::protocols::display::editing::erase::Function;
+    use crate::protocols::display::text::charsets::{Designation, GraphicSet, LockingShift};
     use crate::protocols::modes::{Keypad, Kind, Selection};
-    use crate::protocols::text::charsets::{Designation, GraphicSet, LockingShift};
     use terminal_control_functions::dec::{self, EscFinal};
     use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
     use terminal_control_functions::{kitty, xterm};
@@ -1411,10 +1412,10 @@ mod tests {
         //! そのスレッドの確保だけにする。印の無いスレッドでは、確保をそのまま [`System`] に渡すだけで、ほかのテストの
         //! 動きは変えない。
 
-        use crate::protocols::graphics::protocol::Request;
+        use crate::protocols::display::graphics::protocol::Request;
+        use crate::protocols::display::text::rect;
+        use crate::protocols::external::window::pointer_shape;
         use crate::protocols::modes;
-        use crate::protocols::text::rect;
-        use crate::protocols::window::pointer_shape;
         use crate::terminal::decode::{Command, Decoder, Handler};
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;

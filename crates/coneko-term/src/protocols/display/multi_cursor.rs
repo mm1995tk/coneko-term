@@ -543,7 +543,7 @@ mod tests {
     //! 持つ端末（`crate::terminal` の `budget.rs`）にある。追加のカーソルのほかの動きは
     //! `tests/terminal/multi_cursor.rs` にある。
 
-    use crate::protocols::multi_cursor;
+    use crate::protocols::display::multi_cursor;
     use crate::vt::parser::read_csi;
 
     /// 読んだ操作・座標の並び・引数。追加のカーソルの命令でなければ `None`。

@@ -237,7 +237,7 @@ fn control_target(key: &[u8]) -> Option<Target> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocols::color::from_osc;
+    use crate::protocols::external::color::from_osc;
     use crate::vt::osc::Terminator;
 
     /// OSC の中身（BEL で終わったもの）を読んだ要求の並び。

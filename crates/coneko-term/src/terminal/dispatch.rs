@@ -50,24 +50,26 @@ use super::outbox::{forward_osc, push_dnd_events, push_program_status, sink, Out
 use super::pending::Pending;
 use super::state::{self, State};
 use super::{Event, Terminal};
-use crate::protocols::clipboard::{self, Clipboard};
-use crate::protocols::color::{self, stack::Syntax};
-use crate::protocols::dnd::{self, Dnd};
-use crate::protocols::editing::{self, cursor};
-use crate::protocols::file_transfer::{self, FileTransfer};
-use crate::protocols::graphics::{self, protocol as graphics_protocol};
-use crate::protocols::keyboard::{self, write_legacy, Key, KeyEncoding, KeyEvent, LegacyOptions};
+use crate::protocols::display::editing::{self, cursor};
+use crate::protocols::display::graphics::{self, protocol as graphics_protocol};
+use crate::protocols::display::multi_cursor;
+use crate::protocols::display::prompt::{self, Command as Prompt, PromptMark};
+use crate::protocols::display::text::text_sizing::{self, Parsed};
+use crate::protocols::display::text::{charsets, print, rect, sgr};
+use crate::protocols::external::clipboard::{self, Clipboard};
+use crate::protocols::external::color::{self, stack::Syntax};
+use crate::protocols::external::dnd::{self, Dnd};
+use crate::protocols::external::file_transfer::{self, FileTransfer};
+use crate::protocols::external::notification::{self, Notifications};
+use crate::protocols::external::program_status::{self, Output as ProgramStatusOutput};
+use crate::protocols::external::report;
+use crate::protocols::external::window::{pointer_shape, title};
+use crate::protocols::input::keyboard::{
+    self, write_legacy, Key, KeyEncoding, KeyEvent, LegacyOptions,
+};
+use crate::protocols::input::mouse::{self, AltScroll, ScrollDir, WheelAction};
+use crate::protocols::input::paste;
 use crate::protocols::modes::{self, Output as ModeOutput};
-use crate::protocols::mouse::{self, AltScroll, ScrollDir, WheelAction};
-use crate::protocols::multi_cursor;
-use crate::protocols::notification::{self, Notifications};
-use crate::protocols::paste;
-use crate::protocols::program_status::{self, Output as ProgramStatusOutput};
-use crate::protocols::prompt::{self, Command as Prompt, PromptMark};
-use crate::protocols::report;
-use crate::protocols::text::text_sizing::{self, Parsed};
-use crate::protocols::text::{charsets, print, rect, sgr};
-use crate::protocols::window::{pointer_shape, title};
 use crate::support::work;
 
 /// OSC 133 の番号。
@@ -689,7 +691,7 @@ fn write_alt_scroll(
 mod tests {
     //! kitty のキーボードのフラグの命令（積む・降ろす・置き換え・問い合わせ・画面ごとの持ち方・RIS）を、
     //! 端末への書き込みから通すテスト。1 つの命令の読み方と、積める数の上限は
-    //! `crate::protocols::keyboard::flags` のテストにある。
+    //! `crate::protocols::input::keyboard::flags` のテストにある。
 
     use crate::terminal::*;
 

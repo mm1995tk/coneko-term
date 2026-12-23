@@ -17,7 +17,7 @@
 mod before_after;
 mod bench;
 
-use crate::protocols::graphics::{MAX_IMAGES, MAX_VIRTUALS};
+use crate::protocols::display::graphics::{MAX_IMAGES, MAX_VIRTUALS};
 use crate::screen::{Screen, MAX_EXTRA_CURSORS, MAX_PLACEMENTS};
 use crate::terminal::{Event, Terminal, MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
 use crate::vt::parser::MAX_PARAMS;
@@ -821,7 +821,7 @@ fn colour_stack_osc_work_counts_its_number_like_other_oscs() {
 
 #[test]
 fn list_replies_follow_the_reply_budget() {
-    // 追加のカーソルの一覧の返事（[`crate::protocols::multi_cursor`]）が、返答の残り枠に収まる。枠の大きさは
+    // 追加のカーソルの一覧の返事（[`crate::protocols::display::multi_cursor`]）が、返答の残り枠に収まる。枠の大きさは
     // 公開しないため、ここで確かめる
     let mut t = Terminal::new(50, 200);
     let fill = "\x1b[>1;4 q";

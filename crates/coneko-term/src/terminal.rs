@@ -20,7 +20,7 @@
 //!
 //! # 画像（kitty graphics）
 //!
-//! APC で送られた画像は [`crate::protocols::graphics`] が受け取って持つ。返事は同じ出口に入る。
+//! APC で送られた画像は [`crate::protocols::display::graphics`] が受け取って持つ。返事は同じ出口に入る。
 //!
 //! # モード
 //!
@@ -41,12 +41,9 @@
 //!
 //! # 作り
 //!
-//! 端末は、画面（[`crate::screen`]）と、`src/protocols/` の下に兄弟で並ぶ機能（[`crate::protocols::keyboard`]・
-//! [`crate::protocols::mouse`]・[`crate::protocols::paste`]・[`crate::protocols::clipboard`]・[`crate::protocols::dnd`]・
-//! [`crate::protocols::file_transfer`]・[`crate::protocols::notification`]・[`crate::protocols::color`]・
-//! [`crate::protocols::prompt`]・[`crate::protocols::program_status`]・[`crate::protocols::graphics`]・[`crate::protocols::text`]・[`crate::protocols::modes`]・
-//! [`crate::protocols::report`]・[`crate::protocols::window`]・[`crate::protocols::multi_cursor`]・
-//! [`crate::protocols::editing`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、
+//! 端末は、画面（[`crate::screen`]）と、`src/protocols/` の下の 3 つの組に並ぶ機能（入力を PTY へ送るバイト列に
+//! する [`crate::protocols::input`]、画面を書き換える [`crate::protocols::display`]、外とやり取りする
+//! [`crate::protocols::external`]）と組に入らないモード（[`crate::protocols::modes`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、
 //! 自分の状態と実行を持ち、実行の結果（PTY へ返す返答、ホストへ知らせるもの、持ち越して書く字、端末にしてほしい
 //! カーソルの操作）を値で返す。それを出口に入れ、[`Event`] にするのは端末がする。依存の向きは `support` ← `vt`・`screen` ← 機能 ← 端末で、
 //! 機能は端末を使わない。このモジュールは公開しない（公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、
@@ -90,34 +87,36 @@ pub use crate::protocols::modes::Modes;
 pub use input::UnhandledReply;
 
 // 使う側に見せるプロトコルのモジュール。`Terminal` の引数・戻り値と `Event` に出る型を持つ（crate の根が公開する）。
-pub use crate::protocols::{
-    clipboard, color, dnd, file_transfer, graphics, keyboard, mouse, notification,
-};
+pub use crate::protocols::display::graphics;
+pub use crate::protocols::external::{clipboard, color, dnd, file_transfer, notification};
+pub use crate::protocols::input::{keyboard, mouse};
 
 /// プログラムの状態の報告（OSC 7501）の型。記録の読み出しは [`Terminal::program_status`]、記録の変化は
 /// [`Event::ProgramStatus`] で知らせる。
 ///
 /// 中身は `program_status` のプロトコルの型で、公開のパス（`coneko_term::shell`）を保つためにここで束ねる。
 pub mod shell {
-    pub use crate::protocols::program_status::{
+    pub use crate::protocols::external::program_status::{
         ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange,
     };
 }
 
-use crate::protocols::clipboard::{
+use crate::protocols::display::graphics::{Image, PlacedImage};
+use crate::protocols::external::clipboard::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
     ClipboardWriteError,
 };
-use crate::protocols::color::{ColorChanges, Colors, Theme};
-use crate::protocols::dnd::{
+use crate::protocols::external::color::{ColorChanges, Colors, Theme};
+use crate::protocols::external::dnd::{
     DndError, DndEvent, DndLocation, DndOperation, DndOperations, DropForm, DropRequest,
 };
-use crate::protocols::file_transfer::{FileTransferError, FileTransferEvent, FileTransferListing};
-use crate::protocols::graphics::{Image, PlacedImage};
-use crate::protocols::keyboard::{KeyEncoding, KeyEvent};
-use crate::protocols::mouse::{MouseButton, MouseEvent, MouseProtocol, WheelAction};
-use crate::protocols::notification::{Notification, NotificationSupport};
-use crate::protocols::program_status::{ProgramStatus, ProgramStatusChange};
+use crate::protocols::external::file_transfer::{
+    FileTransferError, FileTransferEvent, FileTransferListing,
+};
+use crate::protocols::external::notification::{Notification, NotificationSupport};
+use crate::protocols::external::program_status::{ProgramStatus, ProgramStatusChange};
+use crate::protocols::input::keyboard::{KeyEncoding, KeyEvent};
+use crate::protocols::input::mouse::{MouseButton, MouseEvent, MouseProtocol, WheelAction};
 use crate::screen::Screen;
 use decode::Decoder;
 use input::Input;
@@ -193,7 +192,7 @@ pub struct Terminal {
     decoder: Decoder,
     state: State,
     /// マウスの報告の記録（直前に報告した動き）。同じ位置の動きを続けて報告しないために覚える。
-    mouse_reporter: crate::protocols::mouse::Reporter,
+    mouse_reporter: crate::protocols::input::mouse::Reporter,
 }
 
 impl Terminal {
@@ -379,7 +378,7 @@ impl Terminal {
     }
 }
 
-// ---- 色（[`crate::protocols::color`]）----
+// ---- 色（[`crate::protocols::external::color`]）----
 
 impl Terminal {
     /// いまの色（プログラムが OSC 4・10・11・12・21 で変えたものを含む）。描画はこれを使う。
@@ -405,7 +404,7 @@ impl Terminal {
     }
 }
 
-// ---- プログラムの状態（[`crate::protocols::program_status`] の OSC 7501）----
+// ---- プログラムの状態（[`crate::protocols::external::program_status`] の OSC 7501）----
 
 impl Terminal {
     /// いま持っているプログラムの状態の記録（OSC 7501）。更新が古い順で、id は根の記録が空。
@@ -427,7 +426,7 @@ impl Terminal {
     }
 }
 
-// ---- キー・マウス・ホイール・貼り付け（[`crate::protocols::keyboard`]・[`crate::protocols::mouse`]・[`crate::protocols::paste`]） ----
+// ---- キー・マウス・ホイール・貼り付け（[`crate::protocols::input::keyboard`]・[`crate::protocols::input::mouse`]・[`crate::protocols::input::paste`]） ----
 
 impl Terminal {
     /// キー入力を、いまの DECCKM と、いまの画面（主画面・代替画面）の kitty のフラグに応じた形で `out` の後ろに書く。
@@ -502,7 +501,7 @@ impl Terminal {
     }
 }
 
-// ---- クリップボードの頼みへの答え（[`crate::protocols::clipboard`]） ----
+// ---- クリップボードの頼みへの答え（[`crate::protocols::external::clipboard`]） ----
 
 impl Terminal {
     /// クリップボードへの書き込み（[`Event::ClipboardWrite`]）に答える。成功なら `Ok(())`
@@ -533,7 +532,7 @@ impl Terminal {
     }
 }
 
-// ---- OS のドラッグとドロップの状況を渡す（[`crate::protocols::dnd`]） ----
+// ---- OS のドラッグとドロップの状況を渡す（[`crate::protocols::external::dnd`]） ----
 
 impl Terminal {
     /// プログラムがドロップを受け付けると言っているか（`t=a` のあと、`t=A` の前）。
@@ -682,7 +681,7 @@ impl Terminal {
     }
 }
 
-// ---- ファイル転送の命令への答え（[`crate::protocols::file_transfer`]） ----
+// ---- ファイル転送の命令への答え（[`crate::protocols::external::file_transfer`]） ----
 
 impl Terminal {
     /// ファイル転送のセッションの始まり（[`FileTransferEvent::Send`]・[`FileTransferEvent::Receive`]）を
@@ -777,7 +776,7 @@ impl Terminal {
     }
 }
 
-// ---- ポインターの形と通知への答え（[`crate::protocols::window`]・[`crate::protocols::notification`]） ----
+// ---- ポインターの形と通知への答え（[`crate::protocols::external::window`]・[`crate::protocols::external::notification`]） ----
 
 impl Terminal {
     /// OSC 22 で決まった、いまのポインターの形（CSS の `cursor` の値）。今の画面のもので、
@@ -816,7 +815,7 @@ impl Terminal {
     }
 }
 
-// ---- 画像（[`crate::protocols::graphics`]） ----
+// ---- 画像（[`crate::protocols::display::graphics`]） ----
 
 impl Terminal {
     /// 受け取った画像を ID で引く（kitty graphics の `i=`）。
@@ -841,12 +840,12 @@ impl Terminal {
 
     /// 画像 `id` のいまのコマの表示時間が過ぎたと知らせ、次のコマへ進める。進んだら `true`。
     /// 止まっているとき、画像が無いとき、最後のコマで次を待つときは `false`。
-    /// 時計は持たないので、いつ呼ぶかは呼ぶ側が決める（表示時間は [`crate::protocols::graphics::Animation::gaps`]）。
+    /// 時計は持たないので、いつ呼ぶかは呼ぶ側が決める（表示時間は [`crate::protocols::display::graphics::Animation::gaps`]）。
     pub fn animation_step(&mut self, id: u32) -> bool {
         self.input(Input::AnimationStep(id)).stepped()
     }
 
-    /// 画像の合計の大きさの上限（バイト）。既定は [`crate::protocols::graphics::DEFAULT_QUOTA`]。
+    /// 画像の合計の大きさの上限（バイト）。既定は [`crate::protocols::display::graphics::DEFAULT_QUOTA`]。
     pub fn image_quota(&self) -> usize {
         self.state.graphics.quota()
     }
@@ -868,7 +867,7 @@ impl Terminal {
     }
 
     /// セルの大きさを教える。`c`・`r` が無い画像の配置の大きさを決めるのに使う。0 は無視する。
-    /// 既定は [`crate::protocols::graphics::DEFAULT_CELL_SIZE`]。
+    /// 既定は [`crate::protocols::display::graphics::DEFAULT_CELL_SIZE`]。
     pub fn set_cell_size(&mut self, width: u32, height: u32) {
         self.input(Input::CellSize { width, height });
     }

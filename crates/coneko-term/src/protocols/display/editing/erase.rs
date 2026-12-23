@@ -148,7 +148,7 @@ pub(super) fn erase(screen: &mut Screen, command: Command<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocols::editing::erase;
+    use crate::protocols::display::editing::erase;
     use crate::vt::parser::read_csi;
     use crate::vt::sequence::bytes;
 

@@ -3,7 +3,7 @@
 //! 値の定義は `terminal-control-functions` の `ecma48` と `dec` のものを使う。返答に入れる値（名乗る属性、
 //! カーソルの位置）をここで決めて [`Reply`] に入れて返す（[`apply`]）。返答の残り枠に
 //! 通して PTY へ書くのは端末（`crate::terminal`）。色の積み上げ（`CSI #` の 3 つ、OSC 30001・30101）は
-//! [`crate::protocols::color::stack`] が受け持つ。
+//! [`crate::protocols::external::color::stack`] が受け持つ。
 //!
 //! モード（`crate::protocols::modes`）は使わない。カーソルの位置に要る原点モード（DECOM）は値で受け取る。
 //! DECRQM は、問い合わせたモード（[`ModeQuery`]）を [`Output::ModeAsked`] で返し、端末がモードの状態

@@ -1,8 +1,8 @@
 //! 行と折り返し・複数のセルにまたがる字: 行のセルを書き、折り返しでつながる行を行の頭へ行かずに続けて書く。
 
 use super::Out;
-use crate::protocols::editing::{erase, lines};
-use crate::protocols::text::text_sizing::{
+use crate::protocols::display::editing::{erase, lines};
+use crate::protocols::display::text::text_sizing::{
     self, HorizontalAlignment, SizedText, VerticalAlignment,
 };
 use crate::screen::{Align, Line};

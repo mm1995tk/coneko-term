@@ -113,7 +113,7 @@ pub(super) fn tab_stops(screen: &mut Screen, command: Command<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocols::editing::tab;
+    use crate::protocols::display::editing::tab;
     use crate::vt::parser::read_csi;
     use crate::vt::sequence::bytes;
 

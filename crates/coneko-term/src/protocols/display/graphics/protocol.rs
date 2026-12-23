@@ -640,7 +640,7 @@ pub(super) fn cmd(data: &[u8]) -> Command<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocols::graphics::keys::InvalidValue;
+    use crate::protocols::display::graphics::keys::InvalidValue;
     use crate::vt::parser::{read_each, Sequence};
 
     #[test]

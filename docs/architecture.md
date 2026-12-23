@@ -25,7 +25,7 @@ flowchart TB
   subgraph core["coneko-term"]
     lib["lib.rs<br/>public table of contents"]
     terminal["terminal<br/>decode, dispatch, side effects"]
-    protocols["protocols<br/>keyboard, mouse, graphics, …<br/>never use each other"]
+    protocols["protocols<br/>input, display, external<br/>never use each other"]
     vt["vt<br/>VT syntax"]
     screen["screen<br/>cells, cursor, scrollback"]
     support["support<br/>base64, work count"]
@@ -46,7 +46,7 @@ flowchart TB
 - `support`: tools that are useful outside terminals too (`base64`, and `work`, which counts the work of budgeted writes). It uses only itself, in tests too.
 - `vt`: the formats on the terminal's wire. `vt::parser` splits bytes into characters and control sequences, and `vt::osc` and `vt::sequence` are the helpers for OSC and CSI. It uses only `support` and itself, in tests too.
 - `screen`: the screen every protocol shares (cells, cursor, scrollback, the alternate screen, `screen::selection` and `screen::urls`). It uses only `support` and itself, in tests too (the tests write with the public methods of `Screen`). `vt` and `screen` never use each other.
-- `protocols`: one module per protocol (`keyboard`, `mouse`, `paste`, `clipboard`, `dnd`, `file_transfer`, `notification`, `color`, `prompt`, `program_status`, `graphics`, `text`, `modes`, `report`, `window`, `multi_cursor` and `editing`). Each keeps its command types, readers (`from_*`), writers (`write_*`), state and `apply`. A protocol uses `support`, `vt`, `screen` and itself, never `terminal` and never another protocol (values that two protocols share, such as the mouse-reporting modes `MouseProtocol` and `MouseEncoding`, live in `terminal-control-functions`). A protocol's tests call its own `from_*`, `write_*` and `apply` directly.
+- `protocols`: one module per protocol, in three groups by what the protocol does: `input` turns host input into bytes for the PTY (`keyboard`, `mouse` and `paste`); `display` changes the screen (`text`, `editing`, `graphics`, `multi_cursor` and `prompt`); `external` talks to the outside without changing the screen (`clipboard`, `notification`, `file_transfer`, `window`, `dnd`, `color`, `report` and `program_status`). `modes` sits directly under `protocols`. A group is only a folder: a protocol never uses another protocol in the same group either. Each keeps its command types, readers (`from_*`), writers (`write_*`), state and `apply`. A protocol uses `support`, `vt`, `screen` and itself, never `terminal` and never another protocol (values that two protocols share, such as the mouse-reporting modes `MouseProtocol` and `MouseEncoding`, live in `terminal-control-functions`). A protocol's tests call its own `from_*`, `write_*` and `apply` directly.
 - `terminal`: the shell. It may use anything. It combines the protocols, turns one protocol's output into another protocol's call, and does the side effects.
 
 [`lib.rs`](../crates/coneko-term/src/lib.rs) is the table of contents of the public API: `screen` is `pub mod`; `protocols`, `support`, `terminal` and `vt` are private; and the public protocol modules and `Terminal`, `Event`, `Modes` and `UnhandledReply` are re-exported from `terminal`, so public paths such as `coneko_term::clipboard` stay the same. `scripts/check-crate-deps.mjs` checks the direction.

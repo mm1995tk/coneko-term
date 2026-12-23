@@ -179,7 +179,7 @@ impl<'o> Apc<'o> {
 #[cfg(test)]
 mod tests {
     use super::{write_image, write_placement, Format, Image, Placement};
-    use crate::protocols::graphics::protocol::from_apc;
+    use crate::protocols::display::graphics::protocol::from_apc;
     use crate::vt::parser::{read_each, Sequence};
     use crate::vt::sequence::bytes;
 

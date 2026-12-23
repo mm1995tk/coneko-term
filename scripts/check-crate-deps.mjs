@@ -40,7 +40,7 @@ const CORE = "crates/coneko-term";
 // （terminal は何を使ってもよいので、テストも見ない）。
 // src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 5 つだけ）。
 // 依存の向きは support ← vt・screen ← protocols ← terminal。vt と screen は使い合わない。
-// protocols の中のプロトコルどうしは使い合わない（例外なし）。
+// protocols の中のプロトコルどうしは使い合わない（例外なし。同じ組の中でも）。
 const MODULE_RULES = [
   // 道具（base64・仕事量の数え方と計器）: 端末に限らず使えるもの。ほかのモジュールを使わない。外部規格の定義は使ってよい。
   // テストの中でも使わない（Terminal の振る舞いを確かめるテストは terminal の側に置く）
@@ -66,10 +66,11 @@ const MODULE_RULES = [
   { module: "terminal", mayUse: "any" },
 ];
 
-// プロトコル（src/protocols/<名前>.rs と src/protocols/<名前>/ の下）は、ほかのプロトコルを使わない。
+// プロトコル（src/protocols/<組>/<名前>.rs と src/protocols/<組>/<名前>/ の下。組に入らないものは
+// src/protocols/<名前>.rs と src/protocols/<名前>/ の下）は、ほかのプロトコルを使わない。同じ組の中のプロトコルも使わない。
 // あるプロトコルの出力をほかのプロトコルの命令に変えるのは、端末の本体（terminal）だけがする（Elm で親が子の Msg を包む形）。
-// `crate::protocols::<名前>` と、`super::` で src/protocols まで上がってほかのプロトコルを指す書き方を見る。
-// src/protocols まで上がって `{...}` でまとめる書き方も違反にする（どのプロトコルを使うかが読めないため）。
+// `crate::protocols::<組>::<名前>` と、`super::` で src/protocols か組のフォルダーまで上がってほかのプロトコルを
+// 指す書き方を見る。そこまで上がって `{...}` でまとめる書き方も違反にする（どのプロトコルを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルも見る（テストもほかのプロトコルを使わない）。
 // 例外は置かない。
 
@@ -268,11 +269,23 @@ function topModules(src) {
   return [...names].sort();
 }
 
-// src からの相対のパス（例: protocols/editing/cursor.rs）から、モジュールの深さ（3）を出す
+// src からの相対のパス（例: protocols/display/editing/cursor.rs）から、モジュールの深さ（4）を出す
 function moduleDepth(rel) {
   const parts = rel.replace(/\.rs$/, "").split("/");
   if (parts[parts.length - 1] === "mod") parts.pop();
   return parts.length;
+}
+
+// プロトコルの組（src/protocols/<組>.rs と src/protocols/<組>/ の下）。組のファイルは子の宣言と説明だけを持つ。
+const PROTOCOL_GROUPS = ["input", "display", "external"];
+
+// src/protocols からのモジュールのパス（例: ["input", "keyboard", "kitty"]）から、どのプロトコルかを出す
+// （例: "input/keyboard"。組に入らないプロトコルは "modes" のように名前だけ。組そのものは "input"）。
+// `{...}` でまとめた所に着いたときは、末尾が "{" になる
+function protocolOf(segments) {
+  const [first, second] = segments;
+  if (first === "{" || !PROTOCOL_GROUPS.includes(first) || second === undefined) return first;
+  return `${first}/${second}`;
 }
 
 /**
@@ -334,21 +347,27 @@ export function checkModules(root) {
 
   for (const file of rustFiles(path.join(src, "protocols"))) {
     const rel = slash(path.relative(src, file));
-    // src/protocols/<名前>.rs か src/protocols/<名前>/... の <名前>
-    const own = rel.split("/")[1].replace(/\.rs$/, "");
+    // src からのモジュールのパス（例: ["protocols", "input", "keyboard", "kitty"]）
+    const parts = rel.replace(/\.rs$/, "").split("/");
+    if (parts[parts.length - 1] === "mod") parts.pop();
+    const own = protocolOf(parts.slice(1));
     const depth = moduleDepth(rel);
     const code = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
     const inline = inlineModules(code);
     const uses = [];
-    for (const m of code.matchAll(/\bcrate::protocols::(\{|\w+)/g)) uses.push({ index: m.index, target: m[1] });
-    // super:: を depth - 1 回たどると src/protocols に着く（ファイルの中の mod の中では、その数だけ深くなる）
-    for (const m of code.matchAll(/\b((?:super::)+)(\{|\w+)/g)) {
-      if (m[1].length / "super::".length === depth - 1 + nestingAt(inline, m.index)) {
-        uses.push({ index: m.index, target: m[2] });
-      }
+    for (const m of code.matchAll(/\bcrate::protocols::(\{|\w+)(?:::(\{|\w+))?/g)) {
+      uses.push({ index: m.index, target: protocolOf([m[1], m[2]].filter(Boolean)) });
+    }
+    // super:: を k 回たどった先のモジュールのパスを出し、その先の名前を足してどのプロトコルを指すかを見る
+    // （ファイルの中の mod の中では、その数だけ深くなる。自分のファイルの中の mod に着くなら自分のプロトコル）
+    for (const m of code.matchAll(/\b((?:super::)+)(\{|\w+)(?:::(\{|\w+))?/g)) {
+      const level = depth + nestingAt(inline, m.index) - m[1].length / "super::".length;
+      if (level < 1 || level > parts.length) continue;
+      const full = [...parts.slice(0, level), m[2], m[3]].filter(Boolean);
+      uses.push({ index: m.index, target: protocolOf(full.slice(1)) });
     }
     for (const { index, target } of uses) {
-      if (target === "{") {
+      if (target.endsWith("{")) {
         errors.push(`${where(file, code, index)}: protocols の {...} でまとめて使っている（どのプロトコルを使うかが読めない。プロトコルごとに書く）`);
       } else if (target !== own) {
         errors.push(`${where(file, code, index)}: ほかのプロトコル（${target}）を使っている（${own} は自分の出力を返し、組み合わせは terminal がする）`);

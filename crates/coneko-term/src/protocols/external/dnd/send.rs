@@ -496,7 +496,7 @@ fn write_remote_request(out: &mut Vec<u8>, index: u32, id: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocols::dnd::RejectedRequest;
+    use crate::protocols::external::dnd::RejectedRequest;
 
     // 送信結果は実装と独立したバイト列と照合する。
     fn written(f: impl FnOnce(&mut Vec<u8>)) -> String {

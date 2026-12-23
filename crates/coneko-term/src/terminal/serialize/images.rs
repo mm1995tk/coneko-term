@@ -3,9 +3,9 @@
 use std::collections::HashSet;
 
 use super::{num, Out};
-use crate::protocols::editing::cursor::{self, RestoreMotion};
-use crate::protocols::graphics::restore;
-use crate::protocols::graphics::{Graphics, Image, ImageFormat};
+use crate::protocols::display::editing::cursor::{self, RestoreMotion};
+use crate::protocols::display::graphics::restore;
+use crate::protocols::display::graphics::{Graphics, Image, ImageFormat};
 use crate::screen::{Line, PerScreen, Placement, Screen};
 use terminal_control_functions::kitty::graphics::Format;
 
@@ -226,7 +226,7 @@ mod tests {
 
         assert!(t.placements().iter().any(|p| p.row < 0));
         let auto = t.image_by_number(3).unwrap().id;
-        assert!(auto >= crate::protocols::graphics::AUTO_ID_BASE);
+        assert!(auto >= crate::protocols::display::graphics::AUTO_ID_BASE);
 
         let mut b = replay(&t, 100);
         assert_eq!(b.images().count(), 2);

@@ -208,8 +208,8 @@ fn toggle_underline(attrs: &mut Attrs, style: sgr::UnderlineStyle) {
 
 #[cfg(test)]
 mod tests {
-    use crate::protocols::text::rect;
-    use crate::protocols::text::sgr::Attribute;
+    use crate::protocols::display::text::rect;
+    use crate::protocols::display::text::sgr::Attribute;
     use crate::screen::Extent;
     use crate::vt::parser::read_csi;
 

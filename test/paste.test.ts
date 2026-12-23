@@ -1,5 +1,5 @@
 // 貼り付け（Terminal.paste）の検査。変換（改行・囲み・印の除去）は Rust 本体がし、その場合分けは
-// crates/coneko-term/src/protocols/paste.rs の単体テストが確かめる。ここでは、貼り付けが onData に出ること、
+// crates/coneko-term/src/protocols/input/paste.rs の単体テストが確かめる。ここでは、貼り付けが onData に出ること、
 // 大きな文字列もそのまま渡ること、通常の input には変換がかからないこと、表示位置との関わりを確かめる。
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

@@ -32,13 +32,13 @@
 //! ほかのイベント（通知、題名、`ac=file`・`ac=data` など）には既定の答えが無い。
 
 use super::Event;
-use crate::protocols::clipboard::{self, ClipboardReadError, ClipboardWriteError};
-use crate::protocols::color::Theme;
-use crate::protocols::dnd::{self, DndError, DndEvent, DropRequest};
-use crate::protocols::file_transfer::{self, FileTransferEvent};
-use crate::protocols::keyboard::KeyEvent;
-use crate::protocols::mouse::MouseEvent;
-use crate::protocols::notification;
+use crate::protocols::external::clipboard::{self, ClipboardReadError, ClipboardWriteError};
+use crate::protocols::external::color::Theme;
+use crate::protocols::external::dnd::{self, DndError, DndEvent, DropRequest};
+use crate::protocols::external::file_transfer::{self, FileTransferEvent};
+use crate::protocols::external::notification;
+use crate::protocols::input::keyboard::KeyEvent;
+use crate::protocols::input::mouse::MouseEvent;
 
 /// アプリからの入力 1 つ。どれも `Terminal` の公開のメソッド 1 つに当たる（項目の説明に、そのメソッドを書く）。
 pub(super) enum Input<'a> {
@@ -201,11 +201,11 @@ impl UnhandledReply {
 #[cfg(test)]
 mod tests {
     //! アプリからの入力を、[`Terminal`] の公開のメソッドから通すテスト。マウスが窓から出たことの報告と、
-    //! 貼り付け。ほかの置き場所: マウスの報告の書き方は `crate::protocols::mouse`、ホイールは
-    //! `tests/wheel_report.rs`、貼り付けの書き出しは `crate::protocols::paste`、ファイル転送の答えは
+    //! 貼り付け。ほかの置き場所: マウスの報告の書き方は `crate::protocols::input::mouse`、ホイールは
+    //! `tests/wheel_report.rs`、貼り付けの書き出しは `crate::protocols::input::paste`、ファイル転送の答えは
     //! `tests/terminal/dnd_file_transfer.rs`、自動の返事と呼ぶ側の出力の区別は `src/terminal/outbox.rs` のテスト。
 
-    use crate::protocols::mouse::{MouseAction, MouseButton, MouseEvent};
+    use crate::protocols::input::mouse::{MouseAction, MouseButton, MouseEvent};
     use crate::terminal::*;
 
     fn term() -> Terminal {

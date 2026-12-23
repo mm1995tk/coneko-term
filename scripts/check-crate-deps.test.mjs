@@ -244,7 +244,7 @@ test("vt → 端末（crate::terminal、今あるファイル）", () => {
 
 test("vt → プロトコル（crate::protocols）", () => {
   const dir = workspace();
-  writeProbe(dir, "vt", "\nuse crate::protocols::keyboard::KeyEvent;\n");
+  writeProbe(dir, "vt", "\nuse crate::protocols::input::keyboard::KeyEvent;\n");
   assertModuleFails(dir, probeAt("vt"), "crate::protocols を使っている");
 });
 
@@ -286,8 +286,8 @@ test("画面 → VT の構文（crate::vt）", () => {
 // プロトコル（src/protocols の下）は、support・VT の構文・画面・自分のプロトコルだけを使い、端末の本体を使わない
 test("プロトコル → 端末（crate::terminal）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/clipboard.rs", "\nuse crate::terminal::Event;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/clipboard.rs:`, "crate::terminal を使っている（protocols は support・vt・screen・protocols だけを使う）");
+  appendCore(dir, "src/protocols/external/clipboard.rs", "\nuse crate::terminal::Event;\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/external/clipboard.rs:`, "crate::terminal を使っている（protocols は support・vt・screen・protocols だけを使う）");
 });
 
 test("画面 → 端末（crate::Terminal、根の再公開）", () => {
@@ -298,7 +298,7 @@ test("画面 → 端末（crate::Terminal、根の再公開）", () => {
 
 test("画面 → プロトコル（crate::protocols）", () => {
   const dir = workspace();
-  appendCore(dir, "src/screen/buffer.rs", "\nuse crate::protocols::graphics::Image as _Image;\n");
+  appendCore(dir, "src/screen/buffer.rs", "\nuse crate::protocols::display::graphics::Image as _Image;\n");
   assertModuleFails(dir, `${CORE}/src/screen/buffer.rs:`, "crate::protocols を使っている（screen は support・screen だけを使う）");
 });
 
@@ -317,7 +317,7 @@ test("画面 → #[cfg(test)] の mod の中の端末の中身（crate::terminal
 
 test("画面 → #[cfg(test)] の mod の中のプロトコル・VT の構文は失敗する", () => {
   const dir = workspace();
-  appendCore(dir, "src/screen.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::protocols::graphics::Image as _Image;\n}\n");
+  appendCore(dir, "src/screen.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::protocols::display::graphics::Image as _Image;\n}\n");
   assertModuleFails(dir, `${CORE}/src/screen.rs:`, "crate::protocols を使っている（screen は support・screen だけを使う）");
   const vt = workspace();
   appendCore(vt, "src/screen/selection.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::vt::parser::Params as _Params;\n}\n");
@@ -345,59 +345,83 @@ test("プロトコル → 画面・自分のプロトコル・support は通る"
   const dir = workspace();
   appendCore(
     dir,
-    "src/protocols/notification.rs",
-    "\nuse crate::screen::Screen as _Screen;\nuse crate::protocols::notification as _notification;\nuse crate::support::base64 as _base64;\n",
+    "src/protocols/external/notification.rs",
+    "\nuse crate::screen::Screen as _Screen;\nuse crate::protocols::external::notification as _notification;\nuse crate::support::base64 as _base64;\n",
   );
   assertPasses(dir);
 });
 
 test("プロトコル → VT の構文（crate::vt）は通る", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/mouse.rs", "\nuse crate::vt::parser::Params as _Params;\nuse crate::vt::osc as _osc;\n");
+  appendCore(dir, "src/protocols/input/mouse.rs", "\nuse crate::vt::parser::Params as _Params;\nuse crate::vt::osc as _osc;\n");
   assertPasses(dir);
 });
 
 // プロトコルどうしは使い合わない。組み合わせは端末の本体がする
 test("プロトコル → ほかのプロトコル（crate::protocols）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/notification.rs", "\nuse crate::protocols::keyboard::KeyEvent as _KeyEvent;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/notification.rs:`, "ほかのプロトコル（keyboard）を使っている");
+  appendCore(dir, "src/protocols/external/notification.rs", "\nuse crate::protocols::input::keyboard::KeyEvent as _KeyEvent;\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "ほかのプロトコル（input/keyboard）を使っている");
 });
 
-test("プロトコル → ほかのプロトコル（super:: で上がる）", () => {
+test("プロトコル → 同じ組のほかのプロトコル（crate::protocols）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/notification.rs", "\nuse super::keyboard::KeyEvent as _KeyEvent;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/notification.rs:`, "ほかのプロトコル（keyboard）を使っている");
+  appendCore(dir, "src/protocols/external/notification.rs", "\nuse crate::protocols::external::clipboard as _clipboard;\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "ほかのプロトコル（external/clipboard）を使っている");
+});
+
+test("プロトコル → 同じ組のほかのプロトコル（super:: で組のフォルダーまで上がる）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/protocols/external/notification.rs", "\nuse super::clipboard as _clipboard;\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "ほかのプロトコル（external/clipboard）を使っている");
+});
+
+test("プロトコル → ほかの組のプロトコル（super:: で src/protocols まで上がる）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/protocols/external/notification.rs", "\nuse super::super::input::keyboard::KeyEvent as _KeyEvent;\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "ほかのプロトコル（input/keyboard）を使っている");
+});
+
+test("プロトコル → 組に入らないプロトコル（super:: で src/protocols まで上がる）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/protocols/input/mouse.rs", "\nuse super::super::modes::Modes as _Modes;\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse.rs:`, "ほかのプロトコル（modes）を使っている");
 });
 
 test("プロトコル → ほかのプロトコル（深いファイルから super:: で上がる）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/clipboard/osc52.rs", "\nuse super::super::keyboard::KeyEvent as _KeyEvent;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/clipboard/osc52.rs:`, "ほかのプロトコル（keyboard）を使っている");
+  appendCore(dir, "src/protocols/external/clipboard/osc52.rs", "\nuse super::super::notification as _notification;\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/external/clipboard/osc52.rs:`, "ほかのプロトコル（external/notification）を使っている");
+});
+
+test("プロトコル → 組の {...} のまとめた書き方（super:: で組のフォルダーまで上がる）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/protocols/external/notification.rs", "\nuse super::{clipboard as _c, notification as _n};\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "protocols の {...} でまとめて使っている");
 });
 
 test("プロトコル → protocols の {...} のまとめた書き方", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/notification.rs", "\nuse crate::protocols::{keyboard as _k, notification as _n};\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/notification.rs:`, "protocols の {...} でまとめて使っている");
+  appendCore(dir, "src/protocols/external/notification.rs", "\nuse crate::protocols::external::{clipboard as _c, notification as _n};\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "protocols の {...} でまとめて使っている");
 });
 
 test("プロトコル → 自分の子（super:: で自分の中）は通る", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/clipboard/osc52.rs", "\nuse super::osc5522 as _osc5522;\n");
+  appendCore(dir, "src/protocols/external/clipboard/osc52.rs", "\nuse super::osc5522 as _osc5522;\n");
   assertPasses(dir);
 });
 
 test("プロトコル → modes が mouse を使うのも違反（例外なし）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/modes.rs", "\nuse crate::protocols::mouse::MouseEvent as _MouseEvent;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/modes.rs:`, "ほかのプロトコル（mouse）を使っている");
+  appendCore(dir, "src/protocols/modes.rs", "\nuse crate::protocols::input::mouse::MouseEvent as _MouseEvent;\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/modes.rs:`, "ほかのプロトコル（input/mouse）を使っている");
 });
 
 test("プロトコル → mouse が modes を使うのも違反", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/mouse.rs", "\nuse crate::protocols::modes::Modes as _Modes;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/mouse.rs:`, "ほかのプロトコル（modes）を使っている");
+  appendCore(dir, "src/protocols/input/mouse.rs", "\nuse crate::protocols::modes::Modes as _Modes;\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse.rs:`, "ほかのプロトコル（modes）を使っている");
 });
 
 // プロトコルのテストも、ほかのプロトコルと端末の中身を使わない（自分の from_*・write_*・apply を直接呼ぶ）
@@ -405,28 +429,28 @@ test("プロトコル → #[cfg(test)] の mod の中のほかのプロトコル
   const dir = workspace();
   appendCore(
     dir,
-    "src/protocols/notification.rs",
-    "\n#[cfg(test)]\nmod more_tests {\n    use crate::protocols::keyboard::KeyEvent as _KeyEvent;\n}\n",
+    "src/protocols/external/notification.rs",
+    "\n#[cfg(test)]\nmod more_tests {\n    use crate::protocols::input::keyboard::KeyEvent as _KeyEvent;\n}\n",
   );
-  assertModuleFails(dir, `${CORE}/src/protocols/notification.rs:`, "ほかのプロトコル（keyboard）を使っている");
+  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "ほかのプロトコル（input/keyboard）を使っている");
 });
 
 test("プロトコル → #[cfg(test)] の mod の中から super:: でほかのプロトコル は失敗する", () => {
   const dir = workspace();
-  // src/protocols/clipboard/osc52.rs の mod の中では、super:: を 3 回たどると src/protocols に着く
+  // src/protocols/external/clipboard/osc52.rs の mod の中では、super:: を 4 回たどると src/protocols に着く
   appendCore(
     dir,
-    "src/protocols/clipboard/osc52.rs",
-    "\n#[cfg(test)]\nmod more_tests {\n    use super::super::super::mouse as _mouse;\n}\n",
+    "src/protocols/external/clipboard/osc52.rs",
+    "\n#[cfg(test)]\nmod more_tests {\n    use super::super::super::super::input::mouse as _mouse;\n}\n",
   );
-  assertModuleFails(dir, `${CORE}/src/protocols/clipboard/osc52.rs:`, "ほかのプロトコル（mouse）を使っている");
+  assertModuleFails(dir, `${CORE}/src/protocols/external/clipboard/osc52.rs:`, "ほかのプロトコル（input/mouse）を使っている");
 });
 
 test("プロトコル → #[cfg(test)] の mod の中から super:: で自分の中 は通る", () => {
   const dir = workspace();
   appendCore(
     dir,
-    "src/protocols/clipboard/osc52.rs",
+    "src/protocols/external/clipboard/osc52.rs",
     "\n#[cfg(test)]\nmod more_tests {\n    use super::super::osc5522 as _osc5522;\n    use super::super::super::clipboard as _clipboard;\n}\n",
   );
   assertPasses(dir);
@@ -434,16 +458,16 @@ test("プロトコル → #[cfg(test)] の mod の中から super:: で自分の
 
 test("プロトコル → #[cfg(test)] の mod の中の端末 は失敗する", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/mouse.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::Decoder;\n}\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/mouse.rs:`, "crate::terminal を使っている（protocols は support・vt・screen・protocols だけを使う）");
+  appendCore(dir, "src/protocols/input/mouse.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::Decoder;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse.rs:`, "crate::terminal を使っている（protocols は support・vt・screen・protocols だけを使う）");
 });
 
 test("プロトコル → #[cfg(test)] の mod で読み込むファイルの中の端末 は失敗する", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/mouse.rs", "\n#[cfg(test)]\nmod probe;\n");
-  writeCore(dir, "src/protocols/mouse/probe.rs", "\nuse crate::terminal::Terminal;\n");
-  writeCore(dir, "src/protocols/mouse/other.rs", "");
-  assertModuleFails(dir, `${CORE}/src/protocols/mouse/probe.rs:`, "crate::terminal を使っている");
+  appendCore(dir, "src/protocols/input/mouse.rs", "\n#[cfg(test)]\nmod probe;\n");
+  writeCore(dir, "src/protocols/input/mouse/probe.rs", "\nuse crate::terminal::Terminal;\n");
+  writeCore(dir, "src/protocols/input/mouse/other.rs", "");
+  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse/probe.rs:`, "crate::terminal を使っている");
 });
 
 // 根が公開する端末（crate::Terminal・crate::Event）を書き込みから動かすテストは、プロトコルのテストに置かない
@@ -452,22 +476,22 @@ test("プロトコル → #[cfg(test)] の mod の中の crate::Terminal は失�
   const dir = workspace();
   appendCore(
     dir,
-    "src/protocols/mouse.rs",
+    "src/protocols/input/mouse.rs",
     "\n#[cfg(test)]\nmod more_tests {\n    fn f() {\n        let _ = crate::Terminal::new(1, 1);\n    }\n}\n",
   );
-  assertModuleFails(dir, `${CORE}/src/protocols/mouse.rs:`, "crate::Terminal を使っている（protocols は support・vt・screen・protocols だけを使う）");
+  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse.rs:`, "crate::Terminal を使っている（protocols は support・vt・screen・protocols だけを使う）");
 });
 
 test("プロトコル → #[cfg(test)] の mod の中の crate::Event は失敗する", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/mouse.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::Event as _Event;\n}\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/mouse.rs:`, "crate::Event を使っている");
+  appendCore(dir, "src/protocols/input/mouse.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::Event as _Event;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse.rs:`, "crate::Event を使っている");
 });
 
 test("プロトコル → テストの外の crate::Terminal は失敗する", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/mouse.rs", "\nfn f(t: &crate::Terminal) {}\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/mouse.rs:`, "crate::Terminal を使っている");
+  appendCore(dir, "src/protocols/input/mouse.rs", "\nfn f(t: &crate::Terminal) {}\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse.rs:`, "crate::Terminal を使っている");
 });
 
 test("src の直下の、規則の無いモジュール", () => {
@@ -522,8 +546,8 @@ test("置き方 → 層の名前のファイル", () => {
 
 test("置き方 → テストだけのファイル", () => {
   const dir = workspace();
-  writeCore(dir, "src/protocols/editing/cursor_tests.rs", "");
-  assertModuleFails(dir, `${CORE}/src/protocols/editing/cursor_tests.rs:`, "テストだけのファイル");
+  writeCore(dir, "src/protocols/display/editing/cursor_tests.rs", "");
+  assertModuleFails(dir, `${CORE}/src/protocols/display/editing/cursor_tests.rs:`, "テストだけのファイル");
 });
 
 test("置き方 → ファイルが 2 つのフォルダーと、中身で名付けた子は通る", () => {
