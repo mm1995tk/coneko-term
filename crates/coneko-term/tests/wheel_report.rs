@@ -113,3 +113,10 @@ fn primary_screen_leaves_vertical_to_the_scrollback() {
         assert_eq!((action, out.as_str()), (WheelAction::None, ""));
     }
 }
+
+#[test]
+fn non_wheel_buttons_are_not_handled() {
+    // マウスの報告が有効でも、ホイールでないボタンはホイールとして扱わない
+    let (action, out) = wheel("\x1b[?1000h", MouseButton::Left, false, 1);
+    assert_eq!((action, out.as_str()), (WheelAction::None, ""));
+}
