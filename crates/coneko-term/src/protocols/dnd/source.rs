@@ -9,6 +9,8 @@
 
 use std::collections::HashMap;
 
+use terminal_control_functions::kitty::dnd::MIN_PRESENT_CAPACITY;
+
 use super::packet::{self, Meta};
 use super::send;
 use super::{
@@ -17,8 +19,8 @@ use super::{
     EventType, OfferSwitch, Outgoing, Output, MAX_DESCRIPTION,
 };
 
-/// 先に送るデータの合計の上限（バイト）。仕様は 64 MB 以上を受けることを求める。
-pub(super) const MAX_PRESENT_BYTES: usize = 64 * 1024 * 1024;
+/// 先に送るデータの合計の上限（バイト）。仕様が受けることを求める下限（[`MIN_PRESENT_CAPACITY`]）ちょうどにする。
+pub(super) const MAX_PRESENT_BYTES: usize = MIN_PRESENT_CAPACITY;
 /// ドラッグの画像の合計の上限（バイト）。
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 /// 画像の数の上限。

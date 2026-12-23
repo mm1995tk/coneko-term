@@ -492,11 +492,11 @@ mod tests {
     }
 
     impl H {
-        /// `5522;` に続く文字列を 1 つのパケットとして渡す。`bell` は BEL で終わったか。
-        fn send_with(&mut self, body: &str, bell: bool) {
+        /// `5522;` に続く文字列を、終わりの字 `terminator` の 1 つのパケットとして渡す。
+        fn send_with(&mut self, body: &str, terminator: Terminator) {
             let data = format!("5522;{body}");
             let Some(Request::Packet(p)) =
-                from_osc(data.as_bytes(), bell).and_then(|c| c.request())
+                from_osc(data.as_bytes(), terminator).and_then(|c| c.request())
             else {
                 panic!("OSC 5522 のパケットとして読めない: {body:?}");
             };
@@ -504,7 +504,7 @@ mod tests {
         }
 
         fn send(&mut self, body: &str) {
-            self.send_with(body, false);
+            self.send_with(body, Terminator::St);
         }
 
         fn take(&mut self) -> Vec<Output> {
@@ -561,10 +561,16 @@ mod tests {
     fn chunks_of_one_mime_are_joined_and_bel_terminates() {
         let mut h = H::default();
         let m = b64("text/plain");
-        h.send_with("type=write:id=a-1", true);
-        h.send_with(&format!("type=wdata:mime={m};{}", b64("hel")), true);
-        h.send_with(&format!("type=wdata:mime={m};{}", b64("lo")), true);
-        h.send_with("type=wdata", true);
+        h.send_with("type=write:id=a-1", Terminator::Bel);
+        h.send_with(
+            &format!("type=wdata:mime={m};{}", b64("hel")),
+            Terminator::Bel,
+        );
+        h.send_with(
+            &format!("type=wdata:mime={m};{}", b64("lo")),
+            Terminator::Bel,
+        );
+        h.send_with("type=wdata", Terminator::Bel);
         let w = h.write();
         assert_eq!(w.id, "a-1");
         assert_eq!(w.items, vec![item("text/plain", b"hello")]);
@@ -845,7 +851,9 @@ mod tests {
     }
 
     fn request(data: &[u8]) -> Option<Request<'_>> {
-        from_osc(data, false).expect("52 か 5522").request()
+        from_osc(data, Terminator::St)
+            .expect("52 か 5522")
+            .request()
     }
 
     fn pkt(data: &[u8]) -> Packet<'_> {

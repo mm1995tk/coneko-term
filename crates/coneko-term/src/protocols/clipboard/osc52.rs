@@ -235,10 +235,10 @@ mod tests {
     use super::super::osc5522::clean_id;
     use super::super::*;
 
-    /// `52;` に続く文字列を 1 つのシーケンスとして渡す。`bell` は BEL で終わったか。
-    fn send(c: &mut Osc52, body: &str, bell: bool) -> Option<Output> {
+    /// `52;` に続く文字列を、終わりの字 `terminator` の 1 つのシーケンスとして渡す。
+    fn send(c: &mut Osc52, body: &str, terminator: Terminator) -> Option<Output> {
         let data = format!("52;{body}");
-        let command = from_osc(data.as_bytes(), bell).expect("OSC 52");
+        let command = from_osc(data.as_bytes(), terminator).expect("OSC 52");
         match command.request() {
             Some(Request::Selection(s)) => c.command(s, command.terminator()),
             None => None,
@@ -247,8 +247,8 @@ mod tests {
     }
 
     /// 読み取りを頼み、イベントに付いた `id` を返す。
-    fn read(c: &mut Osc52, body: &str, bell: bool) -> String {
-        match send(c, body, bell) {
+    fn read(c: &mut Osc52, body: &str, terminator: Terminator) -> String {
+        match send(c, body, terminator) {
             Some(Output::Read { id, .. }) => id,
             other => panic!("expected a read, got {other:?}"),
         }
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn write_selection_and_padding() {
         let mut c = Osc52::default();
-        let mut loc = |s: &str| match send(&mut c, s, true) {
+        let mut loc = |s: &str| match send(&mut c, s, Terminator::Bel) {
             Some(Output::Write(w)) => {
                 assert_eq!(w.items.len(), 1);
                 assert_eq!(w.items[0].mime, "text/plain");
@@ -296,8 +296,8 @@ mod tests {
     #[test]
     fn ids_are_numbered_and_marked() {
         let mut c = Osc52::default();
-        let a = read(&mut c, "c;?", true);
-        let b = read(&mut c, "c;?", true);
+        let a = read(&mut c, "c;?", Terminator::Bel);
+        let b = read(&mut c, "c;?", Terminator::Bel);
         assert_ne!(a, b);
         assert!(osc52::is_osc52_id(&a) && osc52::is_osc52_id(&b));
         // OSC 5522 の `id` には `:` が入らないので、OSC 52 のものと見なさない。
@@ -307,8 +307,8 @@ mod tests {
     #[test]
     fn a_read_is_answered_once_with_its_selection_and_terminator() {
         let mut c = Osc52::default();
-        let bel = read(&mut c, "c;?", true);
-        let st = read(&mut c, "p;?", false);
+        let bel = read(&mut c, "c;?", Terminator::Bel);
+        let st = read(&mut c, "p;?", Terminator::St);
         // 答える順は頼みの順でなくてよい。
         assert_eq!(written(c.answer(&st, b"x")), b"\x1b]52;p;eA==\x1b\\");
         assert_eq!(written(c.answer(&bel, b"ab")), b"\x1b]52;c;YWI=\x07");
@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn answer_items_picks_text_plain() {
         let mut c = Osc52::default();
-        let id = read(&mut c, "c;?", true);
+        let id = read(&mut c, "c;?", Terminator::Bel);
         let out = written(c.answer_items(
             &id,
             &[
@@ -336,28 +336,28 @@ mod tests {
         ));
         assert_eq!(out, b"\x1b]52;c;YWI=\x07");
         // `text/plain` が無ければ中身の無い返事。
-        let id = read(&mut c, "c;?", true);
+        let id = read(&mut c, "c;?", Terminator::Bel);
         assert_eq!(written(c.answer_items(&id, &[])), b"\x1b]52;c;\x07");
     }
 
     #[test]
     fn a_read_of_an_unhandled_selection_is_answered_at_once() {
         let mut c = Osc52::default();
-        let reply = |c: &mut Osc52, body, bell| match send(c, body, bell) {
+        let reply = |c: &mut Osc52, body, terminator| match send(c, body, terminator) {
             Some(Output::Reply(r)) => written(Some(r)),
             other => panic!("expected a reply, got {other:?}"),
         };
-        assert_eq!(reply(&mut c, "0;?", true), b"\x1b]52;0;\x07");
-        assert_eq!(reply(&mut c, "q;?", false), b"\x1b]52;q;\x1b\\");
+        assert_eq!(reply(&mut c, "0;?", Terminator::Bel), b"\x1b]52;0;\x07");
+        assert_eq!(reply(&mut c, "q;?", Terminator::St), b"\x1b]52;q;\x1b\\");
     }
 
     #[test]
     fn the_oldest_read_is_forgotten_past_the_limit() {
         let mut c = Osc52::default();
-        let first = read(&mut c, "c;?", true);
-        let second = read(&mut c, "c;?", true);
+        let first = read(&mut c, "c;?", Terminator::Bel);
+        let second = read(&mut c, "c;?", Terminator::Bel);
         for _ in 1..MAX_READS {
-            read(&mut c, "c;?", true);
+            read(&mut c, "c;?", Terminator::Bel);
         }
         assert_eq!(written(c.answer(&first, b"")), b"");
         assert_eq!(written(c.answer(&second, b"")), b"\x1b]52;c;\x07");
@@ -366,15 +366,17 @@ mod tests {
     #[test]
     fn clear_forgets_the_reads() {
         let mut c = Osc52::default();
-        let id = read(&mut c, "c;?", true);
+        let id = read(&mut c, "c;?", Terminator::Bel);
         c.clear();
         assert_eq!(written(c.answer(&id, b"x")), b"");
         // 通し番号は続くので、前の `id` に答えが混ざらない。
-        assert_ne!(read(&mut c, "c;?", true), id);
+        assert_ne!(read(&mut c, "c;?", Terminator::Bel), id);
     }
 
     fn request(data: &[u8]) -> Option<Request<'_>> {
-        from_osc(data, false).expect("52 か 5522").request()
+        from_osc(data, Terminator::St)
+            .expect("52 か 5522")
+            .request()
     }
 
     fn sel(data: &[u8]) -> Selection<'_> {

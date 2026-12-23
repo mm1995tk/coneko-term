@@ -7,6 +7,7 @@
 //! 振り分けがする。
 
 use super::ColorState;
+use crate::vt::osc::Terminator;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, single_intermediate, write_csi};
 use terminal_control_functions::ecma48::CsiKey;
@@ -46,8 +47,8 @@ pub enum Syntax<'a> {
     Csi(&'a Params),
     /// OSC。中身は番号だけ。
     Osc {
-        /// BEL で終わったとき真。
-        bell_terminated: bool,
+        /// 終わりの字（BEL か ST）。
+        terminator: Terminator,
     },
 }
 
@@ -100,7 +101,7 @@ pub fn from_csi<'a>(
 /// OSC の中身を色の積み上げの命令にする。中身がちょうど `30001` か `30101` でなければ `None`
 /// （`;` の付いたもの、先頭に `0` の付いたものは `None`）。
 #[inline]
-pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'static>> {
+pub fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'static>> {
     let function = match OperatingSystemCommand::try_from(crate::vt::osc::number(data)?).ok()? {
         OperatingSystemCommand::PushColours => Function::Push { index: 0 },
         OperatingSystemCommand::PopColours => Function::Pop { index: 0 },
@@ -108,7 +109,7 @@ pub fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'static>> 
     };
     Some(Command {
         function,
-        syntax: Syntax::Osc { bell_terminated },
+        syntax: Syntax::Osc { terminator },
     })
 }
 
@@ -150,13 +151,13 @@ mod tests {
     //! 色の積み上げの命令の読み取りと返答のバイト列。端末に書いたときの動きは `tests/terminal/color.rs` に、
     //! OSC の形の仕事量の数え方は `src/terminal/budget.rs` にある。
 
-    use super::{from_csi, from_osc, Function as StackFunction, Syntax};
+    use super::{from_csi, from_osc, Function as StackFunction, Syntax, Terminator};
     use crate::vt::parser::{read_csi, read_each, Sequence};
 
     #[test]
     fn rejects_other_osc_numbers_and_extra_parameters() {
         for data in [&b"30001;x"[..], b"030001", b"30101;", b"3000", b"30002"] {
-            assert_eq!(from_osc(data, true), None, "{data:?}");
+            assert_eq!(from_osc(data, Terminator::Bel), None, "{data:?}");
         }
     }
 
@@ -171,11 +172,11 @@ mod tests {
         assert_eq!(out, b"x\x1b[2;10#Q");
     }
 
-    /// 読んだ操作と、元の形（CSI なら引数、OSC なら BEL で終わったか）。
+    /// 読んだ操作と、元の形（CSI なら引数、OSC なら終わりの字）。
     #[derive(Debug, PartialEq, Eq)]
     enum Read {
         Csi(StackFunction, Vec<Vec<u32>>),
-        Osc(StackFunction, bool),
+        Osc(StackFunction, Terminator),
     }
 
     /// CSI と OSC のどちらで色を保存・復元しても同じ種類の操作になり、元の引数や終端も区別できる。
@@ -191,16 +192,13 @@ mod tests {
                         marker,
                         action,
                     } => from_csi(params, intermediates, marker, action),
-                    Sequence::Osc {
-                        data,
-                        bell_terminated,
-                    } => from_osc(data, bell_terminated),
+                    Sequence::Osc { data, terminator } => from_osc(data, terminator),
                     other => panic!("{other:?}"),
                 }
                 .expect("色の積み上げの命令");
                 match c.syntax {
                     Syntax::Csi(params) => Read::Csi(c.function, params.to_groups()),
-                    Syntax::Osc { bell_terminated } => Read::Osc(c.function, bell_terminated),
+                    Syntax::Osc { terminator } => Read::Osc(c.function, terminator),
                 }
             },
         );
@@ -210,8 +208,8 @@ mod tests {
                 Read::Csi(StackFunction::Push { index: 0 }, vec![]),
                 Read::Csi(StackFunction::Pop { index: 3 }, vec![vec![3], vec![1]]),
                 Read::Csi(StackFunction::Report, vec![vec![2]]),
-                Read::Osc(StackFunction::Push { index: 0 }, true),
-                Read::Osc(StackFunction::Pop { index: 0 }, false),
+                Read::Osc(StackFunction::Push { index: 0 }, Terminator::Bel),
+                Read::Osc(StackFunction::Pop { index: 0 }, Terminator::St),
             ]
         );
     }

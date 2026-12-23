@@ -148,12 +148,9 @@ impl<'a> Command<'a> {
 /// （`066` のような先頭が `0` の 2 桁以上のものも `None`）。中身が読めない形でも `Some` を返す
 /// （読めないことは [`Command::sized_text`] が表す）。
 #[inline]
-pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     match KittyOsc::try_from(osc::number(osc::split(data).0)?) {
-        Ok(KittyOsc::TextSizing) => Some(Command {
-            data,
-            terminator: Terminator::from_bell(bell_terminated),
-        }),
+        Ok(KittyOsc::TextSizing) => Some(Command { data, terminator }),
         _ => None,
     }
 }
@@ -287,7 +284,9 @@ mod tests {
     use crate::vt::sequence::bytes;
 
     fn read(data: &'static [u8]) -> Option<SizedText<'static>> {
-        from_osc(data, true).expect("OSC 66").sized_text()
+        from_osc(data, Terminator::Bel)
+            .expect("OSC 66")
+            .sized_text()
     }
 
     fn sized(
@@ -312,12 +311,12 @@ mod tests {
 
     #[test]
     fn number_must_be_exactly_66() {
-        assert!(from_osc(b"66;;a", true).is_some());
-        assert!(from_osc(b"66", true).is_some());
+        assert!(from_osc(b"66;;a", Terminator::Bel).is_some());
+        assert!(from_osc(b"66", Terminator::Bel).is_some());
         for data in [&b"066;;a"[..], b"6;;a", b"660;;a", b""] {
-            assert_eq!(from_osc(data, true), None, "{data:?}");
+            assert_eq!(from_osc(data, Terminator::Bel), None, "{data:?}");
         }
-        let c = from_osc(b"66;s=2;ab", false).unwrap();
+        let c = from_osc(b"66;s=2;ab", Terminator::St).unwrap();
         assert_eq!(c.number(), 66);
         assert_eq!(c.text(), b"s=2;ab");
         assert_eq!(c.data(), b"66;s=2;ab");
@@ -426,8 +425,8 @@ mod tests {
     /// 字の大きさの OSC が型付きの命令になる。番号だけのもの（中身の無いもの）も、この機能の命令になる。
     #[test]
     fn text_sizing_osc_is_typed() {
-        let kinds = read_osc(b"\x1b]66;s=2;ab\x1b\\\x1b]66\x07", |d, bell| {
-            from_osc(d, bell).map(|c| {
+        let kinds = read_osc(b"\x1b]66;s=2;ab\x1b\\\x1b]66\x07", |d, terminator| {
+            from_osc(d, terminator).map(|c| {
                 let value = format!("{:?}", c.sized_text());
                 (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
             })
@@ -461,14 +460,10 @@ mod tests {
         let b = bytes(|o| write_sized_text(o, &whole));
         assert_eq!(b, b"\x1b]66;s=2:w=1;ab\x1b\\");
         read_one(&b, |s| {
-            let Sequence::Osc {
-                data,
-                bell_terminated,
-            } = s
-            else {
+            let Sequence::Osc { data, terminator } = s else {
                 panic!("想定外の命令: {s:?}")
             };
-            let t = from_osc(data, bell_terminated).expect("字の大きさの命令");
+            let t = from_osc(data, terminator).expect("字の大きさの命令");
             assert_eq!(t.sized_text(), Some(whole));
         });
 
@@ -484,14 +479,10 @@ mod tests {
         let b = bytes(|o| write_sized_text(o, &fraction));
         assert_eq!(b, b"\x1b]66;s=1:w=1:n=1:d=3:v=1:h=2;x\x1b\\");
         read_one(&b, |s| {
-            let Sequence::Osc {
-                data,
-                bell_terminated,
-            } = s
-            else {
+            let Sequence::Osc { data, terminator } = s else {
                 panic!("想定外の命令: {s:?}")
             };
-            let t = from_osc(data, bell_terminated).expect("字の大きさの命令");
+            let t = from_osc(data, terminator).expect("字の大きさの命令");
             assert_eq!(t.sized_text(), Some(fraction));
         });
     }
@@ -501,7 +492,7 @@ mod tests {
     /// `data` は `66;` より後ろ（`メタデータ;字`）。読んでから置き方に分ける。
     fn parse(data: &[u8]) -> Option<Parsed> {
         let data = [b"66;", data].concat();
-        from_osc(&data, true)
+        from_osc(&data, Terminator::Bel)
             .and_then(|c| c.sized_text())
             .map(layout)
     }

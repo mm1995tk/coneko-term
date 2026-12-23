@@ -454,13 +454,10 @@ fn write_alive_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str, ids: &[S]) {
 /// OSC の中身を通知の命令にする。Ps（最初の `;` の前）がちょうど `99` でなければ `None`（`099` などは扱わない）。
 /// 中身が読めない形でも `Some` を返す（[`Command::chunk`] が `None`）。
 #[inline]
-pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
     match KittyOsc::try_from(number) {
-        Ok(KittyOsc::Notification) => Some(Command {
-            data,
-            terminator: Terminator::from_bell(bell_terminated),
-        }),
+        Ok(KittyOsc::Notification) => Some(Command { data, terminator }),
         _ => None,
     }
 }
@@ -740,7 +737,7 @@ mod tests {
     use crate::vt::parser::read_osc;
 
     fn chunk_of(data: &[u8]) -> Option<Chunk<'_>> {
-        from_osc(data, false).expect("99").chunk()
+        from_osc(data, Terminator::St).expect("99").chunk()
     }
 
     fn one_chunk(data: &[u8]) -> Chunk<'_> {
@@ -749,18 +746,18 @@ mod tests {
 
     #[test]
     fn numbers() {
-        let c = from_osc(b"99;;hi", true).unwrap();
+        let c = from_osc(b"99;;hi", Terminator::Bel).unwrap();
         assert_eq!(c.number(), 99);
         assert_eq!(Command::NUMBER, 99);
         assert_eq!(c.text(), b";hi");
         assert_eq!(c.data(), b"99;;hi");
         assert_eq!(c.terminator(), Terminator::Bel);
         for other in [&b"099;;hi"[..], b"98;;", b"", b"9"] {
-            assert_eq!(from_osc(other, false), None, "{other:?}");
+            assert_eq!(from_osc(other, Terminator::St), None, "{other:?}");
         }
         // `;` が無ければ読まない（`99;` は空の塊）
-        assert_eq!(from_osc(b"99", false).unwrap().chunk(), None);
-        assert!(from_osc(b"99;", false).unwrap().chunk().is_some());
+        assert_eq!(from_osc(b"99", Terminator::St).unwrap().chunk(), None);
+        assert!(from_osc(b"99;", Terminator::St).unwrap().chunk().is_some());
     }
 
     #[test]
@@ -924,8 +921,8 @@ mod tests {
     /// 通知の命令が、番号・本文・終端を保って届く。
     #[test]
     fn notification_osc_is_typed() {
-        let kinds = read_osc(b"\x1b]99;i=1;hi\x07", |d, bell| {
-            from_osc(d, bell).map(|c| (c.data().to_vec(), c.terminator() == Terminator::Bel))
+        let kinds = read_osc(b"\x1b]99;i=1;hi\x07", |d, terminator| {
+            from_osc(d, terminator).map(|c| (c.data().to_vec(), c.terminator() == Terminator::Bel))
         });
         assert_eq!(kinds, [Some((b"99;i=1;hi".to_vec(), true))]);
     }
