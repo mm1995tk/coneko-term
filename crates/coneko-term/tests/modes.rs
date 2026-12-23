@@ -1,13 +1,13 @@
 //! モードの切り替え（DECSET・DECRST・SM・RM・DECKPAM・DECKPNM）と、保存・復元（XTSAVE・XTRESTORE）のテスト。
 //!
 //! 端末にモードの命令を書き、[`Modes`] と画面のモード、モードで変わる動き（折り返し・挿入・代替画面・
-//! 原点モードでの位置・フォーカスの報告）を見る。命令の読み分けとモードの番号の表は本体のモードのファイル
+//! 原点モードでの位置・フォーカスとマウスの報告）を見る。命令の読み分けとモードの番号の表は本体のモードのファイル
 //! （`src/protocols/modes.rs`）の単体テストが確かめる。ここでは、番号の名前空間・印・中間バイト・
 //! 複数の指定といった境目の入力を、端末がどのモードに当てるかを見る。
 
 use coneko_term::{Modes, Terminal};
 
-use coneko_term::mouse::{MouseEncoding, MouseProtocol};
+use coneko_term::mouse::{MouseAction, MouseButton, MouseEncoding, MouseEvent, MouseProtocol};
 
 fn term(rows: usize, cols: usize) -> Terminal {
     Terminal::new(rows, cols)
@@ -231,6 +231,36 @@ fn mouse_encodings() {
         w(&mut t, &format!("\x1b[?{n}l"));
         assert_eq!(t.modes().mouse_encoding, MouseEncoding::Default);
     }
+}
+
+/// マウスの報告は、報告のモード（1003）と形（1006）に従って出口に入る。同じ位置の動きは続けて報告しない。
+/// 報告のモードを切ると、何も出さない。
+#[test]
+fn terminal_reports_through_the_output_and_skips_repeated_motion() {
+    use MouseAction::{Move, Press, Release};
+    use MouseButton::{Left, NoButton};
+    let ev = MouseEvent::new;
+    let mut t = term(5, 20);
+    assert!(!t.mouse_reporting());
+    assert!(!t.report_mouse(&ev(Left, Press, 0, 0)));
+    assert!(t.take_output().is_empty());
+    w(&mut t, "\x1b[?1003h\x1b[?1006h");
+    assert!(t.mouse_reporting());
+    assert!(t.report_mouse(&ev(Left, Press, 2, 3)));
+    assert_eq!(t.take_output(), b"\x1b[<0;3;4M");
+    assert!(t.report_mouse(&ev(NoButton, Move, 5, 5)));
+    assert!(!t.report_mouse(&ev(NoButton, Move, 5, 5)));
+    assert!(t.report_mouse(&ev(NoButton, Move, 6, 5)));
+    assert_eq!(t.take_output(), b"\x1b[<35;6;6M\x1b[<35;7;6M");
+    // 動き以外が挟まれば、同じ位置でももう一度報告する
+    assert!(t.report_mouse(&ev(Left, Release, 6, 5)));
+    assert!(t.report_mouse(&ev(NoButton, Move, 6, 5)));
+    t.take_output();
+    // 報告をやめると何も出ない
+    w(&mut t, "\x1b[?1003l");
+    assert!(!t.mouse_reporting());
+    assert!(!t.report_mouse(&ev(Left, Press, 0, 0)));
+    assert!(t.take_output().is_empty());
 }
 
 #[test]

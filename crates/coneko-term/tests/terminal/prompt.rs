@@ -117,3 +117,21 @@ fn reset_forgets_that_the_shell_is_taking_input() {
         assert!(!t.screen().row(0).is_input());
     }
 }
+
+/// リセットのあとは、シェルが `C` を出すことを忘れる。書き出しに `C` を出すシェルだという印（`133;C`）を
+/// 書かず、`A` を受けてもプロンプトの始まりの印を付けない。印が無いので、入力の行にカーソルがあっても、
+/// 幅を変えるとプロンプトの行を組み直す（印があれば、組み直さずに切り詰めて残す）。
+#[test]
+fn reset_forgets_that_the_shell_marks_output() {
+    for reset in [ris, Terminal::reset] {
+        let mut t = shell_state_after(reset);
+        w(&mut t, "\x1b]133;A\x07$ abcdefgh");
+        assert!(t.screen().row(0).is_input());
+        let s = String::from_utf8(t.serialize(0)).unwrap();
+        assert!(!s.contains("133;C"), "{s:?}");
+        t.resize(5, 5);
+        let row =
+            |y: usize| -> String { t.screen().row(y).cells().iter().map(|c| c.text()).collect() };
+        assert_eq!([row(0), row(1)], ["$ abc", "defgh"]);
+    }
+}

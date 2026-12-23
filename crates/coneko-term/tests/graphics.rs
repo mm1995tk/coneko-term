@@ -5,7 +5,7 @@
 //! 期待どおりになることを、目的ごとのファイルに分けて確かめる。
 //!
 //! - `transmit`: 転送・分割転送・形式・エラー応答
-//! - `place`: 配置のキー・寸法・カーソルの移動
+//! - `place`: 配置のキー・寸法・カーソルの移動、Unicode placeholder
 //! - `screen`: スクロール・行の挿入と削除・消去・代替画面・組み直しと配置
 //! - `delete`: 配置と画像の削除
 //! - `animation`: コマの転送・再生の制御・合成
@@ -13,8 +13,7 @@
 //! - `values`: 規格に無い数・数でない値の扱い
 //!
 //! 内部の `Graphics` と `MAX_VIRTUALS` に依存する仮の配置の数の上限は、`src/protocols/graphics.rs` の中のテストで行う。
-//! Unicode placeholder の検査は `src/protocols/graphics/placeholder.rs` に、画像の配置による行送りを
-//! 処理量の上限ごとに区切る検査は `src/terminal/pending.rs` の中のテストに置く。
+//! 画像の配置による行送りを処理量の上限ごとに区切る検査は `src/terminal/pending.rs` の中のテストに置く。
 
 use coneko_term::Terminal;
 

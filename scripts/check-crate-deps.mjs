@@ -43,7 +43,7 @@ const CORE = "crates/coneko-term";
 // （mayUse が "any" ならどれでもよい）。
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは、tests: true の規則のときだけ見る
-// （ほかの規則では、テストは端末を使ってよい）。testsMayUse に挙げた名前は、テストの中でだけ mayUse に足す。
+// （ほかの規則では、テストは端末を使ってよい）。
 // src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 5 つだけ）。
 // 依存の向きは support ← vt・screen ← protocols ← terminal。vt と screen は使い合わない。
 // protocols の中のプロトコルどうしは使い合わない（例外なし）。
@@ -59,15 +59,13 @@ const MODULE_RULES = [
   // プロトコル: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない。
   // crate::protocols は自分のプロトコルを指すときだけ使える（ほかのプロトコルを使わないことは、下の検査で見る）。
   // テストの中も見る。テストは自分の読み取りの関数（from_*）・書き出しの関数（write_*）・apply を直接呼び、
-  // 命令をまとめる所（crate::terminal::decode）などの端末の中身は使わない。ただし、根が公開する端末
-  // （crate::Terminal・crate::Event）を書き込みから動かすテストは、いまはまだプロトコルのファイルに残っているので許す
-  // （置き場所は未決。決まったら testsMayUse を消す）
+  // 命令をまとめる所（crate::terminal::decode）などの端末の中身も、根が公開する端末（crate::Terminal・crate::Event）も
+  // 使わない（端末を書き込みから動かすテストは、結合テスト（tests/）か、公開しないものを使うなら terminal の側に置く）
   {
     module: "protocols",
     mayUse: ["support", "vt", "screen", "protocols"],
     allowed: "support・vt・screen・protocols だけ",
     tests: true,
-    testsMayUse: ["Terminal", "Event"],
   },
   // 端末の本体: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ
   { module: "terminal", mayUse: "any" },
@@ -362,10 +360,7 @@ export function checkModules(root) {
     const allowed = rule.allowed;
     for (const file of rule.tests ? files : files.filter((f) => !testOnly.has(f))) {
       const stripped = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
-      const outside = blankTestModules(stripped);
-      const code = rule.tests ? stripped : outside;
-      // index の位置がテストの中か（#[cfg(test)] の mod の中か、#[cfg(test)] の mod で読み込むファイル）
-      const inTest = (index) => testOnly.has(file) || outside[index] !== code[index];
+      const code = rule.tests ? stripped : blankTestModules(stripped);
       const depth = moduleDepth(slash(path.relative(src, file)));
       const inline = inlineModules(code);
       for (const m of code.matchAll(/\bcrate::(\{|\w+)/g)) {
@@ -373,7 +368,7 @@ export function checkModules(root) {
           errors.push(
             `${where(file, code, m.index)}: crate::{...} でまとめて使っている（${rule.module} は ${allowed}を使う。crate::<モジュール>:: と書く）`,
           );
-        } else if (!rule.mayUse.includes(m[1]) && !(inTest(m.index) && (rule.testsMayUse ?? []).includes(m[1]))) {
+        } else if (!rule.mayUse.includes(m[1])) {
           errors.push(`${where(file, code, m.index)}: crate::${m[1]} を使っている（${rule.module} は ${allowed}を使う）`);
         }
       }

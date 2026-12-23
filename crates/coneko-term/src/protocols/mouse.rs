@@ -765,31 +765,6 @@ mod tests {
     }
 
     #[test]
-    fn terminal_reports_through_the_output_and_skips_repeated_motion() {
-        let mut t = crate::Terminal::new(5, 20);
-        assert!(!t.mouse_reporting());
-        assert!(!t.report_mouse(&ev(Left, Press, 0, 0)));
-        assert!(t.take_output().is_empty());
-        t.write(b"\x1b[?1003h\x1b[?1006h");
-        assert!(t.mouse_reporting());
-        assert!(t.report_mouse(&ev(Left, Press, 2, 3)));
-        assert_eq!(t.take_output(), b"\x1b[<0;3;4M");
-        assert!(t.report_mouse(&ev(NoButton, Move, 5, 5)));
-        assert!(!t.report_mouse(&ev(NoButton, Move, 5, 5)));
-        assert!(t.report_mouse(&ev(NoButton, Move, 6, 5)));
-        assert_eq!(t.take_output(), b"\x1b[<35;6;6M\x1b[<35;7;6M");
-        // 動き以外が挟まれば、同じ位置でももう一度報告する
-        assert!(t.report_mouse(&ev(Left, Release, 6, 5)));
-        assert!(t.report_mouse(&ev(NoButton, Move, 6, 5)));
-        t.take_output();
-        // 報告をやめると何も出ない
-        t.write(b"\x1b[?1003l");
-        assert!(!t.mouse_reporting());
-        assert!(!t.report_mouse(&ev(Left, Press, 0, 0)));
-        assert!(t.take_output().is_empty());
-    }
-
-    #[test]
     fn back_and_forward_buttons_set_bit_128() {
         assert_eq!(
             enc(P::Vt200, E::Sgr, ev(Back, Press, 0, 0)).unwrap(),

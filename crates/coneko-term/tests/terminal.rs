@@ -10,6 +10,8 @@
 //! - `edit`: 字と行の挿入・削除、スクロールとスクロール範囲、REP、DECALN
 //! - `sgr`: 文字装飾（SGR）
 //! - `osc`: OSC によるタイトルと、登録した OSC のイベント
+//! - `notification`: kitty の desktop notifications（OSC 99）の組み立て・イベント・上限・呼ぶ側の答え
+//! - `pointer_shape`: kitty の mouse pointer shapes（OSC 22）の積み重ねと問い合わせ
 //! - `invalid_input`: 未知のシーケンス・壊れた入力・極端な大きさ
 //! - `state`: 入力の分割・更新した行・RIS と `reset`・キーパッドのモード
 //! - `cursor_moves`: カーソルの移動と位置指定の引数の境目（省略・0・大きい値・行と列の順）
@@ -53,8 +55,12 @@ mod erase_to_scrollback;
 mod invalid_input;
 #[path = "terminal/multi_cursor.rs"]
 mod multi_cursor;
+#[path = "terminal/notification.rs"]
+mod notification;
 #[path = "terminal/osc.rs"]
 mod osc;
+#[path = "terminal/pointer_shape.rs"]
+mod pointer_shape;
 #[path = "terminal/program_status.rs"]
 mod program_status;
 #[path = "terminal/prompt.rs"]

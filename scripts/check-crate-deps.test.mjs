@@ -442,15 +442,22 @@ test("プロトコル → #[cfg(test)] の mod で読み込むファイルの中
   assertModuleFails(dir, `${CORE}/src/protocols/mouse/probe.rs:`, "crate::terminal を使っている");
 });
 
-// 根が公開する端末（crate::Terminal・crate::Event）を書き込みから動かすテストは、置き場所が決まるまで許す
-test("プロトコル → #[cfg(test)] の mod の中の crate::Terminal・crate::Event は通る", () => {
+// 根が公開する端末（crate::Terminal・crate::Event）を書き込みから動かすテストは、プロトコルのテストに置かない
+// （結合テスト（tests/）に置く）
+test("プロトコル → #[cfg(test)] の mod の中の crate::Terminal は失敗する", () => {
   const dir = workspace();
   appendCore(
     dir,
     "src/protocols/mouse.rs",
-    "\n#[cfg(test)]\nmod more_tests {\n    use crate::Event as _Event;\n    fn f() {\n        let _ = crate::Terminal::new(1, 1);\n    }\n}\n",
+    "\n#[cfg(test)]\nmod more_tests {\n    fn f() {\n        let _ = crate::Terminal::new(1, 1);\n    }\n}\n",
   );
-  assertPasses(dir);
+  assertModuleFails(dir, `${CORE}/src/protocols/mouse.rs:`, "crate::Terminal を使っている（protocols は support・vt・screen・protocols だけを使う）");
+});
+
+test("プロトコル → #[cfg(test)] の mod の中の crate::Event は失敗する", () => {
+  const dir = workspace();
+  appendCore(dir, "src/protocols/mouse.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::Event as _Event;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/mouse.rs:`, "crate::Event を使っている");
 });
 
 test("プロトコル → テストの外の crate::Terminal は失敗する", () => {
