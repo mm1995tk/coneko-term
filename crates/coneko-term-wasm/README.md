@@ -24,13 +24,22 @@ sources directly. Generated files are overwritten on the next build.
 
 - Keep terminal behavior in the Rust core and Canvas drawing in
   [the renderer](../../src/renderer.ts).
-- The bindings follow the feature layout of the Rust core. Put a method of
-  `WasmTerminal` in the module of its feature under
-  [src/terminal/](src/terminal.rs) (for example, keys in
-  `src/terminal/input/key_report.rs`). Host events are in
-  [src/event.rs](src/event.rs).
-- Keep the cell layout in [the row export](src/terminal/rows.rs) and
-  `src/terminal.ts` in sync. `cells_ptr()` points to a reusable row buffer
-  in WASM memory. Copy any data you need to keep before reading another row.
+- The bindings follow the feature layout of the Rust core, one file per
+  feature. [src/terminal.rs](src/terminal.rs) holds the `WasmTerminal`
+  state and the basic methods, and [src/event.rs](src/event.rs) holds
+  `WasmEvent` and the event kinds. A feature file (for example
+  [src/clipboard.rs](src/clipboard.rs)) holds both the `WasmTerminal`
+  methods of the feature and the `WasmEvent` methods that read its events.
+- When you add or change a code that TypeScript passes in or reads back
+  (an event kind, a key, a mouse button, a cursor shape and so on), make it
+  a `#[wasm_bindgen]` enum. TypeScript imports the enum from the generated
+  `src/wasm/` module, so the numbers are written only in Rust. The codes of
+  drag and drop, file transfer, selection, notifications and the clipboard
+  location are still plain numbers.
+- Keep the cell layout in [the row export](src/rows.rs) and
+  [`src/rows.ts`](../../src/rows.ts) in sync. The layout stays plain
+  numbers, because TypeScript reads it straight from WASM memory.
+  `cells_ptr()` points to a reusable row buffer in WASM memory. Copy any
+  data you need to keep before reading another row.
 - Match the `wasm-bindgen` version in [Cargo.toml](Cargo.toml) to the
   `wasm-bindgen-cli` version in the Nix shell. A mismatch can stop the build.

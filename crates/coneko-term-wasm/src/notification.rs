@@ -1,24 +1,34 @@
-//! 通知（OSC 99）のイベントの中身の読み出し。
+//! 通知（OSC 99）。通知のイベントの中身の読み出しと、ホストからの答え。
 
-use coneko_term::notification::{Notification, When};
+use coneko_term::notification::{Notification, NotificationSupport, When};
+use coneko_term::Event;
 use wasm_bindgen::prelude::*;
 
-use super::WasmEvent;
+use crate::{WasmEvent, WasmTerminal};
 
 impl WasmEvent {
     fn with_notification<T: Default>(&self, f: impl FnOnce(&Notification) -> T) -> T {
-        self.notification.as_ref().map(f).unwrap_or_default()
+        match &self.event {
+            Event::Notification(n) => f(n),
+            _ => T::default(),
+        }
     }
 }
 
 #[wasm_bindgen]
 impl WasmEvent {
-    /// 通知の `i=`（無ければ空）。種類が 4 のとき。以降の `notification_*` も同じ。
+    /// 通知の `i=`（無ければ空）。種類が `Notification`・`NotificationClose`・`NotificationQuery`・`NotificationAlive` のとき。
     #[wasm_bindgen(getter)]
     pub fn notification_id(&self) -> String {
-        self.with_notification(|n| n.id.clone())
+        match &self.event {
+            Event::Notification(n) => n.id.clone(),
+            Event::NotificationClose { id }
+            | Event::NotificationQuery { id }
+            | Event::NotificationAlive { id } => id.clone(),
+            _ => String::new(),
+        }
     }
-    /// 通知の題名。
+    /// 通知の題名。種類が `Notification` のとき。以降の `notification_*` も同じ。
     #[wasm_bindgen(getter)]
     pub fn notification_title(&self) -> String {
         self.with_notification(|n| n.title.clone())
@@ -60,19 +70,17 @@ impl WasmEvent {
     /// アプリケーションの名前（`f`）。無ければ `undefined`。
     #[wasm_bindgen(getter)]
     pub fn notification_app_name(&self) -> Option<String> {
-        self.notification.as_ref().and_then(|n| n.app_name.clone())
+        self.with_notification(|n| n.app_name.clone())
     }
     /// 音（`s`）。無ければ `undefined`。
     #[wasm_bindgen(getter)]
     pub fn notification_sound(&self) -> Option<String> {
-        self.notification.as_ref().and_then(|n| n.sound.clone())
+        self.with_notification(|n| n.sound.clone())
     }
     /// アイコンの画像の ID（`g`）。無ければ `undefined`。
     #[wasm_bindgen(getter)]
     pub fn notification_icon_cache_id(&self) -> Option<String> {
-        self.notification
-            .as_ref()
-            .and_then(|n| n.icon_cache_id.clone())
+        self.with_notification(|n| n.icon_cache_id.clone())
     }
     /// 通知の種類（`t`）。
     #[wasm_bindgen(getter)]
@@ -88,5 +96,53 @@ impl WasmEvent {
     #[wasm_bindgen(getter)]
     pub fn notification_buttons(&self) -> Vec<String> {
         self.with_notification(|n| n.buttons.clone())
+    }
+}
+
+#[wasm_bindgen]
+impl WasmTerminal {
+    /// 通知が押されたことを返す。`button` は 0 なら通知そのもの、1 以上ならボタンの番号。
+    pub fn notification_activated(&mut self, id: &str, button: u32) {
+        self.term
+            .notification_activated(id, (button > 0).then_some(button));
+    }
+
+    /// 通知が閉じられたことを返す。
+    pub fn notification_closed(&mut self, id: &str) {
+        self.term.notification_closed(id);
+    }
+
+    /// `p=?` の問い合わせ（種類が `NotificationQuery` のイベント）に答える。
+    #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
+    pub fn notification_query_reply(
+        &mut self,
+        id: &str,
+        actions: Vec<String>,
+        when: Vec<String>,
+        payloads: Vec<String>,
+        urgencies: Vec<u8>,
+        close_report: bool,
+        timeout: bool,
+        sounds: Vec<String>,
+        types: Vec<String>,
+    ) {
+        self.term.notification_query_reply(
+            id,
+            &NotificationSupport {
+                actions,
+                when,
+                payloads,
+                urgencies,
+                close_report,
+                timeout,
+                sounds,
+                types,
+            },
+        );
+    }
+
+    /// `p=alive` の問い合わせ（種類が `NotificationAlive` のイベント）に答える。
+    pub fn notification_alive_reply(&mut self, id: &str, ids: Vec<String>) {
+        self.term.notification_alive_reply(id, &ids);
     }
 }

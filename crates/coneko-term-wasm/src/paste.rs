@@ -1,11 +1,8 @@
-//! 入力。貼り付け。キーとマウスは子モジュールが持つ。
-
-mod key_report;
-mod mouse_report;
+//! 貼り付け。
 
 use wasm_bindgen::prelude::*;
 
-use super::WasmTerminal;
+use crate::WasmTerminal;
 
 #[wasm_bindgen]
 impl WasmTerminal {

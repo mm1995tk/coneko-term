@@ -140,7 +140,8 @@ pub enum FileTransferError {
 }
 
 impl FileTransferError {
-    fn code(self) -> &'static str {
+    /// 誤りの名前（`EPERM` など）。
+    pub fn code(self) -> &'static str {
         match self {
             FileTransferError::Eperm => "EPERM",
             FileTransferError::Enoent => "ENOENT",
@@ -153,6 +154,24 @@ impl FileTransferError {
             FileTransferError::Efbig => "EFBIG",
             FileTransferError::Enospc => "ENOSPC",
         }
+    }
+
+    /// 名前（[`FileTransferError::code`] の値）に当たるエラー。知らない名前なら `None`。
+    pub fn from_code(code: &str) -> Option<FileTransferError> {
+        [
+            FileTransferError::Eperm,
+            FileTransferError::Enoent,
+            FileTransferError::Eexist,
+            FileTransferError::Eisdir,
+            FileTransferError::Enotdir,
+            FileTransferError::Eacces,
+            FileTransferError::Einval,
+            FileTransferError::Eio,
+            FileTransferError::Efbig,
+            FileTransferError::Enospc,
+        ]
+        .into_iter()
+        .find(|e| e.code() == code)
     }
 }
 
@@ -1218,5 +1237,19 @@ mod tests {
         };
         assert!(ok(&ft, "s0"));
         assert!(!ok(&ft, "s1"));
+    }
+
+    #[test]
+    fn error_codes() {
+        assert_eq!(FileTransferError::Enospc.code(), "ENOSPC");
+        assert_eq!(
+            FileTransferError::from_code("ENOSPC"),
+            Some(FileTransferError::Enospc)
+        );
+        assert_eq!(
+            FileTransferError::from_code("EISDIR"),
+            Some(FileTransferError::Eisdir)
+        );
+        assert_eq!(FileTransferError::from_code("EBUSY"), None);
     }
 }

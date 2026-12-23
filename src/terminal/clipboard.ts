@@ -51,13 +51,10 @@ export type ClipboardWriteStatus =
 /** 読み取りを断る・失敗を知らせる答え。 */
 export type ClipboardReadError = "ENOSYS" | "EPERM" | "EBUSY";
 
-/** wasm の書き込みのイベントを、頼みにする。`id` は読んだイベントのデータ。 */
-export function clipboardWriteRequestOf(
-  ev: WasmEvent,
-  id: string,
-): ClipboardWriteRequest {
+/** wasm の書き込みのイベントを、頼みにする。 */
+export function clipboardWriteRequestOf(ev: WasmEvent): ClipboardWriteRequest {
   return {
-    id,
+    id: ev.clipboard_id,
     location: clipboardLocationOf(ev.clipboard_location),
     items: ev.clipboard_mimes.map((mime, i) => ({
       mime,
@@ -66,13 +63,10 @@ export function clipboardWriteRequestOf(
   };
 }
 
-/** wasm の読み取りのイベントを、頼みにする。`id` は読んだイベントのデータ。 */
-export function clipboardReadRequestOf(
-  ev: WasmEvent,
-  id: string,
-): ClipboardReadRequest {
+/** wasm の読み取りのイベントを、頼みにする。 */
+export function clipboardReadRequestOf(ev: WasmEvent): ClipboardReadRequest {
   return {
-    id,
+    id: ev.clipboard_id,
     location: clipboardLocationOf(ev.clipboard_location),
     list: ev.clipboard_list,
     mimes: ev.clipboard_mimes,

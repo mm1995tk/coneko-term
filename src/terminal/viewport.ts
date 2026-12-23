@@ -38,10 +38,6 @@ const WHEEL_GESTURE_GAP_MS = 150;
 const WHEEL_SWITCH_RATIO = 2;
 /** 「反対の軸がはっきり大きい」イベントがこの回数続けて来たら、軸を切り替える。 */
 const WHEEL_SWITCH_COUNT = 3;
-/** `wheel_action`・`report_wheel`（Rust 本体の `WheelAction`）の番号: 端末もホストも扱わない。 */
-export const WHEEL_NONE = 0;
-/** 同じく: 履歴の表示位置をホストが動かす（主画面で、マウスの報告が無効な縦の操作）。 */
-export const WHEEL_SCROLLBACK = 3;
 
 /** 一続きの動き（トラックパッドの 1 回の指の動きと、その慣性）。 */
 export interface WheelGesture {

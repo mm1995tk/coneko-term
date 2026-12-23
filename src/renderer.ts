@@ -21,7 +21,8 @@ import {
   type ImagePlacement,
   type ImageSource,
 } from "./images.js";
-import { resolveColor, type Palette } from "./palette.js";
+import { colorKind, resolveColor, type Palette } from "./palette.js";
+import { WasmColorKind } from "./wasm/coneko_term_wasm.js";
 
 /** カーソルが点滅する間隔（ミリ秒）。xterm.js 6.0.0 と同じ。 */
 const BLINK_MS = 600;
@@ -226,15 +227,17 @@ function extraBlockColors(
 ): [string, string] {
   const textWord = extraColors[0];
   const cursorWord = extraColors[1];
-  const cursorKind = cursorWord >>> 24;
-  const textKind = textWord >>> 24;
+  const cursorKind = colorKind(cursorWord);
+  const textKind = colorKind(textWord);
   // カーソルの色が反転のときは、字の色の指定を使わない
-  if (cursorKind === 3) return [bg, fg];
+  if (cursorKind === WasmColorKind.Special) return [bg, fg];
   const cursorBg =
-    cursorKind === 0 ? palette.cursor : resolveColor(palette, cursorWord, true);
+    cursorKind === WasmColorKind.Default
+      ? palette.cursor
+      : resolveColor(palette, cursorWord, true);
   let text = palette.cursorText;
-  if (textKind === 3) text = bg;
-  else if (textKind !== 0) text = resolveColor(palette, textWord, false);
+  if (textKind === WasmColorKind.Special) text = bg;
+  else if (textKind !== WasmColorKind.Default) text = resolveColor(palette, textWord, false);
   return [text, cursorBg];
 }
 
@@ -652,11 +655,11 @@ export function createCanvasRenderer(
   ): void => {
     const { palette } = options;
     const word = extraColors[1];
-    const kind = word >>> 24;
+    const kind = colorKind(word);
     const color =
-      kind === 0
+      kind === WasmColorKind.Default
         ? palette.cursor
-        : kind === 3
+        : kind === WasmColorKind.Special
           ? (colors[e.x]?.fg ?? palette.cursor)
           : resolveColor(palette, word, true);
     const width = Math.max(1, cells[e.x * CELL_STRIDE + 1] || 1);
@@ -790,7 +793,10 @@ export function createCanvasRenderer(
       const spanW = width * cellW;
       if (ul !== 0) {
         const word = cells[o + 5];
-        const color = word >>> 24 === 0 ? fg : resolveColor(options.palette, word, false);
+        const color =
+          colorKind(word) === WasmColorKind.Default
+            ? fg
+            : resolveColor(options.palette, word, false);
         drawUnderline(ul, color, left, top, spanW);
       }
       if (strike) {
@@ -831,8 +837,12 @@ export function createCanvasRenderer(
     ctx.clip();
     ctx.font = font(false, false, k);
     ctx.fillStyle = fill;
-    const align = (a: number, space: number, size: number): number =>
-      a === 1 ? space - size : a === 2 ? (space - size) / 2 : 0;
+    const align = (
+      a: SizedInfo["vertical"] | SizedInfo["horizontal"],
+      space: number,
+      size: number,
+    ): number =>
+      a === "bottom" || a === "right" ? space - size : a === "center" ? (space - size) / 2 : 0;
     const textW = ctx.measureText(info.text).width;
     const x0 = left + (frac < 1 ? align(info.horizontal, blockW, textW) : 0);
     const y0 = blockTop + (frac < 1 ? align(info.vertical, blockH, cellH * k) : 0);
