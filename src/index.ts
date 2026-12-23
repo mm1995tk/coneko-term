@@ -38,7 +38,7 @@ export {
   CLUSTER_FLAG,
   type RowView,
   type SizedInfo,
-} from "./terminal/rows.js";
+} from "./rows.js";
 
 export { type Theme } from "./terminal/theme.js";
 

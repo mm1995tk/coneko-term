@@ -12,7 +12,7 @@ import {
 } from "./key-event.js";
 
 /** 位置と大きさを決めるのに使う `style` の部分。 */
-export interface StyleLike {
+interface StyleLike {
   left: string;
   top: string;
   width: string;
@@ -23,7 +23,7 @@ export interface StyleLike {
 }
 
 /** 見えない `textarea` のうち、ここで使う部分。 */
-export interface TextareaLike {
+interface TextareaLike {
   value: string;
   readonly style: StyleLike;
   /** あれば、`nudge` で選択範囲を動かすのに使う（値の終わりの後ろへ動かし、値の終わりへ戻す）。 */
@@ -123,7 +123,7 @@ export function compositionEnd(c: Composition): void {
  * キーが押されたとき、変換のためのキーなら `false`（呼ぶ側は何もしない）、
  * 普通のキーなら `true`。変換の途中で普通のキーが来たら、先に変換を確定する。
  */
-export function compositionKeyDown(
+function compositionKeyDown(
   c: Composition,
   ev: Pick<KeyEventLike, "keyCode">,
 ): boolean {

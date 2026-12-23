@@ -2,7 +2,7 @@
 
 [README](../README.ja.md) · [English](migration.md)
 
-v0.3 から上げるときは、このページの終わりのほうの [v0.3 から v0.4 への移行](#v03-から-v04-への移行) を、v0.4 から上げるときは最後の [v0.4 から次の版への移行](#v04-から次の版への移行) を見てください。
+v0.3 から上げるときは、このページの終わりのほうの [v0.3 から v0.4 への移行](#v03-から-v04-への移行) を、v0.4 から上げるときは [v0.4 から v0.5 への移行](#v04-から-v05-への移行) を、v0.5 から上げるときは最後の [v0.5 から次の版への移行](#v05-から次の版への移行) を見てください。
 
 v0.2.5（コミット `6989d99`）より後の main で、Rust の crate `coneko-term` と npm のパッケージ `coneko-term` の公開 API を変えました。入力（キー・貼り付け・ホイール）、256 色の表、URL、選択、未処理の要求への既定の応答を Rust 本体に移し、ブラウザーとネイティブのアプリが同じ結果を得られるようにしたためです。端末が PTY とやり取りするバイト列と画面の内容は変えていません。
 
@@ -202,11 +202,11 @@ crate `coneko-term-codec`（端末のバイト列と型付きの命令の変換�
 
 kisui-terminal は `coneko-term` だけに依存しているので、版を上げ（`coneko-term = "0.4"`）、使っているもののパスを上の表のとおりに直します（たとえば `coneko_term::selection` を `coneko_term::screen::selection` に）。
 
-## v0.4 から次の版への移行
+## v0.4 から v0.5 への移行
 
-次の版（まだ公開していません）で変わるのは npm パッケージだけです。ターミナルは `new Terminal(options)` ではなく `createTerminal(options)` で作り、ターミナルから読むものは関数になりました（[ターミナルの作り方](#ターミナルの作り方)）。描画と入力の部品として公開するのはターミナルだけになり、ターミナルを作っている部品（canvas の描画・色の表・画像の入れ物・キーと IME の受け取り）は内部のものになりました。内部のものは、どの版でも変わることがあります。ターミナル・`init`・`version`・`proposeDimensions`・`keyEventFromDom` と、その設定・戻り値・イベントの型だけを使っているなら、変えるところは [ターミナルの作り方](#ターミナルの作り方) のものだけです。
+v0.5 で変わるのは npm パッケージだけです。ターミナルは `new Terminal(options)` ではなく `createTerminal(options)` で作り、ターミナルから読むものは関数になりました（[ターミナルの作り方](#ターミナルの作り方)）。描画と入力の部品として公開するのはターミナルだけになり、ターミナルを作っている部品（canvas の描画・色の表・画像の入れ物・キーと IME の受け取り）は内部のものになりました。内部のものは、どの版でも変わることがあります。ターミナル・`init`・`version`・`proposeDimensions`・`keyEventFromDom` と、その設定・戻り値・イベントの型だけを使っているなら、変えるところは [ターミナルの作り方](#ターミナルの作り方) のものだけです。
 
-| v0.4 | 次の版 |
+| v0.4 | v0.5 |
 | --- | --- |
 | `CanvasRenderer`・`RenderSource`・`RenderOptions`・`RenderEnv`・`browserEnv` | `term.open(host)`。ターミナルが canvas を作って描きます |
 | `Palette`・`themePalette` | 色は `createTerminal({ ... })` の `theme` に渡します。ターミナルは 256 色の表を Rust の本体から受け取り、OSC 4・OSC 104 にも従います |
@@ -231,7 +231,7 @@ const term = createTerminal({ cols: 80, rows: 24 });
 console.log(term.cols(), term.cursor().x);
 ```
 
-| v0.4 | 次の版 |
+| v0.4 | v0.5 |
 | --- | --- |
 | `new Terminal(options)` | `createTerminal(options)` |
 | `term.cols`・`term.rows`・`term.scrollbackLength` | `term.cols()`・`term.rows()`・`term.scrollbackLength()` |
@@ -247,3 +247,19 @@ console.log(term.cols(), term.cursor().x);
 | `term.underlineUrls = on` | `term.setUnderlineUrls(on)` |
 
 `term.options` はプロパティのままです。ほかのメンバーは、名前も引数も変わりません。
+
+## v0.5 から次の版への移行
+
+次の版（まだ公開していません）で変わるのは npm パッケージだけです。ターミナルの描画だけが読むメンバーを、ターミナルから外しました。描画はパッケージの中でそれを読むので、代わりのものはありません。
+
+| `Terminal` から外したもの | 何に使っていたか |
+| --- | --- |
+| `readViewportRow(y)` | 表示位置を考えた、見えている行のセル |
+| `selectionSpan(y)`・`urlSpans(y)` | 選択と、マウスを乗せている URL の、塗る列 |
+| `readExtraCursors()`・`readExtraCursorColors()` | 本体が渡す形のままの、追加のカーソル |
+| `imageSerials()`・`imageInfo(id)`・`imageData(id)` | 描画が読み解く画像 |
+| `animationInfo(id)`・`animationStep(id)`・`frameOp(id, index)`・`frameOpData(id, index)` | 描画が作るアニメーションのコマ |
+
+描かずに画面を読むときは、`term.takeDirtyRows()`・`term.readRow(y)`・`term.readScrollbackRow(i)`・`term.getRowText(y)`・`term.readPlacements()` を使います（どれも変わっていません）。追加のカーソルは `term.extraCursors()`（主のカーソルに従う形は、いまの主の形にしてあります）、選択と URL は `term.getSelectionRange()` と `term.getVisibleUrls()` で読めます。ほかの公開のものと、PTY とやり取りするバイト列は変わりません。
+
+kisui-terminal は、外したもののどれも使っていません。

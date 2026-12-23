@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import { createTerminal, init, type Terminal } from "../dist/index.js";
+import { renderSource, stateOf } from "../dist/terminal.js";
+
+/** 描画が読むもの（内部。`open` が描画に渡すのと同じ）。 */
+const source = (t: Terminal) => renderSource(stateOf(t));
 
 before(async () => {
   await init(
@@ -613,7 +617,7 @@ test("selection: resizing back to the old size does not bring the selection back
   assert.equal(t.hasSelection(), false);
   assert.equal(t.getSelectionRange(), undefined);
   assert.equal(t.getSelection(), "");
-  assert.equal(t.selectionSpan(0), undefined);
+  assert.equal(source(t).selectionSpan(0), undefined);
   assert.equal(changes, 2);
   await write(t, "!");
   assert.equal(t.hasSelection(), false);
@@ -672,11 +676,11 @@ test("selection: selectionSpan gives the columns to paint on each visible row", 
   const t = createTerminal({ cols: 10, rows: 3 });
   await write(t, "one\r\ntwo\r\nthree");
   drag(t, 1, 0, 2, 2);
-  assert.deepEqual(t.selectionSpan(0), [1, 10]);
-  assert.deepEqual(t.selectionSpan(1), [0, 10]);
-  assert.deepEqual(t.selectionSpan(2), [0, 3]);
+  assert.deepEqual(source(t).selectionSpan(0), [1, 10]);
+  assert.deepEqual(source(t).selectionSpan(1), [0, 10]);
+  assert.deepEqual(source(t).selectionSpan(2), [0, 3]);
   t.clearSelection();
-  assert.equal(t.selectionSpan(0), undefined);
+  assert.equal(source(t).selectionSpan(0), undefined);
   t.dispose();
 });
 

@@ -12,8 +12,8 @@ export interface Palette {
 }
 
 /**
- * 色の表を作る。`ansi` は 256 色すべて（パレットの 0〜255 番の CSS の色）。テーマの 16 色から作るときは
- * `themePalette(ansi16)` を通す。256 個でなければ例外。`cursorText` を省いたら背景の色。
+ * 色の表を作る。`ansi` は 256 色すべて（パレットの 0〜255 番の CSS の色。テーマの 16 色からは Rust の本体が
+ * 作る）。256 個でなければ例外。`cursorText` を省いたら背景の色。
  */
 export function createPalette(
   ansi: readonly string[],
@@ -25,7 +25,7 @@ export function createPalette(
 ): Palette {
   if (ansi.length !== 256) {
     throw new Error(
-      `coneko-term: Palette needs all 256 colors, got ${ansi.length} (build them from the 16 theme colors with themePalette())`,
+      `coneko-term: Palette needs all 256 colors, got ${ansi.length}`,
     );
   }
   return {

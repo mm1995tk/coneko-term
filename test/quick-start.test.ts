@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { createTerminal, init, type KeyEvent } from "../dist/index.js";
-import { themePalette } from "../dist/color.js";
+import { renderOptions, stateOf } from "../dist/terminal.js";
 
 const dec = new TextDecoder();
 
@@ -47,7 +47,7 @@ test("init, then input goes out through onData and output shows on the screen", 
   );
   assert.equal(term.getRowText(0).trimEnd(), "Hello, coneko-term!");
 
-  // 描画に使う 256 色の表（内部の `themePalette`）も、`init()` の後に作れる。
-  assert.equal(themePalette().length, 256);
+  // 描画に使う 256 色の表（内部）も、`init()` の後に本体から受け取れている。
+  assert.equal(renderOptions(stateOf(term)).palette.ansi.length, 256);
   term.dispose();
 });

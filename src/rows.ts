@@ -1,20 +1,26 @@
-import type { WasmTerminal } from "../wasm/coneko_term_wasm.js";
-import { getMemory } from "../memory.js";
+import type { WasmTerminal } from "./wasm/coneko_term_wasm.js";
+import { getMemory } from "./memory.js";
 
-/** セル 1 つが使う `u32` の数。`RowView.cells` の並びは README を参照。 */
+/** セル 1 つが使う `u32` の数。`RowView.cells` の並びは `RowView` を参照。 */
 export const CELL_STRIDE = 7;
 
 /** セルの字（並びの 0 番目）にこのビットが立っていたら、残りのビットが `RowView.cluster` の番号。 */
 export const CLUSTER_FLAG = 0x8000_0000;
 
 /**
- * 1 行ぶんのセル。`cells` は WASM のメモリの上の見え方で、次に `readRow` などを呼ぶか
- * 書き込みで画面が変わるまでしか使えない。行を読む呼び出しは、`urlSpans` のように
- * 内部で別の行を読むものも含む（読むたびに同じバッファを上書きする）。セルの並びは `CELL_STRIDE` 個ずつ:
- * 字、幅、前景色、背景色、属性と下線の形、下線の色、複数のセルにまたがる字の印。
- * 複数のセルにまたがる字のセルは、字が 0、幅が 1。印は、下位 16 ビットが `sized` の番号 + 1
- * （0 ならそうではない）、ビット 16 から 23 が四角の左上から右へ何セル目か、ビット 24 から 31 が
- * 下へ何セル目か。
+ * 1 行ぶんのセル。`cells` は WASM のメモリの上の見え方で、次に行を読む（`readRow`・`readScrollbackRow`・
+ * `getRowText`）か、書き込みで画面が変わるまでしか使えない（読むたびに同じバッファを上書きする）。
+ * セルの並びは `CELL_STRIDE` 個ずつで、セルの中は次の順:
+ *
+ * 0. 字。0 は空、`CLUSTER_FLAG` つきは `cluster(番号)`、それ以外は Unicode のコードポイント。
+ * 1. 字が使うセルの数（全角の右半分は 0）。
+ * 2. 前景色。3. 背景色。色は上位 8 ビットが種類（0 既定、1 パレット、2 RGB）、下位 24 ビットが値。
+ * 4. ビット 0 から 6 が属性（太字、薄字、斜体、点滅、反転、不可視、取り消し線）、ビット 8 から 10 が
+ *    下線の形（0 なし、1 1 本、2 2 本、3 波、4 点、5 破）。
+ * 5. 下線の色（色の書き方は前景色と同じ。種類が 0 なら字の色）。
+ * 6. 複数のセルにまたがる字（OSC 66）の印。下位 16 ビットが `sized` の番号 + 1（0 ならそうではない）、
+ *    ビット 16 から 23 が四角の左上から右へ何セル目か、ビット 24 から 31 が下へ何セル目か。
+ *    この字のセルは、字が 0、幅が 1。
  */
 export interface RowView {
   /** セルの数。 */

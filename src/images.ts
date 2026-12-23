@@ -1,5 +1,3 @@
-import { clone, compose, fromRaw, solid, type Pixels } from "./animation.js";
-
 /** `WasmTerminal.placements` の 1 つの配置が使う数。並びは `ImagePlacement` の順。 */
 export const PLACEMENT_STRIDE = 16;
 
@@ -67,6 +65,103 @@ export interface DrawableImage {
   readonly width: number;
   readonly height: number;
   close?(): void;
+}
+
+/** 画素の並び（RGBA、1 画素 4 バイト、まっすぐなアルファ）とその大きさ。 */
+interface Pixels {
+  rgba: Uint8ClampedArray;
+  width: number;
+  height: number;
+}
+
+/** 1 色（0xRRGGBBAA）で塗った画素の並び。 */
+function solid(width: number, height: number, color: number): Pixels {
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  const r = (color >>> 24) & 0xff;
+  const g = (color >>> 16) & 0xff;
+  const b = (color >>> 8) & 0xff;
+  const a = color & 0xff;
+  if (r || g || b || a) {
+    for (let i = 0; i < rgba.length; i += 4) {
+      rgba[i] = r;
+      rgba[i + 1] = g;
+      rgba[i + 2] = b;
+      rgba[i + 3] = a;
+    }
+  }
+  return { rgba, width, height };
+}
+
+/**
+ * `src` の四角（`sx`, `sy` から幅 `w`・高さ `h`）を、`dst` の `dx`, `dy` へ重ねる。
+ * `overwrite` なら置き換え、そうでなければアルファ合成（`src` が上）。どちらかの画素の外に
+ * はみ出す分は切る。
+ */
+function compose(
+  dst: Pixels,
+  src: Pixels,
+  sx: number,
+  sy: number,
+  dx: number,
+  dy: number,
+  w: number,
+  h: number,
+  overwrite: boolean,
+): void {
+  // はみ出す分を切る
+  const w2 = Math.min(w, src.width - sx, dst.width - dx);
+  const h2 = Math.min(h, src.height - sy, dst.height - dy);
+  for (let y = 0; y < h2; y++) {
+    let s = ((sy + y) * src.width + sx) * 4;
+    let d = ((dy + y) * dst.width + dx) * 4;
+    for (let x = 0; x < w2; x++, s += 4, d += 4) {
+      const sa = src.rgba[s + 3];
+      if (overwrite || sa === 255) {
+        dst.rgba[d] = src.rgba[s];
+        dst.rgba[d + 1] = src.rgba[s + 1];
+        dst.rgba[d + 2] = src.rgba[s + 2];
+        dst.rgba[d + 3] = sa;
+        continue;
+      }
+      if (sa === 0) continue;
+      const da = dst.rgba[d + 3];
+      // 上に重ねる（over）: 出力のアルファ = sa + da * (1 - sa)
+      const wd = (da * (255 - sa)) / 255;
+      const oa = sa + wd;
+      for (let c = 0; c < 3; c++) {
+        dst.rgba[d + c] = (src.rgba[s + c] * sa + dst.rgba[d + c] * wd) / oa;
+      }
+      dst.rgba[d + 3] = oa;
+    }
+  }
+}
+
+/** 画素の並びの写し。 */
+function clone(p: Pixels): Pixels {
+  return { rgba: p.rgba.slice(), width: p.width, height: p.height };
+}
+
+/** 生の RGB（1 画素 3 バイト）か RGBA（4 バイト）から、RGBA の画素の並びを作る。長さが合わなければ `undefined`。 */
+function fromRaw(
+  bytes: Uint8Array,
+  bpp: 3 | 4,
+  width: number,
+  height: number,
+): Pixels | undefined {
+  if (!(width > 0) || !(height > 0) || bytes.length !== width * height * bpp) {
+    return undefined;
+  }
+  if (bpp === 4) {
+    return { rgba: new Uint8ClampedArray(bytes), width, height };
+  }
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0, j = 0; i < bytes.length; i += 3, j += 4) {
+    rgba[j] = bytes[i];
+    rgba[j + 1] = bytes[i + 1];
+    rgba[j + 2] = bytes[i + 2];
+    rgba[j + 3] = 255;
+  }
+  return { rgba, width, height };
 }
 
 /** 圧縮した PNG（`o=z` の `f=100`）を戻すときの大きさの上限（バイト）。 */
@@ -204,7 +299,7 @@ export const browserImageDecoder: ImageDecoder = {
   },
 };
 
-/** `ImageCache` が `Terminal` から読むもの。 */
+/** `ImageCache` がターミナルから読むもの。 */
 export interface ImageSource {
   /** 持っている画像の `[ID, 通し番号]` の並び。 */
   imageSerials(): ArrayLike<number>;
@@ -213,13 +308,13 @@ export interface ImageSource {
   /** 画像のバイト列（圧縮も PNG もそのまま）。 */
   imageData(id: number): Uint8Array;
   /** アニメーションの状態 `[コマの数, いまのコマ, 再生の状態（1 止まる、2・3 回す）, いまのコマの表示時間（ミリ秒）, 操作の数]`。無ければ空。 */
-  animationInfo?(id: number): ArrayLike<number>;
+  animationInfo(id: number): ArrayLike<number>;
   /** いまのコマの表示時間が過ぎたと知らせる。次のコマへ進んだら `true`。 */
-  animationStep?(id: number): boolean;
+  animationStep(id: number): boolean;
   /** コマを作る `index` 番目の操作（`WasmTerminal.frame_op` の並び）。 */
-  frameOp?(id: number, index: number): ArrayLike<number>;
+  frameOp(id: number, index: number): ArrayLike<number>;
   /** 操作のバイト列。 */
-  frameOpData?(id: number, index: number): Uint8Array;
+  frameOpData(id: number, index: number): Uint8Array;
 }
 
 /** アニメーションする画像の、コマごとの画素と、見せるコマの絵。 */
@@ -505,8 +600,8 @@ export function syncImageCache(c: ImageCache): void {
 
 /** 画像 `id` の、コマを足してあれば、その状態。 */
 function animationOf(c: ImageCache, id: number): ArrayLike<number> | undefined {
-  const info = c.source.animationInfo?.(id);
-  return info && info.length >= 5 && info[4] > 0 ? info : undefined;
+  const info = c.source.animationInfo(id);
+  return info.length >= 5 && info[4] > 0 ? info : undefined;
 }
 
 /**
@@ -526,9 +621,9 @@ export function tickImage(c: ImageCache, id: number, now: number): boolean {
     return state !== 1;
   }
   if (now - timer.since >= Math.max(gap, 0)) {
-    if (c.source.animationStep?.(id)) {
-      const after = c.source.animationInfo?.(id);
-      c.timers.set(id, { current: after?.[1] ?? current, since: now });
+    if (c.source.animationStep(id)) {
+      const after = c.source.animationInfo(id);
+      c.timers.set(id, { current: after[1] ?? current, since: now });
     } else {
       timer.since = now;
     }
@@ -905,8 +1000,8 @@ async function pump(c: ImageCache, id: number, entry: Entry, a: AnimState): Prom
     for (;;) {
       const total = animationOf(c, id)?.[4] ?? 0;
       if (a.applied >= total || !alive()) break;
-      const op = c.source.frameOp?.(id, a.applied);
-      if (!op || op.length === 0) break;
+      const op = c.source.frameOp(id, a.applied);
+      if (op.length === 0) break;
       // 操作は await しても待たずに続くことがあるので、時間で区切ってほかの仕事にゆずる
       if (performance.now() - sliceStart >= ANIMATION_SLICE_MS) {
         await yieldToEventLoop();
@@ -974,7 +1069,7 @@ async function applyFrameOp(
     ? clone(base)
     : solid(root.width, root.height, baseKind === 2 ? baseValue : 0);
   // 読み解けないデータでも、コマは作る（下地のまま）
-  const data = c.source.frameOpData?.(id, index) ?? new Uint8Array();
+  const data = c.source.frameOpData(id, index);
   try {
     // コマは根と同じ大きさなので、根より大きな差分は読み解かない（予約は根の大きさで数えている）
     const pixels = await toPixels(

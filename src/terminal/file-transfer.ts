@@ -82,8 +82,38 @@ export interface FileTransferListing {
 const FILE_TYPES = ["regular", "directory", "symlink", "link"] as const;
 
 /** ファイルの種類の、wasm 側の番号。 */
-export function fileTypeCode(fileType: FileTransferFileType): number {
+function fileTypeCode(fileType: FileTransferFileType): number {
   return Math.max(0, FILE_TYPES.indexOf(fileType));
+}
+
+/**
+ * 受け取りの一覧の項目を、wasm（`file_transfer_listing`）に渡す並び
+ * `[頼みの fileId, fid, 名前, 種類の番号, 更新時刻, 許可, 大きさ, 親, データ]` にする。
+ */
+export function fileTransferListingParts(
+  entry: FileTransferListing,
+): [
+  string,
+  string,
+  string,
+  number,
+  bigint | undefined,
+  number | undefined,
+  number | undefined,
+  string | undefined,
+  Uint8Array | undefined,
+] {
+  return [
+    entry.requestId,
+    entry.entryId,
+    entry.name,
+    fileTypeCode(entry.fileType),
+    entry.mtime,
+    entry.permissions,
+    entry.size,
+    entry.parent,
+    entry.data,
+  ];
 }
 
 export function fileTransferEventOf(

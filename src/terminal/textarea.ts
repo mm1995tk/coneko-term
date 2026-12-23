@@ -41,7 +41,7 @@ export function addInputElements(
 }
 
 /** `bindTextarea` が呼ぶもの。 */
-export interface TextareaHost {
+interface TextareaHost {
   /** `textarea` が画面の中で動いていたら、macOS の入力の表示（あ / A）の位置を求め直させる。 */
   checkMove(): void;
   /** 修飾キーではないキーを押した（利用者が操作した）。 */

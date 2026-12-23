@@ -2,7 +2,7 @@
 
 [README](../README.md) · [日本語](migration.ja.md)
 
-Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) near the end of this page. Upgrading from v0.4? See [Migrating from v0.4 to the next version](#migrating-from-v04-to-the-next-version) at the end.
+Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) near the end of this page. Upgrading from v0.4? See [Migrating from v0.4 to v0.5](#migrating-from-v04-to-v05). Upgrading from v0.5? See [Migrating from v0.5 to the next version](#migrating-from-v05-to-the-next-version) at the end.
 
 After v0.2.5 (commit `6989d99`), `main` changed the public API of the Rust crate `coneko-term` and of the npm package `coneko-term`. Input (keys, paste, the wheel), the 256-color palette, URLs, selection and the default answers to unhandled requests moved into the Rust core, so a browser and a native application get the same results. The bytes exchanged with the PTY and the contents of the screen did not change.
 
@@ -202,11 +202,11 @@ The other public paths of `coneko-term` v0.3 (`Terminal`, `Event`, `version`, an
 
 kisui-terminal depends only on `coneko-term`, so it needs the version bump (`coneko-term = "0.4"`) and the new paths above for what it uses (for example `coneko_term::screen::selection` in place of `coneko_term::selection`).
 
-## Migrating from v0.4 to the next version
+## Migrating from v0.4 to v0.5
 
-The next version (not released yet) changes only the npm package. A terminal is made with `createTerminal(options)` instead of `new Terminal(options)`, and what you read from it is a function (see [Making a terminal](#making-a-terminal)). The package exposes the terminal as its only part for drawing and input: the parts it is built from (the canvas renderer, the palette, the image cache and the keyboard and IME handlers) are internal now and may change in any release. If you only use the terminal, `init`, `version`, `proposeDimensions`, `keyEventFromDom` and the types of their options, results and events, the changes in [Making a terminal](#making-a-terminal) are all you have to make.
+v0.5 changes only the npm package. A terminal is made with `createTerminal(options)` instead of `new Terminal(options)`, and what you read from it is a function (see [Making a terminal](#making-a-terminal)). The package exposes the terminal as its only part for drawing and input: the parts it is built from (the canvas renderer, the palette, the image cache and the keyboard and IME handlers) are internal now and may change in any release. If you only use the terminal, `init`, `version`, `proposeDimensions`, `keyEventFromDom` and the types of their options, results and events, the changes in [Making a terminal](#making-a-terminal) are all you have to make.
 
-| v0.4 | Next version |
+| v0.4 | v0.5 |
 | --- | --- |
 | `CanvasRenderer`, `RenderSource`, `RenderOptions`, `RenderEnv`, `browserEnv` | `term.open(host)`. The terminal makes its canvas and draws on it |
 | `Palette`, `themePalette` | Pass the colors in `theme` of `createTerminal({ ... })`. The terminal gets the 256-color palette from the Rust core and follows OSC 4 and OSC 104 |
@@ -231,7 +231,7 @@ const term = createTerminal({ cols: 80, rows: 24 });
 console.log(term.cols(), term.cursor().x);
 ```
 
-| v0.4 | Next version |
+| v0.4 | v0.5 |
 | --- | --- |
 | `new Terminal(options)` | `createTerminal(options)` |
 | `term.cols`, `term.rows`, `term.scrollbackLength` | `term.cols()`, `term.rows()`, `term.scrollbackLength()` |
@@ -247,3 +247,19 @@ console.log(term.cols(), term.cursor().x);
 | `term.underlineUrls = on` | `term.setUnderlineUrls(on)` |
 
 `term.options` stays a property. Every other member keeps its name and its parameters.
+
+## Migrating from v0.5 to the next version
+
+The next version (not released yet) changes only the npm package. The terminal no longer exposes the members that only its own renderer reads. The renderer now reads them inside the package, so nothing replaces them:
+
+| Removed from `Terminal` | What they were for |
+| --- | --- |
+| `readViewportRow(y)` | The cells of a visible row, counting the scrollback position |
+| `selectionSpan(y)`, `urlSpans(y)` | The columns to paint for the selection and the URL under the mouse |
+| `readExtraCursors()`, `readExtraCursorColors()` | The extra cursors in the form the core hands them over |
+| `imageSerials()`, `imageInfo(id)`, `imageData(id)` | The images the renderer decodes |
+| `animationInfo(id)`, `animationStep(id)`, `frameOp(id, index)`, `frameOpData(id, index)` | The animation frames the renderer builds |
+
+To read the screen without drawing it, use `term.takeDirtyRows()`, `term.readRow(y)`, `term.readScrollbackRow(i)`, `term.getRowText(y)` and `term.readPlacements()` (all unchanged). `term.extraCursors()` gives the extra cursors, with the shape that follows the main cursor already resolved, and `term.getSelectionRange()` and `term.getVisibleUrls()` give the selection and the URLs. The other exports are unchanged, and so are the bytes exchanged with the PTY.
+
+kisui-terminal uses none of the removed members.

@@ -79,3 +79,31 @@ export function notificationOf(ev: WasmEvent): TerminalNotification {
     buttons: ev.notification_buttons,
   };
 }
+
+/**
+ * `p=?` への返事に書く一覧を、wasm（`notification_query_reply`）に渡す並び
+ * `[a, o, p, u, c, w, s, t]` にする。省いた項目は既定。
+ */
+export function notificationQueryParts(
+  support: NotificationSupport,
+): [
+  string[],
+  string[],
+  string[],
+  Uint8Array,
+  boolean,
+  boolean,
+  string[],
+  string[],
+] {
+  return [
+    support.actions ?? ["focus", "report"],
+    support.when ?? ["always", "unfocused", "invisible"],
+    support.payloads ?? ["title", "body", "?", "close", "alive"],
+    Uint8Array.from(support.urgencies ?? [0, 1, 2]),
+    support.closeReport ?? true,
+    support.timeout ?? false,
+    support.sounds ?? [],
+    support.types ?? [],
+  ];
+}

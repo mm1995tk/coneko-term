@@ -1,12 +1,10 @@
-// 256 色の表: 既定の色は Rust の本体が決め、`themePalette`・`Terminal`・描画の色の表（`Palette`）が同じ値を使うこと。
+// 256 色の表: 既定の色は Rust の本体が決め、OSC 4 の返事と描画の色の表（`Palette`）が同じ値を使うこと。
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
-import { createTerminal, init, type Terminal } from "../dist/index.js";
+import { createTerminal, init, type Terminal, type Theme } from "../dist/index.js";
 import { renderOptions, stateOf, syncColors } from "../dist/terminal.js";
-import { themePalette } from "../dist/color.js";
-import { createPalette, paletteColor } from "../dist/renderer/palette.js";
-import { theme_palette } from "../dist/wasm/coneko_term_wasm.js";
+import { createPalette, paletteColor } from "../dist/palette.js";
 
 before(async () => {
   await init(
@@ -68,8 +66,33 @@ const DEFAULT_ANSI = [
   "#555753", "#ef2929", "#8ae234", "#fce94f", "#729fcf", "#ad7fa8", "#34e2e2", "#eeeeec",
 ];
 
-test("themePalette: the 16 theme colors, then the xterm cube and grays", () => {
-  const p = themePalette();
+/** テーマの 16 色の名前。並びはパレットの 0〜15 番。 */
+const ANSI_NAMES = [
+  "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+  "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
+] as const;
+
+/** 16 色（パレットの 0〜15 番の順）のテーマ。 */
+function ansiTheme(colors: readonly string[]): Theme {
+  return Object.fromEntries(ANSI_NAMES.map((n, i) => [n, colors[i]]));
+}
+
+/** 既定のテーマの 256 色の表（16 色と、xterm の立方体と灰色）。 */
+const DEFAULT_TABLE = [
+  ...DEFAULT_ANSI,
+  ...Array.from({ length: 240 }, (_, i) => xtermColor(16 + i)),
+];
+
+/** テーマ `theme` のターミナルが描画に渡す 256 色の表。 */
+function tableOf(theme?: Theme): string[] {
+  const t = createTerminal({ theme });
+  const p = drawnPalette(t);
+  t.dispose();
+  return p;
+}
+
+test("the drawn palette: the 16 theme colors, then the xterm cube and grays", () => {
+  const p = tableOf();
   assert.equal(p.length, 256);
   assert.deepEqual(p.slice(0, 16), DEFAULT_ANSI);
   for (let i = 16; i < 256; i++) assert.equal(p[i], xtermColor(i), `${i}`);
@@ -80,18 +103,17 @@ test("themePalette: the 16 theme colors, then the xterm cube and grays", () => {
   assert.equal(p[232], "#080808");
   assert.equal(p[255], "#eeeeee");
   // テーマの 16 色は 0〜15 番だけを変える（#rgb も読む）
-  const themed = themePalette(Array.from({ length: 16 }, (_, i) => (i === 3 ? "#abc" : "#102030")));
+  const themed = tableOf(ansiTheme(Array.from({ length: 16 }, (_, i) => (i === 3 ? "#abc" : "#102030"))));
   assert.equal(themed[3], "#aabbcc");
   assert.equal(themed[15], "#102030");
   assert.deepEqual(themed.slice(16), p.slice(16));
 });
 
-test("themePalette agrees with the OSC 4 replies of a Terminal with the same theme", async () => {
+test("the drawn palette agrees with the OSC 4 replies of a terminal with the same theme", async () => {
   const t = createTerminal({ theme: { red: "#123456", brightWhite: "#fedcba" } });
-  const ansi = [...DEFAULT_ANSI];
-  ansi[1] = "#123456";
-  ansi[15] = "#fedcba";
-  const expected = themePalette(ansi);
+  const expected = [...DEFAULT_TABLE];
+  expected[1] = "#123456";
+  expected[15] = "#fedcba";
   assert.deepEqual(await queryPalette(t), expected);
   assert.deepEqual(drawnPalette(t), expected);
   t.dispose();
@@ -113,8 +135,8 @@ test("Terminal: the drawn palette follows OSC 4 and OSC 104", async () => {
   assert.deepEqual(drawnPalette(t), one);
   await write(t, "\x1b]104\x07");
   sync(t);
-  assert.deepEqual(await queryPalette(t), themePalette());
-  assert.deepEqual(drawnPalette(t), themePalette());
+  assert.deepEqual(await queryPalette(t), DEFAULT_TABLE);
+  assert.deepEqual(drawnPalette(t), DEFAULT_TABLE);
   t.dispose();
 });
 
@@ -139,37 +161,23 @@ test("Terminal: OSC 10 alone does not read the palette again", async () => {
   t.dispose();
 });
 
-test("Palette needs all 256 colors and points to themePalette", () => {
+test("Palette needs all 256 colors", () => {
   for (const n of [16, 255, 257, 0]) {
     assert.throws(
       () => createPalette(Array.from({ length: n }, () => "#000000"), "#fff", "#000", "#fff"),
-      /themePalette/,
+      /needs all 256 colors, got/,
       `${n} colors`,
     );
   }
-  assert.doesNotThrow(() => createPalette(themePalette(), "#fff", "#000", "#fff"));
+  assert.doesNotThrow(() => createPalette(tableOf(), "#fff", "#000", "#fff"));
 });
 
-test("themePalette rejects a wrong count or format", () => {
-  for (const n of [15, 17, 0]) {
-    assert.throws(
-      () => themePalette(Array.from({ length: n }, () => "#000000")),
-      /needs 16 colors/,
-      `${n} colors`,
-    );
-  }
+test("createTerminal rejects a theme color in another format", () => {
   for (const bad of ["red", "#12345", "#1234567", ""]) {
     const colors = [...DEFAULT_ANSI];
     colors[4] = bad;
-    assert.throws(() => themePalette(colors), /unsupported color/, bad);
+    assert.throws(() => createTerminal({ theme: ansiTheme(colors) }), /unsupported color/, bad);
   }
-});
-
-test("the WASM theme_palette throws instead of trapping for a wrong length", () => {
-  for (const n of [47, 49, 0]) {
-    assert.throws(() => theme_palette(new Uint8Array(n)), /48 bytes/, `${n} bytes`);
-  }
-  assert.equal(theme_palette(new Uint8Array(48)).length, 768);
   // 失敗の後も WebAssembly は使える
-  assert.equal(themePalette().length, 256);
+  assert.equal(tableOf().length, 256);
 });

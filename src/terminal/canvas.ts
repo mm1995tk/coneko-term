@@ -1,5 +1,3 @@
-import { pixelSnapOffset } from "../renderer.js";
-
 /** `open` が欄に足す要素と、その中の画面を描く canvas を作る。 */
 export function createScreenElement(
   doc: Document,
@@ -40,7 +38,7 @@ export function watchFonts(
 }
 
 /** `watchPixelRatio` が呼ぶもの。 */
-export interface PixelRatioHost {
+interface PixelRatioHost {
   /** もう見なくてよいか（ターミナルを後始末した）。 */
   disposed(): boolean;
   /** 倍率が変わった。測り直す。 */
@@ -88,6 +86,18 @@ export function watchPixelRatio(
 export interface CanvasShift {
   readonly left: number;
   readonly top: number;
+}
+
+/**
+ * 欄の左上（`at`、CSS ピクセル）が画面の点（デバイスピクセル）の途中にあるとき、canvas を次の点の境目まで
+ * 右か下へずらす量（CSS ピクセル。0 以上、点 1 つ未満）。canvas は点 1 つに 1 つずつ描くので、
+ * 点の途中に置くと WebKit が引き伸ばして貼り、全体がぼやける。並べた欄は割合で置くので、右や下の欄はよくずれる。
+ */
+export function pixelSnapOffset(at: number, dpr: number): number {
+  if (!Number.isFinite(at) || !(dpr > 0)) return 0;
+  const device = at * dpr;
+  const shift = Math.ceil(device - 1e-3) - device;
+  return shift > 1e-3 ? shift / dpr : 0;
 }
 
 /**

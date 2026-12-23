@@ -4,7 +4,7 @@ import { before, test } from "node:test";
 import { createTerminal, init, type FileTransferEvent, type Terminal } from "../dist/index.js";
 import { stateOf } from "../dist/terminal.js";
 import type { CanvasRenderer } from "../dist/renderer.js";
-import { paletteColor, type Palette } from "../dist/renderer/palette.js";
+import { paletteColor, type Palette } from "../dist/palette.js";
 
 before(async () => {
   await init(

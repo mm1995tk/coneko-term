@@ -14,7 +14,6 @@ mod urls;
 
 pub use event::WasmEvent;
 pub use selection::WasmSelection;
-pub use terminal::color::theme_palette;
 pub use terminal::images::PLACEMENT_STRIDE;
 pub use terminal::rows::{CELL_STRIDE, CLUSTER_FLAG};
 pub use terminal::WasmTerminal;
