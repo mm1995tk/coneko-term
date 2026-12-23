@@ -129,6 +129,7 @@ let
         ./src/renderer.ts
         ./src/selection.ts
         ./src/terminal.ts
+        ./src/terminal
         ./test
         # Rust の結合テストと同じ表を、TypeScript のテスト（test/key-report.test.ts）も読む
         ./crates/coneko-term/tests/key_report_cases.tsv
