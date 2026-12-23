@@ -21,7 +21,7 @@
 //! この表でモードを名指しする。
 pub use terminal_control_functions::dec::ModeStatus;
 
-use crate::screen::Screen;
+use crate::terminal::screen::Screen;
 use std::collections::BTreeMap;
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 

@@ -3,8 +3,8 @@
 
 use super::{num, Out};
 use crate::protocols::display::editing::{cursor, erase, lines, tab};
-use crate::screen::{Attrs, Content};
-use crate::screen::{Buffer, Line};
+use crate::terminal::screen::{Attrs, Content};
+use crate::terminal::screen::{Buffer, Line};
 
 impl Out {
     /// 1 枚分の画面を書く。`scrollback` が真なら、新しいほうから `max_scrollback` 行の scrollback も。

@@ -4,7 +4,7 @@
 use super::keys::{Keys, Numbered};
 use super::protocol::{send, Fail, Target, EINVAL};
 use super::{placeholder, Graphics, Image, PlacedImage};
-use crate::screen::{Feed, Placement, Screen};
+use crate::terminal::screen::{Feed, Placement, Screen};
 use terminal_control_functions::kitty::graphics::{
     CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey, PlacementKind,
 };

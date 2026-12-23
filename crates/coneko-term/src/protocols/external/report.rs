@@ -12,7 +12,7 @@
 pub use terminal_control_functions::dec::ModeStatus;
 pub use terminal_control_functions::ecma48::DeviceStatus;
 
-use crate::screen::Screen;
+use crate::terminal::screen::Screen;
 
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, single_intermediate, write_csi};
@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn apply_returns_mode_queries_and_uses_the_origin_flag() {
         use super::{apply, Command, ModeStatus, Output, Reply};
-        use crate::screen::Screen;
+        use crate::terminal::screen::Screen;
         use crate::vt::parser::Params;
         let params = Params::default();
         let command = |query| Command {

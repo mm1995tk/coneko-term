@@ -6,7 +6,7 @@ use super::{num, Out};
 use crate::protocols::display::editing::cursor::{self, RestoreMotion};
 use crate::protocols::display::graphics::restore;
 use crate::protocols::display::graphics::{Graphics, Image, ImageFormat};
-use crate::screen::{Line, PerScreen, Placement, Screen};
+use crate::terminal::screen::{Line, PerScreen, Placement, Screen};
 use terminal_control_functions::kitty::graphics::Format;
 
 /// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの
@@ -161,7 +161,7 @@ mod tests {
     use crate::driver::*;
 
     /// 両方の画面の配置（画面の別、行、配置）。
-    fn all_placements(t: &Terminal) -> Vec<(bool, i64, crate::screen::Placement)> {
+    fn all_placements(t: &Terminal) -> Vec<(bool, i64, crate::terminal::screen::Placement)> {
         let buffers = t.screen().buffers();
         let mut out = Vec::new();
         for (alt, buf) in [(false, &buffers.main), (true, &buffers.alt)] {

@@ -120,7 +120,7 @@ use crate::protocols::external::notification::{Notification, NotificationSupport
 use crate::protocols::external::program_status::{ProgramStatus, ProgramStatusChange};
 use crate::protocols::input::keyboard::{KeyEncoding, KeyEvent};
 use crate::protocols::input::mouse::{MouseButton, MouseEvent, MouseProtocol, WheelAction};
-use crate::screen::Screen;
+use crate::terminal::screen::Screen;
 use decode::Decoder;
 use input::Input;
 #[cfg(test)]

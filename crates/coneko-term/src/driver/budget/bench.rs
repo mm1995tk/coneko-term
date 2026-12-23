@@ -13,7 +13,7 @@ use crate::driver::Terminal;
 use std::time::{Duration, Instant};
 
 /// 測るときのスクロールバックの行数（既定と同じ）。
-const SCROLLBACK: usize = crate::screen::DEFAULT_SCROLLBACK;
+const SCROLLBACK: usize = crate::terminal::screen::DEFAULT_SCROLLBACK;
 
 /// 測るときの予算。npm のパッケージ（`src/terminal.ts` の `WORK_BUDGET`）と同じ値にする。
 const BUDGET: u64 = 16 * 1024;

@@ -17,7 +17,7 @@ Rust の依存方向は `coneko-term-wasm → coneko-term → terminal-control-f
 
 ## 本体の中
 
-`crates/coneko-term/src/` の直下に 6 つのモジュールが並びます。矢印は、使う側から使われる側へ向きます。
+`crates/coneko-term/src/` の直下に 5 つのモジュールが並びます。矢印は、使う側から使われる側へ向きます。
 
 ```mermaid
 flowchart TB
@@ -25,36 +25,35 @@ flowchart TB
   subgraph core["coneko-term"]
     lib["lib.rs<br/>公開の目次"]
     driver["driver<br/>読み取り・振り分け・副作用"]
-    terminal["terminal<br/>端末の状態<br/>画面と各プロトコルの状態"]
+    subgraph terminal["terminal<br/>端末の状態"]
+      screen["screen<br/>セル・カーソル・スクロールバック"]
+    end
     protocols["protocols<br/>input・display・external<br/>互いに使わない"]
     vt["vt<br/>VT の構文"]
-    screen["screen<br/>セル・カーソル・スクロールバック"]
     support["support<br/>base64・仕事量"]
   end
   tcf["terminal-control-functions<br/>規格の値"]
 
   wasm --> lib
   lib --> driver
-  lib --> screen
+  lib --> terminal
   driver --> terminal
   driver --> protocols
   terminal --> protocols
-  terminal --> screen
   protocols --> vt
-  protocols --> screen
+  protocols --> terminal
   vt --> support
-  screen --> support
+  terminal --> support
   core -.->|どの層も使う| tcf
 ```
 
 - `support`: 端末に限らず使える道具（`base64` と、予算つきの書き込みの仕事量を数える `work`）。テストの中でも自分だけを使います。
 - `vt`: 端末の線の上の形（VT の構文）。`vt::parser` がバイト列を文字と制御シーケンスに分け、`vt::osc` と `vt::sequence` が OSC と CSI の共通部品です。テストの中でも `support` と自分だけを使います。
-- `screen`: どのプロトコルも共有する画面（セル・カーソル・スクロールバック・代替画面、`screen::selection`・`screen::urls`）。テストの中でも `support` と自分だけを使います（テストは `Screen` の公開メソッドで字を書きます）。`vt` と `screen` は互いに使いません。
-- `protocols`: プロトコルごとのモジュール。何をするかで 3 つの組に分けます。`input` は呼ぶ側の入力を PTY へ送るバイト列にします（`keyboard`・`mouse`・`paste`）。`display` は画面を書き換えます（`text`・`editing`・`graphics`・`multi_cursor`・`prompt`）。`external` は画面を書き換えず外とやり取りします（`clipboard`・`notification`・`file_transfer`・`window`・`dnd`・`color`・`report`・`program_status`）。`modes` は組に入れず `protocols` の直下に置きます。組はフォルダーだけで、同じ組のプロトコルどうしも使いません。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・状態・`apply` を持ちます。プロトコルは `support`・`vt`・`screen` と自分を使い、`terminal` も `driver` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。プロトコルのテストは、自分の `from_*`・`write_*`・`apply` を直接呼びます。
-- `terminal`: 端末の状態（`terminal::State`）。画面と各プロトコルの状態を同じ並びに持ちます。各プロトコルの状態の型はプロトコルのファイルに置いたまま、ここで組み合わせます。いくつかのプロトコルの状態を一緒に読み書きすること（字を書いてシェルの入力の行に印を付ける、カーソルの保存で文字集合も保存する、モードの切り替えと保存・復元、DECRQM の引き当て、RIS）のうち副作用の無いものをここでし、起きたことを値で返します。端末そのものへの命令（BEL・RIS）もここに置きます。`support`・`vt`・`screen`・`protocols` を使い、`driver` は使いません（テストの中でも）。
+- `protocols`: プロトコルごとのモジュール。何をするかで 3 つの組に分けます。`input` は呼ぶ側の入力を PTY へ送るバイト列にします（`keyboard`・`mouse`・`paste`）。`display` は画面を書き換えます（`text`・`editing`・`graphics`・`multi_cursor`・`prompt`）。`external` は画面を書き換えず外とやり取りします（`clipboard`・`notification`・`file_transfer`・`window`・`dnd`・`color`・`report`・`program_status`）。`modes` は組に入れず `protocols` の直下に置きます。組はフォルダーだけで、同じ組のプロトコルどうしも使いません。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・状態・`apply` を持ちます。プロトコルは `support`・`vt`・`terminal`（今は `terminal::screen` だけ）と自分を使い、`driver` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。プロトコルのテストは、自分の `from_*`・`write_*`・`apply` を直接呼びます。
+- `terminal`: 端末の状態（`terminal::State`）。画面と各プロトコルの状態を同じ並びに持ちます。画面は子のモジュール `terminal::screen` です（セル・カーソル・スクロールバック・代替画面、`screen::selection`・`screen::urls`。`coneko_term::screen` として公開）。`terminal` の子は `support` と自分だけを使い、ほかの子も親も使いません（テストの中でも。画面のテストは `Screen` の公開メソッドで字を書きます）。ほかのプロトコルの状態の型は今はプロトコルのファイルに置いたまま、親の `terminal.rs` で組み合わせます。いくつかのプロトコルの状態を一緒に読み書きすること（字を書いてシェルの入力の行に印を付ける、カーソルの保存で文字集合も保存する、モードの切り替えと保存・復元、DECRQM の引き当て、RIS）のうち副作用の無いものをここでし、起きたことを値で返します。端末そのものへの命令（BEL・RIS）もここに置きます。親は `support`・`vt`・`protocols` と自分の子を使い、`driver` は使いません（テストの中でも）。
 - `driver`: 入出力の係（殻）。何を使ってもかまいません。PTY からのバイト列とアプリの入力を受け取って命令にし、プロトコルに当て、返事を出口に書き、出力を `Event` にし、副作用のあるプロトコルどうしの変換をします。公開の `Terminal` はここにあります。
 
-[`lib.rs`](../crates/coneko-term/src/lib.rs) は公開の目次です。`screen` は `pub mod`、`driver`・`protocols`・`support`・`terminal`・`vt` は非公開で、公開するプロトコルのモジュールと `Terminal`・`Event`・`Modes`・`UnhandledReply` は `driver` から再公開します。そのため `coneko_term::clipboard` のような公開のパスは変わりません。向きは `scripts/check-crate-deps.mjs` が検査します。
+[`lib.rs`](../crates/coneko-term/src/lib.rs) は公開の目次です。`driver`・`protocols`・`support`・`terminal`・`vt` は非公開で、`screen` は `terminal` から再公開し、公開するプロトコルのモジュールと `Terminal`・`Event`・`Modes`・`UnhandledReply` は `driver` から再公開します。そのため `coneko_term::clipboard` のような公開のパスは変わりません。向きは `scripts/check-crate-deps.mjs` が検査します。
 
 PTY からのバイト列とアプリからの入力は、同じ道を通ります。何かを変える `Terminal` の公開のメソッドは命令を作り、振り分けがそれをプロトコルに当てます。
 

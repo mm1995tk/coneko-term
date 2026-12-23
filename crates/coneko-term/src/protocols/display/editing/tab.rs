@@ -3,7 +3,7 @@
 //! 読み取りは、構文だけで決まること（機能・消し方の値）を読む。タブ位置と初期のタブ位置は画面が持ち、
 //! 実行は画面のタブ位置を置き、消す。タブ位置への移動（HT・CHT・CBT）は [`super::cursor`]。
 
-use crate::screen::Screen;
+use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, write_csi};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C0, C1};

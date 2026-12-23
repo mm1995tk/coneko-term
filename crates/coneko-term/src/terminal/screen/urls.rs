@@ -281,7 +281,7 @@ pub fn urls_in_rows(screen: &Screen, rows: Range<usize>) -> Vec<FoundUrl> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::screen::{Align, SizedBlock};
+    use crate::terminal::screen::{Align, SizedBlock};
 
     /// 画面に字を書く。`\r\n` で区切った行を、改行（CR と LF）でつないで書く。スクロールバックは 1000 行。
     fn screen(rows: usize, cols: usize, input: &str) -> Screen {

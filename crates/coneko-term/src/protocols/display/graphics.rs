@@ -88,7 +88,7 @@ pub use animation::{Animation, FrameBase, FrameOp, PlayState, DEFAULT_GAP, MAX_F
 pub use placeholder::PLACEHOLDER;
 pub(crate) use protocol::{apply, Output};
 
-use crate::screen::Placement;
+use crate::terminal::screen::Placement;
 use place::Effect;
 use std::collections::{HashMap, VecDeque};
 

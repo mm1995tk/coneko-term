@@ -1,7 +1,8 @@
-//! 端末の状態（[`State`]）。画面と、各プロトコルの状態を同じ並びに持つ。公開しない。
+//! 端末の状態（[`State`]）。画面と、各プロトコルの状態を同じ並びに持つ。公開しない（子の [`screen`] だけは、crate の根が公開する）。
 //!
-//! プロトコルの命令は、どれもこの状態のどこかを書き換える。だから端末の状態を真ん中に置き、各プロトコルの状態の
-//! 型は、そのプロトコルのファイル（`crate::protocols` の下）に置いたまま、ここで組み合わせる。プロトコルは
+//! プロトコルの命令は、どれもこの状態のどこかを書き換える。だから端末の状態を真ん中に置く。画面は子のモジュール
+//! （[`screen`]）。子は `support` と自分だけを使い、ほかの子も親も使わない。ほかのプロトコルの状態の型は、今はまだ
+//! そのプロトコルのファイル（`crate::protocols` の下）に置いたまま、ここで組み合わせる。プロトコルは
 //! この状態全体を見ない（自分の状態と、要るもの、たとえば `&mut Screen` やモードの値だけを受け取る）。
 //!
 //! ここに置くのは、副作用の無いことだけ。PTY へ送るバイト列・[`crate::Terminal`] のイベントの列・返事の予算・
@@ -12,7 +13,10 @@
 //!
 //! 端末そのものへの命令（BEL・RIS、[`Command`]）の読み取りと、RIS の書き出しもここに置く。
 //!
-//! 依存の向きは `support` ← `vt`・`screen` ← `protocols` ← `terminal` ← `driver`。
+//! 依存の向きは `support` ← `vt`・`terminal::screen` ← `protocols` ← `terminal`（親） ← `driver`。
+
+// 画面（セル・カーソル・スクロールバック・代替画面）。公開する（crate の根が `coneko_term::screen` として出す）。
+pub mod screen;
 
 use crate::protocols::display::editing::{self, cursor};
 use crate::protocols::display::graphics::Graphics;
@@ -30,7 +34,7 @@ use crate::protocols::external::window::pointer_shape;
 use crate::protocols::input::keyboard::flags::KeyboardFlagStack;
 use crate::protocols::input::keyboard::KeyModes;
 use crate::protocols::modes::{self, Modes, Output as ModeOutput};
-use crate::screen::{Extent, PerScreen, Screen};
+use screen::{Extent, PerScreen, Screen};
 use std::collections::BTreeMap;
 use terminal_control_functions::ecma48::{IndependentControl, C0};
 

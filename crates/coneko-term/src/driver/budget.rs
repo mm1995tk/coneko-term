@@ -19,7 +19,7 @@ mod bench;
 
 use crate::driver::{Event, Terminal, MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
 use crate::protocols::display::graphics::{MAX_IMAGES, MAX_VIRTUALS};
-use crate::screen::{Screen, MAX_EXTRA_CURSORS, MAX_PLACEMENTS};
+use crate::terminal::screen::{Screen, MAX_EXTRA_CURSORS, MAX_PLACEMENTS};
 use crate::vt::parser::MAX_PARAMS;
 
 /// 画面の大きさと、スクロールバックの行数。

@@ -9,8 +9,8 @@
 //! この機能の状態で、端末が持ち、RIS で行の流れに戻す。原点モード（DECOM）は値で受け取る。
 
 use super::sgr::{self, Attribute, Attributes, ColourRule};
-use crate::screen::{self, Extent, Screen};
-use crate::screen::{AttrFlags, Attrs, UnderlineStyle};
+use crate::terminal::screen::{self, Extent, Screen};
+use crate::terminal::screen::{AttrFlags, Attrs, UnderlineStyle};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, param, single_intermediate};
 use terminal_control_functions::dec::{AttributeChangeExtent, ControlSequence};
@@ -210,7 +210,7 @@ fn toggle_underline(attrs: &mut Attrs, style: sgr::UnderlineStyle) {
 mod tests {
     use crate::protocols::display::text::rect;
     use crate::protocols::display::text::sgr::Attribute;
-    use crate::screen::Extent;
+    use crate::terminal::screen::Extent;
     use crate::vt::parser::read_csi;
 
     /// 矩形の範囲の属性の命令（属性の並びは読んだもの）。

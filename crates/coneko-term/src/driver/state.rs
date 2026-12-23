@@ -6,9 +6,9 @@
 
 use super::outbox::{push_dnd_events, push_program_status, Outbox};
 use super::pending::Pending;
-use crate::screen::Screen;
 use crate::support::work::WorkMeter;
 use crate::terminal;
+use crate::terminal::screen::Screen;
 
 #[derive(Debug)]
 pub(super) struct State {

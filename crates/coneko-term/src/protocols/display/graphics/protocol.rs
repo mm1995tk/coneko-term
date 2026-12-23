@@ -21,8 +21,8 @@ use super::keys::{last, lenient, Keys, Numbered};
 use super::place::{self, Effect, PlaceKeys};
 use super::restore::Apc;
 use super::{Graphics, Image, ImageFormat};
-use crate::screen::{Feed, Screen};
 use crate::support::base64::Base64Decoder;
+use crate::terminal::screen::{Feed, Screen};
 use terminal_control_functions::kitty::graphics::{
     Action, AnimationKey, CompositionKey, Compression, DeleteKey, DisplayKey, Format, FrameKey,
     GeneralKey, ImageKey, Medium, More, Quiet, TransmissionKey, APC_IDENTIFIER, CONTROL_DATA_END,

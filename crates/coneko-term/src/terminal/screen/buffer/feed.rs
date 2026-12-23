@@ -177,7 +177,7 @@ mod tests {
     //! （行の中身・dirty の印・捨てた行の数・カーソル）になるか。1 歩の仕事量が画面の大きさで収まるかも見る。
 
     use super::super::scroll::tests::*;
-    use crate::screen::Screen;
+    use crate::terminal::screen::Screen;
 
     #[test]
     fn index_n_is_index_repeated_line_by_line() {

@@ -8,7 +8,7 @@
 //! - [`write_rendition`] は、画面の復元に使う属性を書き出す。
 //! - [`rendition`]・[`apply`] は、読んだ属性 1 つを、セルの属性（[`Attrs`]）に当てる。
 
-use crate::screen::{self, AttrFlags, Attrs, Color, Screen};
+use crate::terminal::screen::{self, AttrFlags, Attrs, Color, Screen};
 use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::{single_intermediate, write_decimal};
 use terminal_control_functions::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};

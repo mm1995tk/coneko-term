@@ -22,8 +22,8 @@
 // 対応の問い合わせの返答に並べる項目（最初のパラメーターの値）。
 use terminal_control_functions::kitty::multi_cursor::Command as Capability;
 
-use crate::screen::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, Screen};
 use crate::support::work::WorkMeter;
+use crate::terminal::screen::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, Screen};
 use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::{single_intermediate, write_csi_groups};
 use terminal_control_functions::ecma48::CsiKey;
@@ -518,7 +518,7 @@ fn set_rect(
     // 四角の中のセルを回るのは、カーソルの数が上限に達するまで。そのあと、置いてあるカーソルを全部見る。
     let area = (bottom - top + 1).saturating_mul(right - left + 1);
     let len = screen.extra_cursors.len();
-    let room = crate::screen::MAX_EXTRA_CURSORS.saturating_sub(len);
+    let room = crate::terminal::screen::MAX_EXTRA_CURSORS.saturating_sub(len);
     work.charge(2 * area.min(room + len + 1) + len);
     let cursors = &mut screen.extra_cursors;
     let Some(shape) = shape else {

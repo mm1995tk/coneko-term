@@ -24,7 +24,7 @@ pub(crate) mod erase;
 pub(crate) mod lines;
 pub(crate) mod tab;
 
-use crate::screen::Screen;
+use crate::terminal::screen::Screen;
 
 /// 編集の命令が読むモード。端末が自分のモードから作って渡す（この機能はモードを書かない）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

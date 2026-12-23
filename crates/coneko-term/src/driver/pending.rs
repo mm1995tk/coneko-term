@@ -2,7 +2,7 @@
 //! ここは命令を実行したあとに残った仕事だけを持つ。
 
 use super::State;
-use crate::screen::{Feed, SizedBlock};
+use crate::terminal::screen::{Feed, SizedBlock};
 use std::collections::VecDeque;
 
 /// 1 つのシーケンスがする仕事のうち、まだしていない分。字をたくさん書くシーケンス（REP・OSC 66）と、
@@ -77,7 +77,7 @@ mod tests {
 
     use super::Pending;
     use crate::driver::Terminal;
-    use crate::screen::Screen;
+    use crate::terminal::screen::Screen;
 
     const IMAGE: &[u8] = b"\x1b_Ga=t,f=32,s=1,v=1,i=1,q=2;AAAAAA==\x1b\\";
 
@@ -266,7 +266,7 @@ mod tests {
     /// 画面とスクロールバックの全部の行の字・折り返し・配置の行。
     fn lines_and_placements(t: &Terminal) -> (Lines, Vec<(i64, u32)>) {
         let s = t.screen();
-        let text = |l: &crate::screen::Line| {
+        let text = |l: &crate::terminal::screen::Line| {
             let s: String = l.cells().iter().map(|c| c.text()).collect();
             (s, l.is_wrapped())
         };

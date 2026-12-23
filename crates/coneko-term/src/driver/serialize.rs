@@ -81,8 +81,8 @@ use crate::protocols::display::editing::cursor::{self, Appearance, RestoreMotion
 use crate::protocols::display::prompt::{self, PromptMark};
 use crate::protocols::input::keyboard::flags::write_keyboard_push;
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
-use crate::screen::{Attrs, CursorShape, PerScreen};
 use crate::terminal;
+use crate::terminal::screen::{Attrs, CursorShape, PerScreen};
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;
@@ -266,7 +266,7 @@ mod tests {
     //! 公開 API だけで書き戻しを確かめる結合テストは `tests/public_api_compat.rs` にある。
 
     use crate::driver::*;
-    use crate::screen::Buffer;
+    use crate::terminal::screen::Buffer;
     use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
     pub(super) const ROWS: usize = 6;

@@ -4,7 +4,7 @@ use super::Out;
 use crate::protocols::display::text::sgr::{self, Attribute};
 use crate::protocols::external::color::{self, Dynamic, XtermTarget};
 use crate::protocols::external::color::{Colors, Theme};
-use crate::screen::{AttrFlags, Attrs, Color, UnderlineStyle};
+use crate::terminal::screen::{AttrFlags, Attrs, Color, UnderlineStyle};
 
 impl Out {
     /// 属性を `a` にする。いまと同じなら何も書かない。既定に戻してから、既定でない属性を並べる。

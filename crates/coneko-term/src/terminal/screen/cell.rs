@@ -268,7 +268,7 @@ mod tests {
     //! 定数を公開しないため、ここで画面に書いて確かめる。画面のほかの振る舞いは `tests/screen.rs` で確かめる。
 
     use super::*;
-    use crate::screen::Screen;
+    use crate::terminal::screen::Screen;
 
     fn row_text(s: &Screen, y: usize) -> String {
         s.row(y)

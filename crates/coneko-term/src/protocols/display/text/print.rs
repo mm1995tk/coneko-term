@@ -7,7 +7,7 @@
 //! 1 つずつ書く）。
 
 use super::charsets::Charsets;
-use crate::screen::Screen;
+use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
 use crate::vt::sequence::count;
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey};

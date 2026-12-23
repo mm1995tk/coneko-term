@@ -11,7 +11,7 @@ use terminal_control_functions::kitty::pointer_shape::{
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
-use crate::screen::PerScreen;
+use crate::terminal::screen::PerScreen;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// 形の名前・問い合わせの名前・対応の有無（[`Names`]・[`QueryItem`]・[`Answer`]）。

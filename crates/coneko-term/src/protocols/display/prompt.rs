@@ -10,7 +10,7 @@
 
 pub(crate) use terminal_control_functions::finalterm::PromptMark;
 
-use crate::screen::Screen;
+use crate::terminal::screen::Screen;
 use crate::vt::osc::Terminator;
 use crate::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;

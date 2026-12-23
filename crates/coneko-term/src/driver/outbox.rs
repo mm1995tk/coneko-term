@@ -213,7 +213,7 @@ mod tests {
     use crate::protocols::external::clipboard::ClipboardWriteError;
     use crate::protocols::external::dnd::{DndLocation, DndOperations};
     use crate::protocols::input::mouse::{MouseAction, MouseButton, MouseEvent};
-    use crate::screen::MAX_EXTRA_CURSORS;
+    use crate::terminal::screen::MAX_EXTRA_CURSORS;
 
     #[test]
     fn reply_over_budget_is_dropped_whole_but_its_length_is_returned() {

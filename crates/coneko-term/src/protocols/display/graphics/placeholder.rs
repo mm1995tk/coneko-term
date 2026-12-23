@@ -9,7 +9,7 @@
 //! たびにセルから導き、[`PlacedImage`] にして返す（画面には保存しない）。
 
 use super::{Graphics, PlacedImage};
-use crate::screen::{Cell, Color, Content, Placement};
+use crate::terminal::screen::{Cell, Color, Content, Placement};
 
 use terminal_control_functions::kitty::graphics::diacritic_number;
 /// placeholder の字。値は外部規格の定義（kitty graphics）のものを再公開する。

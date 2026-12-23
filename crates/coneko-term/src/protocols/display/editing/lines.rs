@@ -10,7 +10,7 @@
 //! 大きさに合わせた丸め）は、実行で決める。
 
 use super::cursor::home_cursor;
-use crate::screen::Screen;
+use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{count, first_param, param, single_intermediate, write_csi};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C0, C1};

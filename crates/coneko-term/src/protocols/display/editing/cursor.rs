@@ -8,7 +8,7 @@
 //! 保存と復元は画面のカーソルを保存して戻し、カーソルに付く状態（文字集合）のために、そうしたことを出力で返す。
 
 use super::{Modes, Output};
-use crate::screen::{self, CursorShape, Screen};
+use crate::terminal::screen::{self, CursorShape, Screen};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, single_intermediate, write_csi};
 use terminal_control_functions::dec::{self, EscFinal};

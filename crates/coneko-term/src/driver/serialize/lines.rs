@@ -5,8 +5,8 @@ use crate::protocols::display::editing::{erase, lines};
 use crate::protocols::display::text::text_sizing::{
     self, HorizontalAlignment, SizedText, VerticalAlignment,
 };
-use crate::screen::{Align, Line};
-use crate::screen::{Attrs, Cell, Color, Content, SizedBlock};
+use crate::terminal::screen::{Align, Line};
+use crate::terminal::screen::{Attrs, Cell, Color, Content, SizedBlock};
 
 impl Out {
     pub(super) fn text(&mut self, cell: &Cell) {

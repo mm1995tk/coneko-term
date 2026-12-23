@@ -184,7 +184,7 @@ pub(super) mod tests {
     //! 行送りの検査（[`super::super::feed`] の中のテスト）も使う。
 
     use super::super::*;
-    use crate::screen::{Align, Screen, SizedBlock};
+    use crate::terminal::screen::{Align, Screen, SizedBlock};
 
     // ---- 参照の実装（1 行ずつ動かす） ----
 
@@ -255,7 +255,7 @@ pub(super) mod tests {
         b.repair_sized(top, bottom);
     }
 
-    pub(in crate::screen::buffer) fn ref_index(b: &mut Buffer, pen: &Attrs) {
+    pub(in crate::terminal::screen::buffer) fn ref_index(b: &mut Buffer, pen: &Attrs) {
         b.cursor.pending_wrap = false;
         if b.cursor.y == b.scroll_bottom {
             let (t, bt) = (b.scroll_top, b.scroll_bottom);
@@ -267,11 +267,11 @@ pub(super) mod tests {
 
     // ---- 比べるもの ----
 
-    pub(in crate::screen::buffer) type LineState =
+    pub(in crate::terminal::screen::buffer) type LineState =
         (Vec<Cell>, bool, bool, bool, bool, Vec<Placement>, bool);
 
     /// 全部の行（スクロールバックを含む）と、捨てた行の数と、カーソル。
-    pub(in crate::screen::buffer) fn state(
+    pub(in crate::terminal::screen::buffer) fn state(
         b: &Buffer,
     ) -> (Vec<LineState>, u64, usize, usize, bool) {
         let lines = b
@@ -299,13 +299,16 @@ pub(super) mod tests {
 
     // ---- 試す状態 ----
 
-    pub(in crate::screen::buffer) const ROWS: usize = 6;
-    pub(in crate::screen::buffer) const COLS: usize = 8;
+    pub(in crate::terminal::screen::buffer) const ROWS: usize = 6;
+    pub(in crate::terminal::screen::buffer) const COLS: usize = 8;
 
     /// 字・全角の字・折り返した行・画像の配置・大きさを変えた字を書いた主画面。`lines` は書く行の数。
     /// 最後に、画面の上から 3 行にまたがる字を書いて 1 行送るので、スクロールバックがあれば、その字は
     /// スクロールバックの最後の行と画面の上の 2 行にまたがる。
-    pub(in crate::screen::buffer) fn filled(max_scrollback: usize, lines: usize) -> Buffer {
+    pub(in crate::terminal::screen::buffer) fn filled(
+        max_scrollback: usize,
+        lines: usize,
+    ) -> Buffer {
         let mut s = Screen::with_scrollback(ROWS, COLS, max_scrollback);
         for i in 0..lines {
             if i > 0 {
@@ -373,7 +376,7 @@ pub(super) mod tests {
     }
 
     /// 試す状態。スクロールバックの上限と、書いた行の数。
-    pub(in crate::screen::buffer) fn states() -> Vec<(usize, usize, Buffer)> {
+    pub(in crate::terminal::screen::buffer) fn states() -> Vec<(usize, usize, Buffer)> {
         let mut v = Vec::new();
         for max in [0, 2, ROWS, 40] {
             for lines in [3, ROWS + 3, 3 * ROWS] {
@@ -383,20 +386,20 @@ pub(super) mod tests {
         v
     }
 
-    pub(in crate::screen::buffer) fn regions() -> Vec<(usize, usize)> {
+    pub(in crate::terminal::screen::buffer) fn regions() -> Vec<(usize, usize)> {
         vec![(0, ROWS - 1), (0, 3), (1, ROWS - 1), (2, 4), (3, 3), (0, 0)]
     }
 
-    pub(in crate::screen::buffer) fn counts(height: usize) -> Vec<usize> {
+    pub(in crate::terminal::screen::buffer) fn counts(height: usize) -> Vec<usize> {
         let mut v = vec![0, 1, 2, height.saturating_sub(1), height, height + 1, 13];
         v.sort_unstable();
         v.dedup();
         v
     }
 
-    pub(in crate::screen::buffer) fn pen() -> Attrs {
+    pub(in crate::terminal::screen::buffer) fn pen() -> Attrs {
         Attrs {
-            bg: crate::screen::Color::Palette(4),
+            bg: crate::terminal::screen::Color::Palette(4),
             ..Attrs::default()
         }
     }
@@ -422,7 +425,8 @@ pub(super) mod tests {
 
     /// 空の行の並びを含む主画面と、その並びを全部本物の行にした参照の主画面の組。
     /// 名前・スクロールバックの上限・主画面・参照の主画面を返す。並びが本当にできていることも確かめる。
-    pub(in crate::screen::buffer) fn blank_run_states() -> Vec<(String, usize, Buffer, Buffer)> {
+    pub(in crate::terminal::screen::buffer) fn blank_run_states(
+    ) -> Vec<(String, usize, Buffer, Buffer)> {
         let mut v = Vec::new();
         let mut runs = 0;
         for max in [2, ROWS, 40] {

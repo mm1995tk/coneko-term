@@ -5,7 +5,7 @@
 //! （[`crate::screen::Erase`]）に読み替えて画面に渡す。定義に無い値は何も消さない。消す範囲と操作の順序、
 //! 消す仕事量は、画面（`Screen::erase`）が決める。
 
-use crate::screen::{Erase, Screen};
+use crate::terminal::screen::{Erase, Screen};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{count, write_csi};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey};

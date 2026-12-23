@@ -61,9 +61,6 @@
 //! | [`shell`] | プログラムの状態（OSC 7501） |
 //! | [`graphics`] | 画像（kitty graphics） |
 
-// 画面（セル・カーソル・スクロールバック・代替画面）。
-pub mod screen;
-
 // 公開しない。入出力の係（driver: バイト列を受け取って命令を振り分け、副作用を受け持つ）、プロトコルごとの部品、
 // 端末に限らず使える道具、端末の状態（terminal: 画面と各プロトコルの状態）、端末の線の上の形（VT の構文）。
 mod driver;
@@ -73,6 +70,9 @@ mod terminal;
 mod vt;
 
 // 公開するもの（型は `driver` が選んで出す）。
+// 画面（セル・カーソル・スクロールバック・代替画面）。端末の状態（terminal）の 1 つのモジュール。
+pub use terminal::screen;
+
 pub use driver::{
     clipboard, color, dnd, file_transfer, graphics, keyboard, mouse, notification, shell, Event,
     Modes, Terminal, UnhandledReply,

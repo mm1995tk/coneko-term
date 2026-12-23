@@ -10,7 +10,7 @@ use std::sync::Arc;
 use unicode_width::UnicodeWidthStr;
 
 use super::{Attrs, Buffer, Cell, Content};
-use crate::screen::cell::{SizedBlock, MAX_SCALE};
+use crate::terminal::screen::cell::{SizedBlock, MAX_SCALE};
 
 impl Buffer {
     /// 行 `y` の `x` のセルを上書きする前の後始末。複数のセルにまたがる字なら全体を消し、
@@ -296,7 +296,7 @@ mod tests {
     //! 字の一部を壊したときに残りが全部の行から消えること、触った行の dirty の印、全角の字との重なりを見る。
 
     use super::super::*;
-    use crate::screen::cell::{Align, SizedBlock};
+    use crate::terminal::screen::cell::{Align, SizedBlock};
 
     fn block(text: &str, scale: u8, cols: u8) -> SizedBlock {
         SizedBlock {
