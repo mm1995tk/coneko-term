@@ -22,7 +22,7 @@ use crate::protocols::shell::ShellInput;
 use crate::protocols::text::charsets::Charsets;
 use crate::protocols::text::print::{self, LastChar};
 use crate::protocols::window::pointer_shape;
-use crate::screen::{Extent, Screen};
+use crate::screen::{Extent, PerScreen, Screen};
 use crate::support::work::WorkMeter;
 use terminal_control_functions::ecma48::{IndependentControl, C0};
 
@@ -41,8 +41,8 @@ pub(super) struct State {
     /// DECSACE で選んだ、矩形の領域への属性（DECCARA・DECRARA）の範囲の形。既定は行の流れに沿った範囲。
     pub(super) rect_extent: Extent,
     pub(super) modes: Modes,
-    /// kitty keyboard protocol のフラグの積み重ね。主画面（0）と代替画面（1）で別々。
-    pub(super) keyboard_flags: [KeyboardFlagStack; 2],
+    /// kitty keyboard protocol のフラグの積み重ね。主画面と代替画面で別々。
+    pub(super) keyboard_flags: PerScreen<KeyboardFlagStack>,
     /// テーマ・いまの色・色の積み重ね・変更の印。
     pub(super) colours: ColorState,
     /// 呼ぶ側が拾う OSC の番号。
@@ -195,7 +195,7 @@ impl State {
 
     /// 今の画面（主画面か代替画面か）の、kitty keyboard protocol のフラグの積み重ね。
     pub(super) fn active_keyboard_flags(&self) -> &KeyboardFlagStack {
-        &self.keyboard_flags[usize::from(self.screen.is_alt_screen())]
+        self.keyboard_flags.get(self.screen.is_alt_screen())
     }
 
     /// キー入力の書き方を決めるモード（DECCKM と、今の画面の kitty のフラグ）。

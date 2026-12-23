@@ -76,11 +76,42 @@ pub struct Cursor {
     pub visible: bool,
 }
 
+/// 主画面と代替画面で 1 つずつ持つ値。どちらを使うかは、代替画面に切り替わっているか
+/// （[`Screen::is_alt_screen`]）で選ぶ。画面のバッファのほか、端末とプロトコルが画面ごとに持つ状態
+/// （kitty keyboard protocol のフラグ・ポインターの形の積み重ね）にも使う。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PerScreen<T> {
+    /// 主画面の値。
+    pub(crate) main: T,
+    /// 代替画面の値。
+    pub(crate) alt: T,
+}
+
+impl<T> PerScreen<T> {
+    /// `alt` なら代替画面の値、でなければ主画面の値。
+    pub(crate) fn get(&self, alt: bool) -> &T {
+        if alt {
+            &self.alt
+        } else {
+            &self.main
+        }
+    }
+
+    /// `alt` なら代替画面の値、でなければ主画面の値（書く）。
+    pub(crate) fn get_mut(&mut self, alt: bool) -> &mut T {
+        if alt {
+            &mut self.alt
+        } else {
+            &mut self.main
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 /// 画面。主画面と代替画面を持ち、字の書き込み・カーソル・スクロール・タブ・大きさの変更を受ける。
 pub struct Screen {
-    primary: Buffer,
-    alt: Buffer,
+    /// 主画面のバッファ（スクロールバックを持つ）と代替画面のバッファ（持たない）。
+    buffers: PerScreen<Buffer>,
     alt_active: bool,
     /// 字を書くときに使う属性。
     pub pen: Attrs,
@@ -111,8 +142,10 @@ impl Screen {
     pub fn with_scrollback(rows: usize, cols: usize, scrollback: usize) -> Screen {
         assert!(rows >= 1 && cols >= 1, "rows and cols must be at least 1");
         Screen {
-            primary: Buffer::new(rows, cols, scrollback),
-            alt: Buffer::new_alt(rows, cols),
+            buffers: PerScreen {
+                main: Buffer::new(rows, cols, scrollback),
+                alt: Buffer::new_alt(rows, cols),
+            },
             alt_active: false,
             pen: Attrs::default(),
             wraparound: true,
@@ -130,13 +163,13 @@ impl Screen {
     pub(crate) fn take_work(&mut self) -> u64 {
         let w = self
             .work
-            .saturating_add(self.primary.work)
-            .saturating_add(self.alt.work);
+            .saturating_add(self.buffers.main.work)
+            .saturating_add(self.buffers.alt.work);
         // 1 バイトごとに呼ぶので、溜まっていないとき（シーケンスの途中のバイトなど）は書き込まない
         if w != 0 {
             self.work = 0;
-            self.primary.work = 0;
-            self.alt.work = 0;
+            self.buffers.main.work = 0;
+            self.buffers.alt.work = 0;
         }
         w
     }
@@ -145,8 +178,8 @@ impl Screen {
     #[cfg(test)]
     pub(crate) fn pending_work(&self) -> u64 {
         self.work
-            .saturating_add(self.primary.work)
-            .saturating_add(self.alt.work)
+            .saturating_add(self.buffers.main.work)
+            .saturating_add(self.buffers.alt.work)
     }
 
     fn charge(&mut self, n: usize) {
@@ -155,33 +188,25 @@ impl Screen {
 
     /// 代替画面のバッファを空に作り直す。まだ回収していない仕事量は引き継ぎ、作り直す分を足す。
     fn renew_alt(&mut self) {
-        let (rows, cols) = (self.primary.rows, self.primary.cols);
-        let carried = self.alt.work;
-        self.alt = Buffer::new_alt(rows, cols);
-        self.alt.work = carried;
+        let (rows, cols) = (self.buffers.main.rows, self.buffers.main.cols);
+        let carried = self.buffers.alt.work;
+        self.buffers.alt = Buffer::new_alt(rows, cols);
+        self.buffers.alt.work = carried;
         // 古いバッファを捨て、新しいバッファを作る
         self.charge(work::cells(rows.saturating_mul(cols).saturating_mul(2)));
     }
 
     /// 主画面と代替画面のバッファ（書き出し用）。
-    pub(crate) fn buffers(&self) -> (&Buffer, &Buffer) {
-        (&self.primary, &self.alt)
+    pub(crate) fn buffers(&self) -> &PerScreen<Buffer> {
+        &self.buffers
     }
 
     fn buf(&self) -> &Buffer {
-        if self.alt_active {
-            &self.alt
-        } else {
-            &self.primary
-        }
+        self.buffers.get(self.alt_active)
     }
 
     fn buf_mut(&mut self) -> &mut Buffer {
-        if self.alt_active {
-            &mut self.alt
-        } else {
-            &mut self.primary
-        }
+        self.buffers.get_mut(self.alt_active)
     }
 
     /// 行数。
@@ -546,14 +571,15 @@ impl Screen {
     /// 全部を初期の状態に戻す（RIS）。大きさとスクロールバックの上限は変えない。
     pub fn reset(&mut self) {
         let (rows, cols, max) = (
-            self.primary.rows,
-            self.primary.cols,
-            self.primary.max_scrollback,
+            self.buffers.main.rows,
+            self.buffers.main.cols,
+            self.buffers.main.max_scrollback,
         );
         // 作り直しても、まだ回収していない仕事量は引き継ぐ。捨てる分（両方の画面とスクロールバックの
         // セル）と、作り直す分（両方の画面のセル）を足す。
         let carried = self.take_work();
-        let dropped = (self.primary.lines.len() + self.alt.lines.len()).saturating_mul(cols);
+        let dropped =
+            (self.buffers.main.lines.len() + self.buffers.alt.lines.len()).saturating_mul(cols);
         let made = rows.saturating_mul(cols).saturating_mul(2);
         let cursors = self.extra_cursors.len();
         *self = Screen::with_scrollback(rows, cols, max);
@@ -639,7 +665,7 @@ impl Screen {
         self.extra_cursors.clear();
         // 代替画面の配置は捨てる
         self.renew_alt();
-        self.primary.mark_all_dirty();
+        self.buffers.main.mark_all_dirty();
     }
 
     // ---- 大きさ ----
@@ -650,8 +676,8 @@ impl Screen {
     /// 増えるときは、カーソルが最下行ならスクロールバックから行を引き戻す。
     pub fn resize(&mut self, rows: usize, cols: usize) {
         assert!(rows >= 1 && cols >= 1, "rows and cols must be at least 1");
-        self.primary.resize(rows, cols);
-        self.alt.resize(rows, cols);
+        self.buffers.main.resize(rows, cols);
+        self.buffers.alt.resize(rows, cols);
         self.extra_cursors.retain_within(rows, cols);
     }
 }

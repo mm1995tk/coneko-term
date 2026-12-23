@@ -191,18 +191,18 @@ mod tests {
                     for n in ns {
                         let mut s = Screen::with_scrollback(ROWS, COLS, max);
                         s.pen = pen;
-                        s.primary = base.clone();
-                        s.primary.scroll_top = top;
-                        s.primary.scroll_bottom = bottom;
-                        s.primary.cursor.y = y;
-                        s.primary.cursor.x = 3;
-                        let mut b = s.primary.clone();
+                        s.buffers.main = base.clone();
+                        s.buffers.main.scroll_top = top;
+                        s.buffers.main.scroll_bottom = bottom;
+                        s.buffers.main.cursor.y = y;
+                        s.buffers.main.cursor.x = 3;
+                        let mut b = s.buffers.main.clone();
                         s.index_n(n);
                         for _ in 0..n {
                             ref_index(&mut b, &pen);
                         }
                         assert_eq!(
-                            state(&s.primary),
+                            state(&s.buffers.main),
                             state(&b),
                             "scrollback {max}, {lines} lines, region {top}..={bottom}, y {y}, n {n}"
                         );
@@ -219,9 +219,9 @@ mod tests {
         let base = filled(40, 3 * ROWS);
         let mut s = Screen::with_scrollback(ROWS, COLS, 40);
         s.pen = pen;
-        s.primary = base.clone();
-        s.primary.cursor.y = ROWS - 1;
-        let mut b = s.primary.clone();
+        s.buffers.main = base.clone();
+        s.buffers.main.cursor.y = ROWS - 1;
+        let mut b = s.buffers.main.clone();
         let mut feed = s.feed_start(10_000);
         let mut steps = 0;
         while !feed.is_done() {
@@ -235,7 +235,7 @@ mod tests {
         for _ in 0..10_000 {
             ref_index(&mut b, &pen);
         }
-        assert_eq!(state(&s.primary), state(&b));
+        assert_eq!(state(&s.buffers.main), state(&b));
     }
 
     #[test]
@@ -247,10 +247,10 @@ mod tests {
                 for n in [1, ROWS, ROWS + max + 1, 200] {
                     let mut s = Screen::with_scrollback(ROWS, COLS, max);
                     s.pen = pen;
-                    s.primary = base.clone();
-                    s.primary.scroll_top = top;
-                    s.primary.scroll_bottom = bottom;
-                    s.primary.cursor.y = bottom;
+                    s.buffers.main = base.clone();
+                    s.buffers.main.scroll_top = top;
+                    s.buffers.main.scroll_bottom = bottom;
+                    s.buffers.main.cursor.y = bottom;
                     let mut b = reference.clone();
                     b.scroll_top = top;
                     b.scroll_bottom = bottom;
@@ -260,7 +260,7 @@ mod tests {
                         ref_index(&mut b, &pen);
                     }
                     assert_eq!(
-                        state(&s.primary),
+                        state(&s.buffers.main),
                         state(&b),
                         "index {n}: {what}, region {top}..={bottom}"
                     );
@@ -279,8 +279,8 @@ mod tests {
                 for first in [0, 1, ROWS - 1, n / 2, n] {
                     let start = |s: &mut Screen| {
                         s.pen = pen;
-                        s.primary = base.clone();
-                        s.primary.cursor.y = ROWS - 1;
+                        s.buffers.main = base.clone();
+                        s.buffers.main.cursor.y = ROWS - 1;
                     };
                     let mut whole = Screen::with_scrollback(ROWS, COLS, max);
                     start(&mut whole);
@@ -290,8 +290,8 @@ mod tests {
                     split.index_n(first);
                     split.index_n(n - first);
                     assert_eq!(
-                        state(&whole.primary),
-                        state(&split.primary),
+                        state(&whole.buffers.main),
+                        state(&split.buffers.main),
                         "scrollback {max}, {lines} lines, n {n}, first {first}"
                     );
                 }
@@ -299,8 +299,8 @@ mod tests {
             let work = |n: usize| {
                 let mut s = Screen::with_scrollback(ROWS, COLS, max);
                 s.pen = pen;
-                s.primary = base.clone();
-                s.primary.cursor.y = ROWS - 1;
+                s.buffers.main = base.clone();
+                s.buffers.main.cursor.y = ROWS - 1;
                 s.take_work();
                 s.index_n(n);
                 s.take_work()

@@ -321,7 +321,7 @@ mod tests {
                         }
                         t
                     };
-                    gaps_seen += make(true).state.screen.buffers().0.gap_count();
+                    gaps_seen += make(true).state.screen.buffers().main.gap_count();
                     for follow in follow_ups {
                         for &(rows, cols) in &sizes {
                             let mut a = make(true);

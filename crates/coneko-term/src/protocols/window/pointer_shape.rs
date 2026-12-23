@@ -11,6 +11,7 @@ use terminal_control_functions::kitty::pointer_shape::{
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
+use crate::screen::PerScreen;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// 形の名前・問い合わせの名前・対応の有無（[`Names`]・[`QueryItem`]・[`Answer`]）。
@@ -222,10 +223,10 @@ const DEFAULT_SHAPE: Shape = Shape::Text;
 /// `__grabbed__` に答える形。
 const GRABBED_SHAPE: Shape = Shape::Default;
 
-/// 主画面（0）と代替画面（1）の形の積み重ね。
+/// 主画面と代替画面の形の積み重ね。
 #[derive(Debug, Default)]
 pub(crate) struct PointerShapes {
-    stacks: [Vec<Shape>; 2],
+    stacks: PerScreen<Vec<Shape>>,
 }
 
 impl PointerShapes {
@@ -236,7 +237,7 @@ impl PointerShapes {
 
     /// 画面 `alt` の今の形（積み重ねの一番上）。空なら `None`。
     pub(crate) fn current(&self, alt: bool) -> Option<&'static str> {
-        self.stacks[usize::from(alt)].last().map(|s| s.name())
+        self.stacks.get(alt).last().map(|s| s.name())
     }
 
     /// OSC 22。今の画面（`alt` なら代替画面）の積み重ねに命令を当てる。問い合わせには返答を返す。
@@ -250,7 +251,7 @@ impl PointerShapes {
 
     /// 画面 `alt` の積み重ねに、読んだ本文を当てる。問い合わせなら、名前ごとの答えを同じ順に返す。
     fn request(&mut self, alt: bool, request: Request<'_>) -> Option<Vec<Answer>> {
-        let stack = &mut self.stacks[usize::from(alt)];
+        let stack = self.stacks.get_mut(alt);
         match request {
             Request::Set(names) => {
                 if names.is_blank() {

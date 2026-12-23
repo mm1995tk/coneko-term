@@ -85,15 +85,15 @@ impl Screen {
             seen += 1;
             !ids.contains(&p.image_id)
         };
-        self.primary.retain_placements(&mut keep);
-        self.alt.retain_placements(&mut keep);
+        self.buffers.main.retain_placements(&mut keep);
+        self.buffers.alt.retain_placements(&mut keep);
         self.charge(work::cells(seen.saturating_mul(ids.len())));
     }
 
     /// この画像の配置が主画面か代替画面にあるか。
     pub(crate) fn image_is_placed(&mut self, id: u32) -> bool {
         // 両方の画面の全部の行と配置を見る
-        for b in [&mut self.primary, &mut self.alt] {
+        for b in [&mut self.buffers.main, &mut self.buffers.alt] {
             b.charge_cells(b.lines.len());
             b.charge_cells(b.placements_bound());
         }
@@ -102,7 +102,7 @@ impl Screen {
                 .iter()
                 .any(|l| l.placements.iter().any(|p| p.image_id == id))
         };
-        has(&self.primary) || has(&self.alt)
+        has(&self.buffers.main) || has(&self.buffers.alt)
     }
 
     /// 見えている画面の配置をすべて消す。
