@@ -1,9 +1,4 @@
-import {
-  WasmSelection,
-  WasmTerminal,
-  type WasmEvent,
-  type WasmUrls,
-} from "./wasm/coneko_term_wasm.js";
+import { WasmSelection, WasmTerminal } from "./wasm/coneko_term_wasm.js";
 import { getMemory } from "./memory.js";
 import { encodeKeyWith, type KeyEncoding, type KeyEvent } from "./key-event.js";
 import {
@@ -37,93 +32,53 @@ import {
   proposeDimensions,
   type CellSize,
 } from "./renderer.js";
+import {
+  clipboardReadRequestOf,
+  clipboardWriteRequestOf,
+  type ClipboardItem,
+  type ClipboardReadError,
+  type ClipboardReadRequest,
+  type ClipboardWriteRequest,
+  type ClipboardWriteStatus,
+} from "./terminal/clipboard.js";
+import {
+  dndEventOf,
+  dropDataFormParts,
+  dropRequestParts,
+  operationBits,
+  operationCode,
+  type DndErrorName,
+  type DndEvent,
+  type DndLocation,
+  type DndOperation,
+  type DndOperations,
+  type DropDataForm,
+  type DropRequest,
+} from "./terminal/dnd.js";
+import {
+  fileTransferEventOf,
+  fileTypeCode,
+  type FileTransferErrorName,
+  type FileTransferEvent,
+  type FileTransferListing,
+} from "./terminal/file-transfer.js";
+import {
+  notificationOf,
+  type NotificationSupport,
+  type TerminalNotification,
+} from "./terminal/notification.js";
+import {
+  programStatusOf,
+  type ProgramStatus,
+  type ProgramStatusChange,
+} from "./terminal/program-status.js";
+import { readUrls, type UrlClick, type VisibleUrl } from "./terminal/urls.js";
 
 /** セル 1 つが使う `u32` の数。`RowView.cells` の並びは README を参照。 */
 export const CELL_STRIDE = 7;
 
 /** セルの字（並びの 0 番目）にこのビットが立っていたら、残りのビットが `RowView.cluster` の番号。 */
 export const CLUSTER_FLAG = 0x8000_0000;
-
-/** プログラムの状態（kitty の OSC 7501）。 */
-export type ProgramState = "idle" | "working" | "done" | "blocked" | "error";
-
-/** `blocked` の理由。 */
-export type ProgramKind = "permission" | "question" | "auth";
-
-/** プログラムが報告した状態の記録 1 つ。 */
-export interface ProgramStatus {
-  /** 記録の id。根の記録は空の文字列。 */
-  id: string;
-  state: ProgramState;
-  /** `blocked` のときの理由。 */
-  kind?: ProgramKind;
-  /** 0 から 100。無ければ、動いているが割合は分からない。 */
-  progress?: number;
-  /** プログラムの識別子。報告に無ければ、いちばん近い親の記録のもの。 */
-  app?: string;
-  /** 短い名札。 */
-  title?: string;
-  /** 1 行の説明。 */
-  msg?: string;
-}
-
-/** `onProgramStatus` に渡す、記録の変化。 */
-export interface ProgramStatusChange {
-  /** 変わった記録の id（根の記録は空）。 */
-  id: string;
-  /** 新しい中身。記録が消えたときは `undefined`。 */
-  status?: ProgramStatus;
-}
-
-/** wasm が `\0` で区切って渡す記録を読む。並びは Rust 側の `program_status_fields` を参照。 */
-function programStatusOf(fields: string): ProgramStatusChange {
-  const [removed, id, state, kind, progress, app, title, msg] = fields.split("\0");
-  if (removed === "1") return { id };
-  const status: ProgramStatus = { id, state: state as ProgramState };
-  if (kind) status.kind = kind as ProgramKind;
-  if (progress) status.progress = Number(progress);
-  if (app) status.app = app;
-  if (title !== "") status.title = title;
-  if (msg !== "") status.msg = msg;
-  return { id, status };
-}
-
-/** URL の上でのクリック。`Terminal.onUrlClick` の聞き手が受け取る。 */
-export interface UrlClick {
-  /** クリックされた URL。 */
-  url: string;
-  /** 押していた修飾キー。 */
-  shiftKey: boolean;
-  altKey: boolean;
-  ctrlKey: boolean;
-  /** cmd（macOS）/ Windows キー。`MouseInput.metaKey` を渡したときだけ立つ。 */
-  metaKey: boolean;
-}
-
-/** いま見えている URL。`Terminal.getVisibleUrls` が返す。 */
-export interface VisibleUrl {
-  url: string;
-  /** 見えている画面での区間。折り返した URL は行ごとに分かれ、画面の外の行は含まない。 */
-  segments: { row: number; startCol: number; endCol: number }[];
-}
-
-/**
- * WASM が返した URL の一覧を読み、`free` する。行は WASM が返したまま（通し番号）。
- * `segments()` の並びは `[URL の番号, 行, 開始の列, 終わりの列]` の 4 つずつ。
- */
-function readUrls(found: WasmUrls): VisibleUrl[] {
-  try {
-    const out: VisibleUrl[] = [];
-    for (let i = 0; i < found.count; i++) out.push({ url: found.url(i), segments: [] });
-    const segs = found.segments;
-    for (let o = 0; o < segs.length; o += 4) {
-      out[segs[o]].segments.push({ row: segs[o + 1], startCol: segs[o + 2], endCol: segs[o + 3] });
-    }
-    return out;
-  } finally {
-    found.free();
-  }
-}
 
 /** `Terminal.handleMouse` に渡すポインターのイベント。 */
 export interface MouseInput {
@@ -259,501 +214,6 @@ export interface TerminalOptions {
   macOptionIsMeta?: boolean;
   /** キーを打ったとき、さかのぼって見ていたら一番下へ戻すか。既定は true（xterm.js と同じ）。 */
   scrollOnUserInput?: boolean;
-}
-
-/**
- * 組み立て終わった通知（kitty の desktop notifications、OSC 99）。
- * 仕様のキーを読んだ形で持つ。OS の通知につなぐのは呼ぶ側。
- */
-export interface TerminalNotification {
-  /** `i`。無ければ空文字列。 */
-  id: string;
-  /** 題名（`p=title`）。 */
-  title: string;
-  /** 本文（`p=body`）。 */
-  body: string;
-  /** 緊急度（`u`）。指定が無ければ `undefined`。 */
-  urgency?: 0 | 1 | 2;
-  /** 押されたときの動き（`a`）。既定は `{ focus: true, report: false }`。 */
-  actions: { focus: boolean; report: boolean };
-  /** いつ出すか（`o`）。 */
-  when: "always" | "unfocused" | "invisible";
-  /** 閉じられたときに知らせるか（`c=1`）。 */
-  reportClose: boolean;
-  /** アプリケーションの名前（`f`）。 */
-  appName?: string;
-  /** 通知の種類（`t`）。 */
-  types: string[];
-  /** 消えるまでの時間（`w`、ミリ秒。-1 は OS の既定、0 は消えない）。指定が無ければ `undefined`。 */
-  timeout?: number;
-  /** 音（`s`）。 */
-  sound?: string;
-  /** アイコンの名前（`n`）。 */
-  iconNames: string[];
-  /** アイコンの画像を指す ID（`g`）。画像そのものは読まない。 */
-  iconCacheId?: string;
-  /** ボタンの文字（`p=buttons`）。 */
-  buttons: string[];
-}
-
-/** `p=?` への返事に書く、対応していることの一覧。省いた項目は既定（下記）。 */
-export interface NotificationSupport {
-  /** 対応する `a` の値。既定は `["focus", "report"]`。 */
-  actions?: string[];
-  /** 対応する `o` の値。既定は `["always", "unfocused", "invisible"]`。 */
-  when?: string[];
-  /** 対応する `p` の値。既定は `["title", "body", "?", "close", "alive"]`。 */
-  payloads?: string[];
-  /** 対応する `u` の値。既定は `[0, 1, 2]`。 */
-  urgencies?: number[];
-  /** `c=1` に対応するか。既定は `true`。 */
-  closeReport?: boolean;
-  /** `w` に対応するか。既定は `false`。 */
-  timeout?: boolean;
-  /** 対応する `s` の値。既定は無し。 */
-  sounds?: string[];
-  /** 対応する `t` の値。既定は無し。 */
-  types?: string[];
-}
-
-/** どちらのクリップボードか。 */
-export type ClipboardLocation = "clipboard" | "primary";
-
-// wasm 側の場所の番号（0 が主のクリップボード、1 が primary selection）。
-function clipboardLocationOf(code: number): ClipboardLocation {
-  return code === 1 ? "primary" : "clipboard";
-}
-
-/** クリップボードの、ある MIME の種類のデータ。 */
-export interface ClipboardItem {
-  /** MIME の種類（`text/plain` など）。 */
-  mime: string;
-  /** データ（base64 を戻したあとのバイト列）。 */
-  data: Uint8Array;
-}
-
-/**
- * クリップボードへの書き込み（kitty の clipboard protocol、OSC 5522、または xterm の OSC 52）。
- * OSC 52 の書き込みは `text/plain` の項目 1 つで、`replyClipboardWrite` の答えは何も送らない（OSC 52 に返事は無い）。
- */
-export interface ClipboardWriteRequest {
-  /** `id`。無ければ空文字列。`replyClipboardWrite` に渡す。 */
-  id: string;
-  /** 書き込み先。 */
-  location: ClipboardLocation;
-  /** MIME の種類ごとのデータ。別名（`walias`）は、別名ごとの項目に広げてある。 */
-  items: ClipboardItem[];
-}
-
-/**
- * クリップボードの読み取りの頼み（OSC 5522 の `type=read`、または OSC 52 の `?`）。
- * OSC 52 の頼みは `mimes` が `["text/plain"]` で、答えは OSC 52 の形で送る。断る・失敗を知らせる・データが無いときは中身の無い返事になる。
- */
-export interface ClipboardReadRequest {
-  /** `id`。無ければ空文字列。答えに渡す。 */
-  id: string;
-  /** 読む先。 */
-  location: ClipboardLocation;
-  /** 真なら、あるデータの種類の一覧がほしい（`mimes` は空）。許可を求めなくてよい（仕様）。 */
-  list: boolean;
-  /** 頼まれた MIME の種類（先に書いたものほど優先）。 */
-  mimes: string[];
-}
-
-/** 書き込みの答え。`DONE` は成功。 */
-export type ClipboardWriteStatus =
-  | "DONE"
-  | "EIO"
-  | "EINVAL"
-  | "ENOSYS"
-  | "EPERM"
-  | "EBUSY"
-  | "EFBIG";
-
-/** 読み取りを断る・失敗を知らせる答え。 */
-export type ClipboardReadError = "ENOSYS" | "EPERM" | "EBUSY";
-
-/** ドロップやドラッグの操作。 */
-export type DndOperation = "copy" | "move";
-
-/** 許す操作の組。 */
-export interface DndOperations {
-  copy?: boolean;
-  move?: boolean;
-}
-
-function operationBits(ops: DndOperations): number {
-  return (ops.copy ? 1 : 0) | (ops.move ? 2 : 0);
-}
-
-function operationOf(code: number): DndOperation | null {
-  return code === 1 ? "copy" : code === 2 ? "move" : null;
-}
-
-/** ドラッグの位置（kitty の drag and drop protocol）。セルは左上が (0, 0)、画素は左上からのずれ。 */
-export interface DndLocation {
-  x: number;
-  y: number;
-  pixelX: number;
-  pixelY: number;
-}
-
-/** ターミナルが答えるエラーの、POSIX の記号名。知らない値は `EIO`。 */
-export type DndErrorName =
-  | "ENOENT"
-  | "EINVAL"
-  | "EUNKNOWN"
-  | "EPERM"
-  | "EIO"
-  | "EMFILE"
-  | "ENOMEM"
-  | "EFBIG";
-
-/** ドロップされたデータの頼み（`DropRequestEvent`）。鍵は仕様の `x`・`y`・`Y`。 */
-export type DropRequest =
-  /** `t=r:x=idx`: 落とされた一覧の `index` 番目（1 始まり）の MIME の種類のデータ。 */
-  | { type: "data"; index: number }
-  /** `t=r:x=idx:y=subidx`: `text/uri-list`（`index` 番目の種類）の `subIndex` 番目の項目。遠くの機械からのドロップ。 */
-  | { type: "entry"; index: number; subIndex: number }
-  /** `t=r:Y=handle:x=num`: ディレクトリ（`handle`）の `index` 番目（1 始まり）の項目。 */
-  | { type: "dirEntry"; handle: number; index: number }
-  /** `t=r:Y=handle`: ディレクトリを読み終えた。`handle` を捨ててよい。答えは要らない。 */
-  | { type: "dirClose"; handle: number };
-
-/** ドロップのデータの答えの形（`X` 鍵）。 */
-export type DropDataForm =
-  /** MIME の種類のデータ。`remote` は、送り元がプログラムとは別の機械か（`text/uri-list` の答えにだけ付ける）。 */
-  | { kind: "mime"; remote?: boolean }
-  /** 普通のファイルの中身。 */
-  | { kind: "file" }
-  /** シンボリックリンク。データはリンク先。 */
-  | { kind: "symlink" }
-  /** ディレクトリ。データは、中の項目を NUL で区切った一覧。`handle` は 0 と 1 以外。 */
-  | { kind: "directory"; handle: number };
-
-/** ドラッグの画像（サムネイル）。 */
-export interface DragImage {
-  /** 形式。`text` は UTF-8 のテキストで、ターミナルが描く。 */
-  format: "rgb" | "rgba" | "png" | "text";
-  /** 幅（画素）。`text` では、文字の大きさの割合の分子（`基本の大きさ * width / height`）。 */
-  width: number;
-  /** 高さ（画素）。`text` では、同じ割合の分母。 */
-  height: number;
-  /** 背景の不透明度（0 から 1024）。`text` のときだけ意味がある。 */
-  opacity: number;
-  /** 画像のデータ（base64 を戻したあと）。 */
-  data: Uint8Array;
-}
-
-/**
- * kitty の drag and drop protocol（OSC 72）のイベント。`onDnd` で受ける。
- *
- * ドロップを受ける側:
- * - `dropEnabled` / `dropDisabled`: プログラムがドロップを受け付ける・やめた。ドロップの途中でやめたら、先に `dropFinished`（`operation` が null）が来る。
- * - `dropResponse`: ドラッグが窓の上にある間のプログラムの答え。OS に、受けるか・どの操作かを伝える。
- * - `dropRequest`: ドロップされたデータの頼み。`replyDropData` か `replyDropError` で答える。
- * - `dropFinished`: プログラムがドロップを読み終えた。OS にドロップの完了を伝える。`operation` が null なら取り消し。
- *
- * ドラッグを始める側:
- * - `dragEnabled` / `dragDisabled`: プログラムがドラッグを始められると言った・やめた。
- * - `dragStart`: ドラッグを始める求め。OS のドラッグを始め、`dragStarted` か `dragError` で答える。
- * - `dragImage`: ドラッグの画像を変える。`index` が null なら外す（範囲外の番号も null にそろえてある）。
- * - `dragData` / `dragDataError`: `requestDragData` で頼んだ MIME の種類（0 始まり）のデータ・エラー。分けて届いたデータは、終わり（空のパケット）でそろえて 1 回だけ来る。
- * - `dragEntry`: 遠くの機械へのドラッグで、`requestDragEntry` で頼んだ項目のデータ。
- * - `dragCanceled` / `dragAborted`: プログラムがドラッグを取り消した・エラーで止めた。
- */
-export type DndEvent =
-  | { type: "dropEnabled"; mimes: string[] }
-  | { type: "dropDisabled" }
-  | {
-      type: "dropResponse";
-      operation: DndOperation | null;
-      /** 受けたい MIME の種類（好む順）。null は、一覧を変えない。 */
-      mimes: string[] | null;
-    }
-  | { type: "dropRequest"; request: DropRequest }
-  | { type: "dropFinished"; operation: DndOperation | null }
-  | { type: "dragEnabled"; machineId: string | null }
-  | { type: "dragDisabled" }
-  | {
-      type: "dragStart";
-      /** プログラムが許す操作。 */
-      operations: { copy: boolean; move: boolean };
-      /** 申し出た MIME の種類（順番が番号になる）。 */
-      mimes: string[];
-      /** 先に送られたデータ。`mimes` と同じ並びで、送られていないものは null。 */
-      data: (Uint8Array | null)[];
-      images: DragImage[];
-      /** 始めるときに使う画像の番号（0 始まり）。無ければ null。 */
-      image: number | null;
-      /** プログラムの機械の ID。 */
-      machineId: string | null;
-    }
-  | { type: "dragImage"; index: number | null }
-  | { type: "dragData"; index: number; data: Uint8Array }
-  | {
-      type: "dragDataError";
-      index: number;
-      error: string;
-      description: string;
-    }
-  | {
-      type: "dragEntry";
-      /** `text/uri-list` の中の番号（1 始まり）。 */
-      index: number;
-      /** ディレクトリの中の番号（1 始まり）。トップの項目なら 0。 */
-      subIndex: number;
-      /** 親のディレクトリの handle。トップの項目なら 0。 */
-      parent: number;
-      form: "file" | "symlink" | "directory";
-      /** `form` が `directory` のときの handle。 */
-      handle: number;
-      data: Uint8Array;
-    }
-  | { type: "dragCanceled" }
-  | { type: "dragAborted"; error: string; description: string };
-
-const DROP_REQUEST_KINDS = { data: 0, entry: 1, dirEntry: 2, dirClose: 3 };
-
-function dropRequestParts(r: DropRequest): [number, number, number] {
-  switch (r.type) {
-    case "data":
-      return [DROP_REQUEST_KINDS.data, r.index, 0];
-    case "entry":
-      return [DROP_REQUEST_KINDS.entry, r.index, r.subIndex];
-    case "dirEntry":
-      return [DROP_REQUEST_KINDS.dirEntry, r.handle, r.index];
-    case "dirClose":
-      return [DROP_REQUEST_KINDS.dirClose, r.handle, 0];
-  }
-}
-
-// wasm の `dnd_ints` / `dnd_strings` / `dnd_blob` を、イベントにする。並びは wasm 側の説明のとおり。
-function dndEventOf(ev: WasmEvent): DndEvent | undefined {
-  const ints = ev.dnd_ints;
-  const strings = ev.dnd_strings;
-  switch (ev.dnd_kind) {
-    case 0:
-      return { type: "dropEnabled", mimes: strings };
-    case 1:
-      return { type: "dropDisabled" };
-    case 2:
-      return {
-        type: "dropResponse",
-        operation: operationOf(ints[0]),
-        mimes: ints[1] ? strings : null,
-      };
-    case 3: {
-      const [kind, a, b] = ints;
-      const request: DropRequest | undefined =
-        kind === 0
-          ? { type: "data", index: a }
-          : kind === 1
-            ? { type: "entry", index: a, subIndex: b }
-            : kind === 2
-              ? { type: "dirEntry", handle: a, index: b }
-              : kind === 3
-                ? { type: "dirClose", handle: a }
-                : undefined;
-      return request && { type: "dropRequest", request };
-    }
-    case 4:
-      return { type: "dropFinished", operation: operationOf(ints[0]) };
-    case 5:
-      return {
-        type: "dragEnabled",
-        machineId: ints[0] ? (strings[0] ?? null) : null,
-      };
-    case 6:
-      return { type: "dragDisabled" };
-    case 7: {
-      const [ops, image, nMimes, nImages] = ints;
-      const hasMachine = ints[4 + nMimes + nImages * 4] !== 0;
-      const data: (Uint8Array | null)[] = [];
-      for (let i = 0; i < nMimes; i++) {
-        data.push(ints[4 + i] ? ev.dnd_blob(i) : null);
-      }
-      const images: DragImage[] = [];
-      for (let i = 0; i < nImages; i++) {
-        const at = 4 + nMimes + i * 4;
-        images.push({
-          format: (["rgb", "rgba", "png", "text"] as const)[ints[at]] ?? "png",
-          width: ints[at + 1],
-          height: ints[at + 2],
-          opacity: ints[at + 3],
-          data: ev.dnd_blob(nMimes + i),
-        });
-      }
-      return {
-        type: "dragStart",
-        operations: { copy: (ops & 1) !== 0, move: (ops & 2) !== 0 },
-        mimes: strings.slice(0, nMimes),
-        data,
-        images,
-        image: image < 0 ? null : image,
-        machineId: hasMachine ? (strings[nMimes] ?? null) : null,
-      };
-    }
-    case 8:
-      return { type: "dragImage", index: ints[0] < 0 ? null : ints[0] };
-    case 9:
-      return { type: "dragData", index: ints[0], data: ev.dnd_blob(0) };
-    case 10:
-      return {
-        type: "dragDataError",
-        index: ints[0],
-        error: strings[0] ?? "EUNKNOWN",
-        description: strings[1] ?? "",
-      };
-    case 11:
-      return {
-        type: "dragEntry",
-        index: ints[0],
-        subIndex: ints[1],
-        parent: ints[2],
-        form: (["file", "symlink", "directory"] as const)[ints[3]] ?? "file",
-        handle: ints[4],
-        data: ev.dnd_blob(0),
-      };
-    case 12:
-      return { type: "dragCanceled" };
-    case 13:
-      return {
-        type: "dragAborted",
-        error: strings[0] ?? "EUNKNOWN",
-        description: strings[1] ?? "",
-      };
-    default:
-      return undefined;
-  }
-}
-
-/** ファイル転送のセッションの始まり（`send` と `receive`）。 */
-export interface FileTransferStart {
-  /** セッションの `id`。答えに渡す。 */
-  id: string;
-  /** `pw` を戻した文字列（仕様では `sha256:<hash>`）。比べるのは呼ぶ側。無ければ `null`。 */
-  bypass: string | null;
-  /** `q`。0 は全部返す、1 はエラーだけ、2 は何も返さない。省くのは coneko-term がする。 */
-  quiet: 0 | 1 | 2;
-  /** `sz`。`receive` が頼むパスの数。 */
-  paths: number | null;
-}
-
-/** ファイルの種類。 */
-export type FileTransferFileType = "regular" | "directory" | "symlink" | "link";
-
-/** ファイル転送のエラーの記号名。知らない値は `EIO`。 */
-export type FileTransferErrorName =
-  | "EPERM"
-  | "ENOENT"
-  | "EEXIST"
-  | "EISDIR"
-  | "ENOTDIR"
-  | "EACCES"
-  | "EINVAL"
-  | "EIO"
-  | "EFBIG"
-  | "ENOSPC";
-
-/**
- * kitty の file transfer protocol（OSC 5113）で、クライアントが送った命令。`onFileTransfer` で受ける。
- * データの圧縮（`compression: "zlib"`）と rsync の署名・差分は読み解かず、バイト列のまま渡す。
- */
-export type FileTransferEvent =
-  /** `ac=send`: ファイルを送りたい。`replyFileTransferOk` か `refuseFileTransfer` で答える。 */
-  | ({ type: "send" } & FileTransferStart)
-  /** `ac=receive`: ファイルを受け取りたい。答え方は `send` と同じ。 */
-  | ({ type: "receive" } & FileTransferStart)
-  /** `ac=file`: 送るファイルの情報、または受け取るパスの頼み。 */
-  | {
-      type: "file";
-      id: string;
-      fileId: string;
-      /** 戻したパス（UTF-8。`~/` はホームからの相対）。coneko-term は検査しない。 */
-      name: string;
-      fileType: FileTransferFileType;
-      compression: "none" | "zlib";
-      transmission: "simple" | "rsync";
-      /** 更新時刻（ナノ秒）。指定なしは `null`。 */
-      mtime: bigint | null;
-      permissions: number | null;
-      size: number | null;
-      parent: string | null;
-    }
-  /** `ac=data` と `ac=end_data`（`end` が真）。 */
-  | { type: "data"; id: string; fileId: string; data: Uint8Array; end: boolean }
-  /** `ac=finish`: クライアントがセッションを閉じた。 */
-  | { type: "finish"; id: string }
-  /** `ac=cancel`: クライアントが取り消した。`replyFileTransferCanceled` で答える。 */
-  | { type: "cancel"; id: string };
-
-/** 受け取りの一覧の 1 項目。 */
-export interface FileTransferListing {
-  /** クライアントの頼み（`file`）の `fileId`。ディレクトリを広げた項目も、頼みと同じ値。 */
-  // `requestId` と `entryId`、`parent` は safe_string（`[0-9A-Za-z_:./@-]`）の字だけにすること。
-  requestId: string;
-  /** この項目自身の `fid`。 */
-  entryId: string;
-  /** 絶対パス。 */
-  name: string;
-  fileType: FileTransferFileType;
-  mtime?: bigint;
-  permissions?: number;
-  size?: number;
-  /** 入っているディレクトリの `entryId`。 */
-  parent?: string;
-  /** リンクの先（一覧にある先なら、その `entryId` の UTF-8。シンボリックリンクで一覧に無ければ、先のパス）。 */
-  data?: Uint8Array;
-}
-
-const FILE_TYPES = ["regular", "directory", "symlink", "link"] as const;
-
-function fileTransferEventOf(ev: WasmEvent): FileTransferEvent | undefined {
-  const id = ev.ft_id;
-  switch (ev.ft_action) {
-    case 0:
-    case 1: {
-      const q = ev.ft_quiet;
-      const size = ev.ft_size;
-      return {
-        type: ev.ft_action === 0 ? "send" : "receive",
-        id,
-        bypass: ev.ft_bypass ?? null,
-        quiet: q === 1 ? 1 : q === 2 ? 2 : 0,
-        paths: size ?? null,
-      };
-    }
-    case 2:
-      return {
-        type: "file",
-        id,
-        fileId: ev.ft_file_id,
-        name: ev.ft_name,
-        fileType: FILE_TYPES[ev.ft_file_type] ?? "regular",
-        compression: ev.ft_compression === 1 ? "zlib" : "none",
-        transmission: ev.ft_transmission === 1 ? "rsync" : "simple",
-        mtime: ev.ft_mtime ?? null,
-        permissions: ev.ft_permissions ?? null,
-        size: ev.ft_size ?? null,
-        parent: ev.ft_parent ?? null,
-      };
-    case 3:
-    case 4:
-      return {
-        type: "data",
-        id,
-        fileId: ev.ft_file_id,
-        data: ev.ft_data(),
-        end: ev.ft_action === 4,
-      };
-    case 5:
-      return { type: "finish", id };
-    case 6:
-      return { type: "cancel", id };
-    default:
-      return undefined;
-  }
 }
 
 /** カーソルの状態。 */
@@ -1179,27 +639,7 @@ export class Terminal {
         }
         case 4: {
           if (this.notificationListeners.size === 0) break;
-          const urgency = ev.notification_urgency;
-          const actions = ev.notification_actions;
-          const timeout = ev.notification_timeout;
-          const n: TerminalNotification = {
-            id: ev.notification_id,
-            title: ev.notification_title,
-            body: ev.notification_body,
-            urgency: urgency < 0 ? undefined : (urgency as 0 | 1 | 2),
-            actions: { focus: (actions & 1) !== 0, report: (actions & 2) !== 0 },
-            when: (["always", "unfocused", "invisible"] as const)[
-              ev.notification_when
-            ] ?? "always",
-            reportClose: ev.notification_report_close,
-            appName: ev.notification_app_name,
-            types: ev.notification_types,
-            timeout: timeout === -2 ? undefined : timeout,
-            sound: ev.notification_sound,
-            iconNames: ev.notification_icon_names,
-            iconCacheId: ev.notification_icon_cache_id,
-            buttons: ev.notification_buttons,
-          };
+          const n = notificationOf(ev);
           for (const l of [...this.notificationListeners]) l(n);
           break;
         }
@@ -1223,16 +663,9 @@ export class Terminal {
             this.core.decline(ev);
             break;
           }
-          const id = this.decoder.decode(data);
-          const location: ClipboardLocation =
-            clipboardLocationOf(ev.clipboard_location);
-          const items = ev.clipboard_mimes.map((mime, i) => ({
-            mime,
-            data: ev.clipboard_item_data(i),
-          }));
-          for (const l of [...this.clipboardWriteListeners]) {
-            l({ id, location, items });
-          }
+          const request = clipboardWriteRequestOf(ev, this.decoder.decode(data));
+          // 聞き手ごとに別の値を渡す（`items` の配列は共有する）
+          for (const l of [...this.clipboardWriteListeners]) l({ ...request });
           break;
         }
         case 9: {
@@ -1240,13 +673,7 @@ export class Terminal {
             this.core.decline(ev);
             break;
           }
-          const id = this.decoder.decode(data);
-          const request: ClipboardReadRequest = {
-            id,
-            location: clipboardLocationOf(ev.clipboard_location),
-            list: ev.clipboard_list,
-            mimes: ev.clipboard_mimes,
-          };
+          const request = clipboardReadRequestOf(ev, this.decoder.decode(data));
           for (const l of [...this.clipboardReadListeners]) l(request);
           break;
         }
@@ -1598,7 +1025,7 @@ export class Terminal {
       entry.requestId,
       entry.entryId,
       entry.name,
-      Math.max(0, FILE_TYPES.indexOf(entry.fileType)),
+      fileTypeCode(entry.fileType),
       entry.mtime,
       entry.permissions,
       entry.size,
@@ -1706,23 +1133,8 @@ export class Terminal {
   ): void {
     if (this.disposed) return;
     const [kind, a, b] = dropRequestParts(request);
-    const code =
-      form.kind === "mime"
-        ? 0
-        : form.kind === "file"
-          ? 1
-          : form.kind === "symlink"
-            ? 2
-            : 3;
-    this.core.drop_data_reply(
-      kind,
-      a,
-      b,
-      code,
-      form.kind === "directory" ? form.handle : 0,
-      form.kind === "mime" && form.remote === true,
-      data,
-    );
+    const [code, handle, remote] = dropDataFormParts(form);
+    this.core.drop_data_reply(kind, a, b, code, handle, remote, data);
     this.flush();
   }
 
@@ -1794,9 +1206,7 @@ export class Terminal {
   /** 相手が行いそうな操作が変わった。null は受け付けない。 */
   dragAction(operation: DndOperation | null): boolean {
     if (this.disposed) return false;
-    const ok = this.core.drag_action(
-      operation === "copy" ? 1 : operation === "move" ? 2 : 0,
-    );
+    const ok = this.core.drag_action(operationCode(operation));
     this.flush();
     return ok;
   }

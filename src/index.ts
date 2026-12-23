@@ -28,12 +28,27 @@ export {
   CELL_STRIDE,
   CLUSTER_FLAG,
   Terminal,
+  type CursorState,
+  type ExtraCursorState,
+  type MouseInput,
+  type WheelInput,
+  type Disposable,
+  type RowView,
+  type SizedInfo,
+  type TerminalOptions,
+  type Theme,
+} from "./terminal.js";
+
+export {
   type ClipboardItem,
   type ClipboardLocation,
   type ClipboardReadError,
   type ClipboardReadRequest,
   type ClipboardWriteRequest,
   type ClipboardWriteStatus,
+} from "./terminal/clipboard.js";
+
+export {
   type DndErrorName,
   type DndEvent,
   type DndLocation,
@@ -42,29 +57,29 @@ export {
   type DragImage,
   type DropDataForm,
   type DropRequest,
+} from "./terminal/dnd.js";
+
+export {
   type FileTransferErrorName,
   type FileTransferEvent,
   type FileTransferFileType,
   type FileTransferListing,
   type FileTransferStart,
-  type CursorState,
-  type ExtraCursorState,
-  type MouseInput,
+} from "./terminal/file-transfer.js";
+
+export {
+  type NotificationSupport,
+  type TerminalNotification,
+} from "./terminal/notification.js";
+
+export {
   type ProgramKind,
   type ProgramState,
   type ProgramStatus,
   type ProgramStatusChange,
-  type NotificationSupport,
-  type TerminalNotification,
-  type WheelInput,
-  type Disposable,
-  type RowView,
-  type SizedInfo,
-  type TerminalOptions,
-  type UrlClick,
-  type VisibleUrl,
-  type Theme,
-} from "./terminal.js";
+} from "./terminal/program-status.js";
+
+export { type UrlClick, type VisibleUrl } from "./terminal/urls.js";
 
 export {
   browserEnv,
