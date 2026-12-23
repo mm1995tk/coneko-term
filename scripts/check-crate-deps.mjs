@@ -29,47 +29,61 @@ const CORE = "crates/coneko-term";
 // src の直下のモジュール（Issue #332 と、その後の apply の形の計画）。
 // - support: 端末に限らず使える道具（base64・仕事量の数え方と計器）。
 // - vt: 端末の線の上の形（VT の構文: パーサー・OSC と CSI の共通処理）。
-// - screen: 画面（公開）。
-// - protocols: プロトコルごとの部品（公開しない。使う側に見せる型は terminal が選んで出す）。
-// - terminal: 端末の本体（命令を振り分け、副作用を受け持つ）。
+// - terminal: 端末の状態。子のモジュール（画面 terminal::screen など）は、それぞれ 1 つの状態と、その状態への純粋な操作を持つ。
+//   親（terminal.rs）は子を組み合わせた状態を持つ。
+// - protocols: プロトコルごとの部品（公開しない。使う側に見せる型は driver が選んで出す）。
+// - driver: 入出力の係（バイト列を受け取って命令を振り分け、副作用を受け持つ）。公開の Terminal はここにある。
 // 本体の中のモジュールの規則。module は src の直下のモジュールの名前。
 // そのモジュール（src/<module>.rs と src/<module>/ の下）が `crate::` で使ってよいのは、mayUse に挙げた直下のモジュールだけにする
 // （mayUse が "any" ならどれでもよい）。
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは、tests: true の規則のときだけ見る
-// （terminal は何を使ってもよいので、テストも見ない）。
+// （driver は何を使ってもよいので、テストも見ない）。
 // src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 5 つだけ）。
-// 依存の向きは support ← vt・screen ← protocols ← terminal。vt と screen は使い合わない。
-// protocols の中のプロトコルどうしは使い合わない（例外なし）。
+// 依存の向きは support ← vt・terminal ← protocols ← driver。
+// protocols の中のプロトコルどうしは使い合わない（例外なし。同じ組の中でも）。terminal の子のモジュールどうしも使い合わない。
 const MODULE_RULES = [
   // 道具（base64・仕事量の数え方と計器）: 端末に限らず使えるもの。ほかのモジュールを使わない。外部規格の定義は使ってよい。
-  // テストの中でも使わない（Terminal の振る舞いを確かめるテストは terminal の側に置く）
+  // テストの中でも使わない（Terminal の振る舞いを確かめるテストは driver の側に置く）
   { module: "support", mayUse: ["support"], allowed: "support だけ", tests: true },
-  // VT の構文（パーサー・OSC と CSI の共通処理）: 線の上の形だけを扱い、画面・プロトコル・端末の本体を使わない。
+  // VT の構文（パーサー・OSC と CSI の共通処理）: 線の上の形だけを扱い、端末の状態・プロトコル・入出力の係（driver）を使わない。
   // テストの中でも使わない
   { module: "vt", mayUse: ["support", "vt"], allowed: "support・vt だけ", tests: true },
-  // 画面: 全部のプロトコルが共有する状態。VT の構文・プロトコル・端末の本体は使わない。
-  // テストの中でも使わない（テストは画面の公開メソッドで字を書く。端末に書いて確かめるテストは結合テスト（tests/）に置く）
-  { module: "screen", mayUse: ["support", "screen"], allowed: "support・screen だけ", tests: true },
-  // プロトコル: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない。
+  // 端末の状態: 純粋な計算だけのモジュール。親（terminal.rs）は子を組み合わせた状態を持つ。子の規則は下の
+  // TERMINAL_CHILD_RULE。VT の構文・プロトコル・入出力の係（driver）は使わない（根が公開する crate::Terminal・
+  // crate::Event も使わない）。テストの中も見る（テストは状態の操作を直接呼ぶ）
+  { module: "terminal", mayUse: ["support", "terminal"], allowed: "support・terminal だけ", tests: true },
+  // プロトコル: 命令を読み書きし、端末の状態（terminal の子のモジュール）に当てて組み合わせ、自分の出力を返す。
+  // 入出力の係（driver: Terminal・Event・出口・State）は使わない。
   // crate::protocols は自分のプロトコルを指すときだけ使える（ほかのプロトコルを使わないことは、下の検査で見る）。
   // テストの中も見る。テストは自分の読み取りの関数（from_*）・書き出しの関数（write_*）・apply を直接呼び、
-  // 命令をまとめる所（crate::terminal::decode）などの端末の中身も、根が公開する端末（crate::Terminal・crate::Event）も
-  // 使わない（端末を書き込みから動かすテストは、結合テスト（tests/）か、公開しないものを使うなら terminal の側に置く）
+  // 命令をまとめる所（crate::driver::decode）などの入出力の係の中身も、根が公開する端末（crate::Terminal・crate::Event）も
+  // 使わない（端末を書き込みから動かすテストは、結合テスト（tests/）か、公開しないものを使うなら driver の側に置く）
   {
     module: "protocols",
-    mayUse: ["support", "vt", "screen", "protocols"],
-    allowed: "support・vt・screen・protocols だけ",
+    mayUse: ["support", "vt", "terminal", "protocols"],
+    allowed: "support・vt・terminal・protocols だけ",
     tests: true,
   },
-  // 端末の本体: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ
-  { module: "terminal", mayUse: "any" },
+  // 入出力の係: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ
+  { module: "driver", mayUse: "any" },
 ];
 
-// プロトコル（src/protocols/<名前>.rs と src/protocols/<名前>/ の下）は、ほかのプロトコルを使わない。
-// あるプロトコルの出力をほかのプロトコルの命令に変えるのは、端末の本体（terminal）だけがする（Elm で親が子の Msg を包む形）。
-// `crate::protocols::<名前>` と、`super::` で src/protocols まで上がってほかのプロトコルを指す書き方を見る。
-// src/protocols まで上がって `{...}` でまとめる書き方も違反にする（どのプロトコルを使うかが読めないため）。
+// terminal の子のモジュール（src/terminal/<名前>.rs と src/terminal/<名前>/ の下）の規則。
+// 子は純粋な計算だけのモジュールで、support と自分だけを使う（crate::terminal は自分の子を指すときだけ）。
+// ほかの子も親（terminal.rs の組み合わせた状態）も使わない。`super::` で src/terminal まで上がってほかの子を指す書き方と、
+// そこで `{...}` でまとめる書き方も違反にする。テストの中も見る。例外は置かない。
+const TERMINAL_CHILD_RULE = {
+  parent: "terminal",
+  mayUse: ["support", "terminal"],
+  allowed: "support と自分だけ",
+};
+
+// プロトコル（src/protocols/<組>/<名前>.rs と src/protocols/<組>/<名前>/ の下。組に入らないものは
+// src/protocols/<名前>.rs と src/protocols/<名前>/ の下）は、ほかのプロトコルを使わない。同じ組の中のプロトコルも使わない。
+// あるプロトコルの出力をほかのプロトコルの命令に変えるのは、入出力の係（driver）だけがする（Elm で親が子の Msg を包む形）。
+// `crate::protocols::<組>::<名前>` と、`super::` で src/protocols か組のフォルダーまで上がってほかのプロトコルを
+// 指す書き方を見る。そこまで上がって `{...}` でまとめる書き方も違反にする（どのプロトコルを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルも見る（テストもほかのプロトコルを使わない）。
 // 例外は置かない。
 
@@ -268,18 +282,68 @@ function topModules(src) {
   return [...names].sort();
 }
 
-// src からの相対のパス（例: protocols/editing/cursor.rs）から、モジュールの深さ（3）を出す
+// src からの相対のパス（例: protocols/display/editing/cursor.rs）から、モジュールの深さ（4）を出す
 function moduleDepth(rel) {
   const parts = rel.replace(/\.rs$/, "").split("/");
   if (parts[parts.length - 1] === "mod") parts.pop();
   return parts.length;
 }
 
+// プロトコルの組（src/protocols/<組>.rs と src/protocols/<組>/ の下）。組のファイルは子の宣言と説明だけを持つ。
+const PROTOCOL_GROUPS = ["input", "display", "external"];
+
+// src/protocols からのモジュールのパス（例: ["input", "keyboard", "kitty"]）から、どのプロトコルかを出す
+// （例: "input/keyboard"。組に入らないプロトコルは "modes" のように名前だけ。組そのものは "input"）。
+// `{...}` でまとめた所に着いたときは、末尾が "{" になる
+function protocolOf(segments) {
+  const [first, second] = segments;
+  if (first === "{" || !PROTOCOL_GROUPS.includes(first) || second === undefined) return first;
+  return `${first}/${second}`;
+}
+
+/**
+ * src/<base> の下のファイルが、`crate::<base>::...` と `super::` で、base の下のどのモジュールを指しているかを集める。
+ * ownerOf は src/<base> からのモジュールのパス（例: ["input", "keyboard", "kitty"]）から、どのまとまりかを出す
+ * （プロトコルなら "input/keyboard"、terminal の子なら "screen"。base そのものを指すなら undefined）。
+ * 各要素は { file, code, index, own（そのファイルのまとまり）, target（指した先のまとまり。`{...}` なら末尾が "{"）}。
+ * base の直下のファイル（src/<base>.rs）は親なので見ない。
+ * @param {string} src 本体の crate の src
+ * @param {string} base src の直下のモジュールの名前
+ * @param {(segments: string[]) => string | undefined} ownerOf
+ */
+function siblingUses(src, base, ownerOf) {
+  const slash = (p) => p.split(path.sep).join("/");
+  const out = [];
+  for (const file of rustFiles(path.join(src, base))) {
+    const rel = slash(path.relative(src, file));
+    // src からのモジュールのパス（例: ["protocols", "input", "keyboard", "kitty"]）
+    const parts = rel.replace(/\.rs$/, "").split("/");
+    if (parts[parts.length - 1] === "mod") parts.pop();
+    const own = ownerOf(parts.slice(1));
+    const depth = moduleDepth(rel);
+    const code = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
+    const inline = inlineModules(code);
+    const re = new RegExp(`\\bcrate::${base}::(\\{|\\w+)(?:::(\\{|\\w+))?`, "g");
+    for (const m of code.matchAll(re)) {
+      out.push({ file, code, index: m.index, own, target: ownerOf([m[1], m[2]].filter(Boolean)) });
+    }
+    // super:: を k 回たどった先のモジュールのパスを出し、その先の名前を足してどのまとまりを指すかを見る
+    // （ファイルの中の mod の中では、その数だけ深くなる。自分のファイルの中の mod に着くなら自分のまとまり）
+    for (const m of code.matchAll(/\b((?:super::)+)(\{|\w+)(?:::(\{|\w+))?/g)) {
+      const level = depth + nestingAt(inline, m.index) - m[1].length / "super::".length;
+      if (level < 1 || level > parts.length) continue;
+      const full = [...parts.slice(0, level), m[2], m[3]].filter(Boolean);
+      out.push({ file, code, index: m.index, own, target: ownerOf(full.slice(1)) });
+    }
+  }
+  return out;
+}
+
 /**
  * 本体の crate のソースを MODULE_RULES と突き合わせ、結合テストが外部規格の定義を使っていないかも見て、違反を説明する文字列の配列を返す。
  * 違反が無ければ空の配列。規則に出てくるモジュールが無いときも、1 件の違反として返す。
  * src の直下のモジュールに規則が無いときも違反として返す。
- * 各文字列は場所と理由（例: `crates/coneko-term/src/vt/osc.rs:12: crate::terminal を使っている（vt は support・vt だけを使う）`）。
+ * 各文字列は場所と理由（例: `crates/coneko-term/src/vt/osc.rs:12: crate::driver を使っている（vt は support・vt だけを使う）`）。
  * @param {string} root ワークスペースのルート
  * @returns {string[]}
  */
@@ -294,7 +358,7 @@ export function checkModules(root) {
   for (const module of topModules(src)) {
     if (!ruled.has(module)) {
       errors.push(
-        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・screen・protocols・terminal だけ）`,
+        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・terminal・protocols・driver だけ）`,
       );
     }
   }
@@ -332,27 +396,40 @@ export function checkModules(root) {
     }
   }
 
-  for (const file of rustFiles(path.join(src, "protocols"))) {
-    const rel = slash(path.relative(src, file));
-    // src/protocols/<名前>.rs か src/protocols/<名前>/... の <名前>
-    const own = rel.split("/")[1].replace(/\.rs$/, "");
-    const depth = moduleDepth(rel);
+  // プロトコルどうし
+  for (const { file, code, index, own, target } of siblingUses(src, "protocols", protocolOf)) {
+    if (target.endsWith("{")) {
+      errors.push(`${where(file, code, index)}: protocols の {...} でまとめて使っている（どのプロトコルを使うかが読めない。プロトコルごとに書く）`);
+    } else if (target !== own) {
+      errors.push(`${where(file, code, index)}: ほかのプロトコル（${target}）を使っている（${own} は自分の出力を返し、組み合わせは driver がする）`);
+    }
+  }
+
+  // terminal の子のモジュール: support と自分だけを使う
+  const child = TERMINAL_CHILD_RULE;
+  // 親の規則が許さないものは、親の規則の検査がもう違反にしている
+  const parentMayUse = MODULE_RULES.find((rule) => rule.module === child.parent).mayUse;
+  const children = new Set(
+    fs.existsSync(path.join(src, child.parent))
+      ? fs.readdirSync(path.join(src, child.parent)).map((name) => name.replace(/\.rs$/, ""))
+      : [],
+  );
+  for (const file of rustFiles(path.join(src, child.parent))) {
     const code = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
-    const inline = inlineModules(code);
-    const uses = [];
-    for (const m of code.matchAll(/\bcrate::protocols::(\{|\w+)/g)) uses.push({ index: m.index, target: m[1] });
-    // super:: を depth - 1 回たどると src/protocols に着く（ファイルの中の mod の中では、その数だけ深くなる）
-    for (const m of code.matchAll(/\b((?:super::)+)(\{|\w+)/g)) {
-      if (m[1].length / "super::".length === depth - 1 + nestingAt(inline, m.index)) {
-        uses.push({ index: m.index, target: m[2] });
+    const own = slash(path.relative(path.join(src, child.parent), file)).replace(/\.rs$/, "").split("/")[0];
+    for (const m of code.matchAll(/\bcrate::(\{|\w+)/g)) {
+      if (m[1] !== "{" && parentMayUse.includes(m[1]) && !child.mayUse.includes(m[1])) {
+        errors.push(`${where(file, code, m.index)}: crate::${m[1]} を使っている（${child.parent} の子 ${own} は ${child.allowed}を使う）`);
       }
     }
-    for (const { index, target } of uses) {
-      if (target === "{") {
-        errors.push(`${where(file, code, index)}: protocols の {...} でまとめて使っている（どのプロトコルを使うかが読めない。プロトコルごとに書く）`);
-      } else if (target !== own) {
-        errors.push(`${where(file, code, index)}: ほかのプロトコル（${target}）を使っている（${own} は自分の出力を返し、組み合わせは terminal がする）`);
-      }
+  }
+  for (const { file, code, index, own, target } of siblingUses(src, child.parent, ([first]) => (first === "{" || children.has(first) ? first : undefined))) {
+    if (target === undefined) {
+      errors.push(`${where(file, code, index)}: ${child.parent} の親を使っている（${child.parent} の子 ${own} は ${child.allowed}を使う）`);
+    } else if (target === "{") {
+      errors.push(`${where(file, code, index)}: ${child.parent} の {...} でまとめて使っている（どの子を使うかが読めない）`);
+    } else if (target !== own) {
+      errors.push(`${where(file, code, index)}: ${child.parent} のほかの子（${target}）を使っている（${child.parent} の子 ${own} は ${child.allowed}を使う。組み合わせは親か protocols がする）`);
     }
   }
 
@@ -371,7 +448,7 @@ export function checkModules(root) {
 // - 層の名前のファイルは作らない。1 つの機能は、状態と変換を 1 つのファイルに並べ、関数で分ける。
 //   子のファイルは中身の関心ごとで名付ける。
 // - テストだけのファイルは作らない。単体テストは実装の横（#[cfg(test)] の mod）に置く。
-// terminal/state.rs は端末全体の状態の型（State）の名前なので、層の名前には数えない。
+// driver/state.rs は入出力の係の状態の型（State）の名前なので、層の名前には数えない。
 const LAYER_NAMES = ["model", "types", "codec", "util", "utils", "helper", "helpers", "common", "mod"];
 
 /**

@@ -14,7 +14,7 @@
 //! - `reflow`: 列の数が変わったときの組み直し
 //!
 //! 1 つのセルに入る字の数の上限（`MAX_CLUSTER_CHARS`）に結び付く境界の検査は、定数を公開しないため
-//! `src/screen/cell.rs` の中のテストで行う。
+//! `src/terminal/screen/cell.rs` の中のテストで行う。
 
 use coneko_term::screen::{
     AttrFlags, Attrs, Color, Content, CursorShape, Screen, Underline, UnderlineStyle,

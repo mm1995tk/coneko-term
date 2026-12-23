@@ -1,0 +1,676 @@
+//! kitty の multiple cursors protocol（`CSI > ... SP q`）の読み取りと返答の書き出し、その実行。
+//! <https://sw.kovidgoyal.net/kitty/multiple-cursors-protocol/>
+//!
+//! - `CSI > SP q`: 対応の問い合わせ。`CSI > 1;2;3;29;30;40;100;101 SP q` と答える。
+//! - `CSI > 形 ; 座標の種類 : 座標... ; ... SP q`: 形は 0（消す）・1（ブロック）・2（縦棒）・
+//!   3（下線）・29（主のカーソルに従う）。種類は 0（主のカーソルの位置）・2（`y:x` の組）・
+//!   4（`上:左:下:右` の四角。数が無ければ画面全体）。座標は 1 始まり。画面の外は捨てる。
+//!   組や四角に足りない数は捨てる。
+//! - `CSI > 30 ; 色 SP q`・`CSI > 40 ; 色 SP q`: カーソルの下の字の色・カーソルの色。
+//!   色は `0`（主のカーソルと同じ）・`1`（反転）・`2:r:g:b`・`5:番号`。
+//! - `CSI > 100 SP q`: 置いたカーソルを `CSI > 100 ; 形:2:y:x ; ... SP q` と答える。
+//! - `CSI > 101 SP q`: 色を `CSI > 101 ; 30:色 ; 40:色 SP q` と答える。
+//!
+//! 知らない値は捨てて、何も変えない。
+//!
+//! 値の定義は `terminal-control-functions` の `kitty::multi_cursor` を使う。読み取り（[`from_csi`]）と
+//! 返答の書き出し（`write_*`）は、書かれたままの値を扱う。実行（[`apply`]）は、カーソルを画面のどこに置くか
+//! （画面の外の座標を捨てる・四角を画面に収める）を決め、置いたカーソルと色を画面に持たせる。追加のカーソルの
+//! 状態は画面（[`crate::screen::ExtraCursors`]）が持つ。問い合わせには返答（[`Reply`]）を値で返し、返答の残り枠に
+//! 通して PTY へ書くのは入出力の係（`crate::driver`）。
+
+// 対応の問い合わせの返答に並べる項目（最初のパラメーターの値）。
+use terminal_control_functions::kitty::multi_cursor::Command as Capability;
+
+use crate::support::work::WorkMeter;
+use crate::terminal::screen::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, Screen};
+use crate::vt::parser::{Params, ParamsIter};
+use crate::vt::sequence::{single_intermediate, write_csi_groups};
+use terminal_control_functions::ecma48::CsiKey;
+use terminal_control_functions::kitty::multi_cursor::{ColourSpace, CoordinateType};
+use terminal_control_functions::kitty::ControlSequence;
+
+/// 追加のカーソルの命令 1 つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Command<'a> {
+    /// 何をするか。
+    pub function: Function,
+    /// 書かれたままのパラメーター（元の構文に戻すため）。
+    pub params: &'a Params,
+}
+
+/// 追加のカーソルの操作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Function {
+    /// パラメーターが無い。対応の問い合わせ。
+    QuerySupport,
+    /// 0（`None`: 消す）・1・2・3・29。2 つ目以降の欄の座標（[`Command::targets`]）に形を当てる。
+    Place(Option<Shape>),
+    /// 30・40。色を決める。
+    SetColour {
+        /// どの色か。
+        target: ColourTarget,
+        /// 色。
+        colour: CursorColour,
+    },
+    /// 100。置いたカーソルを問い合わせる。
+    QueryCursors,
+    /// 101。色を問い合わせる。
+    QueryColours,
+}
+
+/// カーソルの形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// 1。ブロック。
+    Block,
+    /// 2。縦棒。
+    Beam,
+    /// 3。下線。
+    Underline,
+    /// 29。主のカーソルと同じ形。
+    FollowMain,
+}
+
+/// 決める色の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColourTarget {
+    /// 30。カーソルの下の字の色。
+    Text,
+    /// 40。カーソルの色。
+    Cursor,
+}
+
+/// 追加のカーソルの色。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorColour {
+    /// 0。主のカーソルと同じ。
+    Unset,
+    /// 1。反転のような特別の見せ方。
+    Special,
+    /// 2。RGB。
+    Rgb(u8, u8, u8),
+    /// 5。色の表の番号。
+    Indexed(u8),
+}
+
+/// 形を当てる座標 1 つ。値は 1 から数えた、書かれたままのもの（画面に収めるのは [`apply`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// 種類 0。主のカーソルの位置。
+    MainCursor,
+    /// 種類 2 の `y:x` の組 1 つ。
+    Point {
+        /// 行。
+        row: u32,
+        /// 列。
+        column: u32,
+    },
+    /// 種類 4 の `上:左:下:右` の四角 1 つ（端を含む）。
+    Rectangle {
+        /// 上の行。
+        top: u32,
+        /// 左の列。
+        left: u32,
+        /// 下の行。
+        bottom: u32,
+        /// 右の列。
+        right: u32,
+    },
+    /// 種類 4 で、数が無い。画面全体。
+    Screen,
+}
+
+impl<'a> Command<'a> {
+    /// [`Function::Place`] の座標を、書かれた順に読む（確保しない）。ほかの操作では空。
+    ///
+    /// 種類が定義に無い欄と、組や四角に足りない数は飛ばす。
+    pub(crate) fn targets(self) -> Targets<'a> {
+        let mut groups = self.params.iter();
+        // 最初の欄は形。`Place` でなければ、欄を全部読み終えた形にする
+        groups.next();
+        if !matches!(self.function, Function::Place(_)) {
+            groups.by_ref().for_each(drop);
+        }
+        Targets {
+            groups,
+            current: None,
+        }
+    }
+}
+
+/// [`Command::targets`] のイテレーター。
+#[derive(Clone)]
+pub(crate) struct Targets<'a> {
+    groups: ParamsIter<'a>,
+    /// 読んでいる途中の欄（種類と、残りの座標）。
+    current: Option<(CoordinateType, &'a [u32])>,
+}
+
+impl Iterator for Targets<'_> {
+    type Item = Target;
+
+    fn next(&mut self) -> Option<Target> {
+        loop {
+            if let Some((kind, coords)) = self.current {
+                match kind {
+                    CoordinateType::Points => {
+                        if let [row, column, rest @ ..] = coords {
+                            self.current = Some((kind, rest));
+                            return Some(Target::Point {
+                                row: *row,
+                                column: *column,
+                            });
+                        }
+                    }
+                    CoordinateType::Rectangles => {
+                        if let [top, left, bottom, right, rest @ ..] = coords {
+                            self.current = Some((kind, rest));
+                            return Some(Target::Rectangle {
+                                top: *top,
+                                left: *left,
+                                bottom: *bottom,
+                                right: *right,
+                            });
+                        }
+                    }
+                    CoordinateType::MainCursor => {}
+                }
+                self.current = None;
+            }
+            let group = self.groups.next()?;
+            let coords = &group[1..];
+            match CoordinateType::try_from(group[0]) {
+                Ok(CoordinateType::MainCursor) => return Some(Target::MainCursor),
+                Ok(CoordinateType::Rectangles) if coords.is_empty() => return Some(Target::Screen),
+                Ok(kind @ (CoordinateType::Points | CoordinateType::Rectangles)) => {
+                    self.current = Some((kind, coords));
+                }
+                Err(_) => {}
+            }
+        }
+    }
+}
+
+/// 色の欄（`色の種類 : 値…`）を読む。ちょうどの形でなければ `None`。
+fn colour(spec: &[u32]) -> Option<CursorColour> {
+    let byte = |v: u32| u8::try_from(v).ok();
+    let (&space, values) = spec.split_first()?;
+    match (ColourSpace::try_from(space).ok()?, values) {
+        (ColourSpace::Unset, []) => Some(CursorColour::Unset),
+        (ColourSpace::Special, []) => Some(CursorColour::Special),
+        (ColourSpace::Rgb, &[r, g, b]) => Some(CursorColour::Rgb(byte(r)?, byte(g)?, byte(b)?)),
+        (ColourSpace::Indexed, &[i]) => Some(CursorColour::Indexed(byte(i)?)),
+        (
+            ColourSpace::Unset | ColourSpace::Special | ColourSpace::Rgb | ColourSpace::Indexed,
+            _,
+        ) => None,
+    }
+}
+
+/// CSI を追加のカーソルの命令にする。そうでなければ `None`。
+///
+/// 最初の値（サブパラメーターの先頭）が定義に無いとき・30・40 の色が読めないときも `None`（端末は何もしない）。
+#[inline]
+pub(crate) fn from_csi<'a>(
+    params: &'a Params,
+    intermediates: &[u8],
+    marker: Option<u8>,
+    action: u8,
+) -> Option<Command<'a>> {
+    let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    if ControlSequence::from_key(key)? != ControlSequence::MultipleCursors {
+        return None;
+    }
+    let Some(first) = params.get(0) else {
+        return Some(Command {
+            function: Function::QuerySupport,
+            params,
+        });
+    };
+    let set_colour = |target| {
+        Some(Function::SetColour {
+            target,
+            colour: params.get(1).and_then(colour)?,
+        })
+    };
+    let function = match Capability::try_from(first[0]).ok()? {
+        Capability::Remove => Function::Place(None),
+        Capability::Block => Function::Place(Some(Shape::Block)),
+        Capability::Beam => Function::Place(Some(Shape::Beam)),
+        Capability::Underline => Function::Place(Some(Shape::Underline)),
+        Capability::FollowMain => Function::Place(Some(Shape::FollowMain)),
+        Capability::TextColour => set_colour(ColourTarget::Text)?,
+        Capability::CursorColour => set_colour(ColourTarget::Cursor)?,
+        Capability::QueryCursors => Function::QueryCursors,
+        Capability::QueryColours => Function::QueryColours,
+    };
+    Some(Command { function, params })
+}
+
+impl Shape {
+    fn number(self) -> u32 {
+        match self {
+            Shape::Block => u32::from(Capability::Block),
+            Shape::Beam => u32::from(Capability::Beam),
+            Shape::Underline => u32::from(Capability::Underline),
+            Shape::FollowMain => u32::from(Capability::FollowMain),
+        }
+    }
+}
+
+impl CursorColour {
+    /// 色の欄の値（`色の種類 : 値…`）。
+    fn values(self) -> impl Iterator<Item = u64> {
+        let (space, values, len): (ColourSpace, [u8; 3], usize) = match self {
+            CursorColour::Unset => (ColourSpace::Unset, [0; 3], 0),
+            CursorColour::Special => (ColourSpace::Special, [0; 3], 0),
+            CursorColour::Rgb(r, g, b) => (ColourSpace::Rgb, [r, g, b], 3),
+            CursorColour::Indexed(i) => (ColourSpace::Indexed, [i, 0, 0], 1),
+        };
+        std::iter::once(u64::from(u32::from(space)))
+            .chain(values.into_iter().take(len).map(u64::from))
+    }
+}
+
+/// 対応の問い合わせへの返答（`CSI > Ps ; … SP q`）を `out` の後ろに書く。`supported` は対応する項目。
+fn write_support(out: &mut Vec<u8>, supported: &[Capability]) {
+    write_csi_groups(
+        out,
+        ControlSequence::MultipleCursors.key(),
+        supported.iter().map(|&c| [u64::from(u32::from(c))]),
+    );
+}
+
+/// 置いたカーソルの問い合わせへの返答（`CSI > 100 ; 形:2:y:x ; … SP q`）を `out` の後ろに書く。
+/// `cursors` は `(形, 行, 列)` で、行と列は 1 から数える。
+fn write_cursors(out: &mut Vec<u8>, cursors: impl IntoIterator<Item = (Shape, usize, usize)>) {
+    let points = u64::from(u32::from(CoordinateType::Points));
+    let head = Group::of(&[u32::from(Capability::QueryCursors).into()]);
+    let cursors = cursors.into_iter().map(|(shape, row, column)| {
+        Group::of(&[shape.number().into(), points, row as u64, column as u64])
+    });
+    write_csi_groups(
+        out,
+        ControlSequence::MultipleCursors.key(),
+        std::iter::once(head).chain(cursors),
+    );
+}
+
+/// 色の問い合わせへの返答（`CSI > 101 ; 30:色 ; 40:色 SP q`）を `out` の後ろに書く。
+fn write_colours(out: &mut Vec<u8>, text: CursorColour, cursor: CursorColour) {
+    let field = |which: Capability, c: CursorColour| {
+        let mut g = Group::of(&[u32::from(which).into()]);
+        for v in c.values() {
+            g.push(v);
+        }
+        g
+    };
+    write_csi_groups(
+        out,
+        ControlSequence::MultipleCursors.key(),
+        [
+            Group::of(&[u32::from(Capability::QueryColours).into()]),
+            field(Capability::TextColour, text),
+            field(Capability::CursorColour, cursor),
+        ],
+    );
+}
+
+/// 返答の欄 1 つ（`:` で区切る値。5 つまで）。確保しないよう、固定の長さの配列に置く。
+struct Group {
+    values: [u64; 5],
+    len: usize,
+}
+
+impl Group {
+    fn of(values: &[u64]) -> Group {
+        let mut g = Group {
+            values: [0; 5],
+            len: 0,
+        };
+        for &v in values {
+            g.push(v);
+        }
+        g
+    }
+
+    fn push(&mut self, v: u64) {
+        self.values[self.len] = v;
+        self.len += 1;
+    }
+}
+
+impl AsRef<[u64]> for Group {
+    fn as_ref(&self) -> &[u64] {
+        &self.values[..self.len]
+    }
+}
+
+/// 対応の問い合わせに答える項目。
+const SUPPORTED: [Capability; 8] = [
+    Capability::Block,
+    Capability::Beam,
+    Capability::Underline,
+    Capability::FollowMain,
+    Capability::TextColour,
+    Capability::CursorColour,
+    Capability::QueryCursors,
+    Capability::QueryColours,
+];
+
+fn shape(s: Shape) -> ExtraCursorShape {
+    match s {
+        Shape::Block => ExtraCursorShape::Block,
+        Shape::Beam => ExtraCursorShape::Bar,
+        Shape::Underline => ExtraCursorShape::Underline,
+        Shape::FollowMain => ExtraCursorShape::Follow,
+    }
+}
+
+fn shape_of(s: ExtraCursorShape) -> Shape {
+    match s {
+        ExtraCursorShape::Block => Shape::Block,
+        ExtraCursorShape::Bar => Shape::Beam,
+        ExtraCursorShape::Underline => Shape::Underline,
+        _ => Shape::FollowMain,
+    }
+}
+
+fn color(c: CursorColour) -> ExtraCursorColor {
+    match c {
+        CursorColour::Unset => ExtraCursorColor::Unset,
+        CursorColour::Special => ExtraCursorColor::Special,
+        CursorColour::Rgb(r, g, b) => ExtraCursorColor::Rgb(r, g, b),
+        CursorColour::Indexed(i) => ExtraCursorColor::Indexed(i),
+    }
+}
+
+fn colour_of(c: ExtraCursorColor) -> CursorColour {
+    match c {
+        ExtraCursorColor::Special => CursorColour::Special,
+        ExtraCursorColor::Rgb(r, g, b) => CursorColour::Rgb(r, g, b),
+        ExtraCursorColor::Indexed(i) => CursorColour::Indexed(i),
+        _ => CursorColour::Unset,
+    }
+}
+
+/// 問い合わせへの返答。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Reply<'a> {
+    /// 対応の問い合わせへの返答（`CSI > 1;2;3;29;30;40;100;101 SP q`）。
+    Support,
+    /// 置いたカーソルの問い合わせへの返答（`CSI > 100 ; 形:2:y:x ; … SP q`）。画面の追加のカーソルを読んで書く。
+    Cursors(&'a ExtraCursors),
+    /// 色の問い合わせへの返答（`CSI > 101 ; 30:色 ; 40:色 SP q`）。
+    Colours {
+        /// カーソルの下の字の色。
+        text: CursorColour,
+        /// カーソルの色。
+        cursor: CursorColour,
+    },
+}
+
+impl Reply<'_> {
+    /// 返答のバイト列を `out` の後ろに書く。
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        match *self {
+            Reply::Support => write_support(out, &SUPPORTED),
+            Reply::Cursors(cursors) => write_cursors(
+                out,
+                cursors.iter().map(|(x, y, s)| (shape_of(s), y + 1, x + 1)),
+            ),
+            Reply::Colours { text, cursor } => write_colours(out, text, cursor),
+        }
+    }
+}
+
+/// `CSI > ... SP q`。画面の追加のカーソルを書き、問い合わせには返答を返す。置いた・消したセルの分と、
+/// 一覧の問い合わせで読むカーソルの数を仕事量に足す。
+pub(crate) fn apply<'s>(
+    screen: &'s mut Screen,
+    work: &mut WorkMeter,
+    command: Command<'_>,
+) -> Option<Reply<'s>> {
+    match command.function {
+        Function::QuerySupport => return Some(Reply::Support),
+        Function::Place(s) => {
+            let s = s.map(shape);
+            for target in command.targets() {
+                set_extra_cursors(screen, work, s, target);
+            }
+        }
+        Function::SetColour { target, colour } => {
+            let cursors = &mut screen.extra_cursors;
+            match target {
+                ColourTarget::Text => cursors.text_color = color(colour),
+                ColourTarget::Cursor => cursors.cursor_color = color(colour),
+            }
+        }
+        Function::QueryCursors => {
+            work.charge(screen.extra_cursors.len());
+            return Some(Reply::Cursors(&screen.extra_cursors));
+        }
+        Function::QueryColours => {
+            let c = &screen.extra_cursors;
+            return Some(Reply::Colours {
+                text: colour_of(c.text_color),
+                cursor: colour_of(c.cursor_color),
+            });
+        }
+    }
+    None
+}
+
+/// 座標 1 つに形を当てる。
+fn set_extra_cursors(
+    screen: &mut Screen,
+    work: &mut WorkMeter,
+    shape: Option<ExtraCursorShape>,
+    target: Target,
+) {
+    let (rows, cols) = (screen.rows(), screen.cols());
+    match target {
+        Target::MainCursor => {
+            let c = screen.cursor();
+            screen.extra_cursors.set(c.x, c.y, shape);
+        }
+        Target::Point { row, column } => {
+            let (y, x) = (row as usize, column as usize);
+            if (1..=rows).contains(&y) && (1..=cols).contains(&x) {
+                screen.extra_cursors.set(x - 1, y - 1, shape);
+            }
+        }
+        Target::Rectangle {
+            top,
+            left,
+            bottom,
+            right,
+        } => set_rect(
+            screen,
+            work,
+            shape,
+            top as usize,
+            left as usize,
+            bottom as usize,
+            right as usize,
+        ),
+        Target::Screen => set_rect(screen, work, shape, 1, 1, rows, cols),
+    }
+}
+
+/// 1 始まりの四角（端を含む）のうち、画面と重なる範囲に形を当てる。
+fn set_rect(
+    screen: &mut Screen,
+    work: &mut WorkMeter,
+    shape: Option<ExtraCursorShape>,
+    top: usize,
+    left: usize,
+    bottom: usize,
+    right: usize,
+) {
+    let (rows, cols) = (screen.rows(), screen.cols());
+    let (top, left) = (top.max(1), left.max(1));
+    let (bottom, right) = (bottom.min(rows), right.min(cols));
+    if top > bottom || left > right {
+        return;
+    }
+    // 四角の中のセルを回るのは、カーソルの数が上限に達するまで。そのあと、置いてあるカーソルを全部見る。
+    let area = (bottom - top + 1).saturating_mul(right - left + 1);
+    let len = screen.extra_cursors.len();
+    let room = crate::terminal::screen::MAX_EXTRA_CURSORS.saturating_sub(len);
+    work.charge(2 * area.min(room + len + 1) + len);
+    let cursors = &mut screen.extra_cursors;
+    let Some(shape) = shape else {
+        cursors.remove_rect(top - 1, left - 1, bottom - 1, right - 1);
+        return;
+    };
+    // 上限に達したら、残りのセルを回らずに、置いてあるカーソルの形だけ変える。
+    'fill: for y in top..=bottom {
+        for x in left..=right {
+            if cursors.is_full() {
+                break 'fill;
+            }
+            cursors.set(x - 1, y - 1, Some(shape));
+        }
+    }
+    cursors.reshape_rect(top - 1, left - 1, bottom - 1, right - 1, shape);
+}
+
+#[cfg(test)]
+mod tests {
+    //! 命令の読み取りと返答の書き出しのテスト。一覧の返事が返答の残り枠に収まるかの検査は、枠の大きさを
+    //! 持つ入出力の係（`crate::driver` の `budget.rs`）にある。追加のカーソルのほかの動きは
+    //! `tests/terminal/multi_cursor.rs` にある。
+
+    use crate::protocols::display::multi_cursor;
+    use crate::vt::parser::read_csi;
+
+    /// 読んだ操作・座標の並び・引数。追加のカーソルの命令でなければ `None`。
+    type Read = Option<(
+        multi_cursor::Function,
+        Vec<multi_cursor::Target>,
+        Vec<Vec<u32>>,
+    )>;
+
+    fn read(bytes: &[u8]) -> Vec<Read> {
+        read_csi(bytes, |p, i, m, a| {
+            multi_cursor::from_csi(p, i, m, a)
+                .map(|c| (c.function, c.targets().collect(), c.params.to_groups()))
+        })
+    }
+
+    fn ps(groups: &[&[u32]]) -> Vec<Vec<u32>> {
+        groups.iter().map(|g| g.to_vec()).collect()
+    }
+
+    #[test]
+    fn multi_cursor_replies() {
+        use super::{Capability as C, CursorColour, Shape};
+        let mut out = Vec::new();
+        super::write_support(
+            &mut out,
+            &[
+                C::Block,
+                C::Beam,
+                C::Underline,
+                C::FollowMain,
+                C::TextColour,
+                C::CursorColour,
+                C::QueryCursors,
+                C::QueryColours,
+            ],
+        );
+        assert_eq!(out, b"\x1b[>1;2;3;29;30;40;100;101 q");
+        out.clear();
+        super::write_cursors(&mut out, [(Shape::Block, 1, 2), (Shape::FollowMain, 3, 4)]);
+        assert_eq!(out, b"\x1b[>100;1:2:1:2;29:2:3:4 q");
+        out.clear();
+        super::write_cursors(&mut out, [(Shape::Beam, 1, 1), (Shape::Underline, 2, 2)]);
+        assert_eq!(out, b"\x1b[>100;2:2:1:1;3:2:2:2 q");
+        out.clear();
+        super::write_cursors(&mut out, []);
+        assert_eq!(out, b"\x1b[>100 q");
+        out.clear();
+        super::write_colours(
+            &mut out,
+            CursorColour::Rgb(1, 2, 3),
+            CursorColour::Indexed(9),
+        );
+        assert_eq!(out, b"\x1b[>101;30:2:1:2:3;40:5:9 q");
+        out.clear();
+        super::write_colours(&mut out, CursorColour::Special, CursorColour::Unset);
+        assert_eq!(out, b"\x1b[>101;30:1;40:0 q");
+    }
+
+    /// 同じ空白と q で終わる命令を、印 > の有無で追加カーソルと通常のカーソルに振り分ける。
+    /// 解釈できない指定は生の CSI に残す。
+    #[test]
+    fn multi_cursor_commands() {
+        use multi_cursor::{ColourTarget, CursorColour, Function as F, Shape, Target as T};
+        assert_eq!(
+            read(b"\x1b[> q\x1b[>1;2:1:2:3;0;4;4:1:1:2:2:9;7:1 q\x1b[>29:5 q"),
+            [
+                Some((F::QuerySupport, vec![], vec![])),
+                Some((
+                    F::Place(Some(Shape::Block)),
+                    vec![
+                        T::Point { row: 1, column: 2 },
+                        T::MainCursor,
+                        T::Screen,
+                        T::Rectangle {
+                            top: 1,
+                            left: 1,
+                            bottom: 2,
+                            right: 2
+                        },
+                    ],
+                    ps(&[
+                        &[1],
+                        &[2, 1, 2, 3],
+                        &[0],
+                        &[4],
+                        &[4, 1, 1, 2, 2, 9],
+                        &[7, 1]
+                    ]),
+                )),
+                Some((F::Place(Some(Shape::FollowMain)), vec![], ps(&[&[29, 5]]))),
+            ]
+        );
+        assert_eq!(
+            read(b"\x1b[>0;2:1:1 q\x1b[>30;2:1:2:3 q\x1b[>40;1 q\x1b[>100 q\x1b[>101;4 q"),
+            [
+                Some((
+                    F::Place(None),
+                    vec![T::Point { row: 1, column: 1 }],
+                    ps(&[&[0], &[2, 1, 1]]),
+                )),
+                Some((
+                    F::SetColour {
+                        target: ColourTarget::Text,
+                        colour: CursorColour::Rgb(1, 2, 3),
+                    },
+                    vec![],
+                    ps(&[&[30], &[2, 1, 2, 3]]),
+                )),
+                Some((
+                    F::SetColour {
+                        target: ColourTarget::Cursor,
+                        colour: CursorColour::Special,
+                    },
+                    vec![],
+                    ps(&[&[40], &[1]]),
+                )),
+                Some((F::QueryCursors, vec![], ps(&[&[100]]))),
+                // 問い合わせの後の欄は座標として読まない
+                Some((F::QueryColours, vec![], ps(&[&[101], &[4]]))),
+            ]
+        );
+        // 知らない値・読めない色・印の無いもの（DECSCUSR。形の読み方はカーソルの命令のテストにある）・
+        // 中間バイトが 2 つ
+        assert_eq!(
+            read(b"\x1b[>7 q\x1b[>40;5:300 q\x1b[>30 q\x1b[2 q\x1b[>! q"),
+            [None, None, None, None, None]
+        );
+    }
+}

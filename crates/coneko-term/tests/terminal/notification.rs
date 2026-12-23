@@ -1,5 +1,5 @@
 //! 通知（kitty の desktop notifications、OSC 99）の検査。塊の組み立てと通知のイベント、上限、登録した OSC への
-//! 転送、呼ぶ側の答えのバイト列を見る。命令の読み取りと返答の書き出しは `src/protocols/notification.rs` の
+//! 転送、呼ぶ側の答えのバイト列を見る。命令の読み取りと返答の書き出しは `src/protocols/external/notification.rs` の
 //! 単体テストが確かめる。
 
 use super::*;

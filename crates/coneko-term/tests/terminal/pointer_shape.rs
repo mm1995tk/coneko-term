@@ -1,5 +1,5 @@
 //! マウスポインターの形（kitty の mouse pointer shapes、OSC 22）の検査。形の積み重ね・問い合わせの答え・
-//! 主画面と代替画面・RIS を見る。命令の読み取りと返答の書き出しは `src/protocols/window/pointer_shape.rs` の
+//! 主画面と代替画面・RIS を見る。命令の読み取りと返答の書き出しは `src/protocols/external/window/pointer_shape.rs` の
 //! 単体テストが確かめる。
 
 use super::*;

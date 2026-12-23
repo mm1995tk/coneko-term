@@ -1,8 +1,8 @@
 //! drag and drop（OSC 72）と file transfer（OSC 5113）の、`;` の有無・数の読み方・分けた入力・登録した OSC への
 //! 転送・自動の返事と呼ぶ側の出力の区別のテスト。後半は、file transfer の命令がイベントになることと、
 //! `Terminal::file_transfer_*` の答えのバイト列（期待値はバイトのリテラルで書き、テストする側のコードから
-//! 作らない）。1 つの OSC の読み方・パケットのバイト列・quiet の数の上限は、`src/protocols/dnd/packet.rs`・
-//! `dnd/send.rs` と `src/protocols/file_transfer.rs` の単体テストが確かめる。
+//! 作らない）。1 つの OSC の読み方・パケットのバイト列・quiet の数の上限は、`src/protocols/external/dnd/packet.rs`・
+//! `dnd/send.rs` と `src/protocols/external/file_transfer.rs` の単体テストが確かめる。
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;

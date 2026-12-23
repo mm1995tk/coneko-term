@@ -1,15 +1,14 @@
 //! モード: 切り替えと保存・復元の命令（SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM）の
-//! 読み取りと書き出し、その実行（[`apply`]）、DEC のモード（DECSET・DECRST）と ANSI のモード
-//! （SM・RM）のうち画面の外に出ないものの状態（[`Modes`]）。
+//! 読み取りと書き出し、その実行（[`apply`]）。DEC のモード（DECSET・DECRST）と ANSI のモード（SM・RM）のうち
+//! 画面の外に出ないものの状態（[`Modes`]）と、XTSAVE で保存したモードは端末の状態（[`crate::terminal::modes`]）が持つ。
 //!
 //! 画面の中のモード（自動折り返し、カーソルの表示と点滅、挿入モード）は
 //! [`Screen`](crate::screen::Screen) が持つ。モードの番号の表は、このファイルの後ろの方に置く（「モードの番号の表」）。
 //!
 //! モードを変えると、カーソルを動かす・保存する・戻すことがある（DECOM、1048・1049）。カーソルの保存は文字集合も
-//! 一緒に保存する（DECSC と同じ）ので、ここではせず、端末（`crate::terminal`）にしてほしいこととして
-//! [`Output`] で返す。1 つの命令に並べたモードの順に、モードの状態の変化と端末のすることが交互に起きるので、
-//! [`apply`] は続きを持つ [`Switch`] を返し、端末は [`Switch::step`] を `None` まで呼んで、返った [`Output`] を
-//! その場でする。
+//! 一緒に保存する（DECSC と同じ）。1 つの命令に並べたモードの順に、モードの状態の変化とカーソルの操作が交互に
+//! 起きるので、切り替えは続きを持つ [`Switch`] で 1 歩ずつ進め、[`Switch::step`] が返した [`Output`] を [`apply`] が
+//! その場でする（端末の状態のモード・保存したモード・画面・文字集合を組み合わせる）。
 //!
 //! # モードの番号の表
 //!
@@ -17,12 +16,14 @@
 //!
 //! 番号の定義は `terminal-control-functions` の `ecma48::Mode`・`dec::Mode`・`dec::PrivateMode`・
 //! `xterm::PrivateMode`・`contour::PrivateMode`・`kitty::PrivateMode` を使う。モードの命令（[`Command`]）、
-//! 問い合わせ（DECRQM。[`super::report`] が返した問い合わせを、端末がこの表で引く）、画面の復元が、
+//! 問い合わせ（DECRQM。`report` が返した問い合わせを、入出力の係がこの表（[`mode_status`]）で引く）、画面の復元が、
 //! この表でモードを名指しする。
 pub use terminal_control_functions::dec::ModeStatus;
 
-use crate::screen::Screen;
-use std::collections::BTreeMap;
+use crate::terminal::charsets::Charsets;
+use crate::terminal::modes::Modes;
+use crate::terminal::modes::SavedModes;
+use crate::terminal::screen::{Motion, Screen};
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
 use crate::vt::parser::{Params, ParamsIter};
@@ -177,34 +178,6 @@ pub(crate) fn write_mode(out: &mut Vec<u8>, mode: Mode, on: bool) {
     write_csi(out, key, [u64::from(mode.number())]);
 }
 
-/// モードの状態。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Modes {
-    /// DECCKM（1）。アプリケーションカーソルキー。
-    pub application_cursor_keys: bool,
-    /// DECOM（6）。カーソルの位置がスクロール範囲の左上からになる。
-    pub origin: bool,
-    /// 逆方向の折り返し（45）。
-    pub reverse_wraparound: bool,
-    /// 66。アプリケーションキーパッド（`ESC =` と `ESC >` と同じ状態）。
-    pub application_keypad: bool,
-    /// 1004。フォーカスの出入りを報告する。
-    pub send_focus: bool,
-    /// 2004。bracketed paste。
-    pub bracketed_paste: bool,
-    /// 2026。同期した出力。状態を持つだけで、描画を止めるのは呼ぶ側。
-    pub synchronized_output: bool,
-    /// 5522。クリップボードの貼り付けイベント（kitty）を受けたいか。状態を持つだけで、
-    /// イベントを送るのは呼ぶ側。
-    pub clipboard_paste_events: bool,
-    /// LNM（20）。LF・VT・FF でカーソルが左端にも行く。
-    pub linefeed_newline: bool,
-    /// マウスの報告の種類。
-    pub mouse_protocol: MouseProtocol,
-    /// マウスの報告の書き方。
-    pub mouse_encoding: MouseEncoding,
-}
-
 // ---- モードの切り替えと保存・復元の実行 ----
 //
 // モードを変えたときに何が起きるか（画面の切り替え、端末にしてほしいカーソルの操作）と、番号の無い XTSAVE で
@@ -244,9 +217,9 @@ fn switches_screen(m: PrivateMode) -> bool {
     )
 }
 
-/// モードを変えたときに、端末にしてほしいこと（カーソルの操作）。[`Switch::step`] が 1 つずつ返す。
+/// モードを変えたときに、続けてすること（カーソルの操作）。[`Switch::step`] が 1 つずつ返し、[`apply`] がする。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Output {
+enum Output {
     /// DECOM（6）を変えた。カーソルを左上へ（原点モードではスクロール範囲の左上）。
     Home,
     /// 1048・1049 を立てた。カーソルと文字集合を保存する（DECSC と同じ）。
@@ -255,13 +228,38 @@ pub(crate) enum Output {
     Restore,
 }
 
-/// SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM を始める。保存（XTSAVE）とキーパッドの形は
-/// ここで済ませ、復元（XTRESTORE）は戻すモードをここで決める（今の状態で決めるので、変える前に読む）。
-/// モードを変えるのは、返した [`Switch`] の [`Switch::step`]。画面とモードは読むだけ、保存したモード
-/// （`saved`）は書く。
-pub(crate) fn apply<'a>(
+/// SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM。保存（XTSAVE）とキーパッドの形はその場で済ませ、
+/// 復元（XTRESTORE）は戻すモードを先に決める（今の状態で決めるので、変える前に読む）。モードの切り替えは、並べた
+/// モードの順に、切り替え（[`Switch::step`]）が返したカーソルの操作と交互に進める。カーソルの保存と復元は DECSC・
+/// DECRC と同じに、カーソルに付く文字集合（`charsets`）も保存して戻す。
+pub(crate) fn apply(
     modes: &mut Modes,
-    saved: &mut BTreeMap<u32, bool>,
+    saved: &mut SavedModes,
+    screen: &mut Screen,
+    charsets: &mut Charsets,
+    command: Command<'_>,
+) {
+    let mut switch = start(modes, saved, screen, command);
+    while let Some(out) = switch.step(modes, screen) {
+        match out {
+            Output::Home => screen.move_cursor(Motion::Position { y: 0, x: 0 }, modes.origin),
+            Output::Save => {
+                screen.save_cursor();
+                charsets.save();
+            }
+            Output::Restore => {
+                screen.restore_cursor();
+                screen.restrict_cursor_to_region(modes.origin);
+                charsets.restore();
+            }
+        }
+    }
+}
+
+/// 命令を始める（[`apply`] の前半）。画面とモードは読むだけ、保存したモード（`saved`）は書く。
+fn start<'a>(
+    modes: &mut Modes,
+    saved: &mut SavedModes,
     screen: &Screen,
     command: Command<'a>,
 ) -> Switch<'a> {
@@ -292,8 +290,8 @@ pub(crate) fn apply<'a>(
     }
 }
 
-/// モードの命令の続き（[`apply`] が返す）。[`Switch::step`] を `None` まで呼ぶ。
-pub(crate) struct Switch<'a> {
+/// モードの命令の続き（`start` が返す）。[`Switch::step`] を `None` まで呼ぶ。
+struct Switch<'a> {
     rest: Rest<'a>,
     /// 次の歩みの初めに代替画面へ移る（1049 を立てたとき、カーソルの保存のあとで移る）。
     then_alt_screen: bool,
@@ -312,7 +310,7 @@ enum Rest<'a> {
 impl Switch<'_> {
     /// 端末にしてほしいことが出るまでモードを変え、それを返す。残りが無ければ `None`。返したことは、次に
     /// 呼ぶ前にすること（後ろのモードの切り替えが、その結果のカーソルを見る）。
-    pub(crate) fn step(&mut self, modes: &mut Modes, screen: &mut Screen) -> Option<Output> {
+    fn step(&mut self, modes: &mut Modes, screen: &mut Screen) -> Option<Output> {
         if std::mem::take(&mut self.then_alt_screen) {
             switch_screen(screen, true);
         }
@@ -360,7 +358,7 @@ fn set_mode(
             return Some(Output::Home);
         }
         PrivateMode::AutoWrap => screen.wraparound = on,
-        PrivateMode::X10Mouse => set_mouse_protocol(modes, MouseProtocol::X10, on),
+        PrivateMode::X10Mouse => modes.set_mouse_protocol(MouseProtocol::X10, on),
         PrivateMode::BlinkingCursor => screen.cursor_blinking = on,
         PrivateMode::CursorVisible => screen.cursor_visible = on,
         PrivateMode::ReverseWraparound => modes.reverse_wraparound = on,
@@ -383,14 +381,14 @@ fn set_mode(
             }
         }
         PrivateMode::Keypad => modes.application_keypad = on,
-        PrivateMode::NormalMouse => set_mouse_protocol(modes, MouseProtocol::Vt200, on),
-        PrivateMode::ButtonEventMouse => set_mouse_protocol(modes, MouseProtocol::Drag, on),
-        PrivateMode::AnyEventMouse => set_mouse_protocol(modes, MouseProtocol::Any, on),
+        PrivateMode::NormalMouse => modes.set_mouse_protocol(MouseProtocol::Vt200, on),
+        PrivateMode::ButtonEventMouse => modes.set_mouse_protocol(MouseProtocol::Drag, on),
+        PrivateMode::AnyEventMouse => modes.set_mouse_protocol(MouseProtocol::Any, on),
         PrivateMode::FocusEvent => modes.send_focus = on,
-        PrivateMode::Utf8Mouse => set_mouse_encoding(modes, MouseEncoding::Utf8, on),
-        PrivateMode::SgrMouse => set_mouse_encoding(modes, MouseEncoding::Sgr, on),
-        PrivateMode::UrxvtMouse => set_mouse_encoding(modes, MouseEncoding::Urxvt, on),
-        PrivateMode::SgrPixelsMouse => set_mouse_encoding(modes, MouseEncoding::SgrPixels, on),
+        PrivateMode::Utf8Mouse => modes.set_mouse_encoding(MouseEncoding::Utf8, on),
+        PrivateMode::SgrMouse => modes.set_mouse_encoding(MouseEncoding::Sgr, on),
+        PrivateMode::UrxvtMouse => modes.set_mouse_encoding(MouseEncoding::Urxvt, on),
+        PrivateMode::SgrPixelsMouse => modes.set_mouse_encoding(MouseEncoding::SgrPixels, on),
         PrivateMode::BracketedPaste => modes.bracketed_paste = on,
         PrivateMode::SynchronizedOutput => modes.synchronized_output = on,
         PrivateMode::ClipboardPasteEvents => modes.clipboard_paste_events = on,
@@ -413,23 +411,10 @@ fn switch_screen(screen: &mut Screen, alt: bool) {
     screen.set_cursor(c.x, c.y);
 }
 
-fn set_mouse_protocol(modes: &mut Modes, p: MouseProtocol, on: bool) {
-    modes.mouse_protocol = if on { p } else { MouseProtocol::None };
-}
-
-fn set_mouse_encoding(modes: &mut Modes, e: MouseEncoding, on: bool) {
-    modes.mouse_encoding = if on { e } else { MouseEncoding::Default };
-}
-
 /// XTSAVE。番号を並べたら、そのモードを保存する。kitty の拡張で、番号が無いときは副作用の無いモードを
 /// すべて保存する。保存は 1 つのモードに 1 つで、保存し直すと置き換わる。画面を切り替えるモードと、
 /// 知らないモードは無視する。
-fn save_modes(
-    modes: &Modes,
-    saved: &mut BTreeMap<u32, bool>,
-    screen: &Screen,
-    selection: Selection<'_>,
-) {
+fn save_modes(modes: &Modes, saved: &mut SavedModes, screen: &Screen, selection: Selection<'_>) {
     let list: Vec<PrivateMode> = match selection {
         Selection::All => SIDE_EFFECT_FREE_MODES.to_vec(),
         Selection::Listed(modes) => modes.into_iter().filter_map(private).collect(),
@@ -454,17 +439,17 @@ fn save_modes(
 /// 報告の種類は互いに打ち消し合うので、下ろすものを先に、立てるものを後に並べる。
 fn modes_to_restore(
     modes: &Modes,
-    saved: &BTreeMap<u32, bool>,
+    saved: &SavedModes,
     screen: &Screen,
     selection: Selection<'_>,
 ) -> Vec<(PrivateMode, bool)> {
     let list: Vec<u32> = match selection {
-        Selection::All => saved.keys().copied().collect(),
+        Selection::All => saved.numbers().collect(),
         Selection::Listed(modes) => modes.into_iter().map(Mode::number).collect(),
     };
     let mut wanted: Vec<(PrivateMode, bool)> = list
         .into_iter()
-        .filter_map(|n| saved.get(&n).map(|&on| (PrivateMode::from_number(n), on)))
+        .filter_map(|n| saved.get(n).map(|on| (PrivateMode::from_number(n), on)))
         .filter(|&(m, on)| {
             mode_status(screen, modes, Mode::Private(m))
                 != if on {

@@ -4,7 +4,7 @@
 //! 表（`key_report_cases.tsv`）の行ごとに確かめる。同じ表を npm パッケージのテスト（`test/key-report.test.ts`）も
 //! 読み、ブラウザーが使う WASM の入口（`Terminal.encodeKey`）で同じ結果になることを照合する。
 //!
-//! 形の選び方の分岐ごとの検査は `src/protocols/keyboard.rs` の単体テスト、バイト列の書き方の検査は `src/protocols/keyboard/` の各ファイル（`kitty.rs`・`legacy.rs` など）の単体テストにある。
+//! 形の選び方の分岐ごとの検査は `src/protocols/input/keyboard.rs` の単体テスト、バイト列の書き方の検査は `src/protocols/input/keyboard/` の各ファイル（`kitty.rs`・`legacy.rs` など）の単体テストにある。
 
 use coneko_term::keyboard::{
     AlternateKeys, FunctionKey, Key, KeyEncoding, KeyEvent, KeyEventKind, KeypadKey, ModifierKey,
