@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
-import { init, Terminal } from "../dist/index.js";
+import { createTerminal, init, type Terminal } from "../dist/index.js";
 
 before(async () => {
   await init(
@@ -32,9 +32,9 @@ const mouse = (
 // ---- マウスの報告
 
 test("mouse: no report unless the app asked for one", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
-  assert.equal(t.mouseReporting, false);
+  assert.equal(t.mouseReporting(), false);
   t.handleMouse(mouse("down", 1, 1));
   t.handleMouse(mouse("up", 1, 1));
   assert.deepEqual(box.out, []);
@@ -42,10 +42,10 @@ test("mouse: no report unless the app asked for one", async () => {
 });
 
 test("mouse: SGR press, drag and release (1002 + 1006)", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1002h\x1b[?1006h");
-  assert.equal(t.mouseReporting, true);
+  assert.equal(t.mouseReporting(), true);
   assert.equal(t.handleMouse(mouse("down", 2, 1)), true);
   t.handleMouse(mouse("move", 3, 1));
   t.handleMouse(mouse("move", 3, 1)); // 同じ位置は続けて報告しない
@@ -63,7 +63,7 @@ test("mouse: SGR press, drag and release (1002 + 1006)", async () => {
 });
 
 test("mouse: a move with the button already up is reported as the release", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1002h\x1b[?1006h");
   // 右クリックのメニューが離したイベントを取った
@@ -81,7 +81,7 @@ test("mouse: a move with the button already up is reported as the release", asyn
 });
 
 test("mouse: 1003 reports motion without a button", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1003h\x1b[?1006h");
   t.handleMouse(mouse("move", 5, 2));
@@ -90,7 +90,7 @@ test("mouse: 1003 reports motion without a button", async () => {
 });
 
 test("mouse: default encoding, modifiers and the right button", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1000h");
   t.handleMouse({ ...mouse("down", 0, 0), button: 2, ctrlKey: true });
@@ -101,7 +101,7 @@ test("mouse: default encoding, modifiers and the right button", async () => {
 });
 
 test("mouse: X10 (mode 9) reports presses only", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?9h");
   t.handleMouse(mouse("down", 0, 0));
@@ -111,7 +111,7 @@ test("mouse: X10 (mode 9) reports presses only", async () => {
 });
 
 test("mouse: SGR pixel encoding (1016) reports pixels", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1000h\x1b[?1016h");
   t.handleMouse(mouse("down", 1, 1, { x: 17.9, y: 33 }));
@@ -120,7 +120,7 @@ test("mouse: SGR pixel encoding (1016) reports pixels", async () => {
 });
 
 test("mouse: positions outside the screen are clamped to its edge", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const box = collect(t);
   await write(t, "\x1b[?1000h\x1b[?1006h");
   t.handleMouse(mouse("down", 99, -5));
@@ -129,7 +129,7 @@ test("mouse: positions outside the screen are clamped to its edge", async () => 
 });
 
 test("mouse: default encoding drops positions that do not fit in a byte", async () => {
-  const t = new Terminal({ cols: 300, rows: 4 });
+  const t = createTerminal({ cols: 300, rows: 4 });
   const box = collect(t);
   await write(t, "\x1b[?1000h");
   t.handleMouse(mouse("down", 250, 0));
@@ -141,7 +141,7 @@ test("mouse: default encoding drops positions that do not fit in a byte", async 
 });
 
 test("mouse: Shift forces selection even while the app is listening", async () => {
-  const t = new Terminal({ cols: 20, rows: 3 });
+  const t = createTerminal({ cols: 20, rows: 3 });
   const box = collect(t);
   await write(t, "hello world\x1b[?1000h\x1b[?1006h");
   t.handleMouse(mouse("down", 0, 0, { shiftKey: true }));
@@ -153,7 +153,7 @@ test("mouse: Shift forces selection even while the app is listening", async () =
 });
 
 test("mouse: a press the app owns keeps going to the app after Shift changes", async () => {
-  const t = new Terminal({ cols: 20, rows: 3 });
+  const t = createTerminal({ cols: 20, rows: 3 });
   const box = collect(t);
   await write(t, "\x1b[?1002h\x1b[?1006h");
   t.handleMouse(mouse("down", 0, 0));
@@ -167,7 +167,7 @@ test("mouse: a press the app owns keeps going to the app after Shift changes", a
 // ---- ホイール
 
 test("wheel: reported as a wheel event when the app listens", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1000h\x1b[?1006h");
   assert.equal(t.handleWheel({ deltaY: -1, deltaMode: 1, col: 3, row: 2 }), true);
@@ -178,7 +178,7 @@ test("wheel: reported as a wheel event when the app listens", async () => {
 
 test("wheel: reports once per line, and small pixel deltas add up", async () => {
   // 描画が無いので、行の高さは 1 ピクセルとして数える
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1000h\x1b[?1006h");
   // 1 行に満たない間は報告しない
@@ -205,31 +205,31 @@ test("wheel: reports once per line, and small pixel deltas add up", async () => 
 });
 
 test("wheel: moves the viewport on the normal screen", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   await write(t, Array.from({ length: 10 }, (_, i) => `l${i}`).join("\r\n"));
-  assert.equal(t.isAtBottom, true);
-  const bottom = t.viewportY;
+  assert.equal(t.isAtBottom(), true);
+  const bottom = t.viewportY();
   assert.equal(t.handleWheel({ deltaY: -3, deltaMode: 1 }), true);
-  assert.equal(t.viewportY, bottom - 3);
+  assert.equal(t.viewportY(), bottom - 3);
   t.handleWheel({ deltaY: 1, deltaMode: 1 });
-  assert.equal(t.viewportY, bottom - 2);
+  assert.equal(t.viewportY(), bottom - 2);
   // Shift つきは動かさない
   t.handleWheel({ deltaY: -3, deltaMode: 1, shiftKey: true });
-  assert.equal(t.viewportY, bottom - 2);
+  assert.equal(t.viewportY(), bottom - 2);
   // ページ単位
   t.handleWheel({ deltaY: 1, deltaMode: 2 });
-  assert.equal(t.viewportY, bottom);
+  assert.equal(t.viewportY(), bottom);
   t.dispose();
 });
 
 test("wheel: no scrollback means the page may scroll", () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   assert.equal(t.handleWheel({ deltaY: 5, deltaMode: 1 }), false);
   t.dispose();
 });
 
 test("wheel: arrow keys on the alternate screen without mouse reporting", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   const box = collect(t);
   await write(t, "\x1b[?1049h");
   t.handleWheel({ deltaY: -2, deltaMode: 1 });
@@ -243,7 +243,7 @@ test("wheel: arrow keys on the alternate screen without mouse reporting", async 
 });
 
 test("wheel: on the alternate screen, mouse reporting wins over arrow keys", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   const box = collect(t);
   await write(t, "\x1b[?1049h\x1b[?1000h\x1b[?1006h");
   t.handleWheel({ deltaY: -1, deltaMode: 1 });
@@ -253,7 +253,7 @@ test("wheel: on the alternate screen, mouse reporting wins over arrow keys", asy
 
 test("wheel: mouse reporting wins in every direction, on both screens", async () => {
   for (const setup of ["\x1b[?1000h\x1b[?1006h", "\x1b[?1049h\x1b[?1000h\x1b[?1006h"]) {
-    const t = new Terminal({ cols: 20, rows: 5 });
+    const t = createTerminal({ cols: 20, rows: 5 });
     const box = collect(t);
     await write(t, setup);
     // 時刻はどれも与える（与えないと `performance.now()` になり、テストの進み具合で 2 つ目と同じ一続きの動きに入ることがある）
@@ -272,7 +272,7 @@ test("wheel: mouse reporting wins in every direction, on both screens", async ()
 });
 
 test("wheel: kitty keyboard flags do not change the arrow keys on the alternate screen", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   const box = collect(t);
   await write(t, "\x1b[?1049h\x1b[>31u");
   assert.equal(t.handleWheel({ deltaY: -2, deltaMode: 1 }), true);
@@ -283,7 +283,7 @@ test("wheel: kitty keyboard flags do not change the arrow keys on the alternate 
 });
 
 test("wheel: on the alternate screen without reporting, Shift, sideways and zero lines are left to the page", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   const box = collect(t);
   await write(t, "\x1b[?1049h");
   assert.equal(t.handleWheel({ deltaY: -2, deltaMode: 1, shiftKey: true }), false);
@@ -298,17 +298,17 @@ test("wheel: on the alternate screen without reporting, Shift, sideways and zero
 });
 
 test("wheel: the normal screen does not send anything, and leaves sideways to the page", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   const box = collect(t);
   await write(t, Array.from({ length: 10 }, (_, i) => `l${i}`).join("\r\n"));
-  const bottom = t.viewportY;
+  const bottom = t.viewportY();
   assert.equal(t.handleWheel({ deltaY: 0, deltaX: 3, deltaMode: 1, time: 1000 }), false);
   // Shift つきは動かさないが、ページには渡さない
   assert.equal(t.handleWheel({ deltaY: -2, deltaMode: 1, shiftKey: true, time: 2000 }), true);
-  assert.equal(t.viewportY, bottom);
+  assert.equal(t.viewportY(), bottom);
   // 1 行に満たない動きは動かさない
   assert.equal(t.handleWheel({ deltaY: -0.5, deltaMode: 0, time: 2010 }), true);
-  assert.equal(t.viewportY, bottom);
+  assert.equal(t.viewportY(), bottom);
   assert.deepEqual(box.out, []);
   t.dispose();
 });
@@ -323,7 +323,7 @@ function drag(t: Terminal, c0: number, r0: number, c1: number, r1: number) {
 }
 
 test("selection: drag selects the range, both ends included", async () => {
-  const t = new Terminal({ cols: 20, rows: 3 });
+  const t = createTerminal({ cols: 20, rows: 3 });
   await write(t, "hello world\r\nsecond line");
   assert.equal(t.hasSelection(), false);
   drag(t, 6, 0, 10, 0);
@@ -342,7 +342,7 @@ test("selection: drag selects the range, both ends included", async () => {
 });
 
 test("selection: with rightHalf, the ends are the borders between cells", async () => {
-  const t = new Terminal({ cols: 20, rows: 3 });
+  const t = createTerminal({ cols: 20, rows: 3 });
   await write(t, "shj platform\r\nnext");
   const half = (type: "down" | "move" | "up", col: number, rightHalf: boolean, row = 0) =>
     t.handleMouse(mouse(type, col, row, { rightHalf }));
@@ -388,7 +388,7 @@ test("selection: with rightHalf, the ends are the borders between cells", async 
 });
 
 test("selection: with rightHalf, a wide character is selected whole", async () => {
-  const t = new Terminal({ cols: 10, rows: 2 });
+  const t = createTerminal({ cols: 10, rows: 2 });
   await write(t, "aあいb");
   const half = (type: "down" | "move" | "up", col: number, rightHalf: boolean) =>
     t.handleMouse(mouse(type, col, 0, { rightHalf }));
@@ -414,7 +414,7 @@ test("selection: with rightHalf, a wide character is selected whole", async () =
 });
 
 test("selection: Shift+click with rightHalf extends from the far end", async () => {
-  const t = new Terminal({ cols: 20, rows: 2 });
+  const t = createTerminal({ cols: 20, rows: 2 });
   await write(t, "0123456789");
   t.handleMouse(mouse("down", 2, 0, { rightHalf: false }));
   t.handleMouse(mouse("move", 4, 0, { rightHalf: true }));
@@ -430,7 +430,7 @@ test("selection: Shift+click with rightHalf extends from the far end", async () 
 });
 
 test("selection: a click without moving selects nothing and clears the old one", async () => {
-  const t = new Terminal({ cols: 20, rows: 3 });
+  const t = createTerminal({ cols: 20, rows: 3 });
   await write(t, "hello world");
   drag(t, 0, 0, 4, 0);
   assert.equal(t.getSelection(), "hello");
@@ -442,7 +442,7 @@ test("selection: a click without moving selects nothing and clears the old one",
 });
 
 test("selection: a move with the button already up ends the drag (the release was lost)", async () => {
-  const t = new Terminal({ cols: 20, rows: 3 });
+  const t = createTerminal({ cols: 20, rows: 3 });
   await write(t, "hello world\r\nsecond line");
   // Control+クリックで右クリックのメニューが出ると、離したイベントが届かない
   t.handleMouse(mouse("down", 0, 0, { ctrlKey: true }));
@@ -460,7 +460,7 @@ test("selection: a move with the button already up ends the drag (the release wa
 });
 
 test("selection: a lost release on a URL does not open it", async () => {
-  const t = new Terminal({ cols: 30, rows: 3 });
+  const t = createTerminal({ cols: 30, rows: 3 });
   await write(t, "see https://example.com/ ok");
   const opened: string[] = [];
   t.onUrlClick((c) => opened.push(c.url));
@@ -471,7 +471,7 @@ test("selection: a lost release on a URL does not open it", async () => {
 });
 
 test("selection: double click selects a word, drag extends by words", async () => {
-  const t = new Terminal({ cols: 30, rows: 3 });
+  const t = createTerminal({ cols: 30, rows: 3 });
   await write(t, "foo bar baz");
   t.handleMouse(mouse("down", 5, 0, { clickCount: 2 }));
   assert.equal(t.getSelection(), "bar");
@@ -487,7 +487,7 @@ test("selection: double click selects a word, drag extends by words", async () =
 });
 
 test("selection: wordSeparator option changes the word boundaries", async () => {
-  const t = new Terminal({ cols: 30, rows: 3, wordSeparator: " /" });
+  const t = createTerminal({ cols: 30, rows: 3, wordSeparator: " /" });
   await write(t, "ls /usr/local/bin");
   t.handleMouse(mouse("down", 7, 0, { clickCount: 2 }));
   assert.equal(t.getSelection(), "/");
@@ -498,7 +498,7 @@ test("selection: wordSeparator option changes the word boundaries", async () => 
 });
 
 test("selection: triple click selects the line, wrapped lines included", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   await write(t, "abcdefghijklmno\r\nsecond");
   // 1 行目は 2 行に折り返している
   t.handleMouse(mouse("down", 2, 1, { clickCount: 3 }));
@@ -513,7 +513,7 @@ test("selection: triple click selects the line, wrapped lines included", async (
 });
 
 test("selection: a wrapped line is joined without a newline", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   await write(t, "abcdefghijklmno\r\nsecond");
   drag(t, 8, 0, 3, 1);
   assert.equal(t.getSelection(), "ijklmn");
@@ -521,7 +521,7 @@ test("selection: a wrapped line is joined without a newline", async () => {
 });
 
 test("selection: Shift+click extends the selection", async () => {
-  const t = new Terminal({ cols: 30, rows: 3 });
+  const t = createTerminal({ cols: 30, rows: 3 });
   await write(t, "0123456789");
   drag(t, 2, 0, 4, 0);
   assert.equal(t.getSelection(), "234");
@@ -535,7 +535,7 @@ test("selection: Shift+click extends the selection", async () => {
 });
 
 test("selection: scrollback is selectable and follows the lines as they scroll", async () => {
-  const t = new Terminal({ cols: 10, rows: 3, scrollback: 100 });
+  const t = createTerminal({ cols: 10, rows: 3, scrollback: 100 });
   await write(t, Array.from({ length: 8 }, (_, i) => `row${i}`).join("\r\n"));
   t.scrollToTop();
   drag(t, 0, 0, 3, 1);
@@ -549,7 +549,7 @@ test("selection: scrollback is selectable and follows the lines as they scroll",
 });
 
 test("selection: lines dropped from the scrollback shrink the selection", async () => {
-  const t = new Terminal({ cols: 10, rows: 2, scrollback: 3 });
+  const t = createTerminal({ cols: 10, rows: 2, scrollback: 3 });
   await write(t, Array.from({ length: 6 }, (_, i) => `r${i}`).join("\r\n"));
   // スクロールバックは r1 r2 r3、画面は r4 r5
   t.scrollToTop();
@@ -563,7 +563,7 @@ test("selection: lines dropped from the scrollback shrink the selection", async 
 });
 
 test("selection: selectAll and clearSelection, with change events", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   await write(t, "ab\r\ncd");
   let changes = 0;
   t.onSelectionChange(() => changes++);
@@ -579,7 +579,7 @@ test("selection: selectAll and clearSelection, with change events", async () => 
 });
 
 test("selection: cleared by resize, reset and a switch of screens", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   await write(t, "hello");
   drag(t, 0, 0, 3, 0);
   t.resize(12, 3);
@@ -599,7 +599,7 @@ test("selection: cleared by resize, reset and a switch of screens", async () => 
 });
 
 test("selection: resizing back to the old size does not bring the selection back", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   await write(t, "hello world, this wraps");
   let changes = 0;
   t.onSelectionChange(() => changes++);
@@ -628,8 +628,8 @@ test("selection: resizing back to the old size does not bring the selection back
 });
 
 test("selection: each Terminal keeps its own selection", async () => {
-  const a = new Terminal({ cols: 10, rows: 2 });
-  const b = new Terminal({ cols: 10, rows: 2, wordSeparator: " -" });
+  const a = createTerminal({ cols: 10, rows: 2 });
+  const b = createTerminal({ cols: 10, rows: 2, wordSeparator: " -" });
   await write(a, "foo-bar");
   await write(b, "foo-bar");
   a.handleMouse(mouse("down", 1, 0, { clickCount: 2 }));
@@ -648,7 +648,7 @@ test("selection: each Terminal keeps its own selection", async () => {
 });
 
 test("selection: wide characters", async () => {
-  const t = new Terminal({ cols: 10, rows: 2 });
+  const t = createTerminal({ cols: 10, rows: 2 });
   await write(t, "あいう えお");
   t.handleMouse(mouse("down", 1, 0, { clickCount: 2 }));
   assert.equal(t.getSelection(), "あいう");
@@ -656,7 +656,7 @@ test("selection: wide characters", async () => {
 });
 
 test("selection: copySelection puts the text in the clipboard data", async () => {
-  const t = new Terminal({ cols: 20, rows: 2 });
+  const t = createTerminal({ cols: 20, rows: 2 });
   await write(t, "copy me");
   const got: [string, string][] = [];
   const data = { setData: (f: string, d: string) => void got.push([f, d]) };
@@ -669,7 +669,7 @@ test("selection: copySelection puts the text in the clipboard data", async () =>
 });
 
 test("selection: selectionSpan gives the columns to paint on each visible row", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   await write(t, "one\r\ntwo\r\nthree");
   drag(t, 1, 0, 2, 2);
   assert.deepEqual(t.selectionSpan(0), [1, 10]);
@@ -682,42 +682,42 @@ test("selection: selectionSpan gives the columns to paint on each visible row", 
 
 test("selection: selectionBackground is validated", () => {
   assert.throws(
-    () => new Terminal({ theme: { selectionBackground: "red" } }),
+    () => createTerminal({ theme: { selectionBackground: "red" } }),
     /selectionBackground/,
   );
-  new Terminal({ theme: { selectionBackground: "#11223344" } }).dispose();
-  new Terminal({ theme: { selectionBackground: "#abc" } }).dispose();
+  createTerminal({ theme: { selectionBackground: "#11223344" } }).dispose();
+  createTerminal({ theme: { selectionBackground: "#abc" } }).dispose();
 });
 
 // ---- ポインターの形（OSC 22）
 
 test("pointer shape: set, push, pop and query follow OSC 22", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
-  assert.equal(t.pointerShape, undefined);
+  assert.equal(t.pointerShape(), undefined);
   await write(t, "\x1b]22;pointer\x1b\\");
-  assert.equal(t.pointerShape, "pointer");
+  assert.equal(t.pointerShape(), "pointer");
   await write(t, "\x1b]22;>wait\x1b\\");
-  assert.equal(t.pointerShape, "wait");
+  assert.equal(t.pointerShape(), "wait");
   await write(t, "\x1b]22;<\x1b\\");
-  assert.equal(t.pointerShape, "pointer");
+  assert.equal(t.pointerShape(), "pointer");
   await write(t, "\x1b]22;?__current__\x1b\\\x1b]22;?pointer,nope\x1b\\");
   assert.equal(box.out.join(""), "\x1b]22;pointer\x1b\\\x1b]22;1,0\x1b\\");
   await write(t, "\x1b]22;bogus\x1b\\");
-  assert.equal(t.pointerShape, "pointer");
+  assert.equal(t.pointerShape(), "pointer");
   // マウスの報告が有効でも無効でも効く
   await write(t, "\x1b[?1000h\x1b]22;crosshair\x1b\\");
-  assert.equal(t.mouseReporting, true);
-  assert.equal(t.pointerShape, "crosshair");
+  assert.equal(t.mouseReporting(), true);
+  assert.equal(t.pointerShape(), "crosshair");
   t.reset();
-  assert.equal(t.pointerShape, undefined);
+  assert.equal(t.pointerShape(), undefined);
   t.dispose();
 });
 
 // ---- kitty: マウスが窓から出たこと
 
 test("mouse: leaving the window is reported with SGR pixels and 1003", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1003h\x1b[?1016h");
   t.handleMouse(mouse("leave", 0, 0));
@@ -726,7 +726,7 @@ test("mouse: leaving the window is reported with SGR pixels and 1003", async () 
 });
 
 test("mouse: leaving is not reported in other modes", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   t.handleMouse(mouse("leave", 0, 0));
   await write(t, "\x1b[?1003h\x1b[?1006h");
@@ -738,7 +738,7 @@ test("mouse: leaving is not reported in other modes", async () => {
 });
 
 test("mouse: leaving while a button is held is not reported", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1003h\x1b[?1016h");
   t.handleMouse(mouse("down", 1, 1));
@@ -751,7 +751,7 @@ test("mouse: leaving while a button is held is not reported", async () => {
 // ---- 横のホイールと、一続きの動きの間の軸の固定
 
 test("wheel: horizontal delta is reported as wheel left / right", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1000h\x1b[?1006h");
   assert.equal(t.handleWheel({ deltaX: -1, deltaY: 0, deltaMode: 1, col: 3, row: 2, time: 0 }), true);
@@ -761,7 +761,7 @@ test("wheel: horizontal delta is reported as wheel left / right", async () => {
 });
 
 test("wheel: small horizontal pixel deltas add up by cell width", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1000h\x1b[?1006h");
   for (let i = 0; i < 3; i++) t.handleWheel({ deltaX: 0.3, deltaY: 0, deltaMode: 0, time: i });
@@ -772,7 +772,7 @@ test("wheel: small horizontal pixel deltas add up by cell width", async () => {
 });
 
 test("wheel: the axis stays fixed until a 150ms gap (a little of the other axis does not switch it)", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1000h\x1b[?1006h");
   // 横が大きい動き: 混ざった縦は捨てる
@@ -796,7 +796,7 @@ test("wheel: the axis stays fixed until a 150ms gap (a little of the other axis 
 });
 
 test("wheel: the axis switches when the other axis stays clearly larger", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1000h\x1b[?1006h");
   // 横の動き。そのあと間を空けずに縦へ。縦がはっきり大きい（2 倍より大きい）イベントが 3 回続くまで捨てる
@@ -820,7 +820,7 @@ test("wheel: the axis switches when the other axis stays clearly larger", async 
 });
 
 test("wheel: the axis does not switch for a little of the other axis", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1000h\x1b[?1006h");
   // 縦の動きに横が混ざる。横が続けて 3 回はっきり大きくならない（2 倍ちょうども数えない）ので、切り替えない
@@ -844,7 +844,7 @@ test("wheel: the axis does not switch for a little of the other axis", async () 
 });
 
 test("wheel: horizontal delta is ignored when the app does not listen", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   assert.equal(t.handleWheel({ deltaX: 3, deltaY: 0, deltaMode: 1, time: 0 }), false);
   // 縦が大きい動きの横は捨て、縦は今まで通り
@@ -856,7 +856,7 @@ test("wheel: horizontal delta is ignored when the app does not listen", async ()
 });
 
 test("wheel: a fraction carries over between gestures on the same axis", async () => {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   const box = collect(t);
   await write(t, "\x1b[?1000h\x1b[?1006h");
   t.handleWheel({ deltaY: 0.6, deltaMode: 0, time: 0 });

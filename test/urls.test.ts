@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
-import { init, Terminal, type UrlClick } from "../dist/index.js";
+import { createTerminal, init, type Terminal, type UrlClick } from "../dist/index.js";
 
 before(async () => {
   await init(
@@ -16,7 +16,7 @@ function write(t: Terminal, data: string): Promise<void> {
 }
 
 test("urls: finds http and https, trims trailing punctuation", async () => {
-  const t = new Terminal({ cols: 60, rows: 5 });
+  const t = createTerminal({ cols: 60, rows: 5 });
   await write(t, "see https://example.com/a?b=1, and (http://x.org/p).\r\nftp://no.example\r\n");
   const urls = t.getVisibleUrls();
   assert.deepEqual(
@@ -28,14 +28,14 @@ test("urls: finds http and https, trims trailing punctuation", async () => {
 });
 
 test("urls: stops at non-ASCII text", async () => {
-  const t = new Terminal({ cols: 60, rows: 3 });
+  const t = createTerminal({ cols: 60, rows: 3 });
   await write(t, "https://example.com/pathを見て");
   assert.equal(t.getVisibleUrls()[0].url, "https://example.com/path");
   t.dispose();
 });
 
 test("urls: a wrapped URL is one URL with a segment per row", async () => {
-  const t = new Terminal({ cols: 10, rows: 5 });
+  const t = createTerminal({ cols: 10, rows: 5 });
   await write(t, "https://example.com/abc");
   const urls = t.getVisibleUrls();
   assert.equal(urls.length, 1);
@@ -51,20 +51,20 @@ test("urls: a wrapped URL is one URL with a segment per row", async () => {
   assert.deepEqual(t.urlSpans(0), [[0, 10]]);
   assert.deepEqual(t.urlSpans(1), [[0, 10]]);
   assert.deepEqual(t.urlSpans(2), [[0, 3]]);
-  t.underlineUrls = false;
+  t.setUnderlineUrls(false);
   assert.deepEqual(t.urlSpans(1), []);
   t.dispose();
 });
 
 test("urls: a hard newline ends the URL", async () => {
-  const t = new Terminal({ cols: 10, rows: 5 });
+  const t = createTerminal({ cols: 10, rows: 5 });
   await write(t, "https://a.b\r\nc.d");
   assert.equal(t.getVisibleUrls()[0].url, "https://a.b");
   t.dispose();
 });
 
 test("urls: click reports the URL and modifiers; drag does not", async () => {
-  const t = new Terminal({ cols: 40, rows: 3 });
+  const t = createTerminal({ cols: 40, rows: 3 });
   await write(t, "go https://example.com now");
   const clicks: UrlClick[] = [];
   t.onUrlClick((e) => clicks.push(e));
@@ -95,7 +95,7 @@ test("urls: click reports the URL and modifiers; drag does not", async () => {
 });
 
 test("urls: selecting one character of a URL by dragging inside its cell is not a click", async () => {
-  const t = new Terminal({ cols: 40, rows: 3 });
+  const t = createTerminal({ cols: 40, rows: 3 });
   await write(t, "go https://example.com now");
   let n = 0;
   t.onUrlClick(() => n++);
@@ -120,7 +120,7 @@ test("urls: selecting one character of a URL by dragging inside its cell is not 
 });
 
 test("urls: a URL deep in a logical line longer than 64 rows is found", async () => {
-  const t = new Terminal({ cols: 10, rows: 80, scrollback: 0 });
+  const t = createTerminal({ cols: 10, rows: 80, scrollback: 0 });
   await write(t, "x".repeat(700) + " https://a.b/c");
   assert.deepEqual(
     t.getVisibleUrls().map((u) => u.url),
@@ -132,7 +132,7 @@ test("urls: a URL deep in a logical line longer than 64 rows is found", async ()
 });
 
 test("urls: a double click does not fire onUrlClick", async () => {
-  const t = new Terminal({ cols: 40, rows: 3 });
+  const t = createTerminal({ cols: 40, rows: 3 });
   await write(t, "go https://example.com now");
   let n = 0;
   t.onUrlClick(() => n++);
@@ -145,7 +145,7 @@ test("urls: a double click does not fire onUrlClick", async () => {
 });
 
 test("urls: a short wrapped URL across row 63 is not cut", async () => {
-  const t = new Terminal({ cols: 10, rows: 80, scrollback: 0 });
+  const t = createTerminal({ cols: 10, rows: 80, scrollback: 0 });
   await write(t, "\r\n".repeat(63) + "https://example.com/abc");
   const urls = t.getVisibleUrls();
   assert.equal(urls.length, 1);
@@ -161,7 +161,7 @@ const PROMPT = "\x1b]133;A\x07$ \x1b]133;B\x07";
 const OUTPUT = "\x1b]133;C\x07";
 
 test("urls: no underline on the prompt line, still one on output lines", async () => {
-  const t = new Terminal({ cols: 60, rows: 6 });
+  const t = createTerminal({ cols: 60, rows: 6 });
   await write(t, PROMPT + "echo https://typed.example\r\n" + OUTPUT);
   await write(t, "https://out.example\r\n\x1b]133;D;0\x07" + PROMPT);
   await write(t, "curl https://typing.example");
@@ -188,7 +188,7 @@ test("urls: no underline on the prompt line, still one on output lines", async (
 });
 
 test("urls: a multi-line command and a wrapped prompt line have no underline", async () => {
-  const t = new Terminal({ cols: 10, rows: 6 });
+  const t = createTerminal({ cols: 10, rows: 6 });
   await write(t, PROMPT + "https://example.com/abc\r\n> https://b.example");
   assert.equal(t.getVisibleUrls().length, 0);
   await write(t, "\r\n" + OUTPUT + "https://example.com/x");
@@ -197,7 +197,7 @@ test("urls: a multi-line command and a wrapped prompt line have no underline", a
 });
 
 test("urls: the prompt mark is kept when the screen is resized", async () => {
-  const t = new Terminal({ cols: 40, rows: 4 });
+  const t = createTerminal({ cols: 40, rows: 4 });
   await write(t, PROMPT + "https://a.example/long/path\r\n" + OUTPUT);
   t.resize(10, 4);
   assert.equal(t.getVisibleUrls().length, 0);
@@ -205,7 +205,7 @@ test("urls: the prompt mark is kept when the screen is resized", async () => {
 });
 
 test("urls: without OSC 133 marks, every line is underlined as before", async () => {
-  const t = new Terminal({ cols: 40, rows: 3 });
+  const t = createTerminal({ cols: 40, rows: 3 });
   await write(t, "$ echo https://example.com");
   hover(t, 10, 0);
   assert.equal(t.urlSpans(0).length, 1);
@@ -213,7 +213,7 @@ test("urls: without OSC 133 marks, every line is underlined as before", async ()
 });
 
 test("urls: the marks are tracked even when the host registers OSC 133", async () => {
-  const t = new Terminal({ cols: 40, rows: 3 });
+  const t = createTerminal({ cols: 40, rows: 3 });
   t.registerOscHandler(133, () => {});
   await write(t, PROMPT + "https://example.com");
   hover(t, 5, 0);
@@ -222,36 +222,36 @@ test("urls: the marks are tracked even when the host registers OSC 133", async (
 });
 
 test("urls: hoveringUrl is true only with cmd held over a URL", async () => {
-  const t = new Terminal({ cols: 40, rows: 3 });
+  const t = createTerminal({ cols: 40, rows: 3 });
   await write(t, "go https://example.com now");
   const move = (col: number, extra = {}) =>
     t.handleMouse({ type: "move", button: 0, col, row: 0, ...extra });
   move(5);
-  assert.equal(t.hoveringUrl, false);
+  assert.equal(t.hoveringUrl(), false);
   move(5, { metaKey: true });
-  assert.equal(t.hoveringUrl, true);
+  assert.equal(t.hoveringUrl(), true);
   move(0, { metaKey: true });
-  assert.equal(t.hoveringUrl, false);
+  assert.equal(t.hoveringUrl(), false);
   move(5, { metaKey: true });
   t.handleMouse({ type: "leave", button: 0, col: 5, row: 0 });
-  assert.equal(t.hoveringUrl, false);
+  assert.equal(t.hoveringUrl(), false);
   t.dispose();
 });
 
 test("urls: hoveringUrl needs Shift while the app reports the mouse", async () => {
-  const t = new Terminal({ cols: 40, rows: 3 });
+  const t = createTerminal({ cols: 40, rows: 3 });
   await write(t, "go https://example.com now\x1b[?1000h");
   const move = (extra = {}) =>
     t.handleMouse({ type: "move", button: 0, col: 5, row: 0, metaKey: true, ...extra });
   move();
-  assert.equal(t.hoveringUrl, false);
+  assert.equal(t.hoveringUrl(), false);
   move({ shiftKey: true });
-  assert.equal(t.hoveringUrl, true);
+  assert.equal(t.hoveringUrl(), true);
   t.dispose();
 });
 
 test("urls: drops an incomplete percent-encoding at the end", async () => {
-  const t = new Terminal({ cols: 60, rows: 10 });
+  const t = createTerminal({ cols: 60, rows: 10 });
   await write(
     t,
     "https://example.com/%\r\nhttps://example.com/%2\r\nhttps://example.com/a%20b\r\n",
@@ -264,7 +264,7 @@ test("urls: drops an incomplete percent-encoding at the end", async () => {
 });
 
 test("urls: incomplete percent-encoding combined with other trimming", async () => {
-  const t = new Terminal({ cols: 60, rows: 10 });
+  const t = createTerminal({ cols: 60, rows: 10 });
   await write(
     t,
     "https://example.com/%.\r\nhttps://example.com/(a%)\r\nhttps://example.com/a%20%\r\n",
@@ -277,7 +277,7 @@ test("urls: incomplete percent-encoding combined with other trimming", async () 
 });
 
 test("urls: the underline follows the mouse and goes away on leave", async () => {
-  const t = new Terminal({ cols: 40, rows: 3 });
+  const t = createTerminal({ cols: 40, rows: 3 });
   await write(t, "go https://example.com now\r\nhttps://b.example");
   assert.deepEqual(t.urlSpans(0), []);
   hover(t, 5, 0);
@@ -295,19 +295,19 @@ test("urls: the underline follows the mouse and goes away on leave", async () =>
 });
 
 test("urls: the underline needs no cmd, but cmd decides the pointer", async () => {
-  const t = new Terminal({ cols: 40, rows: 3 });
+  const t = createTerminal({ cols: 40, rows: 3 });
   await write(t, "go https://example.com now");
   hover(t, 5, 0);
   assert.equal(t.urlSpans(0).length, 1);
-  assert.equal(t.hoveringUrl, false);
+  assert.equal(t.hoveringUrl(), false);
   hover(t, 5, 0, { metaKey: true });
   assert.equal(t.urlSpans(0).length, 1);
-  assert.equal(t.hoveringUrl, true);
+  assert.equal(t.hoveringUrl(), true);
   t.dispose();
 });
 
 test("urls: the command line is not underlined, not opened, and its output is", async () => {
-  const t = new Terminal({ cols: 60, rows: 5 });
+  const t = createTerminal({ cols: 60, rows: 5 });
   await write(
     t,
     PROMPT + "printf 'https://example.com/'\r\n" + OUTPUT + "https://example.com/\r\n\x1b]133;D;0\x07" + PROMPT,
@@ -316,13 +316,13 @@ test("urls: the command line is not underlined, not opened, and its output is", 
   t.onUrlClick((e) => clicks.push(e));
   hover(t, 12, 0, { metaKey: true });
   assert.deepEqual(t.urlSpans(0), []);
-  assert.equal(t.hoveringUrl, false);
+  assert.equal(t.hoveringUrl(), false);
   t.handleMouse({ type: "down", button: 0, col: 12, row: 0, metaKey: true });
   t.handleMouse({ type: "up", button: 0, col: 12, row: 0, metaKey: true });
   assert.equal(clicks.length, 0);
   hover(t, 3, 1, { metaKey: true });
   assert.deepEqual(t.urlSpans(1), [[0, 20]]);
-  assert.equal(t.hoveringUrl, true);
+  assert.equal(t.hoveringUrl(), true);
   t.handleMouse({ type: "down", button: 0, col: 3, row: 1, metaKey: true });
   t.handleMouse({ type: "up", button: 0, col: 3, row: 1, metaKey: true });
   assert.equal(clicks.length, 1);
@@ -330,7 +330,7 @@ test("urls: the command line is not underlined, not opened, and its output is", 
 });
 
 test("urls: unmatched closing brackets are trimmed, matched ones are kept", async () => {
-  const t = new Terminal({ cols: 80, rows: 10 });
+  const t = createTerminal({ cols: 80, rows: 10 });
   await write(
     t,
     "https://example.com/a(b)c))\r\nhttps://example.com/[x]]).\r\n(https://example.com/w_(1))\r\n",
@@ -343,7 +343,7 @@ test("urls: unmatched closing brackets are trimmed, matched ones are kept", asyn
 });
 
 test("urls: a long tail of brackets and punctuation is trimmed quickly", async () => {
-  const t = new Terminal({ cols: 1000, rows: 40 });
+  const t = createTerminal({ cols: 1000, rows: 40 });
   await write(t, "https://example.com/" + ").".repeat(15000));
   const started = performance.now();
   const urls = t.getVisibleUrls();
@@ -357,7 +357,7 @@ test("urls: a long tail of brackets and punctuation is trimmed quickly", async (
 });
 
 test("urls: shrinking the rows with the mouse over a URL does not throw", async () => {
-  const t = new Terminal({ cols: 40, rows: 10, scrollback: 0 });
+  const t = createTerminal({ cols: 40, rows: 10, scrollback: 0 });
   await write(t, "\r\n".repeat(9) + "https://example.com");
   hover(t, 3, 9);
   assert.deepEqual(t.urlSpans(9), [[0, 19]]);

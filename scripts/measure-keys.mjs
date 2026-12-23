@@ -63,7 +63,9 @@ for (const flags of [0, 31]) {
     encode = (e) => lib.evaluateKeyboardEvent(e, false, false, false, flags, 1).key?.length ?? 0;
   } else {
     name = "keyEventFromDom + Terminal.encodeKey";
-    const term = new lib.Terminal({ rows: 24, cols: 80 });
+    const options = { rows: 24, cols: 80 };
+    // v0.4 までの dist はクラスの `Terminal`
+    const term = lib.createTerminal ? lib.createTerminal(options) : new lib.Terminal(options);
     if (flags) await new Promise((done) => term.write(`\x1b[>${flags}u`, done));
     const platform = { isMac: false, macOptionIsMeta: false };
     encode = (e) => {

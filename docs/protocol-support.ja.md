@@ -21,7 +21,7 @@ kitty keyboard protocol は一部できています。モードのフラグ（`C
 
 ### 追加カーソル
 
-kitty の multiple cursors protocol（`CSI > ... SP q`）に対応しています。追加のカーソルを足す・消す・問い合わせることができ（位置は 1 つずつ、四角、主のカーソルの位置で指定）、形（ブロック・縦棒・下線・主のカーソルに従う）と、追加のカーソルが共有する色の組（カーソルの色と字の色。`CSI > 30`、`CSI > 40`）も決められ、Canvas の描画が描きます。追加のカーソルは主のカーソルとは別に画面のモデルが持ちます（`Screen::extra_cursors`、`Terminal.extraCursors`）。
+kitty の multiple cursors protocol（`CSI > ... SP q`）に対応しています。追加のカーソルを足す・消す・問い合わせることができ（位置は 1 つずつ、四角、主のカーソルの位置で指定）、形（ブロック・縦棒・下線・主のカーソルに従う）と、追加のカーソルが共有する色の組（カーソルの色と字の色。`CSI > 30`、`CSI > 40`）も決められ、Canvas の描画が描きます。追加のカーソルは主のカーソルとは別に画面のモデルが持ちます（`Screen::extra_cursors`、`Terminal.extraCursors()`）。
 
 `CSI 2 J`、`CSI 3 J`、`CSI 22 J`、RIS、主画面と代替画面の切り替えで消え、スクロールでは動きません。大きさが変わると、新しい画面の外に出たものを捨てます。追加のカーソルは 1024 個までで、それより多くは置きません。点滅は主のカーソルと同じで、主のカーソルが見えなくても出ます。
 
@@ -29,7 +29,7 @@ kitty の multiple cursors protocol（`CSI > ... SP q`）に対応していま�
 
 kitty の mouse pointer shapes（OSC 22）に対応しています。設定・積む・降ろす・問い合わせ（`?`。`__current__`・`__default__`・`__grabbed__` を含む）を仕様どおりに扱い、主画面と代替画面で別々の積み重ねを持ちます。形の名前は CSS の `cursor` の値です。
 
-`Terminal.pointerShape` が今の形を返し、`open` で作った要素の `cursor` にも反映します。マウスの報告が有効でも無効でも効きます。まだ扱わないもの: xterm の古い形の名前（別名）。
+`Terminal.pointerShape()` が今の形を返し、`open` で作った要素の `cursor` にも反映します。マウスの報告が有効でも無効でも効きます。まだ扱わないもの: xterm の古い形の名前（別名）。
 
 ### スクロールバックから行を戻す
 
@@ -121,7 +121,7 @@ kitty の file transfer protocol（OSC 5113）を読んでイベントにしま�
 
 ### プログラムの状態 · OSC 7501
 
-Program Status Protocol（OSC 7501、改訂 0.4）を読んでイベント（`onProgramStatus`）にし、`Terminal.programStatus` で記録の一覧を返します。状態（idle・working・done・blocked・error）、`kind`、`progress`、`app`（いちばん近い親から引き継ぎ）、`title`、`msg`、id と `state=clear`、上限（超えた報告は丸ごと捨てます）、機能の問い合わせへの返事に対応しています。
+Program Status Protocol（OSC 7501、改訂 0.4）を読んでイベント（`onProgramStatus`）にし、`Terminal.programStatus()` で記録の一覧を返します。状態（idle・working・done・blocked・error）、`kind`、`progress`、`app`（いちばん近い親から引き継ぎ）、`title`、`msg`、id と `state=clear`、上限（超えた報告は丸ごと捨てます）、機能の問い合わせへの返事に対応しています。
 
 記録は、RIS、`state=clear`、新しいシェルのプロンプト（OSC 133 の `A`。working・blocked・idle）、窓がフォーカスを得たときとキーを押したとき（done・error）、アプリケーションが `programStatusProcessExited` を呼んだとき（working・blocked・idle）に消えます。記録は表示を決めません。何を見せるかはアプリケーションの仕事です。
 

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
-import { CELL_STRIDE, init, proposeDimensions, Terminal } from "../dist/index.js";
+import { CELL_STRIDE, createTerminal, init, proposeDimensions, type Terminal } from "../dist/index.js";
+import { pointerInput, stateOf, watchDevicePixelRatio } from "../dist/terminal.js";
 import { themePalette } from "../dist/color.js";
 import {
   cellWidthFor,
@@ -92,7 +93,7 @@ test("fit: undefined when the size is unknown or the pane is hidden", () => {
 });
 
 test("fit before open leaves the size as it is", () => {
-  const t = new Terminal({ cols: 30, rows: 7 });
+  const t = createTerminal({ cols: 30, rows: 7 });
   assert.deepEqual(t.fit(), { cols: 30, rows: 7 });
   t.dispose();
 });
@@ -119,52 +120,52 @@ test("palette: resolves color words, bold 0-7 become 8-15", () => {
 // ---- viewport
 
 test("viewport: stays at the bottom and follows new output", async () => {
-  const t = new Terminal({ cols: 5, rows: 3, scrollback: 100 });
+  const t = createTerminal({ cols: 5, rows: 3, scrollback: 100 });
   await write(t, "1\r\n2\r\n3\r\n4\r\n5\r\n");
-  assert.equal(t.isAtBottom, true);
-  assert.equal(t.viewportY, t.scrollbackLength);
+  assert.equal(t.isAtBottom(), true);
+  assert.equal(t.viewportY(), t.scrollbackLength());
   await write(t, "6\r\n7\r\n");
-  assert.equal(t.isAtBottom, true);
-  assert.equal(t.viewportY, t.scrollbackLength);
+  assert.equal(t.isAtBottom(), true);
+  assert.equal(t.viewportY(), t.scrollbackLength());
   t.dispose();
 });
 
 test("viewport: keeps looking at the same lines when new output comes", async () => {
-  const t = new Terminal({ cols: 5, rows: 3, scrollback: 100 });
+  const t = createTerminal({ cols: 5, rows: 3, scrollback: 100 });
   const lines = Array.from({ length: 10 }, (_, i) => `L${i}`).join("\r\n");
   await write(t, lines);
   t.scrollToTop();
-  assert.equal(t.viewportY, 0);
+  assert.equal(t.viewportY(), 0);
   assert.equal(t.readViewportRow(0).cells[0], "L".codePointAt(0));
-  const seen = t.viewportY;
+  const seen = t.viewportY();
   await write(t, "\r\nL10\r\nL11");
-  assert.equal(t.viewportY, seen);
-  assert.equal(t.isAtBottom, false);
+  assert.equal(t.viewportY(), seen);
+  assert.equal(t.isAtBottom(), false);
   // 一番上の行はいまも L0
   const row = t.readViewportRow(0);
   assert.equal(String.fromCodePoint(row.cells[0], row.cells[CELL_STRIDE]), "L0");
   t.scrollToBottom();
-  assert.equal(t.isAtBottom, true);
+  assert.equal(t.isAtBottom(), true);
   t.dispose();
 });
 
 test("viewport: scrollLines is clamped, and onScroll reports changes", async () => {
-  const t = new Terminal({ cols: 5, rows: 3, scrollback: 100 });
+  const t = createTerminal({ cols: 5, rows: 3, scrollback: 100 });
   await write(t, Array.from({ length: 10 }, (_, i) => `${i}`).join("\r\n"));
-  const sb = t.scrollbackLength;
+  const sb = t.scrollbackLength();
   const seen: number[] = [];
   t.onScroll((y) => seen.push(y));
   t.scrollLines(-2);
-  assert.equal(t.viewportY, sb - 2);
+  assert.equal(t.viewportY(), sb - 2);
   t.scrollLines(-1000);
-  assert.equal(t.viewportY, 0);
+  assert.equal(t.viewportY(), 0);
   t.scrollLines(-1); // 変わらない
   t.scrollLines(1);
-  assert.equal(t.viewportY, 1);
+  assert.equal(t.viewportY(), 1);
   t.scrollToLine(5);
-  assert.equal(t.viewportY, 5);
+  assert.equal(t.viewportY(), 5);
   t.scrollLines(1000);
-  assert.equal(t.viewportY, sb);
+  assert.equal(t.viewportY(), sb);
   assert.deepEqual(seen, [sb - 2, 0, 1, 5, sb]);
   t.dispose();
 });
@@ -244,7 +245,7 @@ function setup(
     env,
   );
   // DOM を使う `open` の代わりに、描画を直接つなぐ
-  (t as unknown as { renderer: CanvasRenderer }).renderer = r;
+  stateOf(t).renderer = r;
   const flush = () => {
     fake.calls.length = 0;
     const fs = frames.splice(0);
@@ -255,7 +256,7 @@ function setup(
 }
 
 test("renderer: measures the cell and sizes the canvas in device pixels", () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { r, fake } = setup(t, 2);
   // 幅は ASCII の字の送り幅の最大値 9、高さは 12 + 4
   assert.deepEqual(r.cellSize(), { width: 4.5, height: 8 });
@@ -284,15 +285,13 @@ function watchDpr(t: Terminal, renderer: CanvasRenderer, dpr: () => number) {
       frames.delete(id);
     },
   };
-  const terminal = t as unknown as {
-    watchDevicePixelRatio(doc: Document, renderer: CanvasRenderer): () => void;
-    cleanups: (() => void)[];
-  };
-  const stop = terminal.watchDevicePixelRatio(
+  const state = stateOf(t);
+  const stop = watchDevicePixelRatio(
+    state,
     { defaultView: win } as unknown as Document,
     renderer,
   );
-  terminal.cleanups.push(stop);
+  state.cleanups.push(stop);
   return {
     frames,
     tick() {
@@ -306,7 +305,7 @@ function watchDpr(t: Terminal, renderer: CanvasRenderer, dpr: () => number) {
 /** 欄に合わせて fit する、通知の無い倍率変更の共通セットアップ。 */
 async function setupZoom() {
   let dpr = 1;
-  const t = new Terminal({ cols: 20, rows: 4, scrollback: 0 });
+  const t = createTerminal({ cols: 20, rows: 4, scrollback: 0 });
   const { r, fake, flush } = setup(t, () => dpr, true);
   const host = {
     get clientWidth() {
@@ -317,7 +316,7 @@ async function setupZoom() {
     },
     ownerDocument: { defaultView: { getComputedStyle: () => ({}) } },
   };
-  (t as unknown as { host: unknown }).host = host;
+  stateOf(t).host = host as unknown as HTMLElement;
   const watcher = watchDpr(t, r, () => dpr);
   r.onCellSizeChange(() => t.fit());
   await write(t, "ab\x1b[2 q");
@@ -345,7 +344,7 @@ test("zoom: silent DPR changes update density and fit before the frame ends", as
     zoomTo(ratio);
     // 画面の点の境目にそろえるぶん（点 1 つ）を残して数える
     assert.deepEqual(
-      { cols: t.cols, rows: t.rows },
+      { cols: t.cols(), rows: t.rows() },
       proposeDimensions({
         width: host.clientWidth - 1 / ratio,
         height: host.clientHeight - 1 / ratio,
@@ -419,20 +418,15 @@ test("zoom: pointer coordinates follow CSS cells after silent DPR changes", asyn
   context.after(() => t.dispose());
   for (const ratio of [1, 1.25, 2, 1]) {
     zoomTo(ratio);
-    const pointer = (
-      t as unknown as {
-        pointerInput(
-          canvas: unknown,
-          event: unknown,
-          type: string,
-        ): { col: number; row: number };
-      }
-    ).pointerInput(
-      { getBoundingClientRect: () => ({ left: 10, top: 20 }) },
+    const pointer = pointerInput(
+      stateOf(t),
+      {
+        getBoundingClientRect: () => ({ left: 10, top: 20 }),
+      } as unknown as HTMLCanvasElement,
       {
         clientX: 10 + 2.5 * r.cellSize().width,
         clientY: 20 + 1.5 * r.cellSize().height,
-      },
+      } as MouseEvent,
       "move",
     );
     assert.deepEqual(
@@ -456,12 +450,12 @@ test("pixel grid: shifts to the next device pixel, and not at all when already o
 
 test("pixel grid: a pane placed between device pixels gets its canvas moved onto the grid", () => {
   const dpr = 2;
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { r, fake } = setup(t, dpr);
   let rect = { left: 100.3, top: 40 };
-  (t as unknown as { element: unknown }).element = {
+  stateOf(t).element = {
     getBoundingClientRect: () => rect,
-  };
+  } as unknown as HTMLElement;
   const watcher = watchDpr(t, r, () => dpr);
   watcher.tick();
   assert.ok(Math.abs(Number.parseFloat(fake.raw.style.left) - 0.2) < 1e-9);
@@ -476,7 +470,7 @@ test("pixel grid: a pane placed between device pixels gets its canvas moved onto
 
 test("zoom: dispose cancels the monitor and queued callbacks cannot restart it", () => {
   let dpr = 1;
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { r } = setup(t, () => dpr, true);
   const watcher = watchDpr(t, r, () => dpr);
   const queued = [...watcher.frames.values()];
@@ -493,7 +487,7 @@ test("zoom: dispose cancels the monitor and queued callbacks cannot restart it",
 
 test("zoom: saved zoom and silent display density changes use the current DPR", () => {
   let dpr = 2;
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { r, fake } = setup(t, () => dpr, true);
   const watcher = watchDpr(t, r, () => dpr);
   assert.equal(fake.raw.width, 180);
@@ -501,7 +495,7 @@ test("zoom: saved zoom and silent display density changes use the current DPR", 
   for (const ratio of [1, 2, 1.5]) {
     dpr = ratio;
     watcher.tick();
-    assert.equal(fake.raw.width, t.cols * r.deviceCellSize().width);
+    assert.equal(fake.raw.width, t.cols() * r.deviceCellSize().width);
     assert.equal(
       fake.raw.width / Number.parseFloat(fake.raw.style.width),
       ratio,
@@ -512,7 +506,7 @@ test("zoom: saved zoom and silent display density changes use the current DPR", 
 
 test("zoom: CSS cell size changes notify listeners even when device cells round to the same size", () => {
   let dpr = 1;
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   // 固定のデバイス寸法で、DPR だけが変わる場合を再現する。
   const { r } = setup(t, () => dpr);
   const sizes: unknown[] = [];
@@ -525,7 +519,7 @@ test("zoom: CSS cell size changes notify listeners even when device cells round 
 
 test("zoom: disposal during a cell size callback does not restart the monitor", () => {
   let dpr = 1;
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { r } = setup(t, () => dpr, true);
   const watcher = watchDpr(t, r, () => dpr);
   r.onCellSizeChange(() => t.dispose());
@@ -535,7 +529,7 @@ test("zoom: disposal during a cell size callback does not restart the monitor", 
 });
 
 test("renderer: draws once per frame, and only the changed rows afterwards", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { frames, flush } = setup(t);
   assert.equal(frames.length, 1);
   assert.deepEqual(flush(), []); // 最初は全部を描く（空）
@@ -554,7 +548,7 @@ test("renderer: draws once per frame, and only the changed rows afterwards", asy
 });
 
 test("renderer: resize redraws everything at once, not at the next frame", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { fake, flush } = setup(t);
   await write(t, "ab");
   flush();
@@ -568,7 +562,7 @@ test("renderer: resize redraws everything at once, not at the next frame", async
 });
 
 test("renderer: wide characters and clusters are drawn once, at the head cell", async () => {
-  const t = new Terminal({ cols: 10, rows: 2 });
+  const t = createTerminal({ cols: 10, rows: 2 });
   const { flush } = setup(t);
   flush();
   await write(t, "あaé");
@@ -591,7 +585,7 @@ test("wide glyph scale: grows by WIDE_GLYPH_SCALE, but never past the cells nor 
 });
 
 test("renderer: a wide character is scaled up and centered in its cells (#131)", async () => {
-  const t = new Terminal({ cols: 10, rows: 2 });
+  const t = createTerminal({ cols: 10, rows: 2 });
   // セル幅 9（2 セル 18）、「あ」の幅は字の大きさと同じ 16
   const { fake, flush } = setup(t, 1, false, (ch) => (ch === "あ" ? 16 : 9));
   flush();
@@ -613,7 +607,7 @@ test("renderer: a wide character is scaled up and centered in its cells (#131)",
 });
 
 test("renderer: a wide character that already fills its cells is only centered", async () => {
-  const t = new Terminal({ cols: 10, rows: 2 });
+  const t = createTerminal({ cols: 10, rows: 2 });
   const { fake, flush } = setup(t, 1, false, (ch) => (ch === "あ" ? 20 : 9));
   flush();
   await write(t, "あ");
@@ -625,7 +619,7 @@ test("renderer: a wide character that already fills its cells is only centered",
 });
 
 test("renderer: bold and italic change the font; invisible text is not drawn", async () => {
-  const t = new Terminal({ cols: 10, rows: 2 });
+  const t = createTerminal({ cols: 10, rows: 2 });
   const { fake, flush } = setup(t);
   flush();
   await write(t, "\x1b[1mB\x1b[0m\x1b[3mI\x1b[0m\x1b[8mH\x1b[0m");
@@ -638,7 +632,7 @@ test("renderer: bold and italic change the font; invisible text is not drawn", a
 });
 
 test("renderer: reverse video swaps the colors; underline and strikethrough draw lines", async () => {
-  const t = new Terminal({ cols: 10, rows: 2 });
+  const t = createTerminal({ cols: 10, rows: 2 });
   const { fake, flush } = setup(t);
   flush();
   await write(t, "\x1b[7mR\x1b[0m");
@@ -657,7 +651,7 @@ test("renderer: reverse video swaps the colors; underline and strikethrough draw
 });
 
 test("renderer: the cursor is drawn as a block, an outline without focus, a bar or underline", async () => {
-  const t = new Terminal({ cols: 10, rows: 2 });
+  const t = createTerminal({ cols: 10, rows: 2 });
   const { fake, flush } = setup(t);
   flush();
   // フォーカスあり・ブロック: カーソルの色で塗る
@@ -697,7 +691,7 @@ test("renderer: the cursor is drawn as a block, an outline without focus, a bar 
 });
 
 test("renderer: scrolled back, the old lines are drawn and the cursor is hidden", async () => {
-  const t = new Terminal({ cols: 5, rows: 2, scrollback: 100 });
+  const t = createTerminal({ cols: 5, rows: 2, scrollback: 100 });
   const { flush } = setup(t);
   await write(t, "A\r\nB\r\nC\r\nD");
   flush();
@@ -710,7 +704,7 @@ test("renderer: scrolled back, the old lines are drawn and the cursor is hidden"
 // ---- OSC 66（kitty の text sizing）
 
 test("sized text: the cells carry the block, and the row text has the characters once", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   await write(t, "\x1b]66;s=2;Hi\x07x");
   const row0 = t.readRow(0);
   // 左上のセルは字が空で、幅 1。印に「番号 + 1」・右へ 0・下へ 0
@@ -736,7 +730,7 @@ test("sized text: the cells carry the block, and the row text has the characters
 });
 
 test("sized text: each row draws its own slice of the block, scaled by s", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   const { fake, flush } = setup(t);
   flush();
   await write(t, "\x1b]66;s=2;H\x07");
@@ -756,7 +750,7 @@ test("sized text: each row draws its own slice of the block, scaled by s", async
 });
 
 test("sized text: a fractional scale shrinks the font and the alignment places it in the block", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   const { fake, flush } = setup(t);
   flush();
   // 2 セルの四角に半分の大きさで、下・右に寄せる
@@ -772,7 +766,7 @@ test("sized text: a fractional scale shrinks the font and the alignment places i
 });
 
 test("renderer: extra cursors are drawn at their cells in their shapes, even when the main cursor is hidden", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   const { fake, flush } = setup(t);
   flush();
   t.setFocused(true);
@@ -816,7 +810,7 @@ test("renderer: extra cursors are drawn at their cells in their shapes, even whe
 });
 
 test("renderer: extra cursors use the extra color and follow the main shape", async () => {
-  const t = new Terminal({ cols: 10, rows: 2 });
+  const t = createTerminal({ cols: 10, rows: 2 });
   const { fake, flush } = setup(t);
   flush();
   t.setFocused(true);
@@ -937,7 +931,7 @@ test("cell width: takes the widest ASCII advance, as kitty does", () => {
 
 test("cell width: the renderer sizes cells by the widest ASCII glyph", () => {
   // W は 13.2、m だけ 14.4 の送り幅を返す Canvas。W だけを測ると 14、m まで測ると 15
-  const t = new Terminal({ cols: 4, rows: 2 });
+  const t = createTerminal({ cols: 4, rows: 2 });
   const { r } = setup(t, 2, false, (ch) => (ch === "m" ? 14.4 : 13.2));
   assert.equal(r.deviceCellSize().width, 15);
   t.dispose();
@@ -950,8 +944,8 @@ test("cell width: falls back to 0.6 em when the width cannot be measured", () =>
 });
 
 test("renderer: a wrapped row keeps its own glyphs while URL underlines are on", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
-  t.underlineUrls = true;
+  const t = createTerminal({ cols: 10, rows: 4 });
+  t.setUnderlineUrls(true);
   const { fake, frames } = setup(t);
   await write(t, "docker-com" + "XYZW1234");
   // マウスを乗せた URL にだけ波線を引く。引くときに行を読み直しても、字は変わらない
@@ -982,7 +976,7 @@ function spyRows(r: CanvasRenderer): number[][] {
 }
 
 test("renderer: scrolling under a still mouse, then leaving, redraws the row that was underlined", async () => {
-  const t = new Terminal({ cols: 30, rows: 2 });
+  const t = createTerminal({ cols: 30, rows: 2 });
   const { r } = setup(t);
   await write(t, "https://a.example\r\nhttps://b.example\r\nhttps://c.example");
   t.handleMouse({ type: "move", button: 0, col: 3, row: 0 });
@@ -997,7 +991,7 @@ test("renderer: scrolling under a still mouse, then leaving, redraws the row tha
 });
 
 test("renderer: a URL written under a still mouse is redrawn after the mouse leaves", async () => {
-  const t = new Terminal({ cols: 30, rows: 3 });
+  const t = createTerminal({ cols: 30, rows: 3 });
   const { r } = setup(t);
   await write(t, "\r\n\r\n");
   t.handleMouse({ type: "move", button: 0, col: 3, row: 0 });

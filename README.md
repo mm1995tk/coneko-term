@@ -29,10 +29,10 @@ Save this as `index.html` in `coneko-demo`. The package includes the compiled We
 <title>coneko-term</title>
 <div id="terminal" style="height: 180px"></div>
 <script type="module">
-  import { init, Terminal } from "./node_modules/coneko-term/dist/index.js";
+  import { init, createTerminal } from "./node_modules/coneko-term/dist/index.js";
 
   await init();
-  const term = new Terminal({ cols: 40, rows: 6 });
+  const term = createTerminal({ cols: 40, rows: 6 });
   term.open(document.getElementById("terminal"));
   term.write("Hello, \x1b[32mconeko-term\x1b[0m!\r\n");
 </script>
@@ -46,7 +46,7 @@ npx http-server . -a 127.0.0.1 -p 8080 -c-1
 
 Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/). You should see **Hello, coneko-term!** with “coneko-term” in green. Press Ctrl+C in the terminal running the server to stop it.
 
-`init()` loads WASM over HTTP. `open()` attaches the canvas to the page. `write()` sends text and control sequences to the terminal. In a bundled app, import `{ init, Terminal }` from `"coneko-term"` and make sure the bundler serves the WASM file. The direct path into `node_modules` is for this local demo only.
+`init()` loads WASM over HTTP. `open()` attaches the canvas to the page. `write()` sends text and control sequences to the terminal. In a bundled app, import `{ init, createTerminal }` from `"coneko-term"` and make sure the bundler serves the WASM file. The direct path into `node_modules` is for this local demo only.
 
 ## Connect a shell
 

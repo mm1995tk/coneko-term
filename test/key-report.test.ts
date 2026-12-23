@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import {
+  createTerminal,
   init,
   KEY_MODIFIER_ALT,
   KEY_MODIFIER_CAPS_LOCK,
@@ -15,7 +16,6 @@ import {
   KEY_MODIFIER_NUM_LOCK,
   KEY_MODIFIER_SHIFT,
   KEY_MODIFIER_SUPER,
-  Terminal,
   type Key,
   type KeyEvent,
 } from "../dist/index.js";
@@ -111,7 +111,7 @@ test("Terminal.encodeKey gives the same bytes as the Rust core for every row of 
       baseLayout: text(base) || undefined,
       text: text(typed),
     };
-    const t = new Terminal({ cols: 80, rows: 24 });
+    const t = createTerminal({ cols: 80, rows: 24 });
     const out: Uint8Array[] = [];
     t.onData((d) => out.push(d));
     if (setup !== "-") await new Promise<void>((done) => t.write(unescape(setup), done));

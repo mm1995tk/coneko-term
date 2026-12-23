@@ -2,13 +2,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
-import { init, Terminal } from "../dist/index.js";
+import { createTerminal, init, type Terminal } from "../dist/index.js";
+import { renderOptions, stateOf, syncColors } from "../dist/terminal.js";
 import { themePalette } from "../dist/color.js";
-import {
-  createPalette,
-  paletteColor,
-  type Palette,
-} from "../dist/renderer/palette.js";
+import { createPalette, paletteColor } from "../dist/renderer/palette.js";
 import { theme_palette } from "../dist/wasm/coneko_term_wasm.js";
 
 before(async () => {
@@ -57,13 +54,13 @@ async function queryPalette(t: Terminal): Promise<string[]> {
 
 /** `Terminal` が描画に渡す色の表。 */
 function drawnPalette(t: Terminal): string[] {
-  const opts = (t as unknown as { renderOptions(): { palette: Palette } }).renderOptions();
+  const opts = renderOptions(stateOf(t));
   return Array.from({ length: 256 }, (_, i) => paletteColor(opts.palette, i));
 }
 
 /** 変わった色を描画に反映させる（描画の前に `Terminal` がすること）。 */
 function sync(t: Terminal): void {
-  (t as unknown as { syncColors(): void }).syncColors();
+  syncColors(stateOf(t));
 }
 
 const DEFAULT_ANSI = [
@@ -90,7 +87,7 @@ test("themePalette: the 16 theme colors, then the xterm cube and grays", () => {
 });
 
 test("themePalette agrees with the OSC 4 replies of a Terminal with the same theme", async () => {
-  const t = new Terminal({ theme: { red: "#123456", brightWhite: "#fedcba" } });
+  const t = createTerminal({ theme: { red: "#123456", brightWhite: "#fedcba" } });
   const ansi = [...DEFAULT_ANSI];
   ansi[1] = "#123456";
   ansi[15] = "#fedcba";
@@ -101,7 +98,7 @@ test("themePalette agrees with the OSC 4 replies of a Terminal with the same the
 });
 
 test("Terminal: the drawn palette follows OSC 4 and OSC 104", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   await write(t, "\x1b]4;15;#010203;16;#040506;231;#070809;232;#0a0b0c;255;#0d0e0f\x07");
   sync(t);
   const changed = await queryPalette(t);
@@ -122,8 +119,8 @@ test("Terminal: the drawn palette follows OSC 4 and OSC 104", async () => {
 });
 
 test("Terminal: OSC 10 alone does not read the palette again", async () => {
-  const t = new Terminal();
-  const core = (t as unknown as { wasm: { palette(): Uint8Array } }).wasm;
+  const t = createTerminal();
+  const core = stateOf(t).wasm;
   let reads = 0;
   const original = core.palette.bind(core);
   core.palette = () => {
@@ -133,7 +130,7 @@ test("Terminal: OSC 10 alone does not read the palette again", async () => {
   await write(t, "\x1b]10;#010203\x07");
   sync(t);
   assert.equal(reads, 0);
-  const opts = (t as unknown as { renderOptions(): { palette: Palette } }).renderOptions();
+  const opts = renderOptions(stateOf(t));
   assert.equal(opts.palette.foreground, "#010203");
   await write(t, "\x1b]4;20;#010203\x07");
   sync(t);

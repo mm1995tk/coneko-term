@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import {
+  createTerminal,
   init,
   keyEventFromDom,
-  Terminal,
   type KeyEvent,
   type KeyEventLike,
+  type Terminal,
 } from "../dist/index.js";
 import {
   checkHostMove,
@@ -34,7 +35,7 @@ const dec = new TextDecoder();
 
 /** 端末に `setup` を書き終えるまで待つ。 */
 async function terminalWith(setup: string): Promise<Terminal> {
-  const t = new Terminal({ cols: 20, rows: 5 });
+  const t = createTerminal({ cols: 20, rows: 5 });
   if (setup) await new Promise<void>((done) => t.write(setup, done));
   return t;
 }
@@ -339,7 +340,7 @@ async function makeHandler(opts: { isMac?: boolean; isWindows?: boolean; macOpti
     {
       send,
       encodeKey: (event) => term.encodeKey(event),
-      keyboardFlags: () => term.keyboardFlags,
+      keyboardFlags: () => term.keyboardFlags(),
       scrollPages: (n) => pages.push(n),
       scrollToBottom: () => {},
       isMac: opts.isMac ?? false,
@@ -983,7 +984,7 @@ test("KeyHandler: a custom handler that returns false keeps the key from the ter
     {
       send: (d) => term.input(d),
       encodeKey: (event) => term.encodeKey(event),
-      keyboardFlags: () => term.keyboardFlags,
+      keyboardFlags: () => term.keyboardFlags(),
       scrollPages: () => {},
       scrollToBottom: () => {},
       isMac: false,

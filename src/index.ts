@@ -8,7 +8,7 @@ import { setMemory } from "./memory.js";
 export type WasmSource = BufferSource | WebAssembly.Module;
 
 /**
- * WebAssembly を読み込む。ほかの関数や `Terminal` を使う前に呼ぶ。2 回目以降は何もしない。
+ * WebAssembly を読み込む。ほかの関数や `createTerminal` を使う前に呼ぶ。2 回目以降は何もしない。
  * 引数を省くと、パッケージ内の .wasm を fetch で読む。
  * Node.js などで fetch できないときは、.wasm のバイト列かモジュールを渡す。
  */
@@ -25,17 +25,22 @@ export function version(): string {
 }
 
 export {
-  CELL_STRIDE,
-  CLUSTER_FLAG,
-  Terminal,
+  createTerminal,
   type CursorState,
   type ExtraCursorState,
   type Disposable,
+  type Terminal,
+  type TerminalOptions,
+} from "./terminal.js";
+
+export {
+  CELL_STRIDE,
+  CLUSTER_FLAG,
   type RowView,
   type SizedInfo,
-  type TerminalOptions,
-  type Theme,
-} from "./terminal.js";
+} from "./terminal/rows.js";
+
+export { type Theme } from "./terminal/theme.js";
 
 export {
   type ClipboardItem,

@@ -12,7 +12,10 @@ const dist = resolve(process.argv[2] ?? "dist");
 const budgets = process.argv.slice(3).map(Number);
 if (budgets.length === 0) budgets.push(16 * 1024);
 
-const { init, Terminal } = await import(pathToFileURL(`${dist}/index.js`).href);
+const lib = await import(pathToFileURL(`${dist}/index.js`).href);
+const { init } = lib;
+// 古い dist（v0.4 まで）と比べるときは、クラスの `Terminal` で作る
+const createTerminal = lib.createTerminal ?? ((options) => new lib.Terminal(options));
 const wasm = await import(pathToFileURL(`${dist}/wasm/coneko_term_wasm.js`).href);
 await init(await readFile(`${dist}/wasm/coneko_term_wasm_bg.wasm`));
 
@@ -37,7 +40,7 @@ const colored = (cols) => {
 async function throughput(rows, cols, data) {
   let best = Infinity;
   for (let run = 0; run < 5; run++) {
-    const t = new Terminal({ rows, cols });
+    const t = createTerminal({ rows, cols });
     const start = performance.now();
     await new Promise((done) => t.write(data, done));
     best = Math.min(best, performance.now() - start);

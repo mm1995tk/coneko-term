@@ -21,7 +21,7 @@ Not done: the lock modifiers (Caps Lock and Num Lock bits), Hyper and Meta, and 
 
 ### Extra cursors
 
-The kitty multiple cursors protocol (`CSI > ... SP q`) is in place: extra cursors are added, cleared and queried (by point, by rectangle or at the main cursor), with the shape (block, bar, underline or following the main cursor) and the shared cursor and text color pair (`CSI > 30` and `CSI > 40`), and the Canvas renderer draws them. They are kept in the screen model (`Screen::extra_cursors`, `Terminal.extraCursors`), apart from the main cursor.
+The kitty multiple cursors protocol (`CSI > ... SP q`) is in place: extra cursors are added, cleared and queried (by point, by rectangle or at the main cursor), with the shape (block, bar, underline or following the main cursor) and the shared cursor and text color pair (`CSI > 30` and `CSI > 40`), and the Canvas renderer draws them. They are kept in the screen model (`Screen::extra_cursors`, `Terminal.extraCursors()`), apart from the main cursor.
 
 `CSI 2 J`, `CSI 3 J`, `CSI 22 J`, RIS and switching between the main and alternate screens remove them; scrolling does not move them. A resize drops the ones that fall outside the new screen. At most 1024 extra cursors are kept; more are not added. They blink like the main cursor and stay visible when the main cursor is hidden.
 
@@ -29,7 +29,7 @@ The kitty multiple cursors protocol (`CSI > ... SP q`) is in place: extra cursor
 
 The kitty mouse pointer shapes (OSC 22) are in place: setting, pushing, popping and querying (`?`, including `__current__`, `__default__` and `__grabbed__`) follow the spec, with separate stacks for the main and alternate screens, and the shape names are the CSS `cursor` values.
 
-`Terminal.pointerShape` gives the current shape, and the element made by `open` gets it as its `cursor` style, whether mouse reporting is on or not. Not done: the old xterm shape names (aliases).
+`Terminal.pointerShape()` gives the current shape, and the element made by `open` gets it as its `cursor` style, whether mouse reporting is on or not. Not done: the old xterm shape names (aliases).
 
 ### Unscrolling
 
@@ -121,7 +121,7 @@ With no listener, coneko-term refuses `send` and `receive` ("not permitted", `EP
 
 ### Program status · OSC 7501
 
-The Program Status Protocol (OSC 7501, revision 0.4) is read and becomes events (`onProgramStatus`), and `Terminal.programStatus` lists the records: the states (idle, working, done, blocked, error), `kind`, `progress`, `app` (inherited from the nearest parent), `title` and `msg`, the ids and `state=clear`, the limits (a report that breaks one is discarded whole), and the feature detection reply.
+The Program Status Protocol (OSC 7501, revision 0.4) is read and becomes events (`onProgramStatus`), and `Terminal.programStatus()` lists the records: the states (idle, working, done, blocked, error), `kind`, `progress`, `app` (inherited from the nearest parent), `title` and `msg`, the ids and `state=clear`, the limits (a report that breaks one is discarded whole), and the feature detection reply.
 
 The records go away on RIS, `state=clear`, a new shell prompt (OSC 133 `A`; working, blocked and idle), the window gaining focus or a key press (done and error), and when the application calls `programStatusProcessExited` (working, blocked and idle). The records are not a GUI: what to show is up to the application.
 

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
-import { init, Terminal, type FileTransferEvent } from "../dist/index.js";
+import { createTerminal, init, type FileTransferEvent, type Terminal } from "../dist/index.js";
+import { stateOf } from "../dist/terminal.js";
+import type { CanvasRenderer } from "../dist/renderer.js";
 import { paletteColor, type Palette } from "../dist/renderer/palette.js";
 
 before(async () => {
@@ -20,21 +22,21 @@ function write(t: Terminal, data: string | Uint8Array): Promise<void> {
 const dec = new TextDecoder();
 
 test("write reaches the screen", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   await write(t, "hello\r\nworld");
   assert.equal(t.getRowText(0), "hello     ");
   assert.equal(t.getRowText(1), "world     ");
   assert.deepEqual(
-    { x: t.cursor.x, y: t.cursor.y },
+    { x: t.cursor().x, y: t.cursor().y },
     { x: 5, y: 1 },
   );
-  assert.equal(t.cols, 10);
-  assert.equal(t.rows, 3);
+  assert.equal(t.cols(), 10);
+  assert.equal(t.rows(), 3);
   t.dispose();
 });
 
 test("write accepts bytes, and a character split across writes", async () => {
-  const t = new Terminal({ cols: 4, rows: 1 });
+  const t = createTerminal({ cols: 4, rows: 1 });
   const bytes = new TextEncoder().encode("あ");
   t.write(bytes.subarray(0, 1));
   await write(t, bytes.subarray(1));
@@ -46,7 +48,7 @@ test("write accepts bytes, and a character split across writes", async () => {
 });
 
 test("done is called after the data is processed, in order", async () => {
-  const t = new Terminal({ cols: 10, rows: 2 });
+  const t = createTerminal({ cols: 10, rows: 2 });
   const seen: string[] = [];
   const p1 = new Promise<void>((r) =>
     t.write("one", () => {
@@ -67,7 +69,7 @@ test("done is called after the data is processed, in order", async () => {
 });
 
 test("a large write is split so other tasks can run", async () => {
-  const t = new Terminal({ cols: 80, rows: 24, scrollback: 100 });
+  const t = createTerminal({ cols: 80, rows: 24, scrollback: 100 });
   const line = "x".repeat(79) + "\r\n";
   const data = line.repeat(60_000); // 約 4.8 MB
   let finished = false;
@@ -89,7 +91,7 @@ test("a large write is split so other tasks can run", async () => {
 });
 
 test("a short write that takes long to process is split too", async () => {
-  const t = new Terminal({ cols: 80, rows: 24, scrollback: 100 });
+  const t = createTerminal({ cols: 80, rows: 24, scrollback: 100 });
   // 1 文字を 4000 回繰り返す（REP）。短いが処理に時間がかかる
   const data = "a\x1b[4000b".repeat(1800); // 約 16 KB
   let finished = false;
@@ -112,11 +114,7 @@ test("a short write that takes long to process is split too", async () => {
 
 /** コアの呼び出しを記録する。1 回ごとの、渡したバイト数と処理したバイト数。 */
 function recordCoreWrites(t: Terminal): { given: number; read: number }[] {
-  const core = (
-    t as unknown as {
-      wasm: { write_budgeted(bytes: Uint8Array, budget: number): number };
-    }
-  ).wasm;
+  const core = stateOf(t).wasm;
   const original = core.write_budgeted.bind(core);
   const calls: { given: number; read: number }[] = [];
   core.write_budgeted = (bytes, budget) => {
@@ -131,7 +129,7 @@ function recordCoreWrites(t: Terminal): { given: number; read: number }[] {
 const HEAVY = "a\x1b[65535b";
 
 test("heavy sequences at the start of a write are processed in many small steps", async () => {
-  const t = new Terminal({ cols: 80, rows: 24, scrollback: 100 });
+  const t = createTerminal({ cols: 80, rows: 24, scrollback: 100 });
   const calls = recordCoreWrites(t);
   // 6 KB で、約 4000 万字を書く
   await write(t, HEAVY.repeat(600));
@@ -144,7 +142,7 @@ test("heavy sequences at the start of a write are processed in many small steps"
 });
 
 test("heavy sequences after a lot of light output are processed in many small steps too", async () => {
-  const t = new Terminal({ cols: 80, rows: 24, scrollback: 100 });
+  const t = createTerminal({ cols: 80, rows: 24, scrollback: 100 });
   const calls = recordCoreWrites(t);
   const light = ("x".repeat(79) + "\r\n").repeat(20_000); // 約 1.6 MB
   await write(t, light);
@@ -166,7 +164,7 @@ test("heavy sequences after a lot of light output are processed in many small st
 });
 
 test("write: done is called after everything the data writes is on the screen", async () => {
-  const t = new Terminal({ cols: 80, rows: 24, scrollback: 100 });
+  const t = createTerminal({ cols: 80, rows: 24, scrollback: 100 });
   const calls = recordCoreWrites(t);
   const seen: string[] = [];
   // 65536 字は 819 行と 16 字。最後のシーケンスを読み終えても、字を書き終えるまで done を呼ばない
@@ -190,7 +188,7 @@ test("write: done is called after everything the data writes is on the screen", 
 });
 
 test("write: a core call is never given more bytes than it can process in one step budget", async () => {
-  const t = new Terminal({ cols: 80, rows: 24, scrollback: 100 });
+  const t = createTerminal({ cols: 80, rows: 24, scrollback: 100 });
   const calls = recordCoreWrites(t);
   const data = ("x".repeat(79) + "\r\n").repeat(5_000);
   await write(t, data);
@@ -205,7 +203,7 @@ test("write: a core call is never given more bytes than it can process in one st
 });
 
 test("DSR 6 is answered through onData", async () => {
-  const t = new Terminal({ cols: 10, rows: 5 });
+  const t = createTerminal({ cols: 10, rows: 5 });
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   await write(t, "\r\n\r\nab\x1b[6n");
@@ -214,7 +212,7 @@ test("DSR 6 is answered through onData", async () => {
 });
 
 test("DA1 and color queries use the theme", async () => {
-  const t = new Terminal({ theme: { background: "#102030" } });
+  const t = createTerminal({ theme: { background: "#102030" } });
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   await write(t, "\x1b]11;?\x07");
@@ -223,14 +221,14 @@ test("DA1 and color queries use the theme", async () => {
 });
 
 test("OSC 21 changes the colors the renderer uses, and OSC 4/10/11 read them", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   const seen: unknown[] = [];
-  (t as unknown as { renderer: unknown }).renderer = {
+  stateOf(t).renderer = {
     setOptions: (o: unknown) => seen.push(o),
     touch: () => {},
-  };
+  } as unknown as CanvasRenderer;
   await write(t, "\x1b]21;background=#102030;1=#ff8000\x07\x1b]10;?\x07\x1b]11;?\x07\x1b]4;1;?\x07");
   assert.equal(
     out.join(""),
@@ -247,7 +245,7 @@ test("OSC 21 changes the colors the renderer uses, and OSC 4/10/11 read them", a
 });
 
 test("input goes out through the same onData", () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: Uint8Array[] = [];
   t.onData((d) => out.push(d));
   t.input("ls\r");
@@ -257,7 +255,7 @@ test("input goes out through the same onData", () => {
 });
 
 test("OSC handlers get registered numbers only", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const got: string[] = [];
   const titles: string[] = [];
   t.onTitleChange((s) => titles.push(s));
@@ -272,7 +270,7 @@ test("OSC handlers get registered numbers only", async () => {
 });
 
 test("bell and focus reports", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   let bells = 0;
   t.onBell(() => bells++);
   const out: string[] = [];
@@ -288,7 +286,7 @@ test("bell and focus reports", async () => {
 });
 
 test("dirty rows are reported once, and cells carry attributes", async () => {
-  const t = new Terminal({ cols: 5, rows: 3 });
+  const t = createTerminal({ cols: 5, rows: 3 });
   t.takeDirtyRows();
   await write(t, "\x1b[2;1H\x1b[1;38;2;1;2;3mA\x1b[0mé");
   assert.deepEqual(t.takeDirtyRows(), [1]);
@@ -302,20 +300,20 @@ test("dirty rows are reported once, and cells carry attributes", async () => {
 });
 
 test("scrollback, reset and resize", async () => {
-  const t = new Terminal({ cols: 5, rows: 2, scrollback: 10 });
+  const t = createTerminal({ cols: 5, rows: 2, scrollback: 10 });
   await write(t, "a\r\nb\r\nc");
-  assert.equal(t.scrollbackLength, 1);
+  assert.equal(t.scrollbackLength(), 1);
   assert.equal(dec.decode(Uint8Array.of(t.readScrollbackRow(0).cells[0])), "a");
   t.resize(8, 4);
-  assert.equal(t.cols, 8);
-  assert.equal(t.rows, 4);
+  assert.equal(t.cols(), 8);
+  assert.equal(t.rows(), 4);
   t.reset();
   assert.equal(t.getRowText(0).trim(), "");
   t.dispose();
 });
 
 test("write after dispose is ignored", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   t.dispose();
   let called = false;
   t.write("x", () => (called = true));
@@ -324,7 +322,7 @@ test("write after dispose is ignored", async () => {
 });
 
 test("an exception in done does not stop later writes", async () => {
-  const t = new Terminal({ cols: 4, rows: 1 });
+  const t = createTerminal({ cols: 4, rows: 1 });
   const errors: unknown[] = [];
   const orig = globalThis.queueMicrotask;
   globalThis.queueMicrotask = (f) =>
@@ -347,7 +345,7 @@ test("an exception in done does not stop later writes", async () => {
 });
 
 test("write copies the buffer, and a disposed terminal throws clearly", async () => {
-  const t = new Terminal({ cols: 4, rows: 1 });
+  const t = createTerminal({ cols: 4, rows: 1 });
   const buf = new TextEncoder().encode("ab");
   const p = write(t, buf);
   buf.fill(0x7a);
@@ -358,7 +356,7 @@ test("write copies the buffer, and a disposed terminal throws clearly", async ()
 });
 
 test("notifications (OSC 99): chunks make one event, replies go to onData", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const got: unknown[] = [];
   t.onNotification((n) => got.push(n));
   const out: string[] = [];
@@ -412,7 +410,7 @@ test("notifications (OSC 99): chunks make one event, replies go to onData", asyn
 });
 
 test("notifications without a listener do nothing", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   await write(t, "\x1b]99;;hi\x1b\\\x1b]99;i=q:p=?;\x1b\\");
@@ -424,7 +422,7 @@ const b64 = (s: string | Uint8Array) =>
   Buffer.from(typeof s === "string" ? s : s).toString("base64");
 
 test("clipboard (OSC 5522): a write becomes one event, the answer goes to onData", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const writes: unknown[] = [];
   t.onClipboardWrite((w) => writes.push(w));
   const out: string[] = [];
@@ -460,7 +458,7 @@ test("clipboard (OSC 5522): a write becomes one event, the answer goes to onData
 });
 
 test("clipboard (OSC 5522): primary selection and invalid base64", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const writes: { location: string }[] = [];
   t.onClipboardWrite((w) => writes.push(w));
   const out: string[] = [];
@@ -476,7 +474,7 @@ test("clipboard (OSC 5522): primary selection and invalid base64", async () => {
 });
 
 test("clipboard (OSC 5522): read requests and answers", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const reads: unknown[] = [];
   t.onClipboardRead((r) => reads.push(r));
   const out: string[] = [];
@@ -510,7 +508,7 @@ test("clipboard (OSC 5522): read requests and answers", async () => {
 });
 
 test("clipboard (OSC 5522): without a listener, reads and writes are refused", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   await write(
@@ -526,7 +524,7 @@ test("clipboard (OSC 5522): without a listener, reads and writes are refused", a
 });
 
 test("clipboard (OSC 52): a write goes to onClipboardWrite with no reply", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const writes: { id: string; location: string; items: unknown }[] = [];
   t.onClipboardWrite((w) => writes.push(w));
   const out: string[] = [];
@@ -543,7 +541,7 @@ test("clipboard (OSC 52): a write goes to onClipboardWrite with no reply", async
 });
 
 test("clipboard (OSC 52): a read goes to onClipboardRead and is answered as OSC 52", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const reads: { id: string; location: string; list: boolean; mimes: string[] }[] = [];
   t.onClipboardRead((r) => reads.push(r));
   const out: string[] = [];
@@ -565,7 +563,7 @@ test("clipboard (OSC 52): a read goes to onClipboardRead and is answered as OSC 
 });
 
 test("clipboard (OSC 52): without a listener, a read gets an empty reply", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   await write(t, `\x1b]52;c;?\x07\x1b]52;c;${b64("x")}\x07`);
@@ -577,7 +575,7 @@ const osc72 = (meta: string, payload = "") =>
   `\x1b]72;${meta}${payload ? ";" + payload : ""}\x1b\\`;
 
 test("drag and drop (OSC 72): support query is answered before DA1", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   await write(t, osc72("t=q:i=3") + "\x1b[c");
@@ -586,17 +584,17 @@ test("drag and drop (OSC 72): support query is answered before DA1", async () =>
 });
 
 test("drag and drop (OSC 72): accepting a drop and reading its data", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const events: unknown[] = [];
   t.onDnd((e) => events.push(e));
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
 
-  assert.equal(t.dropAccepting, false);
+  assert.equal(t.dropAccepting(), false);
   assert.equal(t.dropMove({ x: 1, y: 1, pixelX: 8, pixelY: 16 }, ["text/plain"]), false);
   await write(t, osc72("t=a", "text/plain"));
-  assert.equal(t.dropAccepting, true);
-  assert.deepEqual(t.dropAcceptedMimes, ["text/plain"]);
+  assert.equal(t.dropAccepting(), true);
+  assert.deepEqual(t.dropAcceptedMimes(), ["text/plain"]);
 
   const loc = { x: 2, y: 3, pixelX: 20, pixelY: 60 };
   assert.equal(t.dropMove(loc, ["text/plain", "text/uri-list"]), true);
@@ -629,12 +627,12 @@ test("drag and drop (OSC 72): accepting a drop and reading its data", async () =
   await write(t, osc72("t=r:o=2"));
   assert.deepEqual(events[3], { type: "dropFinished", operation: "move" });
   await write(t, osc72("t=A"));
-  assert.equal(t.dropAccepting, false);
+  assert.equal(t.dropAccepting(), false);
   t.dispose();
 });
 
 test("drag and drop (OSC 72): a data request with no listener is refused", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   await write(t, osc72("t=a"));
@@ -648,15 +646,15 @@ test("drag and drop (OSC 72): a data request with no listener is refused", async
 });
 
 test("drag and drop (OSC 72): starting a drag", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const events: any[] = [];
   t.onDnd((e) => events.push(e));
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
 
   await write(t, osc72("t=o:x=1", "1:abc"));
-  assert.equal(t.dragOffersEnabled, true);
-  assert.equal(t.dragMachineId, "1:abc");
+  assert.equal(t.dragOffersEnabled(), true);
+  assert.equal(t.dragMachineId(), "1:abc");
   assert.equal(t.dragGesture({ x: 4, y: 5, pixelX: 40, pixelY: 100 }), true);
   await write(
     t,
@@ -703,7 +701,7 @@ test("drag and drop (OSC 72): starting a drag", async () => {
 });
 
 test("drag and drop (OSC 72): a drag start with no listener is refused", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   await write(t, osc72("t=o:x=1"));
@@ -716,16 +714,16 @@ test("drag and drop (OSC 72): a drag start with no listener is refused", async (
 });
 
 test("multiple cursors: set, query and clear through the Terminal", async () => {
-  const t = new Terminal({ cols: 20, rows: 10 });
+  const t = createTerminal({ cols: 20, rows: 10 });
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   // 仕様の例: 主のカーソルの形に従う
   await write(t, "\x1b[6 q\x1b[>29;2:4:5 q");
-  assert.deepEqual(t.extraCursors, [{ x: 4, y: 3, shape: "bar" }]);
+  assert.deepEqual(t.extraCursors(), [{ x: 4, y: 3, shape: "bar" }]);
   // 仕様の例: 7 行目に、いろいろな形
   await write(t, "\x1b[>0;4 q\x1b[>1;2:7:1 q\x1b[>2;2:7:3 q\x1b[>3;2:7:5;2:7:7 q");
   assert.deepEqual(
-    t.extraCursors.map((c) => [c.x, c.y, c.shape]),
+    t.extraCursors().map((c) => [c.x, c.y, c.shape]),
     [
       [0, 6, "block"],
       [2, 6, "bar"],
@@ -741,14 +739,14 @@ test("multiple cursors: set, query and clear through the Terminal", async () => 
   );
   // 画面を消すと、全部消える
   await write(t, "\x1b[2J");
-  assert.deepEqual(t.extraCursors, []);
+  assert.deepEqual(t.extraCursors(), []);
   t.dispose();
 });
 
 const osc5113 = (body: string) => `\x1b]5113;${body}\x1b\\`;
 
 test("file transfer (OSC 5113): a send session runs from start to finish", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   const events: FileTransferEvent[] = [];
@@ -793,7 +791,7 @@ test("file transfer (OSC 5113): a send session runs from start to finish", async
 });
 
 test("file transfer (OSC 5113): a receive session sends the listing and the data", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   const events: FileTransferEvent[] = [];
@@ -824,7 +822,7 @@ test("file transfer (OSC 5113): a receive session sends the listing and the data
 });
 
 test("file transfer (OSC 5113): cancel, and without a listener sessions are refused", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   await write(
@@ -841,7 +839,7 @@ test("file transfer (OSC 5113): cancel, and without a listener sessions are refu
 });
 
 test("with a listener, requests are not answered until the host answers", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   const reads: { id: string }[] = [];
@@ -869,7 +867,7 @@ test("with a listener, requests are not answered until the host answers", async 
 });
 
 test("file transfer (OSC 5113): without a listener, replies follow quiet", async () => {
-  const t = new Terminal();
+  const t = createTerminal();
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   await write(
@@ -919,7 +917,7 @@ test("answers without a listener stay within 16 times the asking sequence", asyn
     ["file cancel", none, osc5113("ac=cancel;id=c")],
   ];
   for (const [name, setup, trigger] of cases) {
-    const t = new Terminal();
+    const t = createTerminal();
     let out = 0;
     t.onData((d) => (out += d.length));
     await setup(t);

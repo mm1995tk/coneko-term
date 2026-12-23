@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
-import { init, Terminal } from "../dist/index.js";
+import { createTerminal, init } from "../dist/index.js";
 
 before(async () => {
   await init(
@@ -45,7 +45,7 @@ async function pasted(
   texts: string[],
   bracketed: boolean,
 ): Promise<string[]> {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   if (bracketed) await new Promise<void>((r) => t.write("\x1b[?2004h", r));
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
@@ -55,7 +55,7 @@ async function pasted(
 }
 
 test("Terminal.paste goes out through onData, bracketed when 2004 is on", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
   t.paste("a\nb");
@@ -152,7 +152,7 @@ test("Terminal.paste: long and nested input", async () => {
 });
 
 test("Terminal.input is sent as is, even with bracketed paste on", async () => {
-  const t = new Terminal({ cols: 10, rows: 3 });
+  const t = createTerminal({ cols: 10, rows: 3 });
   await new Promise<void>((r) => t.write("\x1b[?2004h", r));
   const out: string[] = [];
   t.onData((d) => out.push(dec.decode(d)));
@@ -162,17 +162,17 @@ test("Terminal.input is sent as is, even with bracketed paste on", async () => {
 });
 
 test("Terminal.paste returns to the bottom when scrolled back", async () => {
-  const t = new Terminal({ cols: 5, rows: 2, scrollback: 10 });
+  const t = createTerminal({ cols: 5, rows: 2, scrollback: 10 });
   await new Promise<void>((r) => t.write("a\r\nb\r\nc\r\nd", r));
   t.scrollToTop();
-  assert.equal(t.isAtBottom, false);
+  assert.equal(t.isAtBottom(), false);
   t.paste("x");
-  assert.equal(t.isAtBottom, true);
+  assert.equal(t.isAtBottom(), true);
   t.dispose();
 });
 
 test("Terminal.paste does not throw when an onScroll listener disposes the terminal", async () => {
-  const t = new Terminal({ cols: 5, rows: 2, scrollback: 10 });
+  const t = createTerminal({ cols: 5, rows: 2, scrollback: 10 });
   await new Promise<void>((r) => t.write("a\r\nb\r\nc\r\nd", r));
   t.scrollToTop();
   let scrolled = false;

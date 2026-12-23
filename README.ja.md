@@ -29,10 +29,10 @@ npm install coneko-term
 <title>coneko-term</title>
 <div id="terminal" style="height: 180px"></div>
 <script type="module">
-  import { init, Terminal } from "./node_modules/coneko-term/dist/index.js";
+  import { init, createTerminal } from "./node_modules/coneko-term/dist/index.js";
 
   await init();
-  const term = new Terminal({ cols: 40, rows: 6 });
+  const term = createTerminal({ cols: 40, rows: 6 });
   term.open(document.getElementById("terminal"));
   term.write("Hello, \x1b[32mconeko-term\x1b[0m!\r\n");
 </script>
@@ -46,7 +46,7 @@ npx http-server . -a 127.0.0.1 -p 8080 -c-1
 
 [http://127.0.0.1:8080/](http://127.0.0.1:8080/) を開きます。**Hello, coneko-term!** のうち「coneko-term」だけが緑色になれば成功です。終了するときはサーバーを起動した端末で Ctrl+C を押します。
 
-`init()` が HTTP 経由で WASM を読み込み、`open()` がページに Canvas を追加します。`write()` に渡すのは文字と制御シーケンスです。`node_modules` のパスを直接指定するのはこのローカルデモ用です。バンドラーを使うアプリでは `"coneko-term"` から `{ init, Terminal }` をインポートし、WASM ファイルも配信するよう設定してください。
+`init()` が HTTP 経由で WASM を読み込み、`open()` がページに Canvas を追加します。`write()` に渡すのは文字と制御シーケンスです。`node_modules` のパスを直接指定するのはこのローカルデモ用です。バンドラーを使うアプリでは `"coneko-term"` から `{ init, createTerminal }` をインポートし、WASM ファイルも配信するよう設定してください。
 
 ## シェルとつなぐ
 
