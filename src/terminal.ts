@@ -2,15 +2,30 @@ import { WasmSelection, WasmTerminal } from "./wasm/coneko_term_wasm.js";
 import { getMemory } from "./memory.js";
 import { encodeKeyWith, type KeyEncoding, type KeyEvent } from "./key-event.js";
 import {
-  CompositionHelper,
-  HostMoveWatcher,
-  KeyHandler,
+  checkHostMove,
+  compositionEnd,
+  compositionStart,
+  compositionUpdate,
+  createComposition,
+  createHostMoveWatcher,
+  createKeyHandler,
   detectMacDesktop,
   detectPlatform,
   INPUT_TEXTAREA_SELECTION_CSS,
   inputTextareaStyle,
+  keyDown,
+  keyInput,
+  keyPress,
+  keyUp,
+  nudgeTextarea,
+  placeCompositionElements,
+  resetKeys,
+  type Composition,
   type CompositionAnchor,
   type CompositionViewLike,
+  type HostMoveWatcher,
+  type KeyHandler,
+  type KeyHandlerHost,
 } from "./input.js";
 import {
   ANSI_NAMES,
@@ -20,14 +35,18 @@ import {
   rgbHex,
 } from "./color.js";
 import {
-  CanvasRenderer,
-  Palette,
-  Scrollbar,
+  createCanvasRenderer,
   pixelSnapOffset,
-  resolveScrollbarWidth,
   proposeDimensions,
+  type CanvasRenderer,
   type CellSize,
 } from "./renderer.js";
+import { createPalette } from "./renderer/palette.js";
+import {
+  createScrollbar,
+  resolveScrollbarWidth,
+  type Scrollbar,
+} from "./renderer/scrollbar.js";
 import {
   clipboardReadRequestOf,
   clipboardWriteRequestOf,
@@ -346,7 +365,7 @@ export class Terminal {
   private element?: HTMLElement;
   private cleanups: (() => void)[] = [];
   private textarea?: HTMLTextAreaElement;
-  private composition?: CompositionHelper;
+  private composition?: Composition;
   private hostMove?: HostMoveWatcher;
   private hostMoveScheduled = false;
   private customKeyHandler?: (ev: KeyboardEvent) => boolean;
@@ -1243,13 +1262,13 @@ export class Terminal {
   /** `fit()` が使う列と行の数を、変えずに出す。 */
   proposeDimensions(): { cols: number; rows: number } | undefined {
     const host = this.host;
-    const cell = this.renderer?.cellSize;
+    const cell = this.renderer?.cellSize();
     if (!host || !cell) return undefined;
     const style = host.ownerDocument.defaultView?.getComputedStyle(host);
     const px = (v: string | undefined) => Number.parseFloat(v ?? "") || 0;
     // canvas は画面の点の境目にそろえるため、右と下へ 1 点未満ずれることがある（snapToPixelGrid）。
     // ずれても最後の行と列が欠けないよう、点 1 つぶんを残して数える
-    const device = this.renderer?.deviceCellSize;
+    const device = this.renderer?.deviceCellSize();
     const snap = device && device.width > 0 ? cell.width / device.width : 1;
     const width =
       host.clientWidth -
@@ -1316,7 +1335,7 @@ export class Terminal {
     this.host = host;
     this.syncPointerShape();
 
-    this.scrollbar = new Scrollbar(el, {
+    this.scrollbar = createScrollbar(el, {
       width: this.scrollbarWidth,
       total: () => this.scrollbackLength + this.rows,
       rows: () => this.rows,
@@ -1326,7 +1345,7 @@ export class Terminal {
     });
     this.cleanups.push(() => this.scrollbar?.dispose());
 
-    const renderer = new CanvasRenderer(canvas, this, this.renderOptions());
+    const renderer = createCanvasRenderer(canvas, this, this.renderOptions());
     this.renderer = renderer;
     this.syncCellSize();
     renderer.onCellSizeChange((size) => {
@@ -1365,7 +1384,7 @@ export class Terminal {
       style.textContent = INPUT_TEXTAREA_SELECTION_CSS;
       el.append(style);
     }
-    const composition = new CompositionHelper(
+    const composition = createComposition(
       textarea,
       view,
       (data) => this.sendUserInput(data),
@@ -1376,21 +1395,21 @@ export class Terminal {
     this.textarea = textarea;
     // `textarea` が画面の中で動いたら（置いた要素ごと動いたときも、カーソルのセルへ動かしたときも）、
     // macOS の入力の表示（あ / A）の位置を求め直させる
-    this.hostMove = new HostMoveWatcher(
+    this.hostMove = createHostMoveWatcher(
       () => {
         const r = textarea.getBoundingClientRect();
         return { left: r.left, top: r.top };
       },
-      () => composition.nudge(),
+      () => nudgeTextarea(composition),
     );
-    this.hostMove.check();
-    const keys = this.createKeyHandler(textarea, composition);
+    checkHostMove(this.hostMove);
+    const keys = createKeyHandler(this.keyHandlerHost(), textarea, composition);
     this.bindInputEvents(textarea, el, keys, composition);
   }
 
   /** `textarea` と変換中の字を置く位置（カーソルのセル）。さかのぼって見ていて、カーソルが見えないときは `undefined`。 */
   private compositionAnchor(): CompositionAnchor | undefined {
-    const cell = this.renderer?.cellSize;
+    const cell = this.renderer?.cellSize();
     if (!cell || this.viewportOffset !== 0) return undefined;
     const c = this.cursor;
     return {
@@ -1401,35 +1420,29 @@ export class Terminal {
     };
   }
 
-  private createKeyHandler(
-    textarea: HTMLTextAreaElement,
-    composition: CompositionHelper,
-  ): KeyHandler {
+  /** キーの入力が読む、プラットフォームと端末。 */
+  private keyHandlerHost(): KeyHandlerHost {
     const platform = detectPlatform();
-    return new KeyHandler(
-      {
-        send: (data) => this.sendUserInput(data),
-        encodeKey: (event) => this.encodeKey(event),
-        keyboardFlags: () => this.keyboardFlags,
-        scrollPages: (n) => this.scrollLines(n * (this.rows - 1)),
-        scrollToBottom: () => {
-          if (this.options.scrollOnUserInput !== false) this.scrollToBottom();
-        },
-        isMac: platform.isMac,
-        isWindows: platform.isWindows,
-        macOptionIsMeta: this.options.macOptionIsMeta ?? false,
-        customKeyHandler: () => this.customKeyHandler,
+    return {
+      send: (data) => this.sendUserInput(data),
+      encodeKey: (event) => this.encodeKey(event),
+      keyboardFlags: () => this.keyboardFlags,
+      scrollPages: (n) => this.scrollLines(n * (this.rows - 1)),
+      scrollToBottom: () => {
+        if (this.options.scrollOnUserInput !== false) this.scrollToBottom();
       },
-      textarea,
-      composition,
-    );
+      isMac: platform.isMac,
+      isWindows: platform.isWindows,
+      macOptionIsMeta: this.options.macOptionIsMeta ?? false,
+      customKeyHandler: () => this.customKeyHandler,
+    };
   }
 
   private bindInputEvents(
     textarea: HTMLTextAreaElement,
     el: HTMLElement,
     keys: KeyHandler,
-    composition: CompositionHelper,
+    composition: Composition,
   ): void {
     const on = <E extends Event>(
       target: EventTarget,
@@ -1442,28 +1455,28 @@ export class Terminal {
       this.cleanups.push(() => target.removeEventListener(type, h, capture));
     };
     on<KeyboardEvent>(textarea, "keydown", (e) => {
-      this.hostMove?.check();
+      if (this.hostMove) checkHostMove(this.hostMove);
       // 修飾キーだけでは、利用者が操作したとは数えない
       if (!["Shift", "Control", "Alt", "Meta"].includes(e.key)) {
         this.core.program_status_key_pressed();
         this.flush();
       }
-      void keys.keyDown(e);
+      void keyDown(keys, e);
     }, true);
     on<KeyboardEvent>(textarea, "keyup", (e) => {
-      this.hostMove?.check();
-      keys.keyUp(e);
+      if (this.hostMove) checkHostMove(this.hostMove);
+      keyUp(keys, e);
     }, true);
-    on<KeyboardEvent>(textarea, "keypress", (e) => void keys.keyPress(e), true);
-    on<InputEvent>(textarea, "input", (e) => void keys.input(e), true);
+    on<KeyboardEvent>(textarea, "keypress", (e) => void keyPress(keys, e), true);
+    on<InputEvent>(textarea, "input", (e) => void keyInput(keys, e), true);
     on<CompositionEvent>(textarea, "compositionstart", () =>
-      composition.compositionstart(),
+      compositionStart(composition),
     );
     on<CompositionEvent>(textarea, "compositionupdate", (e) =>
-      composition.compositionupdate(e.data),
+      compositionUpdate(composition, e.data),
     );
     on<CompositionEvent>(textarea, "compositionend", () =>
-      composition.compositionend(),
+      compositionEnd(composition),
     );
     const onPaste = (e: ClipboardEvent) => {
       e.stopPropagation();
@@ -1474,11 +1487,11 @@ export class Terminal {
     on<ClipboardEvent>(textarea, "paste", onPaste);
     on<ClipboardEvent>(el, "paste", onPaste);
     on<FocusEvent>(textarea, "focus", () => {
-      this.hostMove?.check();
+      if (this.hostMove) checkHostMove(this.hostMove);
       this.setFocused(true);
     });
     on<FocusEvent>(textarea, "blur", () => {
-      keys.reset();
+      resetKeys(keys);
       textarea.value = "";
       this.setFocused(false);
     });
@@ -1546,7 +1559,7 @@ export class Terminal {
    */
   private snapToPixelGrid(dpr: number): void {
     const el = this.element;
-    const canvas = this.renderer?.canvasElement;
+    const canvas = this.renderer?.canvas;
     if (!el || !canvas) return;
     const r = el.getBoundingClientRect();
     const left = pixelSnapOffset(r.left, dpr);
@@ -1563,7 +1576,7 @@ export class Terminal {
       fontFamily: this.fontFamily,
       fontSize: this.fontSize,
       lineHeight: this.options.lineHeight ?? 1,
-      palette: new Palette(
+      palette: createPalette(
         this.colorTable,
         t.foreground,
         t.background,
@@ -1576,7 +1589,7 @@ export class Terminal {
 
   /** セルの大きさ（CSS ピクセル）。`open` の前は `undefined`。 */
   get cellSize(): CellSize | undefined {
-    return this.renderer?.cellSize;
+    return this.renderer?.cellSize();
   }
 
   /** セルの大きさが変わった（フォントを読み終えた、`devicePixelRatio` が変わった）。`fit()` を呼び直す目印に使う。 */
@@ -1646,13 +1659,13 @@ export class Terminal {
     if (this.hostMoveScheduled) return;
     const raf = this.textarea?.ownerDocument.defaultView?.requestAnimationFrame;
     if (!raf) {
-      this.hostMove?.check();
+      if (this.hostMove) checkHostMove(this.hostMove);
       return;
     }
     this.hostMoveScheduled = true;
     raf.call(this.textarea!.ownerDocument.defaultView, () => {
       this.hostMoveScheduled = false;
-      this.hostMove?.check();
+      if (this.hostMove) checkHostMove(this.hostMove);
     });
   }
 
@@ -1665,8 +1678,8 @@ export class Terminal {
     if (!r) return;
     r.touch();
     this.scheduleHostMoveCheck();
-    this.composition?.updateCompositionElements(true);
-    const cell = r.cellSize;
+    if (this.composition) placeCompositionElements(this.composition, true);
+    const cell = r.cellSize();
     this.scrollbar?.update(
       this.rows * cell.height,
       !this.core.is_alt_screen(),
@@ -1747,7 +1760,7 @@ export class Terminal {
 
   /** セルの画素の大きさをコアに教える（`c`・`r` が無い画像の置く大きさを決めるのに使う）。 */
   private syncCellSize(): void {
-    const cell = this.renderer?.deviceCellSize;
+    const cell = this.renderer?.deviceCellSize();
     if (cell) this.core.set_cell_size(cell.width, cell.height);
   }
 
@@ -2215,7 +2228,7 @@ export class Terminal {
       this.wheel.partialX,
       dx,
       ev.deltaMode,
-      this.renderer?.cellSize.width,
+      this.renderer?.cellSize().width,
       this.cols,
     );
     this.wheel = { ...this.wheel, partialX: r.partial };
@@ -2228,7 +2241,7 @@ export class Terminal {
       this.wheel.partialY,
       ev.deltaY,
       ev.deltaMode,
-      this.renderer?.cellSize.height,
+      this.renderer?.cellSize().height,
       this.rows,
     );
     this.wheel = { ...this.wheel, partialY: r.partial };
@@ -2242,7 +2255,7 @@ export class Terminal {
     type: MouseInput["type"],
   ): MouseInput & { outside: -1 | 0 | 1 } {
     const rect = canvas.getBoundingClientRect();
-    const cell = this.renderer?.cellSize ?? { width: 1, height: 1 };
+    const cell = this.renderer?.cellSize() ?? { width: 1, height: 1 };
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const col = Math.floor(x / cell.width);
@@ -2457,7 +2470,7 @@ function createInputTextarea(doc: Document, macDesktop: boolean): HTMLTextAreaEl
   return textarea;
 }
 
-/** 変換中の字を見せる要素と、`CompositionHelper` が使う見え方。 */
+/** 変換中の字を見せる要素と、変換（`Composition`）が使う見え方。 */
 function createCompositionView(
   doc: Document,
   background: string,

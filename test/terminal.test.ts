@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import { init, Terminal, type FileTransferEvent } from "../dist/index.js";
+import { paletteColor, type Palette } from "../dist/renderer/palette.js";
 
 before(async () => {
   await init(
@@ -236,9 +237,9 @@ test("OSC 21 changes the colors the renderer uses, and OSC 4/10/11 read them", a
     "\x1b]10;rgb:ffff/ffff/ffff\x07\x1b]11;rgb:1010/2020/3030\x07\x1b]4;1;rgb:ffff/8080/0000\x07",
   );
   assert.equal(seen.length, 1);
-  const palette = (seen[0] as { palette: { background: string; get(i: number): string } }).palette;
+  const palette = (seen[0] as { palette: Palette }).palette;
   assert.equal(palette.background, "#102030");
-  assert.equal(palette.get(1), "#ff8000");
+  assert.equal(paletteColor(palette, 1), "#ff8000");
   out.length = 0;
   await write(t, "\x1b]21;background\x07\x1b]11;?\x07");
   assert.deepEqual(out, ["\x1b]11;rgb:0000/0000/0000\x07"]);

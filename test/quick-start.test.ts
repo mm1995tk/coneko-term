@@ -8,7 +8,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { init, Terminal, themePalette, type KeyEvent } from "../dist/index.js";
+import { init, Terminal, type KeyEvent } from "../dist/index.js";
+import { themePalette } from "../dist/color.js";
 
 const dec = new TextDecoder();
 
@@ -46,7 +47,7 @@ test("init, then input goes out through onData and output shows on the screen", 
   );
   assert.equal(term.getRowText(0).trimEnd(), "Hello, coneko-term!");
 
-  // `Terminal` を使わずに描く場合の 256 色の表も、`init()` の後に作る。
+  // 描画に使う 256 色の表（内部の `themePalette`）も、`init()` の後に作れる。
   assert.equal(themePalette().length, 256);
   term.dispose();
 });

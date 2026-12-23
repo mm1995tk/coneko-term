@@ -79,9 +79,9 @@ Frame data counts toward the same storage quota as images. The core keeps at mos
 
 ### Decoded pixels and memory
 
-The decoded pixels are limited (`ImageLimits`, set with `imageLimits` of the `RenderEnv`, or the fourth argument of `ImageCache` when using it directly): an image with more than 4096 x 4096 pixels is not drawn, the images use at most 256 MiB in all, dropping the one used longest ago, and an animation uses at most 64 MiB for its frames and pictures (counted in the 256 MiB from the start, as much as it could use) and otherwise shows only its base image.
+The decoded pixels are limited: an image with more than 4096 x 4096 pixels is not drawn, the images use at most 256 MiB in all, dropping the one used longest ago, and an animation uses at most 64 MiB for its frames and pictures (counted in the 256 MiB from the start, as much as it could use) and otherwise shows only its base image.
 
-The operations that make an animation's frames handle at most 256 Mi pixels in all (`maxAnimationWork`; each counts as the size of the base image), after which the animation also shows only its base image, and they are applied a few milliseconds at a time so that drawing and input are not held up.
+The operations that make an animation's frames handle at most 256 Mi pixels in all (each counts as the size of the base image), after which the animation also shows only its base image, and they are applied a few milliseconds at a time so that drawing and input are not held up.
 
 ## Desktop integration
 
