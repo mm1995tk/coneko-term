@@ -2,6 +2,7 @@
 //! ここは命令を実行したあとに残った仕事だけを持つ。
 
 use super::State;
+use crate::protocols::display::text::print;
 use crate::terminal::screen::{Feed, SizedBlock};
 use std::collections::VecDeque;
 
@@ -43,7 +44,8 @@ impl State {
             }
             Pending::Plain { text, at } => {
                 if let Some(c) = text[at..].chars().next() {
-                    self.terminal.put(c);
+                    let t = &mut self.terminal;
+                    print::put(&mut t.last_char, &t.shell_input, &mut t.screen, c);
                     let at = at + c.len_utf8();
                     if at < text.len() {
                         self.pending = Some(Pending::Plain { text, at });

@@ -25,15 +25,15 @@
 //!
 //! [`super::Terminal::write`] → 書き込みの繰り返し（1 歩ごとに、持ち越しがあれば先に進める）→
 //! 1 バイト読む（仕事量 1・返答の枠 1）→ `Decoder::advance_byte` → パーサーの `print` →
-//! `Command::Print('A')` → [`Handler::command`] → `terminal::State::print` → [`print::print`]（文字集合 `charsets` を読んで
-//! 置き換え、画面に書き、直前の字を覚える）→ シェルが入力を受けている間なら行に印を付ける。字を書いた仕事量は
+//! `Command::Print('A')` → [`Handler::command`] → [`print::print`]（端末の状態の文字集合 `charsets` を読んで
+//! 置き換え、画面に書き、直前の字を覚え、シェルの入力の状態 `shell_input` を見て、入力を受けている間なら行に印を付ける）。字を書いた仕事量は
 //! 画面が持ち、書き込みの繰り返しが回収してから予算を見る。
 //!
 //! # 例 2: 行の消去 `CSI K`
 //!
 //! `ESC`・`[`・`K` の各バイトを読む（各 1）→ `K` でパーサーが CSI を終え、読み取りの
 //! `editing::erase::from_csi` が `Command::Erase`（行の消去・カーソルから行末）にする → [`Handler::command`] が
-//! `work::DISPATCH` を足し、画面とモードの値を渡して [`editing::apply`] を呼ぶ → 消去（`editing::erase`）が
+//! `work::DISPATCH` を足し、画面・文字集合・モードを渡して [`editing::apply`] を呼ぶ → 消去（`editing::erase`）が
 //! 画面の型（`Erase::LineRight`）に読み替えて `Screen::erase` を呼ぶ → 画面が範囲と順序を決めて消す → 消したセルの
 //! 分を画面が数え、書き込みの繰り返しが回収する。
 //!
@@ -50,6 +50,7 @@ use super::outbox::{forward_osc, push_dnd_events, push_program_status, sink, Out
 use super::pending::Pending;
 use super::state::State;
 use super::{Event, Terminal};
+use crate::protocols::device;
 use crate::protocols::display::editing;
 use crate::protocols::display::graphics::{self, protocol as graphics_protocol};
 use crate::protocols::display::multi_cursor;
@@ -69,6 +70,7 @@ use crate::protocols::input::keyboard::{
 };
 use crate::protocols::input::mouse::{self, AltScroll, ScrollDir, WheelAction};
 use crate::protocols::input::paste;
+use crate::protocols::modes;
 use crate::support::work;
 use crate::terminal;
 use crate::terminal::file_transfer::FileTransfer;
@@ -85,7 +87,16 @@ impl Handler for State {
     fn command(&mut self, command: Command<'_>) {
         match command {
             // 1. 字
-            Command::Print(c) => self.terminal.print(c),
+            Command::Print(c) => {
+                let t = &mut self.terminal;
+                print::print(
+                    &t.charsets,
+                    &mut t.last_char,
+                    &t.shell_input,
+                    &mut t.screen,
+                    c,
+                )
+            }
 
             // 2. 制御・ESC・CSI・APC
             // 型を割り当てていない C0 の制御は、仕事量を数えるだけ。
@@ -96,31 +107,31 @@ impl Handler for State {
             }
             Command::Cursor(c) => {
                 self.charge(work::DISPATCH);
-                self.terminal.edit(editing::Command::Cursor(c));
+                self.edit(editing::Command::Cursor(c));
             }
             Command::Index(c) => {
                 self.charge(work::DISPATCH);
-                self.terminal.edit(editing::Command::Index(c));
+                self.edit(editing::Command::Index(c));
             }
             Command::Tab(c) => {
                 self.charge(work::DISPATCH);
-                self.terminal.edit(editing::Command::Tab(c));
+                self.edit(editing::Command::Tab(c));
             }
             Command::Edit(c) => {
                 self.charge(work::DISPATCH);
-                self.terminal.edit(editing::Command::Edit(c));
+                self.edit(editing::Command::Edit(c));
             }
             Command::Scroll(c) => {
                 self.charge(work::DISPATCH);
-                self.terminal.edit(editing::Command::Scroll(c));
+                self.edit(editing::Command::Scroll(c));
             }
             Command::Erase(c) => {
                 self.charge(work::DISPATCH);
-                self.terminal.edit(editing::Command::Erase(c));
+                self.edit(editing::Command::Erase(c));
             }
             Command::AlignmentTest(c) => {
                 self.charge(work::DISPATCH);
-                self.terminal.edit(editing::Command::AlignmentTest(c));
+                self.edit(editing::Command::AlignmentTest(c));
             }
             Command::Repeat(c) => {
                 self.charge(work::DISPATCH);
@@ -131,12 +142,12 @@ impl Handler for State {
                     });
                 }
             }
-            Command::Terminal(c) => {
+            Command::Device(c) => {
                 self.charge(work::DISPATCH);
                 match c {
-                    terminal::Command::Bell => self.outbox.push_event(Event::Bell),
+                    device::Command::Bell => self.outbox.push_event(Event::Bell),
                     // RIS は全部の項目を初期化するので、`State` 全体を渡す
-                    terminal::Command::FullReset => self.full_reset(),
+                    device::Command::FullReset => self.full_reset(),
                 }
             }
             Command::Report(c) => {
@@ -145,7 +156,7 @@ impl Handler for State {
                     match report::apply(&self.terminal.screen, self.terminal.modes.origin, c) {
                         report::Output::Reply(reply) => reply,
                         report::Output::ModeAsked(query) => {
-                            query.reply(self.terminal.mode_status(query))
+                            query.reply(mode_status(&self.terminal, query))
                         }
                     };
                 sink!(self).reply_with(|out| reply.write(out));
@@ -165,7 +176,14 @@ impl Handler for State {
             }
             Command::Mode(c) => {
                 self.charge(work::DISPATCH);
-                self.terminal.switch_modes(c);
+                let t = &mut self.terminal;
+                modes::apply(
+                    &mut t.modes,
+                    &mut t.saved_modes,
+                    &mut t.screen,
+                    &mut t.charsets,
+                    c,
+                );
             }
             Command::MultiCursor(c) => {
                 self.charge(work::DISPATCH);
@@ -313,6 +331,15 @@ impl Handler for State {
 }
 
 impl State {
+    /// 画面の編集の命令（[`editing::apply`]。カーソルの保存と復元では文字集合も保存して戻す）。
+    ///
+    /// 呼ぶ所ごとに展開させる。CR・LF・BS・HT と移動では出力が無いと決まるので、出力の `match` は消える。
+    #[inline(always)]
+    fn edit(&mut self, command: editing::Command<'_>) {
+        let t = &mut self.terminal;
+        editing::apply(&mut t.screen, &mut t.charsets, &t.modes, command);
+    }
+
     /// kitty graphics の命令（APC `G`）。画像の側に実行させ、仕事量を計器に足し、返事を出口に入れ、
     /// 残った行送りを持ち越す。
     fn graphics_command(&mut self, command: graphics_protocol::Command<'_>) {
@@ -339,6 +366,17 @@ impl State {
         self.charge(work::DISPATCH + work::cells(len));
         !forward_osc(&self.osc_handlers, &mut self.outbox, number, text)
     }
+}
+
+/// DECRQM で問い合わせたモード（[`report::ModeQuery`]）の状態を、モードの表（[`modes::mode_status`]）で引く。
+/// 問い合わせ（report）はモードの表を使わない（プロトコルどうしは使い合わない）ので、名前空間をここでモードの型に変える。
+fn mode_status(terminal: &terminal::State, query: report::ModeQuery) -> report::ModeStatus {
+    let kind = match query.kind {
+        report::ModeKind::Ansi => modes::Kind::Ansi,
+        report::ModeKind::Private => modes::Kind::Private,
+    };
+    let mode = modes::Mode::from_number(kind, query.number);
+    modes::mode_status(&terminal.screen, &terminal.modes, mode)
 }
 
 /// 10 進で書いたときの桁数。
@@ -475,7 +513,9 @@ impl Terminal {
         let state = &mut self.state;
         match input {
             Input::Key(event) => {
-                let modes = state.terminal.key_modes();
+                let t = &state.terminal;
+                let modes =
+                    keyboard::key_modes(&t.modes, t.keyboard_flags.get(t.screen.is_alt_screen()));
                 Outcome::Key(
                     state
                         .outbox

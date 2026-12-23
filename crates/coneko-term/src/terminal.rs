@@ -11,15 +11,10 @@
 //! どれも、いくつかのシーケンスに分けて送られる命令の続きか、呼ぶ側やプログラムの答え待ちで、命令の読み書きと
 //! 切り離せない（返事の終わりの字のような線の上の値も持つ）。プロトコルの型のまま、入出力の係が持つ。
 //!
-//! ここに置くのは、副作用の無いことだけ。PTY へ送るバイト列・[`crate::Terminal`] のイベントの列・返事の予算・
-//! 仕事量・書きかけの持ち越し・呼ぶ側が拾う OSC の番号は、入出力の係（`crate::driver`）が持つ。いくつかの
-//! プロトコルの状態を一緒に読み書きすること（字を書いて行に印を付ける、カーソルの保存で文字集合も保存する、モードの
-//! 切り替えと保存・復元、DECRQM の引き当て、RIS）は、副作用が無いのでここでする。何が起きたかは値で返し
-//! （RIS なら消えたプログラムの状態の記録）、それをイベントにして出口に入れるのは入出力の係。
-//!
-//! 端末そのものへの命令（BEL・RIS、[`Command`]）の読み取りと、RIS の書き出しもここに置く。
-//!
-//! 依存の向きは `support` ← `vt`・`terminal::screen` ← `protocols` ← `terminal`（親） ← `driver`。
+//! ここは純粋な計算だけをする。VT の構文もプロトコルも入出力の係も使わない（依存の向きは `support` ← `terminal` ←
+//! `protocols` ← `driver`）。命令を読んで状態に当て、いくつかの子を組み合わせること（字を書いて行に印を付ける、
+//! カーソルの保存で文字集合も保存する、モードの切り替えと保存・復元など）はプロトコルがする。親のここがするのは、
+//! 全部の子を初期に戻す RIS（[`State::full_reset`]）だけ。
 
 // 画面（セル・カーソル・スクロールバック・代替画面）。公開する（crate の根が `coneko_term::screen` として出す）。
 pub mod screen;
@@ -36,12 +31,6 @@ pub(crate) mod pointer_shapes;
 pub(crate) mod program_status;
 pub(crate) mod shell_input;
 
-use crate::protocols::display::editing::{self, cursor};
-use crate::protocols::display::prompt;
-use crate::protocols::display::text::print;
-use crate::protocols::external::report;
-use crate::protocols::input::keyboard::KeyModes;
-use crate::protocols::modes::{self as mode_protocol, Output as ModeOutput};
 use charsets::Charsets;
 use colors::ColorState;
 use images::Images;
@@ -52,7 +41,6 @@ use pointer_shapes::PointerShapeStack;
 use program_status::{ProgramStatusChange, Records};
 use screen::{Extent, PerScreen, Screen};
 use shell_input::ShellInput;
-use terminal_control_functions::ecma48::{IndependentControl, C0};
 
 /// 端末の状態。画面と各プロトコルの状態を、同じ並びに持つ。
 #[derive(Debug)]
@@ -105,80 +93,6 @@ impl State {
         }
     }
 
-    /// 字（`Print`）を 1 つ書く: 文字集合で置き換えて書き（[`print::print`]）、シェルが入力を受けている間なら
-    /// 行に印を付ける。字の書き込みは最も熱い経路なので、呼ぶ所に展開させる。
-    #[inline(always)]
-    pub(crate) fn print(&mut self, c: char) {
-        print::print(&self.charsets, &mut self.last_char, &mut self.screen, c);
-        self.mark_text_line();
-    }
-
-    /// 文字集合で置き換え済みの字を 1 つ書き（[`print::put`]。OSC 66 のふつうの字）、シェルが入力を受けている
-    /// 間なら行に印を付ける。
-    #[inline]
-    pub(crate) fn put(&mut self, c: char) {
-        print::put(&mut self.last_char, &mut self.screen, c);
-        self.mark_text_line();
-    }
-
-    /// シェルが入力を受けている間（OSC 133）なら、字を書いたカーソルの行に印を付ける。
-    #[inline]
-    fn mark_text_line(&mut self) {
-        if let Some(mark) = self.shell_input.line_mark_for_text() {
-            prompt::mark_line(&mut self.screen, mark);
-        }
-    }
-
-    /// 画面の編集の命令（[`editing::apply`]）。モードは値にして渡し、カーソルの保存と復元を伝えられたら、
-    /// カーソルに付く文字集合も保存して戻す。
-    ///
-    /// 呼ぶ所ごとに展開させる。CR・LF・BS・HT と移動では出力が無いと決まるので、出力の `match` は消える。
-    #[inline(always)]
-    pub(crate) fn edit(&mut self, command: editing::Command<'_>) {
-        let modes = editing::Modes {
-            origin: self.modes.origin,
-            reverse_wraparound: self.modes.reverse_wraparound,
-            linefeed_newline: self.modes.linefeed_newline,
-        };
-        match editing::apply(&mut self.screen, modes, command) {
-            None => {}
-            Some(editing::Output::CursorSaved) => self.charsets.save(),
-            Some(editing::Output::CursorRestored) => self.charsets.restore(),
-        }
-    }
-
-    /// SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM。モードの切り替えは、並べたモードの順に、
-    /// モード（[`mode_protocol::Switch::step`]）が返したカーソルの操作と交互に進める。カーソルの保存と復元は、DECSC・DECRC と
-    /// 同じに編集（[`editing`]）に当てる（文字集合も保存して戻す）。
-    pub(crate) fn switch_modes(&mut self, command: mode_protocol::Command<'_>) {
-        let mut switch = mode_protocol::apply(
-            &mut self.modes,
-            &mut self.saved_modes,
-            &self.screen,
-            command,
-        );
-        while let Some(out) = switch.step(&mut self.modes, &mut self.screen) {
-            match out {
-                ModeOutput::Home => cursor::home_cursor(&mut self.screen, self.modes.origin),
-                ModeOutput::Save => self.edit(editing::Command::Cursor(cursor::Command::Save)),
-                ModeOutput::Restore => {
-                    self.edit(editing::Command::Cursor(cursor::Command::Restore))
-                }
-            }
-        }
-    }
-
-    /// DECRQM で問い合わせたモード（[`report::ModeQuery`]）の状態を、モードの表（[`mode_protocol::mode_status`]）で引く。
-    /// 問い合わせ（report）はモードを使わないので、名前空間をここでモードの型に変える。
-    pub(crate) fn mode_status(&self, query: report::ModeQuery) -> report::ModeStatus {
-        let kind = match query.kind {
-            report::ModeKind::Ansi => mode_protocol::Kind::Ansi,
-            report::ModeKind::Private => mode_protocol::Kind::Private,
-        };
-        let mode = mode_protocol::Mode::from_number(kind, query.number);
-        mode_protocol::mode_status(&self.screen, &self.modes, mode)
-    }
-
     /// RIS と [`crate::Terminal::reset`]。初期状態へ戻し、消えたプログラムの状態の記録を返す。テーマは残す。
     ///
     /// 項目を分解してから書くので、`State` に項目を足したときに、ここで扱うかを決め忘れるとコンパイルが通らない。
@@ -213,90 +127,5 @@ impl State {
         let gone = program_status.clear(None);
         colours.reset();
         gone
-    }
-
-    /// 動いている・待っている状態の記録を消し、消えた記録を返す。
-    pub(crate) fn drop_running_program_status(&mut self) -> Vec<ProgramStatusChange> {
-        self.program_status.drop_running()
-    }
-
-    /// 終わった状態の記録を消し、消えた記録を返す。
-    pub(crate) fn drop_finished_program_status(&mut self) -> Vec<ProgramStatusChange> {
-        self.program_status.drop_finished()
-    }
-
-    /// 今の画面（主画面か代替画面か）の、kitty keyboard protocol のフラグの積み重ね。
-    pub(crate) fn active_keyboard_flags(&self) -> &KeyboardFlagStack {
-        self.keyboard_flags.get(self.screen.is_alt_screen())
-    }
-
-    /// キー入力の書き方を決めるモード（DECCKM と、今の画面の kitty のフラグ）。
-    pub(crate) fn key_modes(&self) -> KeyModes {
-        KeyModes {
-            application_cursor_keys: self.modes.application_cursor_keys,
-            kitty_flags: self.active_keyboard_flags().flags(),
-        }
-    }
-}
-
-/// 端末そのものへの命令。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Command {
-    /// BEL（0x07）。呼び出し元に知らせる。
-    Bell,
-    /// RIS（RESET TO INITIAL STATE、`ESC c`）。端末を初期の状態に戻す。
-    FullReset,
-}
-
-/// ESC シーケンスを端末そのものへの命令にする（RIS）。そうでなければ `None`。
-#[inline]
-pub(crate) fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
-    if !intermediates.is_empty() {
-        return None;
-    }
-    match IndependentControl::try_from(final_byte).ok()? {
-        IndependentControl::Ris => Some(Command::FullReset),
-        _ => None,
-    }
-}
-
-/// C0 の制御を端末そのものへの命令にする（BEL）。ほかの制御なら `None`。
-#[inline]
-pub(crate) fn from_control(byte: u8) -> Option<Command> {
-    match C0::try_from(byte).ok()? {
-        C0::Bel => Some(Command::Bell),
-        _ => None,
-    }
-}
-
-/// RIS（`ESC c`）。
-pub(crate) fn write_reset(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[u8::from(C0::Esc), u8::from(IndependentControl::Ris)]);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::vt::parser::{read_each, Sequence};
-    use crate::vt::sequence::bytes;
-
-    /// ESC 命令と制御文字を混ぜ、リセットとベルが入力順に届き、ほかの ESC（DECALN）は受けないかを見る。
-    #[test]
-    fn terminal_commands() {
-        let got = read_each(b"\x1bc\x1b#8\x07", |s| match s {
-            Sequence::Esc {
-                intermediates,
-                final_byte,
-            } => from_esc(intermediates, final_byte),
-            Sequence::Execute(byte) => from_control(byte),
-            other => panic!("{other:?}"),
-        });
-        assert_eq!(got, [Some(Command::FullReset), None, Some(Command::Bell)]);
-    }
-
-    /// RIS の書き出し。
-    #[test]
-    fn reset_is_written() {
-        assert_eq!(bytes(write_reset), b"\x1bc");
     }
 }

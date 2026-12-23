@@ -104,6 +104,8 @@ pub use key::{
 };
 pub(crate) use legacy::{write_legacy, LegacyOptions};
 
+use crate::terminal::keyboard_flags::KeyboardFlagStack;
+use crate::terminal::modes::Modes;
 use kitty::{write_kitty, KittyFields};
 use legacy::is_legacy_text;
 use terminal_control_functions::kitty::keyboard::{
@@ -132,6 +134,15 @@ pub enum KeyEncoding {
     Legacy,
     /// kitty の形式。
     Kitty,
+}
+
+/// キー入力の書き方を決めるモード: 端末の状態のモードの DECCKM と、今の画面の kitty のフラグの積み重ね（`flags`）の
+/// いまの値。
+pub(crate) fn key_modes(modes: &Modes, flags: &KeyboardFlagStack) -> KeyModes {
+    KeyModes {
+        application_cursor_keys: modes.application_cursor_keys,
+        kitty_flags: flags.flags(),
+    }
 }
 
 /// キー入力を、端末の状態（`modes`）に応じた形で `out` の後ろに書く。何も書かなければ `out` を変えず、

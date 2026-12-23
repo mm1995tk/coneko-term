@@ -38,17 +38,18 @@
 //!
 //! 画面と各プロトコルの状態（文字集合、直前に書いた字、DECSACE の範囲の選び方、モード、色、画像など）は、
 //! 端末の状態（[`crate::terminal`]）が同じ並びに持つ。ここ（入出力の係）は、その横に入出力の項目（出口・
-//! 呼ぶ側が拾う OSC の番号・仕事量・書きかけの持ち越し）を持つ。
+//! 呼ぶ側が拾う OSC の番号・仕事量・書きかけの持ち越し）と、プロトコルが自分の型のまま持つやり取りの途中
+//! （画像の分割送信・通知・クリップボード・drag and drop）を持つ。
 //!
 //! # 作り
 //!
-//! 端末は、端末の状態（[`crate::terminal`]。画面 [`crate::screen`] と各機能の状態）と、`src/protocols/` の下の 3 つの組に並ぶ機能（入力を PTY へ送るバイト列に
+//! 端末は、端末の状態（[`crate::terminal`]。画面 [`crate::screen`] と各機能の状態。純粋な計算だけ）と、`src/protocols/` の下の 3 つの組に並ぶ機能（入力を PTY へ送るバイト列に
 //! する [`crate::protocols::input`]、画面を書き換える [`crate::protocols::display`]、外とやり取りする
-//! [`crate::protocols::external`]）と組に入らないモード（[`crate::protocols::modes`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、
-//! 自分の状態と実行を持ち、実行の結果（PTY へ返す返答、ホストへ知らせるもの、持ち越して書く字、端末にしてほしい
-//! カーソルの操作）を値で返す。副作用の無い組み合わせ（カーソルの保存で文字集合も保存する、モードの切り替えなど）は
-//! 端末の状態がし、出口に入れ、[`Event`] にするのは入出力の係（ここ）がする。依存の向きは
-//! `support` ← `vt`・`screen` ← 機能 ← 端末の状態 ← 入出力の係で、機能はどちらも使わない。このモジュールは公開しない（公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、
+//! [`crate::protocols::external`]）と組に入らないモード（[`crate::protocols::modes`]）と端末そのものへの命令
+//! （[`crate::protocols::device`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書きと実行を持ち、実行は
+//! 命令を端末の状態の子に当てて（いくつかに触れるときは組み合わせて）、結果（PTY へ返す返答、ホストへ知らせるもの、
+//! 持ち越して書く字）を値で返す。それを出口に入れ、[`Event`] にし、ある機能の出力をほかの機能の呼び出しに変えるのは
+//! 入出力の係（ここ）がする。依存の向きは `support` ← `vt`・端末の状態 ← 機能 ← 入出力の係。このモジュールは公開しない（公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、
 //! crate の根が再公開する）。
 //!
 //! PTY からの入力とアプリからの入力は、同じ形で流れる。バイト列は `decode.rs` が、アプリの入力は公開のメソッドが
@@ -67,8 +68,8 @@
 //!     出口に入れ、[`Event`] にし、機能をまたぐ変換（代替画面のホイールを矢印キーにするなど）をする。PTY からの命令では
 //!     仕事量を足し、OSC なら呼ぶ側への転送を確かめ、自動の返事は返答の残り枠を通す。
 //!   - `state.rs`: 入出力の係の状態（`State`）の定義・初期化・リセット（RIS）。端末の状態（`crate::terminal::State`）を
-//!     1 つの項目に持ち、その横に入出力の項目を持つ（マウスの報告の記録だけは [`Terminal`] が持つ）。端末そのものへの
-//!     命令（BEL・RIS）の型と読み取りは `crate::terminal` にある。
+//!     1 つの項目に持ち、その横に入出力の項目と、プロトコルのやり取りの途中を持つ（マウスの報告の記録だけは
+//!     [`Terminal`] が持つ）。端末そのものへの命令（BEL・RIS）の型と読み取りは `crate::protocols::device` にある。
 //!   - `outbox.rs`: PTY への返事とイベントの出口、返事の予算、出口と仕事量をいっしょに借りる `Sink`、機能の出力を
 //!     イベントにして出口に入れること。`pending.rs`: 書きかけ（REP・OSC 66 の字、行送り）の持ち越し。
 //! - 端末の中だけの機能:
@@ -351,7 +352,11 @@ impl Terminal {
 
     /// いまの画面の kitty keyboard protocol のフラグ（`CSI ? u` で答える値）。
     pub fn keyboard_flags(&self) -> u32 {
-        self.state.terminal.active_keyboard_flags().flags()
+        let terminal = &self.state.terminal;
+        terminal
+            .keyboard_flags
+            .get(terminal.screen.is_alt_screen())
+            .flags()
     }
 
     /// PTY へ送るバイト列を取り出す。問い合わせへの返事など、ターミナルが出したものが
@@ -438,7 +443,9 @@ impl Terminal {
     /// 送る前にバイト列を見て決めたい入力元（ブラウザーは、字を keydown と keypress のどちらで送るかを結果から
     /// 決める）が使う。送るときは [`Terminal::queue_output`] に渡す。そうでなければ [`Terminal::report_key`] を使う。
     pub fn encode_key(&self, out: &mut Vec<u8>, event: &KeyEvent<'_>) -> KeyEncoding {
-        keyboard::encode(out, event, self.state.terminal.key_modes())
+        let t = &self.state.terminal;
+        let modes = keyboard::key_modes(&t.modes, t.keyboard_flags.get(t.screen.is_alt_screen()));
+        keyboard::encode(out, event, modes)
     }
 
     /// キー入力を報告する。[`Terminal::encode_key`] と同じ形で書いたバイト列を、[`Terminal::take_output`] の出口に

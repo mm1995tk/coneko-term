@@ -49,15 +49,10 @@ const MODULE_RULES = [
   // VT の構文（パーサー・OSC と CSI の共通処理）: 線の上の形だけを扱い、端末の状態・プロトコル・入出力の係（driver）を使わない。
   // テストの中でも使わない
   { module: "vt", mayUse: ["support", "vt"], allowed: "support・vt だけ", tests: true },
-  // 端末の状態: 親（terminal.rs）は子を組み合わせた状態を持つ。子の規則は下の TERMINAL_CHILD_RULE。
-  // まだ状態の型がプロトコルのファイルにあるものは、親がプロトコルから組み合わせる（この分けの途中の形）。
-  // 入出力の係（driver）は使わない（根が公開する crate::Terminal・crate::Event も使わない）。テストの中も見る
-  {
-    module: "terminal",
-    mayUse: ["support", "vt", "protocols", "terminal"],
-    allowed: "support・vt・protocols・terminal だけ",
-    tests: true,
-  },
+  // 端末の状態: 純粋な計算だけのモジュール。親（terminal.rs）は子を組み合わせた状態を持つ。子の規則は下の
+  // TERMINAL_CHILD_RULE。VT の構文・プロトコル・入出力の係（driver）は使わない（根が公開する crate::Terminal・
+  // crate::Event も使わない）。テストの中も見る（テストは状態の操作を直接呼ぶ）
+  { module: "terminal", mayUse: ["support", "terminal"], allowed: "support・terminal だけ", tests: true },
   // プロトコル: 命令を読み書きし、端末の状態（terminal の子のモジュール）に当てて組み合わせ、自分の出力を返す。
   // 入出力の係（driver: Terminal・Event・出口・State）は使わない。
   // crate::protocols は自分のプロトコルを指すときだけ使える（ほかのプロトコルを使わないことは、下の検査で見る）。

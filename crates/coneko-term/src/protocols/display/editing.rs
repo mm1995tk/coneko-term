@@ -10,9 +10,9 @@
 //! `Screen::step_back`、消去の範囲と順序は `Screen::erase`）。
 //!
 //! このファイルは、子が共有するもの（命令が読むモードの値 [`Modes`]・出力 [`Output`]）と、実行の入口
-//! [`apply`] を持つ。この機能は自分の状態を持たない（状態はどれも画面にある）。モードは値で受け取り、
-//! 端末が自分のモードから作る。カーソルの保存と復元は、カーソルに付く状態（文字集合）もいっしょに保存と
-//! 復元するので、「保存した」「戻した」を出力で返し、文字集合の保存と復元は端末がする。
+//! [`apply`] を持つ。この機能は自分の状態を持たない（状態はどれも端末の状態の画面にある）。モードは端末の
+//! モードから値にして子に渡す。カーソルの保存と復元は、カーソルに付く状態（端末の状態の文字集合）もいっしょに
+//! 保存と復元する（子が「保存した」「戻した」を出力で返し、[`apply`] が文字集合に当てる）。
 //!
 //! - [`cursor`] が受け持つもの: カーソルの保存と復元・移動と位置指定・形・BS・HT・CR。
 //! - [`erase`] が受け持つもの: ED・EL・ECH。
@@ -24,11 +24,13 @@ pub(crate) mod erase;
 pub(crate) mod lines;
 pub(crate) mod tab;
 
+use crate::terminal::charsets::Charsets;
+use crate::terminal::modes::Modes as TerminalModes;
 use crate::terminal::screen::Screen;
 
-/// 編集の命令が読むモード。端末が自分のモードから作って渡す（この機能はモードを書かない）。
+/// 編集の命令が読むモード。[`apply`] が端末のモードから作って子に渡す（この機能はモードを書かない）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Modes {
+struct Modes {
     /// 原点モード（DECOM）。位置指定・スクロール範囲を決めた後の左上・戻したカーソルを、スクロール範囲で
     /// 読み替える。
     pub(crate) origin: bool,
@@ -57,21 +59,42 @@ pub(crate) enum Command<'a> {
     AlignmentTest(lines::AlignmentTest),
 }
 
-/// 実行で起きたことのうち、端末がほかの機能に伝えるもの。
+/// 画面への実行で起きたことのうち、文字集合に伝えるもの（[`apply`] が当てる）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Output {
+enum Output {
     /// カーソルを保存した（DECSC・SCOSC）。カーソルに付く状態（文字集合）も保存する。
     CursorSaved,
     /// 保存したカーソルを戻した（DECRC・SCORC）。カーソルに付く状態（文字集合）も戻す。
     CursorRestored,
 }
 
-/// 編集の命令を画面に当てる。ほかの機能に伝えることがあれば返す（ほとんどの命令は `None`）。
+/// 編集の命令を画面に当てる。モード（`modes`）は読むだけ。カーソルを保存・復元したら、カーソルに付く文字集合
+/// （`charsets`）も保存して戻す（DECSC・DECRC）。
 ///
 /// 呼ぶ所ごとに展開させ、命令の種類で分ける `match` と出力の `match` を消す（CR・LF・BS・HT と
-/// カーソルの移動は多い）。
+/// カーソルの移動は多い。これらでは出力が無いと決まるので、出力の `match` は消える）。
 #[inline(always)]
-pub(crate) fn apply(screen: &mut Screen, modes: Modes, command: Command<'_>) -> Option<Output> {
+pub(crate) fn apply(
+    screen: &mut Screen,
+    charsets: &mut Charsets,
+    modes: &TerminalModes,
+    command: Command<'_>,
+) {
+    let modes = Modes {
+        origin: modes.origin,
+        reverse_wraparound: modes.reverse_wraparound,
+        linefeed_newline: modes.linefeed_newline,
+    };
+    match edit_screen(screen, modes, command) {
+        None => {}
+        Some(Output::CursorSaved) => charsets.save(),
+        Some(Output::CursorRestored) => charsets.restore(),
+    }
+}
+
+/// 編集の命令を画面だけに当てる。文字集合に伝えることがあれば返す（ほとんどの命令は `None`）。
+#[inline(always)]
+fn edit_screen(screen: &mut Screen, modes: Modes, command: Command<'_>) -> Option<Output> {
     match command {
         Command::Cursor(c) => return cursor::apply(screen, modes, c),
         Command::Index(c) => lines::index(screen, modes.linefeed_newline, c),

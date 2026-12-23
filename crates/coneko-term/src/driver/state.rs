@@ -96,13 +96,13 @@ impl State {
 
     /// 動いている・待っている状態の記録を消し、消えた記録をイベントにする（公開のメソッドが呼ぶ）。
     pub(super) fn drop_running_program_status(&mut self) {
-        let gone = self.terminal.drop_running_program_status();
+        let gone = self.terminal.program_status.drop_running();
         push_program_status(&mut self.outbox, gone);
     }
 
     /// 終わった状態の記録を消し、消えた記録をイベントにする（公開のメソッドが呼ぶ）。
     pub(super) fn drop_finished_program_status(&mut self) {
-        let gone = self.terminal.drop_finished_program_status();
+        let gone = self.terminal.program_status.drop_finished();
         push_program_status(&mut self.outbox, gone);
     }
 }

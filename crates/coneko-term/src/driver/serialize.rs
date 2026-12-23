@@ -77,11 +77,11 @@ mod lines;
 use std::collections::HashSet;
 
 use super::Terminal;
+use crate::protocols::device;
 use crate::protocols::display::editing::cursor::{self, Appearance, RestoreMotion, Shape};
 use crate::protocols::display::prompt::{self, PromptMark};
 use crate::protocols::input::keyboard::flags::write_keyboard_push;
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
-use crate::terminal;
 use crate::terminal::screen::{Attrs, CursorShape, PerScreen};
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
@@ -104,7 +104,7 @@ impl Terminal {
         };
 
         // 書かれる側を初期状態に戻す。
-        terminal::write_reset(&mut out.buf);
+        device::write_reset(&mut out.buf);
         if st.shell_input.marks_output() {
             // 出力の始まりを出すシェルだと覚えさせる（A のプロンプトの印を、幅が変わったときの組み直しに使うため）
             prompt::write_prompt_mark(&mut out.buf, PromptMark::CommandExecuted);

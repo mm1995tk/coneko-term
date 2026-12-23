@@ -280,7 +280,7 @@ test("規則に出てくるモジュール（vt）が無ければ失敗する", 
 test("画面 → VT の構文（crate::vt）", () => {
   const dir = workspace();
   appendCore(dir, "src/terminal/screen/buffer.rs", "\nuse crate::vt::parser::Params as _Params;\n");
-  assertModuleFails(dir, `${CORE}/src/terminal/screen/buffer.rs:`, "crate::vt を使っている（terminal の子 screen は support と自分だけを使う）");
+  assertModuleFails(dir, `${CORE}/src/terminal/screen/buffer.rs:`, "crate::vt を使っている（terminal は support・terminal だけを使う）");
 });
 
 // プロトコル（src/protocols の下）は、support・VT の構文・画面・自分のプロトコルだけを使い、入出力の係（driver）を使わない
@@ -297,18 +297,30 @@ test("プロトコル → 端末の状態（crate::terminal）は通る", () => 
   assertPasses(dir);
 });
 
-// 端末の状態の親（src/terminal.rs）は、support・VT の構文・プロトコル・自分の子を使い、入出力の係（driver）を使わない。テストの中でも同じ
-// （プロトコルを使うのは、状態の型がまだプロトコルのファイルにあるものを組み合わせる、この分けの途中の形）
-test("端末の状態 → プロトコルと画面は通る", () => {
+// 端末の状態の親（src/terminal.rs）は、support と自分の子だけを使う（VT の構文・プロトコル・入出力の係（driver）を使わない）。
+// テストの中でも同じ
+test("端末の状態 → 自分の子と support は通る", () => {
   const dir = workspace();
-  appendCore(dir, "src/terminal.rs", "\nuse crate::protocols::input::paste as _paste;\nuse crate::terminal::screen::Cell as _Cell;\nuse crate::support::base64 as _base64;\n");
+  appendCore(dir, "src/terminal.rs", "\nuse crate::terminal::screen::Cell as _Cell;\nuse crate::terminal::modes::Modes as _Modes;\nuse crate::support::base64 as _base64;\n");
   assertPasses(dir);
+});
+
+test("端末の状態 → プロトコル（crate::protocols）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/terminal.rs", "\nuse crate::protocols::input::paste as _paste;\n");
+  assertModuleFails(dir, `${CORE}/src/terminal.rs:`, "crate::protocols を使っている（terminal は support・terminal だけを使う）");
+});
+
+test("端末の状態 → VT の構文（crate::vt、テストの中）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/terminal/charsets.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::vt::parser::read_each as _read_each;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/terminal/charsets.rs:`, "crate::vt を使っている（terminal は support・terminal だけを使う）");
 });
 
 test("端末の状態 → 入出力の係（crate::driver）", () => {
   const dir = workspace();
   appendCore(dir, "src/terminal.rs", "\nuse crate::driver::Event as _Event;\n");
-  assertModuleFails(dir, `${CORE}/src/terminal.rs:`, "crate::driver を使っている（terminal は support・vt・protocols・terminal だけを使う）");
+  assertModuleFails(dir, `${CORE}/src/terminal.rs:`, "crate::driver を使っている（terminal は support・terminal だけを使う）");
 });
 
 test("端末の状態 → 根の再公開（crate::Terminal）", () => {
@@ -338,29 +350,29 @@ test("画面 → 端末（crate::Terminal、根の再公開）", () => {
 test("画面 → プロトコル（crate::protocols）", () => {
   const dir = workspace();
   appendCore(dir, "src/terminal/screen/buffer.rs", "\nuse crate::protocols::display::graphics::Image as _Image;\n");
-  assertModuleFails(dir, `${CORE}/src/terminal/screen/buffer.rs:`, "crate::protocols を使っている（terminal の子 screen は support と自分だけを使う）");
+  assertModuleFails(dir, `${CORE}/src/terminal/screen/buffer.rs:`, "crate::protocols を使っている（terminal は support・terminal だけを使う）");
 });
 
 // 画面はテストの中でも support・screen だけを使う（テストは画面の公開メソッドで字を書く）
 test("画面 → #[cfg(test)] の mod の中の端末（crate::Terminal）は失敗する", () => {
   const dir = workspace();
   appendCore(dir, "src/terminal/screen.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::Terminal as _Terminal;\n}\n");
-  assertModuleFails(dir, `${CORE}/src/terminal/screen.rs:`, "crate::Terminal を使っている（terminal は support・vt・protocols・terminal だけを使う）");
+  assertModuleFails(dir, `${CORE}/src/terminal/screen.rs:`, "crate::Terminal を使っている（terminal は support・terminal だけを使う）");
 });
 
 test("画面 → #[cfg(test)] の mod の中の端末の中身（crate::driver）は失敗する", () => {
   const dir = workspace();
   appendCore(dir, "src/terminal/screen/urls.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::driver::decode::Decoder;\n}\n");
-  assertModuleFails(dir, `${CORE}/src/terminal/screen/urls.rs:`, "crate::driver を使っている（terminal は support・vt・protocols・terminal だけを使う）");
+  assertModuleFails(dir, `${CORE}/src/terminal/screen/urls.rs:`, "crate::driver を使っている（terminal は support・terminal だけを使う）");
 });
 
 test("画面 → #[cfg(test)] の mod の中のプロトコル・VT の構文は失敗する", () => {
   const dir = workspace();
   appendCore(dir, "src/terminal/screen.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::protocols::display::graphics::Image as _Image;\n}\n");
-  assertModuleFails(dir, `${CORE}/src/terminal/screen.rs:`, "crate::protocols を使っている（terminal の子 screen は support と自分だけを使う）");
+  assertModuleFails(dir, `${CORE}/src/terminal/screen.rs:`, "crate::protocols を使っている（terminal は support・terminal だけを使う）");
   const vt = workspace();
   appendCore(vt, "src/terminal/screen/selection.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::vt::parser::Params as _Params;\n}\n");
-  assertModuleFails(vt, `${CORE}/src/terminal/screen/selection.rs:`, "crate::vt を使っている（terminal の子 screen は support と自分だけを使う）");
+  assertModuleFails(vt, `${CORE}/src/terminal/screen/selection.rs:`, "crate::vt を使っている（terminal は support・terminal だけを使う）");
 });
 
 test("画面 → #[cfg(test)] の mod で読み込むファイルの中の端末 は失敗する", () => {
