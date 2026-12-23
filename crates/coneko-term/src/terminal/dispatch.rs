@@ -48,7 +48,7 @@ use super::decode::{Command, Decoder, Handler, Raw};
 use super::input::Input;
 use super::outbox::Outbox;
 use super::pending::Pending;
-use super::screen_ops::{cursor, erase, lines, rect, tab};
+use super::screen_ops::{cursor, erase, lines, tab};
 use super::state::{self, forward_osc, push_dnd_events, push_program_status, sink, Sink, State};
 use super::{Event, Terminal};
 use crate::protocols::clipboard::{self, Clipboard};
@@ -66,7 +66,7 @@ use crate::protocols::report;
 use crate::protocols::shell::program_status::{self, Output as ProgramStatusOutput};
 use crate::protocols::shell::prompt::{self, Command as Prompt};
 use crate::protocols::text::text_sizing::{self, Parsed};
-use crate::protocols::text::{print, sgr};
+use crate::protocols::text::{print, rect, sgr};
 use crate::protocols::window::title;
 use crate::support::work;
 
@@ -147,12 +147,12 @@ impl Handler for State {
             }
             Command::Rect(c) => {
                 self.charge(work::DISPATCH);
-                rect::RectArea {
-                    screen: &mut self.screen,
-                    rect_extent: &mut self.rect_extent,
-                    modes: &self.modes,
-                }
-                .rect(c);
+                rect::apply(
+                    &mut self.rect_extent,
+                    &mut self.screen,
+                    self.modes.origin,
+                    c,
+                );
             }
             Command::Mode(c) => {
                 self.charge(work::DISPATCH);

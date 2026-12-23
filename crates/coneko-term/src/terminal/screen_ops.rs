@@ -1,23 +1,20 @@
 //! 画面操作の命令の読み取りと書き出し、その実行: カーソル・消去・行の操作（行送り・挿入と削除・スクロール）・
-//! タブ位置・矩形の領域への属性。追加のカーソル（kitty の multiple cursors protocol）は
-//! [`crate::protocols::multi_cursor`] が受け持つ。
+//! タブ位置。追加のカーソル（kitty の multiple cursors protocol）は [`crate::protocols::multi_cursor`] が受け持つ。
 //!
 //! 各ファイルが、命令の型と読み取り（`from_*`）・書き出し（`write_*`）と、命令を画面（[`crate::screen::Screen`]）に
 //! 当てる操作を並べて持つ。画面の状態そのもの（セル・カーソル・スクロール範囲・タブ位置・履歴）とその更新の
 //! 手続きは [`crate::screen`] が持つ。
 //!
 //! 位置や範囲の決め方が込み入った命令は、命令を画面の型に読み替えて画面に渡し、決め方は画面に任せる。
-//! カーソルの移動先は `Screen::move_cursor`・`Screen::step_back`、消去の範囲と順序は `Screen::erase`、
-//! 矩形の範囲のセルは `Screen::change_attrs_in` が決める。
+//! カーソルの移動先は `Screen::move_cursor`・`Screen::step_back`、消去の範囲と順序は `Screen::erase` が決める。
+//! 矩形の領域への属性（DECCARA・DECRARA・DECSACE）は [`crate::protocols::text::rect`] が受け持つ。
 //!
 //! - [`cursor`] が受け持つもの: カーソルの保存と復元・移動と位置指定・形・BS・HT・CR。
 //! - [`erase`] が受け持つもの: ED・EL・ECH。
 //! - [`lines`] が受け持つもの: IND・NEL・RI・LF・VT・FF・ICH・DCH・IL・DL・スクロール・BEL・DECALN。
 //! - [`tab`] が受け持つもの: HTS・TBC。
-//! - [`rect`] が受け持つもの: DECCARA・DECRARA・DECSACE。
 
 pub(super) mod cursor;
 pub(super) mod erase;
 pub(super) mod lines;
-pub(super) mod rect;
 pub(super) mod tab;

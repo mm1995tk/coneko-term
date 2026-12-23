@@ -22,7 +22,7 @@ use crate::protocols::shell::ShellInput;
 use crate::protocols::text::charsets::Charsets;
 use crate::protocols::text::print::{self, LastChar};
 use crate::protocols::window::pointer_shape;
-use crate::screen::Screen;
+use crate::screen::{Extent, Screen};
 use crate::support::work::WorkMeter;
 use terminal_control_functions::dec::HashFinal;
 use terminal_control_functions::ecma48::{IndependentControl, C0};
@@ -39,8 +39,8 @@ pub(super) struct State {
     pub(super) last_char: LastChar,
     /// シェルの入力の状態（OSC 133）。
     pub(super) shell_input: ShellInput,
-    /// DECSACE。真なら矩形の領域（`CSI 2 * x`）、偽なら行の流れに沿った範囲（既定）。
-    pub(super) rect_extent: bool,
+    /// DECSACE で選んだ、矩形の領域への属性（DECCARA・DECRARA）の範囲の形。既定は行の流れに沿った範囲。
+    pub(super) rect_extent: Extent,
     pub(super) modes: Modes,
     /// kitty keyboard protocol のフラグの積み重ね。主画面（0）と代替画面（1）で別々。
     pub(super) keyboard_flags: [KeyboardFlagStack; 2],
@@ -149,7 +149,7 @@ impl State {
             charsets: Charsets::default(),
             last_char: LastChar::default(),
             shell_input: ShellInput::default(),
-            rect_extent: false,
+            rect_extent: Extent::Stream,
             modes: Modes::default(),
             keyboard_flags: Default::default(),
             colours: ColorState::default(),
@@ -234,7 +234,7 @@ impl State {
         charsets.reset();
         shell_input.reset();
         last_char.forget();
-        *rect_extent = false;
+        *rect_extent = Extent::Stream;
         *modes = Modes::default();
         *keyboard_flags = Default::default();
         graphics.clear();
