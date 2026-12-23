@@ -641,7 +641,7 @@ pub(super) fn cmd(data: &[u8]) -> Command<'_> {
 mod tests {
     use super::*;
     use crate::protocols::graphics::keys::InvalidValue;
-    use crate::terminal::decode::testing::{decode_all_splits, Ev};
+    use crate::vt::parser::{read_each, Sequence};
 
     #[test]
     fn only_g_is_graphics() {
@@ -733,11 +733,20 @@ mod tests {
     #[test]
     fn kitty_graphics_is_typed() {
         assert_eq!(
-            decode_all_splits(b"\x1b_Ga=q\x1b\\\x1b_Ga=T,f=100;iVBO;Rw==\x1b\\\x1b_G\x1b\\"),
-            vec![
-                Ev::Graphics(b"a=q".to_vec(), None),
-                Ev::Graphics(b"a=T,f=100".to_vec(), Some(b"iVBO;Rw==".to_vec())),
-                Ev::Graphics(vec![], None),
+            read_each(
+                b"\x1b_Ga=q\x1b\\\x1b_Ga=T,f=100;iVBO;Rw==\x1b\\\x1b_G\x1b\\",
+                |s| {
+                    let Sequence::Apc { data } = s else {
+                        panic!("{s:?}")
+                    };
+                    let c = from_apc(data).expect("画像の命令");
+                    (c.control().to_vec(), c.payload().map(<[u8]>::to_vec))
+                }
+            ),
+            [
+                (b"a=q".to_vec(), None),
+                (b"a=T,f=100".to_vec(), Some(b"iVBO;Rw==".to_vec())),
+                (vec![], None),
             ]
         );
     }

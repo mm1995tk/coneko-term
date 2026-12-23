@@ -43,7 +43,7 @@ const CORE = "crates/coneko-term";
 // （mayUse が "any" ならどれでもよい）。
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは、tests: true の規則のときだけ見る
-// （ほかの規則では、テストは命令をまとめる Decoder などを使ってよい）。
+// （ほかの規則では、テストは端末を使ってよい）。testsMayUse に挙げた名前は、テストの中でだけ mayUse に足す。
 // src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 5 つだけ）。
 // 依存の向きは support ← vt・screen ← protocols ← terminal。vt と screen は使い合わない。
 // protocols の中のプロトコルどうしは使い合わない（例外なし）。
@@ -57,11 +57,17 @@ const MODULE_RULES = [
   // 画面: 全部のプロトコルが共有する状態。VT の構文と端末の本体は使わない
   { module: "screen", mayUse: ["support", "screen"], allowed: "support・screen だけ" },
   // プロトコル: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない。
-  // crate::protocols は自分のプロトコルを指すときだけ使える（ほかのプロトコルを使わないことは、下の検査で見る）
+  // crate::protocols は自分のプロトコルを指すときだけ使える（ほかのプロトコルを使わないことは、下の検査で見る）。
+  // テストの中も見る。テストは自分の読み取りの関数（from_*）・書き出しの関数（write_*）・apply を直接呼び、
+  // 命令をまとめる所（crate::terminal::decode）などの端末の中身は使わない。ただし、根が公開する端末
+  // （crate::Terminal・crate::Event）を書き込みから動かすテストは、いまはまだプロトコルのファイルに残っているので許す
+  // （置き場所は未決。決まったら testsMayUse を消す）
   {
     module: "protocols",
     mayUse: ["support", "vt", "screen", "protocols"],
     allowed: "support・vt・screen・protocols だけ",
+    tests: true,
+    testsMayUse: ["Terminal", "Event"],
   },
   // 端末の本体: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ
   { module: "terminal", mayUse: "any" },
@@ -71,7 +77,7 @@ const MODULE_RULES = [
 // あるプロトコルの出力をほかのプロトコルの命令に変えるのは、端末の本体（terminal）だけがする（Elm で親が子の Msg を包む形）。
 // `crate::protocols::<名前>` と、`super::` で src/protocols まで上がってほかのプロトコルを指す書き方を見る。
 // src/protocols まで上がって `{...}` でまとめる書き方も違反にする（どのプロトコルを使うかが読めないため）。
-// #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは見ない（テストはほかのプロトコルを使ってよい）。
+// #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルも見る（テストもほかのプロトコルを使わない）。
 // 例外は置かない。
 
 // 変換の関数（from_*・write_*）が引数に取ってはいけない、端末の状態の型。
@@ -356,7 +362,10 @@ export function checkModules(root) {
     const allowed = rule.allowed;
     for (const file of rule.tests ? files : files.filter((f) => !testOnly.has(f))) {
       const stripped = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
-      const code = rule.tests ? stripped : blankTestModules(stripped);
+      const outside = blankTestModules(stripped);
+      const code = rule.tests ? stripped : outside;
+      // index の位置がテストの中か（#[cfg(test)] の mod の中か、#[cfg(test)] の mod で読み込むファイル）
+      const inTest = (index) => testOnly.has(file) || outside[index] !== code[index];
       const depth = moduleDepth(slash(path.relative(src, file)));
       const inline = inlineModules(code);
       for (const m of code.matchAll(/\bcrate::(\{|\w+)/g)) {
@@ -364,7 +373,7 @@ export function checkModules(root) {
           errors.push(
             `${where(file, code, m.index)}: crate::{...} でまとめて使っている（${rule.module} は ${allowed}を使う。crate::<モジュール>:: と書く）`,
           );
-        } else if (!rule.mayUse.includes(m[1])) {
+        } else if (!rule.mayUse.includes(m[1]) && !(inTest(m.index) && (rule.testsMayUse ?? []).includes(m[1]))) {
           errors.push(`${where(file, code, m.index)}: crate::${m[1]} を使っている（${rule.module} は ${allowed}を使う）`);
         }
       }
@@ -377,18 +386,20 @@ export function checkModules(root) {
     }
   }
 
-  const protocolFiles = rustFiles(path.join(src, "protocols")).filter((f) => !testOnly.has(f));
-  for (const file of protocolFiles) {
+  for (const file of rustFiles(path.join(src, "protocols"))) {
     const rel = slash(path.relative(src, file));
     // src/protocols/<名前>.rs か src/protocols/<名前>/... の <名前>
     const own = rel.split("/")[1].replace(/\.rs$/, "");
     const depth = moduleDepth(rel);
-    const code = blankTestModules(stripCommentsAndStrings(fs.readFileSync(file, "utf8")));
+    const code = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
+    const inline = inlineModules(code);
     const uses = [];
     for (const m of code.matchAll(/\bcrate::protocols::(\{|\w+)/g)) uses.push({ index: m.index, target: m[1] });
-    // super:: を depth - 1 回たどると src/protocols に着く
+    // super:: を depth - 1 回たどると src/protocols に着く（ファイルの中の mod の中では、その数だけ深くなる）
     for (const m of code.matchAll(/\b((?:super::)+)(\{|\w+)/g)) {
-      if (m[1].length / "super::".length === depth - 1) uses.push({ index: m.index, target: m[2] });
+      if (m[1].length / "super::".length === depth - 1 + nestingAt(inline, m.index)) {
+        uses.push({ index: m.index, target: m[2] });
+      }
     }
     for (const { index, target } of uses) {
       if (target === "{") {

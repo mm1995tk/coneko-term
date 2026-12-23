@@ -107,23 +107,20 @@ pub(crate) fn repeat(last: &LastChar, command: Command<'_>) -> Option<Repeat> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::decode::testing::{decode_all_splits, ps, Ev};
+    use crate::vt::parser::read_csi;
 
     /// 回数の書き方を変えながら REP を続けて送る。省略と 0 は 1 回、
     /// 複数の値があれば先頭を回数として扱い、元の引数は命令ごとにそのまま残す。
     #[test]
     fn count_uses_first_value() {
+        let got = read_csi(b"\x1b[4294967295b\x1b[;5b", |p, i, m, a| {
+            from_csi(p, i, m, a).map(|c| (c.count, c.params.to_groups()))
+        });
         assert_eq!(
-            decode_all_splits(b"\x1b[4294967295b\x1b[;5b"),
-            vec![
-                Ev::Repeat {
-                    count: u32::MAX,
-                    params: ps(&[&[u32::MAX]])
-                },
-                Ev::Repeat {
-                    count: 1,
-                    params: ps(&[&[0], &[5]])
-                },
+            got,
+            [
+                Some((u32::MAX, vec![vec![u32::MAX]])),
+                Some((1, vec![vec![0], vec![5]])),
             ]
         );
     }

@@ -284,7 +284,7 @@ pub(super) fn decode(payload: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::decode::testing::{decode_all_splits, Ev};
+    use crate::vt::parser::read_osc;
 
     fn packet_of(data: &[u8]) -> Option<Packet<'_>> {
         from_osc(data, false).expect("72").packet()
@@ -470,28 +470,24 @@ mod tests {
     /// 番号を認識できても本文が空の場合と、番号自体を認識できない場合を区別する。
     #[test]
     fn drag_and_drop_osc_is_typed() {
-        let events = decode_all_splits(b"\x1b]72;t=q\x07\x1b]72\x1b\\\x1b]072;t=q\x07");
-        let kinds: Vec<(Vec<u8>, bool, String)> = events
-            .iter()
-            .map(|e| match e {
-                Ev::TypedOsc {
-                    data, bell, value, ..
-                } => (data.clone(), *bell, value.clone()),
-                Ev::Osc(data, bell) => (data.clone(), *bell, "raw".into()),
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(kinds.len(), 3);
-        assert_eq!(kinds[0].0, b"72;t=q");
-        assert!(kinds[0].1);
-        assert!(kinds[0].2.starts_with("Some(Packet"));
-        // `;` が無いものも型を割り当て、中身は読まない
-        assert_eq!(
-            (kinds[1].0.as_slice(), kinds[1].1, kinds[1].2.as_str()),
-            (&b"72"[..], false, "None")
+        let kinds = read_osc(
+            b"\x1b]72;t=q\x07\x1b]72\x1b\\\x1b]072;t=q\x07",
+            |d, bell| {
+                from_osc(d, bell).map(|c| {
+                    let value = format!("{:?}", c.packet());
+                    (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
+                })
+            },
         );
+        assert_eq!(kinds.len(), 3);
+        let first = kinds[0].as_ref().expect("型付き");
+        assert_eq!(first.0, b"72;t=q");
+        assert!(first.1);
+        assert!(first.2.starts_with("Some(Packet"));
+        // `;` が無いものも型を割り当て、中身は読まない
+        assert_eq!(kinds[1], Some((b"72".to_vec(), false, "None".to_string())));
         // 先頭が `0` の Ps は型を割り当てない
-        assert_eq!(kinds[2], (b"072;t=q".to_vec(), true, "raw".to_string()));
+        assert_eq!(kinds[2], None);
     }
 
     #[test]

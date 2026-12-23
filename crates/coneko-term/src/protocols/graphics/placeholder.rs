@@ -214,7 +214,8 @@ fn finish(graphics: &Graphics, row: i64, run: &Run, out: &mut Vec<PlacedImage>) 
 mod tests {
     //! 仕様の「Unicode placeholders」の例に沿ったテスト。セルの大きさは既定の 10 x 20 画素。
 
-    use crate::{graphics::PlacedImage, Terminal};
+    use crate::protocols::graphics::PlacedImage;
+    use crate::Terminal;
 
     const P: char = '\u{10EEEE}';
     // 仕様の例が使う結合文字: 0 は U+0305、1 は U+030D、2 は U+030E。

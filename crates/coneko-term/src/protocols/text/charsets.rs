@@ -201,14 +201,26 @@ impl Charset {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::decode::testing::{decode_all_splits, Ev, TerminalCommand};
+    use crate::vt::parser::{read_each, Sequence};
 
-    fn designate_ev(set: GraphicSet, final_byte: u8) -> Ev {
-        Ev::Charset(Command::Designate(Designation { set, final_byte }))
+    /// パーサーが分けたもの 1 つずつを、文字集合の命令として読む。字やほかの命令は `None`。
+    fn read(bytes: &[u8]) -> Vec<Option<Command>> {
+        read_each(bytes, |s| match s {
+            Sequence::Execute(byte) => from_control(byte),
+            Sequence::Esc {
+                intermediates,
+                final_byte,
+            } => from_esc(intermediates, final_byte),
+            _ => None,
+        })
     }
 
-    fn select_ev(shift: LockingShift) -> Ev {
-        Ev::Charset(Command::Select(shift))
+    fn designate_ev(set: GraphicSet, final_byte: u8) -> Option<Command> {
+        Some(Command::Designate(Designation { set, final_byte }))
+    }
+
+    fn select_ev(shift: LockingShift) -> Option<Command> {
+        Some(Command::Select(shift))
     }
 
     /// G1 の文字集合を指定してから SO・SI で使用枠を切り替える。
@@ -216,13 +228,13 @@ mod tests {
     #[test]
     fn designation_and_shift_controls() {
         assert_eq!(
-            decode_all_splits(b"\x1b)0\x0ex\x0fx"),
-            vec![
+            read(b"\x1b)0\x0ex\x0fx"),
+            [
                 designate_ev(GraphicSet::G1, b'0'),
                 select_ev(LockingShift::Ls1),
-                Ev::Print('x'),
+                None,
                 select_ev(LockingShift::Ls0),
-                Ev::Print('x'),
+                None,
             ]
         );
     }
@@ -232,8 +244,8 @@ mod tests {
     #[test]
     fn designation_to_each_set() {
         assert_eq!(
-            decode_all_splits(b"\x1b(B\x1b)A\x1b*0\x1b+B"),
-            vec![
+            read(b"\x1b(B\x1b)A\x1b*0\x1b+B"),
+            [
                 designate_ev(GraphicSet::G0, b'B'),
                 designate_ev(GraphicSet::G1, b'A'),
                 designate_ev(GraphicSet::G2, b'0'),
@@ -247,37 +259,30 @@ mod tests {
     #[test]
     fn unsupported_designation_keeps_final_byte() {
         assert_eq!(
-            decode_all_splits(b"\x1b(C\x1b)Z"),
-            vec![
+            read(b"\x1b(C\x1b)Z"),
+            [
                 designate_ev(GraphicSet::G0, b'C'),
                 designate_ev(GraphicSet::G1, b'Z')
             ]
         );
     }
 
-    /// 未対応の文字集合指定を生の ESC として渡し、直後の画面調整命令は通常どおり認識する。
+    /// 未対応の文字集合指定と、直後の画面調整命令（DECALN）を、文字集合の命令にしない。
     #[test]
     fn other_designations_stay_raw() {
         // 中間バイトが 2 つの指定と、96 文字集合の指定は、型を割り当てない
-        assert_eq!(
-            decode_all_splits(b"\x1b(%5\x1b-A\x1b#8"),
-            vec![
-                Ev::Esc(b"(%".to_vec(), b'5'),
-                Ev::Esc(b"-".to_vec(), b'A'),
-                Ev::Terminal(TerminalCommand::AlignmentTest),
-            ]
-        );
+        assert_eq!(read(b"\x1b(%5\x1b-A\x1b#8"), [None, None, None]);
     }
 
     /// ESC で使用枠を切り替えた直後のリセットが、文字集合の命令に吸収されない。
     #[test]
     fn locking_shifts_by_escape() {
         assert_eq!(
-            decode_all_splits(b"\x1bn\x1bo\x1bc"),
-            vec![
+            read(b"\x1bn\x1bo\x1bc"),
+            [
                 select_ev(LockingShift::Ls2),
                 select_ev(LockingShift::Ls3),
-                Ev::Terminal(TerminalCommand::FullReset),
+                None
             ]
         );
     }

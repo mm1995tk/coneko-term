@@ -94,3 +94,11 @@ pub(crate) fn count(params: &Params) -> u32 {
         n => n,
     }
 }
+
+/// 単体テスト用。`f` が書き出したバイト列。
+#[cfg(test)]
+pub(crate) fn bytes(f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    let mut out = Vec::new();
+    f(&mut out);
+    out
+}

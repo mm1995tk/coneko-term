@@ -343,10 +343,9 @@ mod tests {
     //! `tests/terminal/cursor_moves.rs` にもある。
 
     use super::*;
-    use crate::protocols::editing::cursor;
-    use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, ps, raw_csi, Ev};
-    use crate::terminal::decode::{Command as Any, Decoder, Handler};
-    use crate::terminal::*;
+    use crate::vt::parser::{read_csi, read_each, read_one, Sequence};
+    use crate::vt::sequence::bytes;
+    use crate::Terminal;
 
     /// 受け取った命令を、比べやすい形にしたもの。
     #[derive(Debug, PartialEq, Eq)]
@@ -361,32 +360,39 @@ mod tests {
         NotCursor,
     }
 
-    #[derive(Default)]
-    struct Rec(Vec<Got>);
-
-    impl Handler for Rec {
-        fn command(&mut self, command: Any<'_>) {
-            self.0.push(match command {
-                Any::Cursor(Command::Move(m)) => Got::Move(m.motion, m.function.key().final_byte),
-                Any::Cursor(Command::Save) => Got::Other(Command::Save),
-                Any::Cursor(Command::Restore) => Got::Other(Command::Restore),
-                Any::Cursor(Command::SaveSco) => Got::Other(Command::SaveSco),
-                Any::Cursor(Command::RestoreSco) => Got::Other(Command::RestoreSco),
-                Any::Cursor(Command::Style(_)) => Got::Style,
-                Any::Cursor(Command::Backspace) => Got::Other(Command::Backspace),
-                Any::Cursor(Command::Tab) => Got::Other(Command::Tab),
-                Any::Cursor(Command::CarriageReturn) => Got::Other(Command::CarriageReturn),
-                _ => Got::NotCursor,
-            });
+    /// パーサーが分けたもの 1 つを、カーソルの命令として読む。
+    fn got(s: Sequence<'_>) -> Got {
+        let command = match s {
+            Sequence::Execute(byte) => from_control(byte),
+            Sequence::Esc {
+                intermediates,
+                final_byte,
+            } => from_esc(intermediates, final_byte),
+            Sequence::Csi {
+                params,
+                intermediates,
+                marker,
+                action,
+            } => from_csi(params, intermediates, marker, action),
+            _ => None,
+        };
+        match command {
+            Some(Command::Move(m)) => Got::Move(m.motion, m.function.key().final_byte),
+            Some(Command::Save) => Got::Other(Command::Save),
+            Some(Command::Restore) => Got::Other(Command::Restore),
+            Some(Command::SaveSco) => Got::Other(Command::SaveSco),
+            Some(Command::RestoreSco) => Got::Other(Command::RestoreSco),
+            Some(Command::Style(_)) => Got::Style,
+            Some(Command::Backspace) => Got::Other(Command::Backspace),
+            Some(Command::Tab) => Got::Other(Command::Tab),
+            Some(Command::CarriageReturn) => Got::Other(Command::CarriageReturn),
+            None => Got::NotCursor,
         }
     }
 
     /// 1 つの命令になる入力を読んだ結果。
     fn one(input: &[u8]) -> Got {
-        let mut rec = Rec::default();
-        Decoder::new().advance(&mut rec, input);
-        assert_eq!(rec.0.len(), 1, "{input:?}");
-        rec.0.pop().unwrap()
+        read_one(input, got)
     }
 
     #[test]
@@ -579,22 +585,22 @@ mod tests {
     #[test]
     fn cursor_save_and_restore_by_csi() {
         assert_eq!(
-            decode_all_splits(b"\x1b[s\x1b[u\x1b7\x1b8"),
-            vec![
-                Ev::Cursor(cursor::Command::SaveSco),
-                Ev::Cursor(cursor::Command::RestoreSco),
-                Ev::Cursor(cursor::Command::Save),
-                Ev::Cursor(cursor::Command::Restore),
+            read_each(b"\x1b[s\x1b[u\x1b7\x1b8", got),
+            [
+                Got::Other(Command::SaveSco),
+                Got::Other(Command::RestoreSco),
+                Got::Other(Command::Save),
+                Got::Other(Command::Restore),
             ]
         );
         // パラメーターが 1 つでもあるものは、命令にしない
         assert_eq!(
-            decode_all_splits(b"\x1b[1s\x1b[0u\x1b[;s\x1b[:u"),
-            vec![
-                raw_csi(&[&[1]], b"", None, b's'),
-                raw_csi(&[&[0]], b"", None, b'u'),
-                raw_csi(&[&[0], &[0]], b"", None, b's'),
-                raw_csi(&[&[0, 0]], b"", None, b'u'),
+            read_each(b"\x1b[1s\x1b[0u\x1b[;s\x1b[:u", got),
+            [
+                Got::NotCursor,
+                Got::NotCursor,
+                Got::NotCursor,
+                Got::NotCursor
             ]
         );
     }
@@ -602,59 +608,44 @@ mod tests {
     /// カーソルの形の命令が、自分の引数をそのまま受け取る。
     #[test]
     fn style_keeps_its_parameters() {
-        assert_eq!(
-            decode_all_splits(b"\x1b[3 q"),
-            vec![Ev::CursorStyle {
-                appearance: Some(Appearance {
-                    shape: cursor::Shape::Underline,
-                    blinking: true
-                }),
-                params: ps(&[&[3]])
-            }]
-        );
+        let got = read_csi(b"\x1b[3 q", |p, i, m, a| match from_csi(p, i, m, a) {
+            Some(Command::Style(s)) => (s.appearance, s.params.to_groups()),
+            other => panic!("{other:?}"),
+        });
+        let underline = Appearance {
+            shape: Shape::Underline,
+            blinking: true,
+        };
+        assert_eq!(got, [(Some(underline), vec![vec![3]])]);
     }
 
     /// カーソル保存の書き出しを読み戻す。
     #[test]
     fn save_cursor_is_read_back() {
-        assert_eq!(bytes(cursor::write_save_cursor), b"\x1b7");
-        check_one(&bytes(cursor::write_save_cursor), |cmd| {
-            let Any::Cursor(cursor::Command::Save) = cmd else {
-                panic!("想定外の命令: {cmd:?}")
-            };
-        });
+        assert_eq!(bytes(write_save_cursor), b"\x1b7");
+        assert_eq!(one(&bytes(write_save_cursor)), Got::Other(Command::Save));
     }
 
     /// 位置指定と相対移動を読み戻し、行・列の順序と移動方向を確認する。
     #[test]
     fn motions() {
-        let cases: [(RestoreMotion, &[u8], cursor::Motion); 4] = [
+        let cases: [(RestoreMotion, &[u8], Motion); 4] = [
             (
                 RestoreMotion::Position { row: 3, column: 12 },
                 b"\x1b[3;12H",
-                cursor::Motion::Position { row: 3, column: 12 },
+                Motion::Position { row: 3, column: 12 },
             ),
-            (
-                RestoreMotion::Column(7),
-                b"\x1b[7G",
-                cursor::Motion::Column(7),
-            ),
-            (RestoreMotion::Up(2), b"\x1b[2A", cursor::Motion::Up(2)),
-            (
-                RestoreMotion::Down(15),
-                b"\x1b[15B",
-                cursor::Motion::Down(15),
-            ),
+            (RestoreMotion::Column(7), b"\x1b[7G", Motion::Column(7)),
+            (RestoreMotion::Up(2), b"\x1b[2A", Motion::Up(2)),
+            (RestoreMotion::Down(15), b"\x1b[15B", Motion::Down(15)),
         ];
         for (m, want, read) in cases {
-            let b = bytes(|o| cursor::write_motion(o, m));
+            let b = bytes(|o| write_motion(o, m));
             assert_eq!(b, want, "{m:?}");
-            check_one(&b, |cmd| {
-                let Any::Cursor(cursor::Command::Move(movement)) = cmd else {
-                    panic!("想定外の命令: {cmd:?}")
-                };
-                assert_eq!(movement.motion, read);
-            });
+            let Got::Move(motion, _) = one(&b) else {
+                panic!("想定外の命令: {b:?}")
+            };
+            assert_eq!(motion, read);
         }
     }
 
@@ -670,14 +661,13 @@ mod tests {
             (Shape::Bar, false, b"\x1b[6 q"),
         ] {
             let appearance = Appearance { shape, blinking };
-            let b = bytes(|o| cursor::write_cursor_style(o, appearance));
+            let b = bytes(|o| write_cursor_style(o, appearance));
             assert_eq!(b, want);
-            check_one(&b, |cmd| {
-                let Any::Cursor(cursor::Command::Style(style)) = cmd else {
-                    panic!("想定外の命令: {cmd:?}")
-                };
-                assert_eq!(style.appearance, Some(appearance));
+            let read = read_csi(&b, |p, i, m, a| match from_csi(p, i, m, a) {
+                Some(Command::Style(style)) => style.appearance,
+                other => panic!("想定外の命令: {other:?}"),
             });
+            assert_eq!(read, [Some(appearance)]);
         }
     }
 

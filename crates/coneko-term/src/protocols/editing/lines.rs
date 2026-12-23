@@ -287,7 +287,22 @@ pub(super) fn alignment_test(screen: &mut Screen) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::decode::testing::{bytes, decode_all_splits, ps, raw_csi, Ev};
+    use crate::vt::parser::{read_csi, read_each, Sequence};
+    use crate::vt::sequence::bytes;
+
+    /// 読んだ挿入・削除の命令と引数。
+    fn edits(bytes: &[u8]) -> Vec<Option<(EditFunction, Vec<Vec<u32>>)>> {
+        read_csi(bytes, |p, i, m, a| {
+            edit_from_csi(p, i, m, a).map(|c| (c.function, c.params.to_groups()))
+        })
+    }
+
+    /// 読んだスクロールの命令と引数。スクロールの命令でなければ `None`。
+    fn scrolls(bytes: &[u8]) -> Vec<Option<(ScrollFunction, Vec<Vec<u32>>)>> {
+        read_csi(bytes, |p, i, m, a| {
+            scroll_from_csi(p, i, m, a).map(|c| (c.function, c.params.to_groups()))
+        })
+    }
 
     /// 回数の書き方を変えながら挿入・削除の命令を続けて送る。省略と 0 は 1 回、
     /// 複数の値があれば先頭を回数として扱い、元の引数は命令ごとにそのまま残す。
@@ -295,24 +310,12 @@ mod tests {
     fn count_commands_route_by_final_byte() {
         use EditFunction as E;
         assert_eq!(
-            decode_all_splits(b"\x1b[@\x1b[0P\x1b[;L\x1b[0;9M"),
-            vec![
-                Ev::Edit {
-                    function: E::InsertCharacters(1),
-                    params: ps(&[])
-                },
-                Ev::Edit {
-                    function: E::DeleteCharacters(1),
-                    params: ps(&[&[0]])
-                },
-                Ev::Edit {
-                    function: E::InsertLines(1),
-                    params: ps(&[&[0], &[0]])
-                },
-                Ev::Edit {
-                    function: E::DeleteLines(1),
-                    params: ps(&[&[0], &[9]])
-                },
+            edits(b"\x1b[@\x1b[0P\x1b[;L\x1b[0;9M"),
+            [
+                Some((E::InsertCharacters(1), vec![])),
+                Some((E::DeleteCharacters(1), vec![vec![0]])),
+                Some((E::InsertLines(1), vec![vec![0], vec![0]])),
+                Some((E::DeleteLines(1), vec![vec![0], vec![9]])),
             ]
         );
     }
@@ -321,15 +324,23 @@ mod tests {
     #[test]
     fn index_commands() {
         use IndexCommand as I;
+        let got = read_each(b"\x1bD\x1bE\x1bM\x0a\x0b\x0c", |s| match s {
+            Sequence::Esc {
+                intermediates,
+                final_byte,
+            } => index_from_esc(intermediates, final_byte),
+            Sequence::Execute(byte) => index_from_control(byte),
+            other => panic!("{other:?}"),
+        });
         assert_eq!(
-            decode_all_splits(b"\x1bD\x1bE\x1bM\x0a\x0b\x0c"),
-            vec![
-                Ev::Index(I::Index),
-                Ev::Index(I::NextLine),
-                Ev::Index(I::ReverseIndex),
-                Ev::Index(I::LineFeed(Control::Lf)),
-                Ev::Index(I::LineFeed(Control::Vt)),
-                Ev::Index(I::LineFeed(Control::Ff)),
+            got,
+            [
+                Some(I::Index),
+                Some(I::NextLine),
+                Some(I::ReverseIndex),
+                Some(I::LineFeed(Control::Lf)),
+                Some(I::LineFeed(Control::Vt)),
+                Some(I::LineFeed(Control::Ff)),
             ]
         );
     }
@@ -373,23 +384,14 @@ mod tests {
     fn unscroll_commands() {
         use ScrollFunction::Unscroll;
         assert_eq!(
-            decode_all_splits(b"\x1b[+T\x1b[0+T\x1b[5:1+T\x1b[1;2+T\x1b[1$T\x1b[?1+T"),
-            vec![
-                Ev::Scroll {
-                    function: Unscroll(1),
-                    params: vec![],
-                },
-                Ev::Scroll {
-                    function: Unscroll(1),
-                    params: ps(&[&[0]]),
-                },
-                Ev::Scroll {
-                    function: Unscroll(5),
-                    params: ps(&[&[5, 1]]),
-                },
-                raw_csi(&[&[1], &[2]], b"+", None, b'T'),
-                raw_csi(&[&[1]], b"$", None, b'T'),
-                raw_csi(&[&[1]], b"+", Some(b'?'), b'T'),
+            scrolls(b"\x1b[+T\x1b[0+T\x1b[5:1+T\x1b[1;2+T\x1b[1$T\x1b[?1+T"),
+            [
+                Some((Unscroll(1), vec![])),
+                Some((Unscroll(1), vec![vec![0]])),
+                Some((Unscroll(5), vec![vec![5, 1]])),
+                None,
+                None,
+                None,
             ]
         );
     }
@@ -399,14 +401,8 @@ mod tests {
     #[test]
     fn scroll_with_more_than_one_param_stays_raw() {
         assert_eq!(
-            decode_all_splits(b"\x1b[2;9S\x1b[1;2T\x1b[;S\x1b[5;T\x1b[1;2+T"),
-            vec![
-                raw_csi(&[&[2], &[9]], b"", None, b'S'),
-                raw_csi(&[&[1], &[2]], b"", None, b'T'),
-                raw_csi(&[&[0], &[0]], b"", None, b'S'),
-                raw_csi(&[&[5], &[0]], b"", None, b'T'),
-                raw_csi(&[&[1], &[2]], b"+", None, b'T'),
-            ]
+            scrolls(b"\x1b[2;9S\x1b[1;2T\x1b[;S\x1b[5;T\x1b[1;2+T"),
+            [None, None, None, None, None]
         );
     }
 
@@ -416,16 +412,10 @@ mod tests {
     fn scroll_counts_route_by_final_byte() {
         use ScrollFunction as S;
         assert_eq!(
-            decode_all_splits(b"\x1b[5:7S\x1b[3T"),
-            vec![
-                Ev::Scroll {
-                    function: S::Up(5),
-                    params: ps(&[&[5, 7]])
-                },
-                Ev::Scroll {
-                    function: S::Down(3),
-                    params: ps(&[&[3]])
-                },
+            scrolls(b"\x1b[5:7S\x1b[3T"),
+            [
+                Some((S::Up(5), vec![vec![5, 7]])),
+                Some((S::Down(3), vec![vec![3]])),
             ]
         );
     }
@@ -433,15 +423,13 @@ mod tests {
     /// 空欄を含む領域指定で、命令が自分の引数をそのまま受け取る。
     #[test]
     fn region_keeps_its_parameters() {
+        let region = ScrollFunction::SetRegion(Region {
+            top: 1,
+            bottom: Some(4),
+        });
         assert_eq!(
-            decode_all_splits(b"\x1b[;4r"),
-            vec![Ev::Scroll {
-                function: ScrollFunction::SetRegion(Region {
-                    top: 1,
-                    bottom: Some(4)
-                }),
-                params: ps(&[&[0], &[4]])
-            }]
+            scrolls(b"\x1b[;4r"),
+            [Some((region, vec![vec![0], vec![4]]))]
         );
     }
 

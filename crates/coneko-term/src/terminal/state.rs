@@ -320,17 +320,26 @@ pub(in crate::terminal) fn write_reset(out: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::decode::testing::{bytes, decode_all_splits, Ev};
+    use crate::vt::parser::{read_each, Sequence};
+    use crate::vt::sequence::bytes;
 
     /// ESC 命令と制御文字を混ぜ、リセット、画面調整、ベルが入力順に届くかを見る。
     #[test]
     fn terminal_commands() {
+        let got = read_each(b"\x1bc\x1b#8\x07", |s| match s {
+            Sequence::Esc {
+                intermediates,
+                final_byte,
+            } => from_esc(intermediates, final_byte),
+            Sequence::Execute(byte) => from_control(byte),
+            other => panic!("{other:?}"),
+        });
         assert_eq!(
-            decode_all_splits(b"\x1bc\x1b#8\x07"),
-            vec![
-                Ev::Terminal(Command::FullReset),
-                Ev::Terminal(Command::AlignmentTest),
-                Ev::Terminal(Command::Bell),
+            got,
+            [
+                Some(Command::FullReset),
+                Some(Command::AlignmentTest),
+                Some(Command::Bell),
             ]
         );
     }

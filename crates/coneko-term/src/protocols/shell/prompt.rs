@@ -101,9 +101,9 @@ mod tests {
     //! 公開しないため、ここで確かめる。OSC 133 のほかの動きは `tests/terminal/prompt.rs` にある。
 
     use super::PromptMark;
-    use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, Ev};
-    use crate::terminal::decode::Command;
-    use crate::terminal::*;
+    use crate::vt::parser::read_osc;
+    use crate::vt::sequence::bytes;
+    use crate::Terminal;
 
     #[test]
     fn prompt_text_is_after_first_separator() {
@@ -134,12 +134,17 @@ mod tests {
         }
     }
 
-    fn prompt(mark: Option<PromptMark>, data: &[u8], bell: bool) -> Ev {
-        Ev::Prompt {
-            mark,
-            data: data.to_vec(),
-            bell,
-        }
+    /// 読んだ印・中身・BEL で終わったか。シェル連携の命令でなければ `None`。
+    type Read = Option<(Option<PromptMark>, Vec<u8>, bool)>;
+
+    fn read(bytes: &[u8]) -> Vec<Read> {
+        read_osc(bytes, |d, bell| {
+            super::from_osc(d, bell).map(|c| (c.mark, c.data.to_vec(), c.bell_terminated))
+        })
+    }
+
+    fn prompt(mark: Option<PromptMark>, data: &[u8], bell: bool) -> Read {
+        Some((mark, data.to_vec(), bell))
     }
 
     /// 同じプロンプト開始命令を BEL と ST で続けて送る。
@@ -147,8 +152,8 @@ mod tests {
     #[test]
     fn prompt_terminator_is_kept() {
         assert_eq!(
-            decode_all_splits(b"\x1b]133;A\x07\x1b]133;A\x1b\\"),
-            vec![
+            read(b"\x1b]133;A\x07\x1b]133;A\x1b\\"),
+            [
                 prompt(Some(PromptMark::PromptStart), b"133;A", true),
                 prompt(Some(PromptMark::PromptStart), b"133;A", false),
             ]
@@ -158,17 +163,16 @@ mod tests {
     /// OSC 133 の印を認識した後も、終了コードやプロンプトの追加情報を元のバイト列のまま渡す。
     #[test]
     fn prompt_extra_params_are_kept_as_is() {
-        let evs = decode_all_splits(b"\x1b]133;D;0\x07\x1b]133;A;aid=1;cl=m\x07");
         assert_eq!(
-            evs,
-            vec![
+            read(b"\x1b]133;D;0\x07\x1b]133;A;aid=1;cl=m\x07"),
+            [
                 prompt(Some(PromptMark::CommandFinished), b"133;D;0", true),
                 prompt(Some(PromptMark::PromptStart), b"133;A;aid=1;cl=m", true),
             ]
         );
     }
 
-    /// OSC 133 に似た番号や不正な番号をシェル連携の命令に誤分類せず、元のデータを返す。
+    /// OSC 133 に似た番号や不正な番号をシェル連携の命令に誤分類しない。
     #[test]
     fn other_osc_numbers_stay_raw() {
         for data in [
@@ -182,14 +186,7 @@ mod tests {
             b"02;t",
             b"",
         ] {
-            let mut input = b"\x1b]".to_vec();
-            input.extend_from_slice(data);
-            input.push(0x07);
-            assert_eq!(
-                decode_all_splits(&input),
-                vec![Ev::Osc(data.to_vec(), true)],
-                "{data:?}"
-            );
+            assert_eq!(super::from_osc(data, true), None, "{data:?}");
         }
     }
 
@@ -203,12 +200,7 @@ mod tests {
         ] {
             let b = bytes(|o| super::write_prompt_mark(o, mark));
             assert_eq!(b, want);
-            check_one(&b, |cmd| {
-                let Command::Prompt(p) = cmd else {
-                    panic!("想定外の命令: {cmd:?}")
-                };
-                assert_eq!(p.mark, Some(mark));
-            });
+            assert_eq!(read(&b), [prompt(Some(mark), &b[2..b.len() - 1], true)]);
         }
     }
 

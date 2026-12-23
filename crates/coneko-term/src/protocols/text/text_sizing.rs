@@ -283,8 +283,8 @@ mod tests {
     //! 字の大きさの命令のテスト。期待値はリテラルで書く。
 
     use super::*;
-    use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, typed_osc};
-    use crate::terminal::decode::Command;
+    use crate::vt::parser::{read_one, read_osc, Sequence};
+    use crate::vt::sequence::bytes;
 
     fn read(data: &'static [u8]) -> Option<SizedText<'static>> {
         from_osc(data, true).expect("OSC 66").sized_text()
@@ -426,18 +426,22 @@ mod tests {
     /// 字の大きさの OSC が型付きの命令になる。番号だけのもの（中身の無いもの）も、この機能の命令になる。
     #[test]
     fn text_sizing_osc_is_typed() {
-        let kinds = typed_osc(&decode_all_splits(b"\x1b]66;s=2;ab\x1b\\\x1b]66\x07"));
+        let kinds = read_osc(b"\x1b]66;s=2;ab\x1b\\\x1b]66\x07", |d, bell| {
+            from_osc(d, bell).map(|c| {
+                let value = format!("{:?}", c.sized_text());
+                (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
+            })
+        });
         let s = |v: &str| v.to_string();
         assert_eq!(
             kinds,
-            vec![
-                (
-                    "text sizing",
+            [
+                Some((
                     b"66;s=2;ab".to_vec(),
                     false,
                     s("Some(SizedText { scale: 2, width: 0, numerator: 0, denominator: 0, vertical: Top, horizontal: Left, text: \"ab\" })")
-                ),
-                ("text sizing", b"66".to_vec(), true, s("None")),
+                )),
+                Some((b"66".to_vec(), true, s("None"))),
             ]
         );
     }
@@ -456,10 +460,15 @@ mod tests {
         };
         let b = bytes(|o| write_sized_text(o, &whole));
         assert_eq!(b, b"\x1b]66;s=2:w=1;ab\x1b\\");
-        check_one(&b, |cmd| {
-            let Command::TextSizing(t) = cmd else {
-                panic!("想定外の命令: {cmd:?}")
+        read_one(&b, |s| {
+            let Sequence::Osc {
+                data,
+                bell_terminated,
+            } = s
+            else {
+                panic!("想定外の命令: {s:?}")
             };
+            let t = from_osc(data, bell_terminated).expect("字の大きさの命令");
             assert_eq!(t.sized_text(), Some(whole));
         });
 
@@ -474,10 +483,15 @@ mod tests {
         };
         let b = bytes(|o| write_sized_text(o, &fraction));
         assert_eq!(b, b"\x1b]66;s=1:w=1:n=1:d=3:v=1:h=2;x\x1b\\");
-        check_one(&b, |cmd| {
-            let Command::TextSizing(t) = cmd else {
-                panic!("想定外の命令: {cmd:?}")
+        read_one(&b, |s| {
+            let Sequence::Osc {
+                data,
+                bell_terminated,
+            } = s
+            else {
+                panic!("想定外の命令: {s:?}")
             };
+            let t = from_osc(data, bell_terminated).expect("字の大きさの命令");
             assert_eq!(t.sized_text(), Some(fraction));
         });
     }

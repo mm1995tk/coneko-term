@@ -149,7 +149,8 @@ pub(super) fn erase(screen: &mut Screen, command: Command<'_>) {
 mod tests {
     use super::*;
     use crate::protocols::editing::erase;
-    use crate::terminal::decode::testing::{bytes, decode_all_splits, Ev};
+    use crate::vt::parser::read_csi;
+    use crate::vt::sequence::bytes;
 
     fn check(action: u8, groups: &[&[u32]], expected: Function) {
         let params = Params::from_groups(groups);
@@ -190,21 +191,21 @@ mod tests {
         }
     }
 
-    fn erase_ev(function: Function, params: &[&[u32]]) -> Ev {
-        Ev::Erase {
-            function,
-            params: params.iter().map(|p| p.to_vec()).collect(),
-        }
+    /// 読んだ命令の消し方と引数。消去の命令でなければ `None`。
+    fn read(bytes: &[u8]) -> Vec<Option<(Function, Vec<Vec<u32>>)>> {
+        read_csi(bytes, |p, i, m, a| {
+            from_csi(p, i, m, a).map(|c| (c.function, c.params.to_groups()))
+        })
     }
 
     /// 同じ引数 2 を渡しても、終端が J なら画面全体、K なら行全体の消去として届く。
     #[test]
     fn page_and_line_erasure_are_distinct() {
         assert_eq!(
-            decode_all_splits(b"\x1b[2J\x1b[2K"),
-            vec![
-                erase_ev(Function::InPage(InPage::All), &[&[2]]),
-                erase_ev(Function::InLine(InLine::All), &[&[2]])
+            read(b"\x1b[2J\x1b[2K"),
+            [
+                Some((Function::InPage(InPage::All), vec![vec![2]])),
+                Some((Function::InLine(InLine::All), vec![vec![2]])),
             ]
         );
     }
@@ -214,13 +215,13 @@ mod tests {
     fn erase_uses_first_value_and_keeps_params() {
         let page = Function::InPage;
         assert_eq!(
-            decode_all_splits(b"\x1b[;J\x1b[2;5J\x1b[2:1J\x1b[99999999999J\x1b[;2K"),
-            vec![
-                erase_ev(page(InPage::ToEnd), &[&[0], &[0]]),
-                erase_ev(page(InPage::All), &[&[2], &[5]]),
-                erase_ev(page(InPage::All), &[&[2, 1]]),
-                erase_ev(page(InPage::Other(u32::MAX)), &[&[u32::MAX]]),
-                erase_ev(Function::InLine(InLine::ToEnd), &[&[0], &[2]]),
+            read(b"\x1b[;J\x1b[2;5J\x1b[2:1J\x1b[99999999999J\x1b[;2K"),
+            [
+                Some((page(InPage::ToEnd), vec![vec![0], vec![0]])),
+                Some((page(InPage::All), vec![vec![2], vec![5]])),
+                Some((page(InPage::All), vec![vec![2, 1]])),
+                Some((page(InPage::Other(u32::MAX)), vec![vec![u32::MAX]])),
+                Some((Function::InLine(InLine::ToEnd), vec![vec![0], vec![2]])),
             ]
         );
     }
@@ -228,20 +229,9 @@ mod tests {
     /// 私用の印や中間バイトを含む消去命令を、通常の行・画面消去に誤分類しない。
     #[test]
     fn erase_with_marker_or_intermediate_stays_raw() {
-        let csi = |params: Vec<Vec<u32>>, inter: &[u8], marker, action| Ev::Csi {
-            params,
-            inter: inter.to_vec(),
-            marker,
-            action,
-        };
         assert_eq!(
-            decode_all_splits(b"\x1b[?2J\x1b[?2K\x1b[2$J\x1b[>K"),
-            vec![
-                csi(vec![vec![2]], b"", Some(b'?'), b'J'),
-                csi(vec![vec![2]], b"", Some(b'?'), b'K'),
-                csi(vec![vec![2]], b"$", None, b'J'),
-                csi(vec![], b"", Some(b'>'), b'K'),
-            ]
+            read(b"\x1b[?2J\x1b[?2K\x1b[2$J\x1b[>K"),
+            [None, None, None, None]
         );
     }
 
@@ -249,8 +239,8 @@ mod tests {
     #[test]
     fn erase_characters_count_uses_first_value() {
         assert_eq!(
-            decode_all_splits(b"\x1b[2;9X"),
-            vec![erase_ev(Function::Characters(2), &[&[2], &[9]])]
+            read(b"\x1b[2;9X"),
+            [Some((Function::Characters(2), vec![vec![2], vec![9]]))]
         );
     }
 

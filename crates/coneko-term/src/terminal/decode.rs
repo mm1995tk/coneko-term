@@ -458,411 +458,43 @@ fn apc(data: &[u8]) -> Command<'_> {
     Command::Raw(Raw::Apc { data })
 }
 
-/// テストで共有する、命令の記録役と入力。各機能のファイルの単体テストと、このモジュールのテストで使う。
-///
-/// アプリが送ったバイト列を [`Decoder`] に渡し、[`Handler`] に届く命令の種類・順序・引数を、比べられる形（[`testing::Ev`]）で残す。
-/// たとえば `CSI 2 J` が画面消去に振り分けられるところまでを扱う。画面の更新は端末本体のテストで扱う。
 #[cfg(test)]
-pub(crate) mod testing {
-    use super::{Command, Decoder, Handler, Raw};
-    use crate::protocols::color;
-    use crate::protocols::color::stack::Function as StackFunction;
-    use crate::protocols::editing::cursor::{self, Appearance, Motion};
-    use crate::protocols::editing::{erase, lines, tab};
-    use crate::protocols::keyboard;
-    use crate::protocols::modes::{self, Keypad, Kind, Mode};
-    use crate::protocols::multi_cursor;
-    use crate::protocols::report::Query;
-    use crate::protocols::shell::prompt::PromptMark;
-    use crate::protocols::text::charsets;
-    use crate::protocols::text::rect;
-    use crate::protocols::text::sgr::Attribute;
-    use crate::screen::Extent;
-    use crate::terminal::state;
+mod tests {
+    //! 命令をまとめる所（[`Decoder`]）全体のテスト。アプリが送ったバイト列を渡し、[`Handler`] に届く命令の種類・
+    //! 順序・引数を確かめる。各機能の命令の読み方は、その機能のモジュールのテストで、その機能の読み取りの関数
+    //! （`from_*`）を直接呼んで調べる。ここでは特に次の境界を検証する。
+    //! - 同じ構文を複数の機能が受理していないか（`at_most_one_feature_claims_a_sequence`）。
+    //! - 命令に変換したときに、パーサーが読んだ情報が失われないか（`fixed_inputs_match_parser` など）。
+    //! - 入力を分割しても、命令の区切りや振り分けが変わらないか（各機能のテストの入力も [`inputs::fixed`] に入れて、
+    //!   ここでまとめて確かめる）。
+    //! - どの機能のものでもない制御と、型の無いシーケンス（[`Raw`]）の扱い。
+
+    use super::*;
+    use crate::protocols::editing::erase::Function;
+    use crate::protocols::modes::{Keypad, Kind, Selection};
+    use crate::protocols::text::charsets::{Designation, GraphicSet, LockingShift};
     use crate::vt::osc::Terminator;
-    use crate::vt::parser::Params;
-    use terminal_control_functions::ecma48::ControlSequence;
+    use terminal_control_functions::dec::{self, EscFinal};
+    use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
+    use terminal_control_functions::{kitty, xterm};
 
-    /// 端末そのものへの命令（BEL・RIS・DECALN）の型。機能（`crate::protocols`）のテストが、
-    /// 自分の命令と並べて読んだ結果の期待値に書く。
-    pub(crate) use crate::terminal::state::Command as TerminalCommand;
-
-    /// 命令が借用している引数や本文をコピーし、次の入力を処理した後でも命令列を比較できるようにする。
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub(crate) enum Ev {
-        Print(char),
-        Control(u8),
-        Charset(charsets::Command),
-        /// 移動と位置指定を除くカーソルの命令（保存・復元・BS・HT・CR）。
-        Cursor(cursor::Command<'static>),
-        CursorMove {
-            motion: Motion,
-            function: ControlSequence,
-            params: Vec<Vec<u32>>,
-        },
-        CursorStyle {
-            appearance: Option<Appearance>,
-            params: Vec<Vec<u32>>,
-        },
-        Index(lines::IndexCommand),
-        Tab {
-            op: TabOp,
-            params: Vec<Vec<u32>>,
-        },
-        Edit {
-            function: lines::EditFunction,
-            params: Vec<Vec<u32>>,
-        },
-        Repeat {
-            count: u32,
-            params: Vec<Vec<u32>>,
-        },
-        Terminal(state::Command),
-        Prompt {
-            mark: Option<PromptMark>,
-            data: Vec<u8>,
-            bell: bool,
-        },
-        /// クリップボードの命令。中身は `Debug` の書き方で比べる。
-        Clipboard {
-            data: Vec<u8>,
-            bell: bool,
-            request: String,
-        },
-        /// 題名・ポインターの形・字の大きさ・プログラムの状態の命令。`kind` は命令の種類、`value` は読んだ値の `Debug` の書き方。
-        TypedOsc {
-            kind: &'static str,
-            data: Vec<u8>,
-            bell: bool,
-            value: String,
-        },
-        /// 通知の命令。中身は `Debug` の書き方で比べる。
-        Notification {
-            data: Vec<u8>,
-            bell: bool,
-            chunk: String,
-        },
-        /// 色の命令。要求の並びは `Debug` の書き方で比べる（借りた領域を持ち出さないため）。
-        Colour {
-            function: color::Function,
-            data: Vec<u8>,
-            bell: bool,
-            requests: String,
-        },
-        Erase {
-            function: erase::Function,
-            params: Vec<Vec<u32>>,
-        },
-        Report {
-            query: Query,
-            params: Vec<Vec<u32>>,
-        },
-        ColourStackCsi {
-            function: StackFunction,
-            params: Vec<Vec<u32>>,
-        },
-        ColourStackOsc {
-            function: StackFunction,
-            bell: bool,
-        },
-        Rendition {
-            attributes: Vec<Attribute>,
-            params: Vec<Vec<u32>>,
-        },
-        Rect {
-            op: RectOp,
-            params: Vec<Vec<u32>>,
-        },
-        Mode {
-            op: ModeOp,
-            params: Vec<Vec<u32>>,
-        },
-        MultiCursor {
-            function: multi_cursor::Function,
-            targets: Vec<multi_cursor::Target>,
-            params: Vec<Vec<u32>>,
-        },
-        Scroll {
-            function: lines::ScrollFunction,
-            params: Vec<Vec<u32>>,
-        },
-        Keyboard {
-            function: keyboard::flags::Function,
-            params: Vec<Vec<u32>>,
-        },
-        /// kitty graphics の命令（制御データと、`;` の後のペイロード）。
-        Graphics(Vec<u8>, Option<Vec<u8>>),
-        Esc(Vec<u8>, u8),
-        Csi {
-            params: Vec<Vec<u32>>,
-            inter: Vec<u8>,
-            marker: Option<u8>,
-            action: u8,
-        },
-        Osc(Vec<u8>, bool),
-        Dcs {
-            params: Vec<Vec<u32>>,
-            inter: Vec<u8>,
-            marker: Option<u8>,
-            action: u8,
-            data: Vec<u8>,
-        },
-        Apc(Vec<u8>),
+    /// 命令を、比べられる形（`Debug` の書き方）にしたもの。命令が借りている引数や本文を写し、次の入力を処理した後でも
+    /// 命令の並びを比べられるようにする。
+    fn ev(command: Command<'_>) -> String {
+        format!("{command:?}")
     }
 
-    /// タブ位置の命令。
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub(crate) enum TabOp {
-        Set,
-        Clear(tab::Scope),
-    }
-
-    /// 矩形の範囲の属性の命令（属性の並びは読んだもの）。
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub(crate) enum RectOp {
-        Change(rect::Area, Vec<Attribute>),
-        Reverse(rect::Area, Vec<Attribute>),
-        Extent(Extent),
-    }
-
-    /// モードの命令（モードの並びは読んだもの。`None` は番号の無い XTSAVE・XTRESTORE）。
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub(crate) enum ModeOp {
-        Set(Kind, Vec<Mode>),
-        Reset(Kind, Vec<Mode>),
-        Save(Option<Vec<Mode>>),
-        Restore(Option<Vec<Mode>>),
-        Keypad(Keypad),
-    }
-
-    fn selection(s: modes::Selection<'_>) -> (Option<Vec<Mode>>, Vec<Vec<u32>>) {
-        match s {
-            modes::Selection::All => (None, vec![]),
-            modes::Selection::Listed(m) => (Some(m.into_iter().collect()), groups(m.params())),
-        }
-    }
-
+    /// 届いた命令を [`ev`] の形で残す。
     #[derive(Default)]
-    pub(crate) struct Rec(pub(crate) Vec<Ev>);
-
-    pub(crate) fn groups(p: &Params) -> Vec<Vec<u32>> {
-        p.iter().map(|g| g.to_vec()).collect()
-    }
+    struct Rec(Vec<String>);
 
     impl Handler for Rec {
         fn command(&mut self, command: Command<'_>) {
-            let ev = match command {
-                Command::Print(c) => Ev::Print(c),
-                Command::Control(byte) => Ev::Control(byte),
-                Command::Charset(c) => Ev::Charset(c),
-                Command::Index(c) => Ev::Index(c),
-                Command::Tab(c) => match c {
-                    tab::Command::Set => Ev::Tab {
-                        op: TabOp::Set,
-                        params: vec![],
-                    },
-                    tab::Command::Clear(c) => Ev::Tab {
-                        op: TabOp::Clear(c.scope),
-                        params: groups(c.params),
-                    },
-                },
-                Command::Edit(c) => Ev::Edit {
-                    function: c.function,
-                    params: groups(c.params),
-                },
-                Command::Repeat(c) => Ev::Repeat {
-                    count: c.count,
-                    params: groups(c.params),
-                },
-                Command::Terminal(c) => Ev::Terminal(c),
-                Command::Cursor(c) => match c {
-                    cursor::Command::Move(m) => Ev::CursorMove {
-                        motion: m.motion,
-                        function: m.function,
-                        params: groups(m.params),
-                    },
-                    cursor::Command::Save => Ev::Cursor(cursor::Command::Save),
-                    cursor::Command::Restore => Ev::Cursor(cursor::Command::Restore),
-                    cursor::Command::SaveSco => Ev::Cursor(cursor::Command::SaveSco),
-                    cursor::Command::RestoreSco => Ev::Cursor(cursor::Command::RestoreSco),
-                    cursor::Command::Style(s) => Ev::CursorStyle {
-                        appearance: s.appearance,
-                        params: groups(s.params),
-                    },
-                    cursor::Command::Backspace => Ev::Cursor(cursor::Command::Backspace),
-                    cursor::Command::Tab => Ev::Cursor(cursor::Command::Tab),
-                    cursor::Command::CarriageReturn => Ev::Cursor(cursor::Command::CarriageReturn),
-                },
-                Command::Prompt(c) => Ev::Prompt {
-                    mark: c.mark,
-                    data: c.data.to_vec(),
-                    bell: c.bell_terminated,
-                },
-                Command::Clipboard(c) => Ev::Clipboard {
-                    data: c.data().to_vec(),
-                    bell: c.terminator() == Terminator::Bel,
-                    request: format!("{:?}", c.request()),
-                },
-                Command::DragAndDrop(c) => Ev::TypedOsc {
-                    kind: "dnd",
-                    data: c.data().to_vec(),
-                    bell: c.terminator() == Terminator::Bel,
-                    value: format!("{:?}", c.packet()),
-                },
-                Command::FileTransfer(c) => Ev::TypedOsc {
-                    kind: "file transfer",
-                    data: c.data().to_vec(),
-                    bell: c.terminator() == Terminator::Bel,
-                    value: format!("{:?}", c.request()),
-                },
-                Command::Notification(c) => Ev::Notification {
-                    data: c.data().to_vec(),
-                    bell: c.terminator() == Terminator::Bel,
-                    chunk: format!("{:?}", c.chunk()),
-                },
-                Command::Title(c) => Ev::TypedOsc {
-                    kind: "title",
-                    data: c.data().to_vec(),
-                    bell: c.terminator() == Terminator::Bel,
-                    value: format!("{:?} {:?}", c.function(), c.title()),
-                },
-                Command::PointerShape(c) => Ev::TypedOsc {
-                    kind: "pointer",
-                    data: c.data().to_vec(),
-                    bell: c.terminator() == Terminator::Bel,
-                    value: format!("{:?}", c.request()),
-                },
-                Command::TextSizing(c) => Ev::TypedOsc {
-                    kind: "text sizing",
-                    data: c.data().to_vec(),
-                    bell: c.terminator() == Terminator::Bel,
-                    value: format!("{:?}", c.sized_text()),
-                },
-                Command::ProgramStatus(c) => Ev::TypedOsc {
-                    kind: "status",
-                    data: c.data().to_vec(),
-                    bell: c.terminator() == Terminator::Bel,
-                    value: format!("{:?}", c.report()),
-                },
-                Command::Colour(c) => Ev::Colour {
-                    function: c.function(),
-                    data: c.data().to_vec(),
-                    bell: c.terminator() == Terminator::Bel,
-                    requests: format!("{:?}", c.requests().collect::<Vec<_>>()),
-                },
-                Command::Erase(c) => Ev::Erase {
-                    function: c.function,
-                    params: groups(c.params),
-                },
-                Command::Report(c) => Ev::Report {
-                    query: c.query,
-                    params: groups(c.params),
-                },
-                Command::ColourStack(c) => match c.syntax {
-                    color::stack::Syntax::Csi(params) => Ev::ColourStackCsi {
-                        function: c.function,
-                        params: groups(params),
-                    },
-                    color::stack::Syntax::Osc { bell_terminated } => Ev::ColourStackOsc {
-                        function: c.function,
-                        bell: bell_terminated,
-                    },
-                },
-                Command::Rendition(c) => Ev::Rendition {
-                    attributes: c.attributes().into_iter().collect(),
-                    params: groups(c.params),
-                },
-                Command::Rect(c) => Ev::Rect {
-                    op: match c.function {
-                        rect::Function::Change { area, attributes } => {
-                            RectOp::Change(area, attributes.into_iter().collect())
-                        }
-                        rect::Function::Reverse { area, attributes } => {
-                            RectOp::Reverse(area, attributes.into_iter().collect())
-                        }
-                        rect::Function::SelectExtent(e) => RectOp::Extent(e),
-                    },
-                    params: groups(c.params),
-                },
-                Command::Mode(c) => {
-                    let (op, params) = match c {
-                        modes::Command::Set(m) => (
-                            ModeOp::Set(m.kind(), m.into_iter().collect()),
-                            groups(m.params()),
-                        ),
-                        modes::Command::Reset(m) => (
-                            ModeOp::Reset(m.kind(), m.into_iter().collect()),
-                            groups(m.params()),
-                        ),
-                        modes::Command::Save(s) => {
-                            let (modes, params) = selection(s);
-                            (ModeOp::Save(modes), params)
-                        }
-                        modes::Command::Restore(s) => {
-                            let (modes, params) = selection(s);
-                            (ModeOp::Restore(modes), params)
-                        }
-                        modes::Command::Keypad(k) => (ModeOp::Keypad(k), vec![]),
-                    };
-                    Ev::Mode { op, params }
-                }
-                Command::MultiCursor(c) => Ev::MultiCursor {
-                    function: c.function,
-                    targets: c.targets().collect(),
-                    params: groups(c.params),
-                },
-                Command::Scroll(c) => Ev::Scroll {
-                    function: c.function,
-                    params: groups(c.params),
-                },
-                Command::Keyboard(c) => Ev::Keyboard {
-                    function: c.function,
-                    params: groups(c.params),
-                },
-                Command::Graphics(c) => {
-                    Ev::Graphics(c.control().to_vec(), c.payload().map(<[u8]>::to_vec))
-                }
-                Command::Raw(raw) => match raw {
-                    Raw::Esc {
-                        intermediates,
-                        final_byte,
-                    } => Ev::Esc(intermediates.to_vec(), final_byte),
-                    Raw::Csi {
-                        params,
-                        intermediates,
-                        marker,
-                        action,
-                    } => Ev::Csi {
-                        params: groups(params),
-                        inter: intermediates.to_vec(),
-                        marker,
-                        action,
-                    },
-                    Raw::Osc {
-                        data,
-                        bell_terminated,
-                    } => Ev::Osc(data.to_vec(), bell_terminated),
-                    Raw::Dcs {
-                        params,
-                        intermediates,
-                        marker,
-                        action,
-                        data,
-                    } => Ev::Dcs {
-                        params: groups(params),
-                        inter: intermediates.to_vec(),
-                        marker,
-                        action,
-                        data: data.to_vec(),
-                    },
-                    Raw::Apc { data } => Ev::Apc(data.to_vec()),
-                },
-            };
-            self.0.push(ev);
+            self.0.push(ev(command));
         }
     }
 
-    pub(crate) fn decode(input: &[u8]) -> Vec<Ev> {
+    fn decode(input: &[u8]) -> Vec<String> {
         let mut decoder = Decoder::new();
         let mut rec = Rec::default();
         decoder.advance(&mut rec, input);
@@ -870,7 +502,7 @@ pub(crate) mod testing {
     }
 
     /// 全部を 1 回で渡す。1 バイトずつ渡す。どの位置で 2 つに割っても同じ結果になる。
-    pub(crate) fn decode_all_splits(input: &[u8]) -> Vec<Ev> {
+    fn decode_all_splits(input: &[u8]) -> Vec<String> {
         let whole = decode(input);
         let mut decoder = Decoder::new();
         let mut rec = Rec::default();
@@ -896,73 +528,36 @@ pub(crate) mod testing {
         whole
     }
 
-    pub(crate) fn ps(params: &[&[u32]]) -> Vec<Vec<u32>> {
-        params.iter().map(|p| p.to_vec()).collect()
-    }
-
-    pub(crate) fn raw_csi(params: &[&[u32]], inter: &[u8], marker: Option<u8>, action: u8) -> Ev {
-        Ev::Csi {
-            params: ps(params),
-            inter: inter.to_vec(),
+    /// 型を割り当てていない CSI。
+    fn raw_csi(params: &[&[u32]], intermediates: &[u8], marker: Option<u8>, action: u8) -> String {
+        ev(Command::Raw(Raw::Csi {
+            params: &Params::from_groups(params),
+            intermediates,
             marker,
             action,
-        }
+        }))
     }
 
-    /// 題名・ポインターの形・字の大きさ・プログラムの状態の命令（[`Ev::TypedOsc`]）と、型の無い OSC を、
-    /// 種類・中身・BEL で終わったか・読んだ値の組にする。種類は、型の無い OSC なら `"raw"`（読んだ値は空）。
-    /// ほかの命令が混ざっていたら panic する。
-    pub(crate) fn typed_osc(events: &[Ev]) -> Vec<(&'static str, Vec<u8>, bool, String)> {
-        events
-            .iter()
-            .map(|e| match e {
-                Ev::TypedOsc {
-                    kind,
-                    data,
-                    bell,
-                    value,
-                } => (*kind, data.clone(), *bell, value.clone()),
-                Ev::Osc(data, bell) => ("raw", data.clone(), *bell, String::new()),
-                other => panic!("{other:?}"),
-            })
-            .collect()
+    /// 型を割り当てていない ESC。
+    fn raw_esc(intermediates: &[u8], final_byte: u8) -> String {
+        ev(Command::Raw(Raw::Esc {
+            intermediates,
+            final_byte,
+        }))
     }
 
-    /// 命令を 1 つずつ、持っている関数に渡す。
-    pub(crate) struct Check<F>(pub(crate) F);
-
-    impl<F: FnMut(Command<'_>)> Handler for Check<F> {
-        fn command(&mut self, command: Command<'_>) {
-            (self.0)(command);
-        }
-    }
-
-    /// `bytes` を読み、届いた命令がちょうど 1 つで、それを `check` に渡す。
-    ///
-    /// 復元用に書き出した命令（各機能の `write_*`）を読み戻すテストで使う。読み手と書き手が同時に変わっても
-    /// 規格とのずれを検出できるよう、そのテストでは出力のバイト列もリテラルと直接比べる。
-    pub(crate) fn check_one(bytes: &[u8], check: impl FnOnce(Command<'_>)) {
-        let mut pending = Some(check);
-        Decoder::new().advance(
-            &mut Check(|cmd: Command<'_>| {
-                pending.take().expect("余分な命令が届いた")(cmd);
-            }),
-            bytes,
-        );
-        assert!(pending.is_none(), "命令が届かなかった");
-    }
-
-    /// `f` が書き出したバイト列。
-    pub(crate) fn bytes(f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
-        let mut out = Vec::new();
-        f(&mut out);
-        out
+    /// 型を割り当てていない OSC。
+    fn raw_osc(data: &[u8], bell_terminated: bool) -> String {
+        ev(Command::Raw(Raw::Osc {
+            data,
+            bell_terminated,
+        }))
     }
 
     /// 書き込みの区切り方で結果が変わらないことを確かめるテストで共有する入力。
-    pub(crate) mod inputs {
+    mod inputs {
         /// 固定のバイト列。字・壊れた UTF-8・C0・ESC・CSI・OSC・DCS・APC・SOS と PM・CAN と SUB での取り消し・それらを混ぜた列。
-        pub(crate) fn fixed() -> Vec<&'static [u8]> {
+        pub(super) fn fixed() -> Vec<&'static [u8]> {
             vec![
         // 個別の命令の値は各モジュールで検証する。ここでは境界値を含む入力を途中で切る。
         b"abc",
@@ -1033,14 +628,35 @@ pub(crate) mod testing {
         b"\x1b[1\x18a",
         b"\x1b]0;abc\x1ad",
         "x\x1b[1;38:2::1:2:3mé\x1b]0;タイトル\x07\x1bP1$rm\x1b\\\x1b_Ga=q\x1b\\\x1bXjunk\x1b\\日\x1b(0y".as_bytes(),
+        // 各機能のテストの入力（各機能のテストは、読み取りの関数を直接呼ぶ。区切り方で結果が変わらないことは、ここで確かめる）
+        b"\x1b(B\x1b)A\x1b*0\x1b+B\x1b(C\x1b)Z\x1b(%5\x1b-A\x1b#8\x1bn\x1bo\x1bc",
+        b"\x1b[s\x1b[u\x1b7\x1b8\x1b[1s\x1b[0u\x1b[;s\x1b[:u\x1b[3 q",
+        b"\x1b[2J\x1b[2K\x1b[;J\x1b[2;5J\x1b[2:1J\x1b[99999999999J\x1b[;2K\x1b[?2J\x1b[?2K\x1b[2$J\x1b[>K\x1b[2;9X",
+        b"\x1b[@\x1b[0P\x1b[;L\x1b[0;9M\x1bD\x1bE\x1bM\x0a\x0b\x0c",
+        b"\x1b[+T\x1b[0+T\x1b[5:1+T\x1b[1;2+T\x1b[1$T\x1b[?1+T\x1b[2;9S\x1b[1;2T\x1b[;S\x1b[5;T\x1b[5:7S\x1b[3T\x1b[;4r",
+        b"\x1b[3g\x1bH\x1b[4294967295b\x1b[;5b",
+        b"\x1b[1;2;3;4;7;38;9;1$r\x1b[0;0;0;0$t\x1b[1;1;1;1;38;9;1$t\x1b[*x\x1b[2*x\x1b[3*x\x1b[?1$r\x1b[1!$t\x1b[$x",
+        b"\x1b[38:2::1:2:3;3m\x1b[>4m\x1b[1$m\x1b[1!$m",
+        b"\x1b[?1;25:1;9999h\x1b[4;20;25l\x1b[?s\x1b[?1000;1049r\x1b=\x1b>\x1b[>1h\x1b[?1!h\x1b[?1$h\x1b[s\x1b[r\x1b[>s\x1b#=",
+        b"\x1b[> q\x1b[>1;2:1:2:3;0;4;4:1:1:2:2:9;7:1 q\x1b[>29:5 q\x1b[>0;2:1:1 q\x1b[>30;2:1:2:3 q\x1b[>40;1 q\x1b[>100 q\x1b[>101;4 q",
+        b"\x1b[>7 q\x1b[>40;5:300 q\x1b[>30 q\x1b[2 q\x1b[>! q",
+        b"\x1b[c\x1b[0c\x1b[0;5c\x1b[>c\x1b[>0c\x1b[5n\x1b[6n\x1b[6:1n\x1b[?6n\x1b[$p\x1b[4$p\x1b[?2004$p\x1b[?4294967295$p",
+        b"\x1b[1c\x1b[>1c\x1b[?c\x1b[0n\x1b[7n\x1b[?5n\x1b[>6n\x1b[?1!$p\x1b[1$$p\x1b[>1$p",
+        b"\x1b[#P\x1b[3;1#Q\x1b[2#R\x1b]30001\x07\x1b]30101\x1b\\\x1b[?#R\x1b[!#R\x1b[#$R\x1b[1R",
+        b"\x1b]133;A\x07\x1b]133;A\x1b\\\x1b]0133;A\x07\x1b]00133;A\x07\x1b]1330;A\x07\x1b]13;A\x07\x1b]133A\x07\x1b]4294967296133;A\x07\x1b];133;A\x07\x1b]02;t\x07\x1b]\x07",
+        b"\x1b]4;1;?\x07\x1b]10;?;red\x1b\\\x1b]104\x07\x1b]21;cursor=?;x\x1b\\\x1b]0004;1;?\x07\x1b]04;?\x07\x1b]4?\x07\x1b]0104\x07\x1b]13;?\x07",
+        b"\x1b]52;c;?\x07\x1b]5522;type=read;Lg==\x1b\\\x1b]052;c;?\x07\x1b]5522\x07\x1b]99;i=1;hi\x07",
+        b"\x1b]0;a\x07\x1b]1;b\x1b\\\x1b]2\x07\x1b]02;x\x07\x1b]22;>wait\x07\x1b]022;x\x07\x1b]66;s=2;ab\x1b\\\x1b]66\x07",
+        b"\x1b]7501;?\x07\x1b]07501;?\x07\x1b]72;t=q\x07\x1b]72\x1b\\\x1b]072;t=q\x07\x1b]5113;ac=finish;id=a\x07\x1b]5113\x1b\\",
+        b"\x1b_Ga=q\x1b\\\x1b_Ga=T,f=100;iVBO;Rw==\x1b\\\x1b_G\x1b\\",
     ]
         }
 
         /// 決まった列を出す乱数（種が同じなら、いつも同じ列）。種に 0 を渡すと 0 しか出ないので、0 以外を渡す。
-        pub(crate) struct XorShift(pub(crate) u64);
+        pub(super) struct XorShift(pub(super) u64);
 
         impl XorShift {
-            pub(crate) fn next(&mut self) -> u64 {
+            pub(super) fn next(&mut self) -> u64 {
                 self.0 ^= self.0 << 13;
                 self.0 ^= self.0 >> 7;
                 self.0 ^= self.0 << 17;
@@ -1049,7 +665,7 @@ pub(crate) mod testing {
         }
 
         /// 制御のバイトに寄せたランダムな入力。半分のバイトを `SPECIAL` から選ぶ。
-        pub(crate) fn random(seed: u64, len: usize) -> Vec<u8> {
+        pub(super) fn random(seed: u64, len: usize) -> Vec<u8> {
             const SPECIAL: &[u8] = b"\x1b\x18\x1a\x07\x9c\x90\x9b\x9d\x98\x9e\x9f[]P_X^\\;:?><= 0123456789mHqGJKhlrstxT$*+\xe3\xe1\x85\xf0\xf4\xc0\xff\x7f\x00\n";
             let mut rng = XorShift(seed);
             (0..len)
@@ -1064,29 +680,6 @@ pub(crate) mod testing {
                 .collect()
         }
     }
-}
-
-#[cfg(test)]
-mod tests {
-    //! 命令をまとめる所（[`Decoder`]）全体のテスト。アプリが送ったバイト列を渡し、[`Handler`] に届く命令の種類・
-    //! 順序・引数を確かめる。各機能の命令の読み方は、その機能のモジュールのテストで調べる。ここでは特に次の境界を検証する。
-    //! - 同じ構文を複数の機能が受理していないか（`at_most_one_feature_claims_a_sequence`）。
-    //! - 命令に変換したときに、パーサーが読んだ情報が失われないか（`fixed_inputs_match_parser` など）。
-    //! - 入力を分割しても、命令の区切りや振り分けが変わらないか。
-    //! - どの機能のものでもない制御と、型の無いシーケンス（[`Raw`]）の扱い。
-
-    use super::testing::{
-        decode, decode_all_splits, groups, inputs, ps, raw_csi, typed_osc, Ev, ModeOp, Rec, RectOp,
-        TabOp,
-    };
-    use super::*;
-    use crate::protocols::editing::erase::Function;
-    use crate::protocols::modes::{Keypad, Kind};
-    use crate::protocols::text::charsets::{Designation, GraphicSet, LockingShift};
-    use terminal_control_functions::dec::{self, EscFinal};
-    use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
-    use terminal_control_functions::{kitty, xterm};
-
     #[test]
     fn raw_osc_ident_reads_the_number_like_register_osc() {
         let osc = |data: &'static [u8]| Raw::Osc {
@@ -1116,12 +709,7 @@ mod tests {
     fn text_resumes_after_invalid_utf8_and_discarded_strings() {
         assert_eq!(
             decode_all_splits(b"\xe6\x97a\x1bXsecret\x1b\\b\x1b^pm\x1b\\c"),
-            vec![
-                Ev::Print('\u{fffd}'),
-                Ev::Print('a'),
-                Ev::Print('b'),
-                Ev::Print('c')
-            ]
+            ['\u{fffd}', 'a', 'b', 'c'].map(|c| ev(Command::Print(c)))
         );
     }
 
@@ -1130,12 +718,13 @@ mod tests {
     fn c0_is_control() {
         assert_eq!(
             decode_all_splits(b"a\r\n\x07"),
-            vec![
-                Ev::Print('a'),
-                Ev::Cursor(cursor::Command::CarriageReturn),
-                Ev::Index(lines::IndexCommand::LineFeed(lines::Control::Lf)),
-                Ev::Terminal(state::Command::Bell),
+            [
+                Command::Print('a'),
+                Command::Cursor(cursor::Command::CarriageReturn),
+                Command::Index(lines::IndexCommand::LineFeed(lines::Control::Lf)),
+                Command::Terminal(state::Command::Bell),
             ]
+            .map(ev)
         );
     }
 
@@ -1144,15 +733,16 @@ mod tests {
     fn cursor_save_and_restore() {
         assert_eq!(
             decode_all_splits(b"\x1b7a\x1b8\x1b(7"),
-            vec![
-                Ev::Cursor(cursor::Command::Save),
-                Ev::Print('a'),
-                Ev::Cursor(cursor::Command::Restore),
-                Ev::Charset(charsets::Command::Designate(Designation {
+            [
+                Command::Cursor(cursor::Command::Save),
+                Command::Print('a'),
+                Command::Cursor(cursor::Command::Restore),
+                Command::Charset(charsets::Command::Designate(Designation {
                     set: GraphicSet::G0,
                     final_byte: b'7',
                 })),
             ]
+            .map(ev)
         );
     }
 
@@ -1161,13 +751,13 @@ mod tests {
     fn dcs_preserves_header_and_data() {
         assert_eq!(
             decode_all_splits(b"\x1bP1;2$qm\x1b\\"),
-            vec![Ev::Dcs {
-                params: vec![vec![1], vec![2]],
-                inter: b"$".to_vec(),
+            [ev(Command::Raw(Raw::Dcs {
+                params: &Params::from_groups(&[&[1], &[2]]),
+                intermediates: b"$",
                 marker: None,
                 action: b'q',
-                data: b"m".to_vec(),
-            }]
+                data: b"m",
+            }))]
         );
     }
 
@@ -1176,7 +766,10 @@ mod tests {
     fn apc_preserves_data() {
         assert_eq!(
             decode_all_splits(b"\x1b_Xa=q\x1b\\\x1b_\x1b\\"),
-            vec![Ev::Apc(b"Xa=q".to_vec()), Ev::Apc(vec![])]
+            [
+                ev(Command::Raw(Raw::Apc { data: b"Xa=q" })),
+                ev(Command::Raw(Raw::Apc { data: b"" })),
+            ]
         );
     }
 
@@ -1185,7 +778,7 @@ mod tests {
     fn can_cancels_sequence() {
         assert_eq!(
             decode_all_splits(b"\x1b[1\x18a"),
-            vec![Ev::Control(0x18), Ev::Print('a')]
+            [Command::Control(0x18), Command::Print('a')].map(ev)
         );
     }
 
@@ -1195,33 +788,25 @@ mod tests {
         let mut decoder = Decoder::with_max_string_len(4);
         let mut rec = Rec::default();
         decoder.advance(&mut rec, b"\x1b]9;abcdefgh\x07");
-        assert_eq!(rec.0, vec![Ev::Osc(b"9;ab".to_vec(), true)]);
+        assert_eq!(rec.0, [raw_osc(b"9;ab", true)]);
     }
 
     /// 未対応の OSC でも BEL と ST のどちらで終わったかを残し、ST の直後の文字は別に渡す。
     #[test]
     fn osc_terminated_by_bel_and_st() {
-        assert_eq!(
-            decode_all_splits(b"\x1b]9;t\x07"),
-            vec![Ev::Osc(b"9;t".to_vec(), true)]
-        );
+        assert_eq!(decode_all_splits(b"\x1b]9;t\x07"), [raw_osc(b"9;t", true)]);
         assert_eq!(
             decode_all_splits(b"\x1b]9;t\x1b\\x"),
-            vec![Ev::Osc(b"9;t".to_vec(), false), Ev::Print('x')]
+            [raw_osc(b"9;t", false), ev(Command::Print('x'))]
         );
     }
 
     /// 型を割り当てる機能の無い番号の OSC は、番号と終端を保って生のまま届く。
     #[test]
     fn unknown_osc_numbers_stay_raw() {
-        let kinds = typed_osc(&decode_all_splits(b"\x1b]3;x\x07\x1b]9999;x\x07"));
-        let s = |v: &str| v.to_string();
         assert_eq!(
-            kinds,
-            vec![
-                ("raw", b"3;x".to_vec(), true, s("")),
-                ("raw", b"9999;x".to_vec(), true, s("")),
-            ]
+            decode_all_splits(b"\x1b]3;x\x07\x1b]9999;x\x07"),
+            [raw_osc(b"3;x", true), raw_osc(b"9999;x", true)]
         );
     }
 
@@ -1231,21 +816,11 @@ mod tests {
         // 型の無い構文（中間バイト付きの SGR）
         assert_eq!(
             decode_all_splits(b"\x1b[1;38:5:196$m"),
-            vec![Ev::Csi {
-                params: vec![vec![1], vec![38, 5, 196]],
-                inter: b"$".to_vec(),
-                marker: None,
-                action: b'm',
-            }]
+            [raw_csi(&[&[1], &[38, 5, 196]], b"$", None, b'm')]
         );
         assert_eq!(
             decode_all_splits(b"\x1b[?1$w"),
-            vec![Ev::Csi {
-                params: vec![vec![1]],
-                inter: b"$".to_vec(),
-                marker: Some(b'?'),
-                action: b'w',
-            }]
+            [raw_csi(&[&[1]], b"$", Some(b'?'), b'w')]
         );
     }
 
@@ -1256,7 +831,7 @@ mod tests {
             decode_all_splits(
                 b"\x1b[?2@\x1b[$P\x1b[>1L\x1b[2 M\x1b[?3X\x1b[?2S\x1b[2$T\x1b[>2;4r\x1b[2;4 r\x1b[?3g\x1b[3$g\x1b[?2b\x1b[2 b\x1b[=1 q\x1b[?2 q\x1b[2!q\x1b[2$q\x1b[>s\x1b[ s\x1b[$u\x1b D\x1b#E\x1b#D\x1b!c"
             ),
-            vec![
+            [
                 raw_csi(&[&[2]], b"", Some(b'?'), b'@'),
                 raw_csi(&[], b"$", None, b'P'),
                 raw_csi(&[&[1]], b"", Some(b'>'), b'L'),
@@ -1277,10 +852,10 @@ mod tests {
                 raw_csi(&[], b"", Some(b'>'), b's'),
                 raw_csi(&[], b" ", None, b's'),
                 raw_csi(&[], b"$", None, b'u'),
-                Ev::Esc(b" ".to_vec(), b'D'),
-                Ev::Esc(b"#".to_vec(), b'E'),
-                Ev::Esc(b"#".to_vec(), b'D'),
-                Ev::Esc(b"!".to_vec(), b'c'),
+                raw_esc(b" ", b'D'),
+                raw_esc(b"#", b'E'),
+                raw_esc(b"#", b'D'),
+                raw_esc(b"!", b'c'),
             ]
         );
     }
@@ -1290,31 +865,28 @@ mod tests {
     #[test]
     fn keyboard_commands() {
         use keyboard::flags::Function as F;
+        let keyboard = |function, params: &[&[u32]]| {
+            ev(Command::Keyboard(keyboard::flags::Command {
+                function,
+                params: &Params::from_groups(params),
+            }))
+        };
         assert_eq!(
             decode_all_splits(b"\x1b[>1;2u\x1b[<u\x1b[=5;2u\x1b[?u\x1b[=1;4u\x1b[>1 u\x1b[u"),
-            vec![
-                Ev::Keyboard {
-                    function: F::Push { flags: 1 },
-                    params: ps(&[&[1], &[2]])
-                },
-                Ev::Keyboard {
-                    function: F::Pop { count: 1 },
-                    params: vec![]
-                },
-                Ev::Keyboard {
-                    function: F::Set {
+            [
+                keyboard(F::Push { flags: 1 }, &[&[1], &[2]]),
+                keyboard(F::Pop { count: 1 }, &[]),
+                keyboard(
+                    F::Set {
                         flags: 5,
                         mode: kitty::keyboard::SetMode::Set
                     },
-                    params: ps(&[&[5], &[2]])
-                },
-                Ev::Keyboard {
-                    function: F::Query,
-                    params: vec![]
-                },
+                    &[&[5], &[2]]
+                ),
+                keyboard(F::Query, &[]),
                 raw_csi(&[&[1], &[4]], b"", Some(b'='), b'u'),
                 raw_csi(&[&[1]], b" ", Some(b'>'), b'u'),
-                Ev::Cursor(cursor::Command::RestoreSco),
+                ev(Command::Cursor(cursor::Command::RestoreSco)),
             ]
         );
     }
@@ -1447,29 +1019,53 @@ mod tests {
         }
     }
 
+    /// パーサーが分けたもの 1 つを、比べられる形で写したもの（[`Perform`] の各メソッドの引数）。
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Syntax {
+        Print(char),
+        Control(u8),
+        Esc(Vec<u8>, u8),
+        Csi {
+            params: Vec<Vec<u32>>,
+            inter: Vec<u8>,
+            marker: Option<u8>,
+            action: u8,
+        },
+        Osc(Vec<u8>, bool),
+        Dcs {
+            params: Vec<Vec<u32>>,
+            inter: Vec<u8>,
+            marker: Option<u8>,
+            action: u8,
+            data: Vec<u8>,
+        },
+        Apc(Vec<u8>),
+    }
+
+    /// パーサーだけで読んだ結果。
     #[derive(Default)]
-    struct PerformRec(Vec<Ev>);
+    struct PerformRec(Vec<Syntax>);
 
     impl Perform for PerformRec {
         fn print(&mut self, c: char) {
-            self.0.push(Ev::Print(c));
+            self.0.push(Syntax::Print(c));
         }
         fn execute(&mut self, byte: u8) {
-            self.0.push(Ev::Control(byte));
+            self.0.push(Syntax::Control(byte));
         }
         fn esc_dispatch(&mut self, inter: &[u8], byte: u8) {
-            self.0.push(Ev::Esc(inter.to_vec(), byte));
+            self.0.push(Syntax::Esc(inter.to_vec(), byte));
         }
         fn csi_dispatch(&mut self, params: &Params, inter: &[u8], marker: Option<u8>, action: u8) {
-            self.0.push(Ev::Csi {
-                params: groups(params),
+            self.0.push(Syntax::Csi {
+                params: params.to_groups(),
                 inter: inter.to_vec(),
                 marker,
                 action,
             });
         }
         fn osc_dispatch(&mut self, data: &[u8], bell: bool) {
-            self.0.push(Ev::Osc(data.to_vec(), bell));
+            self.0.push(Syntax::Osc(data.to_vec(), bell));
         }
         fn dcs_dispatch(
             &mut self,
@@ -1479,8 +1075,8 @@ mod tests {
             action: u8,
             data: &[u8],
         ) {
-            self.0.push(Ev::Dcs {
-                params: groups(params),
+            self.0.push(Syntax::Dcs {
+                params: params.to_groups(),
                 inter: inter.to_vec(),
                 marker,
                 action,
@@ -1488,147 +1084,236 @@ mod tests {
             });
         }
         fn apc_dispatch(&mut self, data: &[u8]) {
-            self.0.push(Ev::Apc(data.to_vec()));
+            self.0.push(Syntax::Apc(data.to_vec()));
         }
     }
 
     /// キーとパラメーターから、パーサーが分けたときの CSI の構文に戻す。
-    fn csi_syntax(key: CsiKey, params: Vec<Vec<u32>>) -> Ev {
-        Ev::Csi {
-            params,
+    fn csi_syntax(key: CsiKey, params: &Params) -> Syntax {
+        Syntax::Csi {
+            params: params.to_groups(),
             inter: key.intermediate.into_iter().collect(),
             marker: key.private_marker,
             action: key.final_byte,
         }
     }
 
+    /// OSC の中身と終端から、パーサーが分けたときの OSC の構文に戻す。
+    fn osc_syntax(data: &[u8], terminator: Terminator) -> Syntax {
+        Syntax::Osc(data.to_vec(), terminator == Terminator::Bel)
+    }
+
     /// 型を割り当てた命令を、パーサーが分けたときの構文に戻す（[`Parser`] の結果と比べるため）。
     /// 値は規格定義の crate から作る（バイトのリテラルの期待値は、各機能のテストに書く）。
     /// 型を割り当てた命令は、元の構文に戻せる形（元の終端バイト・中身・パラメーター）を持つので、
     /// 戻したものはパーサーの結果と 1 対 1 で一致する。
-    fn syntax(evs: Vec<Ev>) -> Vec<Ev> {
-        evs.into_iter()
-            .map(|ev| match ev {
-                Ev::Charset(charsets::Command::Designate(d)) => {
-                    Ev::Esc(vec![d.set.designator_94()], d.final_byte)
+    fn syntax(command: Command<'_>) -> Syntax {
+        match command {
+            Command::Print(c) => Syntax::Print(c),
+            Command::Control(byte) => Syntax::Control(byte),
+            Command::Charset(charsets::Command::Designate(d)) => {
+                Syntax::Esc(vec![d.set.designator_94()], d.final_byte)
+            }
+            Command::Charset(charsets::Command::Select(shift)) => match shift {
+                LockingShift::Ls0 => Syntax::Control(u8::from(C0::Si)),
+                LockingShift::Ls1 => Syntax::Control(u8::from(C0::So)),
+                LockingShift::Ls2 => Syntax::Esc(vec![], u8::from(IndependentControl::Ls2)),
+                LockingShift::Ls3 => Syntax::Esc(vec![], u8::from(IndependentControl::Ls3)),
+            },
+            Command::Cursor(c) => match c {
+                cursor::Command::Save => Syntax::Esc(vec![], u8::from(EscFinal::Decsc)),
+                cursor::Command::Restore => Syntax::Esc(vec![], u8::from(EscFinal::Decrc)),
+                cursor::Command::SaveSco => {
+                    csi_syntax(xterm::ControlSequence::Scosc.key(), &Params::default())
                 }
-                Ev::Charset(charsets::Command::Select(shift)) => match shift {
-                    LockingShift::Ls0 => Ev::Control(u8::from(C0::Si)),
-                    LockingShift::Ls1 => Ev::Control(u8::from(C0::So)),
-                    LockingShift::Ls2 => Ev::Esc(vec![], u8::from(IndependentControl::Ls2)),
-                    LockingShift::Ls3 => Ev::Esc(vec![], u8::from(IndependentControl::Ls3)),
+                cursor::Command::RestoreSco => {
+                    csi_syntax(xterm::ControlSequence::Scorc.key(), &Params::default())
+                }
+                cursor::Command::Style(s) => {
+                    csi_syntax(dec::ControlSequence::Decscusr.key(), s.params)
+                }
+                cursor::Command::Backspace => Syntax::Control(u8::from(C0::Bs)),
+                cursor::Command::Tab => Syntax::Control(u8::from(C0::Ht)),
+                cursor::Command::CarriageReturn => Syntax::Control(u8::from(C0::Cr)),
+                cursor::Command::Move(m) => Syntax::Csi {
+                    params: m.params.to_groups(),
+                    inter: vec![],
+                    marker: None,
+                    action: m.function.key().final_byte,
                 },
-                Ev::Cursor(cursor::Command::Save) => Ev::Esc(vec![], u8::from(EscFinal::Decsc)),
-                Ev::Cursor(cursor::Command::Restore) => Ev::Esc(vec![], u8::from(EscFinal::Decrc)),
-                Ev::Cursor(cursor::Command::SaveSco) => {
-                    csi_syntax(xterm::ControlSequence::Scosc.key(), vec![])
-                }
-                Ev::Cursor(cursor::Command::RestoreSco) => {
-                    csi_syntax(xterm::ControlSequence::Scorc.key(), vec![])
-                }
-                Ev::CursorStyle { params, .. } => {
-                    csi_syntax(dec::ControlSequence::Decscusr.key(), params)
-                }
-                Ev::Index(lines::IndexCommand::Index) => Ev::Esc(vec![], dec::C1::Ind.esc_final()),
-                Ev::Index(lines::IndexCommand::NextLine) => Ev::Esc(vec![], C1::Nel.esc_final()),
-                Ev::Index(lines::IndexCommand::ReverseIndex) => Ev::Esc(vec![], C1::Ri.esc_final()),
-                Ev::Index(lines::IndexCommand::LineFeed(c)) => Ev::Control(match c {
+            },
+            Command::Index(c) => match c {
+                lines::IndexCommand::Index => Syntax::Esc(vec![], dec::C1::Ind.esc_final()),
+                lines::IndexCommand::NextLine => Syntax::Esc(vec![], C1::Nel.esc_final()),
+                lines::IndexCommand::ReverseIndex => Syntax::Esc(vec![], C1::Ri.esc_final()),
+                lines::IndexCommand::LineFeed(c) => Syntax::Control(match c {
                     lines::Control::Lf => u8::from(C0::Lf),
                     lines::Control::Vt => u8::from(C0::Vt),
                     lines::Control::Ff => u8::from(C0::Ff),
                 }),
-                Ev::Tab { op: TabOp::Set, .. } => Ev::Esc(vec![], C1::Hts.esc_final()),
-                Ev::Tab { params, .. } => csi_syntax(ControlSequence::Tbc.key(), params),
-                Ev::Edit { function, params } => csi_syntax(function.key(), params),
-                Ev::Repeat { params, .. } => csi_syntax(ControlSequence::Rep.key(), params),
-                Ev::Terminal(state::Command::Bell) => Ev::Control(u8::from(C0::Bel)),
-                Ev::Terminal(state::Command::FullReset) => {
-                    Ev::Esc(vec![], u8::from(IndependentControl::Ris))
-                }
-                Ev::Terminal(state::Command::AlignmentTest) => Ev::Esc(
-                    vec![dec::HashFinal::INTERMEDIATE],
-                    u8::from(dec::HashFinal::Decaln),
-                ),
-                Ev::Cursor(cursor::Command::Backspace) => Ev::Control(u8::from(C0::Bs)),
-                Ev::Cursor(cursor::Command::Tab) => Ev::Control(u8::from(C0::Ht)),
-                Ev::Cursor(cursor::Command::CarriageReturn) => Ev::Control(u8::from(C0::Cr)),
-                Ev::CursorMove {
-                    function, params, ..
-                } => Ev::Csi {
-                    params,
-                    inter: vec![],
-                    marker: None,
-                    action: function.key().final_byte,
+            },
+            Command::Tab(tab::Command::Set) => Syntax::Esc(vec![], C1::Hts.esc_final()),
+            Command::Tab(tab::Command::Clear(c)) => {
+                csi_syntax(ControlSequence::Tbc.key(), c.params)
+            }
+            Command::Edit(c) => csi_syntax(c.function.key(), c.params),
+            Command::Repeat(c) => csi_syntax(ControlSequence::Rep.key(), c.params),
+            Command::Terminal(state::Command::Bell) => Syntax::Control(u8::from(C0::Bel)),
+            Command::Terminal(state::Command::FullReset) => {
+                Syntax::Esc(vec![], u8::from(IndependentControl::Ris))
+            }
+            Command::Terminal(state::Command::AlignmentTest) => Syntax::Esc(
+                vec![dec::HashFinal::INTERMEDIATE],
+                u8::from(dec::HashFinal::Decaln),
+            ),
+            Command::Prompt(c) => Syntax::Osc(c.data.to_vec(), c.bell_terminated),
+            Command::Colour(c) => osc_syntax(c.data(), c.terminator()),
+            Command::Clipboard(c) => osc_syntax(c.data(), c.terminator()),
+            Command::Notification(c) => osc_syntax(c.data(), c.terminator()),
+            Command::Title(c) => osc_syntax(c.data(), c.terminator()),
+            Command::PointerShape(c) => osc_syntax(c.data(), c.terminator()),
+            Command::TextSizing(c) => osc_syntax(c.data(), c.terminator()),
+            Command::ProgramStatus(c) => osc_syntax(c.data(), c.terminator()),
+            Command::DragAndDrop(c) => osc_syntax(c.data(), c.terminator()),
+            Command::FileTransfer(c) => osc_syntax(c.data(), c.terminator()),
+            Command::Erase(c) => Syntax::Csi {
+                params: c.params.to_groups(),
+                inter: vec![],
+                marker: None,
+                action: match c.function {
+                    Function::InPage(_) => ControlSequence::Ed.key().final_byte,
+                    Function::InLine(_) => ControlSequence::El.key().final_byte,
+                    Function::Characters(_) => ControlSequence::Ech.key().final_byte,
                 },
-                Ev::Prompt { data, bell, .. } => Ev::Osc(data, bell),
-                Ev::Colour { data, bell, .. } => Ev::Osc(data, bell),
-                Ev::Clipboard { data, bell, .. } => Ev::Osc(data, bell),
-                Ev::Notification { data, bell, .. } => Ev::Osc(data, bell),
-                Ev::TypedOsc { data, bell, .. } => Ev::Osc(data, bell),
-                Ev::Erase { function, params } => Ev::Csi {
-                    params,
-                    inter: vec![],
-                    marker: None,
-                    action: match function {
-                        Function::InPage(_) => ControlSequence::Ed.key().final_byte,
-                        Function::InLine(_) => ControlSequence::El.key().final_byte,
-                        Function::Characters(_) => ControlSequence::Ech.key().final_byte,
-                    },
-                },
-                Ev::Report { query, params } => csi_syntax(query.key(), params),
-                Ev::ColourStackCsi { function, params } => csi_syntax(function.csi_key(), params),
-                Ev::ColourStackOsc { function, bell } => {
-                    let number = function.osc_number().expect("OSC の形のある操作");
-                    Ev::Osc(number.to_string().into_bytes(), bell)
+            },
+            Command::Report(c) => csi_syntax(c.query.key(), c.params),
+            Command::ColourStack(c) => match c.syntax {
+                color::stack::Syntax::Csi(params) => csi_syntax(c.function.csi_key(), params),
+                color::stack::Syntax::Osc { bell_terminated } => {
+                    let number = c.function.osc_number().expect("OSC の形のある操作");
+                    Syntax::Osc(number.to_string().into_bytes(), bell_terminated)
                 }
-                Ev::Rendition { params, .. } => csi_syntax(ControlSequence::Sgr.key(), params),
-                Ev::Rect { op, params } => csi_syntax(
-                    match op {
-                        RectOp::Change(..) => dec::ControlSequence::Deccara.key(),
-                        RectOp::Reverse(..) => dec::ControlSequence::Decrara.key(),
-                        RectOp::Extent(_) => dec::ControlSequence::Decsace.key(),
-                    },
-                    params,
-                ),
-                Ev::Mode {
-                    op: ModeOp::Keypad(k),
-                    ..
-                } => Ev::Esc(
+            },
+            Command::Rendition(c) => csi_syntax(ControlSequence::Sgr.key(), c.params),
+            Command::Rect(c) => csi_syntax(
+                match c.function {
+                    rect::Function::Change { .. } => dec::ControlSequence::Deccara.key(),
+                    rect::Function::Reverse { .. } => dec::ControlSequence::Decrara.key(),
+                    rect::Function::SelectExtent(_) => dec::ControlSequence::Decsace.key(),
+                },
+                c.params,
+            ),
+            Command::Mode(c) => match c {
+                modes::Command::Keypad(k) => Syntax::Esc(
                     vec![],
                     match k {
                         Keypad::Application => u8::from(EscFinal::Deckpam),
                         Keypad::Numeric => u8::from(EscFinal::Deckpnm),
                     },
                 ),
-                Ev::Mode { op, params } => csi_syntax(
-                    match op {
-                        ModeOp::Set(Kind::Ansi, _) => ControlSequence::Sm.key(),
-                        ModeOp::Reset(Kind::Ansi, _) => ControlSequence::Rm.key(),
-                        ModeOp::Set(Kind::Private, _) => dec::ControlSequence::Decset.key(),
-                        ModeOp::Reset(Kind::Private, _) => dec::ControlSequence::Decrst.key(),
-                        ModeOp::Save(_) => xterm::ControlSequence::Xtsave.key(),
-                        ModeOp::Restore(_) => xterm::ControlSequence::Xtrestore.key(),
-                        ModeOp::Keypad(_) => unreachable!(),
+                modes::Command::Set(m) => csi_syntax(
+                    match m.kind() {
+                        Kind::Ansi => ControlSequence::Sm.key(),
+                        Kind::Private => dec::ControlSequence::Decset.key(),
                     },
-                    params,
+                    m.params(),
                 ),
-                Ev::MultiCursor { params, .. } => {
-                    csi_syntax(kitty::ControlSequence::MultipleCursors.key(), params)
+                modes::Command::Reset(m) => csi_syntax(
+                    match m.kind() {
+                        Kind::Ansi => ControlSequence::Rm.key(),
+                        Kind::Private => dec::ControlSequence::Decrst.key(),
+                    },
+                    m.params(),
+                ),
+                modes::Command::Save(s) => {
+                    selection_syntax(xterm::ControlSequence::Xtsave.key(), s)
                 }
-                Ev::Scroll { function, params } => csi_syntax(function.key(), params),
-                Ev::Keyboard { function, params } => csi_syntax(function.key(), params),
-                Ev::Graphics(control, payload) => {
-                    let mut data = vec![b'G'];
-                    data.extend(control);
-                    if let Some(payload) = payload {
-                        data.push(b';');
-                        data.extend(payload);
-                    }
-                    Ev::Apc(data)
+                modes::Command::Restore(s) => {
+                    selection_syntax(xterm::ControlSequence::Xtrestore.key(), s)
                 }
-                ev => ev,
-            })
-            .collect()
+            },
+            Command::MultiCursor(c) => {
+                csi_syntax(kitty::ControlSequence::MultipleCursors.key(), c.params)
+            }
+            Command::Scroll(c) => csi_syntax(c.function.key(), c.params),
+            Command::Keyboard(c) => csi_syntax(c.function.key(), c.params),
+            Command::Graphics(c) => {
+                let mut data = vec![b'G'];
+                data.extend(c.control());
+                if let Some(payload) = c.payload() {
+                    data.push(b';');
+                    data.extend(payload);
+                }
+                Syntax::Apc(data)
+            }
+            Command::Raw(raw) => match raw {
+                Raw::Esc {
+                    intermediates,
+                    final_byte,
+                } => Syntax::Esc(intermediates.to_vec(), final_byte),
+                Raw::Csi {
+                    params,
+                    intermediates,
+                    marker,
+                    action,
+                } => Syntax::Csi {
+                    params: params.to_groups(),
+                    inter: intermediates.to_vec(),
+                    marker,
+                    action,
+                },
+                Raw::Osc {
+                    data,
+                    bell_terminated,
+                } => Syntax::Osc(data.to_vec(), bell_terminated),
+                Raw::Dcs {
+                    params,
+                    intermediates,
+                    marker,
+                    action,
+                    data,
+                } => Syntax::Dcs {
+                    params: params.to_groups(),
+                    inter: intermediates.to_vec(),
+                    marker,
+                    action,
+                    data: data.to_vec(),
+                },
+                Raw::Apc { data } => Syntax::Apc(data.to_vec()),
+            },
+        }
+    }
+
+    /// XTSAVE・XTRESTORE の構文（番号の無いものは引数が空）。
+    fn selection_syntax(key: CsiKey, s: Selection<'_>) -> Syntax {
+        match s {
+            Selection::All => csi_syntax(key, &Params::default()),
+            Selection::Listed(m) => csi_syntax(key, m.params()),
+        }
+    }
+
+    /// 届いた命令を、元の構文に戻して残す。
+    #[derive(Default)]
+    struct SyntaxRec(Vec<Syntax>);
+
+    impl Handler for SyntaxRec {
+        fn command(&mut self, command: Command<'_>) {
+            self.0.push(syntax(command));
+        }
+    }
+
+    /// 型付き命令から元の構文に戻したもの。
+    fn decode_syntax(input: &[u8]) -> Vec<Syntax> {
+        let mut rec = SyntaxRec::default();
+        Decoder::new().advance(&mut rec, input);
+        rec.0
+    }
+
+    /// パーサーだけで読んだもの。
+    fn parse(input: &[u8]) -> Vec<Syntax> {
+        let mut rec = PerformRec::default();
+        Parser::new().advance(&mut rec, input);
+        rec.0
     }
 
     /// UTF-8 や制御シーケンスの途中で入力が途切れても、一括で渡したときと同じ命令が同じ順で届く。
@@ -1666,10 +1351,11 @@ mod tests {
     #[test]
     fn fixed_inputs_match_parser() {
         for input in inputs::fixed() {
-            let mut parser = Parser::new();
-            let mut rec = PerformRec::default();
-            parser.advance(&mut rec, input);
-            assert_eq!(syntax(decode(input)), rec.0, "Parser と一致: {input:?}");
+            assert_eq!(
+                decode_syntax(input),
+                parse(input),
+                "Parser と一致: {input:?}"
+            );
         }
     }
 
@@ -1680,7 +1366,7 @@ mod tests {
         let mut rng = inputs::XorShift(0x9E37_79B9_7F4A_7C15);
         let mut decoder = Decoder::new();
         let mut parser = Parser::new();
-        let mut rec = Rec::default();
+        let mut rec = SyntaxRec::default();
         let mut perform_rec = PerformRec::default();
         for _ in 0..2000 {
             let seed = rng.next();
@@ -1689,12 +1375,9 @@ mod tests {
             let cut = (rng.next() % (input.len() as u64 + 1)) as usize;
 
             let whole = decode(&input);
-            let mut whole_parser = Parser::new();
-            let mut whole_rec = PerformRec::default();
-            whole_parser.advance(&mut whole_rec, &input);
             assert_eq!(
-                syntax(whole.clone()),
-                whole_rec.0,
+                decode_syntax(&input),
+                parse(&input),
                 "Parser と一致: seed={seed:#x}"
             );
 
@@ -1709,7 +1392,7 @@ mod tests {
             decoder.advance(&mut rec, &input[cut..]);
             parser.advance(&mut perform_rec, &input);
             assert_eq!(
-                syntax(std::mem::take(&mut rec.0)),
+                std::mem::take(&mut rec.0),
                 perform_rec.0,
                 "状態を引き継ぐ: seed={seed:#x}"
             );
