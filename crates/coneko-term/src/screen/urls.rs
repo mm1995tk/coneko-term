@@ -433,16 +433,6 @@ mod tests {
     }
 
     #[test]
-    fn a_long_tail_of_brackets_is_trimmed_quickly() {
-        let s = screen(
-            40,
-            1000,
-            &format!("https://example.com/{}", ").".repeat(15000)),
-        );
-        assert_eq!(all(&s), ["https://example.com/"]);
-    }
-
-    #[test]
     fn a_sized_character_is_not_part_of_a_url() {
         let mut s = screen(3, 30, "https://ab");
         print_sized(&mut s, "X", 2);

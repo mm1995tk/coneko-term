@@ -114,7 +114,7 @@ function setup(t: Terminal, decoder: ImageDecoder, now?: () => number) {
   };
   // 16 色をすべて #111111 にした 256 色の表（16 番から先は本体の既定）
   const ansi = [...renderOptions(stateOf(t)).palette.ansi].fill("#111111", 0, 16);
-  const palette = createPalette(ansi, "#ffffff", "#000000", "#00ff00");
+  const palette = createPalette(ansi, "#ffffff", "#000000", "#00ff00", "#ffffff4d");
   const r = createCanvasRenderer(
     fake.canvas,
     renderSource(stateOf(t)),

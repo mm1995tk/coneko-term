@@ -22,7 +22,7 @@ export function createPalette(
   foreground: string,
   background: string,
   cursor: string,
-  selection = "#ffffff4d",
+  selection: string,
   cursorText = background,
 ): Palette {
   if (ansi.length !== 256) {
