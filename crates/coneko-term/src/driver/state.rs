@@ -218,7 +218,7 @@ pub enum Command {
 
 /// ESC シーケンスを端末そのものへの命令にする（RIS）。そうでなければ `None`。
 #[inline]
-pub(in crate::terminal) fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
+pub(in crate::driver) fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
     if !intermediates.is_empty() {
         return None;
     }
@@ -230,7 +230,7 @@ pub(in crate::terminal) fn from_esc(intermediates: &[u8], final_byte: u8) -> Opt
 
 /// C0 の制御を端末そのものへの命令にする（BEL）。ほかの制御なら `None`。
 #[inline]
-pub(in crate::terminal) fn from_control(byte: u8) -> Option<Command> {
+pub(in crate::driver) fn from_control(byte: u8) -> Option<Command> {
     match C0::try_from(byte).ok()? {
         C0::Bel => Some(Command::Bell),
         _ => None,
@@ -238,7 +238,7 @@ pub(in crate::terminal) fn from_control(byte: u8) -> Option<Command> {
 }
 
 /// RIS（`ESC c`）。
-pub(in crate::terminal) fn write_reset(out: &mut Vec<u8>) {
+pub(in crate::driver) fn write_reset(out: &mut Vec<u8>) {
     out.extend_from_slice(&[u8::from(C0::Esc), u8::from(IndependentControl::Ris)]);
 }
 

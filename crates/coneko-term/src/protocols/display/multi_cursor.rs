@@ -17,7 +17,7 @@
 //! 返答の書き出し（`write_*`）は、書かれたままの値を扱う。実行（[`apply`]）は、カーソルを画面のどこに置くか
 //! （画面の外の座標を捨てる・四角を画面に収める）を決め、置いたカーソルと色を画面に持たせる。追加のカーソルの
 //! 状態は画面（[`crate::screen::ExtraCursors`]）が持つ。問い合わせには返答（[`Reply`]）を値で返し、返答の残り枠に
-//! 通して PTY へ書くのは端末（`crate::terminal`）。
+//! 通して PTY へ書くのは入出力の係（`crate::driver`）。
 
 // 対応の問い合わせの返答に並べる項目（最初のパラメーターの値）。
 use terminal_control_functions::kitty::multi_cursor::Command as Capability;
@@ -540,7 +540,7 @@ fn set_rect(
 #[cfg(test)]
 mod tests {
     //! 命令の読み取りと返答の書き出しのテスト。一覧の返事が返答の残り枠に収まるかの検査は、枠の大きさを
-    //! 持つ端末（`crate::terminal` の `budget.rs`）にある。追加のカーソルのほかの動きは
+    //! 持つ入出力の係（`crate::driver` の `budget.rs`）にある。追加のカーソルのほかの動きは
     //! `tests/terminal/multi_cursor.rs` にある。
 
     use crate::protocols::display::multi_cursor;

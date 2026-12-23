@@ -6,7 +6,7 @@
 //! `LineMark::apply` で付ける。外へ知らせるものは無い。
 //!
 //! 呼ぶ側が OSC を拾うかどうかの登録と、新しいプロンプト（`A`）でプログラムの状態（OSC 7501）の古い記録を消すことは
-//! 端末（`crate::terminal`）がする。
+//! 入出力の係（`crate::driver`）がする。
 
 pub(crate) use terminal_control_functions::finalterm::PromptMark;
 

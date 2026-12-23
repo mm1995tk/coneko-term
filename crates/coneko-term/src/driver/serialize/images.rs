@@ -158,7 +158,7 @@ mod tests {
     //! 書き戻しの検査の道具（`replay` など）は、親（`serialize.rs`）のテストに置く。
 
     use super::super::tests::*;
-    use crate::terminal::*;
+    use crate::driver::*;
 
     /// 両方の画面の配置（画面の別、行、配置）。
     fn all_placements(t: &Terminal) -> Vec<(bool, i64, crate::screen::Placement)> {

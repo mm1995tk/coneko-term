@@ -1,4 +1,4 @@
-//! ターミナル本体。バイト列を受け取り、命令の読み取り（`decode.rs` の `Decoder`）が分けた命令で
+//! 入出力の係（driver）。公開の [`Terminal`] はここにある。バイト列を受け取り、命令の読み取り（`decode.rs` の `Decoder`）が分けた命令で
 //! 画面（[`crate::screen`]）を動かす。
 //!
 //! 対応するシーケンスは xterm.js 6.0.0 の対応表で Supported のもののうち、OSC 8（リンク）を
@@ -308,7 +308,7 @@ impl Terminal {
     /// 画面の状態を、新しい `Terminal`（同じ大きさ）に書けば同じ画面になるバイト列にして返す。
     ///
     /// `max_scrollback` は、主画面の scrollback を新しいほうから何行まで書くか。
-    /// 何を書き何を書かないかは、書き出しのモジュール（`terminal/serialize.rs`）の説明を見ること。
+    /// 何を書き何を書かないかは、書き出しのモジュール（`driver/serialize.rs`）の説明を見ること。
     /// 返すバイト列に問い合わせは入っていない。書いても `take_output` は空のまま。
     pub fn serialize(&self, max_scrollback: usize) -> Vec<u8> {
         self.serialize_with_image_base64_limit(max_scrollback, serialize::MAX_IMAGE_BASE64_LEN)

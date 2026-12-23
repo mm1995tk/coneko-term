@@ -64,15 +64,15 @@
 // 画面（セル・カーソル・スクロールバック・代替画面）。
 pub mod screen;
 
-// 公開しない。端末の本体（命令を振り分け、副作用を受け持つ）、プロトコルごとの部品、端末の線の上の形（VT の構文）、
-// 端末に限らず使える道具。
+// 公開しない。入出力の係（driver: バイト列を受け取って命令を振り分け、副作用を受け持つ）、プロトコルごとの部品、
+// 端末の線の上の形（VT の構文）、端末に限らず使える道具。
+mod driver;
 mod protocols;
 mod support;
-mod terminal;
 mod vt;
 
-// 公開するもの（型は `terminal` が選んで出す）。
-pub use terminal::{
+// 公開するもの（型は `driver` が選んで出す）。
+pub use driver::{
     clipboard, color, dnd, file_transfer, graphics, keyboard, mouse, notification, shell, Event,
     Modes, Terminal, UnhandledReply,
 };

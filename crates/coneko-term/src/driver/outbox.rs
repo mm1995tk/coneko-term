@@ -148,7 +148,7 @@ pub(super) struct Sink<'a> {
 /// （メソッドにすると `State` 全体を借りてしまう）。
 macro_rules! sink {
     ($state:expr) => {
-        $crate::terminal::outbox::Sink {
+        $crate::driver::outbox::Sink {
             outbox: &mut $state.outbox,
             work: &mut $state.work,
         }
@@ -209,11 +209,11 @@ pub(super) fn forward_osc(handlers: &[u32], outbox: &mut Outbox, ident: u32, tex
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::driver::Terminal;
     use crate::protocols::external::clipboard::ClipboardWriteError;
     use crate::protocols::external::dnd::{DndLocation, DndOperations};
     use crate::protocols::input::mouse::{MouseAction, MouseButton, MouseEvent};
     use crate::screen::MAX_EXTRA_CURSORS;
-    use crate::terminal::Terminal;
 
     #[test]
     fn reply_over_budget_is_dropped_whole_but_its_length_is_returned() {

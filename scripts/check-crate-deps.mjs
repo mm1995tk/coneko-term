@@ -30,45 +30,45 @@ const CORE = "crates/coneko-term";
 // - support: 端末に限らず使える道具（base64・仕事量の数え方と計器）。
 // - vt: 端末の線の上の形（VT の構文: パーサー・OSC と CSI の共通処理）。
 // - screen: 画面（公開）。
-// - protocols: プロトコルごとの部品（公開しない。使う側に見せる型は terminal が選んで出す）。
-// - terminal: 端末の本体（命令を振り分け、副作用を受け持つ）。
+// - protocols: プロトコルごとの部品（公開しない。使う側に見せる型は driver が選んで出す）。
+// - driver: 入出力の係（バイト列を受け取って命令を振り分け、副作用を受け持つ）。公開の Terminal はここにある。
 // 本体の中のモジュールの規則。module は src の直下のモジュールの名前。
 // そのモジュール（src/<module>.rs と src/<module>/ の下）が `crate::` で使ってよいのは、mayUse に挙げた直下のモジュールだけにする
 // （mayUse が "any" ならどれでもよい）。
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは、tests: true の規則のときだけ見る
-// （terminal は何を使ってもよいので、テストも見ない）。
+// （driver は何を使ってもよいので、テストも見ない）。
 // src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 5 つだけ）。
-// 依存の向きは support ← vt・screen ← protocols ← terminal。vt と screen は使い合わない。
+// 依存の向きは support ← vt・screen ← protocols ← driver。vt と screen は使い合わない。
 // protocols の中のプロトコルどうしは使い合わない（例外なし。同じ組の中でも）。
 const MODULE_RULES = [
   // 道具（base64・仕事量の数え方と計器）: 端末に限らず使えるもの。ほかのモジュールを使わない。外部規格の定義は使ってよい。
-  // テストの中でも使わない（Terminal の振る舞いを確かめるテストは terminal の側に置く）
+  // テストの中でも使わない（Terminal の振る舞いを確かめるテストは driver の側に置く）
   { module: "support", mayUse: ["support"], allowed: "support だけ", tests: true },
-  // VT の構文（パーサー・OSC と CSI の共通処理）: 線の上の形だけを扱い、画面・プロトコル・端末の本体を使わない。
+  // VT の構文（パーサー・OSC と CSI の共通処理）: 線の上の形だけを扱い、画面・プロトコル・入出力の係（driver）を使わない。
   // テストの中でも使わない
   { module: "vt", mayUse: ["support", "vt"], allowed: "support・vt だけ", tests: true },
-  // 画面: 全部のプロトコルが共有する状態。VT の構文・プロトコル・端末の本体は使わない。
+  // 画面: 全部のプロトコルが共有する状態。VT の構文・プロトコル・入出力の係（driver）は使わない。
   // テストの中でも使わない（テストは画面の公開メソッドで字を書く。端末に書いて確かめるテストは結合テスト（tests/）に置く）
   { module: "screen", mayUse: ["support", "screen"], allowed: "support・screen だけ", tests: true },
-  // プロトコル: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない。
+  // プロトコル: 自分の状態と命令を受け取り、自分の出力を返す。入出力の係（driver: Terminal・Event・出口・State）は使わない。
   // crate::protocols は自分のプロトコルを指すときだけ使える（ほかのプロトコルを使わないことは、下の検査で見る）。
   // テストの中も見る。テストは自分の読み取りの関数（from_*）・書き出しの関数（write_*）・apply を直接呼び、
-  // 命令をまとめる所（crate::terminal::decode）などの端末の中身も、根が公開する端末（crate::Terminal・crate::Event）も
-  // 使わない（端末を書き込みから動かすテストは、結合テスト（tests/）か、公開しないものを使うなら terminal の側に置く）
+  // 命令をまとめる所（crate::driver::decode）などの入出力の係の中身も、根が公開する端末（crate::Terminal・crate::Event）も
+  // 使わない（端末を書き込みから動かすテストは、結合テスト（tests/）か、公開しないものを使うなら driver の側に置く）
   {
     module: "protocols",
     mayUse: ["support", "vt", "screen", "protocols"],
     allowed: "support・vt・screen・protocols だけ",
     tests: true,
   },
-  // 端末の本体: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ
-  { module: "terminal", mayUse: "any" },
+  // 入出力の係: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ
+  { module: "driver", mayUse: "any" },
 ];
 
 // プロトコル（src/protocols/<組>/<名前>.rs と src/protocols/<組>/<名前>/ の下。組に入らないものは
 // src/protocols/<名前>.rs と src/protocols/<名前>/ の下）は、ほかのプロトコルを使わない。同じ組の中のプロトコルも使わない。
-// あるプロトコルの出力をほかのプロトコルの命令に変えるのは、端末の本体（terminal）だけがする（Elm で親が子の Msg を包む形）。
+// あるプロトコルの出力をほかのプロトコルの命令に変えるのは、入出力の係（driver）だけがする（Elm で親が子の Msg を包む形）。
 // `crate::protocols::<組>::<名前>` と、`super::` で src/protocols か組のフォルダーまで上がってほかのプロトコルを
 // 指す書き方を見る。そこまで上がって `{...}` でまとめる書き方も違反にする（どのプロトコルを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルも見る（テストもほかのプロトコルを使わない）。
@@ -292,7 +292,7 @@ function protocolOf(segments) {
  * 本体の crate のソースを MODULE_RULES と突き合わせ、結合テストが外部規格の定義を使っていないかも見て、違反を説明する文字列の配列を返す。
  * 違反が無ければ空の配列。規則に出てくるモジュールが無いときも、1 件の違反として返す。
  * src の直下のモジュールに規則が無いときも違反として返す。
- * 各文字列は場所と理由（例: `crates/coneko-term/src/vt/osc.rs:12: crate::terminal を使っている（vt は support・vt だけを使う）`）。
+ * 各文字列は場所と理由（例: `crates/coneko-term/src/vt/osc.rs:12: crate::driver を使っている（vt は support・vt だけを使う）`）。
  * @param {string} root ワークスペースのルート
  * @returns {string[]}
  */
@@ -307,7 +307,7 @@ export function checkModules(root) {
   for (const module of topModules(src)) {
     if (!ruled.has(module)) {
       errors.push(
-        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・screen・protocols・terminal だけ）`,
+        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・screen・protocols・driver だけ）`,
       );
     }
   }
@@ -370,7 +370,7 @@ export function checkModules(root) {
       if (target.endsWith("{")) {
         errors.push(`${where(file, code, index)}: protocols の {...} でまとめて使っている（どのプロトコルを使うかが読めない。プロトコルごとに書く）`);
       } else if (target !== own) {
-        errors.push(`${where(file, code, index)}: ほかのプロトコル（${target}）を使っている（${own} は自分の出力を返し、組み合わせは terminal がする）`);
+        errors.push(`${where(file, code, index)}: ほかのプロトコル（${target}）を使っている（${own} は自分の出力を返し、組み合わせは driver がする）`);
       }
     }
   }
@@ -390,7 +390,7 @@ export function checkModules(root) {
 // - 層の名前のファイルは作らない。1 つの機能は、状態と変換を 1 つのファイルに並べ、関数で分ける。
 //   子のファイルは中身の関心ごとで名付ける。
 // - テストだけのファイルは作らない。単体テストは実装の横（#[cfg(test)] の mod）に置く。
-// terminal/state.rs は端末全体の状態の型（State）の名前なので、層の名前には数えない。
+// driver/state.rs は入出力の係の状態の型（State）の名前なので、層の名前には数えない。
 const LAYER_NAMES = ["model", "types", "codec", "util", "utils", "helper", "helpers", "common", "mod"];
 
 /**

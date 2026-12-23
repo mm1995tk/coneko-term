@@ -10,7 +10,7 @@
 //! 既定の色は [`Theme`] が持つ。
 //!
 //! 実行は、色の状態（`ColorState`）と命令を受け取り、PTY へ返す返事（`Reply`）を出す順に返す。返事を出口に入れること、
-//! 呼ぶ側への公開のメソッド（[`crate::Terminal::colors`] など）は端末（`crate::terminal`）がする。
+//! 呼ぶ側への公開のメソッド（[`crate::Terminal::colors`] など）は入出力の係（`crate::driver`）がする。
 //!
 //! - `request` は、OSC の中身を設定・問い合わせ・リセットの要求（`Request`）に分ける。
 //! - `reply` は、問い合わせへの返答（`Reply`・`write_query_reply`・`ControlReply`）を書き出す。

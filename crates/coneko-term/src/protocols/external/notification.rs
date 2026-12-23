@@ -7,7 +7,7 @@
 //! 1 つの OSC（通知の塊 1 つ）を読んで値にすること（`Command::chunk`）と、base64 を戻した後の中身を読むこと
 //! （`buttons`）と、PTY へ返す返事（`Reply`）を書くことに加えて、読んだ塊を組み立てて、外へ知らせるもの
 //! （`Output`）を返すところまでを行う（`apply`）。それをイベント（[`crate::Event::Notification`] など）にすることと、
-//! 呼ぶ側の答え（[`crate::Terminal::notification_activated`] など）を出口に入れることは端末（`crate::terminal`）が
+//! 呼ぶ側の答え（[`crate::Terminal::notification_activated`] など）を出口に入れることは入出力の係（`crate::driver`）が
 //! する。OS の通知を出すことと、アイコンの画像（`p=icon`）の読み込みはしない。
 //!
 //! - `d=0` で分けて送られた通知は、`d=1`（既定）の塊が来たところで 1 つにそろえる。題名（`p=title`）

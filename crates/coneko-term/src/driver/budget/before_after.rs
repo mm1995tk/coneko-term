@@ -13,7 +13,7 @@
 //! HashMap を含んで順序が揺れるので入れない。ハッシュは FNV-1a（Rust の版によらず同じ値）。
 
 use super::{Case, Dims};
-use crate::terminal::Terminal;
+use crate::driver::Terminal;
 
 /// 予算つきで書くときの予算。小さくして、シーケンスや書きかけの途中で区切れるようにする。
 const BUDGET: u64 = 64;

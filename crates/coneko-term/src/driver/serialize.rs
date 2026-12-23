@@ -265,8 +265,8 @@ mod tests {
     //! ここの書き戻しの道具（`replay` など）を使う。
     //! 公開 API だけで書き戻しを確かめる結合テストは `tests/public_api_compat.rs` にある。
 
+    use crate::driver::*;
     use crate::screen::Buffer;
-    use crate::terminal::*;
     use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
     pub(super) const ROWS: usize = 6;

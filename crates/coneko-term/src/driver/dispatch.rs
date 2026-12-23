@@ -693,7 +693,7 @@ mod tests {
     //! 端末への書き込みから通すテスト。1 つの命令の読み方と、積める数の上限は
     //! `crate::protocols::input::keyboard::flags` のテストにある。
 
-    use crate::terminal::*;
+    use crate::driver::*;
 
     fn term() -> Terminal {
         Terminal::new(3, 10)

@@ -203,10 +203,10 @@ mod tests {
     //! アプリからの入力を、[`Terminal`] の公開のメソッドから通すテスト。マウスが窓から出たことの報告と、
     //! 貼り付け。ほかの置き場所: マウスの報告の書き方は `crate::protocols::input::mouse`、ホイールは
     //! `tests/wheel_report.rs`、貼り付けの書き出しは `crate::protocols::input::paste`、ファイル転送の答えは
-    //! `tests/terminal/dnd_file_transfer.rs`、自動の返事と呼ぶ側の出力の区別は `src/terminal/outbox.rs` のテスト。
+    //! `tests/terminal/dnd_file_transfer.rs`、自動の返事と呼ぶ側の出力の区別は `src/driver/outbox.rs` のテスト。
 
+    use crate::driver::*;
     use crate::protocols::input::mouse::{MouseAction, MouseButton, MouseEvent};
-    use crate::terminal::*;
 
     fn term() -> Terminal {
         Terminal::new(3, 10)

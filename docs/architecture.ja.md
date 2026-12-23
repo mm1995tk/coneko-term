@@ -7,10 +7,10 @@
 | 順序 | 担当する処理 |
 | --- | --- |
 | 1. [TypeScript](../src/terminal.ts) | 入力をキューに入れ、[WASM バインディング](../crates/coneko-term-wasm/README.md)に少しずつ渡します。 |
-| 2. [Rust の端末本体](../crates/coneko-term/src/terminal.rs) | `Terminal::run` がバイト列をデコーダーに渡し、命令の受け手として端末の状態を渡します。 |
+| 2. [Rust の入出力の係（driver）](../crates/coneko-term/src/driver.rs) | `Terminal::run` がバイト列をデコーダーに渡し、命令の受け手として端末の状態を渡します。 |
 | 3. [VT のパーサー](../crates/coneko-term/src/vt/parser.rs) | VT のパーサー（`vt::parser`、公開しない）が文字と制御シーケンスを読み分けます。 |
-| 4. [命令の読み取り](../crates/coneko-term/src/terminal/decode.rs) | `Decoder` が、各機能のファイルが状態と並べて持つ読み取りの関数（`from_*`）で、シーケンスを型付きの命令 `Command` にして受け手に渡します。 |
-| 5. [命令の実行](../crates/coneko-term/src/terminal/dispatch.rs) | `dispatch.rs` が命令を機能に渡します。機能は自分の状態（ここでは画面とカーソル）を更新し、自分の出力（「何が起きたか」の値。自分を書き出せる型付きの返事や、ホストへの知らせなど）を返します。端末は返事を PTY への出口に書くか、出力を `Event` にします。カーソルの移動によって、次の文字が入る位置が変わります。 |
+| 4. [命令の読み取り](../crates/coneko-term/src/driver/decode.rs) | `Decoder` が、各機能のファイルが状態と並べて持つ読み取りの関数（`from_*`）で、シーケンスを型付きの命令 `Command` にして受け手に渡します。 |
+| 5. [命令の実行](../crates/coneko-term/src/driver/dispatch.rs) | `dispatch.rs` が命令を機能に渡します。機能は自分の状態（ここでは画面とカーソル）を更新し、自分の出力（「何が起きたか」の値。自分を書き出せる型付きの返事や、ホストへの知らせなど）を返します。端末は返事を PTY への出口に書くか、出力を `Event` にします。カーソルの移動によって、次の文字が入る位置が変わります。 |
 | 6. [Canvas](../src/renderer.ts) | ブラウザーのフォントを使って、変化のあった行を描きます。 |
 
 Rust の依存方向は `coneko-term-wasm → coneko-term → terminal-control-functions` です。末端のクレートは規格の定数や型を提供し、端末の状態を持ちません。Rust の本体はブラウザーに依存しないので、wgpu などを使ったネイティブの描画処理からも利用できます。
@@ -24,7 +24,7 @@ flowchart TB
   wasm["coneko-term-wasm"]
   subgraph core["coneko-term"]
     lib["lib.rs<br/>公開の目次"]
-    terminal["terminal<br/>読み取り・振り分け・副作用"]
+    driver["driver<br/>読み取り・振り分け・副作用"]
     protocols["protocols<br/>input・display・external<br/>互いに使わない"]
     vt["vt<br/>VT の構文"]
     screen["screen<br/>セル・カーソル・スクロールバック"]
@@ -33,9 +33,9 @@ flowchart TB
   tcf["terminal-control-functions<br/>規格の値"]
 
   wasm --> lib
-  lib --> terminal
+  lib --> driver
   lib --> screen
-  terminal --> protocols
+  driver --> protocols
   protocols --> vt
   protocols --> screen
   vt --> support
@@ -46,10 +46,10 @@ flowchart TB
 - `support`: 端末に限らず使える道具（`base64` と、予算つきの書き込みの仕事量を数える `work`）。テストの中でも自分だけを使います。
 - `vt`: 端末の線の上の形（VT の構文）。`vt::parser` がバイト列を文字と制御シーケンスに分け、`vt::osc` と `vt::sequence` が OSC と CSI の共通部品です。テストの中でも `support` と自分だけを使います。
 - `screen`: どのプロトコルも共有する画面（セル・カーソル・スクロールバック・代替画面、`screen::selection`・`screen::urls`）。テストの中でも `support` と自分だけを使います（テストは `Screen` の公開メソッドで字を書きます）。`vt` と `screen` は互いに使いません。
-- `protocols`: プロトコルごとのモジュール。何をするかで 3 つの組に分けます。`input` は呼ぶ側の入力を PTY へ送るバイト列にします（`keyboard`・`mouse`・`paste`）。`display` は画面を書き換えます（`text`・`editing`・`graphics`・`multi_cursor`・`prompt`）。`external` は画面を書き換えず外とやり取りします（`clipboard`・`notification`・`file_transfer`・`window`・`dnd`・`color`・`report`・`program_status`）。`modes` は組に入れず `protocols` の直下に置きます。組はフォルダーだけで、同じ組のプロトコルどうしも使いません。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・状態・`apply` を持ちます。プロトコルは `support`・`vt`・`screen` と自分を使い、`terminal` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。プロトコルのテストは、自分の `from_*`・`write_*`・`apply` を直接呼びます。
-- `terminal`: 殻。何を使ってもかまいません。プロトコルを組み合わせ、あるプロトコルの出力をほかのプロトコルの呼び出しに変え、副作用を受け持ちます。
+- `protocols`: プロトコルごとのモジュール。何をするかで 3 つの組に分けます。`input` は呼ぶ側の入力を PTY へ送るバイト列にします（`keyboard`・`mouse`・`paste`）。`display` は画面を書き換えます（`text`・`editing`・`graphics`・`multi_cursor`・`prompt`）。`external` は画面を書き換えず外とやり取りします（`clipboard`・`notification`・`file_transfer`・`window`・`dnd`・`color`・`report`・`program_status`）。`modes` は組に入れず `protocols` の直下に置きます。組はフォルダーだけで、同じ組のプロトコルどうしも使いません。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・状態・`apply` を持ちます。プロトコルは `support`・`vt`・`screen` と自分を使い、`driver` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。プロトコルのテストは、自分の `from_*`・`write_*`・`apply` を直接呼びます。
+- `driver`: 殻。何を使ってもかまいません。プロトコルを組み合わせ、あるプロトコルの出力をほかのプロトコルの呼び出しに変え、副作用を受け持ちます。
 
-[`lib.rs`](../crates/coneko-term/src/lib.rs) は公開の目次です。`screen` は `pub mod`、`protocols`・`support`・`terminal`・`vt` は非公開で、公開するプロトコルのモジュールと `Terminal`・`Event`・`Modes`・`UnhandledReply` は `terminal` から再公開します。そのため `coneko_term::clipboard` のような公開のパスは変わりません。向きは `scripts/check-crate-deps.mjs` が検査します。
+[`lib.rs`](../crates/coneko-term/src/lib.rs) は公開の目次です。`screen` は `pub mod`、`protocols`・`support`・`driver`・`vt` は非公開で、公開するプロトコルのモジュールと `Terminal`・`Event`・`Modes`・`UnhandledReply` は `driver` から再公開します。そのため `coneko_term::clipboard` のような公開のパスは変わりません。向きは `scripts/check-crate-deps.mjs` が検査します。
 
 PTY からのバイト列とアプリからの入力は、同じ道を通ります。何かを変える `Terminal` の公開のメソッドは命令を作り、振り分けがそれをプロトコルに当てます。
 
@@ -58,7 +58,7 @@ flowchart LR
   pty(["PTY"])
   app(["アプリ"])
   parser["vt::parser"]
-  subgraph term["terminal"]
+  subgraph term["driver"]
     decode["decode"]
     input["input"]
     dispatch["dispatch"]
@@ -81,7 +81,7 @@ flowchart LR
   effects -- "Event" --> appOut
 ```
 
-`terminal/` の下では、`decode` がバイト列を命令にし、`input` がアプリの入力（キー・マウス・貼り付け・フォーカス・ホストの答え）を命令にし、`dispatch` が各プロトコルの `apply` を呼んで出力を出口に入れるか `Event` にし（プロトコルをまたぐ変換もここ）、`state` が全プロトコルの状態を持ち、`outbox` が返事の残り枠とイベントを持ち、`pending` が書きかけを次の書き込みへ持ち越し、`serialize` が画面を保存・復元し、`budget` が予算つきの書き込みの検査（テストのときだけ）を持ちます。
+`driver/` の下では、`decode` がバイト列を命令にし、`input` がアプリの入力（キー・マウス・貼り付け・フォーカス・ホストの答え）を命令にし、`dispatch` が各プロトコルの `apply` を呼んで出力を出口に入れるか `Event` にし（プロトコルをまたぐ変換もここ）、`state` が全プロトコルの状態を持ち、`outbox` が返事の残り枠とイベントを持ち、`pending` が書きかけを次の書き込みへ持ち越し、`serialize` が画面を保存・復元し、`budget` が予算つきの書き込みの検査（テストのときだけ）を持ちます。
 
 `Command` は受信した命令を表します。本体の内部の型で、外から使う入口は `Terminal` です。端末が返答やマウスの報告、画面の保存用の命令を書き出すときは、本体から各機能の書き出し関数（`write_*`）を呼びます。PTY と通信経路の管理はアプリ側の担当です。[ブラウザーとの接続](browser.ja.md)と[プロトコルの対応状況](protocol-support.ja.md)も参照してください。
 

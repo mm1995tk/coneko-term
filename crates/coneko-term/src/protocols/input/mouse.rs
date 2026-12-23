@@ -21,7 +21,7 @@
 //! [`Terminal::report_wheel`](crate::Terminal::report_wheel) が出口に入れる。
 //!
 //! キー入力（`crate::protocols::input::keyboard`）は使わない。代替画面のホイールは、送る矢印キーの向きと数
-//! （`AltScroll`）だけを返し、キーのバイト列にするのは端末（`crate::terminal`）がする。
+//! （`AltScroll`）だけを返し、キーのバイト列にするのは入出力の係（`crate::driver`）がする。
 
 /// 報告の種類と書き方の値は、モード（[`crate::Modes`]）と共有するので `terminal-control-functions` に置く。
 pub use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
@@ -530,7 +530,7 @@ pub(crate) enum ScrollDir {
 }
 
 /// 報告が無効な代替画面でのホイール（[`WheelAction::CursorKeys`]）が送るもの。向き（`.0`）の矢印キーを、
-/// 数（`.1`、1 以上）だけ続けて送る。キーをどの形で書くかは端末（`crate::terminal`）が決める。
+/// 数（`.1`、1 以上）だけ続けて送る。キーをどの形で書くかは入出力の係（`crate::driver`）が決める。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AltScroll(pub(crate) ScrollDir, pub(crate) usize);
 

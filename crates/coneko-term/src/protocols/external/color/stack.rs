@@ -3,7 +3,7 @@
 //!
 //! 値の定義は `terminal-control-functions` の `xterm` と `kitty` のものを使う。積んだ色と積み具合は
 //! 色の状態（[`ColorState`]）が持ち、ここでは命令をその出し入れにする（[`apply`]）。
-//! 色の積み上げの OSC の形を呼ぶ側へ転送するかと、返事を出口に入れることは、端末（`crate::terminal`）の
+//! 色の積み上げの OSC の形を呼ぶ側へ転送するかと、返事を出口に入れることは、入出力の係（`crate::driver`）の
 //! 振り分けがする。
 
 use super::ColorState;
@@ -149,7 +149,7 @@ pub(crate) fn apply(colours: &mut ColorState, command: Command<'_>) -> Option<Re
 #[cfg(test)]
 mod tests {
     //! 色の積み上げの命令の読み取りと返答のバイト列。端末に書いたときの動きは `tests/terminal/color.rs` に、
-    //! OSC の形の仕事量の数え方は `src/terminal/budget.rs` にある。
+    //! OSC の形の仕事量の数え方は `src/driver/budget.rs` にある。
 
     use super::{from_csi, from_osc, Function as StackFunction, Syntax, Terminator};
     use crate::vt::parser::{read_csi, read_each, Sequence};

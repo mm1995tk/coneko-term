@@ -9,7 +9,7 @@
 //! 揃っているかを見るために使う。
 
 use super::Dims;
-use crate::terminal::Terminal;
+use crate::driver::Terminal;
 use std::time::{Duration, Instant};
 
 /// 測るときのスクロールバックの行数（既定と同じ）。

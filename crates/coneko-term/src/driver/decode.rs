@@ -1412,11 +1412,11 @@ mod tests {
         //! そのスレッドの確保だけにする。印の無いスレッドでは、確保をそのまま [`System`] に渡すだけで、ほかのテストの
         //! 動きは変えない。
 
+        use crate::driver::decode::{Command, Decoder, Handler};
         use crate::protocols::display::graphics::protocol::Request;
         use crate::protocols::display::text::rect;
         use crate::protocols::external::window::pointer_shape;
         use crate::protocols::modes;
-        use crate::terminal::decode::{Command, Decoder, Handler};
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
         use terminal_control_functions::kitty::graphics::DisplayKey;
