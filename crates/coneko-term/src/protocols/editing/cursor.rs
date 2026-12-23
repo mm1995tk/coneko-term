@@ -340,12 +340,11 @@ mod tests {
     //! カーソルの命令の読み取りと書き出しのテストと、移動の読み替えを端末に書いて確かめる検査。
     //! 命令のテストの入力と期待値はバイトと数のリテラルで書き、規格の定義の crate の定数を使わない。
     //! 移動先の計算そのものは画面の側（`screen::motion`）で確かめる。端末に命令を書いて移動先を見る検査は
-    //! `tests/terminal/cursor_moves.rs` にもある。
+    //! `tests/terminal/cursor_moves.rs` にある。
 
     use super::*;
     use crate::vt::parser::{read_csi, read_each, read_one, Sequence};
     use crate::vt::sequence::bytes;
-    use crate::Terminal;
 
     /// 受け取った命令を、比べやすい形にしたもの。
     #[derive(Debug, PartialEq, Eq)]
@@ -669,29 +668,5 @@ mod tests {
             });
             assert_eq!(read, [Some(appearance)]);
         }
-    }
-
-    fn term(rows: usize, cols: usize) -> Terminal {
-        Terminal::new(rows, cols)
-    }
-
-    fn w(t: &mut Terminal, s: &str) {
-        t.write(s.as_bytes());
-    }
-
-    fn pos(t: &Terminal) -> (usize, usize) {
-        let c = t.screen().cursor();
-        (c.x, c.y)
-    }
-
-    /// 原点モードで、どれだけ大きな行の指定も範囲の下端に収まる（足し算があふれない）。
-    #[test]
-    fn origin_mode_huge_row_stays_in_region() {
-        let mut t = term(10, 10);
-        w(&mut t, "\x1b[3;6r\x1b[?6h");
-        w(&mut t, "\x1b[4294967295;1H");
-        assert_eq!(pos(&t), (0, 5));
-        w(&mut t, "\x1b[4294967295d");
-        assert_eq!(pos(&t), (0, 5));
     }
 }

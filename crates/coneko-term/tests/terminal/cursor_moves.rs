@@ -153,6 +153,17 @@ fn origin_mode_rows_count_from_the_region_top() {
     assert_eq!(pos(&t), (6, 2));
 }
 
+/// 原点モードで、どれだけ大きな行の指定も範囲の下端に収まる（足し算があふれない）。
+#[test]
+fn origin_mode_huge_row_stays_in_region() {
+    let mut t = term(10, 10);
+    w(&mut t, "\x1b[3;6r\x1b[?6h");
+    w(&mut t, "\x1b[4294967295;1H");
+    assert_eq!(pos(&t), (0, 5));
+    w(&mut t, "\x1b[4294967295d");
+    assert_eq!(pos(&t), (0, 5));
+}
+
 /// 右端での折り返し待ちは、どの移動でも解ける。
 #[test]
 fn every_move_clears_pending_wrap() {
