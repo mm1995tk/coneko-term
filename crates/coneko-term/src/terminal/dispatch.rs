@@ -46,9 +46,9 @@
 
 use super::decode::{Command, Decoder, Handler, Raw};
 use super::input::Input;
-use super::outbox::Outbox;
+use super::outbox::{forward_osc, push_dnd_events, push_program_status, sink, Outbox, Sink};
 use super::pending::Pending;
-use super::state::{self, forward_osc, push_dnd_events, push_program_status, sink, Sink, State};
+use super::state::{self, State};
 use super::{Event, Terminal};
 use crate::protocols::clipboard::{self, Clipboard};
 use crate::protocols::color::{self, stack::Syntax};
@@ -115,6 +115,10 @@ impl Handler for State {
                 self.charge(work::DISPATCH);
                 self.edit(editing::Command::Erase(c));
             }
+            Command::AlignmentTest(c) => {
+                self.charge(work::DISPATCH);
+                self.edit(editing::Command::AlignmentTest(c));
+            }
             Command::Repeat(c) => {
                 self.charge(work::DISPATCH);
                 if let Some(r) = print::repeat(&self.last_char, c) {
@@ -130,7 +134,6 @@ impl Handler for State {
                     state::Command::Bell => self.outbox.push_event(Event::Bell),
                     // RIS は全部の項目を初期化するので、`State` 全体を渡す
                     state::Command::FullReset => self.full_reset(),
-                    state::Command::AlignmentTest => self.edit(editing::Command::AlignmentTest),
                 }
             }
             Command::Report(c) => {
@@ -681,10 +684,10 @@ fn write_alt_scroll(
 
 #[cfg(test)]
 mod tests {
-    //! kitty のキーボードのフラグの命令（積む・降ろす・置き換え・問い合わせ・画面ごとの持ち方・積める数の上限）を、
-    //! 端末への書き込みから通すテスト。
+    //! kitty のキーボードのフラグの命令（積む・降ろす・置き換え・問い合わせ・画面ごとの持ち方・RIS）を、
+    //! 端末への書き込みから通すテスト。1 つの命令の読み方と、積める数の上限は
+    //! `crate::protocols::keyboard::flags` のテストにある。
 
-    use crate::protocols::keyboard::flags::MAX_DEPTH as KEYBOARD_STACK_DEPTH;
     use crate::terminal::*;
 
     fn term() -> Terminal {
@@ -699,10 +702,6 @@ mod tests {
         String::from_utf8(t.take_output()).unwrap()
     }
 
-    fn stack(t: &Terminal) -> Vec<u32> {
-        t.state.active_keyboard_flags().entries().to_vec()
-    }
-
     /// カーソルの位置（列, 行）。
     fn pos(t: &Terminal) -> (usize, usize) {
         let c = t.screen().cursor();
@@ -710,56 +709,6 @@ mod tests {
     }
 
     // ---- kitty のキーボードのフラグ ----
-
-    #[test]
-    fn keyboard_push_reads_only_the_first_value() {
-        let mut t = term();
-        // 2 つ目より後の欄は見ない
-        w(&mut t, "\x1b[>1;2u");
-        assert_eq!(stack(&t), [1]);
-        // サブパラメーターは先頭だけ
-        w(&mut t, "\x1b[>3:5u");
-        assert_eq!(stack(&t), [1, 3]);
-        // 空の欄は 0
-        w(&mut t, "\x1b[>;4u");
-        assert_eq!(stack(&t), [1, 3, 0]);
-        // 知らないビットは捨てる
-        w(&mut t, "\x1b[>65535u");
-        assert_eq!(stack(&t), [1, 3, 0, 31]);
-        assert!(out(&mut t).is_empty());
-    }
-
-    #[test]
-    fn keyboard_pop_counts() {
-        let mut t = term();
-        w(&mut t, "\x1b[>1u\x1b[>2u\x1b[>4u\x1b[>8u");
-        // 0 は 1 つ
-        w(&mut t, "\x1b[<0u");
-        assert_eq!(stack(&t), [1, 2, 4]);
-        // 2 つ目より後の欄は見ない
-        w(&mut t, "\x1b[<2;9u");
-        assert_eq!(stack(&t), [1]);
-        w(&mut t, "\x1b[<4294967295u");
-        assert!(stack(&t).is_empty());
-    }
-
-    #[test]
-    fn keyboard_set_modes_at_the_edges() {
-        let mut t = term();
-        // mode 0 は置き換え
-        w(&mut t, "\x1b[=5;0u");
-        assert_eq!(stack(&t), [5]);
-        // 知らない mode は何もしない
-        w(&mut t, "\x1b[=1;4u");
-        assert_eq!(stack(&t), [5]);
-        // mode のサブパラメーターも先頭だけ
-        w(&mut t, "\x1b[=2:3;2:3u");
-        assert_eq!(stack(&t), [7]);
-        // flags の省略は 0（置き換えで 0 になる）
-        w(&mut t, "\x1b[=u");
-        assert_eq!(stack(&t), [0]);
-        assert!(out(&mut t).is_empty());
-    }
 
     #[test]
     fn keyboard_query_ignores_parameters() {
@@ -772,7 +721,7 @@ mod tests {
     fn keyboard_sequences_with_an_intermediate_do_nothing() {
         let mut t = term();
         w(&mut t, "\x1b[>1 u\x1b[>1$u\x1b[=1 u\x1b[? u");
-        assert!(stack(&t).is_empty());
+        assert_eq!(t.keyboard_flags(), 0);
         assert!(out(&mut t).is_empty());
     }
 
@@ -843,20 +792,6 @@ mod tests {
         assert_eq!(t.keyboard_flags(), 0);
         w(&mut t, "\x1b[?1049h");
         assert_eq!(t.keyboard_flags(), 1);
-    }
-
-    #[test]
-    fn kitty_stack_drops_oldest_when_full() {
-        let mut t = term();
-        w(&mut t, "\x1b[>0u");
-        for _ in 0..KEYBOARD_STACK_DEPTH {
-            w(&mut t, "\x1b[>1u");
-        }
-        // 最初に積んだ 0 は捨てられている。全部降ろすと 0 になるが、深さは上限のまま
-        w(&mut t, &"\x1b[<u".repeat(KEYBOARD_STACK_DEPTH - 1));
-        assert_eq!(t.keyboard_flags(), 1);
-        w(&mut t, "\x1b[<u");
-        assert_eq!(t.keyboard_flags(), 0);
     }
 
     #[test]

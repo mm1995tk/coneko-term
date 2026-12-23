@@ -340,7 +340,7 @@ mod tests {
     //! カーソルの命令の読み取りと書き出しのテストと、移動の読み替えを端末に書いて確かめる検査。
     //! 命令のテストの入力と期待値はバイトと数のリテラルで書き、規格の定義の crate の定数を使わない。
     //! 移動先の計算そのものは画面の側（`screen::motion`）で確かめる。端末に命令を書いて移動先を見る検査は
-    //! `tests/terminal/cursor_moves.rs` にある。
+    //! `tests/terminal/cursor.rs` にある。
 
     use super::*;
     use crate::vt::parser::{read_csi, read_each, read_one, Sequence};

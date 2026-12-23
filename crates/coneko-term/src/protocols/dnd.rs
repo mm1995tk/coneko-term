@@ -792,6 +792,7 @@ pub(crate) fn apply(dnd: &mut Dnd, command: Command<'_>) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vt::osc::Terminator;
 
     #[test]
     fn drag_image_format_and_opacity() {
@@ -850,7 +851,8 @@ mod tests {
     #[test]
     fn apply_returns_the_reply_and_the_events() {
         let mut dnd = Dnd::default();
-        let run = |dnd: &mut Dnd, data: &[u8]| apply(dnd, from_osc(data, false).expect("72"));
+        let run =
+            |dnd: &mut Dnd, data: &[u8]| apply(dnd, from_osc(data, Terminator::St).expect("72"));
         let written = |reply: &Outgoing<'_>| {
             let mut out = Vec::new();
             reply.write(&mut out);

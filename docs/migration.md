@@ -250,7 +250,7 @@ console.log(term.cols(), term.cursor().x);
 
 ## Migrating from v0.5 to the next version
 
-The next version (not released yet) changes only the npm package. The terminal no longer exposes the members that only its own renderer reads. The renderer now reads them inside the package, so nothing replaces them:
+The next version (not released yet) changes the npm package and one method of the Rust crate (see [The Rust crate](#the-rust-crate) below). The terminal no longer exposes the members that only its own renderer reads. The renderer now reads them inside the package, so nothing replaces them:
 
 | Removed from `Terminal` | What they were for |
 | --- | --- |
@@ -270,3 +270,13 @@ To read the screen without drawing it, use `term.takeDirtyRows()`, `term.readRow
 | `horizontal` | `0`, `1`, `2` | `"left"`, `"right"`, `"center"` |
 
 kisui-terminal uses none of the removed members and does not read `SizedInfo`.
+
+### The Rust crate
+
+`Screen::backspace()` is removed. Nothing in the crate called it: the terminal moves the cursor for BS (`\x08`) itself, and that move also follows reverse wraparound (mode 45), which `backspace()` did not.
+
+| v0.5 | Next version |
+| --- | --- |
+| `term.screen_mut().backspace()` | `term.write(b"\x08")` to move as the terminal does, or `screen.set_cursor(x.saturating_sub(1), y)` with the cursor's `x` and `y` to move one column left and stop at the left edge |
+
+kisui-terminal does not call `backspace()`.

@@ -236,6 +236,8 @@ mod tests {
         check(b'<', &[], Pop { count: 1 });
         check(b'<', &[&[0]], Pop { count: 1 });
         check(b'<', &[&[7]], Pop { count: 7 });
+        check(b'<', &[&[2], &[9]], Pop { count: 2 });
+        check(b'<', &[&[u32::MAX]], Pop { count: u32::MAX });
         check(
             b'=',
             &[],
@@ -292,6 +294,22 @@ mod tests {
         assert_eq!(super::apply(&mut stack, command(b'>')), None);
         let reply = super::apply(&mut stack, command(b'?')).expect("返答");
         assert_eq!(bytes(|o| reply.write(o)), b"\x1b[?31u");
+    }
+
+    /// 積める数（[`super::MAX_DEPTH`]）を超えて積むと、いちばん古いものを捨てる。深さは上限のまま。
+    #[test]
+    fn stack_drops_the_oldest_when_full() {
+        let mut stack = super::KeyboardFlagStack::default();
+        stack.push(0);
+        for _ in 0..super::MAX_DEPTH {
+            stack.push(1);
+        }
+        // 最初に積んだ 0 は捨てられている
+        assert_eq!(stack.entries(), [1; super::MAX_DEPTH]);
+        stack.pop(super::MAX_DEPTH - 1);
+        assert_eq!(stack.flags(), 1);
+        stack.pop(1);
+        assert_eq!(stack.flags(), 0);
     }
 
     /// キーボードのフラグがスタックへの追加として読み戻せる。

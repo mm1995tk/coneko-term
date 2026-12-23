@@ -6,7 +6,9 @@
 //! 問い合わせに何を答えるかを決めることをする。空なら、使う形は呼ぶ側（ブラウザー）の自由。マウスの報告が
 //! 有効かどうかには関わらない。
 
-use terminal_control_functions::kitty::pointer_shape::{Operation, NAME_SEPARATOR, NO_SHAPE};
+use terminal_control_functions::kitty::pointer_shape::{
+    Operation, MIN_STACK_DEPTH, NAME_SEPARATOR, NO_SHAPE,
+};
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
 use crate::vt::osc;
@@ -202,20 +204,18 @@ fn write_query_reply(
 /// （`022` のような先頭が `0` の 2 桁以上のものも `None`）。中身が読めない形でも `Some` を返す
 /// （読めないことは [`Command::request`] が表す）。
 #[inline]
-pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     match KittyOsc::try_from(osc::number(osc::split(data).0)?) {
-        Ok(KittyOsc::PointerShape) => Some(Command {
-            data,
-            terminator: Terminator::from_bell(bell_terminated),
-        }),
+        Ok(KittyOsc::PointerShape) => Some(Command { data, terminator }),
         _ => None,
     }
 }
 
 // ---- 形の積み重ね ----
 
-/// 積み重ねの最大の長さ（仕様の下限は 16）。あふれたら一番下を捨てる。
+/// 積み重ねの最大の長さ。仕様の下限（[`MIN_STACK_DEPTH`]）より深くする。あふれたら一番下を捨てる。
 const MAX_STACK: usize = 32;
+const _: () = assert!(MAX_STACK >= MIN_STACK_DEPTH);
 
 /// `__default__` に答える形。
 const DEFAULT_SHAPE: Shape = Shape::Text;
@@ -321,7 +321,7 @@ mod tests {
     use crate::vt::parser::read_osc;
 
     fn request(data: &'static [u8]) -> Option<Request<'static>> {
-        from_osc(data, true).expect("OSC 22").request()
+        from_osc(data, Terminator::Bel).expect("OSC 22").request()
     }
 
     fn shapes(names: Names<'_>) -> Vec<&'static str> {
@@ -330,12 +330,12 @@ mod tests {
 
     #[test]
     fn number_must_be_exactly_22() {
-        assert!(from_osc(b"22;text", true).is_some());
-        assert!(from_osc(b"22", true).is_some());
+        assert!(from_osc(b"22;text", Terminator::Bel).is_some());
+        assert!(from_osc(b"22", Terminator::Bel).is_some());
         for data in [&b"022;text"[..], b"2;text", b"222;x", b"", b";22"] {
-            assert_eq!(from_osc(data, true), None, "{data:?}");
+            assert_eq!(from_osc(data, Terminator::Bel), None, "{data:?}");
         }
-        let c = from_osc(b"22;>wait", false).unwrap();
+        let c = from_osc(b"22;>wait", Terminator::St).unwrap();
         assert_eq!(c.number(), 22);
         assert_eq!(c.data(), b"22;>wait");
         assert_eq!(c.text(), b">wait");
@@ -426,8 +426,8 @@ mod tests {
     /// ポインターの形の OSC が型付きの命令になり、先頭にゼロのある番号は未解釈のまま届く。
     #[test]
     fn pointer_shape_osc_is_typed() {
-        let kinds = read_osc(b"\x1b]22;>wait\x07\x1b]022;x\x07", |d, bell| {
-            from_osc(d, bell).map(|c| {
+        let kinds = read_osc(b"\x1b]22;>wait\x07\x1b]022;x\x07", |d, terminator| {
+            from_osc(d, terminator).map(|c| {
                 let value = format!("{:?}", c.request());
                 (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
             })

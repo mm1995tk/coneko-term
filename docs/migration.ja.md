@@ -250,7 +250,7 @@ console.log(term.cols(), term.cursor().x);
 
 ## v0.5 から次の版への移行
 
-次の版（まだ公開していません）で変わるのは npm パッケージだけです。ターミナルの描画だけが読むメンバーを、ターミナルから外しました。描画はパッケージの中でそれを読むので、代わりのものはありません。
+次の版（まだ公開していません）で変わるのは、npm パッケージと、Rust の crate のメソッド 1 つです（下の [Rust の crate](#rust-の-crate) を見てください）。ターミナルの描画だけが読むメンバーを、ターミナルから外しました。描画はパッケージの中でそれを読むので、代わりのものはありません。
 
 | `Terminal` から外したもの | 何に使っていたか |
 | --- | --- |
@@ -270,3 +270,13 @@ console.log(term.cols(), term.cursor().x);
 | `horizontal` | `0`・`1`・`2` | `"left"`・`"right"`・`"center"` |
 
 kisui-terminal は、外したもののどれも使っておらず、`SizedInfo` も読みません。
+
+### Rust の crate
+
+`Screen::backspace()` を消しました。crate の中で使っているところはありませんでした。BS（`\x08`）のカーソルの移動はターミナルが自分でしていて、その移動は逆方向の折り返し（モード 45）にも従います（`backspace()` は従いませんでした）。
+
+| v0.5 | 次の版 |
+| --- | --- |
+| `term.screen_mut().backspace()` | ターミナルと同じに動かすなら `term.write(b"\x08")`、1 列だけ左へ動かして左端で止めるなら、カーソルの `x`・`y` で `screen.set_cursor(x.saturating_sub(1), y)` |
+
+kisui-terminal は `backspace()` を使っていません。

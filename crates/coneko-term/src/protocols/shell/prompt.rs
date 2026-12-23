@@ -10,6 +10,7 @@ pub(crate) use terminal_control_functions::finalterm::PromptMark;
 use super::program_status::{self, ProgramStatusChange, Records};
 use super::ShellInput;
 use crate::screen::Screen;
+use crate::vt::osc::Terminator;
 use crate::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
 use terminal_control_functions::finalterm::OperatingSystemCommand;
@@ -23,8 +24,8 @@ pub struct Command<'a> {
     pub mark: Option<PromptMark>,
     /// OSC の中身全部（`ESC ]` の後から終端の前まで。`133;A;aid=1` など）。
     pub data: &'a [u8],
-    /// BEL で終わったとき真。
-    pub bell_terminated: bool,
+    /// 終わりの字（BEL か ST）。
+    pub terminator: Terminator,
 }
 
 impl<'a> Command<'a> {
@@ -45,7 +46,7 @@ impl<'a> Command<'a> {
 /// Ps は 10 進の数として読む。空・数字以外を含む・`u32` に収まらない・先頭が `0` で 2 桁以上のものは `None`
 /// （`0133` は 133 として扱わない）。
 #[inline]
-pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
     let number = crate::vt::osc::number(&data[..end])?;
     match OperatingSystemCommand::try_from(number) {
@@ -58,7 +59,7 @@ pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>
     Some(Command {
         mark,
         data,
-        bell_terminated,
+        terminator,
     })
 }
 
@@ -70,7 +71,7 @@ pub(crate) fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
         u64::from(u32::from(OperatingSystemCommand::SemanticPrompt)),
     );
     out.extend_from_slice(&[SEPARATOR, u8::from(mark)]);
-    crate::vt::osc::Terminator::Bel.write(out);
+    Terminator::Bel.write(out);
 }
 
 // ---- 実行 ----
@@ -99,14 +100,14 @@ pub(crate) fn drop_stale(records: &mut Records, command: Command<'_>) -> Vec<Pro
 mod tests {
     //! 印の読み取りと書き出しの検査。端末に OSC 133 を書いたときの動きは `tests/terminal/prompt.rs` にある。
 
-    use super::PromptMark;
+    use super::{PromptMark, Terminator};
     use crate::vt::parser::read_osc;
     use crate::vt::sequence::bytes;
 
     #[test]
     fn prompt_text_is_after_first_separator() {
         let text = |data: &'static [u8]| {
-            super::from_osc(data, true)
+            super::from_osc(data, Terminator::Bel)
                 .expect("OSC 133")
                 .text()
                 .to_vec()
@@ -119,30 +120,30 @@ mod tests {
 
     #[test]
     fn mark_uses_only_the_first_byte_after_the_separator() {
-        let cmd = super::from_osc(b"133;Ax", true).unwrap();
+        let cmd = super::from_osc(b"133;Ax", Terminator::Bel).unwrap();
         assert_eq!(cmd.mark, Some(super::PromptMark::PromptStart));
     }
 
     #[test]
     fn unknown_prompt_marks_have_no_mark() {
         for data in [&b"133;E"[..], b"133;a", b"133;", b"133"] {
-            let cmd = super::from_osc(data, true).unwrap();
+            let cmd = super::from_osc(data, Terminator::Bel).unwrap();
             assert_eq!(cmd.mark, None);
             assert_eq!(cmd.data, data);
         }
     }
 
-    /// 読んだ印・中身・BEL で終わったか。シェル連携の命令でなければ `None`。
-    type Read = Option<(Option<PromptMark>, Vec<u8>, bool)>;
+    /// 読んだ印・中身・終わりの字。シェル連携の命令でなければ `None`。
+    type Read = Option<(Option<PromptMark>, Vec<u8>, Terminator)>;
 
     fn read(bytes: &[u8]) -> Vec<Read> {
-        read_osc(bytes, |d, bell| {
-            super::from_osc(d, bell).map(|c| (c.mark, c.data.to_vec(), c.bell_terminated))
+        read_osc(bytes, |d, terminator| {
+            super::from_osc(d, terminator).map(|c| (c.mark, c.data.to_vec(), c.terminator))
         })
     }
 
-    fn prompt(mark: Option<PromptMark>, data: &[u8], bell: bool) -> Read {
-        Some((mark, data.to_vec(), bell))
+    fn prompt(mark: Option<PromptMark>, data: &[u8], terminator: Terminator) -> Read {
+        Some((mark, data.to_vec(), terminator))
     }
 
     /// 同じプロンプト開始命令を BEL と ST で続けて送る。
@@ -152,8 +153,8 @@ mod tests {
         assert_eq!(
             read(b"\x1b]133;A\x07\x1b]133;A\x1b\\"),
             [
-                prompt(Some(PromptMark::PromptStart), b"133;A", true),
-                prompt(Some(PromptMark::PromptStart), b"133;A", false),
+                prompt(Some(PromptMark::PromptStart), b"133;A", Terminator::Bel),
+                prompt(Some(PromptMark::PromptStart), b"133;A", Terminator::St),
             ]
         );
     }
@@ -164,8 +165,16 @@ mod tests {
         assert_eq!(
             read(b"\x1b]133;D;0\x07\x1b]133;A;aid=1;cl=m\x07"),
             [
-                prompt(Some(PromptMark::CommandFinished), b"133;D;0", true),
-                prompt(Some(PromptMark::PromptStart), b"133;A;aid=1;cl=m", true),
+                prompt(
+                    Some(PromptMark::CommandFinished),
+                    b"133;D;0",
+                    Terminator::Bel
+                ),
+                prompt(
+                    Some(PromptMark::PromptStart),
+                    b"133;A;aid=1;cl=m",
+                    Terminator::Bel
+                ),
             ]
         );
     }
@@ -184,7 +193,7 @@ mod tests {
             b"02;t",
             b"",
         ] {
-            assert_eq!(super::from_osc(data, true), None, "{data:?}");
+            assert_eq!(super::from_osc(data, Terminator::Bel), None, "{data:?}");
         }
     }
 
@@ -198,7 +207,10 @@ mod tests {
         ] {
             let b = bytes(|o| super::write_prompt_mark(o, mark));
             assert_eq!(b, want);
-            assert_eq!(read(&b), [prompt(Some(mark), &b[2..b.len() - 1], true)]);
+            assert_eq!(
+                read(&b),
+                [prompt(Some(mark), &b[2..b.len() - 1], Terminator::Bel)]
+            );
         }
     }
 }
