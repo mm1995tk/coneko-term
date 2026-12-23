@@ -627,10 +627,14 @@ mod tests {
         assert_eq!(enc(P::Vt200, E::Default, ev(Left, Press, 0, 223)), None);
         let s = encode(P::Vt200, E::Default, &ev(Left, Press, 222, 222)).unwrap();
         assert_eq!(s, vec![0x1b, b'[', b'M', 32, 255, 255]);
-        // SGR は大きな位置も送れる
+        // SGR は大きな位置も送れる（1 から数えた位置は u32 に収まらなくてもあふれない）
         assert_eq!(
             enc(P::Vt200, E::Sgr, ev(Left, Press, 299, 0)).unwrap(),
             "\x1b[<0;300;1M"
+        );
+        assert_eq!(
+            enc(P::Vt200, E::Sgr, ev(Left, Press, 4_294_967_295, 0)).unwrap(),
+            "\x1b[<0;4294967296;1M"
         );
     }
 
@@ -640,6 +644,9 @@ mod tests {
         let d = enc(P::Vt200, E::Default, e);
         assert_eq!(enc(P::Vt200, E::Utf8, e), d);
         assert_eq!(enc(P::Vt200, E::Urxvt, e), d);
+        // 送れる位置も既定の書き方と同じ（1 バイトに収まらない位置は送らない）
+        assert_eq!(enc(P::Vt200, E::Utf8, ev(Left, Press, 0, 223)), None);
+        assert_eq!(enc(P::Vt200, E::Urxvt, ev(Left, Press, 223, 0)), None);
     }
 
     #[test]
@@ -670,6 +677,14 @@ mod tests {
         assert_eq!(enc(P::Vt200, E::SgrPixels, e).unwrap(), "\x1b[<0;123;45M");
         e.action = Release;
         assert_eq!(enc(P::Vt200, E::SgrPixels, e).unwrap(), "\x1b[<0;123;45m");
+        // ピクセルは 0 から数え、u32 の最大値もそのまま書く
+        let mut e = ev(Left, Press, 7, 9);
+        e.x = 0;
+        e.y = u32::MAX;
+        assert_eq!(
+            enc(P::Vt200, E::SgrPixels, e).unwrap(),
+            "\x1b[<0;0;4294967295M"
+        );
     }
 
     #[test]
@@ -706,6 +721,19 @@ mod tests {
         assert_eq!(
             enc(P::Vt200, E::Default, ev(WheelDown, Press, 0, 0)).unwrap(),
             "\x1b[Ma!!"
+        );
+        // 離しても動かしても、押したときと同じ報告（SGR の終わりも `M`）
+        assert_eq!(
+            enc(P::Any, E::Sgr, ev(WheelUp, Release, 0, 0)).unwrap(),
+            "\x1b[<64;1;1M"
+        );
+        assert_eq!(
+            enc(P::Any, E::Sgr, ev(WheelLeft, Move, 0, 0)).unwrap(),
+            "\x1b[<66;1;1M"
+        );
+        assert_eq!(
+            enc(P::Any, E::Default, ev(WheelRight, Release, 0, 0)).unwrap(),
+            "\x1b[Mc!!"
         );
     }
 
@@ -773,6 +801,18 @@ mod tests {
         assert_eq!(
             enc(P::Vt200, E::Sgr, ev(Forward, Press, 0, 0)).unwrap(),
             "\x1b[<129;1;1M"
+        );
+        // 離したときは下位の 2 ビットを 3 にし、128 は残す（既定の書き方の Cb は 131、送るバイトは 163）
+        for button in [Back, Forward] {
+            assert_eq!(
+                encode(P::Vt200, E::Default, &ev(button, Release, 0, 0)).unwrap(),
+                [0x1b, b'[', b'M', 163, 33, 33]
+            );
+        }
+        // SGR では離してもボタンを残す
+        assert_eq!(
+            enc(P::Vt200, E::Sgr, ev(Forward, Release, 0, 0)).unwrap(),
+            "\x1b[<129;1;1m"
         );
     }
 

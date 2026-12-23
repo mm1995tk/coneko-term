@@ -209,6 +209,11 @@ pub(super) fn forward_osc(handlers: &[u32], outbox: &mut Outbox, ident: u32, tex
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocols::clipboard::ClipboardWriteError;
+    use crate::protocols::dnd::{DndLocation, DndOperations};
+    use crate::protocols::mouse::{MouseAction, MouseButton, MouseEvent};
+    use crate::screen::MAX_EXTRA_CURSORS;
+    use crate::terminal::Terminal;
 
     #[test]
     fn reply_over_budget_is_dropped_whole_but_its_length_is_returned() {
@@ -274,27 +279,20 @@ mod tests {
         assert_eq!(o.take_events(), vec![Event::Bell, Event::Title("t".into())]);
         assert!(o.take_events().is_empty());
     }
-}
 
-#[cfg(test)]
-mod reply_budget_tests {
-    //! 返事の予算（ターミナルが自分で返す答えの量を、入力の量で決める）のテスト。
-    //!
-    //! 確かめることは 4 つ。
-    //!
-    //! - どんな入力を、どう区切って書いても、返事の合計が
-    //!   「[`REPLY_BUDGET_PER_BYTE`] × 入力の合計 + [`MAX_REPLY_BUDGET`]」を超えない。
-    //! - 長さ L の問い合わせへの返事は、合計が min(16 × L, 64 KiB) 以下なら、それまでに何を書いていても
-    //!   出る（予算を使い切った直後でも）。
-    //! - 返事の出口を通らない出力（キー・マウス・フォーカス・アプリケーションが答えるデータ）は、予算に
-    //!   関係なく出る。
-    //! - RIS と [`Terminal::reset`] では、予算は戻らない。
-
-    use super::super::{Terminal, MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
-    use crate::protocols::clipboard::ClipboardWriteError;
-    use crate::protocols::dnd::{DndLocation, DndOperations};
-    use crate::protocols::mouse::{MouseAction, MouseButton, MouseEvent};
-    use crate::screen::MAX_EXTRA_CURSORS;
+    // ---- 端末を通した返事の予算 ----
+    //
+    // 端末が自分で返す答えの量を、入力の量で決める。確かめることは 4 つ。
+    //
+    // - どんな入力を、どう区切って書いても、返事の合計が
+    //   「`REPLY_BUDGET_PER_BYTE` × 入力の合計 + `MAX_REPLY_BUDGET`」を超えない。
+    // - 長さ L の問い合わせへの返事は、合計が min(16 × L, 64 KiB) 以下なら、それまでに何を書いていても
+    //   出る（予算を使い切った直後でも）。
+    // - 返事の出口を通らない出力（キー・マウス・フォーカス・アプリケーションが答えるデータ）は、予算に
+    //   関係なく出る。
+    // - RIS と `Terminal::reset` では、予算は戻らない。
+    //
+    // 枠の大きさと枠を使い切る道具は公開しないため、結合テストではなくここで確かめる。
 
     /// 追加のカーソルを画面いっぱい（上限まで）に置く入力。
     const FILL_CURSORS: &[u8] = b"\x1b[>1;4 q";

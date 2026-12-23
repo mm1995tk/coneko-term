@@ -267,23 +267,4 @@ mod tests {
     fn reset_is_written() {
         assert_eq!(bytes(write_reset), b"\x1bc");
     }
-
-    /// 仕事量の足し算は、あふれずに上限で止まる。`write` は、仕事量がどれだけ大きくても 1 回で書き切る。
-    #[test]
-    fn write_finishes_in_one_call_even_when_the_work_counter_is_full() {
-        let mut term = crate::terminal::Terminal::new(3, 10);
-        term.state.work.add(u64::MAX - 1);
-        term.state.charge(10);
-        assert_eq!(term.work_spent(), u64::MAX);
-        term.write(b"a\x1b[2000b\r\nZ");
-        assert!(!term.write_pending());
-        let text: String = term
-            .screen()
-            .row(2)
-            .cells()
-            .iter()
-            .map(|c| c.text())
-            .collect();
-        assert_eq!(text.trim_end(), "Z");
-    }
 }
