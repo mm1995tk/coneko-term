@@ -13,7 +13,7 @@
 //! 扱い・誤りの符号と文言とその順番・分割送信の続き・画像の保持はここで決める（規格の crate の説明のとおり、
 //! 誤りの符号は端末が選ぶ）。返事のバイト列は [`Response`] で書く。
 //!
-//! 命令 1 つの実行の入口は [`Graphics::execute`]。画像の表と画面を書き、出力（PTY への返事と、残った行送り）を
+//! 命令 1 つの実行の入口は [`apply`]。画像の表と画面を書き、出力（PTY への返事と、残った行送り）を
 //! 返す。出力を出口に書くのは呼ぶ側（ターミナル）。
 
 use super::animation::{self, FrameKeys};
@@ -382,7 +382,7 @@ fn png_size(data: &[u8]) -> Option<(u32, u32)> {
     Some((be(&data[16..20]), be(&data[20..24])))
 }
 
-/// 命令 1 つを実行した出力（[`Graphics::execute`]）。
+/// 命令 1 つを実行した出力（[`apply`]）。
 #[derive(Debug, Default)]
 pub(crate) struct Output {
     /// PTY への返事（自動応答）。返事が無ければ空。
@@ -395,19 +395,6 @@ pub(crate) struct Output {
 }
 
 impl Graphics {
-    /// APC `G` の命令 1 つを実行する。画像の表を書き、命令が頼んだ仕事（置く・消す）を画面に当て、
-    /// 返事と残った行送りと、画像の側で使った仕事量を返す。画面の分の仕事量は画面が溜める。
-    pub(crate) fn execute(&mut self, apc: Command<'_>, screen: &mut Screen) -> Output {
-        let mut reply = Vec::new();
-        self.command(apc, &mut reply);
-        let feed = self.apply_effects(screen);
-        Output {
-            reply,
-            feed,
-            work: self.take_work(),
-        }
-    }
-
     /// APC `G` の命令 1 つを処理する。返事は `out` に入れる。分割送信の続きの塊か、どの動作かだけを決める。
     fn command(&mut self, apc: Command<'_>, out: &mut Vec<u8>) {
         let payload = apc.payload().unwrap_or_default();
@@ -609,6 +596,19 @@ impl Graphics {
             serial: 0,
             animation: Default::default(),
         }))
+    }
+}
+
+/// APC `G` の命令 1 つを実行する。画像の表を書き、命令が頼んだ仕事（置く・消す）を画面に当て、
+/// 返事と残った行送りと、画像の側で使った仕事量を返す。画面の分の仕事量は画面が溜める。
+pub(crate) fn apply(graphics: &mut Graphics, screen: &mut Screen, command: Command<'_>) -> Output {
+    let mut reply = Vec::new();
+    graphics.command(command, &mut reply);
+    let feed = graphics.apply_effects(screen);
+    Output {
+        reply,
+        feed,
+        work: graphics.take_work(),
     }
 }
 

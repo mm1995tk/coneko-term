@@ -87,16 +87,6 @@ impl Default for Shifts {
 }
 
 impl Charsets {
-    /// 指定（枠に文字集合を入れる）か選択（GL に呼び出す枠を変える）をする。
-    pub(crate) fn apply(&mut self, command: Command) {
-        match command {
-            Command::Designate(d) => {
-                self.active.sets[graphic_set_index(d.set)] = Charset::from_designated(d.charset());
-            }
-            Command::Select(shift) => self.active.gl = shift.invokes(),
-        }
-    }
-
     /// 今の指定と選択を保存する（DECSC）。
     pub(crate) fn save(&mut self) {
         self.saved = Some(self.active);
@@ -119,6 +109,16 @@ impl Charsets {
         } else {
             c
         }
+    }
+}
+
+/// 指定（枠に文字集合を入れる）か選択（GL に呼び出す枠を変える）をする。
+pub(crate) fn apply(charsets: &mut Charsets, command: Command) {
+    match command {
+        Command::Designate(d) => {
+            charsets.active.sets[graphic_set_index(d.set)] = Charset::from_designated(d.charset());
+        }
+        Command::Select(shift) => charsets.active.gl = shift.invokes(),
     }
 }
 
@@ -303,7 +303,7 @@ mod tests {
     #[test]
     fn uk_maps_only_hash() {
         let mut c = Charsets::default();
-        c.apply(designate(GraphicSet::G0, b'A'));
+        apply(&mut c, designate(GraphicSet::G0, b'A'));
         assert_eq!(c.map('#'), '£');
         assert_eq!(c.map('q'), 'q');
     }
@@ -311,7 +311,7 @@ mod tests {
     #[test]
     fn dec_special_graphics() {
         let mut c = Charsets::default();
-        c.apply(designate(GraphicSet::G0, b'0'));
+        apply(&mut c, designate(GraphicSet::G0, b'0'));
         assert_eq!(c.map('q'), '─');
         assert_eq!(c.map('x'), '│');
         assert_eq!(c.map('A'), 'A');
@@ -320,33 +320,33 @@ mod tests {
     #[test]
     fn unknown_final_byte_is_ascii() {
         let mut c = Charsets::default();
-        c.apply(designate(GraphicSet::G0, b'A'));
-        c.apply(designate(GraphicSet::G0, b'C'));
+        apply(&mut c, designate(GraphicSet::G0, b'A'));
+        apply(&mut c, designate(GraphicSet::G0, b'C'));
         assert_eq!(c.map('#'), '#');
     }
 
     #[test]
     fn select_g1_to_g3() {
         let mut c = Charsets::default();
-        c.apply(designate(GraphicSet::G1, b'A'));
-        c.apply(designate(GraphicSet::G2, b'0'));
-        c.apply(designate(GraphicSet::G3, b'A'));
+        apply(&mut c, designate(GraphicSet::G1, b'A'));
+        apply(&mut c, designate(GraphicSet::G2, b'0'));
+        apply(&mut c, designate(GraphicSet::G3, b'A'));
         // 指定しただけでは GL（G0）は変わらない
         assert_eq!(c.map('#'), '#');
-        c.apply(Command::Select(LockingShift::Ls1));
+        apply(&mut c, Command::Select(LockingShift::Ls1));
         assert_eq!(c.map('#'), '£');
-        c.apply(Command::Select(LockingShift::Ls2));
+        apply(&mut c, Command::Select(LockingShift::Ls2));
         assert_eq!(c.map('q'), '─');
-        c.apply(Command::Select(LockingShift::Ls3));
+        apply(&mut c, Command::Select(LockingShift::Ls3));
         assert_eq!(c.map('#'), '£');
-        c.apply(Command::Select(LockingShift::Ls0));
+        apply(&mut c, Command::Select(LockingShift::Ls0));
         assert_eq!(c.map('#'), '#');
     }
 
     #[test]
     fn non_ascii_is_not_mapped() {
         let mut c = Charsets::default();
-        c.apply(designate(GraphicSet::G0, b'0'));
+        apply(&mut c, designate(GraphicSet::G0, b'0'));
         assert_eq!(c.map('あ'), 'あ');
         assert_eq!(c.map('£'), '£');
     }
@@ -354,16 +354,16 @@ mod tests {
     #[test]
     fn save_and_restore() {
         let mut c = Charsets::default();
-        c.apply(designate(GraphicSet::G1, b'0'));
-        c.apply(Command::Select(LockingShift::Ls1));
+        apply(&mut c, designate(GraphicSet::G1, b'0'));
+        apply(&mut c, Command::Select(LockingShift::Ls1));
         c.save();
-        c.apply(designate(GraphicSet::G1, b'B'));
-        c.apply(Command::Select(LockingShift::Ls0));
+        apply(&mut c, designate(GraphicSet::G1, b'B'));
+        apply(&mut c, Command::Select(LockingShift::Ls0));
         assert_eq!(c.map('q'), 'q');
         c.restore();
         assert_eq!(c.map('q'), '─');
         // 保存は復元しても残る
-        c.apply(Command::Select(LockingShift::Ls0));
+        apply(&mut c, Command::Select(LockingShift::Ls0));
         c.restore();
         assert_eq!(c.map('q'), '─');
     }
@@ -371,9 +371,9 @@ mod tests {
     #[test]
     fn restore_without_save_is_default() {
         let mut c = Charsets::default();
-        c.apply(designate(GraphicSet::G0, b'0'));
-        c.apply(designate(GraphicSet::G1, b'A'));
-        c.apply(Command::Select(LockingShift::Ls1));
+        apply(&mut c, designate(GraphicSet::G0, b'0'));
+        apply(&mut c, designate(GraphicSet::G1, b'A'));
+        apply(&mut c, Command::Select(LockingShift::Ls1));
         c.restore();
         assert_eq!(c, Charsets::default());
     }
@@ -381,7 +381,7 @@ mod tests {
     #[test]
     fn reset_clears_saved() {
         let mut c = Charsets::default();
-        c.apply(designate(GraphicSet::G0, b'0'));
+        apply(&mut c, designate(GraphicSet::G0, b'0'));
         c.save();
         c.reset();
         assert_eq!(c, Charsets::default());

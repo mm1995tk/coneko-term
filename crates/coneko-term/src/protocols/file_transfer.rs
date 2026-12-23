@@ -24,7 +24,7 @@
 //! `write_listing`・`write_data`）は、バイト列と命令の型だけを扱う関数にしてある。状態（`FileTransfer`）は、
 //! セッションごとの `q` を覚えて返事を省くかを決めることと、base64 を戻してイベントにすることだけをする。
 //! PTY からの命令には返事を出さない（返事は全部、呼ぶ側の公開のメソッドから出る）。命令は
-//! `FileTransfer::apply` がイベントを値で返し、答えは `FileTransfer::reply` が、書き方を持つ値（`Reply`）
+//! `apply` がイベントを値で返し、答えは `FileTransfer::reply` が、書き方を持つ値（`Reply`）
 //! を省かなければそのまま返す。どちらも出口には書かない。状態は端末が持ち、呼ぶ側の答え（[`crate::Terminal`]
 //! の `file_transfer_*`）は、端末が `Reply`（状態の返事は `Reply::ok` などで作る）にして渡す（`terminal/dispatch.rs`）。
 //!
@@ -847,17 +847,6 @@ impl FileTransfer {
             .map_or(Quiet::Verbose, |&(_, q)| q)
     }
 
-    /// 命令を読んで、呼ぶ側に知らせるもの（端末が [`crate::Event::FileTransfer`] にする）にする。読めないもの・
-    /// base64 が戻せないものは `None`（返事は出さない。PTY からの命令には返事を出さない）。
-    pub(crate) fn apply(&mut self, command: Command<'_>) -> Option<FileTransferEvent> {
-        let ev = event(command.request()?)?;
-        if let FileTransferEvent::Send(s) | FileTransferEvent::Receive(s) = &ev {
-            let quiet = Quiet::try_from(u32::from(s.quiet)).unwrap_or(Quiet::Verbose);
-            self.remember(&s.id, quiet);
-        }
-        Some(ev)
-    }
-
     /// 呼ぶ側の答えを、送るなら返す。状態の返事は、quiet に従って省くとき `None`。一覧とデータは省かない。
     pub(crate) fn reply<'a>(&self, reply: Reply<'a>) -> Option<Reply<'a>> {
         let Reply::Status(status) = &reply else {
@@ -870,6 +859,20 @@ impl FileTransfer {
             Quiet::Verbose | Quiet::Errors => Some(reply),
         }
     }
+}
+
+/// 命令を読んで、呼ぶ側に知らせるもの（端末が [`crate::Event::FileTransfer`] にする）にする。読めないもの・
+/// base64 が戻せないものは `None`（返事は出さない。PTY からの命令には返事を出さない）。
+pub(crate) fn apply(
+    transfer: &mut FileTransfer,
+    command: Command<'_>,
+) -> Option<FileTransferEvent> {
+    let ev = event(command.request()?)?;
+    if let FileTransferEvent::Send(s) | FileTransferEvent::Receive(s) = &ev {
+        let quiet = Quiet::try_from(u32::from(s.quiet)).unwrap_or(Quiet::Verbose);
+        transfer.remember(&s.id, quiet);
+    }
+    Some(ev)
 }
 
 /// base64 の UTF-8 を戻す。
@@ -1221,8 +1224,7 @@ mod tests {
         let mut ft = FileTransfer::default();
         for i in 0..=MAX_SESSIONS {
             let data = format!("5113;ac=send;id=s{i};q=2");
-            ft.apply(from_osc(data.as_bytes(), Terminator::St).unwrap())
-                .expect("send");
+            apply(&mut ft, from_osc(data.as_bytes(), Terminator::St).unwrap()).expect("send");
         }
         let ok = |ft: &FileTransfer, id: &str| {
             ft.reply(Reply::Status(StatusReply {

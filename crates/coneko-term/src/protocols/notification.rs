@@ -6,7 +6,7 @@
 //!
 //! 1 つの OSC（通知の塊 1 つ）を読んで値にすること（`Command::chunk`）と、base64 を戻した後の中身を読むこと
 //! （`buttons`）と、PTY へ返す返事（`Reply`）を書くことに加えて、読んだ塊を組み立てて、外へ知らせるもの
-//! （`Output`）を返すところまでを行う（`Notifications::apply`）。それをイベント（[`crate::Event::Notification`] など）にすることと、
+//! （`Output`）を返すところまでを行う（`apply`）。それをイベント（[`crate::Event::Notification`] など）にすることと、
 //! 呼ぶ側の答え（[`crate::Terminal::notification_activated`] など）を出口に入れることは端末（`crate::terminal`）が
 //! する。OS の通知を出すことと、アイコンの画像（`p=icon`）の読み込みはしない。
 //!
@@ -549,32 +549,6 @@ impl Notifications {
         self.pending.clear();
     }
 
-    /// OSC 99 を 1 つ処理する。外へ知らせるもの（そろった通知と、閉じる・問い合わせの頼み）があれば返す。
-    pub(crate) fn apply(&mut self, command: Command<'_>) -> Option<Output> {
-        let chunk = command.chunk()?;
-        let part = match chunk.payload_type {
-            PayloadType::Title => Part::Title,
-            PayloadType::Body => Part::Body,
-            PayloadType::Buttons => Part::Buttons,
-            // `i` の無い `p=close` は何もしない（仕様）。
-            PayloadType::Close => {
-                return (!chunk.id.is_empty()).then(|| Output::Close(chunk.id.to_string()))
-            }
-            PayloadType::Query => return Some(Output::Query(chunk.id.to_string())),
-            PayloadType::Alive => return Some(Output::Alive(chunk.id.to_string())),
-            // アイコンの画像は読まない。
-            PayloadType::Icon => return None,
-        };
-        let idx = self.pending_for(chunk.id);
-        let p = &mut self.pending[idx];
-        p.append(part, chunk.base64, chunk.payload);
-        p.merge_meta(&chunk);
-        if !chunk.done {
-            return None;
-        }
-        self.pending.remove(idx).finish()
-    }
-
     /// `id` の組み立て中の通知の位置。無ければ作る（上限を超えるときは古いものを捨てる）。
     fn pending_for(&mut self, id: &str) -> usize {
         if let Some(i) = self.pending.iter().position(|p| p.id == id) {
@@ -589,6 +563,32 @@ impl Notifications {
         });
         self.pending.len() - 1
     }
+}
+
+/// OSC 99 を 1 つ処理する。外へ知らせるもの（そろった通知と、閉じる・問い合わせの頼み）があれば返す。
+pub(crate) fn apply(notifications: &mut Notifications, command: Command<'_>) -> Option<Output> {
+    let chunk = command.chunk()?;
+    let part = match chunk.payload_type {
+        PayloadType::Title => Part::Title,
+        PayloadType::Body => Part::Body,
+        PayloadType::Buttons => Part::Buttons,
+        // `i` の無い `p=close` は何もしない（仕様）。
+        PayloadType::Close => {
+            return (!chunk.id.is_empty()).then(|| Output::Close(chunk.id.to_string()))
+        }
+        PayloadType::Query => return Some(Output::Query(chunk.id.to_string())),
+        PayloadType::Alive => return Some(Output::Alive(chunk.id.to_string())),
+        // アイコンの画像は読まない。
+        PayloadType::Icon => return None,
+    };
+    let idx = notifications.pending_for(chunk.id);
+    let p = &mut notifications.pending[idx];
+    p.append(part, chunk.base64, chunk.payload);
+    p.merge_meta(&chunk);
+    if !chunk.done {
+        return None;
+    }
+    notifications.pending.remove(idx).finish()
 }
 
 /// メタデータの値（base64）を戻して字にする。戻せなければ `None`。
