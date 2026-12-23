@@ -1679,9 +1679,9 @@ export class Terminal {
     r.touch();
     this.scheduleHostMoveCheck();
     if (this.composition) placeCompositionElements(this.composition, true);
-    const cell = r.cellSize();
+    // 字の大きさは、スクロールバーがあるときだけ読む（前と同じく、無ければ何も読まない）
     this.scrollbar?.update(
-      this.rows * cell.height,
+      this.rows * r.cellSize().height,
       !this.core.is_alt_screen(),
     );
   }
