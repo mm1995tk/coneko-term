@@ -3,7 +3,7 @@ import {
   CLUSTER_FLAG,
   type RowView,
   type SizedInfo,
-} from "./terminal.js";
+} from "./terminal/rows.js";
 import {
   Z_UNDER_BACKGROUND,
   browserImageDecoder,
@@ -116,26 +116,29 @@ export function wideGlyphScale(natural: number, span: number): number {
 /** 字の中ほどの高さ（ベースラインからの、字の大きさに対する比）。大きくした字は、ここが動かないよう下げる。 */
 const GLYPH_MIDDLE = 0.38;
 
+/** 描画が読むカーソルの状態。 */
+interface RenderCursor {
+  x: number;
+  y: number;
+  visible: boolean;
+  blinking: boolean;
+  shape: "block" | "underline" | "bar";
+}
+
 /** 描画が `Terminal` から読むもの。画像を描くには、`ImageSource` の 3 つと `readPlacements` も要る。 */
 export interface RenderSource extends Partial<ImageSource> {
   /** 列の数。 */
-  readonly cols: number;
+  cols(): number;
   /** 行の数。 */
-  readonly rows: number;
+  rows(): number;
   /** スクロールバックの行数。 */
-  readonly scrollbackLength: number;
+  scrollbackLength(): number;
   /** カーソルの状態。 */
-  readonly cursor: {
-    x: number;
-    y: number;
-    visible: boolean;
-    blinking: boolean;
-    shape: "block" | "underline" | "bar";
-  };
+  cursor(): RenderCursor;
   /** フォーカスがあるか。 */
-  readonly isFocused: boolean;
+  isFocused(): boolean;
   /** 画面の一番下から何行さかのぼって見ているか。 */
-  readonly viewportOffset: number;
+  viewportOffset(): number;
   /** 変わった行を返し、印を消す。 */
   takeDirtyRows(): number[];
   /** 表示位置を考えた、いま見えている `y` 行目の選択範囲 `[開始の列, 終わりの列)`。選択が無ければ `undefined`。 */
@@ -211,7 +214,7 @@ export interface CellSize {
 }
 
 /** カーソルの形。 */
-type CursorShape = RenderSource["cursor"]["shape"];
+type CursorShape = RenderCursor["shape"];
 
 /** 追加のカーソル 1 つ（列と、`WasmTerminal.extra_cursors` の形の番号）。 */
 interface ExtraCursor {
@@ -290,7 +293,7 @@ function collectExtraCursors(
   for (let i = 0; i + 2 < flat.length; i += 3) {
     const x = flat[i];
     const y = flat[i + 1];
-    if (x >= src.cols || y >= src.rows) continue;
+    if (x >= src.cols() || y >= src.rows()) continue;
     const list = extra.get(y);
     if (list) list.push({ x, shape: flat[i + 2] });
     else extra.set(y, [{ x, shape: flat[i + 2] }]);
@@ -429,8 +432,8 @@ export function createCanvasRenderer(
 
   /** 列と行の数に合わせて canvas の大きさを決める。 */
   const applySize = (): void => {
-    const w = source.cols * cellW;
-    const h = source.rows * cellH;
+    const w = source.cols() * cellW;
+    const h = source.rows() * cellH;
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
     canvas.style.width = `${w / dpr}px`;
@@ -466,7 +469,8 @@ export function createCanvasRenderer(
   };
 
   const updateBlink = (): void => {
-    const { cursor, isFocused: focused } = source;
+    const cursor = source.cursor();
+    const focused = source.isFocused();
     // 追加のカーソルは、主のカーソルが見えなくても、同じ点滅に従う
     const want = cursor.blinking && (cursor.visible || extra.size > 0) && focused;
     if (want && blinkTimer === undefined) restartBlink();
@@ -480,11 +484,11 @@ export function createCanvasRenderer(
     if (disposed) return;
     const src = source;
     const dirty = src.takeDirtyRows();
-    const offset = src.viewportOffset;
+    const offset = src.viewportOffset();
     extraColors = src.readExtraCursorColors?.() ?? [0, 0];
     extra = collectExtraCursors(src, offset);
     updateBlink();
-    const cursor = src.cursor;
+    const cursor = src.cursor();
     const showCursor = cursor.visible && offset === 0;
     const rows = new Set<number>();
     let full = needsFull || offset !== lastOffset;
@@ -508,10 +512,10 @@ export function createCanvasRenderer(
     lastCursor = showCursor ? { x: cursor.x, y: cursor.y } : undefined;
     lastExtraRows = new Set(extra.keys());
     if (full) {
-      for (let y = 0; y < src.rows; y++) drawRow(y, offset);
+      for (let y = 0; y < src.rows(); y++) drawRow(y, offset);
     } else {
       for (const y of [...rows].sort((a, b) => a - b)) {
-        if (y < src.rows) drawRow(y, offset);
+        if (y < src.rows()) drawRow(y, offset);
       }
     }
     // アニメーションを回している間は、止まるまで毎フレーム時刻を確かめる
@@ -536,7 +540,7 @@ export function createCanvasRenderer(
       ));
       syncImageCache(cache);
       const placed = parsePlacements(flat)
-        .filter((p) => p.row + offset < src.rows && p.row + offset + p.rows > 0)
+        .filter((p) => p.row + offset < src.rows() && p.row + offset + p.rows > 0)
         .sort((a, b) => a.z - b.z || a.imageId - b.imageId);
       const ticked = new Set<number>();
       const now = (env.now ?? (() => performance.now()))();
@@ -566,7 +570,7 @@ export function createCanvasRenderer(
     if (list.length === 0) return;
     const top = y * cellH;
     const bottom = top + cellH;
-    const limit = source.cols * cellW;
+    const limit = source.cols() * cellW;
     ctx.globalAlpha = 1;
     for (const { p, image } of list) {
       const srcX = p.srcX;
@@ -607,18 +611,18 @@ export function createCanvasRenderer(
     const urls = src.urlSpans?.(y);
     const row = src.readViewportRow(y);
     const top = y * cellH;
-    const cols = src.cols;
+    const cols = src.cols();
 
-    const cursor = src.cursor;
+    const cursor = src.cursor();
     const cursorOn = offset === 0 && cursor.visible && cursor.y === y && cursor.x < cols;
-    const blinkVisible = !cursor.blinking || !src.isFocused || blinkOn;
+    const blinkVisible = !cursor.blinking || !src.isFocused() || blinkOn;
     // フォーカスが無いときは、点滅せず中抜きのブロックにする
     const solidBlock =
-      cursorOn && cursor.shape === "block" && src.isFocused && blinkVisible;
+      cursorOn && cursor.shape === "block" && src.isFocused() && blinkVisible;
     // 追加のカーソル。主のカーソルの点滅に従う（主が見えなくても出る）
     const extras = blinkVisible ? extra.get(y) : undefined;
     const solidExtra = new Set<number>();
-    if (extras && src.isFocused) {
+    if (extras && src.isFocused()) {
       for (const e of extras) {
         if (extraShape(e.shape, cursor.shape) === "block") solidExtra.add(e.x);
       }
@@ -675,10 +679,10 @@ export function createCanvasRenderer(
     const left = e.x * cellW;
     const w = width * cellW;
     const t = lineThickness();
-    const shape = extraShape(e.shape, source.cursor.shape);
+    const shape = extraShape(e.shape, source.cursor().shape);
     ctx.fillStyle = color;
     ctx.strokeStyle = color;
-    if (!source.isFocused) {
+    if (!source.isFocused()) {
       // 中抜きのブロック
       ctx.lineWidth = t;
       ctx.strokeRect(left + t / 2, top + t / 2, w - t, cellH - t);
@@ -723,7 +727,7 @@ export function createCanvasRenderer(
     const span = source.selectionSpan?.(y);
     if (!span) return;
     const [c0, c1] = span;
-    const end = Math.min(c1, source.cols);
+    const end = Math.min(c1, source.cols());
     if (end <= c0) return;
     ctx.fillStyle = options.palette.selection;
     ctx.fillRect(c0 * cellW, top, (end - c0) * cellW, cellH);
@@ -913,11 +917,11 @@ export function createCanvasRenderer(
 
   /** ブロックで塗る場合は字ごと `drawRow` が塗るので、ここは中抜きと下線・縦棒。 */
   const drawCursorShape = (
-    cursor: RenderSource["cursor"],
+    cursor: RenderCursor,
     cells: Uint32Array,
     top: number,
   ): void => {
-    const focused = source.isFocused;
+    const focused = source.isFocused();
     const color = options.palette.cursor;
     const x = cursor.x;
     const width = Math.max(1, cells[x * CELL_STRIDE + 1] || 1);

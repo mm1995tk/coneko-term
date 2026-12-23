@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import { deflateSync } from "node:zlib";
-import { init, Terminal } from "../dist/index.js";
+import { createTerminal, init, type Terminal } from "../dist/index.js";
+import { stateOf, syncCellSize } from "../dist/terminal.js";
 import { themePalette } from "../dist/color.js";
 import {
   browserImageDecoder,
   type DrawableImage,
   type ImageDecoder,
 } from "../dist/images.js";
-import { createCanvasRenderer, type CanvasRenderer } from "../dist/renderer.js";
+import { createCanvasRenderer } from "../dist/renderer.js";
 import { createPalette } from "../dist/renderer/palette.js";
 
 before(async () => {
@@ -102,8 +103,9 @@ function setup(t: Terminal) {
     { fontFamily: "mono", fontSize: 16, lineHeight: 1, palette },
     env,
   );
-  (t as unknown as { renderer: CanvasRenderer }).renderer = r;
-  (t as unknown as { syncCellSize(): void }).syncCellSize();
+  const state = stateOf(t);
+  state.renderer = r;
+  syncCellSize(state);
   const flush = () => {
     for (const f of frames.splice(0)) f();
   };
@@ -137,7 +139,7 @@ async function sendRoot(t: Terminal): Promise<void> {
 }
 
 test("animation: frames are composed from the base frame and shown for their own gap, then it loops", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { showing, advance } = setup(t);
   await sendRoot(t);
   // コマ 2: 1 コマ目の上の (1, 1) だけ緑。コマ 3: 下地は透明な黒（c を省く）で、左上だけ赤。
@@ -164,7 +166,7 @@ test("animation: frames are composed from the base frame and shown for their own
 });
 
 test("animation: a=a stops, sets the current frame, and counts loops", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { showing, advance, flush, frames } = setup(t);
   await sendRoot(t);
   await write(t, apc("a=f,f=32,s=2,v=2,i=1,z=10", rep(GREEN, 4)));
@@ -207,7 +209,7 @@ test("animation: a=a stops, sets the current frame, and counts loops", async () 
 });
 
 test("animation: a gapless frame is skipped, and z=0 keeps the earlier gap", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { showing, advance } = setup(t);
   await sendRoot(t);
   await write(t, apc("a=f,f=32,s=2,v=2,i=1,z=-1", rep(GREEN, 4)));
@@ -227,7 +229,7 @@ test("animation: a gapless frame is skipped, and z=0 keeps the earlier gap", asy
 });
 
 test("animation: r edits a frame, X=1 overwrites instead of blending, Y fills the background", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { showing, advance } = setup(t);
   await sendRoot(t);
   const half = [0, 0, 255, 128];
@@ -248,7 +250,7 @@ test("animation: r edits a frame, X=1 overwrites instead of blending, Y fills th
 });
 
 test("animation: a=c composes a rectangle of one frame onto another", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { showing, advance } = setup(t);
   await sendRoot(t);
   await write(t, apc("a=f,f=32,s=2,v=2,i=1,z=10", rep(GREEN, 4)));
@@ -262,7 +264,7 @@ test("animation: a=c composes a rectangle of one frame onto another", async () =
 });
 
 test("animation: zlib frame data is inflated, and a frame that cannot be read leaves the base as it is", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { showing, advance, inflateLimits } = setup(t);
   await sendRoot(t);
   const z = deflateSync(Buffer.from(rep(GREEN, 4)));
@@ -284,7 +286,7 @@ test("animation: zlib frame data is inflated, and a frame that cannot be read le
 });
 
 test("animation: PNG frames are read with the decoder's toRgba", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { showing, advance } = setup(t);
   await write(t, apc("a=T,f=32,s=1,v=1,i=1,c=1,r=1", GREEN));
   // 1x1 の PNG（読み解きは fakeDecoder が赤を返す）。ヘッダーだけ本物に見えればよい
@@ -301,7 +303,7 @@ test("animation: PNG frames are read with the decoder's toRgba", async () => {
 });
 
 test("animation: a=c within one frame composes rectangles that do not overlap", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { showing, advance } = setup(t);
   await sendRoot(t);
   await write(t, apc("a=f,f=32,s=2,v=2,i=1,z=10", [...GREEN, ...RED, ...RED, ...RED]));

@@ -204,17 +204,46 @@ kisui-terminal depends only on `coneko-term`, so it needs the version bump (`con
 
 ## Migrating from v0.4 to the next version
 
-The next version (not released yet) changes only the npm package. The package exposes `Terminal` as its only part for drawing and input: the parts it is built from (the canvas renderer, the palette, the image cache and the keyboard and IME handlers) are internal now and may change in any release. If you only use `Terminal`, `init`, `version`, `proposeDimensions`, `keyEventFromDom` and the types of their options, results and events, you have nothing to change.
+The next version (not released yet) changes only the npm package. A terminal is made with `createTerminal(options)` instead of `new Terminal(options)`, and what you read from it is a function (see [Making a terminal](#making-a-terminal)). The package exposes the terminal as its only part for drawing and input: the parts it is built from (the canvas renderer, the palette, the image cache and the keyboard and IME handlers) are internal now and may change in any release. If you only use the terminal, `init`, `version`, `proposeDimensions`, `keyEventFromDom` and the types of their options, results and events, the changes in [Making a terminal](#making-a-terminal) are all you have to make.
 
 | v0.4 | Next version |
 | --- | --- |
-| `CanvasRenderer`, `RenderSource`, `RenderOptions`, `RenderEnv`, `browserEnv` | `term.open(host)`. `Terminal` makes its canvas and draws on it |
-| `Palette`, `themePalette` | Pass the colors in `theme` of `new Terminal({ ... })`. `Terminal` gets the 256-color palette from the Rust core and follows OSC 4 and OSC 104 |
+| `CanvasRenderer`, `RenderSource`, `RenderOptions`, `RenderEnv`, `browserEnv` | `term.open(host)`. The terminal makes its canvas and draws on it |
+| `Palette`, `themePalette` | Pass the colors in `theme` of `createTerminal({ ... })`. The terminal gets the 256-color palette from the Rust core and follows OSC 4 and OSC 104 |
 | `SCROLLBAR_WIDTH`, `resolveScrollbarWidth` | The `scrollbarWidth` option (14 by default, 0 when `scrollback` is 0). `term.fit()` and `term.proposeDimensions()` subtract it |
-| `pixelSnapOffset` | `Terminal` aligns its canvas to the device pixels itself |
-| `ImageCache`, `ImageLimits`, `DEFAULT_IMAGE_LIMITS`, `ImageDecoder`, `ImageSource`, `DrawableImage`, `browserImageDecoder`, `parsePlacements`, `Z_UNDER_BACKGROUND` | `Terminal` decodes and draws the images itself, with the limits in [Decoded pixels and memory](protocol-support.md#decoded-pixels-and-memory). The limits can no longer be changed |
+| `pixelSnapOffset` | The terminal aligns its canvas to the device pixels itself |
+| `ImageCache`, `ImageLimits`, `DEFAULT_IMAGE_LIMITS`, `ImageDecoder`, `ImageSource`, `DrawableImage`, `browserImageDecoder`, `parsePlacements`, `Z_UNDER_BACKGROUND` | The terminal decodes and draws the images itself, with the limits in [Decoded pixels and memory](protocol-support.md#decoded-pixels-and-memory). The limits can no longer be changed |
 | `KeyHandler`, `KeyHandlerHost`, `CompositionHelper`, `CompositionAnchor`, `CompositionViewLike`, `TextareaLike`, `HostMoveWatcher` | `term.open(host)` puts a hidden `textarea` in the element and handles keys, IME and paste. To send a key yourself, turn the DOM event into a `KeyEvent` with `keyEventFromDom` and pass it to `term.encodeKey` (both unchanged) |
 
 `PLACEMENT_STRIDE` and the type `ImagePlacement` stay, for reading what `term.readPlacements()` returns. The other exports are unchanged, and so are the bytes exchanged with the PTY.
 
-kisui-terminal uses none of the removed exports.
+kisui-terminal uses none of the removed exports. It needs the changes in [Making a terminal](#making-a-terminal).
+
+### Making a terminal
+
+`Terminal` is no longer a class. `createTerminal(options)` makes a terminal, a plain object of functions, and `Terminal` stays as the type of that object, so `import type { Terminal }` keeps working. The options (`TerminalOptions`), the names and parameters of the methods, the events and the bytes exchanged with the PTY are unchanged. The methods do not use `this`, so they also work when passed on alone (for example `const { onData } = term; onData(listener)`). There is no class to check with `instanceof`.
+
+```js
+import { init, createTerminal } from "coneko-term";
+
+await init();
+const term = createTerminal({ cols: 80, rows: 24 });
+console.log(term.cols(), term.cursor().x);
+```
+
+| v0.4 | Next version |
+| --- | --- |
+| `new Terminal(options)` | `createTerminal(options)` |
+| `term.cols`, `term.rows`, `term.scrollbackLength` | `term.cols()`, `term.rows()`, `term.scrollbackLength()` |
+| `term.cursor`, `term.extraCursors` | `term.cursor()`, `term.extraCursors()` |
+| `term.isAlternateScreen`, `term.keyboardFlags`, `term.mouseReporting` | `term.isAlternateScreen()`, `term.keyboardFlags()`, `term.mouseReporting()` |
+| `term.programStatus` | `term.programStatus()` |
+| `term.dropAccepting`, `term.dropAcceptedMimes`, `term.dropMachineId` | `term.dropAccepting()`, `term.dropAcceptedMimes()`, `term.dropMachineId()` |
+| `term.dragOffersEnabled`, `term.dragMachineId` | `term.dragOffersEnabled()`, `term.dragMachineId()` |
+| `term.isFocused`, `term.cellSize`, `term.hostElement` | `term.isFocused()`, `term.cellSize()`, `term.hostElement()` |
+| `term.viewportOffset`, `term.viewportY`, `term.isAtBottom` | `term.viewportOffset()`, `term.viewportY()`, `term.isAtBottom()` |
+| `term.pointerShape`, `term.hoveringUrl` | `term.pointerShape()`, `term.hoveringUrl()` |
+| `term.underlineUrls` (read) | `term.underlineUrls()` |
+| `term.underlineUrls = on` | `term.setUnderlineUrls(on)` |
+
+`term.options` stays a property. Every other member keeps its name and its parameters.

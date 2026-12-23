@@ -1,7 +1,7 @@
 // テーマの色の読み方と、256 色の表。256 色の既定の色は Rust の本体（`Theme::palette_table`）が決め、
 // ここは CSS の色の文字列とバイト列の変換だけをする。
 import { theme_palette } from "./wasm/coneko_term_wasm.js";
-import type { Theme } from "./terminal.js";
+import type { Theme } from "./terminal/theme.js";
 
 /** テーマの 16 色の名前。並びはパレットの 0〜15 番。 */
 export const ANSI_NAMES = [

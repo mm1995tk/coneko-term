@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import { deflateSync } from "node:zlib";
-import { init, Terminal } from "../dist/index.js";
+import { createTerminal, init, type Terminal } from "../dist/index.js";
+import { stateOf, syncCellSize } from "../dist/terminal.js";
 import { themePalette } from "../dist/color.js";
 import {
   browserImageDecoder,
   type DrawableImage,
   type ImageDecoder,
 } from "../dist/images.js";
-import { createCanvasRenderer, type CanvasRenderer } from "../dist/renderer.js";
+import { createCanvasRenderer } from "../dist/renderer.js";
 import { createPalette } from "../dist/renderer/palette.js";
 
 before(async () => {
@@ -123,8 +124,9 @@ function setup(t: Terminal, decoder: ImageDecoder) {
     { fontFamily: "mono", fontSize: 16, lineHeight: 1, palette },
     env,
   );
-  (t as unknown as { renderer: CanvasRenderer }).renderer = r;
-  (t as unknown as { syncCellSize(): void }).syncCellSize();
+  const state = stateOf(t);
+  state.renderer = r;
+  syncCellSize(state);
   const flush = () => {
     fake.calls.length = 0;
     for (const f of frames.splice(0)) f();
@@ -154,7 +156,7 @@ const PNG = [
 ];
 
 test("images: f=24 is turned into RGBA and drawn over the cells it is placed on", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { decoder, log } = fakeDecoder();
   const { settle } = setup(t, decoder);
   // 1x2 の RGB（赤、緑）を 2 列 x 2 行に引き伸ばす
@@ -175,7 +177,7 @@ test("images: f=24 is turned into RGBA and drawn over the cells it is placed on"
 });
 
 test("images: f=32 with no c and r is drawn at its own size, at the cursor, honoring x/y/w/h/X/Y", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { decoder } = fakeDecoder();
   const { settle } = setup(t, decoder);
   await write(t, "\r\n  ");
@@ -191,7 +193,7 @@ test("images: f=32 with no c and r is drawn at its own size, at the cursor, hono
 });
 
 test("images: f=100 and o=z are decoded in the browser way, and decoded once", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { decoder, log } = fakeDecoder();
   const { settle, flush } = setup(t, decoder);
   const compressedPng = [...deflateSync(Buffer.from(PNG))];
@@ -214,7 +216,7 @@ test("images: f=100 and o=z are decoded in the browser way, and decoded once", a
 });
 
 test("images: a size that does not match the pixels, and undecodable data, are not drawn and do not throw", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { decoder, log } = fakeDecoder({ failPng: true });
   const { flush } = setup(t, decoder);
   // 圧縮されているので、コアは長さを確かめない。戻した長さが s x v x 3 と違う
@@ -229,7 +231,7 @@ test("images: a size that does not match the pixels, and undecodable data, are n
 });
 
 test("images: z < 0 is under the text, z >= 0 over it, z < -1073741824 under the cell backgrounds", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { decoder } = fakeDecoder();
   const { settle } = setup(t, decoder);
   // 背景が赤（パレットで #111111）の「X」の上に、4 枚の 1x1 を重ねる
@@ -259,7 +261,7 @@ test("images: z < 0 is under the text, z >= 0 over it, z < -1073741824 under the
 });
 
 test("images: deleting the placement stops drawing it; deleting the image too frees the decoded image", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { decoder, bitmaps } = fakeDecoder();
   const { settle, flush } = setup(t, decoder);
   await write(t, apc("a=T,f=32,s=1,v=1,i=1,C=1", [1, 2, 3, 4]));
@@ -280,7 +282,7 @@ test("images: deleting the placement stops drawing it; deleting the image too fr
 });
 
 test("images: sending the same id again draws the new image", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { decoder, log, bitmaps } = fakeDecoder();
   const { settle } = setup(t, decoder);
   await write(t, apc("a=T,f=32,s=1,v=1,i=1,C=1", [1, 2, 3, 4]));
@@ -299,7 +301,7 @@ test("images: sending the same id again draws the new image", async () => {
 });
 
 test("images: scrolling moves the image with the text, and an image scrolled out of view is not drawn", async () => {
-  const t = new Terminal({ cols: 10, rows: 3, scrollback: 10 });
+  const t = createTerminal({ cols: 10, rows: 3, scrollback: 10 });
   const { decoder } = fakeDecoder();
   const { settle, flush } = setup(t, decoder);
   // 1x2 の画像を 1 列 x 2 行で、行 0 に置く
@@ -326,7 +328,7 @@ test("images: scrolling moves the image with the text, and an image scrolled out
 });
 
 test("images: the core is told the cell size in pixels", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { decoder } = fakeDecoder();
   setup(t, decoder);
   // 9 x 16 画素のセル。18 x 32 画素の画像は 2 列 2 行
@@ -344,7 +346,7 @@ test("images: the browser inflate reads zlib data", async () => {
 });
 
 test("images: o=z data is inflated only up to the size of the image", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { decoder, limits } = fakeDecoder();
   const { settle } = setup(t, decoder);
   await write(t, apc("a=T,f=24,o=z,s=2,v=2,i=1", [...deflateSync(Buffer.alloc(12))]));
@@ -366,7 +368,7 @@ test("images: the browser inflate stops at the limit", async () => {
 });
 
 test("images: Unicode placeholders draw the part of the image under each row, and not the placeholder glyph", async () => {
-  const t = new Terminal({ cols: 10, rows: 4 });
+  const t = createTerminal({ cols: 10, rows: 4 });
   const { decoder } = fakeDecoder();
   const { settle } = setup(t, decoder);
   // 1x2 の RGB を、2 列 x 2 行の仮の配置にする（セルは 9 x 16 画素）

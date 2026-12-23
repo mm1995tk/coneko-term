@@ -182,3 +182,181 @@ function buttonBit(b: number): number {
 function domButton(b: number): number {
   return b === 3 ? 4 : b === 4 ? 5 : b >= 0 && b <= 2 ? b : 3;
 }
+
+/** ポインターのイベントと、画面の上か外か（-1 上の外、0 画面の上、1 下の外）。 */
+export type PointerInput = MouseInput & { outside: -1 | 0 | 1 };
+
+/** `pointerInput` が読む、セルの大きさと行の数。 */
+export interface PointerGrid {
+  /** セルの大きさ（CSS ピクセル）。まだ描いていなければ `undefined`（1 ピクセルとして数える）。 */
+  cellSize(): { width: number; height: number } | undefined;
+  /** 行の数。 */
+  rows(): number;
+}
+
+/** DOM のマウスのイベントを `MouseInput` にする。 */
+export function pointerInput(
+  canvas: HTMLCanvasElement,
+  e: MouseEvent,
+  type: MouseInput["type"],
+  grid: PointerGrid,
+): PointerInput {
+  const rect = canvas.getBoundingClientRect();
+  const cell = grid.cellSize() ?? { width: 1, height: 1 };
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  const col = Math.floor(x / cell.width);
+  return {
+    type,
+    button: e.button,
+    col,
+    row: Math.floor(y / cell.height),
+    x,
+    y,
+    rightHalf: x - col * cell.width >= cell.width / 2,
+    shiftKey: e.shiftKey,
+    altKey: e.altKey,
+    ctrlKey: e.ctrlKey,
+    metaKey: e.metaKey,
+    clickCount: e.detail,
+    buttons: e.buttons,
+    outside: y < 0 ? -1 : y >= grid.rows() * cell.height ? 1 : 0,
+  };
+}
+
+/** `bindPointer` が呼ぶもの。 */
+export interface PointerHost {
+  /** DOM のイベントを `MouseInput` にする（{@link pointerInput}）。 */
+  input(e: MouseEvent, type: MouseInput["type"]): PointerInput;
+  /** ポインターのイベントを渡す（`Terminal.handleMouse`）。 */
+  handle(input: MouseInput): boolean;
+  /** ボタンを押している間か。 */
+  pressing(): boolean;
+  /** 押したボタンで選択している間か。 */
+  selecting(): boolean;
+  /** フォーカスを当てる。 */
+  focus(): void;
+  /** `n` 行ぶん動かす。 */
+  scrollLines(n: number): void;
+  /** マウスを動かさずに修飾キーを押した・離した。 */
+  setHoverModifiers(meta: boolean, shift: boolean): void;
+}
+
+/** canvas の、押す・動かす・離すを受ける。戻り値は後始末。 */
+export function bindPointer(
+  canvas: HTMLCanvasElement,
+  host: PointerHost,
+): () => void {
+  const doc = canvas.ownerDocument;
+  const auto = autoScroller(host);
+  const detach = () => {
+    auto.stop();
+    doc.removeEventListener("mousemove", onMove);
+    doc.removeEventListener("mouseup", onUp);
+  };
+  const onMove = (e: MouseEvent) => {
+    host.handle(host.input(e, "move"));
+    // ボタンがもう離れていて、handle が離したことにした
+    if (!host.pressing()) return detach();
+    auto.move(e);
+  };
+  const onUp = (e: MouseEvent) => {
+    detach();
+    host.handle(host.input(e, "up"));
+  };
+  const onDown = (e: MouseEvent) => {
+    if (host.handle(host.input(e, "down"))) {
+      // ブラウザーの既定の選択やドラッグを止め、代わりにフォーカスを当てる
+      e.preventDefault();
+      host.focus();
+      doc.addEventListener("mousemove", onMove);
+      doc.addEventListener("mouseup", onUp);
+    }
+  };
+  // ボタンを押していない動きは、canvas の上のものだけ報告する
+  const onHover = (e: MouseEvent) => {
+    if (!host.pressing()) host.handle(host.input(e, "move"));
+  };
+  canvas.addEventListener("mousedown", onDown);
+  canvas.addEventListener("mousemove", onHover);
+  // 窓から出たことは、kitty の拡張（ピクセル単位の SGR）で報告する
+  const onLeave = (e: MouseEvent) => {
+    host.handle(host.input(e, "leave"));
+  };
+  canvas.addEventListener("mouseleave", onLeave);
+  // マウスを動かさずに cmd を押したり離したりしても、ポインターの形を変える
+  const onKey = (e: KeyboardEvent) =>
+    host.setHoverModifiers(e.metaKey, e.shiftKey);
+  const onBlur = () => host.setHoverModifiers(false, false);
+  doc.addEventListener("keydown", onKey);
+  doc.addEventListener("keyup", onKey);
+  doc.defaultView?.addEventListener("blur", onBlur);
+  return () => {
+    auto.stop();
+    doc.removeEventListener("keydown", onKey);
+    doc.removeEventListener("keyup", onKey);
+    doc.defaultView?.removeEventListener("blur", onBlur);
+    canvas.removeEventListener("mousedown", onDown);
+    canvas.removeEventListener("mousemove", onHover);
+    canvas.removeEventListener("mouseleave", onLeave);
+    doc.removeEventListener("mousemove", onMove);
+    doc.removeEventListener("mouseup", onUp);
+  };
+}
+
+/** 選択中に画面の外へ出たとき、その向きにスクロールし続ける。`move` を渡し続け、`stop` で止める。 */
+function autoScroller(host: PointerHost): {
+  move(e: MouseEvent): void;
+  stop(): void;
+} {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let last: MouseEvent | undefined;
+  const stop = () => {
+    if (timer !== undefined) clearInterval(timer);
+    timer = undefined;
+  };
+  return {
+    stop,
+    move: (e) => {
+      last = e;
+      const outside = host.input(e, "move").outside;
+      if (!host.selecting() || outside === 0) return stop();
+      timer ??= setInterval(() => {
+        const i = last && host.input(last, "move");
+        if (!i || !host.selecting() || i.outside === 0) return stop();
+        host.scrollLines(i.outside);
+        host.handle(i);
+      }, 50);
+    },
+  };
+}
+
+/**
+ * 欄の要素のホイールを受け、`wheel`（`Terminal.handleWheel`）に渡す。位置は canvas の上で数える。
+ * 戻り値は後始末。
+ */
+export function bindWheel(
+  el: HTMLElement,
+  input: (e: MouseEvent) => MouseInput,
+  wheel: (input: WheelInput) => boolean,
+): () => void {
+  const onWheel = (e: WheelEvent) => {
+    const i = input(e);
+    const consumed = wheel({
+      deltaY: e.deltaY,
+      deltaX: e.deltaX,
+      time: e.timeStamp,
+      deltaMode: e.deltaMode,
+      col: i.col,
+      row: i.row,
+      x: i.x,
+      y: i.y,
+      shiftKey: e.shiftKey,
+      altKey: e.altKey,
+      ctrlKey: e.ctrlKey,
+    });
+    if (consumed) e.preventDefault();
+  };
+  el.addEventListener("wheel", onWheel, { passive: false });
+  return () => el.removeEventListener("wheel", onWheel);
+}

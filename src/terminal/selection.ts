@@ -102,3 +102,25 @@ export function selectionChanged(
     (after.trimmed !== before.trimmed && after.key !== "")
   );
 }
+
+/**
+ * `copy` を受け、`copy`（`Terminal.copySelection`）が選択した字を入れたら、ブラウザーの既定の動きを止める。
+ * ブラウザーは `copy` を、編集できる要素か選択の始点か `body` に送り、欄の要素には送らないことがあるので、
+ * document で受けて、フォーカスが欄の中にあるときだけ扱う（別の入力欄でのコピーは邪魔しない）。
+ * 戻り値は後始末。
+ */
+export function bindCopy(
+  el: HTMLElement,
+  copy: (data: DataTransfer) => boolean,
+): () => void {
+  const doc = el.ownerDocument;
+  const onCopy = (e: ClipboardEvent) => {
+    const active = doc.activeElement;
+    if (!active || !el.contains(active)) return;
+    if (e.clipboardData && copy(e.clipboardData)) {
+      e.preventDefault();
+    }
+  };
+  doc.addEventListener("copy", onCopy);
+  return () => doc.removeEventListener("copy", onCopy);
+}

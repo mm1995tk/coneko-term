@@ -26,22 +26,22 @@ crate の出口（`Terminal::take_output`）には、それとは別の上限は
 新しい端末を作る例です。`await init()` の後、`pane` に表示先の DOM 要素を指定します。
 
 ```ts
-const term = new Terminal({ fontFamily: "'JetBrains Mono', monospace", fontSize: 15, lineHeight: 1 });
+const term = createTerminal({ fontFamily: "'JetBrains Mono', monospace", fontSize: 15, lineHeight: 1 });
 await document.fonts.load("15px 'JetBrains Mono'"); // 省いてもよい: フォントを読み終えたときにセルの大きさを測り直す
 term.open(pane); // canvas・スクロールバー・見えない textarea（フォーカスを受ける）を入れた要素を作る
 term.fit(); // `pane` の大きさから列と行の数を出す（xterm.js の FitAddon と同じく、スクロールバーの幅を引く）
 term.onCellSizeChange(() => term.fit()); // フォントを読み終えた、devicePixelRatio が変わった
 ```
 
-スクロールバーの幅は既定で 14 CSS ピクセルです。`new Terminal({ ... })` に `scrollbarWidth` を渡すと変えられます（例: `scrollbarWidth: 8`）。`fit()` はその幅を引きます。`scrollbarWidth: 0` ならスクロールバーを出さず、何も引きません。負の数や数でない値は 14 に戻ります。
+スクロールバーの幅は既定で 14 CSS ピクセルです。`createTerminal({ ... })` に `scrollbarWidth` を渡すと変えられます（例: `scrollbarWidth: 8`）。`fit()` はその幅を引きます。`scrollbarWidth: 0` ならスクロールバーを出さず、何も引きません。負の数や数でない値は 14 に戻ります。
 
-描画は Canvas 2D で、字はブラウザーのフォントで描きます（日本語は fallback で描けます）。`devicePixelRatio` が高くてもにじまず、`requestAnimationFrame` でまとめて、変わった行だけを描き直します。`viewportY`、`scrollLines(n)`、`scrollToTop()`、`scrollToBottom()`、`scrollToLine(n)`、`onScroll` でスクロールバックを見る位置を動かせます。一番下を見ているときは新しい出力に付いていきます。`npm run build && node demo/serve.mjs` のあと `/demo/` を開くと試せます。
+描画は Canvas 2D で、字はブラウザーのフォントで描きます（日本語は fallback で描けます）。`devicePixelRatio` が高くてもにじまず、`requestAnimationFrame` でまとめて、変わった行だけを描き直します。`viewportY()`、`scrollLines(n)`、`scrollToTop()`、`scrollToBottom()`、`scrollToLine(n)`、`onScroll` でスクロールバックを見る位置を動かせます。一番下を見ているときは新しい出力に付いていきます。`npm run build && node demo/serve.mjs` のあと `/demo/` を開くと試せます。
 
 256 色の表（テーマの 16 色、6x6x6 の立方体、24 段階の灰色）は、`theme` の設定から Rust の本体が計算します。`Terminal` はプログラムが表を変えたとき（OSC 4・OSC 104 など）だけ読み直します。
 
 ## URL とシェル入力行
 
-画面の URL: `http://` と `https://` の URL（複数の行に折り返したものも）に、マウスを乗せている間だけ波線を引きます（乗せていない URL には引きません。kitty と同じ）。折り返した URL は、どの行に乗せても URL 全体に引きます。URL は最初の空白・ASCII 以外の字・URL に使わない記号までで、末尾の `.,;:!?*` と対応する開きの無い閉じ括弧は外します。`underlineUrls: false`（あとからは `term.underlineUrls = false`）で波線を消せます。既定の `true` は「マウスを乗せたときだけ」の意味です。
+画面の URL: `http://` と `https://` の URL（複数の行に折り返したものも）に、マウスを乗せている間だけ波線を引きます（乗せていない URL には引きません。kitty と同じ）。折り返した URL は、どの行に乗せても URL 全体に引きます。URL は最初の空白・ASCII 以外の字・URL に使わない記号までで、末尾の `.,;:!?*` と対応する開きの無い閉じ括弧は外します。`underlineUrls: false`（あとからは `term.setUnderlineUrls(false)`）で波線を消せます。既定の `true` は「マウスを乗せたときだけ」の意味です。
 
 `term.onUrlClick(({ url, shiftKey, altKey, ctrlKey, metaKey }) => ...)` は、URL の同じセルで左ボタンを押して離したとき（ドラッグしたときは除く）に呼ばれます。開く処理は聞き手がします。マウスの報告が有効なときは Shift を押します（範囲選択と同じ）。`handleMouse` を自分で呼ぶときは `metaKey: e.metaKey` も渡してください。
 
@@ -49,7 +49,7 @@ term.onCellSizeChange(() => term.fit()); // フォントを読み終えた、dev
 
 シェルが入力を受けている行（プロンプトと打っている途中のコマンド。OSC 133 の `A`・`B` から `C`・`D` まで。`RowView.input`）には、マウスを乗せても（実行し終えたあとも）波線を引かず、クリックでも開かず、一覧にも出しません。OSC 133 を送らないシェルでは、すべての行を出力の行として扱います。`A` と `D` だけを送って `C` を送らないシェルは、出力の始まりが分からないので、出力の行も入力中の行として扱い（波線なし）ます。避けるには `C`（出力の始まり）も送ってください。
 
-cmd（`metaKey`）を押しながらクリックで開ける URL の上にマウスがあるあいだ、`term.hoveringUrl` が true になり、`open` した要素の `cursor` が `pointer` になります（OSC 22 より優先）。`open` を使わないときは、`handleMouse` のあとで `hoveringUrl` を読んでください。OSC 8 のリンクには対応していません。
+cmd（`metaKey`）を押しながらクリックで開ける URL の上にマウスがあるあいだ、`term.hoveringUrl()` が true になり、`open` した要素の `cursor` が `pointer` になります（OSC 22 より優先）。`open` を使わないときは、`handleMouse` のあとで `hoveringUrl()` を呼んでください。OSC 8 のリンクには対応していません。
 
 URL の検出（字の並べ方・末尾の扱い・入力行の除外）は Rust の `coneko_term::screen::urls` が行い、ネイティブのアプリと同じ結果になります。波線・クリック・ポインターの扱いは TypeScript 側に残っています。
 

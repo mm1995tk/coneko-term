@@ -26,22 +26,22 @@ The crate's output (`Terminal::take_output`) has no limit of its own: take it af
 For a new terminal, use an existing DOM element as `pane` after `await init()`.
 
 ```ts
-const term = new Terminal({ fontFamily: "'JetBrains Mono', monospace", fontSize: 15, lineHeight: 1 });
+const term = createTerminal({ fontFamily: "'JetBrains Mono', monospace", fontSize: 15, lineHeight: 1 });
 await document.fonts.load("15px 'JetBrains Mono'"); // optional: the cell size is measured again when fonts finish loading
 term.open(pane); // creates an element with a canvas, a scrollbar and a hidden textarea (it takes the focus)
 term.fit(); // cols and rows from the size of `pane` (minus the scrollbar width, as xterm.js's FitAddon)
 term.onCellSizeChange(() => term.fit()); // fonts loaded, devicePixelRatio changed
 ```
 
-The scrollbar is 14 CSS pixels wide by default. Pass `scrollbarWidth` to `new Terminal({ ... })` to change it (for example `scrollbarWidth: 8`); `fit()` subtracts that width. `scrollbarWidth: 0` shows no scrollbar and subtracts nothing. A negative or non-numeric value falls back to 14.
+The scrollbar is 14 CSS pixels wide by default. Pass `scrollbarWidth` to `createTerminal({ ... })` to change it (for example `scrollbarWidth: 8`); `fit()` subtracts that width. `scrollbarWidth: 0` shows no scrollbar and subtracts nothing. A negative or non-numeric value falls back to 14.
 
-Drawing uses Canvas 2D with the browser's fonts (fallback fonts work for CJK), is crisp at any `devicePixelRatio`, and is batched with `requestAnimationFrame`: only changed rows are redrawn. `viewportY`, `scrollLines(n)`, `scrollToTop()`, `scrollToBottom()`, `scrollToLine(n)` and `onScroll` move the viewport into the scrollback; at the bottom it follows new output. Try it with `npm run build && node demo/serve.mjs` (open `/demo/`).
+Drawing uses Canvas 2D with the browser's fonts (fallback fonts work for CJK), is crisp at any `devicePixelRatio`, and is batched with `requestAnimationFrame`: only changed rows are redrawn. `viewportY()`, `scrollLines(n)`, `scrollToTop()`, `scrollToBottom()`, `scrollToLine(n)` and `onScroll` move the viewport into the scrollback; at the bottom it follows new output. Try it with `npm run build && node demo/serve.mjs` (open `/demo/`).
 
 The 256-color palette (the 16 theme colors, the 6x6x6 cube and the 24 grays) is computed by the Rust core from the `theme` option, and `Terminal` reads it only when a program changes it (OSC 4, OSC 104 and so on).
 
 ## URLs and shell input lines
 
-URLs on screen: `http://` and `https://` URLs (also ones wrapped over several rows; text up to the first space, non-ASCII character or URL-unsafe symbol, minus trailing `.,;:!?*` and unmatched closing brackets) get an undercurl while the mouse is over them (not on URLs the mouse is not over; as in kitty). If a URL wraps over several rows, the whole URL gets it whichever row the mouse is on. Turn it off with `underlineUrls: false` (or `term.underlineUrls = false` later); the default is `true`, which now means "only under the mouse".
+URLs on screen: `http://` and `https://` URLs (also ones wrapped over several rows; text up to the first space, non-ASCII character or URL-unsafe symbol, minus trailing `.,;:!?*` and unmatched closing brackets) get an undercurl while the mouse is over them (not on URLs the mouse is not over; as in kitty). If a URL wraps over several rows, the whole URL gets it whichever row the mouse is on. Turn it off with `underlineUrls: false` (or `term.setUnderlineUrls(false)` later); the default is `true`, which now means "only under the mouse".
 
 `term.onUrlClick(({ url, shiftKey, altKey, ctrlKey, metaKey }) => ...)` fires when the left button is pressed and released on the same cell of a URL (not after a drag); opening the URL is up to the listener. With mouse reporting on, hold Shift (the same as selecting). Pass `metaKey: e.metaKey` in `handleMouse` if you call it yourself.
 
@@ -49,7 +49,7 @@ URLs on screen: `http://` and `https://` URLs (also ones wrapped over several ro
 
 Lines the shell is taking input on (the prompt and the command being typed, from OSC 133 `A` or `B` to `C` or `D`; `RowView.input`) get no undercurl even when the mouse is over them (this holds after the command has run, too), and are not clicked or listed; a shell that sends no OSC 133 treats every line as output. A shell that sends `A` and `D` but never `C` cannot tell where the output begins, so its output lines are treated as input lines too (no undercurl); send `C` (the start of the output) to avoid this.
 
-While Cmd (`metaKey`) is held over a URL that a click would open, `term.hoveringUrl` is true and the element made by `open` gets `cursor: pointer` (this wins over OSC 22); if you do not use `open`, read `hoveringUrl` after each `handleMouse`. OSC 8 hyperlinks are not supported.
+While Cmd (`metaKey`) is held over a URL that a click would open, `term.hoveringUrl()` is true and the element made by `open` gets `cursor: pointer` (this wins over OSC 22); if you do not use `open`, call `hoveringUrl()` after each `handleMouse`. OSC 8 hyperlinks are not supported.
 
 URL detection (reading the cells, trimming the tail, leaving out input lines) runs in Rust, in `coneko_term::screen::urls`, so a native application gets the same URLs. The undercurl, clicks and the pointer stay in TypeScript.
 

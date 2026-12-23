@@ -3,50 +3,37 @@ import { getMemory } from "./memory.js";
 import { encodeKeyWith, type KeyEncoding, type KeyEvent } from "./key-event.js";
 import {
   checkHostMove,
-  compositionEnd,
-  compositionStart,
-  compositionUpdate,
   createComposition,
   createHostMoveWatcher,
   createKeyHandler,
   detectMacDesktop,
   detectPlatform,
-  INPUT_TEXTAREA_SELECTION_CSS,
-  inputTextareaStyle,
-  keyDown,
-  keyInput,
-  keyPress,
-  keyUp,
   nudgeTextarea,
   placeCompositionElements,
-  resetKeys,
   type Composition,
   type CompositionAnchor,
-  type CompositionViewLike,
   type HostMoveWatcher,
-  type KeyHandler,
   type KeyHandlerHost,
 } from "./input.js";
 import {
-  ANSI_NAMES,
-  DEFAULT_THEME,
-  paletteFromBytes,
-  parseColor,
-  rgbHex,
-} from "./color.js";
-import {
   createCanvasRenderer,
-  pixelSnapOffset,
-  proposeDimensions,
+  proposeDimensions as proposeFit,
   type CanvasRenderer,
   type CellSize,
+  type RenderOptions,
 } from "./renderer.js";
-import { createPalette } from "./renderer/palette.js";
 import {
   createScrollbar,
   resolveScrollbarWidth,
   type Scrollbar,
 } from "./renderer/scrollbar.js";
+import {
+  createScreenElement,
+  snapToPixelGrid,
+  watchFonts,
+  watchPixelRatio,
+  type CanvasShift,
+} from "./terminal/canvas.js";
 import {
   clipboardReadRequestOf,
   clipboardWriteRequestOf,
@@ -78,6 +65,25 @@ import {
   type FileTransferListing,
 } from "./terminal/file-transfer.js";
 import {
+  bindPointer,
+  bindWheel,
+  clampCell,
+  clampedRightHalf,
+  hoverOf,
+  modifierBits,
+  pixelOf,
+  pointerInput as pointerInputOf,
+  pressOf,
+  releasedWithoutUp,
+  urlPressOf,
+  wheelButton,
+  type Hover,
+  type MouseInput,
+  type PointerInput,
+  type Press,
+  type WheelInput,
+} from "./terminal/mouse.js";
+import {
   notificationOf,
   type NotificationSupport,
   type TerminalNotification,
@@ -87,27 +93,12 @@ import {
   type ProgramStatus,
   type ProgramStatusChange,
 } from "./terminal/program-status.js";
+import { rowText, rowView, type RowView } from "./terminal/rows.js";
 import {
-  clampCell,
-  clampedRightHalf,
-  hoverOf,
-  modifierBits,
-  pixelOf,
-  pressOf,
-  releasedWithoutUp,
-  urlPressOf,
-  wheelButton,
-  type Hover,
-  type MouseInput,
-  type Press,
-  type WheelInput,
-} from "./terminal/mouse.js";
-import {
+  bindCopy,
   cellIndex,
   cellSide,
   clickKind,
-  DEFAULT_SELECTION,
-  parseSelectionColor,
   SELECTION_KIND,
   selectionChanged,
   selectionMark,
@@ -116,6 +107,14 @@ import {
   type SelectionMark,
   type SelectionRange,
 } from "./terminal/selection.js";
+import { addInputElements, bindTextarea } from "./terminal/textarea.js";
+import {
+  changedColors,
+  paletteOf,
+  themeColors,
+  type Colors,
+  type Theme,
+} from "./terminal/theme.js";
 import { readUrls, type UrlClick, type VisibleUrl } from "./terminal/urls.js";
 import {
   followScrollback,
@@ -131,50 +130,16 @@ import {
   type Wheel,
 } from "./terminal/viewport.js";
 
-/** セル 1 つが使う `u32` の数。`RowView.cells` の並びは README を参照。 */
-export const CELL_STRIDE = 7;
-
-/** セルの字（並びの 0 番目）にこのビットが立っていたら、残りのビットが `RowView.cluster` の番号。 */
-export const CLUSTER_FLAG = 0x8000_0000;
-
 /** 後始末ができるもの。 */
 export interface Disposable {
   dispose(): void;
 }
 
-/** 色。`#rgb` か `#rrggbb`。 */
-export interface Theme {
-  /** 文字の色（OSC 10 の問い合わせに返す）。 */
-  foreground?: string;
-  /** 背景の色（OSC 11）。 */
-  background?: string;
-  /** カーソルの色（OSC 12）。 */
-  cursor?: string;
-  /** 選択範囲の背景。`#rgb`、`#rgba`、`#rrggbb`、`#rrggbbaa`。字はこの色の下に見えるので、半透明にする。既定は `#ffffff4d`（xterm.js と同じ）。 */
-  selectionBackground?: string;
-  black?: string;
-  red?: string;
-  green?: string;
-  yellow?: string;
-  blue?: string;
-  magenta?: string;
-  cyan?: string;
-  white?: string;
-  brightBlack?: string;
-  brightRed?: string;
-  brightGreen?: string;
-  brightYellow?: string;
-  brightBlue?: string;
-  brightMagenta?: string;
-  brightCyan?: string;
-  brightWhite?: string;
-}
-
-/** `Terminal` を作るときの設定。 */
+/** `createTerminal` に渡す設定。 */
 export interface TerminalOptions {
   /**
    * 画面の `http://`・`https://` の URL に、マウスを乗せている間だけ波線を引くか。既定は true。
-   * false なら引かない。あとから `underlineUrls` で変えられる。
+   * false なら引かない。あとから `setUnderlineUrls` で変えられる。
    */
   underlineUrls?: boolean;
   /** 列の数。既定は 80。 */
@@ -226,463 +191,60 @@ export interface ExtraCursorState {
 }
 
 /**
- * 1 行ぶんのセル。`cells` は WASM のメモリの上の見え方で、次に `readRow` などを呼ぶか
- * 書き込みで画面が変わるまでしか使えない。行を読む呼び出しは、`urlSpans` のように
- * 内部で別の行を読むものも含む（読むたびに同じバッファを上書きする）。セルの並びは `CELL_STRIDE` 個ずつ:
- * 字、幅、前景色、背景色、属性と下線の形、下線の色、複数のセルにまたがる字の印。
- * 複数のセルにまたがる字のセルは、字が 0、幅が 1。印は、下位 16 ビットが `sized` の番号 + 1
- * （0 ならそうではない）、ビット 16 から 23 が四角の左上から右へ何セル目か、ビット 24 から 31 が
- * 下へ何セル目か。
- */
-export interface RowView {
-  /** セルの数。 */
-  readonly length: number;
-  /** `length * CELL_STRIDE` 個の値。 */
-  readonly cells: Uint32Array;
-  /** 次の行へ折り返されているか。 */
-  readonly wrapped: boolean;
-  /** シェルが入力を受けている行（OSC 133 の `A`・`B` から `C`・`D` まで。プロンプトと打っている途中のコマンド）か。シェルが OSC 133 を送らなければ、いつも false。 */
-  readonly input: boolean;
-  /** `CLUSTER_FLAG` つきの字の番号から、書記素を引く。 */
-  cluster(index: number): string;
-  /**
-   * 複数のセルにまたがる字（OSC 66）の四角。番号は、セルの並びの 6 番目の下位 16 ビットから 1 を引いたもの。
-   */
-  sized(index: number): SizedInfo;
-}
-
-/** 複数のセルにまたがる字（kitty の text sizing、OSC 66）の四角。 */
-export interface SizedInfo {
-  /** 字。 */
-  readonly text: string;
-  /** 四角の幅（セルの数）。 */
-  readonly cols: number;
-  /** 大きさ `s`。四角の高さ（セルの数）でもある。 */
-  readonly scale: number;
-  /** 分数の大きさの分子。 */
-  readonly numerator: number;
-  /** 分数の大きさの分母（0 なら分数の大きさは無い）。 */
-  readonly denominator: number;
-  /** 縦の寄せ方（0 上、1 下、2 中央）。分数の大きさのときだけ効く。 */
-  readonly vertical: number;
-  /** 横の寄せ方（0 左、1 右、2 中央）。分数の大きさのときだけ効く。 */
-  readonly horizontal: number;
-}
-
-const DEFAULT_FONT_FAMILY = "monospace";
-const DEFAULT_FONT_SIZE = 15;
-
-/**
- * コアを 1 回呼ぶときの仕事量の予算（`write_budgeted`）。仕事量は、読んだバイト数ではなく、動かした
- * セルや行の数などで数えるので、短いシーケンスで長くかかる入力でも、1 回の呼び出しは短い時間で戻る。
- * 1 回に渡すバイト数もこの値まで（1 バイトは仕事量 1 以上）。値は、`scripts/measure-write.mjs` で
- * 測って決めた: 1 回の呼び出しが、ふつうの入力で 1 ミリ秒より短い。`crates/coneko-term` の
- * `budget_bench` の `BUDGET` と同じ値にしておく。
- */
-const WORK_BUDGET = 16 * 1024;
-/** 続けて処理する時間（ミリ秒）。これを超えたらブラウザーに制御を返す。 */
-const SLICE_MS = 8;
-
-interface WriteJob {
-  bytes: Uint8Array;
-  offset: number;
-  done?: () => void;
-}
-
-const sleep0 = () => new Promise<void>((r) => setTimeout(r, 0));
-
-/**
- * ターミナル。VT のバイト列を `write` で受け、画面の中身を持つ。DOM を使わないので
+ * ターミナル（`createTerminal` が作る）。VT のバイト列を `write` で受け、画面の中身を持つ。DOM を使わないので
  * Node.js でも動く（`open` を呼ぶまで DOM に触らない）。`open` すると Canvas 2D で描く。
- *
- * 使う前に `init()` を呼ぶこと。
+ * 状態を読むものも関数で、呼んだときの値を返す（`t.cols()` など）。
  */
-export class Terminal {
+export interface Terminal {
+  /** 作るときに渡した設定（写し）。 */
   readonly options: Readonly<TerminalOptions>;
-  // 注: `syncColors` が、プログラムが OSC で変えた文字・背景・カーソルの色もここへ書く（「いまの色」）。
-  private resolvedTheme: Required<Omit<Theme, "selectionBackground">> = {
-    ...DEFAULT_THEME,
-  };
-  private renderer?: CanvasRenderer;
-  private scrollbar?: Scrollbar;
-  private focused = false;
-  /** 画面の一番下から何行さかのぼって見ているか。0 なら一番下。 */
-  /** 主画面の表示位置。 */
-  private viewport: Viewport = { offset: 0, scrollback: 0 };
-  private scrollListeners = new Set<(viewportY: number) => void>();
-  private cellSizeListeners = new Set<(size: CellSize) => void>();
-  private wasm: WasmTerminal;
-  private selectionColor = DEFAULT_SELECTION;
-  /** `theme.selectionBackground` で決めた選択範囲の色（プログラムが OSC 21 で変える前の色）。 */
-  private configuredSelection = DEFAULT_SELECTION;
-  /** 描画に使う 256 色の表。テーマを決めたときと、プログラムが OSC 4・104 などで表を変えたときに本体から読む。 */
-  private colorTable: string[] = [];
-  /** プログラムが OSC で決めたカーソルの下の字の色（決めていなければ `undefined`）。`open` の前の変更も、ここに残って最初の描画に入る。 */
-  private cursorTextColor?: string;
-  /** 選択の状態（Rust の `coneko_term::screen::selection::Selection`）。この `Terminal` の表示が 1 つ持つ。 */
-  private selection: WasmSelection;
-  private selectionListeners = new Set<() => void>();
-  private urlUnderline = true;
-  /** いま波線を引いている URL の目印。変わったら描き直す。 */
-  private hoverUnderlineKey?: string;
-  /** 同じ URL がかかる行（通し番号）。 */
-  private hoverUnderlineRows: number[] = [];
-  private urlClickListeners = new Set<(e: UrlClick) => void>();
-  /** マウスが最後にいた位置と、そのときの cmd・Shift。cmd を押して URL の上にいる間、ポインターを指の形にするのに使う。 */
-  private hoverAt?: Hover;
-  /** 前に聞き手に知らせた選択。 */
-  private lastSelection: SelectionMark = selectionMark(undefined, 0);
-  /** 押してから離すまで、マウスのイベントを受け持つもの。 */
-  private press?: Press;
-  /** ホイールの一続きの動きと端数。 */
-  private wheel: Wheel = WHEEL_IDLE;
-
-  /** `dispose` のあとに触ると、分かりやすい例外にする。 */
-  private get core(): WasmTerminal {
-    if (this.disposed) throw new Error("coneko-term: terminal is disposed");
-    return this.wasm;
-  }
-  private queue: WriteJob[] = [];
-  private pumping = false;
-  private disposed = false;
-  private dataListeners = new Set<(data: Uint8Array) => void>();
-  private titleListeners = new Set<(title: string) => void>();
-  private bellListeners = new Set<() => void>();
-  private notificationListeners = new Set<(n: TerminalNotification) => void>();
-  private notificationCloseListeners = new Set<(id: string) => void>();
-  private notificationQueryListeners = new Set<(id: string) => void>();
-  private notificationAliveListeners = new Set<(id: string) => void>();
-  private clipboardWriteListeners = new Set<
-    (r: ClipboardWriteRequest) => void
-  >();
-  private clipboardReadListeners = new Set<
-    (r: ClipboardReadRequest) => void
-  >();
-  private dndListeners = new Set<(e: DndEvent) => void>();
-  private fileTransferListeners = new Set<(e: FileTransferEvent) => void>();
-  private programStatusListeners = new Set<(c: ProgramStatusChange) => void>();
-  private oscHandlers = new Map<number, Set<(data: string) => void>>();
-  private element?: HTMLElement;
-  private cleanups: (() => void)[] = [];
-  private textarea?: HTMLTextAreaElement;
-  private composition?: Composition;
-  private hostMove?: HostMoveWatcher;
-  private hostMoveScheduled = false;
-  private customKeyHandler?: (ev: KeyboardEvent) => boolean;
-  private decoder = new TextDecoder();
-  private encoder = new TextEncoder();
-
-  constructor(options: TerminalOptions = {}) {
-    getMemory();
-    this.options = { ...options };
-    this.urlUnderline = options.underlineUrls ?? true;
-    const cols = Math.max(1, options.cols ?? 80);
-    const rows = Math.max(1, options.rows ?? 24);
-    this.wasm = new WasmTerminal(rows, cols, options.scrollback ?? 1000);
-    this.core.set_cursor_blink(options.cursorBlink ?? false);
-    this.applyTheme(options.theme ?? {});
-    this.selection = new WasmSelection();
-    // 既定の区切り（xterm.js 6.0.0 の `wordSeparator` の既定）は Rust の本体が持つ
-    if (options.wordSeparator !== undefined) {
-      this.selection.set_word_separators(options.wordSeparator);
-    }
-    this.lastSelection = selectionMark(
-      undefined,
-      this.core.scrollback_trimmed(),
-    );
-  }
-
-  private applyTheme(theme: Theme): void {
-    this.selectionColor =
-      theme.selectionBackground === undefined
-        ? DEFAULT_SELECTION
-        : parseSelectionColor(theme.selectionBackground);
-    this.configuredSelection = this.selectionColor;
-    const t = { ...DEFAULT_THEME, ...stripUndefined(theme) };
-    this.resolvedTheme = t;
-    const ansi = new Uint8Array(48);
-    ANSI_NAMES.forEach((name, i) => ansi.set(parseColor(t[name]), i * 3));
-    this.core.set_theme(
-      Uint8Array.from(parseColor(t.foreground)),
-      Uint8Array.from(parseColor(t.background)),
-      Uint8Array.from(parseColor(t.cursor)),
-      ansi,
-    );
-    // 256 色の表は本体がテーマから作る。テーマの設定は描画の色にもう入っているので、「色が変わった」印は消す
-    this.colorTable = paletteFromBytes(this.core.palette());
-    this.core.colors_changed();
-  }
-
-  private get fontFamily(): string {
-    return this.options.fontFamily ?? DEFAULT_FONT_FAMILY;
-  }
-
-  private get fontSize(): number {
-    return this.options.fontSize ?? DEFAULT_FONT_SIZE;
-  }
 
   /** 列の数。 */
-  get cols(): number {
-    return this.core.cols();
-  }
+  cols(): number;
 
   /** 行の数。 */
-  get rows(): number {
-    return this.core.rows();
-  }
+  rows(): number;
 
   /** スクロールバックに入っている行の数。 */
-  get scrollbackLength(): number {
-    return this.core.scrollback_len();
-  }
+  scrollbackLength(): number;
 
   /** カーソルの状態。 */
-  get cursor(): CursorState {
-    const [x, y, visible, blinking, shape] = this.core.cursor();
-    return {
-      x,
-      y,
-      visible: visible === 1,
-      blinking: blinking === 1,
-      shape: (["block", "underline", "bar"] as const)[shape],
-    };
-  }
+  cursor(): CursorState;
 
   /**
    * 追加のカーソル（kitty の multiple cursors protocol）。上の行から、左の列の順。
    * `shape` は、主のカーソルに従うものも、いまの主のカーソルの形にしてある。
    */
-  get extraCursors(): ExtraCursorState[] {
-    const flat = this.core.extra_cursors();
-    const main = this.cursor.shape;
-    const shapes = ["block", "underline", "bar"] as const;
-    const out: ExtraCursorState[] = [];
-    for (let i = 0; i + 2 < flat.length; i += 3) {
-      out.push({ x: flat[i], y: flat[i + 1], shape: shapes[flat[i + 2]] ?? main });
-    }
-    return out;
-  }
+  extraCursors(): ExtraCursorState[];
 
   /** 追加のカーソルの `[x, y, 形]` の並び（描画が使う。形は 3 が主のカーソルに従う）。 */
-  readExtraCursors(): Uint32Array {
-    return this.core.extra_cursors();
-  }
+  readExtraCursors(): Uint32Array;
 
   /** 追加のカーソルの色の語 `[字の色, カーソルの色]`（描画が使う。上位 8 ビットが 0 主のカーソルと同じ、1 パレット、2 RGB、3 反転）。 */
-  readExtraCursorColors(): Uint32Array {
-    return this.core.extra_cursor_colors();
-  }
+  readExtraCursorColors(): Uint32Array;
 
   /** 代替画面にいるか。 */
-  get isAlternateScreen(): boolean {
-    return this.core.is_alt_screen();
-  }
+  isAlternateScreen(): boolean;
 
   /**
    * kitty keyboard protocol のいまのフラグ（アプリが `CSI > u` などで決める）。
    * ビットは 1 disambiguate、2 report event types、4 report alternate keys、
    * 8 report all keys as escape codes、16 report associated text。
    */
-  get keyboardFlags(): number {
-    return this.core.keyboard_flags();
-  }
+  keyboardFlags(): number;
 
   /**
    * データを書く。文字列は UTF-8 にする。データは仕事量で小分けにして処理し、間でブラウザーに
    * 制御を返す。処理は呼んだ順に行い、このデータを処理し終えたら `done` を呼ぶ。
    * `write` から戻った時点では、まだ画面に反映されていない。
    */
-  write(data: string | Uint8Array, done?: () => void): void {
-    if (this.disposed) return;
-    // 非同期に処理するので、呼ぶ側がバッファーを使い回しても壊れないようにコピーする
-    const bytes =
-      typeof data === "string" ? this.encoder.encode(data) : data.slice();
-    this.queue.push({ bytes, offset: 0, done });
-    if (!this.pumping) {
-      this.pumping = true;
-      queueMicrotask(() => void this.pump());
-    }
-  }
-
-  private async pump(): Promise<void> {
-    try {
-      let sliceStart = performance.now();
-      while (!this.disposed && this.queue.length > 0) {
-        const job = this.queue[0];
-        // コアを、仕事量の予算ごとに区切って呼ぶ。データを書き終えるか、時間を使い切るまで続ける。
-        // 読み終えたシーケンスが書く字が残っている間（`write_pending`）は、データを渡し終えていても
-        // 書き終えていない
-        let finished: boolean;
-        do {
-          const end = Math.min(job.offset + WORK_BUDGET, job.bytes.length);
-          job.offset += this.core.write_budgeted(
-            job.bytes.subarray(job.offset, end),
-            WORK_BUDGET,
-          );
-          finished = job.offset >= job.bytes.length && !this.core.write_pending();
-        } while (!finished && performance.now() - sliceStart < SLICE_MS);
-        this.syncViewport();
-        this.syncSelection();
-        this.afterChange();
-        // 聞き手や done の例外で残りの処理を止めない。投げ直して報告する
-        this.guard(() => this.flush());
-        if (this.disposed) break;
-        if (finished) {
-          this.queue.shift();
-          if (job.done) this.guard(job.done);
-        }
-        if (performance.now() - sliceStart >= SLICE_MS && this.queue.length > 0) {
-          await sleep0();
-          sliceStart = performance.now();
-        }
-      }
-    } finally {
-      this.pumping = false;
-    }
-  }
-
-  private guard(f: () => void): void {
-    try {
-      f();
-    } catch (e) {
-      queueMicrotask(() => {
-        throw e;
-      });
-    }
-  }
-
-  /**
-   * プログラムが OSC 4・10・11・12・21 などで色を変えていたら、描画の色の表を作り直す。
-   * 選択範囲の背景は、字が見えるように設定済みの色と同じ透明度（`4d`）にする。
-   */
-  private syncColors(): void {
-    const changed = this.core.colors_changed();
-    if (changed === 0) return;
-    // ビット 1: 256 色の表のほかの色、ビット 2: 256 色の表
-    if (changed & 1) {
-      const b = this.core.colors();
-      const t = this.resolvedTheme;
-      t.foreground = rgbHex(b, 0);
-      t.background = rgbHex(b, 3);
-      t.cursor = rgbHex(b, 6);
-      this.selectionColor =
-        b[13] === 1 ? `${rgbHex(b, 14)}4d` : this.configuredSelection;
-      this.cursorTextColor = b[9] === 1 ? rgbHex(b, 10) : undefined;
-      if (this.element) this.element.style.background = t.background;
-    }
-    if (changed & 2) this.colorTable = paletteFromBytes(this.core.palette());
-    this.renderer?.setOptions(this.renderOptions());
-  }
-
-  /** PTY へ送るバイト列とイベントを、聞き手に渡す。 */
-  private flush(): void {
-    for (;;) {
-      const ev = this.core.next_event();
-      if (!ev) break;
-      try {
-      const data = ev.data;
-      switch (ev.kind) {
-        case 0:
-          for (const l of [...this.bellListeners]) l();
-          break;
-        case 1: {
-          const title = this.decoder.decode(data);
-          for (const l of [...this.titleListeners]) l(title);
-          break;
-        }
-        case 4: {
-          if (this.notificationListeners.size === 0) break;
-          const n = notificationOf(ev);
-          for (const l of [...this.notificationListeners]) l(n);
-          break;
-        }
-        case 5:
-        case 6:
-        case 7: {
-          const id = this.decoder.decode(data);
-          const set =
-            ev.kind === 5
-              ? this.notificationCloseListeners
-              : ev.kind === 6
-                ? this.notificationQueryListeners
-                : this.notificationAliveListeners;
-          for (const l of [...set]) l(id);
-          break;
-        }
-        case 8: {
-          // 頼みに答える聞き手がいなければ、既定の応答（断る・取り消しを認める）を Rust に任せる。
-          // 8 から 11 で同じ。
-          if (this.clipboardWriteListeners.size === 0) {
-            this.core.decline(ev);
-            break;
-          }
-          const request = clipboardWriteRequestOf(ev, this.decoder.decode(data));
-          // 聞き手ごとに別の値を渡す（`items` の配列は共有する）
-          for (const l of [...this.clipboardWriteListeners]) l({ ...request });
-          break;
-        }
-        case 9: {
-          if (this.clipboardReadListeners.size === 0) {
-            this.core.decline(ev);
-            break;
-          }
-          const request = clipboardReadRequestOf(ev, this.decoder.decode(data));
-          for (const l of [...this.clipboardReadListeners]) l(request);
-          break;
-        }
-        case 10: {
-          if (this.dndListeners.size === 0) {
-            this.core.decline(ev);
-            break;
-          }
-          const e = dndEventOf(ev);
-          if (!e) break;
-          for (const l of [...this.dndListeners]) l(e);
-          break;
-        }
-        case 11: {
-          if (this.fileTransferListeners.size === 0) {
-            this.core.decline(ev);
-            break;
-          }
-          const e = fileTransferEventOf(ev);
-          if (!e) break;
-          for (const l of [...this.fileTransferListeners]) l(e);
-          break;
-        }
-        case 12: {
-          const change = programStatusOf(this.decoder.decode(data));
-          for (const l of [...this.programStatusListeners]) l(change);
-          break;
-        }
-        case 3: {
-          const text = this.decoder.decode(data);
-          for (const l of [...(this.oscHandlers.get(ev.ident) ?? [])]) l(text);
-          break;
-        }
-      }
-      } finally {
-        ev.free();
-      }
-    }
-    const out = this.core.take_output();
-    if (out.length > 0) {
-      for (const l of [...this.dataListeners]) l(out);
-    }
-    this.syncColors();
-  }
+  write(data: string | Uint8Array, done?: () => void): void;
 
   /**
    * キーボードやマウスなどの入力を、返事と同じ出口（`onData`）から出す。
    * 文字列は UTF-8 にする。
    */
-  input(data: string | Uint8Array): void {
-    if (this.disposed) return;
-    this.core.queue_output(
-      typeof data === "string" ? this.encoder.encode(data) : data,
-    );
-    this.flush();
-  }
+  input(data: string | Uint8Array): void;
 
   /**
    * キー入力を、端末のいまのモードに応じて PTY へ送るバイト列にする。送りはしない（送るときは
@@ -690,35 +252,14 @@ export class Terminal {
    * （主画面・代替画面）の kitty keyboard protocol のフラグを読んで選ぶ。キー入力は `keyEventFromDom` で
    * DOM のイベントから作れる。IME で確定した字は、キー入力ではないので、字のまま `input` に渡す。
    */
-  encodeKey(event: KeyEvent): KeyEncoding {
-    return encodeKeyWith(this.core, event);
-  }
-
-  /**
-   * ユーザーの入力（キー・変換の確定・貼り付け）を出口から出す。`scrollOnUserInput` が false でなく、
-   * さかのぼって見ていたら、一番下へ戻す。
-   */
-  private sendUserInput(data: string | Uint8Array): void {
-    if (this.disposed || data.length === 0) return;
-    if (this.options.scrollOnUserInput !== false) this.scrollToBottom();
-    this.input(data);
-  }
+  encodeKey(event: KeyEvent): KeyEncoding;
 
   /**
    * 貼り付ける。改行は `\r` にそろえ（xterm.js と同じ）、bracketed paste（2004）が有効なら
    * `ESC [200~` と `ESC [201~` で囲んで、出口から出す。囲むときは、中身にある囲みの印を除く。
    * 変換は Rust 本体（`Terminal::paste`）がする。`paste` イベントも、これを呼ぶ。
    */
-  paste(text: string): void {
-    if (this.disposed) return;
-    if (this.core.paste(this.encoder.encode(text))) {
-      if (this.options.scrollOnUserInput !== false) this.scrollToBottom();
-      // scrollToBottom は onScroll の聞き手をその場で呼ぶ。聞き手が dispose したら、ここで止める。
-      if (this.disposed) return;
-      this.flush();
-    }
-    if (this.textarea) this.textarea.value = "";
-  }
+  paste(text: string): void;
 
   /**
    * キーのイベントを、ターミナルより先に見るハンドラー（xterm.js の `attachCustomKeyEventHandler`）。
@@ -726,35 +267,25 @@ export class Terminal {
    */
   attachCustomKeyEventHandler(
     handler: ((ev: KeyboardEvent) => boolean) | undefined,
-  ): void {
-    this.customKeyHandler = handler;
-  }
+  ): void;
 
   /**
    * PTY へ送るバイト列の出口。問い合わせへの返事（DSR など）と、`input` に渡したものが出る。
    * 渡す `Uint8Array` は聞き手のもの（コピー済み）。
    */
-  onData(listener: (data: Uint8Array) => void): Disposable {
-    return addListener(this.dataListeners, listener);
-  }
+  onData(listener: (data: Uint8Array) => void): Disposable;
 
   /** 題名が変わった（OSC 0、OSC 2）。 */
-  onTitleChange(listener: (title: string) => void): Disposable {
-    return addListener(this.titleListeners, listener);
-  }
+  onTitleChange(listener: (title: string) => void): Disposable;
 
   /** BEL が来た。 */
-  onBell(listener: () => void): Disposable {
-    return addListener(this.bellListeners, listener);
-  }
+  onBell(listener: () => void): Disposable;
 
   /**
    * 通知（kitty の desktop notifications、OSC 99）がそろった。分けて送られた通知は、
    * そろった時点で 1 回だけ呼ぶ。OS の通知を出すのは呼ぶ側。聞き手がいなければ何もしない。
    */
-  onNotification(listener: (n: TerminalNotification) => void): Disposable {
-    return addListener(this.notificationListeners, listener);
-  }
+  onNotification(listener: (n: TerminalNotification) => void): Disposable;
 
   /**
    * プログラムが自分の状態（kitty の Program Status Protocol、OSC 7501）を報告し、記録が変わった、または
@@ -762,145 +293,78 @@ export class Terminal {
    * （OSC 133 の `A`。working・blocked・idle）、窓がフォーカスを得たこととキーを押したこと（done・error）、
    * 記録の数の上限（256）のとき。プロセスの終了は端末の外のことなので、`programStatusProcessExited` で知らせる。
    */
-  onProgramStatus(listener: (c: ProgramStatusChange) => void): Disposable {
-    return addListener(this.programStatusListeners, listener);
-  }
+  onProgramStatus(listener: (c: ProgramStatusChange) => void): Disposable;
 
   /** いま持っている状態の記録。更新が古い順。 */
-  get programStatus(): ProgramStatus[] {
-    const text = this.core.program_status_records();
-    if (text === "") return [];
-    return text
-      .split("\u0001")
-      .map((r) => programStatusOf(r).status)
-      .filter((s): s is ProgramStatus => s !== undefined);
-  }
+  programStatus(): ProgramStatus[];
 
   /** 端末につないだプロセスが終わったことを知らせる。動いている・待っている状態の記録（working・blocked・idle）を消す。 */
-  programStatusProcessExited(): void {
-    this.core.program_status_drop_running();
-    this.flush();
-  }
+  programStatusProcessExited(): void;
 
   /** アプリケーションが通知を閉じるよう求めた（`p=close`）。`id` は `i`。 */
-  onNotificationClose(listener: (id: string) => void): Disposable {
-    return addListener(this.notificationCloseListeners, listener);
-  }
+  onNotificationClose(listener: (id: string) => void): Disposable;
 
   /**
    * アプリケーションが対応を尋ねた（`p=?`）。`replyNotificationQuery` で答える。
    * `id` は `i`（無ければ空文字列）。
    */
-  onNotificationQuery(listener: (id: string) => void): Disposable {
-    return addListener(this.notificationQueryListeners, listener);
-  }
+  onNotificationQuery(listener: (id: string) => void): Disposable;
 
   /**
    * アプリケーションが生きている通知を尋ねた（`p=alive`）。`replyNotificationAlive` で答える。
    */
-  onNotificationAlive(listener: (id: string) => void): Disposable {
-    return addListener(this.notificationAliveListeners, listener);
-  }
+  onNotificationAlive(listener: (id: string) => void): Disposable;
 
   /**
    * 通知が押されたことをアプリケーションへ返す（`onData` から出る）。通知の `actions.report` が
    * 真のときだけ呼ぶ。`button` はボタンを押したときの番号（1 始まり）。`id` が空なら `i=0` で送る（仕様）。
    */
-  notificationActivated(id: string, button?: number): void {
-    if (this.disposed) return;
-    this.core.notification_activated(id, button && button > 0 ? button : 0);
-    this.flush();
-  }
+  notificationActivated(id: string, button?: number): void;
 
   /** 通知が閉じられたことを返す。通知の `reportClose` が真のときだけ呼ぶ。 */
-  notificationClosed(id: string): void {
-    if (this.disposed) return;
-    this.core.notification_closed(id);
-    this.flush();
-  }
+  notificationClosed(id: string): void;
 
   /** `p=?` の問い合わせ（`onNotificationQuery`）に答える。 */
-  replyNotificationQuery(id: string, support: NotificationSupport = {}): void {
-    if (this.disposed) return;
-    this.core.notification_query_reply(
-      id,
-      support.actions ?? ["focus", "report"],
-      support.when ?? ["always", "unfocused", "invisible"],
-      support.payloads ?? ["title", "body", "?", "close", "alive"],
-      Uint8Array.from(support.urgencies ?? [0, 1, 2]),
-      support.closeReport ?? true,
-      support.timeout ?? false,
-      support.sounds ?? [],
-      support.types ?? [],
-    );
-    this.flush();
-  }
+  replyNotificationQuery(id: string, support?: NotificationSupport): void;
 
   /** `p=alive` の問い合わせ（`onNotificationAlive`）に答える。`ids` はまだ生きている通知の `i`。 */
-  replyNotificationAlive(id: string, ids: string[]): void {
-    if (this.disposed) return;
-    this.core.notification_alive_reply(id, ids);
-    this.flush();
-  }
+  replyNotificationAlive(id: string, ids: string[]): void;
 
   /**
    * クリップボードへの書き込み（kitty の clipboard protocol、OSC 5522、または OSC 52）がそろった。分けて
    * 送られたデータは、そろった時点で 1 回だけ呼ぶ。OS のクリップボードに書くかどうかは呼ぶ側が決め、
    * どちらにしても `replyClipboardWrite` で答える。聞き手がいなければ、`EPERM` で答える。
    */
-  onClipboardWrite(listener: (r: ClipboardWriteRequest) => void): Disposable {
-    return addListener(this.clipboardWriteListeners, listener);
-  }
+  onClipboardWrite(listener: (r: ClipboardWriteRequest) => void): Disposable;
 
   /**
    * クリップボードの読み取りの頼み（OSC 5522 の `type=read`、または OSC 52 の `?`）が来た。読ませるかどうかは呼ぶ側が決め、
    * `replyClipboardReadTypes`・`replyClipboardReadData`・`replyClipboardReadError` のどれかで答える。
    * 聞き手がいなければ、`EPERM`（許されない）で答える。
    */
-  onClipboardRead(listener: (r: ClipboardReadRequest) => void): Disposable {
-    return addListener(this.clipboardReadListeners, listener);
-  }
+  onClipboardRead(listener: (r: ClipboardReadRequest) => void): Disposable;
 
   /** 書き込み（`onClipboardWrite`）に答える。`status` の既定は成功（`DONE`）。 */
-  replyClipboardWrite(id: string, status: ClipboardWriteStatus = "DONE"): void {
-    if (this.disposed) return;
-    this.core.clipboard_write_reply(id, status);
-    this.flush();
-  }
+  replyClipboardWrite(id: string, status?: ClipboardWriteStatus): void;
 
   /** 種類の一覧の頼み（`list` が真）に答える。`mimes` が空なら、データの無い OK と DONE だけを返す。 */
-  replyClipboardReadTypes(id: string, mimes: string[]): void {
-    if (this.disposed) return;
-    this.core.clipboard_read_reply_types(id, mimes);
-    this.flush();
-  }
+  replyClipboardReadTypes(id: string, mimes: string[]): void;
 
   /**
    * データの頼みに答える。`items` は、頼まれた種類のうち渡せるもの。空なら、データの無い OK と DONE だけを返す。
    * 4096 バイトごとのパケットに分けて送る。
    */
-  replyClipboardReadData(id: string, items: ClipboardItem[]): void {
-    if (this.disposed) return;
-    for (const item of items) this.core.clipboard_reply_item(item.mime, item.data);
-    this.core.clipboard_read_reply_data(id);
-    this.flush();
-  }
+  replyClipboardReadData(id: string, items: ClipboardItem[]): void;
 
   /** 読み取りの頼みを断る・失敗を知らせる。読ませないなら `EPERM`。 */
-  replyClipboardReadError(id: string, error: ClipboardReadError): void {
-    if (this.disposed) return;
-    this.core.clipboard_read_reply_error(id, error);
-    this.flush();
-  }
+  replyClipboardReadError(id: string, error: ClipboardReadError): void;
 
   /**
    * kitty の drag and drop protocol（OSC 72）のイベントを受ける。種類は `DndEvent` を見ること。
    * OS のドラッグとドロップにつなぐのは呼ぶ側の仕事。聞き手がいないとき、ドロップされたデータの
    * 頼みには `EPERM` で、ドラッグを始める求めにも `EPERM` で答える。
    */
-  onDnd(listener: (e: DndEvent) => void): Disposable {
-    return addListener(this.dndListeners, listener);
-  }
+  onDnd(listener: (e: DndEvent) => void): Disposable;
 
   /**
    * kitty の file transfer protocol（OSC 5113）の、クライアントからの命令を受ける。種類は
@@ -908,9 +372,7 @@ export class Terminal {
    * `replyFileTransfer*`・`refuseFileTransfer` で答える。聞き手がいないとき、`send` と `receive` には
    * `EPERM`（断る）で、`cancel` には `CANCELED` で答える。
    */
-  onFileTransfer(listener: (e: FileTransferEvent) => void): Disposable {
-    return addListener(this.fileTransferListeners, listener);
-  }
+  onFileTransfer(listener: (e: FileTransferEvent) => void): Disposable;
 
   /**
    * 成功の知らせ（`status=OK`）。セッションの始まり（`send`・`receive`）を許すときは `id` だけ。
@@ -919,74 +381,30 @@ export class Terminal {
    */
   replyFileTransferOk(
     id: string,
-    opts: { fileId?: string; size?: number; name?: string } = {},
-  ): void {
-    if (this.disposed) return;
-    this.core.file_transfer_ok(id, opts.fileId ?? "", opts.size, opts.name);
-    this.flush();
-  }
+    opts?: { fileId?: string; size?: number; name?: string },
+  ): void;
 
   /** ファイルを受け付けた（`status=STARTED`）。`rsync` は、署名を送れるとき。 */
-  replyFileTransferStarted(id: string, fileId: string, rsync = false): void {
-    if (this.disposed) return;
-    this.core.file_transfer_started(id, fileId, rsync);
-    this.flush();
-  }
+  replyFileTransferStarted(id: string, fileId: string, rsync?: boolean): void;
 
   /** データを書いた（`status=PROGRESS`）。`written` はここまでに書いたバイト数。 */
-  replyFileTransferProgress(id: string, fileId: string, written: number): void {
-    if (this.disposed) return;
-    this.core.file_transfer_progress(id, fileId, written);
-    this.flush();
-  }
+  replyFileTransferProgress(id: string, fileId: string, written: number): void;
 
   /** エラーで答える。`fileId` を省くと、セッション全体のエラー。 */
   replyFileTransferError(
     id: string,
     error: FileTransferErrorName,
-    opts: { fileId?: string; message?: string } = {},
-  ): void {
-    if (this.disposed) return;
-    this.core.file_transfer_error(
-      id,
-      opts.fileId ?? "",
-      error,
-      opts.message ?? "",
-    );
-    this.flush();
-  }
+    opts?: { fileId?: string; message?: string },
+  ): void;
 
   /** セッションの始まりを断る（`EPERM`）。 */
-  refuseFileTransfer(id: string): void {
-    if (this.disposed) return;
-    this.core.file_transfer_refuse(id);
-    this.flush();
-  }
+  refuseFileTransfer(id: string): void;
 
   /** 取り消し（`cancel`）に答える（`status=CANCELED`）。 */
-  replyFileTransferCanceled(id: string): void {
-    if (this.disposed) return;
-    this.core.file_transfer_canceled(id);
-    this.flush();
-  }
+  replyFileTransferCanceled(id: string): void;
 
   /** 受け取りの一覧に項目を足す。全部並べたら `replyFileTransferOk(id, { name: ホーム })` で終える。 */
-  replyFileTransferListing(id: string, entry: FileTransferListing): void {
-    if (this.disposed) return;
-    this.core.file_transfer_listing(
-      id,
-      entry.requestId,
-      entry.entryId,
-      entry.name,
-      fileTypeCode(entry.fileType),
-      entry.mtime,
-      entry.permissions,
-      entry.size,
-      entry.parent,
-      entry.data,
-    );
-    this.flush();
-  }
+  replyFileTransferListing(id: string, entry: FileTransferListing): void;
 
   /**
    * 受け取るファイルのデータを送る。4096 バイトごとのパケットに分ける。`end` が真なら最後を
@@ -996,30 +414,20 @@ export class Terminal {
     id: string,
     fileId: string,
     data: Uint8Array,
-    end = false,
-  ): void {
-    if (this.disposed) return;
-    this.core.file_transfer_data(id, fileId, data, end);
-    this.flush();
-  }
+    end?: boolean,
+  ): void;
 
   /** プログラムがドロップを受け付けると言っているか。偽の間、`dropMove` などは何もしない。 */
-  get dropAccepting(): boolean {
-    return this.core.drop_accepting();
-  }
+  dropAccepting(): boolean;
 
   /** プログラムが受け付けると言った MIME の種類（空でもよい）。 */
-  get dropAcceptedMimes(): string[] {
-    return this.core.drop_accepted_mimes();
-  }
+  dropAcceptedMimes(): string[];
 
   /**
    * プログラムが渡した機械の ID（ドロップ側）。自分の機械の ID と比べて別の機械なら、
    * `text/uri-list` の答えに `remote: true` を付ける。知らない版の ID は別の機械として扱う。
    */
-  get dropMachineId(): string | null {
-    return this.core.drop_machine_id() ?? null;
-  }
+  dropMachineId(): string | null;
 
   /**
    * ドラッグが窓の上を動いた。`mimes` はドラッグされているものの MIME の種類。MIME の一覧は、
@@ -1028,28 +436,11 @@ export class Terminal {
   dropMove(
     location: DndLocation,
     mimes: string[],
-    allowed: DndOperations = { copy: true, move: true },
-  ): boolean {
-    if (this.disposed) return false;
-    const ok = this.core.drop_move(
-      location.x,
-      location.y,
-      location.pixelX,
-      location.pixelY,
-      mimes,
-      operationBits(allowed),
-    );
-    this.flush();
-    return ok;
-  }
+    allowed?: DndOperations,
+  ): boolean;
 
   /** ドラッグが窓から出た（位置が -1 の移動を送る）。窓の上に無かったときは何もせず、false を返す。 */
-  dropLeave(): boolean {
-    if (this.disposed) return false;
-    const ok = this.core.drop_leave();
-    this.flush();
-    return ok;
-  }
+  dropLeave(): boolean;
 
   /**
    * ドロップされた。`mimes` は落とされたものの MIME の種類で、空ではいけない。`fromThisWindow` は、
@@ -1058,22 +449,9 @@ export class Terminal {
   dropDrop(
     location: DndLocation,
     mimes: string[],
-    allowed: DndOperations = { copy: true, move: true },
-    fromThisWindow = false,
-  ): boolean {
-    if (this.disposed) return false;
-    const ok = this.core.drop_drop(
-      location.x,
-      location.y,
-      location.pixelX,
-      location.pixelY,
-      mimes,
-      operationBits(allowed),
-      fromThisWindow,
-    );
-    this.flush();
-    return ok;
-  }
+    allowed?: DndOperations,
+    fromThisWindow?: boolean,
+  ): boolean;
 
   /**
    * `dropRequest` に、データで答える。データは全部を一度に渡す。4096 バイトのパケットに分け、
@@ -1083,118 +461,53 @@ export class Terminal {
     request: DropRequest,
     form: DropDataForm,
     data: Uint8Array,
-  ): void {
-    if (this.disposed) return;
-    const [kind, a, b] = dropRequestParts(request);
-    const [code, handle, remote] = dropDataFormParts(form);
-    this.core.drop_data_reply(kind, a, b, code, handle, remote, data);
-    this.flush();
-  }
+  ): void;
 
   /** `dropRequest` に、エラーで答える。`error` は POSIX の記号名。 */
   replyDropError(
     request: DropRequest,
     error: DndErrorName,
-    description = "",
-  ): void {
-    if (this.disposed) return;
-    const [kind, a, b] = dropRequestParts(request);
-    this.core.drop_error_reply(kind, a, b, error, description);
-    this.flush();
-  }
+    description?: string,
+  ): void;
 
   /** プログラムがドラッグを始められると言っているか。 */
-  get dragOffersEnabled(): boolean {
-    return this.core.drag_offers_enabled();
-  }
+  dragOffersEnabled(): boolean;
 
   /** プログラムが渡した機械の ID（ドラッグ側）。 */
-  get dragMachineId(): string | null {
-    return this.core.drag_machine_id() ?? null;
-  }
+  dragMachineId(): string | null;
 
   /**
    * ドラッグの身振りを見つけた。プログラムへ位置を送り、続く申し出を 1 回だけ受ける。申し出ていない
    * とき・ドラッグの途中のときは何もせず、false を返す。
    */
-  dragGesture(location: DndLocation): boolean {
-    if (this.disposed) return false;
-    const ok = this.core.drag_gesture(
-      location.x,
-      location.y,
-      location.pixelX,
-      location.pixelY,
-    );
-    this.flush();
-    return ok;
-  }
+  dragGesture(location: DndLocation): boolean;
 
   /** `dragStart` に答える: OS のドラッグが始まった。 */
-  dragStarted(): boolean {
-    if (this.disposed) return false;
-    const ok = this.core.drag_started();
-    this.flush();
-    return ok;
-  }
+  dragStarted(): boolean;
 
   /**
    * `dragStart` に失敗で答える、またはドラッグを止める。すでにユーザーが取り消していたら
    * `EPERM`、画像が大きすぎれば `EFBIG`。ドラッグの状態は捨てる。
    */
-  dragError(error: DndErrorName, description = ""): boolean {
-    if (this.disposed) return false;
-    const ok = this.core.drag_error(error, description);
-    this.flush();
-    return ok;
-  }
+  dragError(error: DndErrorName, description?: string): boolean;
 
   /** ドラッグが受け入れられた。`index` は、相手が欲しがりそうな MIME の種類（0 始まり）。 */
-  dragAccepted(index: number): boolean {
-    if (this.disposed) return false;
-    const ok = this.core.drag_accepted(index);
-    this.flush();
-    return ok;
-  }
+  dragAccepted(index: number): boolean;
 
   /** 相手が行いそうな操作が変わった。null は受け付けない。 */
-  dragAction(operation: DndOperation | null): boolean {
-    if (this.disposed) return false;
-    const ok = this.core.drag_action(operationCode(operation));
-    this.flush();
-    return ok;
-  }
+  dragAction(operation: DndOperation | null): boolean;
 
   /** ドラッグが相手に落とされた。このあと `requestDragData` で、データを頼む。 */
-  dragDropped(): boolean {
-    if (this.disposed) return false;
-    const ok = this.core.drag_dropped();
-    this.flush();
-    return ok;
-  }
+  dragDropped(): boolean;
 
   /** ドラッグが終わった。`canceled` が真ならユーザーが取り消した。ドラッグの状態は捨てる。 */
-  dragFinished(canceled = false): boolean {
-    if (this.disposed) return false;
-    const ok = this.core.drag_finished(canceled);
-    this.flush();
-    return ok;
-  }
+  dragFinished(canceled?: boolean): boolean;
 
   /** MIME の種類 `index`（0 始まり）のデータをプログラムに頼む。答えは `dragData` か `dragDataError`。 */
-  requestDragData(index: number): boolean {
-    if (this.disposed) return false;
-    const ok = this.core.drag_data_request(index);
-    this.flush();
-    return ok;
-  }
+  requestDragData(index: number): boolean;
 
   /** 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目を頼む。答えは `dragEntry`。 */
-  requestDragEntry(index: number): boolean {
-    if (this.disposed) return false;
-    const ok = this.core.drag_entry_request(index);
-    this.flush();
-    return ok;
-  }
+  requestDragEntry(index: number): boolean;
 
   /**
    * OSC の番号 `ident` のハンドラーを登録する（xterm.js の `parser.registerOscHandler` に当たる）。
@@ -1204,46 +517,13 @@ export class Terminal {
   registerOscHandler(
     ident: number,
     handler: (data: string) => void,
-  ): Disposable {
-    let set = this.oscHandlers.get(ident);
-    if (!set) {
-      set = new Set();
-      this.oscHandlers.set(ident, set);
-      this.core.register_osc(ident);
-    }
-    set.add(handler);
-    return {
-      dispose: () => {
-        const s = this.oscHandlers.get(ident);
-        if (!s?.delete(handler) || s.size > 0) return;
-        this.oscHandlers.delete(ident);
-        if (!this.disposed) this.core.unregister_osc(ident);
-      },
-    };
-  }
+  ): Disposable;
 
   /** 初期状態に戻す。書き込み待ちのデータは捨てる（`done` は呼ばない）。 */
-  reset(): void {
-    this.queue.length = 0;
-    this.core.reset();
-    // 初期状態に戻したことは、画面の大きさや種類からは分からないので、ここで消す
-    this.selection.clear();
-    this.syncSelection();
-    this.viewport = { offset: 0, scrollback: this.core.scrollback_len() };
-    this.afterChange();
-  }
+  reset(): void;
 
   /** 大きさを変える。 */
-  resize(cols: number, rows: number): void {
-    this.core.resize(Math.max(1, rows), Math.max(1, cols));
-    // 折り返しの組み直しで行の位置が変わるので、選択は消す。同じ大きさでも消す（Rust の
-    // `Selection::sync` は大きさが変わったときだけ消すので、ここは自分で消す）
-    this.selection.clear();
-    this.syncSelection();
-    this.viewport = resizedViewport(this.viewport, this.core.scrollback_len());
-    this.renderer?.resize();
-    this.afterChange();
-  }
+  resize(cols: number, rows: number): void;
 
   /**
    * 欄（`open` に渡した要素）の大きさに合わせて列と行の数を決め、大きさを変える
@@ -1251,449 +531,60 @@ export class Terminal {
    * 返すのは変えたあとの大きさ。`open` の前や、欄が見えていない（大きさが 0）ときや、
    * フォントの大きさがまだ測れていないときは、何もせず、いまの大きさを返す。
    */
-  fit(): { cols: number; rows: number } {
-    const dims = this.proposeDimensions();
-    if (dims && (dims.cols !== this.cols || dims.rows !== this.rows)) {
-      this.resize(dims.cols, dims.rows);
-    }
-    return { cols: this.cols, rows: this.rows };
-  }
+  fit(): { cols: number; rows: number };
 
   /** `fit()` が使う列と行の数を、変えずに出す。 */
-  proposeDimensions(): { cols: number; rows: number } | undefined {
-    const host = this.host;
-    const cell = this.renderer?.cellSize();
-    if (!host || !cell) return undefined;
-    const style = host.ownerDocument.defaultView?.getComputedStyle(host);
-    const px = (v: string | undefined) => Number.parseFloat(v ?? "") || 0;
-    // canvas は画面の点の境目にそろえるため、右と下へ 1 点未満ずれることがある（snapToPixelGrid）。
-    // ずれても最後の行と列が欠けないよう、点 1 つぶんを残して数える
-    const device = this.renderer?.deviceCellSize();
-    const snap = device && device.width > 0 ? cell.width / device.width : 1;
-    const width =
-      host.clientWidth -
-      px(style?.paddingLeft) -
-      px(style?.paddingRight) -
-      snap;
-    const height =
-      host.clientHeight -
-      px(style?.paddingTop) -
-      px(style?.paddingBottom) -
-      snap;
-    return proposeDimensions({
-      width,
-      height,
-      cellWidth: cell.width,
-      cellHeight: cell.height,
-      scrollbarWidth: this.scrollbarWidth,
-    });
-  }
-
-  /** 使うスクロールバーの幅（CSS ピクセル）。 */
-  private get scrollbarWidth(): number {
-    return resolveScrollbarWidth(this.options);
-  }
+  proposeDimensions(): { cols: number; rows: number } | undefined;
 
   /** フォーカスがあるか（`setFocused` か、要素のフォーカスで決まる）。 */
-  get isFocused(): boolean {
-    return this.focused;
-  }
+  isFocused(): boolean;
 
   /** ウィンドウの代わりに、フォーカスを得た・失ったことを知らせる。 */
-  setFocused(focused: boolean): void {
-    this.focused = focused;
-    this.core.set_focus(focused);
-    this.flush();
-    this.renderer?.touch();
-  }
+  setFocused(focused: boolean): void;
 
   /**
    * 欄の要素に付ける。canvas・スクロールバー・見えない `textarea`（フォーカスを受ける）を持つ要素を作り、
    * Canvas 2D で描き始める。字の幅と高さは、フォントを読み終えてから測り直す。
    * 欄の大きさに合わせるには `fit()` を呼ぶ。
    */
-  open(host: HTMLElement): void {
-    if (this.element) throw new Error("coneko-term: already opened");
-    const doc = host.ownerDocument;
-    const el = doc.createElement("div");
-    el.className = "coneko-term";
-    Object.assign(el.style, {
-      position: "relative",
-      width: "100%",
-      height: "100%",
-      overflow: "hidden",
-      outline: "none",
-      background: this.resolvedTheme.background,
-    });
-    const canvas = doc.createElement("canvas");
-    canvas.className = "coneko-term-screen";
-    Object.assign(canvas.style, { position: "absolute", left: "0", top: "0" });
-    el.appendChild(canvas);
-    this.cleanups.push(() => el.remove());
-    host.appendChild(el);
-    this.element = el;
-    this.host = host;
-    this.syncPointerShape();
-
-    this.scrollbar = createScrollbar(el, {
-      width: this.scrollbarWidth,
-      total: () => this.scrollbackLength + this.rows,
-      rows: () => this.rows,
-      viewportY: () => this.viewportY,
-      scrollToLine: (n) => this.scrollToLine(n),
-      scrollLines: (n) => this.scrollLines(n),
-    });
-    this.cleanups.push(() => this.scrollbar?.dispose());
-
-    const renderer = createCanvasRenderer(canvas, this, this.renderOptions());
-    this.renderer = renderer;
-    this.syncCellSize();
-    renderer.onCellSizeChange((size) => {
-      this.syncCellSize();
-      for (const l of [...this.cellSizeListeners]) l(size);
-    });
-    this.cleanups.push(() => renderer.dispose());
-    this.cleanups.push(
-      this.bindPointer(canvas),
-      this.bindWheel(el, canvas),
-      this.bindCopy(el),
-    );
-    this.setupInput(doc, el);
-    this.afterChange();
-
-    this.cleanups.push(this.watchFonts(doc, renderer));
-    this.cleanups.push(this.watchDevicePixelRatio(doc, renderer));
-  }
-
-  /**
-   * 見えない `textarea` を置いて、キー・変換・貼り付け・フォーカスを受ける。
-   * `textarea` はいつもカーソルの位置に置く。変換中の字は、カーソルの位置に重ねて見せる。
-   */
-  private setupInput(doc: Document, el: HTMLElement): void {
-    const macDesktop = detectMacDesktop();
-    const textarea = createInputTextarea(doc, macDesktop);
-    const { element: viewEl, view } = createCompositionView(
-      doc,
-      this.resolvedTheme.background,
-      this.resolvedTheme.foreground,
-    );
-    el.append(textarea, viewEl);
-    if (macDesktop) {
-      // 欄の要素の中に置くので、Shadow DOM の中で開いたときにも効く
-      const style = doc.createElement("style");
-      style.textContent = INPUT_TEXTAREA_SELECTION_CSS;
-      el.append(style);
-    }
-    const composition = createComposition(
-      textarea,
-      view,
-      (data) => this.sendUserInput(data),
-      () => this.compositionAnchor(),
-      () => ({ family: this.fontFamily, size: this.fontSize }),
-    );
-    this.composition = composition;
-    this.textarea = textarea;
-    // `textarea` が画面の中で動いたら（置いた要素ごと動いたときも、カーソルのセルへ動かしたときも）、
-    // macOS の入力の表示（あ / A）の位置を求め直させる
-    this.hostMove = createHostMoveWatcher(
-      () => {
-        const r = textarea.getBoundingClientRect();
-        return { left: r.left, top: r.top };
-      },
-      () => nudgeTextarea(composition),
-    );
-    checkHostMove(this.hostMove);
-    const keys = createKeyHandler(this.keyHandlerHost(), textarea, composition);
-    this.bindInputEvents(textarea, el, keys, composition);
-  }
-
-  /** `textarea` と変換中の字を置く位置（カーソルのセル）。さかのぼって見ていて、カーソルが見えないときは `undefined`。 */
-  private compositionAnchor(): CompositionAnchor | undefined {
-    const cell = this.renderer?.cellSize();
-    if (!cell || this.viewportOffset !== 0) return undefined;
-    const c = this.cursor;
-    return {
-      left: Math.min(c.x, this.cols - 1) * cell.width,
-      top: c.y * cell.height,
-      cellWidth: cell.width,
-      cellHeight: cell.height,
-    };
-  }
-
-  /** キーの入力が読む、プラットフォームと端末。 */
-  private keyHandlerHost(): KeyHandlerHost {
-    const platform = detectPlatform();
-    return {
-      send: (data) => this.sendUserInput(data),
-      encodeKey: (event) => this.encodeKey(event),
-      keyboardFlags: () => this.keyboardFlags,
-      scrollPages: (n) => this.scrollLines(n * (this.rows - 1)),
-      scrollToBottom: () => {
-        if (this.options.scrollOnUserInput !== false) this.scrollToBottom();
-      },
-      isMac: platform.isMac,
-      isWindows: platform.isWindows,
-      macOptionIsMeta: this.options.macOptionIsMeta ?? false,
-      customKeyHandler: () => this.customKeyHandler,
-    };
-  }
-
-  private bindInputEvents(
-    textarea: HTMLTextAreaElement,
-    el: HTMLElement,
-    keys: KeyHandler,
-    composition: Composition,
-  ): void {
-    const on = <E extends Event>(
-      target: EventTarget,
-      type: string,
-      f: (ev: E) => void,
-      capture = false,
-    ) => {
-      const h = f as EventListener;
-      target.addEventListener(type, h, capture);
-      this.cleanups.push(() => target.removeEventListener(type, h, capture));
-    };
-    on<KeyboardEvent>(textarea, "keydown", (e) => {
-      if (this.hostMove) checkHostMove(this.hostMove);
-      // 修飾キーだけでは、利用者が操作したとは数えない
-      if (!["Shift", "Control", "Alt", "Meta"].includes(e.key)) {
-        this.core.program_status_key_pressed();
-        this.flush();
-      }
-      void keyDown(keys, e);
-    }, true);
-    on<KeyboardEvent>(textarea, "keyup", (e) => {
-      if (this.hostMove) checkHostMove(this.hostMove);
-      keyUp(keys, e);
-    }, true);
-    on<KeyboardEvent>(textarea, "keypress", (e) => void keyPress(keys, e), true);
-    on<InputEvent>(textarea, "input", (e) => void keyInput(keys, e), true);
-    on<CompositionEvent>(textarea, "compositionstart", () =>
-      compositionStart(composition),
-    );
-    on<CompositionEvent>(textarea, "compositionupdate", (e) =>
-      compositionUpdate(composition, e.data),
-    );
-    on<CompositionEvent>(textarea, "compositionend", () =>
-      compositionEnd(composition),
-    );
-    const onPaste = (e: ClipboardEvent) => {
-      e.stopPropagation();
-      e.preventDefault();
-      const text = e.clipboardData?.getData("text/plain");
-      if (text) this.paste(text);
-    };
-    on<ClipboardEvent>(textarea, "paste", onPaste);
-    on<ClipboardEvent>(el, "paste", onPaste);
-    on<FocusEvent>(textarea, "focus", () => {
-      if (this.hostMove) checkHostMove(this.hostMove);
-      this.setFocused(true);
-    });
-    on<FocusEvent>(textarea, "blur", () => {
-      resetKeys(keys);
-      textarea.value = "";
-      this.setFocused(false);
-    });
-    // 欄を押したら、フォーカスは `textarea` へ（押した先に動かさない）。マウスの報告や選択は #10
-    on<MouseEvent>(el, "mousedown", (e) => {
-      if (e.target !== textarea) e.preventDefault();
-      textarea.focus();
-    });
-  }
-
-  /** フォントを読み終えてから測り直す（読む前は代わりのフォントの大きさになる）。戻り値は後始末。 */
-  private watchFonts(doc: Document, renderer: CanvasRenderer): () => void {
-    const fonts = doc.fonts;
-    if (!fonts) return () => {};
-    const remeasure = () => {
-      if (!this.disposed) renderer.measure();
-    };
-    const spec = `${this.fontSize}px ${this.fontFamily}`;
-    void fonts.load(spec).then(remeasure, () => {});
-    void fonts.ready.then(remeasure, () => {});
-    fonts.addEventListener("loadingdone", remeasure);
-    return () => fonts.removeEventListener("loadingdone", remeasure);
-  }
-
-  /**
-   * `devicePixelRatio` が変わったら（別のディスプレイへ動かした、ズームした）測り直す。
-   * あわせて、canvas を画面の点の境目にそろえる（{@link pixelSnapOffset}）。戻り値は後始末。
-   */
-  private watchDevicePixelRatio(
-    doc: Document,
-    renderer: CanvasRenderer,
-  ): () => void {
-    const win = doc.defaultView;
-    if (!win) return () => {};
-    let dpr = win.devicePixelRatio || 1;
-    let stopped = false;
-    // WebKit はページの拡大で DPR が変わっても resolution の change を出さないことがある。
-    // 通知には頼らず、描画前に値を比べる。背景タブでは rAF と一緒に監視も休む。
-    const check = () => {
-      if (stopped || this.disposed) return;
-      const next = win.devicePixelRatio || 1;
-      if (next !== dpr) {
-        dpr = next;
-        renderer.measure();
-        if (stopped || this.disposed) return;
-        // measure は canvas を空にすることがあるので、このフレーム中に描き直す。
-        renderer.render();
-      }
-      this.snapToPixelGrid(dpr);
-      if (!stopped && !this.disposed) frame = win.requestAnimationFrame(check);
-    };
-    let frame = win.requestAnimationFrame(check);
-    return () => {
-      stopped = true;
-      win.cancelAnimationFrame(frame);
-    };
-  }
-
-  /** 直前に canvas をずらした量（CSS ピクセル）。変わったときだけ書く。 */
-  private snapped = { left: 0, top: 0 };
-
-  /**
-   * 欄の要素の左上が画面の点の途中にあれば、canvas を点の境目までずらす。描くフレームごとに呼ぶ
-   * （欄は大きさを変えずに動くこともあるので、大きさの変化だけでは見逃す）。
-   */
-  private snapToPixelGrid(dpr: number): void {
-    const el = this.element;
-    const canvas = this.renderer?.canvas;
-    if (!el || !canvas) return;
-    const r = el.getBoundingClientRect();
-    const left = pixelSnapOffset(r.left, dpr);
-    const top = pixelSnapOffset(r.top, dpr);
-    if (left === this.snapped.left && top === this.snapped.top) return;
-    this.snapped = { left, top };
-    canvas.style.left = `${left}px`;
-    canvas.style.top = `${top}px`;
-  }
-
-  private renderOptions() {
-    const t = this.resolvedTheme;
-    return {
-      fontFamily: this.fontFamily,
-      fontSize: this.fontSize,
-      lineHeight: this.options.lineHeight ?? 1,
-      palette: createPalette(
-        this.colorTable,
-        t.foreground,
-        t.background,
-        t.cursor,
-        this.selectionColor,
-        this.cursorTextColor ?? t.background,
-      ),
-    };
-  }
+  open(host: HTMLElement): void;
 
   /** セルの大きさ（CSS ピクセル）。`open` の前は `undefined`。 */
-  get cellSize(): CellSize | undefined {
-    return this.renderer?.cellSize();
-  }
+  cellSize(): CellSize | undefined;
 
   /** セルの大きさが変わった（フォントを読み終えた、`devicePixelRatio` が変わった）。`fit()` を呼び直す目印に使う。 */
-  onCellSizeChange(listener: (size: CellSize) => void): Disposable {
-    return addListener(this.cellSizeListeners, listener);
-  }
-
-  // ---- 表示位置（viewport）
+  onCellSizeChange(listener: (size: CellSize) => void): Disposable;
 
   /** 実際に使う、さかのぼっている行数。代替画面では常に 0。 */
-  get viewportOffset(): number {
-    return visibleOffset(this.viewport, this.core.is_alt_screen());
-  }
+  viewportOffset(): number;
 
   /** 一番上に見えている行の番号。0 がスクロールバックの一番古い行で、一番下を見ているときは `scrollbackLength`。 */
-  get viewportY(): number {
-    return this.scrollbackLength - this.viewportOffset;
-  }
+  viewportY(): number;
 
   /** 一番下を見ているか（新しい出力に付いていく状態）。 */
-  get isAtBottom(): boolean {
-    return this.viewportOffset === 0;
-  }
+  isAtBottom(): boolean;
 
   /** `n` 行ぶん動かす。負の数で上（古い方）、正の数で下。 */
-  scrollLines(n: number): void {
-    this.setViewOffset(this.viewport.offset - Math.trunc(n));
-  }
+  scrollLines(n: number): void;
 
   /** 一番上に見える行を `line`（0 がスクロールバックの一番古い行）にする。 */
-  scrollToLine(line: number): void {
-    this.setViewOffset(this.scrollbackLength - Math.trunc(line));
-  }
+  scrollToLine(line: number): void;
 
   /** 一番古い行へ。 */
-  scrollToTop(): void {
-    this.setViewOffset(this.scrollbackLength);
-  }
+  scrollToTop(): void;
 
   /** 一番下へ。 */
-  scrollToBottom(): void {
-    this.setViewOffset(0);
-  }
+  scrollToBottom(): void;
 
   /** 表示位置が変わった。引数は新しい `viewportY`。 */
-  onScroll(listener: (viewportY: number) => void): Disposable {
-    return addListener(this.scrollListeners, listener);
-  }
-
-  private setViewOffset(offset: number): void {
-    if (this.disposed) return;
-    const before = this.viewportY;
-    this.viewport = scrollTo(this.viewport, offset, this.scrollbackLength);
-    if (this.viewportY === before) return;
-    this.renderer?.invalidate();
-    this.afterChange();
-    for (const l of [...this.scrollListeners]) this.guard(() => l(this.viewportY));
-  }
-
-  /** 書き込みでスクロールバックが増えたとき、さかのぼって見ているなら同じ内容を見続ける。 */
-  private syncViewport(): void {
-    this.viewport = followScrollback(this.viewport, this.core.scrollback_len());
-  }
-
-  /** 画面の更新のたびにレイアウトを確定させないよう、`textarea` の位置を見るのは描画のフレームに 1 回にする。 */
-  private scheduleHostMoveCheck(): void {
-    if (this.hostMoveScheduled) return;
-    const raf = this.textarea?.ownerDocument.defaultView?.requestAnimationFrame;
-    if (!raf) {
-      if (this.hostMove) checkHostMove(this.hostMove);
-      return;
-    }
-    this.hostMoveScheduled = true;
-    raf.call(this.textarea!.ownerDocument.defaultView, () => {
-      this.hostMoveScheduled = false;
-      if (this.hostMove) checkHostMove(this.hostMove);
-    });
-  }
-
-  /** 描画とスクロールバーに、画面が変わったことを知らせる。 */
-  private afterChange(): void {
-    this.syncPointerShape();
-    // マウスを動かさなくても、スクロールや書き込みでマウスの下の URL は変わる
-    this.syncHoverUnderline();
-    const r = this.renderer;
-    if (!r) return;
-    r.touch();
-    this.scheduleHostMoveCheck();
-    if (this.composition) placeCompositionElements(this.composition, true);
-    // 字の大きさは、スクロールバーがあるときだけ読む（前と同じく、無ければ何も読まない）
-    this.scrollbar?.update(
-      this.rows * r.cellSize().height,
-      !this.core.is_alt_screen(),
-    );
-  }
+  onScroll(listener: (viewportY: number) => void): Disposable;
 
   /**
    * プログラムが OSC 22（kitty の mouse pointer shapes）で決めた、ポインターの形。CSS の `cursor` の値で、
    * 決まっていなければ `undefined`。マウスの報告が有効かどうかには関わらない。
    * `open` した要素の `cursor` には、これが自動で反映される。
    */
-  get pointerShape(): string | undefined {
-    return this.core.pointer_shape() ?? undefined;
-  }
+  pointerShape(): string | undefined;
 
   /**
    * cmd（macOS）/ Windows キーを押しながら、クリックで開ける URL の上にマウスがあるか。
@@ -1701,332 +592,119 @@ export class Terminal {
    * `handleMouse` に渡した最後の位置と修飾キー（`open` した要素なら、キーの押し離しも）で決まる。
    * マウスの報告が有効なときは、クリックが URL にならない（Shift を押したときだけ URL になる）ので、同じ条件にする。
    */
-  get hoveringUrl(): boolean {
-    const h = this.hoverAt;
-    if (!h || !h.meta || this.press) return false;
-    if (this.core.mouse_reporting() && !h.shift) return false;
-    return this.urlAt(h.col, h.row) !== undefined;
-  }
-
-  /** 波線を引く URL が変わったら、描き直す。 */
-  private syncHoverUnderline(): void {
-    if (this.disposed) return;
-    const u = this.underlineUrls ? this.hoveredUrl() : undefined;
-    const s = u?.segments[0];
-    const key = u && s ? `${s.row}:${s.startCol}:${u.url}` : undefined;
-    if (key === this.hoverUnderlineKey) return;
-    const rows = u ? u.segments.map((g) => g.row) : [];
-    const before = this.hoverUnderlineRows;
-    this.hoverUnderlineKey = key;
-    this.hoverUnderlineRows = rows;
-    // 前の URL と新しい URL がかかる行だけを描き直す
-    const ys = new Set<number>();
-    for (const r of [...before, ...rows]) {
-      const y = r - this.viewportY;
-      if (y >= 0 && y < this.rows) ys.add(y);
-    }
-    this.renderer?.invalidateRows(ys);
-  }
-
-  private syncPointerShape(): void {
-    const el = this.element;
-    if (!el || this.disposed) return;
-    const shape = this.hoveringUrl ? "pointer" : (this.pointerShape ?? "");
-    if (el.style.cursor !== shape) el.style.cursor = shape;
-  }
+  hoveringUrl(): boolean;
 
   /** 画面の `y` 行目（表示位置を考えた、いま見えている行）のセル。 */
-  readViewportRow(y: number): RowView {
-    return this.readAbsRow(this.viewportY + y);
-  }
-
-  /** 欄の要素。 */
-  private host?: HTMLElement;
+  readViewportRow(y: number): RowView;
 
   /** `open` で作った要素。`open` の前は `undefined`。 */
-  get hostElement(): HTMLElement | undefined {
-    return this.element;
-  }
+  hostElement(): HTMLElement | undefined;
 
   /** 見えない `textarea` にフォーカスを当てる。`open` の前は何もしない。 */
-  focus(): void {
-    this.textarea?.focus();
-  }
+  focus(): void;
 
   /** フォーカスを外す。`open` の前は何もしない。 */
-  blur(): void {
-    this.textarea?.blur();
-  }
-
-  /** セルの画素の大きさをコアに教える（`c`・`r` が無い画像の置く大きさを決めるのに使う）。 */
-  private syncCellSize(): void {
-    const cell = this.renderer?.deviceCellSize();
-    if (cell) this.core.set_cell_size(cell.width, cell.height);
-  }
+  blur(): void;
 
   /** 画像の配置の並び（描画が使う）。`PLACEMENT_STRIDE` 個ずつ。 */
-  readPlacements(): Float64Array {
-    return this.core.placements();
-  }
+  readPlacements(): Float64Array;
 
   /** 持っている画像の `[ID, 通し番号]` の並び（描画が使う）。 */
-  imageSerials(): Float64Array {
-    return this.core.image_serials();
-  }
+  imageSerials(): Float64Array;
 
   /** 画像の情報 `[通し番号, 形式, 圧縮, 幅, 高さ]`（描画が使う）。画像が無ければ空。 */
-  imageInfo(id: number): Float64Array {
-    return this.core.image_info(id);
-  }
+  imageInfo(id: number): Float64Array;
 
   /** 画像のバイト列（描画が使う）。 */
-  imageData(id: number): Uint8Array {
-    return this.core.image_data(id);
-  }
+  imageData(id: number): Uint8Array;
 
   /** 画像のアニメーションの状態 `[コマの数, いまのコマ, 再生の状態（1 止まる、2 待ちながら回す、3 回す）, いまのコマの表示時間（ミリ秒）, 操作の数]`（描画が使う）。画像が無ければ空。 */
-  animationInfo(id: number): Float64Array {
-    return this.core.animation_info(id);
-  }
+  animationInfo(id: number): Float64Array;
 
   /** いまのコマの表示時間が過ぎたと知らせ、次のコマへ進める（描画が使う）。進んだら `true`。 */
-  animationStep(id: number): boolean {
-    return this.core.animation_step(id);
-  }
+  animationStep(id: number): boolean;
 
   /** コマを作る `index` 番目の操作（描画が使う）。並びは `WasmTerminal.frame_op` の説明を参照。 */
-  frameOp(id: number, index: number): Float64Array {
-    return this.core.frame_op(id, index);
-  }
+  frameOp(id: number, index: number): Float64Array;
 
   /** `frameOp` の「データを置く」操作のバイト列（描画が使う）。 */
-  frameOpData(id: number, index: number): Uint8Array {
-    return this.core.frame_op_data(id, index);
-  }
+  frameOpData(id: number, index: number): Uint8Array;
 
   /** 変わった行（見えている画面の行番号）を返し、「変わった」の印を消す。 */
-  takeDirtyRows(): number[] {
-    return Array.from(this.core.take_dirty_rows());
-  }
+  takeDirtyRows(): number[];
 
   /** 見えている画面の `y` 行目のセル。 */
-  readRow(y: number): RowView {
-    return this.view(this.core.read_row(y));
-  }
+  readRow(y: number): RowView;
 
   /** スクロールバックの `i` 行目（0 が一番古い）のセル。 */
-  readScrollbackRow(i: number): RowView {
-    return this.view(this.core.read_scrollback_row(i));
-  }
+  readScrollbackRow(i: number): RowView;
 
   /** 見えている画面の `y` 行目の字（空のセルは空白）。末尾の空白は残す。 */
-  getRowText(y: number): string {
-    const row = this.readRow(y);
-    let s = "";
-    for (let x = 0; x < row.length; x++) {
-      const cp = row.cells[x * CELL_STRIDE];
-      const width = row.cells[x * CELL_STRIDE + 1];
-      if (width === 0) continue;
-      const mark = row.cells[x * CELL_STRIDE + 6];
-      if (mark & 0xffff) {
-        // 四角の左上だけが字を持つ
-        if (mark >>> 16 === 0) s += row.sized((mark & 0xffff) - 1).text;
-        continue;
-      }
-      if (cp === 0) s += " ";
-      else if (cp & CLUSTER_FLAG) s += row.cluster(cp & ~CLUSTER_FLAG);
-      else s += String.fromCodePoint(cp);
-    }
-    return s;
-  }
-
-  private view(length: number): RowView {
-    const core = this.core;
-    const wrapped = core.row_wrapped();
-    const input = core.row_input();
-    const cells = new Uint32Array(
-      getMemory().buffer,
-      core.cells_ptr() as unknown as number,
-      length * CELL_STRIDE,
-    );
-    return {
-      length,
-      cells,
-      wrapped,
-      input,
-      cluster: (i) => core.cluster(i),
-      sized: (i) => {
-        const [cols, scale, numerator, denominator, vertical, horizontal] =
-          core.sized_info(i);
-        return {
-          text: core.sized_text(i),
-          cols,
-          scale,
-          numerator,
-          denominator,
-          vertical,
-          horizontal,
-        };
-      },
-    };
-  }
-
-  // ---- 選択
+  getRowText(y: number): string;
 
   /** 選択範囲が変わった（広げた、消えた、書き込みで行がずれた）。 */
-  onSelectionChange(listener: () => void): Disposable {
-    return addListener(this.selectionListeners, listener);
-  }
+  onSelectionChange(listener: () => void): Disposable;
 
   /** 選択があるか。 */
-  hasSelection(): boolean {
-    return this.getSelectionRange() !== undefined;
-  }
+  hasSelection(): boolean;
 
   /**
    * 選択範囲。位置は、スクロールバックの一番古い行を 0 とした行と列で、`end` は含まない
    * （代替画面では画面の 0 行目が 0）。選択が無ければ `undefined`。
    */
-  getSelectionRange(): SelectionRange | undefined {
-    return selectionRangeOf(this.selection.range(this.core));
-  }
+  getSelectionRange(): SelectionRange | undefined;
 
   /**
    * 選択した字。折り返しでつながった行は改行を入れずにつなぎ、行末の空のセルは捨てる。
    * 選択が無ければ空文字列。
    */
-  getSelection(): string {
-    return this.selection.text(this.core);
-  }
+  getSelection(): string;
 
   /** 全部（スクロールバックも）を選ぶ。 */
-  selectAll(): void {
-    this.selection.select_all(this.core);
-    this.syncSelection();
-  }
+  selectAll(): void;
 
   /** 選択を消す。 */
-  clearSelection(): void {
-    if (this.disposed) return;
-    this.selection.clear();
-    this.syncSelection();
-  }
+  clearSelection(): void;
 
   /**
    * 選択した字をクリップボードのデータに入れる（`copy` イベントの `clipboardData` を渡す）。
    * 選択が無ければ何もせず `false`。`open` した要素は、自分で `copy` イベントを受けて
    * これを呼ぶ（xterm.js と同じ）ので、ふつうは呼ばなくてよい。
    */
-  copySelection(data: { setData(format: string, data: string): void }): boolean {
-    if (!this.hasSelection()) return false;
-    data.setData("text/plain", this.getSelection());
-    return true;
-  }
-
-  /** 選択範囲が変わっていたら、描き直して、聞き手に知らせる。書き込みのあとにも呼ぶ。 */
-  private syncSelection(): void {
-    if (this.disposed) return;
-    const trimmed = this.core.scrollback_trimmed();
-    // 主画面と代替画面は別の行の並びなので、切り替わっていたら選択は消える
-    this.selection.sync(this.core);
-    const mark = selectionMark(this.getSelectionRange(), trimmed);
-    const changed = selectionChanged(this.lastSelection, mark);
-    this.lastSelection = mark;
-    if (!changed) return;
-    this.renderer?.invalidate();
-    for (const l of [...this.selectionListeners]) this.guard(l);
-  }
+  copySelection(data: { setData(format: string, data: string): void }): boolean;
 
   /** 表示位置を考えた、いま見えている `y` 行目の選択範囲 `[開始の列, 終わりの列)`（描画が使う）。 */
-  selectionSpan(y: number): [number, number] | undefined {
-    return selectionSpanOf(
-      this.selection.columns_in_row(this.core, cellIndex(this.viewportY + y)),
-    );
-  }
-
-  // ---- URL
+  selectionSpan(y: number): [number, number] | undefined;
 
   /**
    * マウスを乗せている URL に波線を引くか。既定は true。マウスを乗せていない URL と、
    * シェルが入力を受けている行（プロンプトとコマンド）の URL には、いつも引かない。
    */
-  get underlineUrls(): boolean {
-    return this.urlUnderline;
-  }
+  underlineUrls(): boolean;
 
-  set underlineUrls(on: boolean) {
-    if (this.underlineUrls === on) return;
-    this.urlUnderline = on;
-    this.renderer?.invalidate();
-  }
-
-  private readAbsRow(i: number): RowView {
-    const sb = this.scrollbackLength;
-    return i < sb ? this.readScrollbackRow(i) : this.readRow(i - sb);
-  }
-
-  /** 見えている画面の `(col, row)` にある URL（区間は通し番号の行で持つ）。無ければ `undefined`。 */
-  private foundUrlAt(col: number, row: number): VisibleUrl | undefined {
-    return readUrls(this.core.url_at(this.viewportY + row, col))[0];
-  }
-
-  private urlAt(col: number, row: number): string | undefined {
-    return this.foundUrlAt(col, row)?.url;
-  }
-
-  /**
-   * マウスを乗せている URL（波線を引く URL）。クリックが URL にならないとき
-   * （マウスの報告が有効で Shift を押していない、ボタンを押して選択などをしている最中）は無い。
-   */
-  private hoveredUrl(): VisibleUrl | undefined {
-    const h = this.hoverAt;
-    if (!h || this.press) return undefined;
-    if (this.core.mouse_reporting() && !h.shift) return undefined;
-    return this.foundUrlAt(h.col, h.row);
-  }
+  /** マウスを乗せている URL に波線を引くかを変える（`underlineUrls`）。 */
+  setUnderlineUrls(on: boolean): void;
 
   /**
    * いま見えている画面の URL と位置の一覧。`http://` と `https://` で始まるものだけ。
    * 折り返した URL は 1 つにまとめ、行ごとの区間（`segments`）に分ける。
    */
-  getVisibleUrls(): VisibleUrl[] {
-    const base = this.viewportY;
-    return readUrls(this.core.urls_in_rows(base, base + this.rows)).map((u) => ({
-      url: u.url,
-      segments: u.segments.map((s) => ({ ...s, row: s.row - base })),
-    }));
-  }
+  getVisibleUrls(): VisibleUrl[];
 
   /**
    * URL の上で左ボタンを押して、動かさずに離したときに知らせる。URL と、押していた修飾キーを渡す。
    * URL を開く処理はしない（聞き手がする）。マウスの報告が有効でも、Shift を押していれば届く。
    */
-  onUrlClick(listener: (e: UrlClick) => void): Disposable {
-    return addListener(this.urlClickListeners, listener);
-  }
+  onUrlClick(listener: (e: UrlClick) => void): Disposable;
 
   /**
    * 描画が使う。見えている `y` 行目の波線の区間 `[開始の列, 終わりの列)`。
    * マウスを乗せている URL だけ（折り返した URL は、どの行に乗せても全体）。
    */
-  urlSpans(y: number): [number, number][] {
-    if (!this.underlineUrls || !this.hoverAt) return [];
-    const u = this.hoveredUrl();
-    if (!u) return [];
-    const abs = this.viewportY + y;
-    const out: [number, number][] = [];
-    for (const s of u.segments) {
-      if (s.row === abs) out.push([s.startCol, s.endCol]);
-    }
-    return out;
-  }
-
-  // ---- マウス
+  urlSpans(y: number): [number, number][];
 
   /** マウスの報告が有効か（アプリが `CSI ? 1000 h` などで頼んだ）。 */
-  get mouseReporting(): boolean {
-    return this.core.mouse_reporting();
-  }
+  mouseReporting(): boolean;
 
   /**
    * ポインターのイベントを渡す。`open` した要素は、自分で DOM のイベントを受けて、これを呼ぶ。
@@ -2040,123 +718,7 @@ export class Terminal {
    * 押してから離すまでは、押したときに決めた側が受け持つ。受け持った（ブラウザーの既定の動きを
    * 止めてよい）ときは `true`。`move` の `buttons` で押したボタンが離れていれば、そこで離したことにする。
    */
-  handleMouse(ev: MouseInput): boolean {
-    if (this.disposed) return false;
-    this.hoverAt = hoverOf(ev, this.cols, this.rows);
-    try {
-      return this.dispatchMouse(ev);
-    } finally {
-      this.syncPointerShape();
-      this.syncHoverUnderline();
-    }
-  }
-
-  private dispatchMouse(ev: MouseInput): boolean {
-    const col = clampCell(ev.col, this.cols);
-    const row = clampCell(ev.row, this.rows);
-    const rightHalf = clampedRightHalf(ev, this.cols);
-    const shift = ev.shiftKey === true;
-    const report = (button: number, action: number): boolean =>
-      this.core.report_mouse(
-        button,
-        action,
-        col,
-        row,
-        pixelOf(ev.x),
-        pixelOf(ev.y),
-        modifierBits(shift, ev),
-      );
-    const flushReport = (sent: boolean) => {
-      if (sent) this.flush();
-    };
-
-    if (ev.type === "down") {
-      if (this.press) return true;
-      const press = pressOf(ev, this.core.mouse_reporting());
-      if (!press) return false;
-      this.press = press;
-      if (press.owner === "report") {
-        flushReport(report(press.button, 0));
-        return true;
-      }
-      const url = (ev.clickCount ?? 1) > 1 ? undefined : this.urlAt(col, row);
-      if (url !== undefined) {
-        this.press = { owner: "select", url: urlPressOf(col, row, url, ev) };
-      }
-      const atRow = cellIndex(this.viewportY + row);
-      const atCol = cellIndex(col);
-      const side = cellSide(rightHalf);
-      if (shift && this.hasSelection()) {
-        this.selection.extend_to(this.core, atRow, atCol, side);
-      } else {
-        this.selection.start(
-          this.core,
-          SELECTION_KIND[clickKind(ev.clickCount)],
-          atRow,
-          atCol,
-          side,
-        );
-      }
-      this.syncSelection();
-      return true;
-    }
-
-    if (ev.type === "leave") {
-      // 押している間は、窓の外へ出てもボタンの報告が続くので、出たことは報告しない
-      if (!this.press) flushReport(this.core.report_mouse_leave());
-      return false;
-    }
-
-    if (ev.type === "move") {
-      const press = this.press;
-      // 離したイベントが届かなかった（右クリックのメニューが取った、など）。ここで離したことにする。
-      // URL を押していても、離した所はわからないので開かない
-      if (press && releasedWithoutUp(press, ev)) {
-        if (press.owner === "select") this.press = { owner: "select" };
-        return this.dispatchMouse({ ...ev, type: "up" });
-      }
-      if (press?.owner === "report") {
-        flushReport(report(press.button, 2));
-        return true;
-      }
-      if (press?.owner === "select") {
-        this.selection.extend(
-          this.core,
-          cellIndex(this.viewportY + row),
-          cellIndex(col),
-          cellSide(rightHalf),
-        );
-        // ドラッグで選んだら URL のクリックではない（同じセルの中で 1 字を選んだときも）
-        if (this.hasSelection()) this.press = { owner: "select" };
-        this.syncSelection();
-        return true;
-      }
-      if (this.core.mouse_reporting() && !shift) {
-        flushReport(report(3, 2));
-        return true;
-      }
-      return false;
-    }
-
-    // up
-    const press = this.press;
-    if (!press) return false;
-    this.press = undefined;
-    if (press.owner === "report") {
-      flushReport(report(press.button, 1));
-      return true;
-    }
-    const down = press.url;
-    if (
-      down &&
-      down.col === col &&
-      down.row === row &&
-      this.urlAt(col, row) === down.click.url
-    ) {
-      for (const l of [...this.urlClickListeners]) this.guard(() => l(down.click));
-    }
-    return true;
-  }
+  handleMouse(ev: MouseInput): boolean;
 
   /**
    * ホイールのイベントを渡す。`open` した要素は、自分で DOM のイベントを受けて、これを呼ぶ。
@@ -2181,267 +743,435 @@ export class Terminal {
    * {@link WHEEL_SWITCH_RATIO} 倍より大きいイベントが {@link WHEEL_SWITCH_COUNT} 回続けて来たら、軸を切り替える
    * （横から間を空けず縦へ動かしたとき、固定が外れないままになるのを防ぐ）。
    */
-  handleWheel(ev: WheelInput): boolean {
-    if (this.disposed) return false;
-    const dx = ev.deltaX ?? 0;
-    if (ev.deltaY === 0 && dx === 0) return false;
-    const wheel = wheelAxis(
-      this.wheel,
-      dx,
-      ev.deltaY,
-      ev.time ?? performance.now(),
-    );
-    this.wheel = wheel;
-    const axis = wheel.gesture.axis;
-    if (axis === "y" && ev.deltaY === 0) return false;
-    const button = wheelButton(axis, dx, ev.deltaY);
-    // 行（列）の数を数える前に扱いを聞く。扱わない操作で端数を持ち越さないため。
-    const action = this.core.wheel_action(button, ev.shiftKey === true);
-    if (action === WHEEL_NONE) return false;
-    if (action === WHEEL_SCROLLBACK) {
-      const lines = ev.shiftKey ? 0 : this.wheelLines(ev);
-      if (this.scrollbackLength === 0) return false;
-      if (lines !== 0) this.scrollLines(lines);
-      return true;
-    }
-    // 報告は Shift つきでもするので、Shift は数に影響させない。
-    const n = Math.abs(axis === "x" ? this.wheelCols(ev, dx) : this.wheelLines(ev));
-    const col = clampCell(ev.col ?? 0, this.cols);
-    const row = clampCell(ev.row ?? 0, this.rows);
-    const mods = modifierBits(Boolean(ev.shiftKey), ev);
-    const done = this.core.report_wheel(
-      button,
-      n,
-      col,
-      row,
-      pixelOf(ev.x),
-      pixelOf(ev.y),
-      mods,
-    );
-    this.flush();
-    return done !== WHEEL_NONE;
-  }
-
-  /** 横のホイールが動かす列の数（左が負）。`wheelLines` と同じ式で、セルの幅を使う。 */
-  private wheelCols(ev: WheelInput, dx: number): number {
-    const r = wheelSteps(
-      this.wheel.partialX,
-      dx,
-      ev.deltaMode,
-      this.renderer?.cellSize().width,
-      this.cols,
-    );
-    this.wheel = { ...this.wheel, partialX: r.partial };
-    return r.steps;
-  }
-
-  /** ホイールが動かす行の数（上が負）。Shift は見ない（呼ぶ側が決める）。 */
-  private wheelLines(ev: WheelInput): number {
-    const r = wheelSteps(
-      this.wheel.partialY,
-      ev.deltaY,
-      ev.deltaMode,
-      this.renderer?.cellSize().height,
-      this.rows,
-    );
-    this.wheel = { ...this.wheel, partialY: r.partial };
-    return r.steps;
-  }
-
-  /** DOM のマウスのイベントを `MouseInput` にする。 */
-  private pointerInput(
-    canvas: HTMLCanvasElement,
-    e: MouseEvent,
-    type: MouseInput["type"],
-  ): MouseInput & { outside: -1 | 0 | 1 } {
-    const rect = canvas.getBoundingClientRect();
-    const cell = this.renderer?.cellSize() ?? { width: 1, height: 1 };
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const col = Math.floor(x / cell.width);
-    return {
-      type,
-      button: e.button,
-      col,
-      row: Math.floor(y / cell.height),
-      x,
-      y,
-      rightHalf: x - col * cell.width >= cell.width / 2,
-      shiftKey: e.shiftKey,
-      altKey: e.altKey,
-      ctrlKey: e.ctrlKey,
-      metaKey: e.metaKey,
-      clickCount: e.detail,
-      buttons: e.buttons,
-      outside: y < 0 ? -1 : y >= this.rows * cell.height ? 1 : 0,
-    };
-  }
-
-  /** 選択中に画面の外へ出たとき、その向きにスクロールし続ける。`move` を渡し続け、`stop` で止める。 */
-  private autoScroller(canvas: HTMLCanvasElement): {
-    move(e: MouseEvent): void;
-    stop(): void;
-  } {
-    let timer: ReturnType<typeof setInterval> | undefined;
-    let last: MouseEvent | undefined;
-    const stop = () => {
-      if (timer !== undefined) clearInterval(timer);
-      timer = undefined;
-    };
-    return {
-      stop,
-      move: (e) => {
-        last = e;
-        const outside = this.pointerInput(canvas, e, "move").outside;
-        if (this.press?.owner !== "select" || outside === 0) return stop();
-        timer ??= setInterval(() => {
-          const i = last && this.pointerInput(canvas, last, "move");
-          if (!i || this.press?.owner !== "select" || i.outside === 0) return stop();
-          this.scrollLines(i.outside);
-          this.handleMouse(i);
-        }, 50);
-      },
-    };
-  }
-
-  private setHoverModifiers(meta: boolean, shift: boolean): void {
-    const h = this.hoverAt;
-    if (!h || this.disposed || (h.meta === meta && h.shift === shift)) return;
-    this.hoverAt = { ...h, meta, shift };
-    this.syncPointerShape();
-    this.syncHoverUnderline();
-  }
-
-  /** 押す・動かす・離すを受ける。戻り値は後始末。 */
-  private bindPointer(canvas: HTMLCanvasElement): () => void {
-    const doc = canvas.ownerDocument;
-    const auto = this.autoScroller(canvas);
-    const detach = () => {
-      auto.stop();
-      doc.removeEventListener("mousemove", onMove);
-      doc.removeEventListener("mouseup", onUp);
-    };
-    const onMove = (e: MouseEvent) => {
-      this.handleMouse(this.pointerInput(canvas, e, "move"));
-      // ボタンがもう離れていて、handleMouse が離したことにした
-      if (!this.press) return detach();
-      auto.move(e);
-    };
-    const onUp = (e: MouseEvent) => {
-      detach();
-      this.handleMouse(this.pointerInput(canvas, e, "up"));
-    };
-    const onDown = (e: MouseEvent) => {
-      if (this.handleMouse(this.pointerInput(canvas, e, "down"))) {
-        // ブラウザーの既定の選択やドラッグを止め、代わりにフォーカスを当てる
-        e.preventDefault();
-        this.focus();
-        doc.addEventListener("mousemove", onMove);
-        doc.addEventListener("mouseup", onUp);
-      }
-    };
-    // ボタンを押していない動きは、canvas の上のものだけ報告する
-    const onHover = (e: MouseEvent) => {
-      if (!this.press) this.handleMouse(this.pointerInput(canvas, e, "move"));
-    };
-    canvas.addEventListener("mousedown", onDown);
-    canvas.addEventListener("mousemove", onHover);
-    // 窓から出たことは、kitty の拡張（ピクセル単位の SGR）で報告する
-    const onLeave = (e: MouseEvent) => {
-      this.handleMouse(this.pointerInput(canvas, e, "leave"));
-    };
-    canvas.addEventListener("mouseleave", onLeave);
-    // マウスを動かさずに cmd を押したり離したりしても、ポインターの形を変える
-    const onKey = (e: KeyboardEvent) => this.setHoverModifiers(e.metaKey, e.shiftKey);
-    const onBlur = () => this.setHoverModifiers(false, false);
-    doc.addEventListener("keydown", onKey);
-    doc.addEventListener("keyup", onKey);
-    doc.defaultView?.addEventListener("blur", onBlur);
-    return () => {
-      auto.stop();
-      doc.removeEventListener("keydown", onKey);
-      doc.removeEventListener("keyup", onKey);
-      doc.defaultView?.removeEventListener("blur", onBlur);
-      canvas.removeEventListener("mousedown", onDown);
-      canvas.removeEventListener("mousemove", onHover);
-      canvas.removeEventListener("mouseleave", onLeave);
-      doc.removeEventListener("mousemove", onMove);
-      doc.removeEventListener("mouseup", onUp);
-    };
-  }
-
-  /** ホイールを受ける。戻り値は後始末。 */
-  private bindWheel(el: HTMLElement, canvas: HTMLCanvasElement): () => void {
-    const onWheel = (e: WheelEvent) => {
-      const i = this.pointerInput(canvas, e, "move");
-      const consumed = this.handleWheel({
-        deltaY: e.deltaY,
-        deltaX: e.deltaX,
-        time: e.timeStamp,
-        deltaMode: e.deltaMode,
-        col: i.col,
-        row: i.row,
-        x: i.x,
-        y: i.y,
-        shiftKey: e.shiftKey,
-        altKey: e.altKey,
-        ctrlKey: e.ctrlKey,
-      });
-      if (consumed) e.preventDefault();
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }
-
-  /**
-   * `copy` を受ける。ブラウザーは `copy` を、編集できる要素か選択の始点か `body` に送り、
-   * 欄の要素には送らないことがあるので、document で受けて、フォーカスが欄の中にあるときだけ扱う
-   * （別の入力欄でのコピーは邪魔しない）。戻り値は後始末。
-   */
-  private bindCopy(el: HTMLElement): () => void {
-    const doc = el.ownerDocument;
-    const onCopy = (e: ClipboardEvent) => {
-      const active = doc.activeElement;
-      if (!active || !el.contains(active)) return;
-      if (e.clipboardData && this.copySelection(e.clipboardData)) {
-        e.preventDefault();
-      }
-    };
-    doc.addEventListener("copy", onCopy);
-    return () => doc.removeEventListener("copy", onCopy);
-  }
+  handleWheel(ev: WheelInput): boolean;
 
   /** 後始末をする。書き込み待ちのデータは捨てる（`done` は呼ばない）。 */
-  dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    this.queue.length = 0;
-    for (const c of this.cleanups) c();
-    this.cleanups.length = 0;
-    this.element = undefined;
-    this.textarea = undefined;
-    this.composition = undefined;
-    this.hostMove = undefined;
-    this.host = undefined;
-    this.renderer = undefined;
-    this.scrollbar = undefined;
-    this.scrollListeners.clear();
-    this.selectionListeners.clear();
-    this.urlClickListeners.clear();
-    this.cellSizeListeners.clear();
-    this.dataListeners.clear();
-    this.titleListeners.clear();
-    this.bellListeners.clear();
-    this.notificationListeners.clear();
-    this.notificationCloseListeners.clear();
-    this.notificationQueryListeners.clear();
-    this.notificationAliveListeners.clear();
-    this.dndListeners.clear();
-    this.fileTransferListeners.clear();
-    this.oscHandlers.clear();
-    this.selection.free();
-    this.wasm.free();
+  dispose(): void;
+}
+
+const DEFAULT_FONT_FAMILY = "monospace";
+const DEFAULT_FONT_SIZE = 15;
+
+/**
+ * コアを 1 回呼ぶときの仕事量の予算（`write_budgeted`）。仕事量は、読んだバイト数ではなく、動かした
+ * セルや行の数などで数えるので、短いシーケンスで長くかかる入力でも、1 回の呼び出しは短い時間で戻る。
+ * 1 回に渡すバイト数もこの値まで（1 バイトは仕事量 1 以上）。値は、`scripts/measure-write.mjs` で
+ * 測って決めた: 1 回の呼び出しが、ふつうの入力で 1 ミリ秒より短い。`crates/coneko-term` の
+ * `budget_bench` の `BUDGET` と同じ値にしておく。
+ */
+const WORK_BUDGET = 16 * 1024;
+/** 続けて処理する時間（ミリ秒）。これを超えたらブラウザーに制御を返す。 */
+const SLICE_MS = 8;
+
+interface WriteJob {
+  bytes: Uint8Array;
+  offset: number;
+  done?: () => void;
+}
+
+const sleep0 = () => new Promise<void>((r) => setTimeout(r, 0));
+
+const decoder = new TextDecoder();
+const encoder = new TextEncoder();
+
+/** 聞き手の集まり。`on*` で足し、返した `Disposable` で外す。 */
+interface Listeners {
+  data: Set<(data: Uint8Array) => void>;
+  title: Set<(title: string) => void>;
+  bell: Set<() => void>;
+  notification: Set<(n: TerminalNotification) => void>;
+  notificationClose: Set<(id: string) => void>;
+  notificationQuery: Set<(id: string) => void>;
+  notificationAlive: Set<(id: string) => void>;
+  clipboardWrite: Set<(r: ClipboardWriteRequest) => void>;
+  clipboardRead: Set<(r: ClipboardReadRequest) => void>;
+  dnd: Set<(e: DndEvent) => void>;
+  fileTransfer: Set<(e: FileTransferEvent) => void>;
+  programStatus: Set<(c: ProgramStatusChange) => void>;
+  scroll: Set<(viewportY: number) => void>;
+  cellSize: Set<(size: CellSize) => void>;
+  selection: Set<() => void>;
+  urlClick: Set<(e: UrlClick) => void>;
+}
+
+/**
+ * `createTerminal` が作ったターミナルの状態。ターミナルの関数は、どれもこれを読み書きする。
+ * 公開しない（テストは `stateOf` で読む）。
+ */
+export interface TerminalState {
+  readonly options: Readonly<TerminalOptions>;
+  /** 本体。`dispose` のあとは `core` で触らない。 */
+  readonly wasm: WasmTerminal;
+  /** 選択の状態（Rust の `coneko_term::screen::selection::Selection`）。このターミナルの表示が 1 つ持つ。 */
+  readonly selection: WasmSelection;
+  readonly listeners: Listeners;
+  /** 番号ごとの OSC のハンドラー（`registerOscHandler`）。 */
+  readonly oscHandlers: Map<number, Set<(data: string) => void>>;
+  /** 書き込み待ちのデータ。 */
+  readonly queue: WriteJob[];
+  /** 後始末（`open` で足す）。 */
+  readonly cleanups: (() => void)[];
+  /** 書き込み待ちのデータを処理している間か。 */
+  pumping: boolean;
+  disposed: boolean;
+  /** いまの色。プログラムが OSC で変えた色も入る。 */
+  colors: Colors;
+  focused: boolean;
+  /** 主画面の表示位置。 */
+  viewport: Viewport;
+  /** ホイールの一続きの動きと端数。 */
+  wheel: Wheel;
+  /** 押してから離すまで、マウスのイベントを受け持つもの。 */
+  press?: Press;
+  /** マウスが最後にいた位置と、そのときの cmd・Shift。cmd を押して URL の上にいる間、ポインターを指の形にするのに使う。 */
+  hoverAt?: Hover;
+  /** 前に聞き手に知らせた選択。 */
+  lastSelection: SelectionMark;
+  /** マウスを乗せている URL に波線を引くか（`underlineUrls`）。 */
+  urlUnderline: boolean;
+  /** いま波線を引いている URL の目印。変わったら描き直す。 */
+  hoverUnderlineKey?: string;
+  /** 同じ URL がかかる行（通し番号）。 */
+  hoverUnderlineRows: number[];
+  customKeyHandler?: (ev: KeyboardEvent) => boolean;
+  /** 欄の要素（`open` に渡したもの）。 */
+  host?: HTMLElement;
+  /** `open` で作った要素。 */
+  element?: HTMLElement;
+  renderer?: CanvasRenderer;
+  scrollbar?: Scrollbar;
+  textarea?: HTMLTextAreaElement;
+  composition?: Composition;
+  hostMove?: HostMoveWatcher;
+  hostMoveScheduled: boolean;
+  /** 直前に canvas をずらした量（CSS ピクセル）。変わったときだけ書く。 */
+  snapped: CanvasShift;
+}
+
+/** 作ったターミナルの状態。テストが中を読むのに使う。 */
+const states = new WeakMap<Terminal, TerminalState>();
+
+/** `createTerminal` で作ったターミナルの状態（テストが使う。公開しない）。 */
+export function stateOf(t: Terminal): TerminalState {
+  const s = states.get(t);
+  if (!s) throw new Error("coneko-term: not a terminal made by createTerminal");
+  return s;
+}
+
+/**
+ * ターミナルを作る。VT のバイト列を `write` で受け、画面の中身を持つ。DOM を使わないので
+ * Node.js でも動く（`open` を呼ぶまで DOM に触らない）。`open` すると Canvas 2D で描く。
+ *
+ * 使う前に `init()` を呼ぶこと。
+ */
+export function createTerminal(options: TerminalOptions = {}): Terminal {
+  const s = createState(options);
+  const t: Terminal = {
+    options: s.options,
+    cols: () => cols(s),
+    rows: () => rows(s),
+    scrollbackLength: () => scrollbackLength(s),
+    cursor: () => cursor(s),
+    extraCursors: () => extraCursors(s),
+    readExtraCursors: () => core(s).extra_cursors(),
+    readExtraCursorColors: () => core(s).extra_cursor_colors(),
+    isAlternateScreen: () => core(s).is_alt_screen(),
+    keyboardFlags: () => core(s).keyboard_flags(),
+    write: (data, done) => write(s, data, done),
+    input: (data) => input(s, data),
+    encodeKey: (event) => encodeKeyWith(core(s), event),
+    paste: (text) => paste(s, text),
+    attachCustomKeyEventHandler: (handler) => {
+      s.customKeyHandler = handler;
+    },
+    onData: (l) => addListener(s.listeners.data, l),
+    onTitleChange: (l) => addListener(s.listeners.title, l),
+    onBell: (l) => addListener(s.listeners.bell, l),
+    onNotification: (l) => addListener(s.listeners.notification, l),
+    onProgramStatus: (l) => addListener(s.listeners.programStatus, l),
+    programStatus: () => programStatus(s),
+    programStatusProcessExited: () => {
+      core(s).program_status_drop_running();
+      flush(s);
+    },
+    onNotificationClose: (l) => addListener(s.listeners.notificationClose, l),
+    onNotificationQuery: (l) => addListener(s.listeners.notificationQuery, l),
+    onNotificationAlive: (l) => addListener(s.listeners.notificationAlive, l),
+    notificationActivated: (id, button) =>
+      answer(s, (c) =>
+        c.notification_activated(id, button && button > 0 ? button : 0),
+      ),
+    notificationClosed: (id) => answer(s, (c) => c.notification_closed(id)),
+    replyNotificationQuery: (id, support = {}) =>
+      answer(s, (c) => replyNotificationQuery(c, id, support)),
+    replyNotificationAlive: (id, ids) =>
+      answer(s, (c) => c.notification_alive_reply(id, ids)),
+    onClipboardWrite: (l) => addListener(s.listeners.clipboardWrite, l),
+    onClipboardRead: (l) => addListener(s.listeners.clipboardRead, l),
+    replyClipboardWrite: (id, status = "DONE") =>
+      answer(s, (c) => c.clipboard_write_reply(id, status)),
+    replyClipboardReadTypes: (id, mimes) =>
+      answer(s, (c) => c.clipboard_read_reply_types(id, mimes)),
+    replyClipboardReadData: (id, items) =>
+      answer(s, (c) => {
+        for (const item of items) c.clipboard_reply_item(item.mime, item.data);
+        c.clipboard_read_reply_data(id);
+      }),
+    replyClipboardReadError: (id, error) =>
+      answer(s, (c) => c.clipboard_read_reply_error(id, error)),
+    onDnd: (l) => addListener(s.listeners.dnd, l),
+    onFileTransfer: (l) => addListener(s.listeners.fileTransfer, l),
+    replyFileTransferOk: (id, opts = {}) =>
+      answer(s, (c) =>
+        c.file_transfer_ok(id, opts.fileId ?? "", opts.size, opts.name),
+      ),
+    replyFileTransferStarted: (id, fileId, rsync = false) =>
+      answer(s, (c) => c.file_transfer_started(id, fileId, rsync)),
+    replyFileTransferProgress: (id, fileId, written) =>
+      answer(s, (c) => c.file_transfer_progress(id, fileId, written)),
+    replyFileTransferError: (id, error, opts = {}) =>
+      answer(s, (c) =>
+        c.file_transfer_error(id, opts.fileId ?? "", error, opts.message ?? ""),
+      ),
+    refuseFileTransfer: (id) => answer(s, (c) => c.file_transfer_refuse(id)),
+    replyFileTransferCanceled: (id) =>
+      answer(s, (c) => c.file_transfer_canceled(id)),
+    replyFileTransferListing: (id, entry) =>
+      answer(s, (c) => replyFileTransferListing(c, id, entry)),
+    replyFileTransferData: (id, fileId, data, end = false) =>
+      answer(s, (c) => c.file_transfer_data(id, fileId, data, end)),
+    dropAccepting: () => core(s).drop_accepting(),
+    dropAcceptedMimes: () => core(s).drop_accepted_mimes(),
+    dropMachineId: () => core(s).drop_machine_id() ?? null,
+    dropMove: (location, mimes, allowed = { copy: true, move: true }) =>
+      ask(s, (c) =>
+        c.drop_move(
+          location.x,
+          location.y,
+          location.pixelX,
+          location.pixelY,
+          mimes,
+          operationBits(allowed),
+        ),
+      ),
+    dropLeave: () => ask(s, (c) => c.drop_leave()),
+    dropDrop: (
+      location,
+      mimes,
+      allowed = { copy: true, move: true },
+      fromThisWindow = false,
+    ) =>
+      ask(s, (c) =>
+        c.drop_drop(
+          location.x,
+          location.y,
+          location.pixelX,
+          location.pixelY,
+          mimes,
+          operationBits(allowed),
+          fromThisWindow,
+        ),
+      ),
+    replyDropData: (request, form, data) =>
+      answer(s, (c) => {
+        const [kind, a, b] = dropRequestParts(request);
+        const [code, handle, remote] = dropDataFormParts(form);
+        c.drop_data_reply(kind, a, b, code, handle, remote, data);
+      }),
+    replyDropError: (request, error, description = "") =>
+      answer(s, (c) => {
+        const [kind, a, b] = dropRequestParts(request);
+        c.drop_error_reply(kind, a, b, error, description);
+      }),
+    dragOffersEnabled: () => core(s).drag_offers_enabled(),
+    dragMachineId: () => core(s).drag_machine_id() ?? null,
+    dragGesture: (location) =>
+      ask(s, (c) =>
+        c.drag_gesture(
+          location.x,
+          location.y,
+          location.pixelX,
+          location.pixelY,
+        ),
+      ),
+    dragStarted: () => ask(s, (c) => c.drag_started()),
+    dragError: (error, description = "") =>
+      ask(s, (c) => c.drag_error(error, description)),
+    dragAccepted: (index) => ask(s, (c) => c.drag_accepted(index)),
+    dragAction: (operation) =>
+      ask(s, (c) => c.drag_action(operationCode(operation))),
+    dragDropped: () => ask(s, (c) => c.drag_dropped()),
+    dragFinished: (canceled = false) =>
+      ask(s, (c) => c.drag_finished(canceled)),
+    requestDragData: (index) => ask(s, (c) => c.drag_data_request(index)),
+    requestDragEntry: (index) => ask(s, (c) => c.drag_entry_request(index)),
+    registerOscHandler: (ident, handler) =>
+      registerOscHandler(s, ident, handler),
+    reset: () => reset(s),
+    resize: (c, r) => resize(s, c, r),
+    fit: () => fit(s),
+    proposeDimensions: () => proposeDimensions(s),
+    isFocused: () => s.focused,
+    setFocused: (focused) => setFocused(s, focused),
+    open: (host) => open(s, t, host),
+    cellSize: () => s.renderer?.cellSize(),
+    onCellSizeChange: (l) => addListener(s.listeners.cellSize, l),
+    viewportOffset: () => viewportOffset(s),
+    viewportY: () => viewportY(s),
+    isAtBottom: () => viewportOffset(s) === 0,
+    scrollLines: (n) => scrollLines(s, n),
+    scrollToLine: (line) => scrollToLine(s, line),
+    scrollToTop: () => setViewOffset(s, scrollbackLength(s)),
+    scrollToBottom: () => setViewOffset(s, 0),
+    onScroll: (l) => addListener(s.listeners.scroll, l),
+    pointerShape: () => pointerShape(s),
+    hoveringUrl: () => hoveringUrl(s),
+    readViewportRow: (y) => readViewportRow(s, y),
+    hostElement: () => s.element,
+    focus: () => s.textarea?.focus(),
+    blur: () => s.textarea?.blur(),
+    readPlacements: () => core(s).placements(),
+    imageSerials: () => core(s).image_serials(),
+    imageInfo: (id) => core(s).image_info(id),
+    imageData: (id) => core(s).image_data(id),
+    animationInfo: (id) => core(s).animation_info(id),
+    animationStep: (id) => core(s).animation_step(id),
+    frameOp: (id, index) => core(s).frame_op(id, index),
+    frameOpData: (id, index) => core(s).frame_op_data(id, index),
+    takeDirtyRows: () => Array.from(core(s).take_dirty_rows()),
+    readRow: (y) => readRow(s, y),
+    readScrollbackRow: (i) => readScrollbackRow(s, i),
+    getRowText: (y) => rowText(readRow(s, y)),
+    onSelectionChange: (l) => addListener(s.listeners.selection, l),
+    hasSelection: () => hasSelection(s),
+    getSelectionRange: () => getSelectionRange(s),
+    getSelection: () => s.selection.text(core(s)),
+    selectAll: () => {
+      s.selection.select_all(core(s));
+      syncSelection(s);
+    },
+    clearSelection: () => {
+      if (s.disposed) return;
+      s.selection.clear();
+      syncSelection(s);
+    },
+    copySelection: (data) => copySelection(s, data),
+    selectionSpan: (y) =>
+      selectionSpanOf(
+        s.selection.columns_in_row(core(s), cellIndex(viewportY(s) + y)),
+      ),
+    underlineUrls: () => s.urlUnderline,
+    setUnderlineUrls: (on) => {
+      if (s.urlUnderline === on) return;
+      s.urlUnderline = on;
+      s.renderer?.invalidate();
+    },
+    getVisibleUrls: () => getVisibleUrls(s),
+    onUrlClick: (l) => addListener(s.listeners.urlClick, l),
+    urlSpans: (y) => urlSpans(s, y),
+    mouseReporting: () => core(s).mouse_reporting(),
+    handleMouse: (ev) => handleMouse(s, ev),
+    handleWheel: (ev) => handleWheel(s, ev),
+    dispose: () => dispose(s),
+  };
+  states.set(t, s);
+  return t;
+}
+
+function createState(options: TerminalOptions): TerminalState {
+  getMemory();
+  const urlUnderline = options.underlineUrls ?? true;
+  const cols = Math.max(1, options.cols ?? 80);
+  const rows = Math.max(1, options.rows ?? 24);
+  const wasm = new WasmTerminal(rows, cols, options.scrollback ?? 1000);
+  wasm.set_cursor_blink(options.cursorBlink ?? false);
+  const colors = themeColors(wasm, options.theme ?? {});
+  const selection = new WasmSelection();
+  // 既定の区切り（xterm.js 6.0.0 の `wordSeparator` の既定）は Rust の本体が持つ
+  if (options.wordSeparator !== undefined) {
+    selection.set_word_separators(options.wordSeparator);
   }
+  return {
+    options: { ...options },
+    wasm,
+    selection,
+    listeners: {
+      data: new Set(),
+      title: new Set(),
+      bell: new Set(),
+      notification: new Set(),
+      notificationClose: new Set(),
+      notificationQuery: new Set(),
+      notificationAlive: new Set(),
+      clipboardWrite: new Set(),
+      clipboardRead: new Set(),
+      dnd: new Set(),
+      fileTransfer: new Set(),
+      programStatus: new Set(),
+      scroll: new Set(),
+      cellSize: new Set(),
+      selection: new Set(),
+      urlClick: new Set(),
+    },
+    oscHandlers: new Map(),
+    queue: [],
+    cleanups: [],
+    pumping: false,
+    disposed: false,
+    colors,
+    focused: false,
+    viewport: { offset: 0, scrollback: 0 },
+    wheel: WHEEL_IDLE,
+    lastSelection: selectionMark(undefined, wasm.scrollback_trimmed()),
+    urlUnderline,
+    hoverUnderlineRows: [],
+    hostMoveScheduled: false,
+    snapped: { left: 0, top: 0 },
+  };
+}
+
+/** 本体。`dispose` のあとに触ると、分かりやすい例外にする。 */
+function core(s: TerminalState): WasmTerminal {
+  if (s.disposed) throw new Error("coneko-term: terminal is disposed");
+  return s.wasm;
+}
+
+function cols(s: TerminalState): number {
+  return core(s).cols();
+}
+
+function rows(s: TerminalState): number {
+  return core(s).rows();
+}
+
+function scrollbackLength(s: TerminalState): number {
+  return core(s).scrollback_len();
+}
+
+function cursor(s: TerminalState): CursorState {
+  const [x, y, visible, blinking, shape] = core(s).cursor();
+  return {
+    x,
+    y,
+    visible: visible === 1,
+    blinking: blinking === 1,
+    shape: (["block", "underline", "bar"] as const)[shape],
+  };
+}
+
+function extraCursors(s: TerminalState): ExtraCursorState[] {
+  const flat = core(s).extra_cursors();
+  const main = cursor(s).shape;
+  const shapes = ["block", "underline", "bar"] as const;
+  const out: ExtraCursorState[] = [];
+  for (let i = 0; i + 2 < flat.length; i += 3) {
+    out.push({
+      x: flat[i],
+      y: flat[i + 1],
+      shape: shapes[flat[i + 2]] ?? main,
+    });
+  }
+  return out;
 }
 
 function addListener<T>(set: Set<T>, listener: T): Disposable {
@@ -2449,54 +1179,969 @@ function addListener<T>(set: Set<T>, listener: T): Disposable {
   return { dispose: () => void set.delete(listener) };
 }
 
-function stripUndefined<T extends object>(o: T): Partial<T> {
-  return Object.fromEntries(
-    Object.entries(o).filter(([, v]) => v !== undefined),
-  ) as Partial<T>;
+/** 聞き手や `done` の例外で残りの処理を止めない。投げ直して報告する。 */
+function guard(f: () => void): void {
+  try {
+    f();
+  } catch (e) {
+    queueMicrotask(() => {
+      throw e;
+    });
+  }
 }
 
-/** キーと変換を受ける、見えない `textarea`（見えなくする方法は `inputTextareaStyle` に書いた）。 */
-function createInputTextarea(doc: Document, macDesktop: boolean): HTMLTextAreaElement {
-  const textarea = doc.createElement("textarea");
-  textarea.className = "coneko-term-input";
-  textarea.setAttribute("aria-label", "Terminal input");
-  textarea.setAttribute("autocorrect", "off");
-  textarea.setAttribute("autocapitalize", "off");
-  textarea.setAttribute("autocomplete", "off");
-  textarea.setAttribute("spellcheck", "false");
-  textarea.setAttribute("wrap", "off");
-  textarea.tabIndex = 0;
-  Object.assign(textarea.style, inputTextareaStyle(macDesktop));
-  return textarea;
+// ---- 書き込みと、出たものの受け渡し
+
+function write(
+  s: TerminalState,
+  data: string | Uint8Array,
+  done?: () => void,
+): void {
+  if (s.disposed) return;
+  // 非同期に処理するので、呼ぶ側がバッファーを使い回しても壊れないようにコピーする
+  const bytes = typeof data === "string" ? encoder.encode(data) : data.slice();
+  s.queue.push({ bytes, offset: 0, done });
+  if (!s.pumping) {
+    s.pumping = true;
+    queueMicrotask(() => void pump(s));
+  }
 }
 
-/** 変換中の字を見せる要素と、変換（`Composition`）が使う見え方。 */
-function createCompositionView(
-  doc: Document,
-  background: string,
-  color: string,
-): { element: HTMLElement; view: CompositionViewLike } {
-  const element = doc.createElement("div");
-  element.className = "coneko-term-composition";
-  Object.assign(element.style, {
-    display: "none",
-    position: "absolute",
-    whiteSpace: "nowrap",
-    zIndex: "1",
-    background,
-    color,
-  });
-  const view: CompositionViewLike = {
-    get textContent() {
-      return element.textContent;
+async function pump(s: TerminalState): Promise<void> {
+  try {
+    let sliceStart = performance.now();
+    while (!s.disposed && s.queue.length > 0) {
+      const job = s.queue[0];
+      // コアを、仕事量の予算ごとに区切って呼ぶ。データを書き終えるか、時間を使い切るまで続ける。
+      // 読み終えたシーケンスが書く字が残っている間（`write_pending`）は、データを渡し終えていても
+      // 書き終えていない
+      let finished: boolean;
+      do {
+        const end = Math.min(job.offset + WORK_BUDGET, job.bytes.length);
+        job.offset += core(s).write_budgeted(
+          job.bytes.subarray(job.offset, end),
+          WORK_BUDGET,
+        );
+        finished = job.offset >= job.bytes.length && !core(s).write_pending();
+      } while (!finished && performance.now() - sliceStart < SLICE_MS);
+      syncViewport(s);
+      syncSelection(s);
+      afterChange(s);
+      // 聞き手や done の例外で残りの処理を止めない。投げ直して報告する
+      guard(() => flush(s));
+      if (s.disposed) break;
+      if (finished) {
+        s.queue.shift();
+        if (job.done) guard(job.done);
+      }
+      if (performance.now() - sliceStart >= SLICE_MS && s.queue.length > 0) {
+        await sleep0();
+        sliceStart = performance.now();
+      }
+    }
+  } finally {
+    s.pumping = false;
+  }
+}
+
+/** PTY へ送るバイト列とイベントを、聞き手に渡す。 */
+function flush(s: TerminalState): void {
+  const l = s.listeners;
+  for (;;) {
+    const ev = core(s).next_event();
+    if (!ev) break;
+    try {
+      const data = ev.data;
+      switch (ev.kind) {
+        case 0:
+          for (const f of [...l.bell]) f();
+          break;
+        case 1: {
+          const title = decoder.decode(data);
+          for (const f of [...l.title]) f(title);
+          break;
+        }
+        case 4: {
+          if (l.notification.size === 0) break;
+          const n = notificationOf(ev);
+          for (const f of [...l.notification]) f(n);
+          break;
+        }
+        case 5:
+        case 6:
+        case 7: {
+          const id = decoder.decode(data);
+          const set =
+            ev.kind === 5
+              ? l.notificationClose
+              : ev.kind === 6
+                ? l.notificationQuery
+                : l.notificationAlive;
+          for (const f of [...set]) f(id);
+          break;
+        }
+        case 8: {
+          // 頼みに答える聞き手がいなければ、既定の応答（断る・取り消しを認める）を Rust に任せる。
+          // 8 から 11 で同じ。
+          if (l.clipboardWrite.size === 0) {
+            core(s).decline(ev);
+            break;
+          }
+          const request = clipboardWriteRequestOf(ev, decoder.decode(data));
+          // 聞き手ごとに別の値を渡す（`items` の配列は共有する）
+          for (const f of [...l.clipboardWrite]) f({ ...request });
+          break;
+        }
+        case 9: {
+          if (l.clipboardRead.size === 0) {
+            core(s).decline(ev);
+            break;
+          }
+          const request = clipboardReadRequestOf(ev, decoder.decode(data));
+          for (const f of [...l.clipboardRead]) f(request);
+          break;
+        }
+        case 10: {
+          if (l.dnd.size === 0) {
+            core(s).decline(ev);
+            break;
+          }
+          const e = dndEventOf(ev);
+          if (!e) break;
+          for (const f of [...l.dnd]) f(e);
+          break;
+        }
+        case 11: {
+          if (l.fileTransfer.size === 0) {
+            core(s).decline(ev);
+            break;
+          }
+          const e = fileTransferEventOf(ev);
+          if (!e) break;
+          for (const f of [...l.fileTransfer]) f(e);
+          break;
+        }
+        case 12: {
+          const change = programStatusOf(decoder.decode(data));
+          for (const f of [...l.programStatus]) f(change);
+          break;
+        }
+        case 3: {
+          const text = decoder.decode(data);
+          for (const f of [...(s.oscHandlers.get(ev.ident) ?? [])]) f(text);
+          break;
+        }
+      }
+    } finally {
+      ev.free();
+    }
+  }
+  const out = core(s).take_output();
+  if (out.length > 0) {
+    for (const f of [...l.data]) f(out);
+  }
+  syncColors(s);
+}
+
+/** ホストの答えを本体に渡し、出たものを聞き手に渡す。`dispose` のあとは何もしない。 */
+function answer(s: TerminalState, f: (core: WasmTerminal) => void): void {
+  if (s.disposed) return;
+  f(core(s));
+  flush(s);
+}
+
+/** `answer` と同じで、本体の答え（したかどうか）を返す。`dispose` のあとは false。 */
+function ask(s: TerminalState, f: (core: WasmTerminal) => boolean): boolean {
+  if (s.disposed) return false;
+  const ok = f(core(s));
+  flush(s);
+  return ok;
+}
+
+function input(s: TerminalState, data: string | Uint8Array): void {
+  if (s.disposed) return;
+  core(s).queue_output(typeof data === "string" ? encoder.encode(data) : data);
+  flush(s);
+}
+
+/**
+ * ユーザーの入力（キー・変換の確定・貼り付け）を出口から出す。`scrollOnUserInput` が false でなく、
+ * さかのぼって見ていたら、一番下へ戻す。
+ */
+function sendUserInput(s: TerminalState, data: string | Uint8Array): void {
+  if (s.disposed || data.length === 0) return;
+  if (s.options.scrollOnUserInput !== false) setViewOffset(s, 0);
+  input(s, data);
+}
+
+function paste(s: TerminalState, text: string): void {
+  if (s.disposed) return;
+  if (core(s).paste(encoder.encode(text))) {
+    if (s.options.scrollOnUserInput !== false) setViewOffset(s, 0);
+    // 一番下へ戻すと onScroll の聞き手をその場で呼ぶ。聞き手が dispose したら、ここで止める。
+    if (s.disposed) return;
+    flush(s);
+  }
+  if (s.textarea) s.textarea.value = "";
+}
+
+function programStatus(s: TerminalState): ProgramStatus[] {
+  const text = core(s).program_status_records();
+  if (text === "") return [];
+  return text
+    .split("\u0001")
+    .map((r) => programStatusOf(r).status)
+    .filter((st): st is ProgramStatus => st !== undefined);
+}
+
+/** `p=?` の問い合わせに答える。省いた項目は既定。 */
+function replyNotificationQuery(
+  c: WasmTerminal,
+  id: string,
+  support: NotificationSupport,
+): void {
+  c.notification_query_reply(
+    id,
+    support.actions ?? ["focus", "report"],
+    support.when ?? ["always", "unfocused", "invisible"],
+    support.payloads ?? ["title", "body", "?", "close", "alive"],
+    Uint8Array.from(support.urgencies ?? [0, 1, 2]),
+    support.closeReport ?? true,
+    support.timeout ?? false,
+    support.sounds ?? [],
+    support.types ?? [],
+  );
+}
+
+/** 受け取りの一覧に項目を足す。 */
+function replyFileTransferListing(
+  c: WasmTerminal,
+  id: string,
+  entry: FileTransferListing,
+): void {
+  c.file_transfer_listing(
+    id,
+    entry.requestId,
+    entry.entryId,
+    entry.name,
+    fileTypeCode(entry.fileType),
+    entry.mtime,
+    entry.permissions,
+    entry.size,
+    entry.parent,
+    entry.data,
+  );
+}
+
+function registerOscHandler(
+  s: TerminalState,
+  ident: number,
+  handler: (data: string) => void,
+): Disposable {
+  let set = s.oscHandlers.get(ident);
+  if (!set) {
+    set = new Set();
+    s.oscHandlers.set(ident, set);
+    core(s).register_osc(ident);
+  }
+  set.add(handler);
+  return {
+    dispose: () => {
+      const h = s.oscHandlers.get(ident);
+      if (!h?.delete(handler) || h.size > 0) return;
+      s.oscHandlers.delete(ident);
+      if (!s.disposed) core(s).unregister_osc(ident);
     },
-    set textContent(v) {
-      element.textContent = v;
-    },
-    style: element.style,
-    getBoundingClientRect: () => element.getBoundingClientRect(),
-    show: () => void (element.style.display = "inline-block"),
-    hide: () => void (element.style.display = "none"),
   };
-  return { element, view };
+}
+
+// ---- 色
+
+/** プログラムが OSC 4・10・11・12・21 などで色を変えていたら、描画の色の表を作り直す。 */
+export function syncColors(s: TerminalState): void {
+  const c = core(s);
+  const changed = c.colors_changed();
+  if (changed === 0) return;
+  s.colors = changedColors(c, s.colors, changed);
+  if (changed & 1 && s.element) {
+    s.element.style.background = s.colors.theme.background;
+  }
+  s.renderer?.setOptions(renderOptions(s));
+}
+
+/** 描画の設定。 */
+export function renderOptions(s: TerminalState): RenderOptions {
+  return {
+    fontFamily: fontFamily(s),
+    fontSize: fontSize(s),
+    lineHeight: s.options.lineHeight ?? 1,
+    palette: paletteOf(s.colors),
+  };
+}
+
+function fontFamily(s: TerminalState): string {
+  return s.options.fontFamily ?? DEFAULT_FONT_FAMILY;
+}
+
+function fontSize(s: TerminalState): number {
+  return s.options.fontSize ?? DEFAULT_FONT_SIZE;
+}
+
+// ---- 大きさ
+
+function reset(s: TerminalState): void {
+  s.queue.length = 0;
+  core(s).reset();
+  // 初期状態に戻したことは、画面の大きさや種類からは分からないので、ここで消す
+  s.selection.clear();
+  syncSelection(s);
+  s.viewport = { offset: 0, scrollback: core(s).scrollback_len() };
+  afterChange(s);
+}
+
+function resize(s: TerminalState, cols: number, rows: number): void {
+  core(s).resize(Math.max(1, rows), Math.max(1, cols));
+  // 折り返しの組み直しで行の位置が変わるので、選択は消す。同じ大きさでも消す（Rust の
+  // `Selection::sync` は大きさが変わったときだけ消すので、ここは自分で消す）
+  s.selection.clear();
+  syncSelection(s);
+  s.viewport = resizedViewport(s.viewport, core(s).scrollback_len());
+  s.renderer?.resize();
+  afterChange(s);
+}
+
+function fit(s: TerminalState): { cols: number; rows: number } {
+  const dims = proposeDimensions(s);
+  if (dims && (dims.cols !== cols(s) || dims.rows !== rows(s))) {
+    resize(s, dims.cols, dims.rows);
+  }
+  return { cols: cols(s), rows: rows(s) };
+}
+
+function proposeDimensions(
+  s: TerminalState,
+): { cols: number; rows: number } | undefined {
+  const host = s.host;
+  const cell = s.renderer?.cellSize();
+  if (!host || !cell) return undefined;
+  const style = host.ownerDocument.defaultView?.getComputedStyle(host);
+  const px = (v: string | undefined) => Number.parseFloat(v ?? "") || 0;
+  // canvas は画面の点の境目にそろえるため、右と下へ 1 点未満ずれることがある（snapToPixelGrid）。
+  // ずれても最後の行と列が欠けないよう、点 1 つぶんを残して数える
+  const device = s.renderer?.deviceCellSize();
+  const snap = device && device.width > 0 ? cell.width / device.width : 1;
+  const width =
+    host.clientWidth - px(style?.paddingLeft) - px(style?.paddingRight) - snap;
+  const height =
+    host.clientHeight - px(style?.paddingTop) - px(style?.paddingBottom) - snap;
+  return proposeFit({
+    width,
+    height,
+    cellWidth: cell.width,
+    cellHeight: cell.height,
+    scrollbarWidth: resolveScrollbarWidth(s.options),
+  });
+}
+
+function setFocused(s: TerminalState, focused: boolean): void {
+  s.focused = focused;
+  core(s).set_focus(focused);
+  flush(s);
+  s.renderer?.touch();
+}
+
+/** セルの画素の大きさをコアに教える（`c`・`r` が無い画像の置く大きさを決めるのに使う）。 */
+export function syncCellSize(s: TerminalState): void {
+  const cell = s.renderer?.deviceCellSize();
+  if (cell) core(s).set_cell_size(cell.width, cell.height);
+}
+
+// ---- 欄の要素
+
+function open(s: TerminalState, t: Terminal, host: HTMLElement): void {
+  if (s.element) throw new Error("coneko-term: already opened");
+  const doc = host.ownerDocument;
+  const { element: el, canvas } = createScreenElement(
+    doc,
+    s.colors.theme.background,
+  );
+  s.cleanups.push(() => el.remove());
+  host.appendChild(el);
+  s.element = el;
+  s.host = host;
+  syncPointerShape(s);
+
+  s.scrollbar = createScrollbar(el, {
+    width: resolveScrollbarWidth(s.options),
+    total: () => scrollbackLength(s) + rows(s),
+    rows: () => rows(s),
+    viewportY: () => viewportY(s),
+    scrollToLine: (n) => scrollToLine(s, n),
+    scrollLines: (n) => scrollLines(s, n),
+  });
+  s.cleanups.push(() => s.scrollbar?.dispose());
+
+  const renderer = createCanvasRenderer(canvas, t, renderOptions(s));
+  s.renderer = renderer;
+  syncCellSize(s);
+  renderer.onCellSizeChange((size) => {
+    syncCellSize(s);
+    for (const l of [...s.listeners.cellSize]) l(size);
+  });
+  s.cleanups.push(() => renderer.dispose());
+  s.cleanups.push(
+    bindPointer(canvas, {
+      input: (e, type) => pointerInput(s, canvas, e, type),
+      handle: (i) => handleMouse(s, i),
+      pressing: () => s.press !== undefined,
+      selecting: () => s.press?.owner === "select",
+      focus: () => s.textarea?.focus(),
+      scrollLines: (n) => scrollLines(s, n),
+      setHoverModifiers: (meta, shift) => setHoverModifiers(s, meta, shift),
+    }),
+    bindWheel(
+      el,
+      (e) => pointerInput(s, canvas, e, "move"),
+      (i) => handleWheel(s, i),
+    ),
+    bindCopy(el, (data) => copySelection(s, data)),
+  );
+  setupInput(s, doc, el);
+  afterChange(s);
+
+  s.cleanups.push(
+    watchFonts(doc, `${fontSize(s)}px ${fontFamily(s)}`, () => {
+      if (!s.disposed) renderer.measure();
+    }),
+  );
+  s.cleanups.push(watchDevicePixelRatio(s, doc, renderer));
+}
+
+/**
+ * 見えない `textarea` を置いて、キー・変換・貼り付け・フォーカスを受ける。
+ * `textarea` はいつもカーソルの位置に置く。変換中の字は、カーソルの位置に重ねて見せる。
+ */
+function setupInput(s: TerminalState, doc: Document, el: HTMLElement): void {
+  const macDesktop = detectMacDesktop();
+  const { textarea, view } = addInputElements(
+    doc,
+    el,
+    macDesktop,
+    s.colors.theme,
+  );
+  const composition = createComposition(
+    textarea,
+    view,
+    (data) => sendUserInput(s, data),
+    () => compositionAnchor(s),
+    () => ({ family: fontFamily(s), size: fontSize(s) }),
+  );
+  s.composition = composition;
+  s.textarea = textarea;
+  // `textarea` が画面の中で動いたら（置いた要素ごと動いたときも、カーソルのセルへ動かしたときも）、
+  // macOS の入力の表示（あ / A）の位置を求め直させる
+  s.hostMove = createHostMoveWatcher(
+    () => {
+      const r = textarea.getBoundingClientRect();
+      return { left: r.left, top: r.top };
+    },
+    () => nudgeTextarea(composition),
+  );
+  checkHostMove(s.hostMove);
+  const keys = createKeyHandler(keyHandlerHost(s), textarea, composition);
+  s.cleanups.push(
+    bindTextarea(textarea, el, keys, composition, {
+      checkMove: () => {
+        if (s.hostMove) checkHostMove(s.hostMove);
+      },
+      keyPressed: () => {
+        core(s).program_status_key_pressed();
+        flush(s);
+      },
+      paste: (text) => paste(s, text),
+      setFocused: (focused) => setFocused(s, focused),
+    }),
+  );
+}
+
+/** `textarea` と変換中の字を置く位置（カーソルのセル）。さかのぼって見ていて、カーソルが見えないときは `undefined`。 */
+function compositionAnchor(s: TerminalState): CompositionAnchor | undefined {
+  const cell = s.renderer?.cellSize();
+  if (!cell || viewportOffset(s) !== 0) return undefined;
+  const c = cursor(s);
+  return {
+    left: Math.min(c.x, cols(s) - 1) * cell.width,
+    top: c.y * cell.height,
+    cellWidth: cell.width,
+    cellHeight: cell.height,
+  };
+}
+
+/** キーの入力が読む、プラットフォームと端末。 */
+function keyHandlerHost(s: TerminalState): KeyHandlerHost {
+  const platform = detectPlatform();
+  return {
+    send: (data) => sendUserInput(s, data),
+    encodeKey: (event) => encodeKeyWith(core(s), event),
+    keyboardFlags: () => core(s).keyboard_flags(),
+    scrollPages: (n) => scrollLines(s, n * (rows(s) - 1)),
+    scrollToBottom: () => {
+      if (s.options.scrollOnUserInput !== false) setViewOffset(s, 0);
+    },
+    isMac: platform.isMac,
+    isWindows: platform.isWindows,
+    macOptionIsMeta: s.options.macOptionIsMeta ?? false,
+    customKeyHandler: () => s.customKeyHandler,
+  };
+}
+
+/**
+ * `devicePixelRatio` が変わったら（別のディスプレイへ動かした、ズームした）測り直す。
+ * あわせて、canvas を画面の点の境目にそろえる。戻り値は後始末。
+ */
+export function watchDevicePixelRatio(
+  s: TerminalState,
+  doc: Document,
+  renderer: CanvasRenderer,
+): () => void {
+  return watchPixelRatio(doc, {
+    disposed: () => s.disposed,
+    measure: () => renderer.measure(),
+    render: () => renderer.render(),
+    snap: (dpr) => {
+      const el = s.element;
+      const canvas = s.renderer?.canvas;
+      if (el && canvas) s.snapped = snapToPixelGrid(el, canvas, dpr, s.snapped);
+    },
+  });
+}
+
+/** DOM のマウスのイベントを `MouseInput` にする。 */
+export function pointerInput(
+  s: TerminalState,
+  canvas: HTMLCanvasElement,
+  e: MouseEvent,
+  type: MouseInput["type"],
+): PointerInput {
+  return pointerInputOf(canvas, e, type, {
+    cellSize: () => s.renderer?.cellSize(),
+    rows: () => rows(s),
+  });
+}
+
+// ---- 表示位置（viewport）
+
+function viewportOffset(s: TerminalState): number {
+  return visibleOffset(s.viewport, core(s).is_alt_screen());
+}
+
+function viewportY(s: TerminalState): number {
+  return scrollbackLength(s) - viewportOffset(s);
+}
+
+function scrollLines(s: TerminalState, n: number): void {
+  setViewOffset(s, s.viewport.offset - Math.trunc(n));
+}
+
+function scrollToLine(s: TerminalState, line: number): void {
+  setViewOffset(s, scrollbackLength(s) - Math.trunc(line));
+}
+
+function setViewOffset(s: TerminalState, offset: number): void {
+  if (s.disposed) return;
+  const before = viewportY(s);
+  s.viewport = scrollTo(s.viewport, offset, scrollbackLength(s));
+  if (viewportY(s) === before) return;
+  s.renderer?.invalidate();
+  afterChange(s);
+  for (const l of [...s.listeners.scroll]) guard(() => l(viewportY(s)));
+}
+
+/** 書き込みでスクロールバックが増えたとき、さかのぼって見ているなら同じ内容を見続ける。 */
+function syncViewport(s: TerminalState): void {
+  s.viewport = followScrollback(s.viewport, core(s).scrollback_len());
+}
+
+/** 画面の更新のたびにレイアウトを確定させないよう、`textarea` の位置を見るのは描画のフレームに 1 回にする。 */
+function scheduleHostMoveCheck(s: TerminalState): void {
+  if (s.hostMoveScheduled) return;
+  const win = s.textarea?.ownerDocument.defaultView;
+  const raf = win?.requestAnimationFrame;
+  if (!raf) {
+    if (s.hostMove) checkHostMove(s.hostMove);
+    return;
+  }
+  s.hostMoveScheduled = true;
+  raf.call(win, () => {
+    s.hostMoveScheduled = false;
+    if (s.hostMove) checkHostMove(s.hostMove);
+  });
+}
+
+/** 描画とスクロールバーに、画面が変わったことを知らせる。 */
+function afterChange(s: TerminalState): void {
+  syncPointerShape(s);
+  // マウスを動かさなくても、スクロールや書き込みでマウスの下の URL は変わる
+  syncHoverUnderline(s);
+  const r = s.renderer;
+  if (!r) return;
+  r.touch();
+  scheduleHostMoveCheck(s);
+  if (s.composition) placeCompositionElements(s.composition, true);
+  // 字の大きさは、スクロールバーがあるときだけ読む（前と同じく、無ければ何も読まない）
+  s.scrollbar?.update(rows(s) * r.cellSize().height, !core(s).is_alt_screen());
+}
+
+// ---- 行
+
+function readRow(s: TerminalState, y: number): RowView {
+  const c = core(s);
+  return rowView(c, c.read_row(y));
+}
+
+function readScrollbackRow(s: TerminalState, i: number): RowView {
+  const c = core(s);
+  return rowView(c, c.read_scrollback_row(i));
+}
+
+/** 通し番号 `i`（0 がスクロールバックの一番古い行）の行。 */
+function readAbsRow(s: TerminalState, i: number): RowView {
+  const sb = scrollbackLength(s);
+  return i < sb ? readScrollbackRow(s, i) : readRow(s, i - sb);
+}
+
+function readViewportRow(s: TerminalState, y: number): RowView {
+  return readAbsRow(s, viewportY(s) + y);
+}
+
+// ---- 選択
+
+function getSelectionRange(s: TerminalState): SelectionRange | undefined {
+  return selectionRangeOf(s.selection.range(core(s)));
+}
+
+function hasSelection(s: TerminalState): boolean {
+  return getSelectionRange(s) !== undefined;
+}
+
+function copySelection(
+  s: TerminalState,
+  data: { setData(format: string, data: string): void },
+): boolean {
+  if (!hasSelection(s)) return false;
+  data.setData("text/plain", s.selection.text(core(s)));
+  return true;
+}
+
+/** 選択範囲が変わっていたら、描き直して、聞き手に知らせる。書き込みのあとにも呼ぶ。 */
+function syncSelection(s: TerminalState): void {
+  if (s.disposed) return;
+  const trimmed = core(s).scrollback_trimmed();
+  // 主画面と代替画面は別の行の並びなので、切り替わっていたら選択は消える
+  s.selection.sync(core(s));
+  const mark = selectionMark(getSelectionRange(s), trimmed);
+  const changed = selectionChanged(s.lastSelection, mark);
+  s.lastSelection = mark;
+  if (!changed) return;
+  s.renderer?.invalidate();
+  for (const l of [...s.listeners.selection]) guard(l);
+}
+
+// ---- URL とポインターの形
+
+function pointerShape(s: TerminalState): string | undefined {
+  return core(s).pointer_shape() ?? undefined;
+}
+
+function hoveringUrl(s: TerminalState): boolean {
+  const h = s.hoverAt;
+  if (!h || !h.meta || s.press) return false;
+  if (core(s).mouse_reporting() && !h.shift) return false;
+  return urlAt(s, h.col, h.row) !== undefined;
+}
+
+/** 波線を引く URL が変わったら、描き直す。 */
+function syncHoverUnderline(s: TerminalState): void {
+  if (s.disposed) return;
+  const u = s.urlUnderline ? hoveredUrl(s) : undefined;
+  const seg = u?.segments[0];
+  const key = u && seg ? `${seg.row}:${seg.startCol}:${u.url}` : undefined;
+  if (key === s.hoverUnderlineKey) return;
+  const urlRows = u ? u.segments.map((g) => g.row) : [];
+  const before = s.hoverUnderlineRows;
+  s.hoverUnderlineKey = key;
+  s.hoverUnderlineRows = urlRows;
+  // 前の URL と新しい URL がかかる行だけを描き直す
+  const ys = new Set<number>();
+  for (const r of [...before, ...urlRows]) {
+    const y = r - viewportY(s);
+    if (y >= 0 && y < rows(s)) ys.add(y);
+  }
+  s.renderer?.invalidateRows(ys);
+}
+
+function syncPointerShape(s: TerminalState): void {
+  const el = s.element;
+  if (!el || s.disposed) return;
+  const shape = hoveringUrl(s) ? "pointer" : (pointerShape(s) ?? "");
+  if (el.style.cursor !== shape) el.style.cursor = shape;
+}
+
+/** 見えている画面の `(col, row)` にある URL（区間は通し番号の行で持つ）。無ければ `undefined`。 */
+function foundUrlAt(
+  s: TerminalState,
+  col: number,
+  row: number,
+): VisibleUrl | undefined {
+  return readUrls(core(s).url_at(viewportY(s) + row, col))[0];
+}
+
+function urlAt(s: TerminalState, col: number, row: number): string | undefined {
+  return foundUrlAt(s, col, row)?.url;
+}
+
+/**
+ * マウスを乗せている URL（波線を引く URL）。クリックが URL にならないとき
+ * （マウスの報告が有効で Shift を押していない、ボタンを押して選択などをしている最中）は無い。
+ */
+function hoveredUrl(s: TerminalState): VisibleUrl | undefined {
+  const h = s.hoverAt;
+  if (!h || s.press) return undefined;
+  if (core(s).mouse_reporting() && !h.shift) return undefined;
+  return foundUrlAt(s, h.col, h.row);
+}
+
+function getVisibleUrls(s: TerminalState): VisibleUrl[] {
+  const base = viewportY(s);
+  return readUrls(core(s).urls_in_rows(base, base + rows(s))).map((u) => ({
+    url: u.url,
+    segments: u.segments.map((g) => ({ ...g, row: g.row - base })),
+  }));
+}
+
+function urlSpans(s: TerminalState, y: number): [number, number][] {
+  if (!s.urlUnderline || !s.hoverAt) return [];
+  const u = hoveredUrl(s);
+  if (!u) return [];
+  const abs = viewportY(s) + y;
+  const out: [number, number][] = [];
+  for (const g of u.segments) {
+    if (g.row === abs) out.push([g.startCol, g.endCol]);
+  }
+  return out;
+}
+
+// ---- マウス
+
+function handleMouse(s: TerminalState, ev: MouseInput): boolean {
+  if (s.disposed) return false;
+  s.hoverAt = hoverOf(ev, cols(s), rows(s));
+  try {
+    return dispatchMouse(s, ev);
+  } finally {
+    syncPointerShape(s);
+    syncHoverUnderline(s);
+  }
+}
+
+function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
+  const col = clampCell(ev.col, cols(s));
+  const row = clampCell(ev.row, rows(s));
+  const rightHalf = clampedRightHalf(ev, cols(s));
+  const shift = ev.shiftKey === true;
+  const report = (button: number, action: number): boolean =>
+    core(s).report_mouse(
+      button,
+      action,
+      col,
+      row,
+      pixelOf(ev.x),
+      pixelOf(ev.y),
+      modifierBits(shift, ev),
+    );
+  const flushReport = (sent: boolean) => {
+    if (sent) flush(s);
+  };
+
+  if (ev.type === "down") {
+    if (s.press) return true;
+    const press = pressOf(ev, core(s).mouse_reporting());
+    if (!press) return false;
+    s.press = press;
+    if (press.owner === "report") {
+      flushReport(report(press.button, 0));
+      return true;
+    }
+    const url = (ev.clickCount ?? 1) > 1 ? undefined : urlAt(s, col, row);
+    if (url !== undefined) {
+      s.press = { owner: "select", url: urlPressOf(col, row, url, ev) };
+    }
+    const atRow = cellIndex(viewportY(s) + row);
+    const atCol = cellIndex(col);
+    const side = cellSide(rightHalf);
+    if (shift && hasSelection(s)) {
+      s.selection.extend_to(core(s), atRow, atCol, side);
+    } else {
+      s.selection.start(
+        core(s),
+        SELECTION_KIND[clickKind(ev.clickCount)],
+        atRow,
+        atCol,
+        side,
+      );
+    }
+    syncSelection(s);
+    return true;
+  }
+
+  if (ev.type === "leave") {
+    // 押している間は、窓の外へ出てもボタンの報告が続くので、出たことは報告しない
+    if (!s.press) flushReport(core(s).report_mouse_leave());
+    return false;
+  }
+
+  if (ev.type === "move") {
+    const press = s.press;
+    // 離したイベントが届かなかった（右クリックのメニューが取った、など）。ここで離したことにする。
+    // URL を押していても、離した所はわからないので開かない
+    if (press && releasedWithoutUp(press, ev)) {
+      if (press.owner === "select") s.press = { owner: "select" };
+      return dispatchMouse(s, { ...ev, type: "up" });
+    }
+    if (press?.owner === "report") {
+      flushReport(report(press.button, 2));
+      return true;
+    }
+    if (press?.owner === "select") {
+      s.selection.extend(
+        core(s),
+        cellIndex(viewportY(s) + row),
+        cellIndex(col),
+        cellSide(rightHalf),
+      );
+      // ドラッグで選んだら URL のクリックではない（同じセルの中で 1 字を選んだときも）
+      if (hasSelection(s)) s.press = { owner: "select" };
+      syncSelection(s);
+      return true;
+    }
+    if (core(s).mouse_reporting() && !shift) {
+      flushReport(report(3, 2));
+      return true;
+    }
+    return false;
+  }
+
+  // up
+  const press = s.press;
+  if (!press) return false;
+  s.press = undefined;
+  if (press.owner === "report") {
+    flushReport(report(press.button, 1));
+    return true;
+  }
+  const down = press.url;
+  if (
+    down &&
+    down.col === col &&
+    down.row === row &&
+    urlAt(s, col, row) === down.click.url
+  ) {
+    for (const l of [...s.listeners.urlClick]) guard(() => l(down.click));
+  }
+  return true;
+}
+
+function setHoverModifiers(
+  s: TerminalState,
+  meta: boolean,
+  shift: boolean,
+): void {
+  const h = s.hoverAt;
+  if (!h || s.disposed || (h.meta === meta && h.shift === shift)) return;
+  s.hoverAt = { ...h, meta, shift };
+  syncPointerShape(s);
+  syncHoverUnderline(s);
+}
+
+function handleWheel(s: TerminalState, ev: WheelInput): boolean {
+  if (s.disposed) return false;
+  const dx = ev.deltaX ?? 0;
+  if (ev.deltaY === 0 && dx === 0) return false;
+  const wheel = wheelAxis(s.wheel, dx, ev.deltaY, ev.time ?? performance.now());
+  s.wheel = wheel;
+  const axis = wheel.gesture.axis;
+  if (axis === "y" && ev.deltaY === 0) return false;
+  const button = wheelButton(axis, dx, ev.deltaY);
+  // 行（列）の数を数える前に扱いを聞く。扱わない操作で端数を持ち越さないため。
+  const action = core(s).wheel_action(button, ev.shiftKey === true);
+  if (action === WHEEL_NONE) return false;
+  if (action === WHEEL_SCROLLBACK) {
+    const lines = ev.shiftKey ? 0 : wheelLines(s, ev);
+    if (scrollbackLength(s) === 0) return false;
+    if (lines !== 0) scrollLines(s, lines);
+    return true;
+  }
+  // 報告は Shift つきでもするので、Shift は数に影響させない。
+  const n = Math.abs(axis === "x" ? wheelCols(s, ev, dx) : wheelLines(s, ev));
+  const col = clampCell(ev.col ?? 0, cols(s));
+  const row = clampCell(ev.row ?? 0, rows(s));
+  const mods = modifierBits(Boolean(ev.shiftKey), ev);
+  const done = core(s).report_wheel(
+    button,
+    n,
+    col,
+    row,
+    pixelOf(ev.x),
+    pixelOf(ev.y),
+    mods,
+  );
+  flush(s);
+  return done !== WHEEL_NONE;
+}
+
+/** 横のホイールが動かす列の数（左が負）。`wheelLines` と同じ式で、セルの幅を使う。 */
+function wheelCols(s: TerminalState, ev: WheelInput, dx: number): number {
+  const r = wheelSteps(
+    s.wheel.partialX,
+    dx,
+    ev.deltaMode,
+    s.renderer?.cellSize().width,
+    cols(s),
+  );
+  s.wheel = { ...s.wheel, partialX: r.partial };
+  return r.steps;
+}
+
+/** ホイールが動かす行の数（上が負）。Shift は見ない（呼ぶ側が決める）。 */
+function wheelLines(s: TerminalState, ev: WheelInput): number {
+  const r = wheelSteps(
+    s.wheel.partialY,
+    ev.deltaY,
+    ev.deltaMode,
+    s.renderer?.cellSize().height,
+    rows(s),
+  );
+  s.wheel = { ...s.wheel, partialY: r.partial };
+  return r.steps;
+}
+
+// ---- 後始末
+
+function dispose(s: TerminalState): void {
+  if (s.disposed) return;
+  s.disposed = true;
+  s.queue.length = 0;
+  for (const c of s.cleanups) c();
+  s.cleanups.length = 0;
+  s.element = undefined;
+  s.textarea = undefined;
+  s.composition = undefined;
+  s.hostMove = undefined;
+  s.host = undefined;
+  s.renderer = undefined;
+  s.scrollbar = undefined;
+  for (const set of Object.values(s.listeners)) set.clear();
+  s.oscHandlers.clear();
+  s.selection.free();
+  s.wasm.free();
 }

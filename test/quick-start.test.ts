@@ -1,14 +1,14 @@
 // 初期化から入力と表示までを通す最小の例（docs/migration.md と docs/migration.ja.md の「初期化手順」に
 // 載せている例と同じ流れ）。新しい利用者と、旧版から移る利用者が最初に書くコードが動くことを確かめる。
 //
-// 1. `await init()` で WebAssembly を読み込む（ここより前に `Terminal` などは使えない）。
-// 2. `new Terminal()` を作り、`onData` で PTY へ送るバイト列を受け取る。
+// 1. `await init()` で WebAssembly を読み込む（ここより前に `createTerminal` などは使えない）。
+// 2. `createTerminal()` でターミナルを作り、`onData` で PTY へ送るバイト列を受け取る。
 // 3. キー入力は `encodeKey` → `input`、貼り付けは `paste` で渡す。形は端末がいまのモードから決める。
 // 4. PTY から読んだバイト列を `write` に渡し、画面を読む。
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { init, Terminal, type KeyEvent } from "../dist/index.js";
+import { createTerminal, init, type KeyEvent } from "../dist/index.js";
 import { themePalette } from "../dist/color.js";
 
 const dec = new TextDecoder();
@@ -21,7 +21,7 @@ test("init, then input goes out through onData and output shows on the screen", 
     ),
   );
 
-  const term = new Terminal({ cols: 20, rows: 3 });
+  const term = createTerminal({ cols: 20, rows: 3 });
   const toPty: string[] = [];
   term.onData((bytes) => toPty.push(dec.decode(bytes)));
 

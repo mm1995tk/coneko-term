@@ -204,17 +204,46 @@ kisui-terminal は `coneko-term` だけに依存しているので、版を上�
 
 ## v0.4 から次の版への移行
 
-次の版（まだ公開していません）で変わるのは npm パッケージだけです。描画と入力の部品として公開するのは `Terminal` だけになり、`Terminal` を作っている部品（canvas の描画・色の表・画像の入れ物・キーと IME の受け取り）は内部のものになりました。内部のものは、どの版でも変わることがあります。`Terminal`・`init`・`version`・`proposeDimensions`・`keyEventFromDom` と、その設定・戻り値・イベントの型だけを使っているなら、変えるところはありません。
+次の版（まだ公開していません）で変わるのは npm パッケージだけです。ターミナルは `new Terminal(options)` ではなく `createTerminal(options)` で作り、ターミナルから読むものは関数になりました（[ターミナルの作り方](#ターミナルの作り方)）。描画と入力の部品として公開するのはターミナルだけになり、ターミナルを作っている部品（canvas の描画・色の表・画像の入れ物・キーと IME の受け取り）は内部のものになりました。内部のものは、どの版でも変わることがあります。ターミナル・`init`・`version`・`proposeDimensions`・`keyEventFromDom` と、その設定・戻り値・イベントの型だけを使っているなら、変えるところは [ターミナルの作り方](#ターミナルの作り方) のものだけです。
 
 | v0.4 | 次の版 |
 | --- | --- |
-| `CanvasRenderer`・`RenderSource`・`RenderOptions`・`RenderEnv`・`browserEnv` | `term.open(host)`。`Terminal` が canvas を作って描きます |
-| `Palette`・`themePalette` | 色は `new Terminal({ ... })` の `theme` に渡します。`Terminal` は 256 色の表を Rust の本体から受け取り、OSC 4・OSC 104 にも従います |
+| `CanvasRenderer`・`RenderSource`・`RenderOptions`・`RenderEnv`・`browserEnv` | `term.open(host)`。ターミナルが canvas を作って描きます |
+| `Palette`・`themePalette` | 色は `createTerminal({ ... })` の `theme` に渡します。ターミナルは 256 色の表を Rust の本体から受け取り、OSC 4・OSC 104 にも従います |
 | `SCROLLBAR_WIDTH`・`resolveScrollbarWidth` | 設定の `scrollbarWidth`（既定は 14。`scrollback` が 0 なら 0）。`term.fit()` と `term.proposeDimensions()` がその幅を引きます |
-| `pixelSnapOffset` | `Terminal` が canvas を画面の点の境目に自分でそろえます |
-| `ImageCache`・`ImageLimits`・`DEFAULT_IMAGE_LIMITS`・`ImageDecoder`・`ImageSource`・`DrawableImage`・`browserImageDecoder`・`parsePlacements`・`Z_UNDER_BACKGROUND` | `Terminal` が画像を読み解いて描きます。上限は [復号後の画素数とメモリ](protocol-support.ja.md#復号後の画素数とメモリ) のとおりで、変えられなくなりました |
+| `pixelSnapOffset` | ターミナルが canvas を画面の点の境目に自分でそろえます |
+| `ImageCache`・`ImageLimits`・`DEFAULT_IMAGE_LIMITS`・`ImageDecoder`・`ImageSource`・`DrawableImage`・`browserImageDecoder`・`parsePlacements`・`Z_UNDER_BACKGROUND` | ターミナルが画像を読み解いて描きます。上限は [復号後の画素数とメモリ](protocol-support.ja.md#復号後の画素数とメモリ) のとおりで、変えられなくなりました |
 | `KeyHandler`・`KeyHandlerHost`・`CompositionHelper`・`CompositionAnchor`・`CompositionViewLike`・`TextareaLike`・`HostMoveWatcher` | `term.open(host)` が要素の中に見えない `textarea` を置き、キー・IME・貼り付けを受けます。キーを自分で送るときは、DOM のイベントを `keyEventFromDom` で `KeyEvent` にし、`term.encodeKey` に渡します（どちらも変わっていません） |
 
 `PLACEMENT_STRIDE` と型 `ImagePlacement` は、`term.readPlacements()` の戻り値を読むために残します。ほかの公開のものと、PTY とやり取りするバイト列は変わりません。
 
-kisui-terminal は、外したもののどれも使っていません。
+kisui-terminal は、外したもののどれも使っていません。[ターミナルの作り方](#ターミナルの作り方) の変更は要ります。
+
+### ターミナルの作り方
+
+`Terminal` はクラスではなくなりました。ターミナルは `createTerminal(options)` で作ります。返すのは関数を並べたただのオブジェクトで、`Terminal` はそのオブジェクトの型として残るので、`import type { Terminal }` はそのまま使えます。設定（`TerminalOptions`）、メソッドの名前と引数、イベント、PTY とやり取りするバイト列は変わりません。メソッドは `this` を使わないので、取り出して渡しても動きます（たとえば `const { onData } = term; onData(listener)`）。クラスが無いので、`instanceof` では確かめられません。
+
+```js
+import { init, createTerminal } from "coneko-term";
+
+await init();
+const term = createTerminal({ cols: 80, rows: 24 });
+console.log(term.cols(), term.cursor().x);
+```
+
+| v0.4 | 次の版 |
+| --- | --- |
+| `new Terminal(options)` | `createTerminal(options)` |
+| `term.cols`・`term.rows`・`term.scrollbackLength` | `term.cols()`・`term.rows()`・`term.scrollbackLength()` |
+| `term.cursor`・`term.extraCursors` | `term.cursor()`・`term.extraCursors()` |
+| `term.isAlternateScreen`・`term.keyboardFlags`・`term.mouseReporting` | `term.isAlternateScreen()`・`term.keyboardFlags()`・`term.mouseReporting()` |
+| `term.programStatus` | `term.programStatus()` |
+| `term.dropAccepting`・`term.dropAcceptedMimes`・`term.dropMachineId` | `term.dropAccepting()`・`term.dropAcceptedMimes()`・`term.dropMachineId()` |
+| `term.dragOffersEnabled`・`term.dragMachineId` | `term.dragOffersEnabled()`・`term.dragMachineId()` |
+| `term.isFocused`・`term.cellSize`・`term.hostElement` | `term.isFocused()`・`term.cellSize()`・`term.hostElement()` |
+| `term.viewportOffset`・`term.viewportY`・`term.isAtBottom` | `term.viewportOffset()`・`term.viewportY()`・`term.isAtBottom()` |
+| `term.pointerShape`・`term.hoveringUrl` | `term.pointerShape()`・`term.hoveringUrl()` |
+| `term.underlineUrls`（読む） | `term.underlineUrls()` |
+| `term.underlineUrls = on` | `term.setUnderlineUrls(on)` |
+
+`term.options` はプロパティのままです。ほかのメンバーは、名前も引数も変わりません。
