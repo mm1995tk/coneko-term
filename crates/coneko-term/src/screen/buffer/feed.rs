@@ -176,7 +176,7 @@ mod tests {
     //! 区切って進める行送り（[`super::super::feed`]）が、IND を 1 行ずつ同じ回数した参照の実装と同じ結果
     //! （行の中身・dirty の印・捨てた行の数・カーソル）になるか。1 歩の仕事量が画面の大きさで収まるかも見る。
 
-    use super::super::scroll_reference::*;
+    use super::super::scroll::tests::*;
     use crate::screen::Screen;
 
     #[test]
