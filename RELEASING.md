@@ -41,12 +41,10 @@ CI（`check.yml`）の `publish-dry-run` ジョブは、PR ごとに `node scrip
 
 - `cargo publish --workspace --dry-run` は、まとめて出す crate を一時的なローカルの registry に置いて検証する。依存先の crate が crates.io にまだ無くても検証できる。
 - 公開できる crate が `publish = false` の crate に依存していると、crates.io の index に無いので予行が落ちる。本当のリリースでも落ちる構成なので、マージの前に気づける。
-- 最後に「公開する状態の予行」として、`publish = false` の crate（WASM バインディングを除く）の `publish = false` を CI の作業ツリーの中だけで外し（`node scripts/publish-crates.mjs unlock`）、同じ予行を回す。まだ公開していない crate がそのまま出せる形かを、外す前から確かめる。
 
 手元で確かめるときは、次を使う。
 
 ```sh
-sh scripts/check-release-version.sh            # Cargo.toml と package.json の版がそろっているか
 # crate の予行。今の版は公開済みなので、仮の版にしてから回し、終わったら戻す
 sh scripts/set-version.sh 0.0.0-ci && node scripts/publish-crates.mjs dry-run
 git checkout -- Cargo.toml Cargo.lock package.json package-lock.json

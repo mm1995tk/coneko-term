@@ -3,13 +3,15 @@ let
   inherit (pkgs) lib;
   version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
 
+  # Rust のワークスペース（cargo が読むもの）
+  rustFiles = [
+    ./Cargo.toml
+    ./Cargo.lock
+    ./crates
+  ];
   rustSrc = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [
-      ./Cargo.toml
-      ./Cargo.lock
-      ./crates
-    ];
+    fileset = lib.fileset.unions rustFiles;
   };
 
   # Rust を WebAssembly にして、wasm-bindgen の出力（.js / .d.ts / .wasm）を $out に置く。
@@ -47,20 +49,15 @@ let
     buildPhase = "true";
   };
 
-  # crate どうしの依存の向きの検査（scripts/check-crate-deps.mjs）と、そのテスト。
-  # cargo metadata --no-deps は依存を解決しないので、依存の取り込み（cargoLock）は要らない
-  crateDeps =
-    pkgs.runCommand "coneko-term-crate-deps"
+  # scripts/ の node の検査を、Rust のワークスペースと一緒に置いて回す。
+  # cargo metadata --no-deps だけを使い依存を解決しないので、依存の取り込み（cargoLock）は要らない
+  nodeCheck =
+    name: scripts: command:
+    pkgs.runCommand "coneko-term-${name}"
       {
         src = lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [
-            ./Cargo.toml
-            ./Cargo.lock
-            ./crates
-            ./scripts/check-crate-deps.mjs
-            ./scripts/check-crate-deps.test.mjs
-          ];
+          fileset = lib.fileset.unions (rustFiles ++ scripts);
         };
         nativeBuildInputs = [
           rustPlatform.rust.cargo
@@ -72,38 +69,32 @@ let
         cp -r $src source
         chmod -R u+w source
         cd source
-        node scripts/check-crate-deps.mjs
-        node --test scripts/check-crate-deps.test.mjs
+        ${command}
         touch $out
       '';
 
-  # 公開する crate の決め方（scripts/publish-crates.mjs）のテスト。crates.io を見る部分はネットワークが要るので、
-  # ここでは回さない（CI の公開の予行で回る）。cargo metadata --no-deps だけを使うので、依存の取り込み（cargoLock）は要らない
-  publishCrates =
-    pkgs.runCommand "coneko-term-publish-crates"
-      {
-        src = lib.fileset.toSource {
-          root = ./.;
-          fileset = lib.fileset.unions [
-            ./Cargo.toml
-            ./Cargo.lock
-            ./crates
-            ./scripts/publish-crates.mjs
-            ./scripts/publish-crates.test.mjs
-          ];
-        };
-        nativeBuildInputs = [
-          rustPlatform.rust.cargo
-          pkgs.nodejs_26
-        ];
-      }
+  # crate どうしの依存の向きの検査（scripts/check-crate-deps.mjs）と、そのテスト
+  crateDeps =
+    nodeCheck "crate-deps"
+      [
+        ./scripts/check-crate-deps.mjs
+        ./scripts/check-crate-deps.test.mjs
+      ]
       ''
-        export CARGO_HOME=$TMPDIR/cargo-home
-        cp -r $src source
-        chmod -R u+w source
-        cd source
+        node scripts/check-crate-deps.mjs
+        node --test scripts/check-crate-deps.test.mjs
+      '';
+
+  # 公開する crate の決め方（scripts/publish-crates.mjs）のテスト。crates.io を見る部分はネットワークが要るので、
+  # ここでは回さない（CI の公開の予行で回る）
+  publishCrates =
+    nodeCheck "publish-crates"
+      [
+        ./scripts/publish-crates.mjs
+        ./scripts/publish-crates.test.mjs
+      ]
+      ''
         node --test scripts/publish-crates.test.mjs
-        touch $out
       '';
 
   # npm パッケージ（tarball）。ビルド済みの .wasm を dist/wasm に入れる。
@@ -119,17 +110,8 @@ let
         ./package-lock.json
         ./tsconfig.json
         ./tsconfig.test.json
-        ./src/animation.ts
-        ./src/color.ts
-        ./src/images.ts
-        ./src/index.ts
-        ./src/input.ts
-        ./src/key-event.ts
-        ./src/memory.ts
-        ./src/renderer.ts
-        ./src/renderer
-        ./src/terminal.ts
-        ./src/terminal
+        # 手書きの TypeScript。src/wasm は git が追わない（.gitignore）ので flake の元に入らず、postPatch で置く
+        ./src
         ./test
         # Rust の結合テストと同じ表を、TypeScript のテスト（test/key-report.test.ts）も読む
         ./crates/coneko-term/tests/key_report_cases.tsv

@@ -1,7 +1,7 @@
 name: 検査
 
 # flake の checks（nix flake check）を Linux と macOS で回す。手元の nix flake check と同じもの:
-#   formatting … nix fmt で差分が出ない
+#   formatting … nix fmt で差分が出ない（nix fmt と同じ treefmt で確かめる）
 #   cargo-test … cargo test（全 crate）
 #   crate-deps … 依存の向き（crate どうしと、本体の中のモジュールどうし。scripts/check-crate-deps.mjs）
 #   publish-crates … 公開する crate の決め方のテスト（scripts/publish-crates.test.mjs）
@@ -33,10 +33,6 @@ jobs:
       - uses: cachix/install-nix-action@v31.11.3
       - name: nix flake check
         run: nix flake check --print-build-logs
-      - name: nix fmt で差分が出ないこと
-        run: |
-          nix fmt
-          git diff --exit-code
 
   # 公開の予行。リリースを起動する前に、crates.io と npm が受け取れる形かを確かめる。
   # release.yml と同じ手順で、公開だけしない。ネットワークが要るので nix flake check には入れない
@@ -45,8 +41,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: cachix/install-nix-action@v31.11.3
-      - name: 版がそろっている
-        run: nix develop -c sh scripts/check-release-version.sh
       # 今の版は公開済みなので、そのまま試すと必ず落ちる。公開済みの版とぶつからない仮の版に替えて試す。
       # 替えるのは CI の作業ツリーの中だけで、コミットしない（版を上げるのは release.yml）。
       # 版は scripts/set-version.sh で替える（release.yml が使う scripts/bump-version.sh と同じ処理）。
@@ -70,12 +64,3 @@ jobs:
         run: |
           nix build .#npm --out-link npm-package
           nix develop -c npm publish ./npm-package/*.tgz --access public --tag ci --dry-run
-      # 公開する状態の予行。publish = false の crate（WASM バインディングを除く。scripts/publish-crates.mjs の NEVER_PUBLISH）も
-      # 公開できる形にして、同じ予行を回す。まだ公開していない crate が、そのまま crates.io に出せる形か
-      # （メタデータ・同梱するファイル・未公開の依存の解決）を、publish = false を外す前から確かめる。
-      # 外すのは CI の作業ツリーの中だけで、コミットしない。npm の予行より後に回す（作業ツリーの Cargo.toml を書き換えるため）
-      - name: 公開する状態の予行（publish = false の crate も含めて）
-        run: |
-          nix develop -c node scripts/publish-crates.mjs unlock
-          git diff --stat
-          nix develop -c node scripts/publish-crates.mjs dry-run

@@ -82,10 +82,10 @@ jobs:
             echo "::error::タグ v$next はすでにあります"
             exit 1
           fi
-          nix develop -c sh scripts/check-release-version.sh "v$next"
           echo "next=$next" >> "$GITHUB_OUTPUT"
 
-      # 上げた版で検査する。落ちたら、コミットもタグも push しない
+      # 上げた版で検査する。落ちたら、コミットもタグも push しない。
+      # Cargo.toml と package.json の版がそろっていることも、npm の検査の test/version.test.ts で確かめる
       - name: nix flake check
         run: nix flake check --print-build-logs
 
