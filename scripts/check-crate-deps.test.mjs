@@ -181,7 +181,7 @@ test("support → support の中・コメント・文字列 は通る", () => {
   assertPasses(dir);
 });
 
-// support はテストの中でも support だけを使う（screen の規則は、テストの中を見ない）
+// support はテストの中でも support だけを使う
 test("support → #[cfg(test)] の mod の中の端末 は失敗する", () => {
   const dir = workspace();
   writeProbe(
@@ -302,12 +302,41 @@ test("画面 → プロトコル（crate::protocols）", () => {
   assertModuleFails(dir, `${CORE}/src/screen/buffer.rs:`, "crate::protocols を使っている（screen は support・screen だけを使う）");
 });
 
-test("画面 → #[cfg(test)] の mod の中の端末・プロトコル は通る", () => {
+// 画面はテストの中でも support・screen だけを使う（テストは画面の公開メソッドで字を書く）
+test("画面 → #[cfg(test)] の mod の中の端末（crate::Terminal）は失敗する", () => {
+  const dir = workspace();
+  appendCore(dir, "src/screen.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::Terminal as _Terminal;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/screen.rs:`, "crate::Terminal を使っている（screen は support・screen だけを使う）");
+});
+
+test("画面 → #[cfg(test)] の mod の中の端末の中身（crate::terminal）は失敗する", () => {
+  const dir = workspace();
+  appendCore(dir, "src/screen/urls.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::decode::Decoder;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/screen/urls.rs:`, "crate::terminal を使っている（screen は support・screen だけを使う）");
+});
+
+test("画面 → #[cfg(test)] の mod の中のプロトコル・VT の構文は失敗する", () => {
+  const dir = workspace();
+  appendCore(dir, "src/screen.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::protocols::graphics::Image as _Image;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/screen.rs:`, "crate::protocols を使っている（screen は support・screen だけを使う）");
+  const vt = workspace();
+  appendCore(vt, "src/screen/selection.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::vt::parser::Params as _Params;\n}\n");
+  assertModuleFails(vt, `${CORE}/src/screen/selection.rs:`, "crate::vt を使っている（screen は support・screen だけを使う）");
+});
+
+test("画面 → #[cfg(test)] の mod で読み込むファイルの中の端末 は失敗する", () => {
+  const dir = workspace();
+  appendCore(dir, "src/screen.rs", "\n#[cfg(test)]\nmod probe;\n");
+  writeProbe(dir, "screen", "\nuse crate::Terminal as _Terminal;\n");
+  assertModuleFails(dir, probeAt("screen"), "crate::Terminal を使っている");
+});
+
+test("画面 → #[cfg(test)] の mod の中の画面・support は通る", () => {
   const dir = workspace();
   appendCore(
     dir,
     "src/screen.rs",
-    "\n#[cfg(test)]\nmod more_tests {\n    use crate::protocols::graphics::Image as _Image;\n    use crate::Terminal as _Terminal;\n}\n",
+    "\n#[cfg(test)]\nmod more_tests {\n    use super::*;\n    use crate::screen::Screen as _Screen;\n    use crate::support::work as _work;\n}\n",
   );
   assertPasses(dir);
 });

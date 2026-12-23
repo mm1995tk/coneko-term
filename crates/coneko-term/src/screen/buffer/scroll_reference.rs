@@ -2,8 +2,7 @@
 //! 試す状態（字・全角の字・折り返し・画像の配置・大きさを変えた字・空の行の並びを含む主画面）。
 
 use super::*;
-use crate::screen::Screen;
-use crate::Terminal;
+use crate::screen::{Align, Screen, SizedBlock};
 
 // ---- 参照の実装（1 行ずつ動かす） ----
 
@@ -122,25 +121,70 @@ pub(super) const COLS: usize = 8;
 /// 最後に、画面の上から 3 行にまたがる字を書いて 1 行送るので、スクロールバックがあれば、その字は
 /// スクロールバックの最後の行と画面の上の 2 行にまたがる。
 pub(super) fn filled(max_scrollback: usize, lines: usize) -> Buffer {
-    let mut t = Terminal::with_screen(Screen::with_scrollback(ROWS, COLS, max_scrollback));
-    t.write(b"\x1b_Ga=t,f=32,s=1,v=1,i=1,q=2;AAAAAA==\x1b\\");
+    let mut s = Screen::with_scrollback(ROWS, COLS, max_scrollback);
     for i in 0..lines {
         if i > 0 {
-            t.write(b"\r\n");
+            s.carriage_return();
+            s.index();
         }
         match i % 5 {
-            0 => t.write(format!("r{i}\u{3042}").as_bytes()),
-            1 => t.write(format!("long line {i} wraps").as_bytes()),
-            2 => t.write(format!("i{i}\x1b_Ga=p,i=1,c=2,r=2,C=1,q=2\x1b\\").as_bytes()),
-            3 => t.write(format!("s{i}\x1b]66;s=2;X\x07").as_bytes()),
-            _ => t.write(format!("t{i}").as_bytes()),
+            0 => s.print_str(&format!("r{i}\u{3042}")),
+            1 => s.print_str(&format!("long line {i} wraps")),
+            2 => {
+                // 字のあとに、カーソルの位置から 2 x 2 セルの画像の配置（カーソルは動かさない）
+                s.print_str(&format!("i{i}"));
+                let col = s.cursor().x;
+                s.add_placement(image(col));
+            }
+            3 => {
+                s.print_str(&format!("s{i}"));
+                print_sized(&mut s, "X", 2);
+            }
+            _ => s.print_str(&format!("t{i}")),
         }
     }
     // 画面の 3 行目から 3 行にまたがる字（範囲の下端・上端で切れうる）
-    t.write(b"\x1b[3;5H\x1b]66;s=3;M\x07");
+    s.set_cursor(4, 2);
+    print_sized(&mut s, "M", 3);
     // 画面の上から 3 行にまたがる字を書いて 1 行送る
-    t.write(format!("\x1b[1;1H\x1b]66;s=3;T\x07\x1b[{ROWS};1H\n").as_bytes());
-    t.screen().primary.clone()
+    s.set_cursor(0, 0);
+    print_sized(&mut s, "T", 3);
+    s.set_cursor(0, ROWS - 1);
+    s.index();
+    s.primary
+}
+
+/// 1 x 1 画素の画像を、列 `col` から 2 x 2 セルに引き伸ばして置く配置。
+fn image(col: usize) -> Placement {
+    Placement {
+        image_id: 1,
+        placement_id: 0,
+        col,
+        src_x: 0,
+        src_y: 0,
+        src_w: 1,
+        src_h: 1,
+        offset_x: 0,
+        offset_y: 0,
+        cols: 2,
+        rows: 2,
+        z: 0,
+        native_size: false,
+        dest_size: None,
+    }
+}
+
+/// 大きさ `scale`、幅 `scale` セルの字（OSC 66 の `s=scale`）を書く。
+fn print_sized(s: &mut Screen, text: &str, scale: u8) {
+    s.print_sized(SizedBlock {
+        text: text.into(),
+        cols: scale,
+        scale,
+        numerator: 0,
+        denominator: 0,
+        vertical: Align::default(),
+        horizontal: Align::default(),
+    });
 }
 
 /// 試す状態。スクロールバックの上限と、書いた行の数。

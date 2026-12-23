@@ -45,7 +45,7 @@ flowchart TB
 
 - `support`: tools that are useful outside terminals too (`base64`, and `work`, which counts the work of budgeted writes). It uses only itself, in tests too.
 - `vt`: the formats on the terminal's wire. `vt::parser` splits bytes into characters and control sequences, and `vt::osc` and `vt::sequence` are the helpers for OSC and CSI. It uses only `support` and itself, in tests too.
-- `screen`: the screen every protocol shares (cells, cursor, scrollback, the alternate screen, `screen::selection` and `screen::urls`). It uses only `support` and itself. `vt` and `screen` never use each other.
+- `screen`: the screen every protocol shares (cells, cursor, scrollback, the alternate screen, `screen::selection` and `screen::urls`). It uses only `support` and itself, in tests too (the tests write with the public methods of `Screen`). `vt` and `screen` never use each other.
 - `protocols`: one module per protocol (`keyboard`, `mouse`, `paste`, `clipboard`, `dnd`, `file_transfer`, `notification`, `color`, `shell`, `graphics`, `text`, `modes`, `report`, `window`, `multi_cursor` and `editing`). Each keeps its command types, readers (`from_*`), writers (`write_*`), state and `apply`. A protocol uses `support`, `vt`, `screen` and itself, never `terminal` and never another protocol (values that two protocols share, such as the mouse-reporting modes `MouseProtocol` and `MouseEncoding`, live in `terminal-control-functions`). A protocol's tests call its own `from_*`, `write_*` and `apply` directly.
 - `terminal`: the shell. It may use anything. It combines the protocols, turns one protocol's output into another protocol's call, and does the side effects.
 
