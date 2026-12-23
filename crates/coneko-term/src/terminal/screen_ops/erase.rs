@@ -1,14 +1,11 @@
 //! 行・画面・文字の消去の命令（ED・EL・ECH）の読み取りと書き出し、その実行。
 //!
 //! 値の定義は `terminal-control-functions` のもの（ECMA-48 の ED・EL と、xterm・kitty が足した ED の値）を使う。
-//! 省略の値・定義に無い値の扱いは読み取り（[`from_csi`]）で決める。実行は値を読み直さない。
-//! 消す範囲と操作の順序は [`erase_plan`] が決める（画面の大きさとカーソルの位置だけを見る）。実行は計画を
-//! 画面に当てる。
+//! 省略の値・定義に無い値の扱いは読み取り（[`from_csi`]）で決める。実行は値を読み直さず、何を消すかを画面の型
+//! （[`crate::screen::Erase`]）に読み替えて画面に渡す。定義に無い値は何も消さない。消す範囲と操作の順序、
+//! 消す仕事量は、画面（`Screen::erase`）が決める。
 
-use super::erase_plan;
-use crate::screen::Screen;
-use crate::support::work;
-use crate::support::work::WorkMeter;
+use crate::screen::{Erase, Screen};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{count, write_csi};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey};
@@ -126,43 +123,26 @@ pub(in crate::terminal) fn write_erase_characters(out: &mut Vec<u8>, n: u32) {
     write_csi(out, ControlSequence::Ech.key(), [u64::from(n)]);
 }
 
-/// ED・EL・ECH。追加のカーソルを消した数を、仕事量（`work`）に数える。
-pub(in crate::terminal) fn erase(screen: &mut Screen, work: &mut WorkMeter, command: Command<'_>) {
-    match command.function {
-        Function::InPage(range) => {
-            let plan = erase_plan::in_page(range, plan_cursor(screen), plan_size(screen));
-            run(screen, work, plan);
-        }
-        Function::InLine(range) => {
-            let plan = erase_plan::in_line(range, plan_cursor(screen), plan_size(screen));
-            run(screen, work, plan);
-        }
-        Function::Characters(n) => {
-            let c = screen.cursor();
-            screen.erase_cells(c.y, c.x, c.x.saturating_add(n as usize));
-        }
-    }
-}
-
-fn plan_cursor(screen: &Screen) -> erase_plan::Cursor {
-    let c = screen.cursor();
-    erase_plan::Cursor { x: c.x, y: c.y }
-}
-
-fn plan_size(screen: &Screen) -> erase_plan::Size {
-    erase_plan::Size {
-        rows: screen.rows(),
-        cols: screen.cols(),
-    }
-}
-
-/// 消す計画を反映する。追加のカーソルを消すときは、消す数を仕事量に数える。
-fn run(screen: &mut Screen, work: &mut WorkMeter, plan: erase_plan::Plan) {
-    if plan.clear_extra_cursors {
-        work.charge(work::cells(screen.extra_cursors.len()));
-        screen.extra_cursors.clear();
-    }
-    erase_plan::apply(&plan, screen);
+/// ED・EL・ECH。定義に無い値は何もしない。
+pub(in crate::terminal) fn erase(screen: &mut Screen, command: Command<'_>) {
+    let erase = match command.function {
+        Function::InPage(range) => match range {
+            InPage::ToEnd => Erase::Below,
+            InPage::FromStart => Erase::Above,
+            InPage::All => Erase::Page,
+            InPage::ScrollbackThenAll => Erase::PageToScrollback,
+            InPage::SavedLines => Erase::Scrollback,
+            InPage::Other(_) => return,
+        },
+        Function::InLine(range) => match range {
+            InLine::ToEnd => Erase::LineRight,
+            InLine::FromStart => Erase::LineLeft,
+            InLine::All => Erase::Line,
+            InLine::Other(_) => return,
+        },
+        Function::Characters(n) => Erase::Chars(n as usize),
+    };
+    screen.erase(erase);
 }
 
 #[cfg(test)]

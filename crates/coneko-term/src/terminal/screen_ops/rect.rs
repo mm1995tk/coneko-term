@@ -3,14 +3,13 @@
 //! 属性を反転し、DECSACE（`CSI Ps * x`）で範囲が矩形か行の流れかを選ぶ。
 //!
 //! 値の定義は `terminal-control-functions` の `dec` のものを使う。読み取り（[`from_csi`]）は、範囲と属性を
-//! 書かれたまま読み分ける。実行は範囲を画面に当て（原点モード・スクロール範囲・画面の大きさ）、DECRARA で
-//! どの属性を反転するかを決める。
+//! 書かれたまま読み分ける。実行は、範囲を画面の型（[`crate::screen::Area`]。位置は 0 から数える）に読み替え、
+//! DECRARA でどの属性を反転するかを決めて、画面に渡す。範囲を原点モード・スクロール範囲・画面の大きさに当てて
+//! セルにするのは、画面（`Screen::change_attrs_in`）がする。
 
 use crate::protocols::text::sgr::{self, Attribute, Attributes, ColourRule};
-use crate::screen::Screen;
+use crate::screen::{self, Screen};
 use crate::screen::{AttrFlags, Attrs, UnderlineStyle};
-use crate::support::work;
-use crate::support::work::WorkMeter;
 use crate::terminal::Modes;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, param, single_intermediate};
@@ -124,12 +123,11 @@ pub(in crate::terminal) fn from_csi<'a>(
 }
 
 /// 矩形の領域の命令が借りる状態。画面と範囲の選び方（DECSACE）を書き、モードは読むだけ。属性を当てた
-/// セルの数を仕事量に数える。
+/// セルの数は、画面が仕事量に数える。
 pub(in crate::terminal) struct RectArea<'a> {
     pub(in crate::terminal) screen: &'a mut Screen,
     pub(in crate::terminal) rect_extent: &'a mut bool,
     pub(in crate::terminal) modes: &'a Modes,
-    pub(in crate::terminal) work: &'a mut WorkMeter,
 }
 
 impl RectArea<'_> {
@@ -145,53 +143,32 @@ impl RectArea<'_> {
     /// DECCARA（`reverse` が偽）と DECRARA（真）。範囲は 1 から数える（原点モードでは、スクロール範囲の
     /// 左上からの位置）。
     fn deccara(&mut self, area: Area, attributes: Attributes<'_>, reverse: bool) {
-        let rows = self.screen.rows();
-        let cols = self.screen.cols();
-        let (first, last) = if self.modes.origin {
-            self.screen.scroll_region()
+        let area = screen::Area {
+            top: area.top as usize - 1,
+            left: area.left as usize - 1,
+            bottom: area.bottom.map(|v| v as usize - 1),
+            right: area.right.map(|v| v as usize - 1),
+        };
+        let extent = if *self.rect_extent {
+            screen::Extent::Rectangle
         } else {
-            (0, rows - 1)
+            screen::Extent::Stream
         };
-        // 行は 0 始まりの画面の行。範囲より下は、範囲の最後の行に収める。
-        let top = first.saturating_add(area.top as usize - 1);
-        let bottom = match area.bottom {
-            None => last,
-            Some(v) => first.saturating_add(v as usize - 1).min(last),
-        };
-        let left = area.left as usize - 1;
-        let right = match area.right {
-            None => cols - 1,
-            Some(v) => (v as usize - 1).min(cols - 1),
-        };
-        if top > bottom || left >= cols {
-            return;
-        }
-        let rect = *self.rect_extent;
-        if (rect || top == bottom) && left > right {
-            return;
-        }
-        // セルごとに読み直さないよう、属性は 1 回だけ集める（仕事量はパラメーターの数で数える）
-        let params = attributes.param_count();
+        // セルごとに読み直さないよう、属性は 1 回だけ集める。セル 1 つごとに属性の指定を全部当てるので、
+        // 仕事の重さはパラメーターの数
+        let weight = attributes.param_count();
         let list: Vec<Attribute> = attributes.into_iter().collect();
-        for y in top..=bottom {
-            // セル 1 つごとに、属性の指定を全部当てる（セルの数は画面の側が足す）
-            self.work.charge(work::cells(cols.saturating_mul(params)));
-            let (x0, x1) = if rect || top == bottom {
-                (left, right + 1)
-            } else {
-                // 行の流れ: 最初の行は左から行末、最後の行は行頭から右まで、間は行全体。
-                (
-                    if y == top { left } else { 0 },
-                    if y == bottom { right + 1 } else { cols },
-                )
-            };
-            if reverse {
-                self.screen
-                    .update_attrs(y, x0, x1, |a| list.iter().for_each(|&l| reverse_attr(a, l)));
-            } else {
-                self.screen
-                    .update_attrs(y, x0, x1, |a| list.iter().for_each(|&l| sgr::apply(a, l)));
-            }
+        let origin = self.modes.origin;
+        if reverse {
+            self.screen
+                .change_attrs_in(area, extent, origin, weight, |a| {
+                    list.iter().for_each(|&l| reverse_attr(a, l))
+                });
+        } else {
+            self.screen
+                .change_attrs_in(area, extent, origin, weight, |a| {
+                    list.iter().for_each(|&l| sgr::apply(a, l))
+                });
         }
     }
 }

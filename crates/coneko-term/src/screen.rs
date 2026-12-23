@@ -9,10 +9,20 @@
 //!
 //! 画面を読む道具は子のモジュールに置く。選択の範囲と選んだ字の取り出しは [`selection`]、URL の検出は [`urls`]。
 //! 画像の配置（[`Placement`]。セルに錨を下ろした画像の置き方）を行と一緒に持つ操作は `placement` に置く。
+//!
+//! 画面そのものの規則で、位置や範囲の決め方が込み入った操作も子のモジュールに置く。どれも命令の書き方
+//! （VT の構文・パラメーターの省略値・1 から数える位置）を知らず、画面の型だけで受ける。
+//! - `motion`: カーソルの移動先（スクロール範囲・原点モード・逆方向の折り返し）と、その移動（`Screen::move_cursor`・
+//!   `Screen::step_back`・`Screen::restrict_cursor_to_region`）。
+//! - `erase`: 行と画面の消去の範囲と順序と、その消去（`Screen::erase`）。
+//! - `area`: 範囲を原点モード・スクロール範囲に当てたセルの属性の書き換え（`Screen::change_attrs_in`）。
 
+mod area;
 mod buffer;
 mod cell;
+mod erase;
 mod extra_cursors;
+mod motion;
 mod placement;
 pub mod selection;
 pub mod urls;
@@ -20,6 +30,7 @@ pub mod urls;
 use unicode_width::UnicodeWidthChar;
 
 use crate::support::work;
+pub(crate) use area::{Area, Extent};
 pub(crate) use buffer::{Buffer, Feed};
 pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
 pub use cell::{
@@ -27,7 +38,9 @@ pub use cell::{
 };
 // 字の大きさ（OSC 66）の `s` の最大。端末の OSC 66 の読み取りも使う
 pub(crate) use cell::MAX_SCALE;
+pub(crate) use erase::Erase;
 pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, MAX_EXTRA_CURSORS};
+pub(crate) use motion::Motion;
 pub use placement::Placement;
 
 /// スクロールバックの既定の行数。

@@ -33,8 +33,8 @@
 //!
 //! `ESC`・`[`・`K` の各バイトを読む（各 1）→ `K` でパーサーが CSI を終え、読み取りの
 //! `erase::from_csi` が `Command::Erase`（行の消去・カーソルから行末）にする → [`Handler::command`] が
-//! `work::DISPATCH` を足し、画面と仕事量だけを渡して [`erase::erase`] を呼ぶ → `erase_plan::in_line` が
-//! 範囲と順序を決める → `erase_plan::apply` が画面を消す → 消したセルの分を画面が数え、書き込みの
+//! `work::DISPATCH` を足し、画面だけを渡して [`erase::erase`] を呼ぶ → 画面の型（`Erase::LineRight`）に
+//! 読み替えて `Screen::erase` を呼ぶ → 画面が範囲と順序を決めて消す → 消したセルの分を画面が数え、書き込みの
 //! 繰り返しが回収する。
 //!
 //! # アプリからの入力（`Terminal::input`）
@@ -112,7 +112,7 @@ impl Handler for State {
             }
             Command::Erase(c) => {
                 self.charge(work::DISPATCH);
-                erase::erase(&mut self.screen, &mut self.work, c);
+                erase::erase(&mut self.screen, c);
             }
             Command::Repeat(c) => {
                 self.charge(work::DISPATCH);
@@ -150,7 +150,6 @@ impl Handler for State {
                     screen: &mut self.screen,
                     rect_extent: &mut self.rect_extent,
                     modes: &self.modes,
-                    work: &mut self.work,
                 }
                 .rect(c);
             }
