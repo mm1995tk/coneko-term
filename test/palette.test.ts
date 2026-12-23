@@ -202,12 +202,12 @@ test("OSC 21 changes the colors the renderer uses, and OSC 4/10/11 read them", a
 test("Palette needs all 256 colors", () => {
   for (const n of [16, 255, 257, 0]) {
     assert.throws(
-      () => createPalette(Array.from({ length: n }, () => "#000000"), "#fff", "#000", "#fff"),
+      () => createPalette(Array.from({ length: n }, () => "#000000"), "#fff", "#000", "#fff", "#fff"),
       /needs all 256 colors, got/,
       `${n} colors`,
     );
   }
-  assert.doesNotThrow(() => createPalette(tableOf(), "#fff", "#000", "#fff"));
+  assert.doesNotThrow(() => createPalette(tableOf(), "#fff", "#000", "#fff", "#fff"));
 });
 
 test("createTerminal rejects a theme color in another format", () => {
@@ -224,7 +224,7 @@ test("palette: resolves color words, bold 0-7 become 8-15", () => {
   // 0〜15 番を #000000〜#0000f0 にした 256 色の表（16 番から先は本体の既定）
   const ansi = tableOf();
   for (let i = 0; i < 16; i++) ansi[i] = `#0000${i.toString(16)}0`;
-  const p = createPalette(ansi, "#fff", "#000", "#abc");
+  const p = createPalette(ansi, "#fff", "#000", "#abc", "#fff");
   assert.equal(paletteColor(p, 1), "#000010");
   assert.equal(paletteColor(p, 196), "#ff0000");
   const word = (kind: number, v: number) => ((kind << 24) | v) >>> 0;

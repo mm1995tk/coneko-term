@@ -22,21 +22,25 @@ fn palette_bytes(palette: &[Rgb; 256]) -> Vec<u8> {
 
 #[wasm_bindgen]
 impl WasmTerminal {
-    /// 色の問い合わせに返すテーマを変える。`foreground`・`background`・`cursor` は RGB（3 バイト）、
-    /// `ansi` は 16 色ぶんの RGB（48 バイト）。長さが違えば panic する（呼ぶのは npm パッケージだけ）。
-    pub fn set_theme(&mut self, foreground: &[u8], background: &[u8], cursor: &[u8], ansi: &[u8]) {
-        let rgb =
-            |b: &[u8]| -> Rgb { b.try_into().expect("テーマの色は RGB の 3 バイト") };
-        let ansi: [Rgb; 16] = match ansi.as_chunks::<3>() {
+    /// 色の問い合わせに返すテーマを変える。`theme` は 19 色（文字・背景・カーソル・16 色の順）を
+    /// 1 つ 4 バイト（決めるなら 1、R、G、B。本体の既定の色（[`Theme::default`]）にするなら 0 が 4 つ）で
+    /// 並べた 76 バイト。[`WasmTerminal::colors`] と同じ形。長さが違えば panic する（呼ぶのは npm パッケージだけ）。
+    pub fn set_theme(&mut self, theme: &[u8]) {
+        let colors: &[[u8; 4]; 19] = match theme.as_chunks::<4>() {
             (colors, []) => colors.try_into().ok(),
             _ => None,
         }
-        .expect("テーマの 16 色は 48 バイト");
+        .expect("テーマは 19 色の 76 バイト");
+        let pick = |i: usize, default: Rgb| match colors[i] {
+            [0, ..] => default,
+            [_, r, g, b] => [r, g, b],
+        };
+        let d = Theme::default();
         self.term.set_theme(Theme {
-            foreground: rgb(foreground),
-            background: rgb(background),
-            cursor: rgb(cursor),
-            ansi,
+            foreground: pick(0, d.foreground),
+            background: pick(1, d.background),
+            cursor: pick(2, d.cursor),
+            ansi: std::array::from_fn(|i| pick(3 + i, d.ansi[i])),
         });
     }
 
@@ -85,16 +89,21 @@ mod tests {
     #[test]
     fn theme_is_set() {
         let mut t = WasmTerminal::new(1, 1, 0);
-        let ansi: Vec<u8> = (0..48).collect();
-        t.set_theme(&[1, 2, 3], &[4, 5, 6], &[7, 8, 9], &ansi);
-        assert_eq!(t.colors()[..9], [1, 2, 3, 4, 5, 6, 7, 8, 9]);
-        assert_eq!(t.palette()[..48], ansi[..]);
+        // 文字・背景・カーソルと 16 色のうち、背景と 0 番の色は決めない（本体の既定の色）
+        let given = |i: u8| [1, 3 * i, 3 * i + 1, 3 * i + 2];
+        let mut theme: Vec<u8> = (0..19).flat_map(given).collect();
+        theme[4..8].fill(0);
+        theme[12..16].fill(0);
+        t.set_theme(&theme);
+        assert_eq!(t.colors()[..9], [0, 1, 2, 0, 0, 0, 6, 7, 8]);
+        assert_eq!(t.palette()[..3], [0x2e, 0x34, 0x36]);
+        assert_eq!(t.palette()[3..48], (12..57).collect::<Vec<u8>>()[..]);
     }
 
     #[test]
-    #[should_panic(expected = "48 バイト")]
-    fn theme_needs_16_colors() {
+    #[should_panic(expected = "76 バイト")]
+    fn theme_needs_19_colors() {
         let mut t = WasmTerminal::new(1, 1, 0);
-        t.set_theme(&[0; 3], &[0; 3], &[0; 3], &[0; 45]);
+        t.set_theme(&[0; 72]);
     }
 }

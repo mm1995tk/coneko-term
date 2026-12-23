@@ -1,5 +1,6 @@
-// テーマといまの色。256 色の既定の色は Rust の本体（`Theme::palette_table`）が決め、ここは CSS の色の
-// 文字列とバイト列の変換と、描画に渡す色の表（`Palette`）を作ることをする。
+// テーマといまの色。既定の色（テーマで省いた色と 256 色の表）は Rust の本体（`Theme::default`・
+// `Theme::palette_table`）が決め、ここは CSS の色の文字列とバイト列の変換と、描画に渡す色の表
+// （`Palette`）を作ることをする。本体は選択範囲の既定の色を持たない（描画だけが使う）ので、それはここが決める。
 import {
   WasmColorChange,
   type WasmTerminal,
@@ -36,8 +37,8 @@ export interface Theme {
 
 /** いまの色。テーマで決め、プログラムが OSC 4・10・11・12・21 などで変える。 */
 export interface Colors {
-  /** 字・背景・カーソルの色と 16 色。プログラムが OSC で変えた字・背景・カーソルの色も入る。 */
-  readonly theme: Readonly<Required<Omit<Theme, "selectionBackground">>>;
+  /** 字・背景・カーソルのいまの色。プログラムが OSC で変えた色も入る。16 色は `table` の 0〜15 番。 */
+  readonly theme: BaseColors;
   /** 選択範囲の背景。 */
   readonly selection: string;
   /** `theme.selectionBackground` で決めた選択範囲の色（プログラムが OSC 21 で変える前の色）。 */
@@ -48,8 +49,16 @@ export interface Colors {
   readonly cursorText?: string;
 }
 
-/** テーマの 16 色の名前。並びはパレットの 0〜15 番。 */
-const ANSI_NAMES = [
+/** 字・背景・カーソルの色。 */
+type BaseColors = Readonly<
+  Pick<Required<Theme>, "foreground" | "background" | "cursor">
+>;
+
+/** テーマの色の名前。並びは本体に渡す順（字・背景・カーソル、続けてパレットの 0〜15 番）。 */
+const THEME_NAMES = [
+  "foreground",
+  "background",
+  "cursor",
   "black",
   "red",
   "green",
@@ -68,31 +77,14 @@ const ANSI_NAMES = [
   "brightWhite",
 ] as const;
 
-// xterm.js 6.0.0 の既定のテーマ（Rust の本体の既定と同じ）
-const DEFAULT_THEME: Readonly<Required<Omit<Theme, "selectionBackground">>> = {
-  foreground: "#ffffff",
-  background: "#000000",
-  cursor: "#ffffff",
-  black: "#2e3436",
-  red: "#cc0000",
-  green: "#4e9a06",
-  yellow: "#c4a000",
-  blue: "#3465a4",
-  magenta: "#75507b",
-  cyan: "#06989a",
-  white: "#d3d7cf",
-  brightBlack: "#555753",
-  brightRed: "#ef2929",
-  brightGreen: "#8ae234",
-  brightYellow: "#fce94f",
-  brightBlue: "#729fcf",
-  brightMagenta: "#ad7fa8",
-  brightCyan: "#34e2e2",
-  brightWhite: "#eeeeec",
-};
+/**
+ * 選択範囲の色の透明度（30%）。字はこの色の下に見えるので、プログラムが OSC で決めた色にもこれを付ける。
+ * xterm.js 6.0.0 の既定と同じ。
+ */
+const SELECTION_ALPHA = "4d";
 
-/** xterm.js 6.0.0 の選択範囲の既定の色（白の 30%）。 */
-const DEFAULT_SELECTION = "#ffffff4d";
+/** 選択範囲の既定の色（白に `SELECTION_ALPHA`）。 */
+const DEFAULT_SELECTION = `#ffffff${SELECTION_ALPHA}`;
 
 /** テーマの色（`#rgb` か `#rrggbb`）を RGB にする。ほかの形は例外。 */
 function parseColor(value: string): [number, number, number] {
@@ -131,6 +123,15 @@ function rgbHex(bytes: Uint8Array, offset: number): string {
   return s;
 }
 
+/** 本体の `colors()` の先頭 9 バイト（字・背景・カーソルの RGB）を読む。 */
+function baseColorsFromBytes(bytes: Uint8Array): BaseColors {
+  return {
+    foreground: rgbHex(bytes, 0),
+    background: rgbHex(bytes, 3),
+    cursor: rgbHex(bytes, 6),
+  };
+}
+
 /** 256 色の RGB（768 バイト）を `#rrggbb` の 256 個の並びにする。 */
 function paletteFromBytes(bytes: Uint8Array): string[] {
   const out: string[] = [];
@@ -138,30 +139,29 @@ function paletteFromBytes(bytes: Uint8Array): string[] {
   return out;
 }
 
-/** テーマを本体に渡し、その色を返す。 */
+/** テーマを本体に渡し、その色を返す。省いた色は本体の既定の色になる。 */
 export function themeColors(core: WasmTerminal, theme: Theme): Colors {
   const selection =
     theme.selectionBackground === undefined
       ? DEFAULT_SELECTION
       : parseSelectionColor(theme.selectionBackground);
-  const t = { ...DEFAULT_THEME, ...stripUndefined(theme) };
-  const ansi = new Uint8Array(48);
-  ANSI_NAMES.forEach((name, i) => ansi.set(parseColor(t[name]), i * 3));
-  core.set_theme(
-    Uint8Array.from(parseColor(t.foreground)),
-    Uint8Array.from(parseColor(t.background)),
-    Uint8Array.from(parseColor(t.cursor)),
-    ansi,
-  );
+  // 1 色 4 バイト（決めるなら 1、R、G、B。省くなら 0 が 4 つ）
+  const bytes = new Uint8Array(THEME_NAMES.length * 4);
+  THEME_NAMES.forEach((name, i) => {
+    const value = theme[name];
+    if (value !== undefined) bytes.set([1, ...parseColor(value)], i * 4);
+  });
+  core.set_theme(bytes);
   // 256 色の表は本体がテーマから作る。テーマの設定は描画の色にもう入っているので、「色が変わった」印は消す
+  const base = baseColorsFromBytes(core.colors());
   const table = paletteFromBytes(core.palette());
   core.colors_changed();
-  return { theme: t, selection, configuredSelection: selection, table };
+  return { theme: base, selection, configuredSelection: selection, table };
 }
 
 /**
  * プログラムが変えた色を本体から読む。`changed` は `colors_changed` の印（`WasmColorChange` のビットの和）。
- * 選択範囲の背景は、字が見えるように設定済みの色と同じ透明度（`4d`）にする。
+ * 選択範囲の背景は、字が見えるように `SELECTION_ALPHA` の透明度にする。
  */
 export function changedColors(
   core: WasmTerminal,
@@ -173,13 +173,11 @@ export function changedColors(
     const b = core.colors();
     next = {
       ...next,
-      theme: {
-        ...next.theme,
-        foreground: rgbHex(b, 0),
-        background: rgbHex(b, 3),
-        cursor: rgbHex(b, 6),
-      },
-      selection: b[13] === 1 ? `${rgbHex(b, 14)}4d` : next.configuredSelection,
+      theme: baseColorsFromBytes(b),
+      selection:
+        b[13] === 1
+          ? `${rgbHex(b, 14)}${SELECTION_ALPHA}`
+          : next.configuredSelection,
       cursorText: b[9] === 1 ? rgbHex(b, 10) : undefined,
     };
   }
@@ -200,10 +198,4 @@ export function paletteOf(colors: Colors): Palette {
     colors.selection,
     colors.cursorText ?? t.background,
   );
-}
-
-function stripUndefined<T extends object>(o: T): Partial<T> {
-  return Object.fromEntries(
-    Object.entries(o).filter(([, v]) => v !== undefined),
-  ) as Partial<T>;
 }
