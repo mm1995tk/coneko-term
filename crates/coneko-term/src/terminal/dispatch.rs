@@ -169,7 +169,7 @@ impl Handler for State {
             }
             Command::Keyboard(c) => {
                 self.charge(work::DISPATCH);
-                let stack = &mut self.keyboard_flags[usize::from(self.screen.is_alt_screen())];
+                let stack = self.keyboard_flags.get_mut(self.screen.is_alt_screen());
                 if let Some(reply) = keyboard::flags::apply(stack, c) {
                     sink!(self).reply_with(|out| reply.write(out));
                 }

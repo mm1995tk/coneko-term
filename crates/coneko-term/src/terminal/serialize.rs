@@ -82,8 +82,7 @@ use crate::protocols::editing::cursor::{self, Appearance, RestoreMotion, Shape};
 use crate::protocols::keyboard::flags::write_keyboard_push;
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
 use crate::protocols::shell::prompt::{self, PromptMark};
-use crate::screen::Attrs;
-use crate::screen::CursorShape;
+use crate::screen::{Attrs, CursorShape, PerScreen};
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;
@@ -97,7 +96,7 @@ impl Terminal {
     ) -> Vec<u8> {
         let st = &self.state;
         let screen = &st.screen;
-        let (primary, alt) = screen.buffers();
+        let PerScreen { main: primary, alt } = screen.buffers();
         let alt_active = screen.is_alt_screen();
         let mut out = Out {
             images: images::select(screen, &st.graphics, max_scrollback, image_base64_limit),
@@ -126,12 +125,12 @@ impl Terminal {
 
         // 主画面。
         out.buffer(primary, max_scrollback, true);
-        out.keyboard_stack(st.keyboard_flags[0].entries());
+        out.keyboard_stack(st.keyboard_flags.main.entries());
         if alt_active {
             // 1047 は保存のカーソルを動かさず、主画面のカーソルを代替画面へ引き継ぐだけ。
             out.mode(PrivateMode::AlternateScreenClear, true);
             out.buffer(alt, 0, false);
-            out.keyboard_stack(st.keyboard_flags[1].entries());
+            out.keyboard_stack(st.keyboard_flags.alt.entries());
         }
 
         out.input_state(st.shell_input.is_taking_input());
@@ -318,10 +317,10 @@ mod tests {
             "serialized bytes must not raise events"
         );
         let (sa, sb) = (a.screen(), b.screen());
-        let ((pa, aa), (pb, ab)) = (sa.buffers(), sb.buffers());
-        same_buffer(pa, pb, "primary");
+        let (ba, bb) = (sa.buffers(), sb.buffers());
+        same_buffer(&ba.main, &bb.main, "primary");
         if sa.is_alt_screen() {
-            same_buffer(aa, ab, "alt");
+            same_buffer(&ba.alt, &bb.alt, "alt");
         }
         assert_eq!(sa.is_alt_screen(), sb.is_alt_screen());
         assert_eq!(sa.cursor(), sb.cursor());
@@ -370,8 +369,8 @@ mod tests {
         w(&mut a, "\x1b[?1049l");
         w(&mut b, "\x1b[?1049l");
         same_buffer(
-            a.screen().buffers().0,
-            b.screen().buffers().0,
+            &a.screen().buffers().main,
+            &b.screen().buffers().main,
             "primary after leaving",
         );
         assert_eq!(a.screen().cursor(), b.screen().cursor());
@@ -397,8 +396,8 @@ mod tests {
         w(&mut t, "\x1b[?1049h\x1b[>3u\x1b[>16u");
         let b = replay(&t, 5000);
         assert_eq!(b.keyboard_flags(), 16);
-        assert_eq!(b.state.keyboard_flags[0].entries(), [1, 5, 0, 9]);
-        assert_eq!(b.state.keyboard_flags[1].entries(), [3, 16]);
+        assert_eq!(b.state.keyboard_flags.main.entries(), [1, 5, 0, 9]);
+        assert_eq!(b.state.keyboard_flags.alt.entries(), [3, 16]);
         // 降ろすと、積んだ段が出てくる。
         let mut b = b;
         w(&mut b, "\x1b[<1u");
@@ -465,8 +464,8 @@ mod tests {
         w(&mut a, "more\r\ntext");
         w(&mut b, "more\r\ntext");
         same_buffer(
-            a.screen().buffers().0,
-            b.screen().buffers().0,
+            &a.screen().buffers().main,
+            &b.screen().buffers().main,
             "after more writes",
         );
     }

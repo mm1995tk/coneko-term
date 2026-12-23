@@ -6,7 +6,7 @@ use super::{num, Out};
 use crate::protocols::editing::cursor::{self, RestoreMotion};
 use crate::protocols::graphics::restore;
 use crate::protocols::graphics::{Graphics, Image, ImageFormat};
-use crate::screen::{Line, Placement, Screen};
+use crate::screen::{Line, PerScreen, Placement, Screen};
 use terminal_control_functions::kitty::graphics::Format;
 
 /// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの
@@ -26,7 +26,7 @@ pub(super) fn select(
     max_scrollback: usize,
     base64_limit: usize,
 ) -> HashSet<u32> {
-    let (primary, alt) = screen.buffers();
+    let PerScreen { main: primary, alt } = screen.buffers();
     let ids = |lines: &[&Line]| -> Vec<u32> {
         lines
             .iter()
@@ -162,9 +162,9 @@ mod tests {
 
     /// 両方の画面の配置（画面の別、行、配置）。
     fn all_placements(t: &Terminal) -> Vec<(bool, i64, crate::screen::Placement)> {
-        let (p, a) = t.screen().buffers();
+        let buffers = t.screen().buffers();
         let mut out = Vec::new();
-        for (alt, buf) in [(false, p), (true, a)] {
+        for (alt, buf) in [(false, &buffers.main), (true, &buffers.alt)] {
             let base = buf.scrollback_len() as i64;
             for (i, line) in buf.lines.iter().enumerate() {
                 for pl in &line.placements {

@@ -336,7 +336,7 @@ pub(super) mod tests {
         print_sized(&mut s, "T", 3);
         s.set_cursor(0, ROWS - 1);
         s.index();
-        s.primary
+        s.buffers.main
     }
 
     /// 1 x 1 画素の画像を、列 `col` から 2 x 2 セルに引き伸ばして置く配置。
@@ -408,16 +408,16 @@ pub(super) mod tests {
     fn with_blank_runs(max_scrollback: usize, lines: usize, feed: usize) -> Buffer {
         let mut s = Screen::with_scrollback(ROWS, COLS, max_scrollback);
         s.pen = pen();
-        s.primary = filled(max_scrollback, lines);
+        s.buffers.main = filled(max_scrollback, lines);
         for i in 0..3 {
-            s.primary.cursor.y = ROWS - 1;
+            s.buffers.main.cursor.y = ROWS - 1;
             s.index_n(feed);
             for c in format!("g{i}").chars() {
                 s.print(c);
             }
             s.index();
         }
-        s.primary
+        s.buffers.main
     }
 
     /// 空の行の並びを含む主画面と、その並びを全部本物の行にした参照の主画面の組。

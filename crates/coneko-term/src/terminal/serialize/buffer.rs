@@ -173,8 +173,8 @@ mod tests {
         w(&mut a, "n");
         w(&mut b, "n");
         same_buffer(
-            a.screen().buffers().0,
-            b.screen().buffers().0,
+            &a.screen().buffers().main,
+            &b.screen().buffers().main,
             "after next char",
         );
     }
@@ -189,8 +189,8 @@ mod tests {
         w(&mut a, "n");
         w(&mut b, "n");
         same_buffer(
-            a.screen().buffers().0,
-            b.screen().buffers().0,
+            &a.screen().buffers().main,
+            &b.screen().buffers().main,
             "after next char",
         );
     }
