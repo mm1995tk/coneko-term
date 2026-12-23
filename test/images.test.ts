@@ -3,15 +3,14 @@ import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import { deflateSync } from "node:zlib";
 import { createTerminal, init, type Terminal } from "../dist/index.js";
-import { stateOf, syncCellSize } from "../dist/terminal.js";
-import { themePalette } from "../dist/color.js";
+import { renderOptions, renderSource, stateOf, syncCellSize } from "../dist/terminal.js";
 import {
   browserImageDecoder,
   type DrawableImage,
   type ImageDecoder,
 } from "../dist/images.js";
 import { createCanvasRenderer } from "../dist/renderer.js";
-import { createPalette } from "../dist/renderer/palette.js";
+import { createPalette } from "../dist/palette.js";
 
 before(async () => {
   await init(
@@ -112,15 +111,12 @@ function setup(t: Terminal, decoder: ImageDecoder) {
     cancelFrame: () => {},
     imageDecoder: decoder,
   };
-  const palette = createPalette(
-    themePalette(Array.from({ length: 16 }, () => "#111111")),
-    "#ffffff",
-    "#000000",
-    "#00ff00",
-  );
+  // 16 色をすべて #111111 にした 256 色の表（16 番から先は本体の既定）
+  const ansi = [...renderOptions(stateOf(t)).palette.ansi].fill("#111111", 0, 16);
+  const palette = createPalette(ansi, "#ffffff", "#000000", "#00ff00");
   const r = createCanvasRenderer(
     fake.canvas,
-    t,
+    renderSource(stateOf(t)),
     { fontFamily: "mono", fontSize: 16, lineHeight: 1, palette },
     env,
   );

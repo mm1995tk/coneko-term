@@ -42,3 +42,12 @@ export function programStatusOf(fields: string): ProgramStatusChange {
   if (msg !== "") status.msg = msg;
   return { id, status };
 }
+
+/** wasm が `\u0001` で区切って渡す記録の一覧（`program_status_records`）を読む。古い順。 */
+export function programStatusRecords(text: string): ProgramStatus[] {
+  if (text === "") return [];
+  return text
+    .split("\u0001")
+    .map((r) => programStatusOf(r).status)
+    .filter((st): st is ProgramStatus => st !== undefined);
+}

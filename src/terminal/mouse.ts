@@ -225,7 +225,7 @@ export function pointerInput(
 }
 
 /** `bindPointer` が呼ぶもの。 */
-export interface PointerHost {
+interface PointerHost {
   /** DOM のイベントを `MouseInput` にする（{@link pointerInput}）。 */
   input(e: MouseEvent, type: MouseInput["type"]): PointerInput;
   /** ポインターのイベントを渡す（`Terminal.handleMouse`）。 */

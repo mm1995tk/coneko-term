@@ -49,7 +49,7 @@ export const KEY_MODIFIER_NUM_LOCK = 128;
  * テンキーのキーの名前。数字と記号のほかに、Num Lock が切れているときの移動のキー（`left` など）と
  * 真ん中のキー（`begin`）を分けて持つ。並びは WASM のバインディング（`KEYPAD_KEYS`）と同じ。
  */
-export const KEYPAD_KEYS = [
+const KEYPAD_KEYS = [
   "0",
   "1",
   "2",
@@ -84,7 +84,7 @@ export const KEYPAD_KEYS = [
 export type KeypadKey = (typeof KEYPAD_KEYS)[number];
 
 /** 修飾キーそのものの名前。並びは WASM のバインディング（`MODIFIER_KEYS`）と同じ。 */
-export const MODIFIER_KEYS = [
+const MODIFIER_KEYS = [
   "leftShift",
   "leftControl",
   "leftAlt",

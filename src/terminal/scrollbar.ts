@@ -19,7 +19,7 @@ export function resolveScrollbarWidth(options: {
 }
 
 /** スクロールバーが読む表示位置と、動かす先。 */
-export interface ScrollbarHost {
+interface ScrollbarHost {
   /** 幅（CSS ピクセル）。0 なら出さない。 */
   width: number;
   /** 全部の行の数（スクロールバック + 画面）。 */

@@ -15,26 +15,12 @@ export interface SelectionRange {
 /** 選択のしかた。 */
 export type SelectionKind = "cell" | "word" | "line";
 
-/** xterm.js 6.0.0 の選択範囲の既定の色（白の 30%）。 */
-export const DEFAULT_SELECTION = "#ffffff4d";
-
 /** 選択の単位の番号（`WasmSelection.start` の `kind`）。 */
 export const SELECTION_KIND: Record<SelectionKind, number> = {
   cell: 0,
   word: 1,
   line: 2,
 };
-
-/** テーマの `selectionBackground` を確かめる。使えない形なら投げる。 */
-export function parseSelectionColor(value: string): string {
-  const v = value.trim();
-  if (!/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) {
-    throw new Error(
-      `coneko-term: unsupported selectionBackground "${value}" (use #rgb, #rgba, #rrggbb or #rrggbbaa)`,
-    );
-  }
-  return v;
-}
 
 /** セルの左右どちらの半分か（`WasmSelection` の `side`。0 は指定なし）。 */
 export function cellSide(rightHalf: boolean | undefined): number {

@@ -2,12 +2,16 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import { CELL_STRIDE, createTerminal, init, proposeDimensions, type Terminal } from "../dist/index.js";
-import { pointerInput, stateOf, watchDevicePixelRatio } from "../dist/terminal.js";
-import { themePalette } from "../dist/color.js";
+import {
+  pointerInput,
+  renderOptions,
+  renderSource,
+  stateOf,
+  watchDevicePixelRatio,
+} from "../dist/terminal.js";
 import {
   cellWidthFor,
   createCanvasRenderer,
-  pixelSnapOffset,
   WIDE_GLYPH_SCALE,
   wideGlyphScale,
   widestAsciiAdvance,
@@ -17,12 +21,16 @@ import {
   createPalette,
   paletteColor,
   resolveColor,
-} from "../dist/renderer/palette.js";
+} from "../dist/palette.js";
 import {
   createScrollbar,
   resolveScrollbarWidth,
   SCROLLBAR_WIDTH,
-} from "../dist/renderer/scrollbar.js";
+} from "../dist/terminal/scrollbar.js";
+import { pixelSnapOffset } from "../dist/terminal/canvas.js";
+
+/** 描画が読むもの（内部。`open` が描画に渡すのと同じ）。 */
+const source = (t: Terminal) => renderSource(stateOf(t));
 
 before(async () => {
   await init(
@@ -101,8 +109,12 @@ test("fit before open leaves the size as it is", () => {
 // ---- palette
 
 test("palette: resolves color words, bold 0-7 become 8-15", () => {
-  const ansi = Array.from({ length: 16 }, (_, i) => `#0000${i.toString(16)}0`);
-  const p = createPalette(themePalette(ansi), "#fff", "#000", "#abc");
+  // 0〜15 番を #000000〜#0000f0 にした 256 色の表（16 番から先は本体の既定）
+  const t = createTerminal();
+  const ansi = [...renderOptions(stateOf(t)).palette.ansi];
+  for (let i = 0; i < 16; i++) ansi[i] = `#0000${i.toString(16)}0`;
+  t.dispose();
+  const p = createPalette(ansi, "#fff", "#000", "#abc");
   assert.equal(paletteColor(p, 1), "#000010");
   assert.equal(paletteColor(p, 196), "#ff0000");
   const word = (kind: number, v: number) => ((kind << 24) | v) >>> 0;
@@ -136,13 +148,13 @@ test("viewport: keeps looking at the same lines when new output comes", async ()
   await write(t, lines);
   t.scrollToTop();
   assert.equal(t.viewportY(), 0);
-  assert.equal(t.readViewportRow(0).cells[0], "L".codePointAt(0));
+  assert.equal(source(t).readViewportRow(0).cells[0], "L".codePointAt(0));
   const seen = t.viewportY();
   await write(t, "\r\nL10\r\nL11");
   assert.equal(t.viewportY(), seen);
   assert.equal(t.isAtBottom(), false);
   // 一番上の行はいまも L0
-  const row = t.readViewportRow(0);
+  const row = source(t).readViewportRow(0);
   assert.equal(String.fromCodePoint(row.cells[0], row.cells[CELL_STRIDE]), "L0");
   t.scrollToBottom();
   assert.equal(t.isAtBottom(), true);
@@ -232,15 +244,12 @@ function setup(
     requestFrame: (cb: () => void) => frames.push(cb),
     cancelFrame: () => {},
   };
-  const palette = createPalette(
-    themePalette(Array.from({ length: 16 }, () => "#111111")),
-    "#ffffff",
-    "#000000",
-    "#00ff00",
-  );
+  // 16 色をすべて #111111 にした 256 色の表（16 番から先は本体の既定）
+  const ansi = [...renderOptions(stateOf(t)).palette.ansi].fill("#111111", 0, 16);
+  const palette = createPalette(ansi, "#ffffff", "#000000", "#00ff00");
   const r = createCanvasRenderer(
     fake.canvas,
-    t,
+    renderSource(stateOf(t)),
     { fontFamily: "mono", fontSize: 16, lineHeight: 1, palette },
     env,
   );
@@ -403,7 +412,7 @@ test("zoom: glyphs, cursor and selection use the same device cells", async (cont
       ),
       "cursor uses device cells",
     );
-    const span = t.selectionSpan(0)!;
+    const span = source(t).selectionSpan(0)!;
     assert.ok(
       rects.some(
         (c) => c[1] === span[0] * w && c[3] === (span[1] - span[0]) * w,
@@ -980,13 +989,13 @@ test("renderer: scrolling under a still mouse, then leaving, redraws the row tha
   const { r } = setup(t);
   await write(t, "https://a.example\r\nhttps://b.example\r\nhttps://c.example");
   t.handleMouse({ type: "move", button: 0, col: 3, row: 0 });
-  assert.equal(t.urlSpans(0).length, 1);
+  assert.equal(source(t).urlSpans(0).length, 1);
   t.scrollLines(-1); // 1 行上へ。マウスの下に別の URL が来る
-  assert.equal(t.urlSpans(0).length, 1);
+  assert.equal(source(t).urlSpans(0).length, 1);
   const calls = spyRows(r);
   t.handleMouse({ type: "leave", button: 0, col: 3, row: 0 });
   assert.ok(calls.flat().includes(0), "row 0 is redrawn after the mouse leaves");
-  assert.equal(t.urlSpans(0).length, 0);
+  assert.equal(source(t).urlSpans(0).length, 0);
   t.dispose();
 });
 
@@ -996,10 +1005,10 @@ test("renderer: a URL written under a still mouse is redrawn after the mouse lea
   await write(t, "\r\n\r\n");
   t.handleMouse({ type: "move", button: 0, col: 3, row: 0 });
   await write(t, "\x1b[1;1Hhttps://new.example");
-  assert.equal(t.urlSpans(0).length, 1);
+  assert.equal(source(t).urlSpans(0).length, 1);
   const calls = spyRows(r);
   t.handleMouse({ type: "leave", button: 0, col: 3, row: 0 });
   assert.ok(calls.flat().includes(0), "row 0 is redrawn after the mouse leaves");
-  assert.equal(t.urlSpans(0).length, 0);
+  assert.equal(source(t).urlSpans(0).length, 0);
   t.dispose();
 });

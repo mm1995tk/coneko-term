@@ -5,23 +5,6 @@ use wasm_bindgen::prelude::*;
 
 use super::WasmTerminal;
 
-/// テーマの 16 色（`ansi`、16 色ぶんの RGB で 48 バイト）から、256 色の表の RGB（768 バイト）を作る。
-/// 16〜255 番の色は本体の [`Theme::palette_table`] で決める。`Terminal` を作らずに描画の色の表を
-/// 作るときに使う。`ansi` が 48 バイトでなければ、JavaScript の例外になる。
-#[wasm_bindgen]
-pub fn theme_palette(ansi: &[u8]) -> Result<Vec<u8>, JsError> {
-    if ansi.len() != 48 {
-        return Err(JsError::new(&format!(
-            "coneko-term: theme_palette needs 48 bytes (16 RGB colors), got {}",
-            ansi.len()
-        )));
-    }
-    let mut theme = Theme::default();
-    let (rgbs, _) = ansi.as_chunks::<3>();
-    theme.ansi.copy_from_slice(rgbs);
-    Ok(palette_bytes(&theme.palette_table()))
-}
-
 /// 256 色の表を RGB の並び（768 バイト）にする。
 fn palette_bytes(palette: &[Rgb; 256]) -> Vec<u8> {
     palette.iter().flatten().copied().collect()

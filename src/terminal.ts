@@ -21,12 +21,9 @@ import {
   type CanvasRenderer,
   type CellSize,
   type RenderOptions,
+  type RenderSource,
 } from "./renderer.js";
-import {
-  createScrollbar,
-  resolveScrollbarWidth,
-  type Scrollbar,
-} from "./renderer/scrollbar.js";
+import { rowText, rowView, type RowView } from "./rows.js";
 import {
   createScreenElement,
   snapToPixelGrid,
@@ -59,7 +56,7 @@ import {
 } from "./terminal/dnd.js";
 import {
   fileTransferEventOf,
-  fileTypeCode,
+  fileTransferListingParts,
   type FileTransferErrorName,
   type FileTransferEvent,
   type FileTransferListing,
@@ -85,15 +82,21 @@ import {
 } from "./terminal/mouse.js";
 import {
   notificationOf,
+  notificationQueryParts,
   type NotificationSupport,
   type TerminalNotification,
 } from "./terminal/notification.js";
 import {
   programStatusOf,
+  programStatusRecords,
   type ProgramStatus,
   type ProgramStatusChange,
 } from "./terminal/program-status.js";
-import { rowText, rowView, type RowView } from "./terminal/rows.js";
+import {
+  createScrollbar,
+  resolveScrollbarWidth,
+  type Scrollbar,
+} from "./terminal/scrollbar.js";
 import {
   bindCopy,
   cellIndex,
@@ -216,12 +219,6 @@ export interface Terminal {
    * `shape` は、主のカーソルに従うものも、いまの主のカーソルの形にしてある。
    */
   extraCursors(): ExtraCursorState[];
-
-  /** 追加のカーソルの `[x, y, 形]` の並び（描画が使う。形は 3 が主のカーソルに従う）。 */
-  readExtraCursors(): Uint32Array;
-
-  /** 追加のカーソルの色の語 `[字の色, カーソルの色]`（描画が使う。上位 8 ビットが 0 主のカーソルと同じ、1 パレット、2 RGB、3 反転）。 */
-  readExtraCursorColors(): Uint32Array;
 
   /** 代替画面にいるか。 */
   isAlternateScreen(): boolean;
@@ -594,9 +591,6 @@ export interface Terminal {
    */
   hoveringUrl(): boolean;
 
-  /** 画面の `y` 行目（表示位置を考えた、いま見えている行）のセル。 */
-  readViewportRow(y: number): RowView;
-
   /** `open` で作った要素。`open` の前は `undefined`。 */
   hostElement(): HTMLElement | undefined;
 
@@ -606,29 +600,8 @@ export interface Terminal {
   /** フォーカスを外す。`open` の前は何もしない。 */
   blur(): void;
 
-  /** 画像の配置の並び（描画が使う）。`PLACEMENT_STRIDE` 個ずつ。 */
+  /** 画像の配置の並び。`PLACEMENT_STRIDE` 個ずつで、1 つの並びは `ImagePlacement` の順。 */
   readPlacements(): Float64Array;
-
-  /** 持っている画像の `[ID, 通し番号]` の並び（描画が使う）。 */
-  imageSerials(): Float64Array;
-
-  /** 画像の情報 `[通し番号, 形式, 圧縮, 幅, 高さ]`（描画が使う）。画像が無ければ空。 */
-  imageInfo(id: number): Float64Array;
-
-  /** 画像のバイト列（描画が使う）。 */
-  imageData(id: number): Uint8Array;
-
-  /** 画像のアニメーションの状態 `[コマの数, いまのコマ, 再生の状態（1 止まる、2 待ちながら回す、3 回す）, いまのコマの表示時間（ミリ秒）, 操作の数]`（描画が使う）。画像が無ければ空。 */
-  animationInfo(id: number): Float64Array;
-
-  /** いまのコマの表示時間が過ぎたと知らせ、次のコマへ進める（描画が使う）。進んだら `true`。 */
-  animationStep(id: number): boolean;
-
-  /** コマを作る `index` 番目の操作（描画が使う）。並びは `WasmTerminal.frame_op` の説明を参照。 */
-  frameOp(id: number, index: number): Float64Array;
-
-  /** `frameOp` の「データを置く」操作のバイト列（描画が使う）。 */
-  frameOpData(id: number, index: number): Uint8Array;
 
   /** 変わった行（見えている画面の行番号）を返し、「変わった」の印を消す。 */
   takeDirtyRows(): number[];
@@ -673,9 +646,6 @@ export interface Terminal {
    */
   copySelection(data: { setData(format: string, data: string): void }): boolean;
 
-  /** 表示位置を考えた、いま見えている `y` 行目の選択範囲 `[開始の列, 終わりの列)`（描画が使う）。 */
-  selectionSpan(y: number): [number, number] | undefined;
-
   /**
    * マウスを乗せている URL に波線を引くか。既定は true。マウスを乗せていない URL と、
    * シェルが入力を受けている行（プロンプトとコマンド）の URL には、いつも引かない。
@@ -696,12 +666,6 @@ export interface Terminal {
    * URL を開く処理はしない（聞き手がする）。マウスの報告が有効でも、Shift を押していれば届く。
    */
   onUrlClick(listener: (e: UrlClick) => void): Disposable;
-
-  /**
-   * 描画が使う。見えている `y` 行目の波線の区間 `[開始の列, 終わりの列)`。
-   * マウスを乗せている URL だけ（折り返した URL は、どの行に乗せても全体）。
-   */
-  urlSpans(y: number): [number, number][];
 
   /** マウスの報告が有効か（アプリが `CSI ? 1000 h` などで頼んだ）。 */
   mouseReporting(): boolean;
@@ -798,7 +762,7 @@ interface Listeners {
  * `createTerminal` が作ったターミナルの状態。ターミナルの関数は、どれもこれを読み書きする。
  * 公開しない（テストは `stateOf` で読む）。
  */
-export interface TerminalState {
+interface TerminalState {
   readonly options: Readonly<TerminalOptions>;
   /** 本体。`dispose` のあとは `core` で触らない。 */
   readonly wasm: WasmTerminal;
@@ -873,8 +837,6 @@ export function createTerminal(options: TerminalOptions = {}): Terminal {
     scrollbackLength: () => scrollbackLength(s),
     cursor: () => cursor(s),
     extraCursors: () => extraCursors(s),
-    readExtraCursors: () => core(s).extra_cursors(),
-    readExtraCursorColors: () => core(s).extra_cursor_colors(),
     isAlternateScreen: () => core(s).is_alt_screen(),
     keyboardFlags: () => core(s).keyboard_flags(),
     write: (data, done) => write(s, data, done),
@@ -903,7 +865,9 @@ export function createTerminal(options: TerminalOptions = {}): Terminal {
       ),
     notificationClosed: (id) => answer(s, (c) => c.notification_closed(id)),
     replyNotificationQuery: (id, support = {}) =>
-      answer(s, (c) => replyNotificationQuery(c, id, support)),
+      answer(s, (c) =>
+        c.notification_query_reply(id, ...notificationQueryParts(support)),
+      ),
     replyNotificationAlive: (id, ids) =>
       answer(s, (c) => c.notification_alive_reply(id, ids)),
     onClipboardWrite: (l) => addListener(s.listeners.clipboardWrite, l),
@@ -937,7 +901,9 @@ export function createTerminal(options: TerminalOptions = {}): Terminal {
     replyFileTransferCanceled: (id) =>
       answer(s, (c) => c.file_transfer_canceled(id)),
     replyFileTransferListing: (id, entry) =>
-      answer(s, (c) => replyFileTransferListing(c, id, entry)),
+      answer(s, (c) =>
+        c.file_transfer_listing(id, ...fileTransferListingParts(entry)),
+      ),
     replyFileTransferData: (id, fileId, data, end = false) =>
       answer(s, (c) => c.file_transfer_data(id, fileId, data, end)),
     dropAccepting: () => core(s).drop_accepting(),
@@ -1013,7 +979,7 @@ export function createTerminal(options: TerminalOptions = {}): Terminal {
     proposeDimensions: () => proposeDimensions(s),
     isFocused: () => s.focused,
     setFocused: (focused) => setFocused(s, focused),
-    open: (host) => open(s, t, host),
+    open: (host) => open(s, host),
     cellSize: () => s.renderer?.cellSize(),
     onCellSizeChange: (l) => addListener(s.listeners.cellSize, l),
     viewportOffset: () => viewportOffset(s),
@@ -1026,19 +992,11 @@ export function createTerminal(options: TerminalOptions = {}): Terminal {
     onScroll: (l) => addListener(s.listeners.scroll, l),
     pointerShape: () => pointerShape(s),
     hoveringUrl: () => hoveringUrl(s),
-    readViewportRow: (y) => readViewportRow(s, y),
     hostElement: () => s.element,
     focus: () => s.textarea?.focus(),
     blur: () => s.textarea?.blur(),
     readPlacements: () => core(s).placements(),
-    imageSerials: () => core(s).image_serials(),
-    imageInfo: (id) => core(s).image_info(id),
-    imageData: (id) => core(s).image_data(id),
-    animationInfo: (id) => core(s).animation_info(id),
-    animationStep: (id) => core(s).animation_step(id),
-    frameOp: (id, index) => core(s).frame_op(id, index),
-    frameOpData: (id, index) => core(s).frame_op_data(id, index),
-    takeDirtyRows: () => Array.from(core(s).take_dirty_rows()),
+    takeDirtyRows: () => takeDirtyRows(s),
     readRow: (y) => readRow(s, y),
     readScrollbackRow: (i) => readScrollbackRow(s, i),
     getRowText: (y) => rowText(readRow(s, y)),
@@ -1056,10 +1014,6 @@ export function createTerminal(options: TerminalOptions = {}): Terminal {
       syncSelection(s);
     },
     copySelection: (data) => copySelection(s, data),
-    selectionSpan: (y) =>
-      selectionSpanOf(
-        s.selection.columns_in_row(core(s), cellIndex(viewportY(s) + y)),
-      ),
     underlineUrls: () => s.urlUnderline,
     setUnderlineUrls: (on) => {
       if (s.urlUnderline === on) return;
@@ -1068,7 +1022,6 @@ export function createTerminal(options: TerminalOptions = {}): Terminal {
     },
     getVisibleUrls: () => getVisibleUrls(s),
     onUrlClick: (l) => addListener(s.listeners.urlClick, l),
-    urlSpans: (y) => urlSpans(s, y),
     mouseReporting: () => core(s).mouse_reporting(),
     handleMouse: (ev) => handleMouse(s, ev),
     handleWheel: (ev) => handleWheel(s, ev),
@@ -1148,6 +1101,9 @@ function scrollbackLength(s: TerminalState): number {
   return core(s).scrollback_len();
 }
 
+/** カーソルの形。並びは本体の番号（`WasmTerminal.cursor`・`extra_cursors`）の順。 */
+const CURSOR_SHAPES = ["block", "underline", "bar"] as const;
+
 function cursor(s: TerminalState): CursorState {
   const [x, y, visible, blinking, shape] = core(s).cursor();
   return {
@@ -1155,20 +1111,24 @@ function cursor(s: TerminalState): CursorState {
     y,
     visible: visible === 1,
     blinking: blinking === 1,
-    shape: (["block", "underline", "bar"] as const)[shape],
+    shape: CURSOR_SHAPES[shape],
   };
 }
 
+/**
+ * 追加のカーソル。本体の `[x, y, 形]` の並びを読むのはここだけ（描画もこれを読む）。
+ * 形の番号 3（主のカーソルに従う）は、いまの主のカーソルの形にする。
+ */
 function extraCursors(s: TerminalState): ExtraCursorState[] {
   const flat = core(s).extra_cursors();
+  if (flat.length === 0) return [];
   const main = cursor(s).shape;
-  const shapes = ["block", "underline", "bar"] as const;
   const out: ExtraCursorState[] = [];
   for (let i = 0; i + 2 < flat.length; i += 3) {
     out.push({
       x: flat[i],
       y: flat[i + 1],
-      shape: shapes[flat[i + 2]] ?? main,
+      shape: CURSOR_SHAPES[flat[i + 2]] ?? main,
     });
   }
   return out;
@@ -1386,51 +1346,7 @@ function paste(s: TerminalState, text: string): void {
 }
 
 function programStatus(s: TerminalState): ProgramStatus[] {
-  const text = core(s).program_status_records();
-  if (text === "") return [];
-  return text
-    .split("\u0001")
-    .map((r) => programStatusOf(r).status)
-    .filter((st): st is ProgramStatus => st !== undefined);
-}
-
-/** `p=?` の問い合わせに答える。省いた項目は既定。 */
-function replyNotificationQuery(
-  c: WasmTerminal,
-  id: string,
-  support: NotificationSupport,
-): void {
-  c.notification_query_reply(
-    id,
-    support.actions ?? ["focus", "report"],
-    support.when ?? ["always", "unfocused", "invisible"],
-    support.payloads ?? ["title", "body", "?", "close", "alive"],
-    Uint8Array.from(support.urgencies ?? [0, 1, 2]),
-    support.closeReport ?? true,
-    support.timeout ?? false,
-    support.sounds ?? [],
-    support.types ?? [],
-  );
-}
-
-/** 受け取りの一覧に項目を足す。 */
-function replyFileTransferListing(
-  c: WasmTerminal,
-  id: string,
-  entry: FileTransferListing,
-): void {
-  c.file_transfer_listing(
-    id,
-    entry.requestId,
-    entry.entryId,
-    entry.name,
-    fileTypeCode(entry.fileType),
-    entry.mtime,
-    entry.permissions,
-    entry.size,
-    entry.parent,
-    entry.data,
-  );
+  return programStatusRecords(core(s).program_status_records());
 }
 
 function registerOscHandler(
@@ -1558,7 +1474,7 @@ export function syncCellSize(s: TerminalState): void {
 
 // ---- 欄の要素
 
-function open(s: TerminalState, t: Terminal, host: HTMLElement): void {
+function open(s: TerminalState, host: HTMLElement): void {
   if (s.element) throw new Error("coneko-term: already opened");
   const doc = host.ownerDocument;
   const { element: el, canvas } = createScreenElement(
@@ -1581,7 +1497,11 @@ function open(s: TerminalState, t: Terminal, host: HTMLElement): void {
   });
   s.cleanups.push(() => s.scrollbar?.dispose());
 
-  const renderer = createCanvasRenderer(canvas, t, renderOptions(s));
+  const renderer = createCanvasRenderer(
+    canvas,
+    renderSource(s),
+    renderOptions(s),
+  );
   s.renderer = renderer;
   syncCellSize(s);
   renderer.onCellSizeChange((size) => {
@@ -1615,6 +1535,31 @@ function open(s: TerminalState, t: Terminal, host: HTMLElement): void {
     }),
   );
   s.cleanups.push(watchDevicePixelRatio(s, doc, renderer));
+}
+
+/** 描画が読むもの。`open` が作って描画に渡す（テストも、描画を直接つなぐときに使う）。 */
+export function renderSource(s: TerminalState): RenderSource {
+  return {
+    cols: () => cols(s),
+    rows: () => rows(s),
+    cursor: () => cursor(s),
+    isFocused: () => s.focused,
+    viewportOffset: () => viewportOffset(s),
+    takeDirtyRows: () => takeDirtyRows(s),
+    selectionSpan: (y) => selectionSpan(s, y),
+    urlSpans: (y) => urlSpans(s, y),
+    readViewportRow: (y) => readViewportRow(s, y),
+    readPlacements: () => core(s).placements(),
+    extraCursors: () => extraCursors(s),
+    readExtraCursorColors: () => core(s).extra_cursor_colors(),
+    imageSerials: () => core(s).image_serials(),
+    imageInfo: (id) => core(s).image_info(id),
+    imageData: (id) => core(s).image_data(id),
+    animationInfo: (id) => core(s).animation_info(id),
+    animationStep: (id) => core(s).animation_step(id),
+    frameOp: (id, index) => core(s).frame_op(id, index),
+    frameOpData: (id, index) => core(s).frame_op_data(id, index),
+  };
 }
 
 /**
@@ -1794,6 +1739,10 @@ function afterChange(s: TerminalState): void {
 
 // ---- 行
 
+function takeDirtyRows(s: TerminalState): number[] {
+  return Array.from(core(s).take_dirty_rows());
+}
+
 function readRow(s: TerminalState, y: number): RowView {
   const c = core(s);
   return rowView(c, c.read_row(y));
@@ -1831,6 +1780,16 @@ function copySelection(
   if (!hasSelection(s)) return false;
   data.setData("text/plain", s.selection.text(core(s)));
   return true;
+}
+
+/** 表示位置を考えた、いま見えている `y` 行目の選択範囲 `[開始の列, 終わりの列)`。 */
+function selectionSpan(
+  s: TerminalState,
+  y: number,
+): [number, number] | undefined {
+  return selectionSpanOf(
+    s.selection.columns_in_row(core(s), cellIndex(viewportY(s) + y)),
+  );
 }
 
 /** 選択範囲が変わっていたら、描き直して、聞き手に知らせる。書き込みのあとにも呼ぶ。 */
@@ -1919,6 +1878,10 @@ function getVisibleUrls(s: TerminalState): VisibleUrl[] {
   }));
 }
 
+/**
+ * 見えている `y` 行目の波線の区間 `[開始の列, 終わりの列)`。マウスを乗せている URL だけ
+ * （折り返した URL は、どの行に乗せても全体）。
+ */
 function urlSpans(s: TerminalState, y: number): [number, number][] {
   if (!s.urlUnderline || !s.hoverAt) return [];
   const u = hoveredUrl(s);

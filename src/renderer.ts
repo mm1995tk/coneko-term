@@ -3,7 +3,7 @@ import {
   CLUSTER_FLAG,
   type RowView,
   type SizedInfo,
-} from "./terminal/rows.js";
+} from "./rows.js";
 import {
   Z_UNDER_BACKGROUND,
   browserImageDecoder,
@@ -21,7 +21,7 @@ import {
   type ImagePlacement,
   type ImageSource,
 } from "./images.js";
-import { resolveColor, type Palette } from "./renderer/palette.js";
+import { resolveColor, type Palette } from "./palette.js";
 
 /** カーソルが点滅する間隔（ミリ秒）。xterm.js 6.0.0 と同じ。 */
 const BLINK_MS = 600;
@@ -86,18 +86,6 @@ export function cellWidthFor(measured: number, fontSize: number): number {
 }
 
 /**
- * 欄の左上（`at`、CSS ピクセル）が画面の点（デバイスピクセル）の途中にあるとき、canvas を次の点の境目まで
- * 右か下へずらす量（CSS ピクセル。0 以上、点 1 つ未満）。canvas は点 1 つに 1 つずつ描くので、
- * 点の途中に置くと WebKit が引き伸ばして貼り、全体がぼやける。並べた欄は割合で置くので、右や下の欄はよくずれる。
- */
-export function pixelSnapOffset(at: number, dpr: number): number {
-  if (!Number.isFinite(at) || !(dpr > 0)) return 0;
-  const device = at * dpr;
-  const shift = Math.ceil(device - 1e-3) - device;
-  return shift > 1e-3 ? shift / dpr : 0;
-}
-
-/**
  * 2 セル以上を使う字（日本語など）を描く倍率の上限。等幅フォントのセル 2 つは字の大きさの
  * 約 1.2 倍の幅になるが、日本語の字は字の大きさと同じ幅しかなく、そのまま置くと隙間が目立つ。
  * 1.2 倍まで大きくすると英数字より字が大きく見え、行の上下も詰まるので、1.08 倍にとどめる（#131）。
@@ -116,23 +104,31 @@ export function wideGlyphScale(natural: number, span: number): number {
 /** 字の中ほどの高さ（ベースラインからの、字の大きさに対する比）。大きくした字は、ここが動かないよう下げる。 */
 const GLYPH_MIDDLE = 0.38;
 
+/** カーソルの形。 */
+type CursorShape = "block" | "underline" | "bar";
+
 /** 描画が読むカーソルの状態。 */
 interface RenderCursor {
   x: number;
   y: number;
   visible: boolean;
   blinking: boolean;
-  shape: "block" | "underline" | "bar";
+  shape: CursorShape;
 }
 
-/** 描画が `Terminal` から読むもの。画像を描くには、`ImageSource` の 3 つと `readPlacements` も要る。 */
-export interface RenderSource extends Partial<ImageSource> {
+/** 描画が読む追加のカーソル（主のカーソルに従う形は、いまの主の形にしてある）。 */
+interface RenderExtraCursor {
+  x: number;
+  y: number;
+  shape: CursorShape;
+}
+
+/** 描画がターミナルから読むもの（ターミナルが `open` で作って渡す）。 */
+export interface RenderSource extends ImageSource {
   /** 列の数。 */
   cols(): number;
   /** 行の数。 */
   rows(): number;
-  /** スクロールバックの行数。 */
-  scrollbackLength(): number;
   /** カーソルの状態。 */
   cursor(): RenderCursor;
   /** フォーカスがあるか。 */
@@ -142,21 +138,20 @@ export interface RenderSource extends Partial<ImageSource> {
   /** 変わった行を返し、印を消す。 */
   takeDirtyRows(): number[];
   /** 表示位置を考えた、いま見えている `y` 行目の選択範囲 `[開始の列, 終わりの列)`。選択が無ければ `undefined`。 */
-  selectionSpan?(y: number): [number, number] | undefined;
+  selectionSpan(y: number): [number, number] | undefined;
   /** いま見えている `y` 行目の URL の区間 `[開始の列, 終わりの列)`。波線を引く。 */
-  urlSpans?(y: number): [number, number][];
+  urlSpans(y: number): [number, number][];
   /**
-   * 表示位置を考えた、いま見えている `y` 行目。返す `RowView` は、次に行を読む呼び出し
-   * （`readViewportRow` のほか、`urlSpans` なども内部で行を読む）までしか正しくない。
+   * 表示位置を考えた、いま見えている `y` 行目。返す `RowView` は、次に行を読む呼び出しまでしか正しくない。
    * 行を取ってから別の呼び出しをはさむ処理は、先にその呼び出しを済ませること。
    */
   readViewportRow(y: number): RowView;
   /** 画像の配置の並び（`WasmTerminal.placements` と同じ）。 */
-  readPlacements?(): ArrayLike<number>;
-  /** 追加のカーソルの `[x, y, 形]` の並び（`WasmTerminal.extra_cursors` と同じ）。 */
-  readExtraCursors?(): ArrayLike<number>;
+  readPlacements(): ArrayLike<number>;
+  /** 追加のカーソル。上の行から、左の列の順。 */
+  extraCursors(): readonly RenderExtraCursor[];
   /** 追加のカーソルの色の語 `[字の色, カーソルの色]`（`WasmTerminal.extra_cursor_colors` と同じ）。 */
-  readExtraCursorColors?(): ArrayLike<number>;
+  readExtraCursorColors(): ArrayLike<number>;
 }
 
 /** 描画の設定。 */
@@ -172,7 +167,7 @@ export interface RenderOptions {
 }
 
 /** `CanvasRenderer` が使う Canvas 2D の道具。テストでは入れ替える。 */
-export interface RenderEnv {
+interface RenderEnv {
   /** 画面の `devicePixelRatio`。 */
   devicePixelRatio(): number;
   /** 次のフレームで `cb` を呼ぶよう頼む（`requestAnimationFrame`）。 */
@@ -188,7 +183,7 @@ export interface RenderEnv {
 }
 
 /** ブラウザーの `devicePixelRatio` と `requestAnimationFrame` を使う、既定の `RenderEnv`。 */
-export const browserEnv: RenderEnv = {
+const browserEnv: RenderEnv = {
   devicePixelRatio: () => globalThis.devicePixelRatio || 1,
   requestFrame: (cb) => requestAnimationFrame(cb),
   cancelFrame: (id) => cancelAnimationFrame(id),
@@ -213,18 +208,10 @@ export interface CellSize {
   height: number;
 }
 
-/** カーソルの形。 */
-type CursorShape = RenderCursor["shape"];
-
-/** 追加のカーソル 1 つ（列と、`WasmTerminal.extra_cursors` の形の番号）。 */
+/** 追加のカーソル 1 つ（列と形）。 */
 interface ExtraCursor {
   x: number;
-  shape: number;
-}
-
-/** 追加のカーソルの形（主のカーソルに従うものは、いまの主の形 `main` にする）。 */
-function extraShape(shape: number, main: CursorShape): CursorShape {
-  return (["block", "underline", "bar"] as const)[shape] ?? main;
+  shape: CursorShape;
 }
 
 /**
@@ -288,15 +275,12 @@ function collectExtraCursors(
   offset: number,
 ): Map<number, ExtraCursor[]> {
   const extra = new Map<number, ExtraCursor[]>();
-  const flat = offset === 0 ? src.readExtraCursors?.() : undefined;
-  if (!flat) return extra;
-  for (let i = 0; i + 2 < flat.length; i += 3) {
-    const x = flat[i];
-    const y = flat[i + 1];
+  if (offset !== 0) return extra;
+  for (const { x, y, shape } of src.extraCursors()) {
     if (x >= src.cols() || y >= src.rows()) continue;
     const list = extra.get(y);
-    if (list) list.push({ x, shape: flat[i + 2] });
-    else extra.set(y, [{ x, shape: flat[i + 2] }]);
+    if (list) list.push({ x, shape });
+    else extra.set(y, [{ x, shape }]);
   }
   return extra;
 }
@@ -485,7 +469,7 @@ export function createCanvasRenderer(
     const src = source;
     const dirty = src.takeDirtyRows();
     const offset = src.viewportOffset();
-    extraColors = src.readExtraCursorColors?.() ?? [0, 0];
+    extraColors = src.readExtraCursorColors();
     extra = collectExtraCursors(src, offset);
     updateBlink();
     const cursor = src.cursor();
@@ -528,12 +512,12 @@ export function createCanvasRenderer(
    */
   const collectImages = (offset: number): boolean => {
     const src = source;
-    const flat = src.readPlacements?.();
+    const flat = src.readPlacements();
     const next: ImageLayers = { under: [], below: [], above: [] };
     let key = "";
-    if (flat && flat.length > 0) {
+    if (flat.length > 0) {
       const cache = (imageCache ??= createImageCache(
-        src as ImageSource,
+        src,
         env.imageDecoder ?? browserImageDecoder,
         () => invalidate(),
         env.imageLimits,
@@ -608,7 +592,7 @@ export function createCanvasRenderer(
     const src = source;
     // URL を探すと、折り返しでつながった行を読み、`row.cells` が別の行に変わる。
     // `row` は、行を読む呼び出しをすべて済ませてから取る。
-    const urls = src.urlSpans?.(y);
+    const urls = src.urlSpans(y);
     const row = src.readViewportRow(y);
     const top = y * cellH;
     const cols = src.cols();
@@ -624,7 +608,7 @@ export function createCanvasRenderer(
     const solidExtra = new Set<number>();
     if (extras && src.isFocused()) {
       for (const e of extras) {
-        if (extraShape(e.shape, cursor.shape) === "block") solidExtra.add(e.x);
+        if (e.shape === "block") solidExtra.add(e.x);
       }
     }
 
@@ -679,7 +663,7 @@ export function createCanvasRenderer(
     const left = e.x * cellW;
     const w = width * cellW;
     const t = lineThickness();
-    const shape = extraShape(e.shape, source.cursor().shape);
+    const shape = e.shape;
     ctx.fillStyle = color;
     ctx.strokeStyle = color;
     if (!source.isFocused()) {
@@ -724,7 +708,7 @@ export function createCanvasRenderer(
 
   /** 選択範囲を、背景の上に半透明で重ねる。字はこの上に描く。 */
   const fillSelection = (y: number, top: number): void => {
-    const span = source.selectionSpan?.(y);
+    const span = source.selectionSpan(y);
     if (!span) return;
     const [c0, c1] = span;
     const end = Math.min(c1, source.cols());
