@@ -26,14 +26,14 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
-use super::screen_ops::{cursor, erase, lines, multi_cursor, rect, tab};
+use super::screen_ops::{cursor, erase, lines, multi_cursor, tab};
 use super::state;
 use crate::protocols::color;
 use crate::protocols::graphics::protocol as graphics;
 use crate::protocols::keyboard;
 use crate::protocols::notification;
 use crate::protocols::shell::{program_status, prompt};
-use crate::protocols::text::{charsets, print, sgr, text_sizing};
+use crate::protocols::text::{charsets, print, rect, sgr, text_sizing};
 use crate::protocols::window::{pointer_shape, title};
 use crate::protocols::{modes, report};
 use crate::vt::parser::{Params, Parser, Perform};
@@ -471,9 +471,11 @@ pub(crate) mod testing {
     use crate::protocols::report::Query;
     use crate::protocols::shell::prompt::PromptMark;
     use crate::protocols::text::charsets;
+    use crate::protocols::text::rect;
     use crate::protocols::text::sgr::Attribute;
+    use crate::screen::Extent;
     use crate::terminal::screen_ops::cursor::{self, Appearance, Motion};
-    use crate::terminal::screen_ops::{erase, lines, multi_cursor, rect, tab};
+    use crate::terminal::screen_ops::{erase, lines, multi_cursor, tab};
     use crate::terminal::state;
     use crate::vt::osc::Terminator;
     use crate::vt::parser::Params;
@@ -620,7 +622,7 @@ pub(crate) mod testing {
     pub(crate) enum RectOp {
         Change(rect::Area, Vec<Attribute>),
         Reverse(rect::Area, Vec<Attribute>),
-        Extent(rect::Extent),
+        Extent(Extent),
     }
 
     /// モードの命令（モードの並びは読んだもの。`None` は番号の無い XTSAVE・XTRESTORE）。
@@ -1725,9 +1727,9 @@ mod tests {
 
         use crate::protocols::graphics::protocol::Request;
         use crate::protocols::modes;
+        use crate::protocols::text::rect;
         use crate::protocols::window::pointer_shape;
         use crate::terminal::decode::{Command, Decoder, Handler};
-        use crate::terminal::screen_ops::rect;
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
         use terminal_control_functions::kitty::graphics::DisplayKey;

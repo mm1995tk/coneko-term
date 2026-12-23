@@ -3,14 +3,14 @@
 //! 属性を反転し、DECSACE（`CSI Ps * x`）で範囲が矩形か行の流れかを選ぶ。
 //!
 //! 値の定義は `terminal-control-functions` の `dec` のものを使う。読み取り（[`from_csi`]）は、範囲と属性を
-//! 書かれたまま読み分ける。実行は、範囲を画面の型（[`crate::screen::Area`]。位置は 0 から数える）に読み替え、
-//! DECRARA でどの属性を反転するかを決めて、画面に渡す。範囲を原点モード・スクロール範囲・画面の大きさに当てて
-//! セルにするのは、画面（`Screen::change_attrs_in`）がする。
+//! 書かれたまま読み分ける。実行（[`apply`]）は、範囲を画面の型（[`crate::screen::Area`]。位置は 0 から数える）に
+//! 読み替え、DECRARA でどの属性を反転するかを決めて、画面に渡す。範囲を原点モード・スクロール範囲・画面の大きさに
+//! 当ててセルにするのは、画面（`Screen::change_attrs_in`）がする。DECSACE で選んだ範囲の形（[`crate::screen::Extent`]）は
+//! この機能の状態で、端末が持ち、RIS で行の流れに戻す。原点モード（DECOM）は値で受け取る。
 
-use crate::protocols::text::sgr::{self, Attribute, Attributes, ColourRule};
-use crate::screen::{self, Screen};
+use super::sgr::{self, Attribute, Attributes, ColourRule};
+use crate::screen::{self, Extent, Screen};
 use crate::screen::{AttrFlags, Attrs, UnderlineStyle};
-use crate::terminal::Modes;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, param, single_intermediate};
 use terminal_control_functions::dec::{AttributeChangeExtent, ControlSequence};
@@ -43,11 +43,13 @@ pub enum Function<'a> {
         /// 反転する属性。
         attributes: Attributes<'a>,
     },
-    /// DECSACE（`CSI Ps * x`）。DECCARA・DECRARA の範囲の形を選ぶ。
+    /// DECSACE（`CSI Ps * x`）。DECCARA・DECRARA の範囲の形を選ぶ。省略・0・1 は行の流れ
+    /// （[`Extent::Stream`]）、2 は矩形（[`Extent::Rectangle`]）。
     SelectExtent(Extent),
 }
 
-/// DECCARA・DECRARA の範囲。1 から数えた、書かれたままの位置（原点モードでの読み替えは端末本体）。
+/// DECCARA・DECRARA の範囲。1 から数えた、書かれたままの位置（0 から数える画面の型への読み替えは [`apply`]、
+/// 原点モードでの読み替えは画面）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Area {
     /// 上の行。省略か 0 なら 1。
@@ -58,15 +60,6 @@ pub struct Area {
     pub bottom: Option<u32>,
     /// 右の列。省略か 0 なら `None`（右端まで）。
     pub right: Option<u32>,
-}
-
-/// DECSACE で選ぶ範囲の形。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Extent {
-    /// 省略・0・1。始めの位置から終わりの位置まで、行をまたいで続ける。
-    Stream,
-    /// 2。矩形。
-    Rectangle,
 }
 
 /// 範囲の 4 つのパラメーター。
@@ -88,7 +81,7 @@ fn area(params: &Params) -> Area {
 /// 私用の印が無く、中間バイトが 1 つのものだけを受ける。DECSACE の値が定義に無ければ `None`
 /// （端末は何もしない）。
 #[inline]
-pub(in crate::terminal) fn from_csi<'a>(
+pub(crate) fn from_csi<'a>(
     params: &'a Params,
     intermediates: &[u8],
     marker: Option<u8>,
@@ -122,54 +115,48 @@ pub(in crate::terminal) fn from_csi<'a>(
     Some(Command { function, params })
 }
 
-/// 矩形の領域の命令が借りる状態。画面と範囲の選び方（DECSACE）を書き、モードは読むだけ。属性を当てた
-/// セルの数は、画面が仕事量に数える。
-pub(in crate::terminal) struct RectArea<'a> {
-    pub(in crate::terminal) screen: &'a mut Screen,
-    pub(in crate::terminal) rect_extent: &'a mut bool,
-    pub(in crate::terminal) modes: &'a Modes,
+/// DECCARA・DECRARA・DECSACE を当てる。`extent` は DECSACE で選んだ範囲の形（この機能の状態）、`origin` は
+/// 原点モード（DECOM）。属性を当てたセルの数は、画面が仕事量に数える。
+pub(crate) fn apply(extent: &mut Extent, screen: &mut Screen, origin: bool, command: Command<'_>) {
+    match command.function {
+        Function::Change { area, attributes } => {
+            change(screen, *extent, origin, area, attributes, false)
+        }
+        Function::Reverse { area, attributes } => {
+            change(screen, *extent, origin, area, attributes, true)
+        }
+        Function::SelectExtent(selected) => *extent = selected,
+    }
 }
 
-impl RectArea<'_> {
-    /// DECCARA・DECRARA・DECSACE。
-    pub(in crate::terminal) fn rect(&mut self, command: Command<'_>) {
-        match command.function {
-            Function::Change { area, attributes } => self.deccara(area, attributes, false),
-            Function::Reverse { area, attributes } => self.deccara(area, attributes, true),
-            Function::SelectExtent(extent) => *self.rect_extent = extent == Extent::Rectangle,
-        }
-    }
-
-    /// DECCARA（`reverse` が偽）と DECRARA（真）。範囲は 1 から数える（原点モードでは、スクロール範囲の
-    /// 左上からの位置）。
-    fn deccara(&mut self, area: Area, attributes: Attributes<'_>, reverse: bool) {
-        let area = screen::Area {
-            top: area.top as usize - 1,
-            left: area.left as usize - 1,
-            bottom: area.bottom.map(|v| v as usize - 1),
-            right: area.right.map(|v| v as usize - 1),
-        };
-        let extent = if *self.rect_extent {
-            screen::Extent::Rectangle
-        } else {
-            screen::Extent::Stream
-        };
-        // セルごとに読み直さないよう、属性は 1 回だけ集める。セル 1 つごとに属性の指定を全部当てるので、
-        // 仕事の重さはパラメーターの数
-        let weight = attributes.param_count();
-        let list: Vec<Attribute> = attributes.into_iter().collect();
-        let origin = self.modes.origin;
-        if reverse {
-            self.screen
-                .change_attrs_in(area, extent, origin, weight, |a| {
-                    list.iter().for_each(|&l| reverse_attr(a, l))
-                });
-        } else {
-            self.screen
-                .change_attrs_in(area, extent, origin, weight, |a| {
-                    list.iter().for_each(|&l| sgr::apply(a, l))
-                });
-        }
+/// DECCARA（`reverse` が偽）と DECRARA（真）。範囲は 1 から数える（原点モードでは、スクロール範囲の
+/// 左上からの位置）。
+fn change(
+    screen: &mut Screen,
+    extent: Extent,
+    origin: bool,
+    area: Area,
+    attributes: Attributes<'_>,
+    reverse: bool,
+) {
+    let area = screen::Area {
+        top: area.top as usize - 1,
+        left: area.left as usize - 1,
+        bottom: area.bottom.map(|v| v as usize - 1),
+        right: area.right.map(|v| v as usize - 1),
+    };
+    // セルごとに読み直さないよう、属性は 1 回だけ集める。セル 1 つごとに属性の指定を全部当てるので、
+    // 仕事の重さはパラメーターの数
+    let weight = attributes.param_count();
+    let list: Vec<Attribute> = attributes.into_iter().collect();
+    if reverse {
+        screen.change_attrs_in(area, extent, origin, weight, |a| {
+            list.iter().for_each(|&l| reverse_attr(a, l))
+        });
+    } else {
+        screen.change_attrs_in(area, extent, origin, weight, |a| {
+            list.iter().for_each(|&l| sgr::apply(a, l))
+        });
     }
 }
 
@@ -221,15 +208,16 @@ fn toggle_underline(attrs: &mut Attrs, style: sgr::UnderlineStyle) {
 
 #[cfg(test)]
 mod tests {
+    use crate::protocols::text::rect;
     use crate::protocols::text::sgr::Attribute;
     use crate::terminal::decode::testing::{decode_all_splits, ps, raw_csi, Ev, RectOp};
-    use crate::terminal::screen_ops::rect;
 
     /// 矩形の座標と後続の属性を分け、変更と反転で異なる属性の解釈を選ぶ。
     /// 未対応の組み合わせは生の CSI に戻す。
     #[test]
     fn rect_commands() {
-        use rect::{Area, Extent};
+        use crate::screen::Extent;
+        use rect::Area;
         use Attribute as A;
         let area = |top, left, bottom, right| Area {
             top,
