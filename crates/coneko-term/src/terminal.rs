@@ -76,10 +76,9 @@
 //! - テストのときだけ: `budget.rs`（子は `before_after`・`bench`）: 予算つきの書き込みの検査（1 回の仕事量の上限・
 //!   どう区切っても同じ結果になること）と、変更の前後の比較・重さの計測の道具。
 
-// 機能のテスト（`crate::protocols::clipboard`・`crate::protocols::graphics` など）が命令の型とテスト用の記録役（`decode::testing`）を使う
 #[cfg(test)]
 mod budget;
-pub(crate) mod decode;
+mod decode;
 mod dispatch;
 mod input;
 mod outbox;

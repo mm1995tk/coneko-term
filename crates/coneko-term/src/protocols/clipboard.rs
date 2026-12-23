@@ -449,7 +449,7 @@ mod tests {
     //! 作らない。OSC 52 と OSC 5522 の中身の読み方は、それぞれのファイルのテストにある。
 
     use super::*;
-    use crate::terminal::decode::testing::{decode_all_splits, Ev};
+    use crate::vt::parser::read_osc;
 
     #[test]
     fn numbers() {
@@ -482,25 +482,20 @@ mod tests {
     /// 番号、本文、終端が隣の命令と混ざらず、先頭にゼロのある番号は未解釈のまま届く。
     #[test]
     fn clipboard_osc_is_typed() {
-        let events = decode_all_splits(
+        let kinds = read_osc(
             b"\x1b]52;c;?\x07\x1b]5522;type=read;Lg==\x1b\\\x1b]052;c;?\x07\x1b]5522\x07",
+            |d, bell| {
+                from_osc(d, bell).map(|c| (c.data().to_vec(), c.terminator() == Terminator::Bel))
+            },
         );
-        let kinds: Vec<(&str, Vec<u8>, bool)> = events
-            .iter()
-            .map(|e| match e {
-                Ev::Clipboard { data, bell, .. } => ("clipboard", data.clone(), *bell),
-                Ev::Osc(data, bell) => ("raw", data.clone(), *bell),
-                other => panic!("{other:?}"),
-            })
-            .collect();
         assert_eq!(
             kinds,
-            vec![
-                ("clipboard", b"52;c;?".to_vec(), true),
-                ("clipboard", b"5522;type=read;Lg==".to_vec(), false),
+            [
+                Some((b"52;c;?".to_vec(), true)),
+                Some((b"5522;type=read;Lg==".to_vec(), false)),
                 // 先頭が `0` の Ps は型を割り当てない
-                ("raw", b"052;c;?".to_vec(), true),
-                ("clipboard", b"5522".to_vec(), true),
+                None,
+                Some((b"5522".to_vec(), true)),
             ]
         );
     }

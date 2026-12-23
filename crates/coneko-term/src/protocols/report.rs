@@ -271,7 +271,14 @@ fn cursor_position(screen: &Screen, origin: bool, form: PositionForm) -> Reply<'
 mod tests {
     use super::Query;
     use super::{ModeKind, ModeQuery, PositionForm};
-    use crate::terminal::decode::testing::{decode_all_splits, Ev};
+    use crate::vt::parser::read_csi;
+
+    /// 読んだ問い合わせと引数。問い合わせでなければ `None`。
+    fn read(bytes: &[u8]) -> Vec<Option<(Query, Vec<Vec<u32>>)>> {
+        read_csi(bytes, |p, i, m, a| {
+            super::from_csi(p, i, m, a).map(|c| (c.query, c.params.to_groups()))
+        })
+    }
 
     fn written(reply: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
         let mut out = b"x".to_vec();
@@ -390,16 +397,16 @@ mod tests {
         assert_eq!(position(true), 2);
     }
 
-    fn report(query: Query, params: Vec<Vec<u32>>) -> Ev {
-        Ev::Report { query, params }
+    fn report(query: Query, params: Vec<Vec<u32>>) -> Option<(Query, Vec<Vec<u32>>)> {
+        Some((query, params))
     }
 
     /// 終端が同じ c でも、印 > の有無で端末属性の一次・二次問い合わせを区別し、元の引数も保持する。
     #[test]
     fn device_attributes_queries() {
         assert_eq!(
-            decode_all_splits(b"\x1b[c\x1b[0c\x1b[0;5c\x1b[>c\x1b[>0c"),
-            vec![
+            read(b"\x1b[c\x1b[0c\x1b[0;5c\x1b[>c\x1b[>0c"),
+            [
                 report(Query::PrimaryDeviceAttributes, vec![]),
                 report(Query::PrimaryDeviceAttributes, vec![vec![0]]),
                 report(Query::PrimaryDeviceAttributes, vec![vec![0], vec![5]]),
@@ -413,8 +420,8 @@ mod tests {
     #[test]
     fn device_status_queries() {
         assert_eq!(
-            decode_all_splits(b"\x1b[5n\x1b[6n\x1b[6:1n\x1b[?6n"),
-            vec![
+            read(b"\x1b[5n\x1b[6n\x1b[6:1n\x1b[?6n"),
+            [
                 report(Query::DeviceStatus, vec![vec![5]]),
                 report(Query::CursorPosition(PositionForm::Cpr), vec![vec![6]]),
                 report(Query::CursorPosition(PositionForm::Cpr), vec![vec![6, 1]]),
@@ -429,8 +436,8 @@ mod tests {
     fn mode_queries_keep_the_number() {
         let mode = |kind, number| Query::Mode(ModeQuery { kind, number });
         assert_eq!(
-            decode_all_splits(b"\x1b[$p\x1b[4$p\x1b[?2004$p\x1b[?4294967295$p"),
-            vec![
+            read(b"\x1b[$p\x1b[4$p\x1b[?2004$p\x1b[?4294967295$p"),
+            [
                 report(mode(ModeKind::Ansi, 0), vec![]),
                 report(mode(ModeKind::Ansi, 4), vec![vec![4]]),
                 report(mode(ModeKind::Private, 2004), vec![vec![2004]]),
@@ -439,7 +446,7 @@ mod tests {
         );
     }
 
-    /// 終端だけが問い合わせと一致しても、引数や印が未対応なら返答を促す命令にせず、生の CSI を渡す。
+    /// 終端だけが問い合わせと一致しても、引数や印が未対応なら返答を促す命令にしない。
     #[test]
     fn other_queries_stay_raw() {
         for input in [
@@ -454,11 +461,7 @@ mod tests {
             b"\x1b[1$$p",
             b"\x1b[>1$p",
         ] {
-            let evs = decode_all_splits(input);
-            assert!(
-                matches!(evs.as_slice(), [Ev::Csi { .. }]),
-                "{input:?}: {evs:?}"
-            );
+            assert_eq!(read(input), [None], "{input:?}");
         }
     }
 }

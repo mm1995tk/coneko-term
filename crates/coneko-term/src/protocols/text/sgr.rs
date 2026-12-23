@@ -500,8 +500,18 @@ pub(crate) fn apply(pen: &mut Attrs, a: Attribute) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::decode;
-    use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, ps, raw_csi, Ev};
+    use crate::vt::parser::read_csi;
+    use crate::vt::sequence::bytes;
+
+    /// 読んだ属性の並びと引数。SGR でなければ `None`。
+    type Read = Option<(Vec<Attribute>, Vec<Vec<u32>>)>;
+
+    fn read(bytes: &[u8]) -> Vec<Read> {
+        read_csi(bytes, |p, i, m, a| {
+            from_csi(p, i, m, a)
+                .map(|c| (c.attributes().into_iter().collect(), c.params.to_groups()))
+        })
+    }
 
     #[test]
     fn rendition_attributes() {
@@ -567,28 +577,21 @@ mod tests {
     #[test]
     fn colour_subparameters_and_following_attributes() {
         assert_eq!(
-            decode_all_splits(b"\x1b[38:2::1:2:3;3m"),
-            vec![Ev::Rendition {
-                attributes: vec![
+            read(b"\x1b[38:2::1:2:3;3m"),
+            [Some((
+                vec![
                     Attribute::Foreground(Colour::Rgb(1, 2, 3)),
                     Attribute::Italic
                 ],
-                params: ps(&[&[38, 2, 0, 1, 2, 3], &[3]])
-            }]
+                vec![vec![38, 2, 0, 1, 2, 3], vec![3]]
+            ))]
         );
     }
 
     /// m で終わっても、印や中間バイトの付いた拡張命令を通常の文字装飾として扱わない。
     #[test]
     fn rendition_with_marker_or_intermediate_stays_raw() {
-        assert_eq!(
-            decode_all_splits(b"\x1b[>4m\x1b[1$m\x1b[1!$m"),
-            vec![
-                raw_csi(&[&[4]], b"", Some(b'>'), b'm'),
-                raw_csi(&[&[1]], b"$", None, b'm'),
-                raw_csi(&[&[1]], b"!$", None, b'm'),
-            ]
-        );
+        assert_eq!(read(b"\x1b[>4m\x1b[1$m\x1b[1!$m"), [None, None, None]);
     }
 
     /// 複数の文字属性を一度に書き、下線の種類や色の引数が次の属性に混ざらないことを確かめる。
@@ -618,12 +621,10 @@ mod tests {
             b,
             b"\x1b[0;1;2;3;5;7;8;9;4;4:2;4:3;4:4;4:5;38;5;1;48;2;1;2;3;58;5;200m"
         );
-        check_one(&b, |cmd| {
-            let decode::Command::Rendition(r) = cmd else {
-                panic!("想定外の命令: {cmd:?}")
-            };
-            assert_eq!(r.attributes().into_iter().collect::<Vec<_>>(), attrs);
-        });
+        let [Some((got, _))] = <[_; 1]>::try_from(read(&b)).unwrap() else {
+            panic!("想定外の命令: {b:?}")
+        };
+        assert_eq!(got, attrs);
 
         let rest = [
             Attribute::RapidBlink,
@@ -648,11 +649,9 @@ mod tests {
             b,
             b"\x1b[6;22;221;222;23;24;25;27;28;29;4:0;4:9;58;2;9;8;7;39;49;59m"
         );
-        check_one(&b, |cmd| {
-            let decode::Command::Rendition(r) = cmd else {
-                panic!("想定外の命令: {cmd:?}")
-            };
-            assert_eq!(r.attributes().into_iter().collect::<Vec<_>>(), rest);
-        });
+        let [Some((got, _))] = <[_; 1]>::try_from(read(&b)).unwrap() else {
+            panic!("想定外の命令: {b:?}")
+        };
+        assert_eq!(got, rest);
     }
 }

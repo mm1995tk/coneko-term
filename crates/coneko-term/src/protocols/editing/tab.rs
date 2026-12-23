@@ -114,7 +114,8 @@ pub(super) fn tab_stops(screen: &mut Screen, command: Command<'_>) {
 mod tests {
     use super::*;
     use crate::protocols::editing::tab;
-    use crate::terminal::decode::testing::{bytes, decode_all_splits, ps, Ev, TabOp};
+    use crate::vt::parser::read_csi;
+    use crate::vt::sequence::bytes;
 
     #[test]
     fn tab_stop_commands() {
@@ -141,25 +142,17 @@ mod tests {
     /// タブ消去の命令が、自分の引数をそのまま受け取る。
     #[test]
     fn clear_keeps_its_parameters() {
-        assert_eq!(
-            decode_all_splits(b"\x1b[3g"),
-            vec![Ev::Tab {
-                op: TabOp::Clear(tab::Scope::All),
-                params: ps(&[&[3]])
-            }]
-        );
+        let got = read_csi(b"\x1b[3g", |p, i, m, a| match from_csi(p, i, m, a) {
+            Some(Command::Clear(c)) => (c.scope, c.params.to_groups()),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(got, [(Scope::All, vec![vec![3]])]);
     }
 
     /// HTS（`ESC H`）がタブ位置の設定として届く。
     #[test]
     fn set_by_escape() {
-        assert_eq!(
-            decode_all_splits(b"\x1bH"),
-            vec![Ev::Tab {
-                op: TabOp::Set,
-                params: vec![]
-            }]
-        );
+        assert_eq!(from_esc(b"", b'H'), Some(Command::Set));
     }
 
     /// タブ位置の消去と設定の書き出し。

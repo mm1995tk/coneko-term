@@ -318,8 +318,8 @@ mod tests {
     //! 積み重ねの動き。
 
     use super::*;
-    use crate::terminal::decode::testing::{decode_all_splits, typed_osc};
-    use crate::terminal::*;
+    use crate::vt::parser::read_osc;
+    use crate::Terminal;
 
     fn request(data: &'static [u8]) -> Option<Request<'static>> {
         from_osc(data, true).expect("OSC 22").request()
@@ -427,18 +427,21 @@ mod tests {
     /// ポインターの形の OSC が型付きの命令になり、先頭にゼロのある番号は未解釈のまま届く。
     #[test]
     fn pointer_shape_osc_is_typed() {
-        let kinds = typed_osc(&decode_all_splits(b"\x1b]22;>wait\x07\x1b]022;x\x07"));
-        let s = |v: &str| v.to_string();
+        let kinds = read_osc(b"\x1b]22;>wait\x07\x1b]022;x\x07", |d, bell| {
+            from_osc(d, bell).map(|c| {
+                let value = format!("{:?}", c.request());
+                (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
+            })
+        });
         assert_eq!(
             kinds,
-            vec![
-                (
-                    "pointer",
+            [
+                Some((
                     b"22;>wait".to_vec(),
                     true,
-                    s("Some(Push(Names { rest: \"wait\" }))")
-                ),
-                ("raw", b"022;x".to_vec(), true, s("")),
+                    "Some(Push(Names { rest: \"wait\" }))".to_string()
+                )),
+                None,
             ]
         );
     }

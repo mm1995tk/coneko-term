@@ -78,6 +78,12 @@ impl Params {
         params
     }
 
+    /// 単体テスト用。[`Params::from_groups`] の逆で、欄ごとの値の並び。
+    #[cfg(test)]
+    pub(crate) fn to_groups(&self) -> Vec<Vec<u32>> {
+        self.iter().map(<[u32]>::to_vec).collect()
+    }
+
     /// パラメーターの数 (`;` で区切られたものの数)。
     pub fn len(&self) -> usize {
         self.sub.iter().filter(|s| !**s).count()
@@ -588,6 +594,152 @@ impl Parser {
         }
         self.state = State::Ground;
     }
+}
+
+/// 単体テスト用。パーサーが分けたもの 1 つ（[`Perform`] の各メソッドの引数）。
+///
+/// 各プロトコルのテストが、バイト列から自分の読み取りの関数（`from_*`）の引数を作るのに使う。
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sequence<'a> {
+    Print(char),
+    Execute(u8),
+    Esc {
+        intermediates: &'a [u8],
+        final_byte: u8,
+    },
+    Csi {
+        params: &'a Params,
+        intermediates: &'a [u8],
+        marker: Option<u8>,
+        action: u8,
+    },
+    Osc {
+        data: &'a [u8],
+        bell_terminated: bool,
+    },
+    Dcs {
+        params: &'a Params,
+        intermediates: &'a [u8],
+        marker: Option<u8>,
+        action: u8,
+        data: &'a [u8],
+    },
+    Apc {
+        data: &'a [u8],
+    },
+}
+
+/// 単体テスト用。`bytes` をパーサーで分け、分けたもの 1 つずつに `f` を呼んだ結果を、入力の順に並べる。
+#[cfg(test)]
+pub(crate) fn read_each<T>(bytes: &[u8], f: impl FnMut(Sequence<'_>) -> T) -> Vec<T> {
+    struct Each<F, T>(F, Vec<T>);
+
+    impl<F: FnMut(Sequence<'_>) -> T, T> Each<F, T> {
+        fn push(&mut self, s: Sequence<'_>) {
+            let v = (self.0)(s);
+            self.1.push(v);
+        }
+    }
+
+    impl<F: FnMut(Sequence<'_>) -> T, T> Perform for Each<F, T> {
+        fn print(&mut self, c: char) {
+            self.push(Sequence::Print(c));
+        }
+        fn execute(&mut self, byte: u8) {
+            self.push(Sequence::Execute(byte));
+        }
+        fn esc_dispatch(&mut self, intermediates: &[u8], final_byte: u8) {
+            self.push(Sequence::Esc {
+                intermediates,
+                final_byte,
+            });
+        }
+        fn csi_dispatch(
+            &mut self,
+            params: &Params,
+            intermediates: &[u8],
+            marker: Option<u8>,
+            action: u8,
+        ) {
+            self.push(Sequence::Csi {
+                params,
+                intermediates,
+                marker,
+                action,
+            });
+        }
+        fn osc_dispatch(&mut self, data: &[u8], bell_terminated: bool) {
+            self.push(Sequence::Osc {
+                data,
+                bell_terminated,
+            });
+        }
+        fn dcs_dispatch(
+            &mut self,
+            params: &Params,
+            intermediates: &[u8],
+            marker: Option<u8>,
+            action: u8,
+            data: &[u8],
+        ) {
+            self.push(Sequence::Dcs {
+                params,
+                intermediates,
+                marker,
+                action,
+                data,
+            });
+        }
+        fn apc_dispatch(&mut self, data: &[u8]) {
+            self.push(Sequence::Apc { data });
+        }
+    }
+
+    let mut each = Each(f, Vec::new());
+    Parser::new().advance(&mut each, bytes);
+    each.1
+}
+
+/// 単体テスト用。`bytes` を分けたもの（どれも CSI）の 1 つずつに、CSI の中身で `f` を呼んだ結果を並べる。
+/// CSI でないものが混ざっていたら panic する。
+#[cfg(test)]
+pub(crate) fn read_csi<T>(
+    bytes: &[u8],
+    mut f: impl FnMut(&Params, &[u8], Option<u8>, u8) -> T,
+) -> Vec<T> {
+    read_each(bytes, |s| match s {
+        Sequence::Csi {
+            params,
+            intermediates,
+            marker,
+            action,
+        } => f(params, intermediates, marker, action),
+        other => panic!("CSI ではない: {other:?}"),
+    })
+}
+
+/// 単体テスト用。`bytes` を分けたもの（どれも OSC）の 1 つずつに、OSC の中身と BEL で終わったかで `f` を
+/// 呼んだ結果を並べる。OSC でないものが混ざっていたら panic する。
+#[cfg(test)]
+pub(crate) fn read_osc<T>(bytes: &[u8], mut f: impl FnMut(&[u8], bool) -> T) -> Vec<T> {
+    read_each(bytes, |s| match s {
+        Sequence::Osc {
+            data,
+            bell_terminated,
+        } => f(data, bell_terminated),
+        other => panic!("OSC ではない: {other:?}"),
+    })
+}
+
+/// 単体テスト用。`bytes` を分けたものがちょうど 1 つで、それに `f` を呼んだ結果。
+///
+/// 復元用に書き出したもの（各プロトコルの `write_*`）を読み戻すテストで使う。
+#[cfg(test)]
+pub(crate) fn read_one<T>(bytes: &[u8], f: impl FnMut(Sequence<'_>) -> T) -> T {
+    let mut all = read_each(bytes, f);
+    assert_eq!(all.len(), 1, "分けたものが 1 つではない: {bytes:?}");
+    all.pop().unwrap()
 }
 
 #[cfg(test)]

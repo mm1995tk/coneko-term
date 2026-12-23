@@ -544,7 +544,25 @@ mod tests {
     //! `tests/terminal/multi_cursor.rs` にある。
 
     use crate::protocols::multi_cursor;
-    use crate::terminal::decode::testing::{decode_all_splits, ps, raw_csi, Ev};
+    use crate::vt::parser::read_csi;
+
+    /// 読んだ操作・座標の並び・引数。追加のカーソルの命令でなければ `None`。
+    type Read = Option<(
+        multi_cursor::Function,
+        Vec<multi_cursor::Target>,
+        Vec<Vec<u32>>,
+    )>;
+
+    fn read(bytes: &[u8]) -> Vec<Read> {
+        read_csi(bytes, |p, i, m, a| {
+            multi_cursor::from_csi(p, i, m, a)
+                .map(|c| (c.function, c.targets().collect(), c.params.to_groups()))
+        })
+    }
+
+    fn ps(groups: &[&[u32]]) -> Vec<Vec<u32>> {
+        groups.iter().map(|g| g.to_vec()).collect()
+    }
 
     #[test]
     fn multi_cursor_replies() {
@@ -589,19 +607,14 @@ mod tests {
     /// 解釈できない指定は生の CSI に残す。
     #[test]
     fn multi_cursor_commands() {
-        use crate::protocols::editing::cursor::{self, Appearance};
         use multi_cursor::{ColourTarget, CursorColour, Function as F, Shape, Target as T};
         assert_eq!(
-            decode_all_splits(b"\x1b[> q\x1b[>1;2:1:2:3;0;4;4:1:1:2:2:9;7:1 q\x1b[>29:5 q"),
-            vec![
-                Ev::MultiCursor {
-                    function: F::QuerySupport,
-                    targets: vec![],
-                    params: vec![],
-                },
-                Ev::MultiCursor {
-                    function: F::Place(Some(Shape::Block)),
-                    targets: vec![
+            read(b"\x1b[> q\x1b[>1;2:1:2:3;0;4;4:1:1:2:2:9;7:1 q\x1b[>29:5 q"),
+            [
+                Some((F::QuerySupport, vec![], vec![])),
+                Some((
+                    F::Place(Some(Shape::Block)),
+                    vec![
                         T::Point { row: 1, column: 2 },
                         T::MainCursor,
                         T::Screen,
@@ -612,7 +625,7 @@ mod tests {
                             right: 2
                         },
                     ],
-                    params: ps(&[
+                    ps(&[
                         &[1],
                         &[2, 1, 2, 3],
                         &[0],
@@ -620,70 +633,44 @@ mod tests {
                         &[4, 1, 1, 2, 2, 9],
                         &[7, 1]
                     ]),
-                },
-                Ev::MultiCursor {
-                    function: F::Place(Some(Shape::FollowMain)),
-                    targets: vec![],
-                    params: ps(&[&[29, 5]]),
-                },
+                )),
+                Some((F::Place(Some(Shape::FollowMain)), vec![], ps(&[&[29, 5]]))),
             ]
         );
         assert_eq!(
-            decode_all_splits(
-                b"\x1b[>0;2:1:1 q\x1b[>30;2:1:2:3 q\x1b[>40;1 q\x1b[>100 q\x1b[>101;4 q"
-            ),
-            vec![
-                Ev::MultiCursor {
-                    function: F::Place(None),
-                    targets: vec![T::Point { row: 1, column: 1 }],
-                    params: ps(&[&[0], &[2, 1, 1]]),
-                },
-                Ev::MultiCursor {
-                    function: F::SetColour {
+            read(b"\x1b[>0;2:1:1 q\x1b[>30;2:1:2:3 q\x1b[>40;1 q\x1b[>100 q\x1b[>101;4 q"),
+            [
+                Some((
+                    F::Place(None),
+                    vec![T::Point { row: 1, column: 1 }],
+                    ps(&[&[0], &[2, 1, 1]]),
+                )),
+                Some((
+                    F::SetColour {
                         target: ColourTarget::Text,
                         colour: CursorColour::Rgb(1, 2, 3),
                     },
-                    targets: vec![],
-                    params: ps(&[&[30], &[2, 1, 2, 3]]),
-                },
-                Ev::MultiCursor {
-                    function: F::SetColour {
+                    vec![],
+                    ps(&[&[30], &[2, 1, 2, 3]]),
+                )),
+                Some((
+                    F::SetColour {
                         target: ColourTarget::Cursor,
                         colour: CursorColour::Special,
                     },
-                    targets: vec![],
-                    params: ps(&[&[40], &[1]]),
-                },
-                Ev::MultiCursor {
-                    function: F::QueryCursors,
-                    targets: vec![],
-                    params: ps(&[&[100]]),
-                },
-                Ev::MultiCursor {
-                    // 問い合わせの後の欄は座標として読まない
-                    function: F::QueryColours,
-                    targets: vec![],
-                    params: ps(&[&[101], &[4]]),
-                },
+                    vec![],
+                    ps(&[&[40], &[1]]),
+                )),
+                Some((F::QueryCursors, vec![], ps(&[&[100]]))),
+                // 問い合わせの後の欄は座標として読まない
+                Some((F::QueryColours, vec![], ps(&[&[101], &[4]]))),
             ]
         );
         // 知らない値・読めない色・印の無いもの（DECSCUSR。形の読み方はカーソルの命令のテストにある）・
         // 中間バイトが 2 つ
         assert_eq!(
-            decode_all_splits(b"\x1b[>7 q\x1b[>40;5:300 q\x1b[>30 q\x1b[2 q\x1b[>! q"),
-            vec![
-                raw_csi(&[&[7]], b" ", Some(b'>'), b'q'),
-                raw_csi(&[&[40], &[5, 300]], b" ", Some(b'>'), b'q'),
-                raw_csi(&[&[30]], b" ", Some(b'>'), b'q'),
-                Ev::CursorStyle {
-                    appearance: Some(Appearance {
-                        shape: cursor::Shape::Block,
-                        blinking: false,
-                    }),
-                    params: ps(&[&[2]]),
-                },
-                raw_csi(&[], b"! ", Some(b'>'), b'q'),
-            ]
+            read(b"\x1b[>7 q\x1b[>40;5:300 q\x1b[>30 q\x1b[2 q\x1b[>! q"),
+            [None, None, None, None, None]
         );
     }
 }

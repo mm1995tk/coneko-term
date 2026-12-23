@@ -737,23 +737,81 @@ impl PrivateMode {
 
 #[cfg(test)]
 mod tests {
-    use super::{AnsiMode, Keypad, Kind, Mode, PrivateMode};
-    use crate::protocols::editing::cursor::Command as CursorCommand;
-    use crate::protocols::editing::lines::{Region, ScrollFunction};
-    use crate::terminal::decode::testing::{
-        bytes, check_one, decode_all_splits, ps, raw_csi, Ev, ModeOp,
+    use super::{
+        from_csi, from_esc, AnsiMode, Command, Keypad, Kind, Mode, PrivateMode, Selection,
     };
-    use crate::terminal::decode::Command;
+    use crate::vt::parser::{read_csi, read_each, Sequence};
+    use crate::vt::sequence::bytes;
+
+    /// モードの命令（モードの並びは読んだもの。`None` は番号の無い XTSAVE・XTRESTORE）。
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Op {
+        Set(Kind, Vec<Mode>),
+        Reset(Kind, Vec<Mode>),
+        Save(Option<Vec<Mode>>),
+        Restore(Option<Vec<Mode>>),
+        Keypad(Keypad),
+    }
+
+    /// 読んだ命令と引数。モードの命令でなければ `None`。
+    type Read = Option<(Op, Vec<Vec<u32>>)>;
+
+    fn op(c: Command<'_>) -> (Op, Vec<Vec<u32>>) {
+        let selection = |s: Selection<'_>| match s {
+            Selection::All => (None, vec![]),
+            Selection::Listed(m) => (Some(m.into_iter().collect()), m.params().to_groups()),
+        };
+        match c {
+            Command::Set(m) => (
+                Op::Set(m.kind(), m.into_iter().collect()),
+                m.params().to_groups(),
+            ),
+            Command::Reset(m) => (
+                Op::Reset(m.kind(), m.into_iter().collect()),
+                m.params().to_groups(),
+            ),
+            Command::Save(s) => {
+                let (modes, params) = selection(s);
+                (Op::Save(modes), params)
+            }
+            Command::Restore(s) => {
+                let (modes, params) = selection(s);
+                (Op::Restore(modes), params)
+            }
+            Command::Keypad(k) => (Op::Keypad(k), vec![]),
+        }
+    }
+
+    /// パーサーが分けたもの 1 つずつを、モードの命令として読む。
+    fn read(bytes: &[u8]) -> Vec<Read> {
+        read_each(bytes, |s| match s {
+            Sequence::Esc {
+                intermediates,
+                final_byte,
+            } => from_esc(intermediates, final_byte).map(op),
+            Sequence::Csi {
+                params,
+                intermediates,
+                marker,
+                action,
+            } => from_csi(params, intermediates, marker, action).map(op),
+            other => panic!("{other:?}"),
+        })
+    }
+
+    fn ps(groups: &[&[u32]]) -> Vec<Vec<u32>> {
+        groups.iter().map(|g| g.to_vec()).collect()
+    }
 
     /// 印の有無でモードの保存・復元とカーソル保存・スクロール領域設定を区別し、未知のモード番号も維持する。
     #[test]
     fn mode_commands() {
         use PrivateMode as P;
         assert_eq!(
-            decode_all_splits(b"\x1b[?1;25:1;9999h\x1b[4;20;25l\x1b[?s\x1b[?1000;1049r\x1b=\x1b>"),
-            vec![
-                Ev::Mode {
-                    op: ModeOp::Set(
+            read(b"\x1b[?1;25:1;9999h\x1b[4;20;25l\x1b[?s\x1b[?1000;1049r\x1b=\x1b>"),
+            [
+                Some((
+                    Op::Set(
                         Kind::Private,
                         vec![
                             Mode::Private(P::CursorKeys),
@@ -761,10 +819,10 @@ mod tests {
                             Mode::Private(P::Other(9999)),
                         ]
                     ),
-                    params: ps(&[&[1], &[25, 1], &[9999]]),
-                },
-                Ev::Mode {
-                    op: ModeOp::Reset(
+                    ps(&[&[1], &[25, 1], &[9999]]),
+                )),
+                Some((
+                    Op::Reset(
                         Kind::Ansi,
                         vec![
                             Mode::Ansi(AnsiMode::Insert),
@@ -772,47 +830,24 @@ mod tests {
                             Mode::Ansi(AnsiMode::Other(25)),
                         ]
                     ),
-                    params: ps(&[&[4], &[20], &[25]]),
-                },
-                Ev::Mode {
-                    op: ModeOp::Save(None),
-                    params: vec![],
-                },
-                Ev::Mode {
-                    op: ModeOp::Restore(Some(vec![
+                    ps(&[&[4], &[20], &[25]]),
+                )),
+                Some((Op::Save(None), vec![])),
+                Some((
+                    Op::Restore(Some(vec![
                         Mode::Private(P::NormalMouse),
                         Mode::Private(P::AlternateScreenSaveCursor),
                     ])),
-                    params: ps(&[&[1000], &[1049]]),
-                },
-                Ev::Mode {
-                    op: ModeOp::Keypad(Keypad::Application),
-                    params: vec![],
-                },
-                Ev::Mode {
-                    op: ModeOp::Keypad(Keypad::Numeric),
-                    params: vec![],
-                },
+                    ps(&[&[1000], &[1049]]),
+                )),
+                Some((Op::Keypad(Keypad::Application), vec![])),
+                Some((Op::Keypad(Keypad::Numeric), vec![])),
             ]
         );
-        // 印・中間バイトの違うもの、中間バイト付きの ESC（SCOSC・DECSTBM は、型を割り当てた別の機能）
+        // 印・中間バイトの違うもの、印の無い s と r（SCOSC・DECSTBM は、型を割り当てた別の機能）、中間バイト付きの ESC
         assert_eq!(
-            decode_all_splits(b"\x1b[>1h\x1b[?1!h\x1b[?1$h\x1b[s\x1b[r\x1b[>s\x1b#="),
-            vec![
-                raw_csi(&[&[1]], b"", Some(b'>'), b'h'),
-                raw_csi(&[&[1]], b"!", Some(b'?'), b'h'),
-                raw_csi(&[&[1]], b"$", Some(b'?'), b'h'),
-                Ev::Cursor(CursorCommand::SaveSco),
-                Ev::Scroll {
-                    function: ScrollFunction::SetRegion(Region {
-                        top: 1,
-                        bottom: None,
-                    }),
-                    params: vec![],
-                },
-                raw_csi(&[], b"", Some(b'>'), b's'),
-                Ev::Esc(b"#".to_vec(), b'='),
-            ]
+            read(b"\x1b[>1h\x1b[?1!h\x1b[?1$h\x1b[s\x1b[r\x1b[>s\x1b#="),
+            [None, None, None, None, None, None, None]
         );
     }
 
@@ -837,14 +872,12 @@ mod tests {
         for (mode, on, want) in cases {
             let b = bytes(|o| super::write_mode(o, mode, on));
             assert_eq!(b, want, "{mode:?}");
-            check_one(&b, |cmd| {
-                let modes = match cmd {
-                    Command::Mode(super::Command::Set(m)) if on => m,
-                    Command::Mode(super::Command::Reset(m)) if !on => m,
-                    _ => panic!("想定外の命令: {cmd:?}"),
-                };
-                assert!(modes.into_iter().eq([mode]));
+            let read = read_csi(&b, |p, i, m, a| match from_csi(p, i, m, a) {
+                Some(Command::Set(m)) if on => m.into_iter().collect::<Vec<_>>(),
+                Some(Command::Reset(m)) if !on => m.into_iter().collect(),
+                other => panic!("想定外の命令: {other:?}"),
             });
+            assert_eq!(read, [vec![mode]]);
         }
     }
 

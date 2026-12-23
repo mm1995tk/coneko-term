@@ -604,7 +604,7 @@ mod tests {
     //! プログラムの状態の命令のテスト。期待値はリテラルで書く。
 
     use super::*;
-    use crate::terminal::decode::testing::{decode_all_splits, typed_osc};
+    use crate::vt::parser::read_osc;
 
     fn report(data: &[u8]) -> Option<Report<'_>> {
         from_osc(data, true).expect("OSC 7501").report()
@@ -840,13 +840,17 @@ mod tests {
     /// プログラムの状態の OSC が型付きの命令になり、先頭にゼロのある番号は未解釈のまま届く。
     #[test]
     fn program_status_osc_is_typed() {
-        let kinds = typed_osc(&decode_all_splits(b"\x1b]7501;?\x07\x1b]07501;?\x07"));
-        let s = |v: &str| v.to_string();
+        let kinds = read_osc(b"\x1b]7501;?\x07\x1b]07501;?\x07", |d, bell| {
+            from_osc(d, bell).map(|c| {
+                let value = format!("{:?}", c.report());
+                (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
+            })
+        });
         assert_eq!(
             kinds,
-            vec![
-                ("status", b"7501;?".to_vec(), true, s("Some(Query)")),
-                ("raw", b"07501;?".to_vec(), true, s("")),
+            [
+                Some((b"7501;?".to_vec(), true, "Some(Query)".to_string())),
+                None,
             ]
         );
     }

@@ -147,9 +147,9 @@ pub(crate) fn apply(colours: &mut ColorState, command: Command<'_>) -> Option<Re
 
 #[cfg(test)]
 mod tests {
-    use super::Function as StackFunction;
-    use crate::terminal::decode::testing::{decode_all_splits, Ev};
-    use crate::terminal::Terminal;
+    use super::{from_csi, from_osc, Function as StackFunction, Syntax};
+    use crate::vt::parser::{read_csi, read_each, Sequence};
+    use crate::Terminal;
 
     fn term() -> Terminal {
         Terminal::new(3, 10)
@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn rejects_other_osc_numbers_and_extra_parameters() {
         for data in [&b"30001;x"[..], b"030001", b"30101;", b"3000", b"30002"] {
-            assert_eq!(super::from_osc(data, true), None, "{data:?}");
+            assert_eq!(from_osc(data, true), None, "{data:?}");
         }
     }
 
@@ -187,45 +187,57 @@ mod tests {
         assert_eq!(out, b"x\x1b[2;10#Q");
     }
 
+    /// 読んだ操作と、元の形（CSI なら引数、OSC なら BEL で終わったか）。
+    #[derive(Debug, PartialEq, Eq)]
+    enum Read {
+        Csi(StackFunction, Vec<Vec<u32>>),
+        Osc(StackFunction, bool),
+    }
+
     /// CSI と OSC のどちらで色を保存・復元しても同じ種類の操作になり、元の引数や終端も区別できる。
     #[test]
     fn colour_stack_commands() {
+        let got = read_each(
+            b"\x1b[#P\x1b[3;1#Q\x1b[2#R\x1b]30001\x07\x1b]30101\x1b\\",
+            |s| {
+                let c = match s {
+                    Sequence::Csi {
+                        params,
+                        intermediates,
+                        marker,
+                        action,
+                    } => from_csi(params, intermediates, marker, action),
+                    Sequence::Osc {
+                        data,
+                        bell_terminated,
+                    } => from_osc(data, bell_terminated),
+                    other => panic!("{other:?}"),
+                }
+                .expect("色の積み上げの命令");
+                match c.syntax {
+                    Syntax::Csi(params) => Read::Csi(c.function, params.to_groups()),
+                    Syntax::Osc { bell_terminated } => Read::Osc(c.function, bell_terminated),
+                }
+            },
+        );
         assert_eq!(
-            decode_all_splits(b"\x1b[#P\x1b[3;1#Q\x1b[2#R\x1b]30001\x07\x1b]30101\x1b\\"),
-            vec![
-                Ev::ColourStackCsi {
-                    function: StackFunction::Push { index: 0 },
-                    params: vec![],
-                },
-                Ev::ColourStackCsi {
-                    function: StackFunction::Pop { index: 3 },
-                    params: vec![vec![3], vec![1]],
-                },
-                Ev::ColourStackCsi {
-                    function: StackFunction::Report,
-                    params: vec![vec![2]],
-                },
-                Ev::ColourStackOsc {
-                    function: StackFunction::Push { index: 0 },
-                    bell: true,
-                },
-                Ev::ColourStackOsc {
-                    function: StackFunction::Pop { index: 0 },
-                    bell: false,
-                },
+            got,
+            [
+                Read::Csi(StackFunction::Push { index: 0 }, vec![]),
+                Read::Csi(StackFunction::Pop { index: 3 }, vec![vec![3], vec![1]]),
+                Read::Csi(StackFunction::Report, vec![vec![2]]),
+                Read::Osc(StackFunction::Push { index: 0 }, true),
+                Read::Osc(StackFunction::Pop { index: 0 }, false),
             ]
         );
     }
 
-    /// 終端だけが色の積み上げの報告（`CSI # R`）と一致しても、印や中間バイトが違えば命令にせず、生の CSI を渡す。
+    /// 終端だけが色の積み上げの報告（`CSI # R`）と一致しても、印や中間バイトが違えば命令にしない。
     #[test]
     fn other_colour_stack_like_csi_stay_raw() {
         for input in [&b"\x1b[?#R"[..], b"\x1b[!#R", b"\x1b[#$R", b"\x1b[1R"] {
-            let evs = decode_all_splits(input);
-            assert!(
-                matches!(evs.as_slice(), [Ev::Csi { .. }]),
-                "{input:?}: {evs:?}"
-            );
+            let got = read_csi(input, |p, i, m, a| from_csi(p, i, m, a).is_some());
+            assert_eq!(got, [false], "{input:?}");
         }
     }
 }

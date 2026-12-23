@@ -179,8 +179,20 @@ impl<'o> Apc<'o> {
 #[cfg(test)]
 mod tests {
     use super::{write_image, write_placement, Format, Image, Placement};
-    use crate::terminal::decode::testing::{bytes, check_one, Check};
-    use crate::terminal::decode::{Command, Decoder};
+    use crate::protocols::graphics::protocol::from_apc;
+    use crate::vt::parser::{read_each, Sequence};
+    use crate::vt::sequence::bytes;
+
+    /// 読んだ画像の命令の制御データと、`;` の後のペイロード。どれも画像の命令でなければ panic する。
+    fn read(bytes: &[u8]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+        read_each(bytes, |s| {
+            let Sequence::Apc { data } = s else {
+                panic!("想定外の命令: {s:?}")
+            };
+            let g = from_apc(data).expect("画像の命令");
+            (g.control().to_vec(), g.payload().map(<[u8]>::to_vec))
+        })
+    }
 
     /// 画像が一つの APC に収まる場合の制御情報とデータを確認する。空の画像は出力しない。
     #[test]
@@ -196,13 +208,13 @@ mod tests {
         };
         let b = bytes(|o| write_image(o, &image));
         assert_eq!(b, b"\x1b_Ga=t,i=7,f=24,I=3,o=z,s=2,v=1,q=2;AQIDBAUG\x1b\\");
-        check_one(&b, |cmd| {
-            let Command::Graphics(g) = cmd else {
-                panic!("想定外の命令: {cmd:?}")
-            };
-            assert_eq!(g.control(), b"a=t,i=7,f=24,I=3,o=z,s=2,v=1,q=2");
-            assert_eq!(g.payload(), Some(b"AQIDBAUG".as_slice()));
-        });
+        assert_eq!(
+            read(&b),
+            [(
+                b"a=t,i=7,f=24,I=3,o=z,s=2,v=1,q=2".to_vec(),
+                Some(b"AQIDBAUG".to_vec())
+            )]
+        );
 
         let plain = Image {
             number: None,
@@ -239,16 +251,10 @@ mod tests {
         let want =
             format!("\x1b_Ga=t,i=1,f=32,q=2,m=1;{a}\x1b\\\x1b_Gm=1;{a}\x1b\\\x1b_Gm=0;AAAA\x1b\\");
         assert_eq!(b, want.as_bytes());
-        let mut chunks = Vec::new();
-        Decoder::new().advance(
-            &mut Check(|cmd: Command<'_>| {
-                let Command::Graphics(g) = cmd else {
-                    panic!("想定外の命令: {cmd:?}")
-                };
-                chunks.push((g.control().to_vec(), g.payload().unwrap().len()));
-            }),
-            &b,
-        );
+        let chunks: Vec<_> = read(&b)
+            .into_iter()
+            .map(|(control, payload)| (control, payload.unwrap().len()))
+            .collect();
         assert_eq!(
             chunks,
             [
@@ -276,16 +282,13 @@ mod tests {
             b,
             b"\x1b_Ga=p,i=7,p=1,x=3,y=4,w=10,h=12,X=2,Y=3,c=2,r=2,z=-1,C=1,q=2\x1b\\"
         );
-        check_one(&b, |cmd| {
-            let Command::Graphics(g) = cmd else {
-                panic!("想定外の命令: {cmd:?}")
-            };
-            assert_eq!(
-                g.control(),
-                b"a=p,i=7,p=1,x=3,y=4,w=10,h=12,X=2,Y=3,c=2,r=2,z=-1,C=1,q=2"
-            );
-            assert_eq!(g.payload(), None);
-        });
+        assert_eq!(
+            read(&b),
+            [(
+                b"a=p,i=7,p=1,x=3,y=4,w=10,h=12,X=2,Y=3,c=2,r=2,z=-1,C=1,q=2".to_vec(),
+                None
+            )]
+        );
 
         let bare = Placement {
             image_id: 5,

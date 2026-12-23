@@ -208,8 +208,8 @@ pub(crate) fn apply(stack: &mut KeyboardFlagStack, command: Command<'_>) -> Opti
 
 #[cfg(test)]
 mod tests {
-    use crate::terminal::decode::testing::{bytes, check_one};
-    use crate::terminal::decode::Command;
+    use crate::vt::parser::read_csi;
+    use crate::vt::sequence::bytes;
 
     #[test]
     fn keyboard_flags_reply() {
@@ -299,11 +299,9 @@ mod tests {
     fn keyboard_push() {
         let b = bytes(|o| super::write_keyboard_push(o, 13));
         assert_eq!(b, b"\x1b[>13u");
-        check_one(&b, |cmd| {
-            let Command::Keyboard(k) = cmd else {
-                panic!("想定外の命令: {cmd:?}")
-            };
-            assert_eq!(k.function, super::Function::Push { flags: 13 });
+        let read = read_csi(&b, |p, i, m, a| {
+            super::from_csi(p, i, m, a).map(|k| k.function)
         });
+        assert_eq!(read, [Some(super::Function::Push { flags: 13 })]);
     }
 }

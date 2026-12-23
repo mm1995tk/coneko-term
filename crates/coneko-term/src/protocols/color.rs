@@ -643,8 +643,8 @@ impl Drop for Replies<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, Ev};
-    use crate::terminal::decode::Command;
+    use crate::vt::parser::read_osc;
+    use crate::vt::sequence::bytes;
 
     #[test]
     fn numbers_and_functions() {
@@ -701,15 +701,25 @@ mod tests {
     #[test]
     fn colour_osc_is_typed() {
         use super::{Dynamic, Function, Query, Request, Target, XtermTarget};
-        let ev = |function, data: &[u8], bell, requests: Vec<Request<'_>>| Ev::Colour {
-            function,
-            data: data.to_vec(),
-            bell,
-            requests: format!("{requests:?}"),
+        let ev = |function, data: &[u8], bell, requests: Vec<Request<'_>>| {
+            Some((function, data.to_vec(), bell, format!("{requests:?}")))
+        };
+        let read = |bytes: &[u8]| {
+            read_osc(bytes, |d, bell| {
+                from_osc(d, bell).map(|c| {
+                    let requests = format!("{:?}", c.requests().collect::<Vec<_>>());
+                    (
+                        c.function(),
+                        c.data().to_vec(),
+                        c.terminator() == Terminator::Bel,
+                        requests,
+                    )
+                })
+            })
         };
         assert_eq!(
-            decode_all_splits(b"\x1b]4;1;?\x07\x1b]10;?;red\x1b\\\x1b]104\x07"),
-            vec![
+            read(b"\x1b]4;1;?\x07\x1b]10;?;red\x1b\\\x1b]104\x07"),
+            [
                 ev(
                     Function::Palette,
                     b"4;1;?",
@@ -737,8 +747,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            decode_all_splits(b"\x1b]21;cursor=?;x\x1b\\"),
-            vec![ev(
+            read(b"\x1b]21;cursor=?;x\x1b\\"),
+            [ev(
                 Function::Control,
                 b"21;cursor=?;x",
                 false,
@@ -753,18 +763,11 @@ mod tests {
         );
     }
 
-    /// 色の番号に似ていても、先頭のゼロや不正な区切りがある OSC は生のまま渡す。
+    /// 色の番号に似ていても、先頭のゼロや不正な区切りがある OSC は色の命令にしない。
     #[test]
     fn other_colour_like_osc_stay_raw() {
         for data in [&b"0004;1;?"[..], b"04;?", b"4?", b"0104", b"13;?"] {
-            let mut input = b"\x1b]".to_vec();
-            input.extend_from_slice(data);
-            input.push(0x07);
-            assert_eq!(
-                decode_all_splits(&input),
-                vec![Ev::Osc(data.to_vec(), true)],
-                "{data:?}"
-            );
+            assert!(from_osc(data, true).is_none(), "{data:?}");
         }
     }
 
@@ -800,12 +803,11 @@ mod tests {
                 target: read,
                 colour: [0x12, 0x34, 0xab],
             };
-            check_one(&b, |cmd| {
-                let Command::Colour(c) = cmd else {
-                    panic!("想定外の命令: {cmd:?}")
-                };
+            let read = read_osc(&b, |d, bell| {
+                let c = from_osc(d, bell).expect("色の命令");
                 assert_eq!(c.requests().collect::<Vec<_>>(), [request]);
             });
+            assert_eq!(read.len(), 1);
         }
     }
 
