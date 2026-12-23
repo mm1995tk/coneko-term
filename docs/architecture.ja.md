@@ -17,7 +17,7 @@ Rust の依存方向は `coneko-term-wasm → coneko-term → terminal-control-f
 
 ## 本体の中
 
-`crates/coneko-term/src/` の直下に 5 つのモジュールが並びます。矢印は、使う側から使われる側へ向きます。
+`crates/coneko-term/src/` の直下に 6 つのモジュールが並びます。矢印は、使う側から使われる側へ向きます。
 
 ```mermaid
 flowchart TB
@@ -25,6 +25,7 @@ flowchart TB
   subgraph core["coneko-term"]
     lib["lib.rs<br/>公開の目次"]
     driver["driver<br/>読み取り・振り分け・副作用"]
+    terminal["terminal<br/>端末の状態<br/>画面と各プロトコルの状態"]
     protocols["protocols<br/>input・display・external<br/>互いに使わない"]
     vt["vt<br/>VT の構文"]
     screen["screen<br/>セル・カーソル・スクロールバック"]
@@ -35,7 +36,10 @@ flowchart TB
   wasm --> lib
   lib --> driver
   lib --> screen
+  driver --> terminal
   driver --> protocols
+  terminal --> protocols
+  terminal --> screen
   protocols --> vt
   protocols --> screen
   vt --> support
@@ -46,10 +50,11 @@ flowchart TB
 - `support`: 端末に限らず使える道具（`base64` と、予算つきの書き込みの仕事量を数える `work`）。テストの中でも自分だけを使います。
 - `vt`: 端末の線の上の形（VT の構文）。`vt::parser` がバイト列を文字と制御シーケンスに分け、`vt::osc` と `vt::sequence` が OSC と CSI の共通部品です。テストの中でも `support` と自分だけを使います。
 - `screen`: どのプロトコルも共有する画面（セル・カーソル・スクロールバック・代替画面、`screen::selection`・`screen::urls`）。テストの中でも `support` と自分だけを使います（テストは `Screen` の公開メソッドで字を書きます）。`vt` と `screen` は互いに使いません。
-- `protocols`: プロトコルごとのモジュール。何をするかで 3 つの組に分けます。`input` は呼ぶ側の入力を PTY へ送るバイト列にします（`keyboard`・`mouse`・`paste`）。`display` は画面を書き換えます（`text`・`editing`・`graphics`・`multi_cursor`・`prompt`）。`external` は画面を書き換えず外とやり取りします（`clipboard`・`notification`・`file_transfer`・`window`・`dnd`・`color`・`report`・`program_status`）。`modes` は組に入れず `protocols` の直下に置きます。組はフォルダーだけで、同じ組のプロトコルどうしも使いません。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・状態・`apply` を持ちます。プロトコルは `support`・`vt`・`screen` と自分を使い、`driver` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。プロトコルのテストは、自分の `from_*`・`write_*`・`apply` を直接呼びます。
-- `driver`: 殻。何を使ってもかまいません。プロトコルを組み合わせ、あるプロトコルの出力をほかのプロトコルの呼び出しに変え、副作用を受け持ちます。
+- `protocols`: プロトコルごとのモジュール。何をするかで 3 つの組に分けます。`input` は呼ぶ側の入力を PTY へ送るバイト列にします（`keyboard`・`mouse`・`paste`）。`display` は画面を書き換えます（`text`・`editing`・`graphics`・`multi_cursor`・`prompt`）。`external` は画面を書き換えず外とやり取りします（`clipboard`・`notification`・`file_transfer`・`window`・`dnd`・`color`・`report`・`program_status`）。`modes` は組に入れず `protocols` の直下に置きます。組はフォルダーだけで、同じ組のプロトコルどうしも使いません。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・状態・`apply` を持ちます。プロトコルは `support`・`vt`・`screen` と自分を使い、`terminal` も `driver` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。プロトコルのテストは、自分の `from_*`・`write_*`・`apply` を直接呼びます。
+- `terminal`: 端末の状態（`terminal::State`）。画面と各プロトコルの状態を同じ並びに持ちます。各プロトコルの状態の型はプロトコルのファイルに置いたまま、ここで組み合わせます。いくつかのプロトコルの状態を一緒に読み書きすること（字を書いてシェルの入力の行に印を付ける、カーソルの保存で文字集合も保存する、モードの切り替えと保存・復元、DECRQM の引き当て、RIS）のうち副作用の無いものをここでし、起きたことを値で返します。端末そのものへの命令（BEL・RIS）もここに置きます。`support`・`vt`・`screen`・`protocols` を使い、`driver` は使いません（テストの中でも）。
+- `driver`: 入出力の係（殻）。何を使ってもかまいません。PTY からのバイト列とアプリの入力を受け取って命令にし、プロトコルに当て、返事を出口に書き、出力を `Event` にし、副作用のあるプロトコルどうしの変換をします。公開の `Terminal` はここにあります。
 
-[`lib.rs`](../crates/coneko-term/src/lib.rs) は公開の目次です。`screen` は `pub mod`、`protocols`・`support`・`driver`・`vt` は非公開で、公開するプロトコルのモジュールと `Terminal`・`Event`・`Modes`・`UnhandledReply` は `driver` から再公開します。そのため `coneko_term::clipboard` のような公開のパスは変わりません。向きは `scripts/check-crate-deps.mjs` が検査します。
+[`lib.rs`](../crates/coneko-term/src/lib.rs) は公開の目次です。`screen` は `pub mod`、`driver`・`protocols`・`support`・`terminal`・`vt` は非公開で、公開するプロトコルのモジュールと `Terminal`・`Event`・`Modes`・`UnhandledReply` は `driver` から再公開します。そのため `coneko_term::clipboard` のような公開のパスは変わりません。向きは `scripts/check-crate-deps.mjs` が検査します。
 
 PTY からのバイト列とアプリからの入力は、同じ道を通ります。何かを変える `Terminal` の公開のメソッドは命令を作り、振り分けがそれをプロトコルに当てます。
 
@@ -81,7 +86,7 @@ flowchart LR
   effects -- "Event" --> appOut
 ```
 
-`driver/` の下では、`decode` がバイト列を命令にし、`input` がアプリの入力（キー・マウス・貼り付け・フォーカス・ホストの答え）を命令にし、`dispatch` が各プロトコルの `apply` を呼んで出力を出口に入れるか `Event` にし（プロトコルをまたぐ変換もここ）、`state` が全プロトコルの状態を持ち、`outbox` が返事の残り枠とイベントを持ち、`pending` が書きかけを次の書き込みへ持ち越し、`serialize` が画面を保存・復元し、`budget` が予算つきの書き込みの検査（テストのときだけ）を持ちます。
+`driver/` の下では、`decode` がバイト列を命令にし、`input` がアプリの入力（キー・マウス・貼り付け・フォーカス・ホストの答え）を命令にし、`dispatch` が各プロトコルの `apply` を呼んで出力を出口に入れるか `Event` にし（プロトコルをまたぐ変換もここ）、`state` が端末の状態（`terminal::State`）を 1 つの項目に持ち、その横に出口・拾う OSC の番号・仕事量・書きかけを持ち、`outbox` が返事の残り枠とイベントを持ち、`pending` が書きかけを次の書き込みへ持ち越し、`serialize` が画面を保存・復元し、`budget` が予算つきの書き込みの検査（テストのときだけ）を持ちます。
 
 `Command` は受信した命令を表します。本体の内部の型で、外から使う入口は `Terminal` です。端末が返答やマウスの報告、画面の保存用の命令を書き出すときは、本体から各機能の書き出し関数（`write_*`）を呼びます。PTY と通信経路の管理はアプリ側の担当です。[ブラウザーとの接続](browser.ja.md)と[プロトコルの対応状況](protocol-support.ja.md)も参照してください。
 

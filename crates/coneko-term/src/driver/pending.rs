@@ -36,14 +36,14 @@ impl State {
         match pending {
             Pending::Repeat { ch, left } => {
                 // REP の繰り返しの 1 字は、今までどおり、行に印を付けず、直前の字も変えない
-                self.screen.print(ch);
+                self.terminal.screen.print(ch);
                 if left > 1 {
                     self.pending = Some(Pending::Repeat { ch, left: left - 1 });
                 }
             }
             Pending::Plain { text, at } => {
                 if let Some(c) = text[at..].chars().next() {
-                    self.put(c);
+                    self.terminal.put(c);
                     let at = at + c.len_utf8();
                     if at < text.len() {
                         self.pending = Some(Pending::Plain { text, at });
@@ -52,16 +52,16 @@ impl State {
             }
             Pending::Blocks(mut blocks) => {
                 if let Some(block) = blocks.pop_front() {
-                    self.screen.print_sized(block);
+                    self.terminal.screen.print_sized(block);
                 }
                 if blocks.is_empty() {
-                    self.last_char.forget();
+                    self.terminal.last_char.forget();
                 } else {
                     self.pending = Some(Pending::Blocks(blocks));
                 }
             }
             Pending::Feed(mut feed) => {
-                self.screen.feed_step(&mut feed);
+                self.terminal.screen.feed_step(&mut feed);
                 if !feed.is_done() {
                     self.pending = Some(Pending::Feed(feed));
                 }
@@ -321,7 +321,7 @@ mod tests {
                         }
                         t
                     };
-                    gaps_seen += make(true).state.screen.buffers().main.gap_count();
+                    gaps_seen += make(true).state.terminal.screen.buffers().main.gap_count();
                     for follow in follow_ups {
                         for &(rows, cols) in &sizes {
                             let mut a = make(true);

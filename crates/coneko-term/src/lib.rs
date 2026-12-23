@@ -65,10 +65,11 @@
 pub mod screen;
 
 // 公開しない。入出力の係（driver: バイト列を受け取って命令を振り分け、副作用を受け持つ）、プロトコルごとの部品、
-// 端末の線の上の形（VT の構文）、端末に限らず使える道具。
+// 端末に限らず使える道具、端末の状態（terminal: 画面と各プロトコルの状態）、端末の線の上の形（VT の構文）。
 mod driver;
 mod protocols;
 mod support;
+mod terminal;
 mod vt;
 
 // 公開するもの（型は `driver` が選んで出す）。

@@ -231,7 +231,7 @@ mod tests {
         let mut b = replay(&t, 100);
         assert_eq!(b.images().count(), 2);
         assert!(b.image(9).is_none());
-        t.state.graphics.remove(9);
+        t.state.terminal.graphics.remove(9);
         same_images(&t, &b);
         assert_eq!(b.image_by_number(3).unwrap().id, auto);
 

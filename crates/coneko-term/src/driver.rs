@@ -34,19 +34,21 @@
 //! `CSI ? Pm s`（XTSAVE）と `CSI ? Pm r`（XTRESTORE）は、DEC のモードを保存・復元する。`Pm` が無いときは
 //! （kitty の拡張）、副作用の無いモード（DECOM と画面を切り替えるモードを除く）をすべて。
 //!
-//! # 画面の状態のうち、ここで持つもの
+//! # 端末の状態
 //!
-//! 矩形の領域への属性（DECCARA・DECRARA）の範囲の選び方（DECSACE）、
-//! 文字集合（G0〜G3 と GL）、直前に書いた字（REP 用）、DECSC で保存した文字集合。
+//! 画面と各プロトコルの状態（文字集合、直前に書いた字、DECSACE の範囲の選び方、モード、色、画像など）は、
+//! 端末の状態（[`crate::terminal`]）が同じ並びに持つ。ここ（入出力の係）は、その横に入出力の項目（出口・
+//! 呼ぶ側が拾う OSC の番号・仕事量・書きかけの持ち越し）を持つ。
 //!
 //! # 作り
 //!
-//! 端末は、画面（[`crate::screen`]）と、`src/protocols/` の下の 3 つの組に並ぶ機能（入力を PTY へ送るバイト列に
+//! 端末は、端末の状態（[`crate::terminal`]。画面 [`crate::screen`] と各機能の状態）と、`src/protocols/` の下の 3 つの組に並ぶ機能（入力を PTY へ送るバイト列に
 //! する [`crate::protocols::input`]、画面を書き換える [`crate::protocols::display`]、外とやり取りする
 //! [`crate::protocols::external`]）と組に入らないモード（[`crate::protocols::modes`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、
 //! 自分の状態と実行を持ち、実行の結果（PTY へ返す返答、ホストへ知らせるもの、持ち越して書く字、端末にしてほしい
-//! カーソルの操作）を値で返す。それを出口に入れ、[`Event`] にするのは端末がする。依存の向きは `support` ← `vt`・`screen` ← 機能 ← 端末で、
-//! 機能は端末を使わない。このモジュールは公開しない（公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、
+//! カーソルの操作）を値で返す。副作用の無い組み合わせ（カーソルの保存で文字集合も保存する、モードの切り替えなど）は
+//! 端末の状態がし、出口に入れ、[`Event`] にするのは入出力の係（ここ）がする。依存の向きは
+//! `support` ← `vt`・`screen` ← 機能 ← 端末の状態 ← 入出力の係で、機能はどちらも使わない。このモジュールは公開しない（公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、
 //! crate の根が再公開する）。
 //!
 //! PTY からの入力とアプリからの入力は、同じ形で流れる。バイト列は `decode.rs` が、アプリの入力は公開のメソッドが
@@ -64,8 +66,9 @@
 //!   - `dispatch.rs`: 2 つの命令を 1 つずつ受け取り、読み書きする状態の項目だけを借りて機能の実行を呼び、返った出力を
 //!     出口に入れ、[`Event`] にし、機能をまたぐ変換（代替画面のホイールを矢印キーにするなど）をする。PTY からの命令では
 //!     仕事量を足し、OSC なら呼ぶ側への転送を確かめ、自動の返事は返答の残り枠を通す。
-//!   - `state.rs`: 端末の状態（`State`）の定義・初期化・リセット（RIS）と、端末そのものへの命令（BEL・RIS）。どの機能の
-//!     状態も `State` の項目として持つ（マウスの報告の記録だけは [`Terminal`] が持つ）。
+//!   - `state.rs`: 入出力の係の状態（`State`）の定義・初期化・リセット（RIS）。端末の状態（`crate::terminal::State`）を
+//!     1 つの項目に持ち、その横に入出力の項目を持つ（マウスの報告の記録だけは [`Terminal`] が持つ）。端末そのものへの
+//!     命令（BEL・RIS）の型と読み取りは `crate::terminal` にある。
 //!   - `outbox.rs`: PTY への返事とイベントの出口、返事の予算、出口と仕事量をいっしょに借りる `Sink`、機能の出力を
 //!     イベントにして出口に入れること。`pending.rs`: 書きかけ（REP・OSC 66 の字、行送り）の持ち越し。
 //! - 端末の中だけの機能:
@@ -297,12 +300,12 @@ impl Terminal {
 
     /// 画面。
     pub fn screen(&self) -> &Screen {
-        &self.state.screen
+        &self.state.terminal.screen
     }
 
     /// 画面を変える。描いたあとに `take_dirty_rows` を呼ぶときなど。
     pub fn screen_mut(&mut self) -> &mut Screen {
-        &mut self.state.screen
+        &mut self.state.terminal.screen
     }
 
     /// 画面の状態を、新しい `Terminal`（同じ大きさ）に書けば同じ画面になるバイト列にして返す。
@@ -343,12 +346,12 @@ impl Terminal {
 
     /// モードの状態。
     pub fn modes(&self) -> &Modes {
-        &self.state.modes
+        &self.state.terminal.modes
     }
 
     /// いまの画面の kitty keyboard protocol のフラグ（`CSI ? u` で答える値）。
     pub fn keyboard_flags(&self) -> u32 {
-        self.state.active_keyboard_flags().flags()
+        self.state.terminal.active_keyboard_flags().flags()
     }
 
     /// PTY へ送るバイト列を取り出す。問い合わせへの返事など、ターミナルが出したものが
@@ -383,19 +386,19 @@ impl Terminal {
 impl Terminal {
     /// いまの色（プログラムが OSC 4・10・11・12・21 で変えたものを含む）。描画はこれを使う。
     pub fn colors(&self) -> &Colors {
-        self.state.colours.colors()
+        self.state.terminal.colours.colors()
     }
 
     /// 前に呼んでから変わった色（256 色の表か、それ以外か）。呼ぶと両方の印を消す。
     /// プログラムが OSC 4・10・11・12・21 などで変えたとき、テーマを変えたとき（両方）、
     /// 積み重ねから戻したとき、RIS で戻したときに立つ。前と同じ値を書いただけなら立たない。
     pub fn take_color_changes(&mut self) -> ColorChanges {
-        self.state.colours.take_changed()
+        self.state.terminal.colours.take_changed()
     }
 
     /// 色の既定になるテーマ。
     pub fn theme(&self) -> &Theme {
-        self.state.colours.theme()
+        self.state.terminal.colours.theme()
     }
 
     /// 色の問い合わせに返すテーマを変える。
@@ -410,7 +413,7 @@ impl Terminal {
     /// いま持っているプログラムの状態の記録（OSC 7501）。更新が古い順で、id は根の記録が空。
     /// `app` は、報告に無ければ親の記録から引き継いだもの。
     pub fn program_status(&self) -> Vec<(String, ProgramStatus)> {
-        self.state.program_status.all()
+        self.state.terminal.program_status.all()
     }
 
     /// 動いている・待っている状態の記録（working・blocked・idle）を消す。プロセスが終わったときに呼ぶ
@@ -435,7 +438,7 @@ impl Terminal {
     /// 送る前にバイト列を見て決めたい入力元（ブラウザーは、字を keydown と keypress のどちらで送るかを結果から
     /// 決める）が使う。送るときは [`Terminal::queue_output`] に渡す。そうでなければ [`Terminal::report_key`] を使う。
     pub fn encode_key(&self, out: &mut Vec<u8>, event: &KeyEvent<'_>) -> KeyEncoding {
-        keyboard::encode(out, event, self.state.key_modes())
+        keyboard::encode(out, event, self.state.terminal.key_modes())
     }
 
     /// キー入力を報告する。[`Terminal::encode_key`] と同じ形で書いたバイト列を、[`Terminal::take_output`] の出口に
@@ -448,7 +451,7 @@ impl Terminal {
 
     /// マウスの報告が有効か（`CSI ? 9 h`、`1000`、`1002`、`1003` のどれか）。
     pub fn mouse_reporting(&self) -> bool {
-        self.state.modes.mouse_protocol != MouseProtocol::None
+        self.state.terminal.modes.mouse_protocol != MouseProtocol::None
     }
 
     /// マウスのイベントを報告する。今のモードが報告しないイベント（と、書き方で表せない位置）は
@@ -538,18 +541,18 @@ impl Terminal {
     /// プログラムがドロップを受け付けると言っているか（`t=a` のあと、`t=A` の前）。
     /// 偽の間、`drop_*` は何もしない。
     pub fn drop_accepting(&self) -> bool {
-        self.state.dnd.target.accepting()
+        self.state.terminal.dnd.target.accepting()
     }
 
     /// プログラムが受け付けると言った MIME の種類（`t=a` のペイロード。空でもよい）。
     pub fn drop_accepted_mimes(&self) -> &[String] {
-        self.state.dnd.target.mimes()
+        self.state.terminal.dnd.target.mimes()
     }
 
     /// プログラムが `t=a:x=1` で渡した機械の ID。GUI は、自分の機械の ID と比べて、別の機械なら
     /// [`DropForm::Mime`] の `remote` を真にする（知らない版の ID は別の機械として扱う）。
     pub fn drop_machine_id(&self) -> Option<&str> {
-        self.state.dnd.target.machine_id()
+        self.state.terminal.dnd.target.machine_id()
     }
 
     /// ドラッグが窓の上を動いた。`mimes` はドラッグされているものの MIME の種類、`allowed` は
@@ -615,12 +618,12 @@ impl Terminal {
 
     /// プログラムがドラッグを始められると言っているか（`t=o:x=1` のあと、`t=o:x=2` の前）。
     pub fn drag_offers_enabled(&self) -> bool {
-        self.state.dnd.source.enabled()
+        self.state.terminal.dnd.source.enabled()
     }
 
     /// プログラムが `t=o:x=1` で渡した機械の ID。
     pub fn drag_machine_id(&self) -> Option<&str> {
-        self.state.dnd.source.machine_id()
+        self.state.terminal.dnd.source.machine_id()
     }
 
     /// ドラッグの身振りを見つけた。プログラムへ `t=o`（位置つき）を送り、続く申し出を 1 回だけ
@@ -783,8 +786,9 @@ impl Terminal {
     /// 決まっていなければ `None`（形は呼ぶ側の自由）。
     pub fn pointer_shape(&self) -> Option<&'static str> {
         self.state
+            .terminal
             .pointer_shapes
-            .current(self.state.screen.is_alt_screen())
+            .current(self.state.terminal.screen.is_alt_screen())
     }
 
     /// 通知（OSC 99）が押されたことを、アプリケーションへ返す。`button` はボタンの番号（1 始まり）。
@@ -820,22 +824,22 @@ impl Terminal {
 impl Terminal {
     /// 受け取った画像を ID で引く（kitty graphics の `i=`）。
     pub fn image(&self, id: u32) -> Option<&Image> {
-        self.state.graphics.get(id)
+        self.state.terminal.graphics.get(id)
     }
 
     /// 受け取った画像を番号で引く（`I=`）。同じ番号の画像が複数あるときは、いちばん新しいもの。
     pub fn image_by_number(&self, number: u32) -> Option<&Image> {
-        self.state.graphics.get_by_number(number)
+        self.state.terminal.graphics.get_by_number(number)
     }
 
     /// 持っている画像を古い順に。
     pub fn images(&self) -> impl Iterator<Item = &Image> {
-        self.state.graphics.iter()
+        self.state.terminal.graphics.iter()
     }
 
     /// 持っている画像のバイト列の合計。
     pub fn image_bytes(&self) -> usize {
-        self.state.graphics.bytes()
+        self.state.terminal.graphics.bytes()
     }
 
     /// 画像 `id` のいまのコマの表示時間が過ぎたと知らせ、次のコマへ進める。進んだら `true`。
@@ -847,7 +851,7 @@ impl Terminal {
 
     /// 画像の合計の大きさの上限（バイト）。既定は [`crate::protocols::display::graphics::DEFAULT_QUOTA`]。
     pub fn image_quota(&self) -> usize {
-        self.state.graphics.quota()
+        self.state.terminal.graphics.quota()
     }
 
     /// 画像の合計の大きさの上限を変える。超えている分は、古い画像から捨てる。
@@ -858,12 +862,15 @@ impl Terminal {
     /// 画面に置いてある画像の配置を、上の行から順に。今の画面（主画面か代替画面）のもので、
     /// スクロールバックの中のものも含む。
     pub fn placements(&self) -> Vec<PlacedImage> {
-        self.state.graphics.placements(&self.state.screen)
+        self.state
+            .terminal
+            .graphics
+            .placements(&self.state.terminal.screen)
     }
 
     /// セルの大きさ（画素。幅, 高さ）。
     pub fn cell_size(&self) -> (u32, u32) {
-        self.state.graphics.cell_size()
+        self.state.terminal.graphics.cell_size()
     }
 
     /// セルの大きさを教える。`c`・`r` が無い画像の配置の大きさを決めるのに使う。0 は無視する。

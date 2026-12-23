@@ -25,7 +25,7 @@
 //!
 //! [`super::Terminal::write`] → 書き込みの繰り返し（1 歩ごとに、持ち越しがあれば先に進める）→
 //! 1 バイト読む（仕事量 1・返答の枠 1）→ `Decoder::advance_byte` → パーサーの `print` →
-//! `Command::Print('A')` → [`Handler::command`] → `State::print` → [`print::print`]（文字集合 `charsets` を読んで
+//! `Command::Print('A')` → [`Handler::command`] → `terminal::State::print` → [`print::print`]（文字集合 `charsets` を読んで
 //! 置き換え、画面に書き、直前の字を覚える）→ シェルが入力を受けている間なら行に印を付ける。字を書いた仕事量は
 //! 画面が持ち、書き込みの繰り返しが回収してから予算を見る。
 //!
@@ -48,9 +48,9 @@ use super::decode::{Command, Decoder, Handler, Raw};
 use super::input::Input;
 use super::outbox::{forward_osc, push_dnd_events, push_program_status, sink, Outbox, Sink};
 use super::pending::Pending;
-use super::state::{self, State};
+use super::state::State;
 use super::{Event, Terminal};
-use crate::protocols::display::editing::{self, cursor};
+use crate::protocols::display::editing;
 use crate::protocols::display::graphics::{self, protocol as graphics_protocol};
 use crate::protocols::display::multi_cursor;
 use crate::protocols::display::prompt::{self, Command as Prompt, PromptMark};
@@ -69,8 +69,8 @@ use crate::protocols::input::keyboard::{
 };
 use crate::protocols::input::mouse::{self, AltScroll, ScrollDir, WheelAction};
 use crate::protocols::input::paste;
-use crate::protocols::modes::{self, Output as ModeOutput};
 use crate::support::work;
+use crate::terminal;
 
 /// OSC 133 の番号。
 const PROMPT: u32 = Prompt::NUMBER;
@@ -84,46 +84,46 @@ impl Handler for State {
     fn command(&mut self, command: Command<'_>) {
         match command {
             // 1. 字
-            Command::Print(c) => self.print(c),
+            Command::Print(c) => self.terminal.print(c),
 
             // 2. 制御・ESC・CSI・APC
             // 型を割り当てていない C0 の制御は、仕事量を数えるだけ。
             Command::Control(_) => self.charge(work::DISPATCH),
             Command::Charset(c) => {
                 self.charge(work::DISPATCH);
-                charsets::apply(&mut self.charsets, c);
+                charsets::apply(&mut self.terminal.charsets, c);
             }
             Command::Cursor(c) => {
                 self.charge(work::DISPATCH);
-                self.edit(editing::Command::Cursor(c));
+                self.terminal.edit(editing::Command::Cursor(c));
             }
             Command::Index(c) => {
                 self.charge(work::DISPATCH);
-                self.edit(editing::Command::Index(c));
+                self.terminal.edit(editing::Command::Index(c));
             }
             Command::Tab(c) => {
                 self.charge(work::DISPATCH);
-                self.edit(editing::Command::Tab(c));
+                self.terminal.edit(editing::Command::Tab(c));
             }
             Command::Edit(c) => {
                 self.charge(work::DISPATCH);
-                self.edit(editing::Command::Edit(c));
+                self.terminal.edit(editing::Command::Edit(c));
             }
             Command::Scroll(c) => {
                 self.charge(work::DISPATCH);
-                self.edit(editing::Command::Scroll(c));
+                self.terminal.edit(editing::Command::Scroll(c));
             }
             Command::Erase(c) => {
                 self.charge(work::DISPATCH);
-                self.edit(editing::Command::Erase(c));
+                self.terminal.edit(editing::Command::Erase(c));
             }
             Command::AlignmentTest(c) => {
                 self.charge(work::DISPATCH);
-                self.edit(editing::Command::AlignmentTest(c));
+                self.terminal.edit(editing::Command::AlignmentTest(c));
             }
             Command::Repeat(c) => {
                 self.charge(work::DISPATCH);
-                if let Some(r) = print::repeat(&self.last_char, c) {
+                if let Some(r) = print::repeat(&self.terminal.last_char, c) {
                     self.pending = Some(Pending::Repeat {
                         ch: r.ch,
                         left: r.count,
@@ -133,45 +133,53 @@ impl Handler for State {
             Command::Terminal(c) => {
                 self.charge(work::DISPATCH);
                 match c {
-                    state::Command::Bell => self.outbox.push_event(Event::Bell),
+                    terminal::Command::Bell => self.outbox.push_event(Event::Bell),
                     // RIS は全部の項目を初期化するので、`State` 全体を渡す
-                    state::Command::FullReset => self.full_reset(),
+                    terminal::Command::FullReset => self.full_reset(),
                 }
             }
             Command::Report(c) => {
                 self.charge(work::DISPATCH);
-                let reply = match report::apply(&self.screen, self.modes.origin, c) {
-                    report::Output::Reply(reply) => reply,
-                    report::Output::ModeAsked(query) => query.reply(self.mode_status(query)),
-                };
+                let reply =
+                    match report::apply(&self.terminal.screen, self.terminal.modes.origin, c) {
+                        report::Output::Reply(reply) => reply,
+                        report::Output::ModeAsked(query) => {
+                            query.reply(self.terminal.mode_status(query))
+                        }
+                    };
                 sink!(self).reply_with(|out| reply.write(out));
             }
             Command::Rendition(c) => {
                 self.charge(work::DISPATCH);
-                sgr::rendition(&mut self.screen, c);
+                sgr::rendition(&mut self.terminal.screen, c);
             }
             Command::Rect(c) => {
                 self.charge(work::DISPATCH);
                 rect::apply(
-                    &mut self.rect_extent,
-                    &mut self.screen,
-                    self.modes.origin,
+                    &mut self.terminal.rect_extent,
+                    &mut self.terminal.screen,
+                    self.terminal.modes.origin,
                     c,
                 );
             }
             Command::Mode(c) => {
                 self.charge(work::DISPATCH);
-                self.switch_modes(c);
+                self.terminal.switch_modes(c);
             }
             Command::MultiCursor(c) => {
                 self.charge(work::DISPATCH);
-                if let Some(reply) = multi_cursor::apply(&mut self.screen, &mut self.work, c) {
+                if let Some(reply) =
+                    multi_cursor::apply(&mut self.terminal.screen, &mut self.work, c)
+                {
                     sink!(self).reply_with(|out| reply.write(out));
                 }
             }
             Command::Keyboard(c) => {
                 self.charge(work::DISPATCH);
-                let stack = self.keyboard_flags.get_mut(self.screen.is_alt_screen());
+                let stack = self
+                    .terminal
+                    .keyboard_flags
+                    .get_mut(self.terminal.screen.is_alt_screen());
                 if let Some(reply) = keyboard::flags::apply(stack, c) {
                     sink!(self).reply_with(|out| reply.write(out));
                 }
@@ -195,7 +203,7 @@ impl Handler for State {
                     }
                 };
                 if go {
-                    if let Some(reply) = color::stack::apply(&mut self.colours, c) {
+                    if let Some(reply) = color::stack::apply(&mut self.terminal.colours, c) {
                         sink!(self).reply_with(|out| reply.write(out));
                     }
                 }
@@ -207,7 +215,7 @@ impl Handler for State {
             // 動いている・待っている記録を、もう古いので消す（2 つのプロトコルをつなぐのは端末）。
             Command::Prompt(c) => {
                 self.charge(work::DISPATCH + work::cells(c.data.len()));
-                prompt::apply(&mut self.shell_input, &mut self.screen, c);
+                prompt::apply(&mut self.terminal.shell_input, &mut self.terminal.screen, c);
                 if !forward_osc(&self.osc_handlers, &mut self.outbox, PROMPT, c.text())
                     && c.mark == Some(PromptMark::PromptStart)
                 {
@@ -218,19 +226,19 @@ impl Handler for State {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
                     let mut sink = sink!(self);
                     // xterm の問い合わせは、返事 1 つずつ返答の残り枠を判定する
-                    for reply in color::apply(&mut self.colours, c) {
+                    for reply in color::apply(&mut self.terminal.colours, c) {
                         sink.reply_with(|out| reply.write(out));
                     }
                 }
             }
             Command::Clipboard(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    clipboard_osc(&mut self.clipboard, sink!(self), c);
+                    clipboard_osc(&mut self.terminal.clipboard, sink!(self), c);
                 }
             }
             Command::Notification(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    notification_osc(&mut self.notifications, &mut self.outbox, c);
+                    notification_osc(&mut self.terminal.notifications, &mut self.outbox, c);
                 }
             }
             Command::Title(c) => {
@@ -240,15 +248,17 @@ impl Handler for State {
             }
             Command::PointerShape(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    let alt = self.screen.is_alt_screen();
-                    if let Some(reply) = pointer_shape::apply(&mut self.pointer_shapes, alt, c) {
+                    let alt = self.terminal.screen.is_alt_screen();
+                    if let Some(reply) =
+                        pointer_shape::apply(&mut self.terminal.pointer_shapes, alt, c)
+                    {
                         sink!(self).reply_with(|out| reply.write(out));
                     }
                 }
             }
             Command::TextSizing(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    match text_sizing::apply(&mut self.last_char, c) {
+                    match text_sizing::apply(&mut self.terminal.last_char, c) {
                         Some(Parsed::Plain(text)) => {
                             self.pending = Some(Pending::Plain { text, at: 0 })
                         }
@@ -261,7 +271,7 @@ impl Handler for State {
             }
             Command::ProgramStatus(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    match program_status::apply(&mut self.program_status, c) {
+                    match program_status::apply(&mut self.terminal.program_status, c) {
                         Some(ProgramStatusOutput::Reply(reply)) => {
                             sink!(self).reply_with(|out| reply.write(out))
                         }
@@ -274,12 +284,12 @@ impl Handler for State {
             }
             Command::DragAndDrop(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    dnd_osc(&mut self.dnd, sink!(self), c);
+                    dnd_osc(&mut self.terminal.dnd, sink!(self), c);
                 }
             }
             Command::FileTransfer(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    file_transfer_osc(&mut self.file_transfer, &mut self.outbox, c);
+                    file_transfer_osc(&mut self.terminal.file_transfer, &mut self.outbox, c);
                 }
             }
 
@@ -302,61 +312,14 @@ impl Handler for State {
 }
 
 impl State {
-    /// 画面の編集の命令（[`editing::apply`]）。モードは値にして渡し、カーソルの保存と復元を伝えられたら、
-    /// カーソルに付く文字集合も保存して戻す。
-    ///
-    /// 呼ぶ所ごとに展開させる。CR・LF・BS・HT と移動では出力が無いと決まるので、出力の `match` は消える。
-    #[inline(always)]
-    fn edit(&mut self, command: editing::Command<'_>) {
-        let modes = editing::Modes {
-            origin: self.modes.origin,
-            reverse_wraparound: self.modes.reverse_wraparound,
-            linefeed_newline: self.modes.linefeed_newline,
-        };
-        match editing::apply(&mut self.screen, modes, command) {
-            None => {}
-            Some(editing::Output::CursorSaved) => self.charsets.save(),
-            Some(editing::Output::CursorRestored) => self.charsets.restore(),
-        }
-    }
-
-    /// SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM。モードの切り替えは、並べたモードの順に、
-    /// モード（[`modes::Switch::step`]）が返したカーソルの操作と交互に進める。カーソルの保存と復元は、DECSC・DECRC と
-    /// 同じに編集（[`editing`]）に当てる（文字集合も保存して戻す）。
-    fn switch_modes(&mut self, command: modes::Command<'_>) {
-        let mut switch = modes::apply(
-            &mut self.modes,
-            &mut self.saved_modes,
-            &self.screen,
-            command,
-        );
-        while let Some(out) = switch.step(&mut self.modes, &mut self.screen) {
-            match out {
-                ModeOutput::Home => cursor::home_cursor(&mut self.screen, self.modes.origin),
-                ModeOutput::Save => self.edit(editing::Command::Cursor(cursor::Command::Save)),
-                ModeOutput::Restore => {
-                    self.edit(editing::Command::Cursor(cursor::Command::Restore))
-                }
-            }
-        }
-    }
-
-    /// DECRQM で問い合わせたモード（[`report::ModeQuery`]）の状態を、モードの表（[`modes::mode_status`]）で引く。
-    /// 問い合わせ（report）はモードを使わないので、名前空間をここでモードの型に変える。
-    fn mode_status(&self, query: report::ModeQuery) -> report::ModeStatus {
-        let kind = match query.kind {
-            report::ModeKind::Ansi => modes::Kind::Ansi,
-            report::ModeKind::Private => modes::Kind::Private,
-        };
-        let mode = modes::Mode::from_number(kind, query.number);
-        modes::mode_status(&self.screen, &self.modes, mode)
-    }
-
     /// kitty graphics の命令（APC `G`）。画像の側に実行させ、仕事量を計器に足し、返事を出口に入れ、
     /// 残った行送りを持ち越す。
     fn graphics_command(&mut self, command: graphics_protocol::Command<'_>) {
-        let graphics::Output { reply, feed, work } =
-            graphics::apply(&mut self.graphics, &mut self.screen, command);
+        let graphics::Output { reply, feed, work } = graphics::apply(
+            &mut self.terminal.graphics,
+            &mut self.terminal.screen,
+            command,
+        );
         self.work.add(work);
         if !reply.is_empty() {
             sink!(self).reply_bytes(&reply);
@@ -510,7 +473,7 @@ impl Terminal {
         let state = &mut self.state;
         match input {
             Input::Key(event) => {
-                let modes = state.key_modes();
+                let modes = state.terminal.key_modes();
                 Outcome::Key(
                     state
                         .outbox
@@ -518,25 +481,25 @@ impl Terminal {
                 )
             }
             Input::Mouse(event) => {
-                let m = &state.modes;
+                let m = &state.terminal.modes;
                 let report = self
                     .mouse_reporter
                     .report(m.mouse_protocol, m.mouse_encoding, event);
                 Outcome::Sent(send(&mut state.outbox, report, |r, out| r.write(out)))
             }
             Input::MouseLeave => {
-                let m = &state.modes;
+                let m = &state.terminal.modes;
                 let report = self
                     .mouse_reporter
                     .report_leave(m.mouse_protocol, m.mouse_encoding);
                 Outcome::Sent(send(&mut state.outbox, report, |r, out| r.write(out)))
             }
             Input::Wheel { event, count } => {
-                let m = &state.modes;
+                let m = &state.terminal.modes;
                 let wheel = self.mouse_reporter.wheel(
                     m.mouse_protocol,
                     m.mouse_encoding,
-                    state.screen.is_alt_screen(),
+                    state.terminal.screen.is_alt_screen(),
                     event,
                     count,
                 );
@@ -558,7 +521,7 @@ impl Terminal {
                 Outcome::Wheel(wheel.action())
             }
             Input::Paste(text) => {
-                let pasted = paste::apply(state.modes.bracketed_paste, text);
+                let pasted = paste::apply(state.terminal.modes.bracketed_paste, text);
                 Outcome::Sent(send(&mut state.outbox, pasted, |p, out| p.write(out)))
             }
             Input::Bytes(bytes) => {
@@ -569,7 +532,7 @@ impl Terminal {
                 if focused {
                     state.drop_finished_program_status();
                 }
-                if state.modes.send_focus {
+                if state.terminal.modes.send_focus {
                     state
                         .outbox
                         .send(if focused { b"\x1b[I" } else { b"\x1b[O" });
@@ -577,7 +540,7 @@ impl Terminal {
                 Outcome::Nothing
             }
             Input::Resize { rows, cols } => {
-                state.screen.resize(rows, cols);
+                state.terminal.screen.resize(rows, cols);
                 Outcome::Nothing
             }
             Input::Reset => {
@@ -597,7 +560,7 @@ impl Terminal {
                 Outcome::Nothing
             }
             Input::Theme(theme) => {
-                state.colours.set_theme(theme);
+                state.terminal.colours.set_theme(theme);
                 Outcome::Nothing
             }
             Input::ProgramExited => {
@@ -610,28 +573,33 @@ impl Terminal {
             }
             Input::ImageQuota(bytes) => {
                 // 書き込みの外なので、画像の側の仕事量は、画面の分と同じく次の書き込みで数える
-                let work = state.graphics.set_quota(bytes);
+                let work = state.terminal.graphics.set_quota(bytes);
                 state.work.carry(work);
-                state.graphics.drop_removed(&mut state.screen);
+                state
+                    .terminal
+                    .graphics
+                    .drop_removed(&mut state.terminal.screen);
                 Outcome::Nothing
             }
             Input::CellSize { width, height } => {
-                state.graphics.set_cell_size(width, height);
+                state.terminal.graphics.set_cell_size(width, height);
                 Outcome::Nothing
             }
-            Input::AnimationStep(id) => Outcome::Stepped(state.graphics.step_animation(id)),
+            Input::AnimationStep(id) => {
+                Outcome::Stepped(state.terminal.graphics.step_animation(id))
+            }
             Input::Clipboard(answer) => {
-                let reply = state.clipboard.answer(answer);
+                let reply = state.terminal.clipboard.answer(answer);
                 send(&mut state.outbox, reply, |r, out| r.write(out));
                 Outcome::Nothing
             }
             Input::Dnd(answer) => {
-                let packet = state.dnd.answer(answer);
+                let packet = state.terminal.dnd.answer(answer);
                 Outcome::Sent(send(&mut state.outbox, packet, |p, out| p.write(out)))
             }
             Input::FileTransfer(reply) => {
                 // quiet に従って省くかは、機能の状態が決める
-                let reply = state.file_transfer.reply(reply);
+                let reply = state.terminal.file_transfer.reply(reply);
                 send(&mut state.outbox, reply, |r, out| r.write(out));
                 Outcome::Nothing
             }

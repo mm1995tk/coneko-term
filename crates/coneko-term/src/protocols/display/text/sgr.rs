@@ -4,7 +4,7 @@
 //! `kitty::UnderlineStyle`・`t416::ColourSpecification` を使う。
 //!
 //! - [`from_csi`] は CSI を SGR の命令にし、[`Attributes`] がパラメーターの並びを属性に読む。[`Attributes`] は
-//!   入出力の係（`crate::driver`）の矩形の範囲の属性（DECCARA・DECRARA）も使う。
+//!   矩形の範囲の属性（[`super::rect`]、DECCARA・DECRARA）も使う。
 //! - [`write_rendition`] は、画面の復元に使う属性を書き出す。
 //! - [`rendition`]・[`apply`] は、読んだ属性 1 つを、セルの属性（[`Attrs`]）に当てる。
 

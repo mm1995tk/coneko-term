@@ -76,13 +76,13 @@ mod lines;
 
 use std::collections::HashSet;
 
-use super::state;
 use super::Terminal;
 use crate::protocols::display::editing::cursor::{self, Appearance, RestoreMotion, Shape};
 use crate::protocols::display::prompt::{self, PromptMark};
 use crate::protocols::input::keyboard::flags::write_keyboard_push;
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
 use crate::screen::{Attrs, CursorShape, PerScreen};
+use crate::terminal;
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;
@@ -94,7 +94,7 @@ impl Terminal {
         max_scrollback: usize,
         image_base64_limit: usize,
     ) -> Vec<u8> {
-        let st = &self.state;
+        let st = &self.state.terminal;
         let screen = &st.screen;
         let PerScreen { main: primary, alt } = screen.buffers();
         let alt_active = screen.is_alt_screen();
@@ -104,7 +104,7 @@ impl Terminal {
         };
 
         // 書かれる側を初期状態に戻す。
-        state::write_reset(&mut out.buf);
+        terminal::write_reset(&mut out.buf);
         if st.shell_input.marks_output() {
             // 出力の始まりを出すシェルだと覚えさせる（A のプロンプトの印を、幅が変わったときの組み直しに使うため）
             prompt::write_prompt_mark(&mut out.buf, PromptMark::CommandExecuted);
@@ -328,8 +328,14 @@ mod tests {
         assert_eq!(sa.wraparound, sb.wraparound);
         assert_eq!(sa.insert_mode, sb.insert_mode);
         assert_eq!(a.modes(), b.modes());
-        assert_eq!(a.state.keyboard_flags, b.state.keyboard_flags);
-        assert_eq!(a.state.colours.colors(), b.state.colours.colors());
+        assert_eq!(
+            a.state.terminal.keyboard_flags,
+            b.state.terminal.keyboard_flags
+        );
+        assert_eq!(
+            a.state.terminal.colours.colors(),
+            b.state.terminal.colours.colors()
+        );
         // 書き出し直しても同じ。
         assert_eq!(bytes, b.serialize(max));
         b
@@ -396,8 +402,8 @@ mod tests {
         w(&mut t, "\x1b[?1049h\x1b[>3u\x1b[>16u");
         let b = replay(&t, 5000);
         assert_eq!(b.keyboard_flags(), 16);
-        assert_eq!(b.state.keyboard_flags.main.entries(), [1, 5, 0, 9]);
-        assert_eq!(b.state.keyboard_flags.alt.entries(), [3, 16]);
+        assert_eq!(b.state.terminal.keyboard_flags.main.entries(), [1, 5, 0, 9]);
+        assert_eq!(b.state.terminal.keyboard_flags.alt.entries(), [3, 16]);
         // 降ろすと、積んだ段が出てくる。
         let mut b = b;
         w(&mut b, "\x1b[<1u");

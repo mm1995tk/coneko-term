@@ -17,7 +17,7 @@ The dependency order is `coneko-term-wasm → coneko-term → terminal-control-f
 
 ## Inside the core
 
-Five modules sit directly under `crates/coneko-term/src/`. An arrow points from a module to the module it uses.
+Six modules sit directly under `crates/coneko-term/src/`. An arrow points from a module to the module it uses.
 
 ```mermaid
 flowchart TB
@@ -25,6 +25,7 @@ flowchart TB
   subgraph core["coneko-term"]
     lib["lib.rs<br/>public table of contents"]
     driver["driver<br/>decode, dispatch, side effects"]
+    terminal["terminal<br/>terminal state<br/>screen and every protocol's state"]
     protocols["protocols<br/>input, display, external<br/>never use each other"]
     vt["vt<br/>VT syntax"]
     screen["screen<br/>cells, cursor, scrollback"]
@@ -35,7 +36,10 @@ flowchart TB
   wasm --> lib
   lib --> driver
   lib --> screen
+  driver --> terminal
   driver --> protocols
+  terminal --> protocols
+  terminal --> screen
   protocols --> vt
   protocols --> screen
   vt --> support
@@ -46,10 +50,11 @@ flowchart TB
 - `support`: tools that are useful outside terminals too (`base64`, and `work`, which counts the work of budgeted writes). It uses only itself, in tests too.
 - `vt`: the formats on the terminal's wire. `vt::parser` splits bytes into characters and control sequences, and `vt::osc` and `vt::sequence` are the helpers for OSC and CSI. It uses only `support` and itself, in tests too.
 - `screen`: the screen every protocol shares (cells, cursor, scrollback, the alternate screen, `screen::selection` and `screen::urls`). It uses only `support` and itself, in tests too (the tests write with the public methods of `Screen`). `vt` and `screen` never use each other.
-- `protocols`: one module per protocol, in three groups by what the protocol does: `input` turns host input into bytes for the PTY (`keyboard`, `mouse` and `paste`); `display` changes the screen (`text`, `editing`, `graphics`, `multi_cursor` and `prompt`); `external` talks to the outside without changing the screen (`clipboard`, `notification`, `file_transfer`, `window`, `dnd`, `color`, `report` and `program_status`). `modes` sits directly under `protocols`. A group is only a folder: a protocol never uses another protocol in the same group either. Each keeps its command types, readers (`from_*`), writers (`write_*`), state and `apply`. A protocol uses `support`, `vt`, `screen` and itself, never `driver` and never another protocol (values that two protocols share, such as the mouse-reporting modes `MouseProtocol` and `MouseEncoding`, live in `terminal-control-functions`). A protocol's tests call its own `from_*`, `write_*` and `apply` directly.
-- `driver`: the shell. It may use anything. It combines the protocols, turns one protocol's output into another protocol's call, and does the side effects.
+- `protocols`: one module per protocol, in three groups by what the protocol does: `input` turns host input into bytes for the PTY (`keyboard`, `mouse` and `paste`); `display` changes the screen (`text`, `editing`, `graphics`, `multi_cursor` and `prompt`); `external` talks to the outside without changing the screen (`clipboard`, `notification`, `file_transfer`, `window`, `dnd`, `color`, `report` and `program_status`). `modes` sits directly under `protocols`. A group is only a folder: a protocol never uses another protocol in the same group either. Each keeps its command types, readers (`from_*`), writers (`write_*`), state and `apply`. A protocol uses `support`, `vt`, `screen` and itself, never `terminal`, never `driver` and never another protocol (values that two protocols share, such as the mouse-reporting modes `MouseProtocol` and `MouseEncoding`, live in `terminal-control-functions`). A protocol's tests call its own `from_*`, `write_*` and `apply` directly.
+- `terminal`: the terminal's state (`terminal::State`): the screen and every protocol's state side by side. The state types stay in each protocol's file; `terminal` composes them. It does what reads or writes several protocols' state at once and has no side effects (writing a character and marking the shell's input line, saving the charsets with the cursor, switching, saving and restoring modes, looking up DECRQM, RIS) and returns what happened as a value. It also keeps the terminal's own commands (BEL and RIS). It uses `support`, `vt`, `screen` and `protocols`, never `driver`, in tests too.
+- `driver`: the I/O side (the imperative shell). It may use anything. It takes the bytes from the PTY and the host's input, turns them into commands, applies them to the protocols, writes replies to the outlet, turns outputs into `Event`s and does the conversions between protocols that have side effects. The public `Terminal` lives here.
 
-[`lib.rs`](../crates/coneko-term/src/lib.rs) is the table of contents of the public API: `screen` is `pub mod`; `protocols`, `support`, `driver` and `vt` are private; and the public protocol modules and `Terminal`, `Event`, `Modes` and `UnhandledReply` are re-exported from `driver`, so public paths such as `coneko_term::clipboard` stay the same. `scripts/check-crate-deps.mjs` checks the direction.
+[`lib.rs`](../crates/coneko-term/src/lib.rs) is the table of contents of the public API: `screen` is `pub mod`; `driver`, `protocols`, `support`, `terminal` and `vt` are private; and the public protocol modules and `Terminal`, `Event`, `Modes` and `UnhandledReply` are re-exported from `driver`, so public paths such as `coneko_term::clipboard` stay the same. `scripts/check-crate-deps.mjs` checks the direction.
 
 Bytes from the PTY and input from the host app take the same path. Each public method of `Terminal` that changes something builds a command, and dispatch applies it to the protocols.
 
@@ -81,7 +86,7 @@ flowchart LR
   effects -- "Event" --> appOut
 ```
 
-Under `driver/`, `decode` turns bytes into commands, `input` turns host input (keys, mouse, paste, focus, the host's answers) into commands, `dispatch` calls each protocol's `apply` and sends the output to the outlet or turns it into an `Event` (and does the conversions between protocols), `state` holds every protocol's state, `outbox` keeps the reply budget and the events, `pending` carries what is half written to the next write, `serialize` saves and restores the screen, and `budget` holds the test-only checks of budgeted writes.
+Under `driver/`, `decode` turns bytes into commands, `input` turns host input (keys, mouse, paste, focus, the host's answers) into commands, `dispatch` calls each protocol's `apply` and sends the output to the outlet or turns it into an `Event` (and does the conversions between protocols), `state` holds the terminal's state (`terminal::State`) as one field, beside the outlet, the OSC numbers the host takes, the work meter and what is half written, `outbox` keeps the reply budget and the events, `pending` carries what is half written to the next write, `serialize` saves and restores the screen, and `budget` holds the test-only checks of budgeted writes.
 
 `Command` describes incoming commands. It is internal to the core; `Terminal` is the public entry point. For outgoing data, the core calls the writers (`write_*`) of each feature to build replies, mouse reports or sequences for saving the screen. The host owns the PTY and transport. See [browser integration](browser.md) and [protocol support](protocol-support.md).
 

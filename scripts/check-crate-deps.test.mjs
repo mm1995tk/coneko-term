@@ -116,7 +116,7 @@ test("規格定義 → 外部の crate（開発用）", () => {
   assertFails(dir, "terminal-control-functions -> memchr (dev)");
 });
 
-// 本体の中のモジュール（依存の向きは support ← vt・screen ← protocols ← driver）
+// 本体の中のモジュール（依存の向きは support ← vt・screen ← protocols ← terminal ← driver）
 // 試しのファイルは src/<モジュール>/probe/extra.rs に足して調べる（3 段目: <モジュール>::probe::extra）
 const probeFile = (module) => `src/${module}/probe/extra.rs`;
 const probeAt = (module) => `${CORE}/${probeFile(module)}:`;
@@ -288,6 +288,49 @@ test("プロトコル → 入出力の係（crate::driver）", () => {
   const dir = workspace();
   appendCore(dir, "src/protocols/external/clipboard.rs", "\nuse crate::driver::Event;\n");
   assertModuleFails(dir, `${CORE}/src/protocols/external/clipboard.rs:`, "crate::driver を使っている（protocols は support・vt・screen・protocols だけを使う）");
+});
+
+test("プロトコル → 端末の状態（crate::terminal）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/protocols/display/prompt.rs", "\nuse crate::terminal::State as _State;\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/display/prompt.rs:`, "crate::terminal を使っている（protocols は support・vt・screen・protocols だけを使う）");
+});
+
+test("プロトコル → #[cfg(test)] の mod の中の端末の状態（crate::terminal）は失敗する", () => {
+  const dir = workspace();
+  appendCore(dir, "src/protocols/input/paste.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::State as _State;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/protocols/input/paste.rs:`, "crate::terminal を使っている");
+});
+
+// 端末の状態（src/terminal.rs）は、support・VT の構文・画面・プロトコルを使い、入出力の係（driver）を使わない。テストの中でも同じ
+test("端末の状態 → プロトコルと画面は通る", () => {
+  const dir = workspace();
+  appendCore(dir, "src/terminal.rs", "\nuse crate::protocols::input::paste as _paste;\nuse crate::screen::Cell as _Cell;\nuse crate::support::base64 as _base64;\n");
+  assertPasses(dir);
+});
+
+test("端末の状態 → 入出力の係（crate::driver）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/terminal.rs", "\nuse crate::driver::Event as _Event;\n");
+  assertModuleFails(dir, `${CORE}/src/terminal.rs:`, "crate::driver を使っている（terminal は support・vt・screen・protocols・terminal だけを使う）");
+});
+
+test("端末の状態 → 根の再公開（crate::Terminal）", () => {
+  const dir = workspace();
+  appendCore(dir, "src/terminal.rs", "\nfn f(t: &crate::Terminal) {}\n");
+  assertModuleFails(dir, `${CORE}/src/terminal.rs:`, "crate::Terminal を使っている");
+});
+
+test("端末の状態 → #[cfg(test)] の mod の中の入出力の係（crate::driver）は失敗する", () => {
+  const dir = workspace();
+  appendCore(dir, "src/terminal.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::driver::decode::Decoder;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/terminal.rs:`, "crate::driver を使っている");
+});
+
+test("端末の状態 → super:: で crate の根へ上がって入出力の係を使う", () => {
+  const dir = workspace();
+  appendCore(dir, "src/terminal.rs", "\nuse super::driver as _driver;\n");
+  assertModuleFails(dir, `${CORE}/src/terminal.rs:`, "super:: で terminal の外へ出ている");
 });
 
 test("画面 → 端末（crate::Terminal、根の再公開）", () => {
@@ -501,7 +544,7 @@ test("src の直下の、規則の無いモジュール", () => {
   assertModuleFails(
     dir,
     `${CORE}/src/extra:`,
-    "src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・screen・protocols・driver だけ）",
+    "src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・screen・protocols・terminal・driver だけ）",
   );
 });
 

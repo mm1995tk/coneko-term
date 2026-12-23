@@ -31,6 +31,7 @@ const CORE = "crates/coneko-term";
 // - vt: 端末の線の上の形（VT の構文: パーサー・OSC と CSI の共通処理）。
 // - screen: 画面（公開）。
 // - protocols: プロトコルごとの部品（公開しない。使う側に見せる型は driver が選んで出す）。
+// - terminal: 端末の状態（画面と各プロトコルの状態を同じ並びに持つ。副作用の無いことだけをする）。
 // - driver: 入出力の係（バイト列を受け取って命令を振り分け、副作用を受け持つ）。公開の Terminal はここにある。
 // 本体の中のモジュールの規則。module は src の直下のモジュールの名前。
 // そのモジュール（src/<module>.rs と src/<module>/ の下）が `crate::` で使ってよいのは、mayUse に挙げた直下のモジュールだけにする
@@ -38,8 +39,8 @@ const CORE = "crates/coneko-term";
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは、tests: true の規則のときだけ見る
 // （driver は何を使ってもよいので、テストも見ない）。
-// src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 5 つだけ）。
-// 依存の向きは support ← vt・screen ← protocols ← driver。vt と screen は使い合わない。
+// src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 6 つだけ）。
+// 依存の向きは support ← vt・screen ← protocols ← terminal ← driver。vt と screen は使い合わない。
 // protocols の中のプロトコルどうしは使い合わない（例外なし。同じ組の中でも）。
 const MODULE_RULES = [
   // 道具（base64・仕事量の数え方と計器）: 端末に限らず使えるもの。ほかのモジュールを使わない。外部規格の定義は使ってよい。
@@ -62,13 +63,23 @@ const MODULE_RULES = [
     allowed: "support・vt・screen・protocols だけ",
     tests: true,
   },
+  // 端末の状態: 画面と各プロトコルの状態を組み合わせて持つ。いくつかのプロトコルの状態を一緒に読み書きすること
+  // （モードの切り替え・RIS など）のうち、副作用の無いものをする。起きたことは値で返し、出口とイベントは
+  // 入出力の係（driver）に任せるので、driver を使わない（根が公開する crate::Terminal・crate::Event も使わない）。
+  // テストの中も見る
+  {
+    module: "terminal",
+    mayUse: ["support", "vt", "screen", "protocols", "terminal"],
+    allowed: "support・vt・screen・protocols・terminal だけ",
+    tests: true,
+  },
   // 入出力の係: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ
   { module: "driver", mayUse: "any" },
 ];
 
 // プロトコル（src/protocols/<組>/<名前>.rs と src/protocols/<組>/<名前>/ の下。組に入らないものは
 // src/protocols/<名前>.rs と src/protocols/<名前>/ の下）は、ほかのプロトコルを使わない。同じ組の中のプロトコルも使わない。
-// あるプロトコルの出力をほかのプロトコルの命令に変えるのは、入出力の係（driver）だけがする（Elm で親が子の Msg を包む形）。
+// あるプロトコルの出力をほかのプロトコルの命令に変えるのは、端末の状態（terminal）と入出力の係（driver）だけがする（Elm で親が子の Msg を包む形）。
 // `crate::protocols::<組>::<名前>` と、`super::` で src/protocols か組のフォルダーまで上がってほかのプロトコルを
 // 指す書き方を見る。そこまで上がって `{...}` でまとめる書き方も違反にする（どのプロトコルを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルも見る（テストもほかのプロトコルを使わない）。
@@ -307,7 +318,7 @@ export function checkModules(root) {
   for (const module of topModules(src)) {
     if (!ruled.has(module)) {
       errors.push(
-        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・screen・protocols・driver だけ）`,
+        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・screen・protocols・terminal・driver だけ）`,
       );
     }
   }
@@ -370,7 +381,7 @@ export function checkModules(root) {
       if (target.endsWith("{")) {
         errors.push(`${where(file, code, index)}: protocols の {...} でまとめて使っている（どのプロトコルを使うかが読めない。プロトコルごとに書く）`);
       } else if (target !== own) {
-        errors.push(`${where(file, code, index)}: ほかのプロトコル（${target}）を使っている（${own} は自分の出力を返し、組み合わせは driver がする）`);
+        errors.push(`${where(file, code, index)}: ほかのプロトコル（${target}）を使っている（${own} は自分の出力を返し、組み合わせは terminal か driver がする）`);
       }
     }
   }

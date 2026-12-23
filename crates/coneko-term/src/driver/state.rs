@@ -1,68 +1,24 @@
-//! 端末の状態（[`State`]）の定義・初期化・リセット（RIS）。
-//! 端末そのものへの命令（BEL・RIS、[`Command`]）の読み取りと、RIS の書き出しもここに置く。
+//! 入出力の係の状態（[`State`]）の定義・初期化・リセット（RIS）。
 //!
-//! 命令ごとの操作は `State` 全体を受け取らず、読み書きする項目だけを引数で受け取る（振り分けは
-//! [`super::dispatch`]）。`State` 全体を受け取るのは、全部の項目を初期化する RIS（[`State::full_reset`]）と、
-//! 書き込みの繰り返し（[`super::Terminal`] の `run`）だけ。何が初期化されるか（画面・文字集合・モード・画像・
-//! 通知など）は [`State::full_reset`] が、BEL をどう知らせるかは振り分けが決める。
+//! 端末の状態（[`terminal::State`]、画面と各プロトコルの状態）を 1 つの項目に持ち、その横に入出力の項目
+//! （出口・呼ぶ側が拾う OSC の番号・仕事量・書きかけの持ち越し）を持つ。命令ごとの操作は、読み書きする項目だけを
+//! 借りる（振り分けは [`super::dispatch`]）。
 
 use super::outbox::{push_dnd_events, push_program_status, Outbox};
 use super::pending::Pending;
-use super::Modes;
-use crate::protocols::display::graphics::Graphics;
-use crate::protocols::display::prompt::ShellInput;
-use crate::protocols::display::text::charsets::Charsets;
-use crate::protocols::display::text::print::{self, LastChar};
-use crate::protocols::external::clipboard;
-use crate::protocols::external::color::ColorState;
-use crate::protocols::external::dnd;
-use crate::protocols::external::file_transfer;
-use crate::protocols::external::notification;
-use crate::protocols::external::program_status;
-use crate::protocols::external::window::pointer_shape;
-use crate::protocols::input::keyboard::flags::KeyboardFlagStack;
-use crate::protocols::input::keyboard::KeyModes;
-use crate::screen::{Extent, PerScreen, Screen};
+use crate::screen::Screen;
 use crate::support::work::WorkMeter;
-use terminal_control_functions::ecma48::{IndependentControl, C0};
+use crate::terminal;
 
 #[derive(Debug)]
 pub(super) struct State {
-    pub(super) screen: Screen,
+    /// 端末の状態（画面と各プロトコルの状態）。
+    pub(super) terminal: terminal::State,
     /// 出口（PTY へ送るバイト列・イベント・返答の残り枠）。RIS と [`super::Terminal::reset`] では、
     /// 入れるだけで、消さず、枠も変えない。
     pub(super) outbox: Outbox,
-    /// 文字集合（G0〜G3 と GL）と、DECSC で保存した組。
-    pub(super) charsets: Charsets,
-    /// 直前に書いた字（REP で繰り返す）。
-    pub(super) last_char: LastChar,
-    /// シェルの入力の状態（OSC 133）。
-    pub(super) shell_input: ShellInput,
-    /// DECSACE で選んだ、矩形の領域への属性（DECCARA・DECRARA）の範囲の形。既定は行の流れに沿った範囲。
-    pub(super) rect_extent: Extent,
-    pub(super) modes: Modes,
-    /// kitty keyboard protocol のフラグの積み重ね。主画面と代替画面で別々。
-    pub(super) keyboard_flags: PerScreen<KeyboardFlagStack>,
-    /// テーマ・いまの色・色の積み重ね・変更の印。
-    pub(super) colours: ColorState,
     /// 呼ぶ側が拾う OSC の番号。
     pub(super) osc_handlers: Vec<u32>,
-    /// kitty graphics で受け取った画像。
-    pub(super) graphics: Graphics,
-    /// 組み立て中の通知（OSC 99）。
-    pub(super) notifications: notification::Notifications,
-    /// 組み立て中のクリップボードへの書き込み（OSC 5522）。
-    pub(super) clipboard: clipboard::Clipboard,
-    /// kitty の drag and drop protocol（OSC 72）の状態。
-    pub(super) dnd: dnd::Dnd,
-    /// kitty の file transfer protocol（OSC 5113）の、セッションごとの quiet。
-    pub(super) file_transfer: file_transfer::FileTransfer,
-    /// kitty の mouse pointer shapes（OSC 22）の、主画面と代替画面の形の積み重ね。
-    pub(super) pointer_shapes: pointer_shape::PointerShapes,
-    /// プログラムの状態の記録（OSC 7501）。
-    pub(super) program_status: program_status::Records,
-    /// `CSI ? s` で保存したモード（番号と、設定中か）。
-    pub(super) saved_modes: std::collections::BTreeMap<u32, bool>,
     /// 今の書き込み（[`super::Terminal::write_budgeted`] か [`super::Terminal::write`] の 1 回）で使った仕事量
     /// （[`crate::support::work`]）。返答の残り枠とは別の量（そちらは [`Outbox`] が持つ）。
     pub(super) work: WorkMeter,
@@ -74,24 +30,9 @@ impl State {
     /// 画面 `screen` の、初めの状態。
     pub(super) fn new(screen: Screen) -> State {
         State {
-            screen,
+            terminal: terminal::State::new(screen),
             outbox: Outbox::default(),
-            charsets: Charsets::default(),
-            last_char: LastChar::default(),
-            shell_input: ShellInput::default(),
-            rect_extent: Extent::Stream,
-            modes: Modes::default(),
-            keyboard_flags: Default::default(),
-            colours: ColorState::default(),
             osc_handlers: Vec::new(),
-            graphics: Graphics::default(),
-            notifications: Default::default(),
-            clipboard: Default::default(),
-            dnd: Default::default(),
-            file_transfer: Default::default(),
-            pointer_shapes: Default::default(),
-            program_status: Default::default(),
-            saved_modes: Default::default(),
             work: WorkMeter::default(),
             pending: None,
         }
@@ -104,167 +45,38 @@ impl State {
 
     /// 画面が溜めた仕事量と、書き込みの外で使って取っておいた量を回収して、今の書き込みで使った量に足す。
     pub(super) fn collect_work(&mut self) {
-        self.work.add(self.screen.take_work());
+        self.work.add(self.terminal.screen.take_work());
         self.work.collect_carried();
     }
 
-    /// 字（`Print`）を 1 つ書く: 文字集合で置き換えて書き（[`print::print`]）、シェルが入力を受けている間なら
-    /// 行に印を付ける。字の書き込みは最も熱い経路なので、呼ぶ所に展開させる。
-    #[inline(always)]
-    pub(super) fn print(&mut self, c: char) {
-        print::print(&self.charsets, &mut self.last_char, &mut self.screen, c);
-        self.mark_text_line();
-    }
-
-    /// 文字集合で置き換え済みの字を 1 つ書き（[`print::put`]。OSC 66 のふつうの字）、シェルが入力を受けている
-    /// 間なら行に印を付ける。
-    #[inline]
-    pub(super) fn put(&mut self, c: char) {
-        print::put(&mut self.last_char, &mut self.screen, c);
-        self.mark_text_line();
-    }
-
-    /// シェルが入力を受けている間（OSC 133）なら、字を書いたカーソルの行に印を付ける。
-    #[inline]
-    fn mark_text_line(&mut self) {
-        if let Some(mark) = self.shell_input.line_mark_for_text() {
-            mark.apply(&mut self.screen);
-        }
-    }
-
-    /// RIS と [`super::Terminal::reset`]。初期状態へ戻す。出口（溜まった出力とイベント・返答の残り枠）、
-    /// 登録した OSC の番号、テーマ、仕事量は残す。
+    /// RIS と [`super::Terminal::reset`]。書きかけを捨て、端末の状態を初期へ戻し（[`terminal::State::full_reset`]）、
+    /// 起きたことをイベントにする。出口（溜まった出力とイベント・返答の残り枠）、登録した OSC の番号、テーマ、仕事量は残す。
     ///
     /// 項目を分解してから書くので、`State` に項目を足したときに、ここで扱うかを決め忘れるとコンパイルが通らない。
     pub(super) fn full_reset(&mut self) {
         let State {
-            screen,
+            terminal,
             outbox,
-            charsets,
-            last_char,
-            shell_input,
-            rect_extent,
-            modes,
-            keyboard_flags,
-            colours,
             osc_handlers: _,
-            graphics,
-            notifications,
-            clipboard,
-            dnd,
-            file_transfer,
-            pointer_shapes,
-            program_status,
-            saved_modes,
             work: _,
             pending,
         } = self;
         *pending = None;
-        screen.reset();
-        charsets.reset();
-        shell_input.reset();
-        last_char.forget();
-        *rect_extent = Extent::Stream;
-        *modes = Modes::default();
-        *keyboard_flags = Default::default();
-        graphics.clear();
-        notifications.clear();
-        clipboard.clear();
-        let dnd_events = dnd.reset();
-        file_transfer.clear();
-        pointer_shapes.clear();
-        saved_modes.clear();
-        let gone = program_status.clear(None);
-        push_program_status(outbox, gone);
-        colours.reset();
-        // リセットで出るのはイベントだけ（PTY へ出すものは無い）。プログラムの状態の記録の変化のあとに入れる。
-        push_dnd_events(outbox, dnd_events);
+        let reset = terminal.full_reset();
+        // リセットで出るのはイベントだけ（PTY へ出すものは無い）。プログラムの状態の記録の変化、drag and drop の順。
+        push_program_status(outbox, reset.program_status);
+        push_dnd_events(outbox, reset.dnd);
     }
 
-    /// 動いている・待っている状態の記録を消す（公開のメソッドが呼ぶ）。
+    /// 動いている・待っている状態の記録を消し、消えた記録をイベントにする（公開のメソッドが呼ぶ）。
     pub(super) fn drop_running_program_status(&mut self) {
-        let gone = program_status::drop_running(&mut self.program_status);
+        let gone = self.terminal.drop_running_program_status();
         push_program_status(&mut self.outbox, gone);
     }
 
-    /// 終わった状態の記録を消す（公開のメソッドが呼ぶ）。
+    /// 終わった状態の記録を消し、消えた記録をイベントにする（公開のメソッドが呼ぶ）。
     pub(super) fn drop_finished_program_status(&mut self) {
-        let gone = program_status::drop_finished(&mut self.program_status);
+        let gone = self.terminal.drop_finished_program_status();
         push_program_status(&mut self.outbox, gone);
-    }
-
-    /// 今の画面（主画面か代替画面か）の、kitty keyboard protocol のフラグの積み重ね。
-    pub(super) fn active_keyboard_flags(&self) -> &KeyboardFlagStack {
-        self.keyboard_flags.get(self.screen.is_alt_screen())
-    }
-
-    /// キー入力の書き方を決めるモード（DECCKM と、今の画面の kitty のフラグ）。
-    pub(super) fn key_modes(&self) -> KeyModes {
-        KeyModes {
-            application_cursor_keys: self.modes.application_cursor_keys,
-            kitty_flags: self.active_keyboard_flags().flags(),
-        }
-    }
-}
-
-/// 端末そのものへの命令。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Command {
-    /// BEL（0x07）。呼び出し元に知らせる。
-    Bell,
-    /// RIS（RESET TO INITIAL STATE、`ESC c`）。端末を初期の状態に戻す。
-    FullReset,
-}
-
-/// ESC シーケンスを端末そのものへの命令にする（RIS）。そうでなければ `None`。
-#[inline]
-pub(in crate::driver) fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> {
-    if !intermediates.is_empty() {
-        return None;
-    }
-    match IndependentControl::try_from(final_byte).ok()? {
-        IndependentControl::Ris => Some(Command::FullReset),
-        _ => None,
-    }
-}
-
-/// C0 の制御を端末そのものへの命令にする（BEL）。ほかの制御なら `None`。
-#[inline]
-pub(in crate::driver) fn from_control(byte: u8) -> Option<Command> {
-    match C0::try_from(byte).ok()? {
-        C0::Bel => Some(Command::Bell),
-        _ => None,
-    }
-}
-
-/// RIS（`ESC c`）。
-pub(in crate::driver) fn write_reset(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[u8::from(C0::Esc), u8::from(IndependentControl::Ris)]);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::vt::parser::{read_each, Sequence};
-    use crate::vt::sequence::bytes;
-
-    /// ESC 命令と制御文字を混ぜ、リセットとベルが入力順に届き、ほかの ESC（DECALN）は受けないかを見る。
-    #[test]
-    fn terminal_commands() {
-        let got = read_each(b"\x1bc\x1b#8\x07", |s| match s {
-            Sequence::Esc {
-                intermediates,
-                final_byte,
-            } => from_esc(intermediates, final_byte),
-            Sequence::Execute(byte) => from_control(byte),
-            other => panic!("{other:?}"),
-        });
-        assert_eq!(got, [Some(Command::FullReset), None, Some(Command::Bell)]);
-    }
-
-    /// RIS の書き出し。
-    #[test]
-    fn reset_is_written() {
-        assert_eq!(bytes(write_reset), b"\x1bc");
     }
 }

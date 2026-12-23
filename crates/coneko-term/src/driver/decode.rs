@@ -26,7 +26,6 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
-use super::state;
 use crate::protocols::display::editing::{cursor, erase, lines, tab};
 use crate::protocols::display::graphics::protocol as graphics;
 use crate::protocols::display::multi_cursor;
@@ -38,6 +37,7 @@ use crate::protocols::external::window::{pointer_shape, title};
 use crate::protocols::external::{program_status, report};
 use crate::protocols::input::keyboard;
 use crate::protocols::modes;
+use crate::terminal;
 use crate::vt::osc::Terminator;
 use crate::vt::parser::{Params, Parser, Perform};
 use crate::{clipboard, dnd, file_transfer};
@@ -63,7 +63,7 @@ pub enum Command<'a> {
     /// 直前の字の繰り返し（REP）。
     Repeat(print::Command<'a>),
     /// 端末そのもの（BEL・RIS）。
-    Terminal(state::Command),
+    Terminal(terminal::Command),
     /// シェル連携のプロンプトの印（OSC 133）。
     Prompt(prompt::Command<'a>),
     /// 色の設定・問い合わせ・既定に戻す命令（OSC 4・10〜12・104・110〜112・21）。
@@ -309,7 +309,7 @@ fn control(byte: u8) -> Command<'static> {
     if let Some(c) = lines::index_from_control(byte) {
         return Command::Index(c);
     }
-    if let Some(c) = state::from_control(byte) {
+    if let Some(c) = terminal::from_control(byte) {
         return Command::Terminal(c);
     }
     Command::Control(byte)
@@ -335,7 +335,7 @@ fn esc(intermediates: &[u8], final_byte: u8) -> Command<'_> {
     if let Some(c) = lines::alignment_test_from_esc(intermediates, final_byte) {
         return Command::AlignmentTest(c);
     }
-    if let Some(c) = state::from_esc(intermediates, final_byte) {
+    if let Some(c) = terminal::from_esc(intermediates, final_byte) {
         return Command::Terminal(c);
     }
     Command::Raw(Raw::Esc {
@@ -722,7 +722,7 @@ mod tests {
                 Command::Print('a'),
                 Command::Cursor(cursor::Command::CarriageReturn),
                 Command::Index(lines::IndexCommand::LineFeed(lines::Control::Lf)),
-                Command::Terminal(state::Command::Bell),
+                Command::Terminal(terminal::Command::Bell),
             ]
             .map(ev)
         );
@@ -920,7 +920,7 @@ mod tests {
                     lines::index_from_esc(intermediates, final_byte).is_some(),
                     tab::from_esc(intermediates, final_byte).is_some(),
                     lines::alignment_test_from_esc(intermediates, final_byte).is_some(),
-                    state::from_esc(intermediates, final_byte).is_some(),
+                    terminal::from_esc(intermediates, final_byte).is_some(),
                 ];
                 assert!(
                     claims.iter().filter(|&&c| c).count() <= 1,
@@ -978,7 +978,7 @@ mod tests {
                 charsets::from_control(byte).is_some(),
                 cursor::from_control(byte).is_some(),
                 lines::index_from_control(byte).is_some(),
-                state::from_control(byte).is_some(),
+                terminal::from_control(byte).is_some(),
             ];
             assert!(claims.iter().filter(|&&c| c).count() <= 1, "{byte:#x}");
         }
@@ -1165,8 +1165,8 @@ mod tests {
             }
             Command::Edit(c) => csi_syntax(c.function.key(), c.params),
             Command::Repeat(c) => csi_syntax(ControlSequence::Rep.key(), c.params),
-            Command::Terminal(state::Command::Bell) => Syntax::Control(u8::from(C0::Bel)),
-            Command::Terminal(state::Command::FullReset) => {
+            Command::Terminal(terminal::Command::Bell) => Syntax::Control(u8::from(C0::Bel)),
+            Command::Terminal(terminal::Command::FullReset) => {
                 Syntax::Esc(vec![], u8::from(IndependentControl::Ris))
             }
             Command::AlignmentTest(lines::AlignmentTest) => Syntax::Esc(
