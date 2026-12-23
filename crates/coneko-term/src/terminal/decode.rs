@@ -37,6 +37,7 @@ use crate::protocols::shell::{program_status, prompt};
 use crate::protocols::text::{charsets, print, rect, sgr, text_sizing};
 use crate::protocols::window::{pointer_shape, title};
 use crate::protocols::{modes, report};
+use crate::vt::osc::Terminator;
 use crate::vt::parser::{Params, Parser, Perform};
 use crate::{clipboard, dnd, file_transfer};
 
@@ -60,7 +61,7 @@ pub enum Command<'a> {
     Edit(lines::EditCommand<'a>),
     /// 直前の字の繰り返し（REP）。
     Repeat(print::Command<'a>),
-    /// 端末そのもの（BEL・RIS・DECALN）。
+    /// 端末そのもの（BEL・RIS）。
     Terminal(state::Command),
     /// シェル連携のプロンプトの印（OSC 133）。
     Prompt(prompt::Command<'a>),
@@ -68,6 +69,8 @@ pub enum Command<'a> {
     Colour(color::Command<'a>),
     /// 行・画面・文字の消去（ED・EL・ECH）。
     Erase(erase::Command<'a>),
+    /// 画面を `E` で埋める（DECALN）。
+    AlignmentTest(lines::AlignmentTest),
     /// 端末への問い合わせ（DA・DSR・DECRQM）。
     Report(report::Command<'a>),
     /// 色の積み上げ（XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS・OSC 30001・OSC 30101）。
@@ -131,8 +134,8 @@ pub enum Raw<'a> {
     Osc {
         /// ESC ] の後から終端の前まで。
         data: &'a [u8],
-        /// BEL で終わったとき真。
-        bell_terminated: bool,
+        /// 終わりの字（BEL か ST）。
+        terminator: Terminator,
     },
     /// DCS。
     Dcs {
@@ -268,8 +271,8 @@ impl<H: Handler> Perform for Bridge<H> {
     }
 
     #[inline]
-    fn osc_dispatch(&mut self, data: &[u8], bell_terminated: bool) {
-        self.0.command(osc(data, bell_terminated));
+    fn osc_dispatch(&mut self, data: &[u8], terminator: Terminator) {
+        self.0.command(osc(data, terminator));
     }
 
     #[inline]
@@ -327,6 +330,9 @@ fn esc(intermediates: &[u8], final_byte: u8) -> Command<'_> {
     }
     if let Some(c) = tab::from_esc(intermediates, final_byte) {
         return Command::Tab(c);
+    }
+    if let Some(c) = lines::alignment_test_from_esc(intermediates, final_byte) {
+        return Command::AlignmentTest(c);
     }
     if let Some(c) = state::from_esc(intermediates, final_byte) {
         return Command::Terminal(c);
@@ -393,44 +399,41 @@ fn csi<'a>(
 }
 
 #[inline]
-fn osc(data: &[u8], bell_terminated: bool) -> Command<'_> {
-    if let Some(c) = prompt::from_osc(data, bell_terminated) {
+fn osc(data: &[u8], terminator: Terminator) -> Command<'_> {
+    if let Some(c) = prompt::from_osc(data, terminator) {
         return Command::Prompt(c);
     }
-    if let Some(c) = color::from_osc(data, bell_terminated) {
+    if let Some(c) = color::from_osc(data, terminator) {
         return Command::Colour(c);
     }
-    if let Some(c) = color::stack::from_osc(data, bell_terminated) {
+    if let Some(c) = color::stack::from_osc(data, terminator) {
         return Command::ColourStack(c);
     }
-    if let Some(c) = clipboard::from_osc(data, bell_terminated) {
+    if let Some(c) = clipboard::from_osc(data, terminator) {
         return Command::Clipboard(c);
     }
-    if let Some(c) = notification::from_osc(data, bell_terminated) {
+    if let Some(c) = notification::from_osc(data, terminator) {
         return Command::Notification(c);
     }
-    if let Some(c) = title::from_osc(data, bell_terminated) {
+    if let Some(c) = title::from_osc(data, terminator) {
         return Command::Title(c);
     }
-    if let Some(c) = pointer_shape::from_osc(data, bell_terminated) {
+    if let Some(c) = pointer_shape::from_osc(data, terminator) {
         return Command::PointerShape(c);
     }
-    if let Some(c) = text_sizing::from_osc(data, bell_terminated) {
+    if let Some(c) = text_sizing::from_osc(data, terminator) {
         return Command::TextSizing(c);
     }
-    if let Some(c) = program_status::from_osc(data, bell_terminated) {
+    if let Some(c) = program_status::from_osc(data, terminator) {
         return Command::ProgramStatus(c);
     }
-    if let Some(c) = dnd::from_osc(data, bell_terminated) {
+    if let Some(c) = dnd::from_osc(data, terminator) {
         return Command::DragAndDrop(c);
     }
-    if let Some(c) = file_transfer::from_osc(data, bell_terminated) {
+    if let Some(c) = file_transfer::from_osc(data, terminator) {
         return Command::FileTransfer(c);
     }
-    Command::Raw(Raw::Osc {
-        data,
-        bell_terminated,
-    })
+    Command::Raw(Raw::Osc { data, terminator })
 }
 
 #[inline]
@@ -473,7 +476,6 @@ mod tests {
     use crate::protocols::editing::erase::Function;
     use crate::protocols::modes::{Keypad, Kind, Selection};
     use crate::protocols::text::charsets::{Designation, GraphicSet, LockingShift};
-    use crate::vt::osc::Terminator;
     use terminal_control_functions::dec::{self, EscFinal};
     use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
     use terminal_control_functions::{kitty, xterm};
@@ -547,11 +549,8 @@ mod tests {
     }
 
     /// 型を割り当てていない OSC。
-    fn raw_osc(data: &[u8], bell_terminated: bool) -> String {
-        ev(Command::Raw(Raw::Osc {
-            data,
-            bell_terminated,
-        }))
+    fn raw_osc(data: &[u8], terminator: Terminator) -> String {
+        ev(Command::Raw(Raw::Osc { data, terminator }))
     }
 
     /// 書き込みの区切り方で結果が変わらないことを確かめるテストで共有する入力。
@@ -684,7 +683,7 @@ mod tests {
     fn raw_osc_ident_reads_the_number_like_register_osc() {
         let osc = |data: &'static [u8]| Raw::Osc {
             data,
-            bell_terminated: true,
+            terminator: Terminator::Bel,
         };
         assert_eq!(osc(b"777;a;b").osc_ident(), Some((777, &b"a;b"[..])));
         assert_eq!(osc(b"777").osc_ident(), Some((777, &b""[..])));
@@ -788,16 +787,19 @@ mod tests {
         let mut decoder = Decoder::with_max_string_len(4);
         let mut rec = Rec::default();
         decoder.advance(&mut rec, b"\x1b]9;abcdefgh\x07");
-        assert_eq!(rec.0, [raw_osc(b"9;ab", true)]);
+        assert_eq!(rec.0, [raw_osc(b"9;ab", Terminator::Bel)]);
     }
 
     /// 未対応の OSC でも BEL と ST のどちらで終わったかを残し、ST の直後の文字は別に渡す。
     #[test]
     fn osc_terminated_by_bel_and_st() {
-        assert_eq!(decode_all_splits(b"\x1b]9;t\x07"), [raw_osc(b"9;t", true)]);
+        assert_eq!(
+            decode_all_splits(b"\x1b]9;t\x07"),
+            [raw_osc(b"9;t", Terminator::Bel)]
+        );
         assert_eq!(
             decode_all_splits(b"\x1b]9;t\x1b\\x"),
-            [raw_osc(b"9;t", false), ev(Command::Print('x'))]
+            [raw_osc(b"9;t", Terminator::St), ev(Command::Print('x'))]
         );
     }
 
@@ -806,7 +808,10 @@ mod tests {
     fn unknown_osc_numbers_stay_raw() {
         assert_eq!(
             decode_all_splits(b"\x1b]3;x\x07\x1b]9999;x\x07"),
-            [raw_osc(b"3;x", true), raw_osc(b"9999;x", true)]
+            [
+                raw_osc(b"3;x", Terminator::Bel),
+                raw_osc(b"9999;x", Terminator::Bel)
+            ]
         );
     }
 
@@ -913,6 +918,7 @@ mod tests {
                     modes::from_esc(intermediates, final_byte).is_some(),
                     lines::index_from_esc(intermediates, final_byte).is_some(),
                     tab::from_esc(intermediates, final_byte).is_some(),
+                    lines::alignment_test_from_esc(intermediates, final_byte).is_some(),
                     state::from_esc(intermediates, final_byte).is_some(),
                 ];
                 assert!(
@@ -1003,17 +1009,17 @@ mod tests {
             b"",
         ] {
             let claims = [
-                prompt::from_osc(data, true).is_some(),
-                color::from_osc(data, true).is_some(),
-                color::stack::from_osc(data, true).is_some(),
-                clipboard::from_osc(data, true).is_some(),
-                notification::from_osc(data, true).is_some(),
-                title::from_osc(data, true).is_some(),
-                pointer_shape::from_osc(data, true).is_some(),
-                text_sizing::from_osc(data, true).is_some(),
-                program_status::from_osc(data, true).is_some(),
-                dnd::from_osc(data, true).is_some(),
-                file_transfer::from_osc(data, true).is_some(),
+                prompt::from_osc(data, Terminator::Bel).is_some(),
+                color::from_osc(data, Terminator::Bel).is_some(),
+                color::stack::from_osc(data, Terminator::Bel).is_some(),
+                clipboard::from_osc(data, Terminator::Bel).is_some(),
+                notification::from_osc(data, Terminator::Bel).is_some(),
+                title::from_osc(data, Terminator::Bel).is_some(),
+                pointer_shape::from_osc(data, Terminator::Bel).is_some(),
+                text_sizing::from_osc(data, Terminator::Bel).is_some(),
+                program_status::from_osc(data, Terminator::Bel).is_some(),
+                dnd::from_osc(data, Terminator::Bel).is_some(),
+                file_transfer::from_osc(data, Terminator::Bel).is_some(),
             ];
             assert!(claims.iter().filter(|&&c| c).count() <= 1, "{data:?}");
         }
@@ -1031,7 +1037,7 @@ mod tests {
             marker: Option<u8>,
             action: u8,
         },
-        Osc(Vec<u8>, bool),
+        Osc(Vec<u8>, Terminator),
         Dcs {
             params: Vec<Vec<u32>>,
             inter: Vec<u8>,
@@ -1064,8 +1070,8 @@ mod tests {
                 action,
             });
         }
-        fn osc_dispatch(&mut self, data: &[u8], bell: bool) {
-            self.0.push(Syntax::Osc(data.to_vec(), bell));
+        fn osc_dispatch(&mut self, data: &[u8], terminator: Terminator) {
+            self.0.push(Syntax::Osc(data.to_vec(), terminator));
         }
         fn dcs_dispatch(
             &mut self,
@@ -1100,7 +1106,7 @@ mod tests {
 
     /// OSC の中身と終端から、パーサーが分けたときの OSC の構文に戻す。
     fn osc_syntax(data: &[u8], terminator: Terminator) -> Syntax {
-        Syntax::Osc(data.to_vec(), terminator == Terminator::Bel)
+        Syntax::Osc(data.to_vec(), terminator)
     }
 
     /// 型を割り当てた命令を、パーサーが分けたときの構文に戻す（[`Parser`] の結果と比べるため）。
@@ -1162,11 +1168,11 @@ mod tests {
             Command::Terminal(state::Command::FullReset) => {
                 Syntax::Esc(vec![], u8::from(IndependentControl::Ris))
             }
-            Command::Terminal(state::Command::AlignmentTest) => Syntax::Esc(
+            Command::AlignmentTest(lines::AlignmentTest) => Syntax::Esc(
                 vec![dec::HashFinal::INTERMEDIATE],
                 u8::from(dec::HashFinal::Decaln),
             ),
-            Command::Prompt(c) => Syntax::Osc(c.data.to_vec(), c.bell_terminated),
+            Command::Prompt(c) => osc_syntax(c.data, c.terminator),
             Command::Colour(c) => osc_syntax(c.data(), c.terminator()),
             Command::Clipboard(c) => osc_syntax(c.data(), c.terminator()),
             Command::Notification(c) => osc_syntax(c.data(), c.terminator()),
@@ -1189,9 +1195,9 @@ mod tests {
             Command::Report(c) => csi_syntax(c.query.key(), c.params),
             Command::ColourStack(c) => match c.syntax {
                 color::stack::Syntax::Csi(params) => csi_syntax(c.function.csi_key(), params),
-                color::stack::Syntax::Osc { bell_terminated } => {
+                color::stack::Syntax::Osc { terminator } => {
                     let number = c.function.osc_number().expect("OSC の形のある操作");
-                    Syntax::Osc(number.to_string().into_bytes(), bell_terminated)
+                    Syntax::Osc(number.to_string().into_bytes(), terminator)
                 }
             },
             Command::Rendition(c) => csi_syntax(ControlSequence::Sgr.key(), c.params),
@@ -1262,10 +1268,7 @@ mod tests {
                     marker,
                     action,
                 },
-                Raw::Osc {
-                    data,
-                    bell_terminated,
-                } => Syntax::Osc(data.to_vec(), bell_terminated),
+                Raw::Osc { data, terminator } => Syntax::Osc(data.to_vec(), terminator),
                 Raw::Dcs {
                     params,
                     intermediates,
@@ -1585,6 +1588,7 @@ mod tests {
                     | Command::Edit(_)
                     | Command::Repeat(_)
                     | Command::Terminal(_)
+                    | Command::AlignmentTest(_)
                     | Command::Prompt(_)
                     | Command::Erase(_)
                     | Command::Report(_)

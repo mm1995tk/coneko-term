@@ -30,7 +30,8 @@ use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// `id` の部分どうしの区切り。
 use terminal_control_functions::rex::ID_SEGMENT_SEPARATOR;
-/// 端末ごとの記録の数の上限（規格の上限。規格の下限は 64）。あふれたら、最後に変わったのが一番古い記録を消す。
+/// 端末ごとの記録の数の上限（規格の上限。規格の下限 `MIN_RECORDS` より多い）。あふれたら、最後に変わったのが
+/// 一番古い記録を消す。
 use terminal_control_functions::rex::MAX_RECORDS;
 
 /// 列全体の上限（[`MAX_SEQUENCE_BYTES`]）のうち、OSC の中身の外にあるもの（`ESC ]` と ST）の長さ。
@@ -407,12 +408,9 @@ fn write_query_reply(out: &mut Vec<u8>, terminator: Terminator) {
 /// （`07501` のような先頭が `0` の 2 桁以上のものも `None`）。中身が読めない形でも `Some` を返す
 /// （読めないことは [`Command::report`] が表す）。
 #[inline]
-pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     match rex::OperatingSystemCommand::try_from(osc::number(osc::split(data).0)?) {
-        Ok(rex::OperatingSystemCommand::ProgramStatus) => Some(Command {
-            data,
-            terminator: Terminator::from_bell(bell_terminated),
-        }),
+        Ok(rex::OperatingSystemCommand::ProgramStatus) => Some(Command { data, terminator }),
         _ => None,
     }
 }
@@ -607,7 +605,7 @@ mod tests {
     use crate::vt::parser::read_osc;
 
     fn report(data: &[u8]) -> Option<Report<'_>> {
-        from_osc(data, true).expect("OSC 7501").report()
+        from_osc(data, Terminator::Bel).expect("OSC 7501").report()
     }
 
     fn status(state: ProgramState) -> Status<'static> {
@@ -623,12 +621,12 @@ mod tests {
 
     #[test]
     fn number_must_be_exactly_7501() {
-        assert!(from_osc(b"7501;?", true).is_some());
-        assert!(from_osc(b"7501", true).is_some());
+        assert!(from_osc(b"7501;?", Terminator::Bel).is_some());
+        assert!(from_osc(b"7501", Terminator::Bel).is_some());
         for data in [&b"07501;?"[..], b"750;?", b"75011;?", b""] {
-            assert_eq!(from_osc(data, true), None, "{data:?}");
+            assert_eq!(from_osc(data, Terminator::Bel), None, "{data:?}");
         }
-        let c = from_osc(b"7501;state=idle", false).unwrap();
+        let c = from_osc(b"7501;state=idle", Terminator::St).unwrap();
         assert_eq!(c.number(), 7501);
         assert_eq!(c.text(), b"state=idle");
         assert_eq!(c.data(), b"7501;state=idle");
@@ -840,8 +838,8 @@ mod tests {
     /// プログラムの状態の OSC が型付きの命令になり、先頭にゼロのある番号は未解釈のまま届く。
     #[test]
     fn program_status_osc_is_typed() {
-        let kinds = read_osc(b"\x1b]7501;?\x07\x1b]07501;?\x07", |d, bell| {
-            from_osc(d, bell).map(|c| {
+        let kinds = read_osc(b"\x1b]7501;?\x07\x1b]07501;?\x07", |d, terminator| {
+            from_osc(d, terminator).map(|c| {
                 let value = format!("{:?}", c.report());
                 (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
             })

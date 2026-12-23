@@ -1,12 +1,17 @@
 //! drag and drop（OSC 72）と file transfer（OSC 5113）の、`;` の有無・数の読み方・分けた入力・登録した OSC への
-//! 転送・自動の返事と呼ぶ側の出力の区別のテスト。1 つの OSC の読み方とパケットのバイト列は、
-//! `src/protocols/dnd/packet.rs`・`dnd/send.rs` と `src/protocols/file_transfer.rs` の単体テストが確かめる。
+//! 転送・自動の返事と呼ぶ側の出力の区別のテスト。後半は、file transfer の命令がイベントになることと、
+//! `Terminal::file_transfer_*` の答えのバイト列（期待値はバイトのリテラルで書き、テストする側のコードから
+//! 作らない）。1 つの OSC の読み方・パケットのバイト列・quiet の数の上限は、`src/protocols/dnd/packet.rs`・
+//! `dnd/send.rs` と `src/protocols/file_transfer.rs` の単体テストが確かめる。
 
-use coneko_term::{Event, Terminal};
-
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use coneko_term::dnd::DndEvent;
-
-use coneko_term::file_transfer::FileTransferEvent;
+use coneko_term::file_transfer::{
+    FileCompression, FileTransferData, FileTransferError, FileTransferEvent, FileTransferFile,
+    FileTransferListing, FileTransferStart, FileTransmission, FileType,
+};
+use coneko_term::{Event, Terminal};
 
 /// 書いた後のイベント（`Debug` の書き方）と PTY への出力。
 fn run(input: &[u8], cuts: impl IntoIterator<Item = usize>) -> (String, Vec<u8>) {
@@ -161,4 +166,334 @@ fn registered_numbers_are_forwarded_without_changing_state() {
     );
     assert!(t.take_output().is_empty());
     assert!(!t.drop_accepting());
+}
+
+// ---- file transfer のセッションと答え ----
+
+fn b64(s: &str) -> String {
+    BASE64.encode(s)
+}
+
+/// `input` を書いた端末と、出た file transfer のイベント。
+fn transfer(input: &str) -> (Terminal, Vec<FileTransferEvent>) {
+    let mut t = Terminal::new(5, 20);
+    t.write(input.as_bytes());
+    let evs = file_transfer(&mut t);
+    (t, evs)
+}
+
+fn osc(body: &str) -> String {
+    format!("\x1b]5113;{body}\x1b\\")
+}
+
+fn out(t: &mut Terminal) -> String {
+    String::from_utf8(t.take_output()).unwrap()
+}
+
+#[test]
+fn spec_example_serialization() {
+    let (_, evs) = transfer(&osc("ac=send;id=test;n=c29tZWZpbGU=;sz=3;d=AQID"));
+    assert_eq!(
+        evs,
+        vec![FileTransferEvent::Send(FileTransferStart {
+            id: "test".into(),
+            bypass: None,
+            quiet: 0,
+            paths: Some(3),
+        })]
+    );
+}
+
+#[test]
+fn send_session_runs_to_the_end() {
+    let input = [
+        osc("ac=send;id=s1"),
+        osc(&format!(
+            "ac=file;id=s1;fid=f1;n={};mod=1700000000000000000;prm=420;zip=zlib;tt=rsync",
+            b64("/tmp/a.txt")
+        )),
+        osc(&format!(
+            "ac=file;id=s1;fid=f2;n={};ft=directory",
+            b64("~/d")
+        )),
+        osc("ac=data;id=s1;fid=f1;d=AQID"),
+        osc("ac=end_data;id=s1;fid=f1;d=BAU="),
+        osc("ac=finish;id=s1"),
+    ]
+    .concat();
+    let (mut t, evs) = transfer(&input);
+    assert_eq!(evs.len(), 6);
+    assert!(matches!(&evs[0], FileTransferEvent::Send(s) if s.id == "s1"));
+    assert_eq!(
+        evs[1],
+        FileTransferEvent::File(FileTransferFile {
+            id: "s1".into(),
+            file_id: "f1".into(),
+            name: "/tmp/a.txt".into(),
+            file_type: FileType::Regular,
+            compression: FileCompression::Zlib,
+            transmission: FileTransmission::Rsync,
+            mtime: Some(1_700_000_000_000_000_000),
+            permissions: Some(420),
+            size: None,
+            parent: None,
+        })
+    );
+    assert!(matches!(
+        &evs[2],
+        FileTransferEvent::File(f) if f.file_type == FileType::Directory && f.name == "~/d"
+    ));
+    assert_eq!(
+        evs[3],
+        FileTransferEvent::Data(FileTransferData {
+            id: "s1".into(),
+            file_id: "f1".into(),
+            data: vec![1, 2, 3],
+            end: false,
+        })
+    );
+    assert!(matches!(&evs[4], FileTransferEvent::Data(d) if d.end && d.data == [4, 5]));
+    assert_eq!(evs[5], FileTransferEvent::Finish { id: "s1".into() });
+
+    // 答え
+    t.file_transfer_ok("s1", None, None, None);
+    t.file_transfer_started("s1", "f1", true);
+    t.file_transfer_ok("s1", Some("f2"), None, None);
+    t.file_transfer_progress("s1", "f1", 3);
+    t.file_transfer_ok("s1", Some("f1"), Some(5), None);
+    t.file_transfer_error("s1", Some("f1"), FileTransferError::Eio, "Failed to write");
+    assert_eq!(
+        out(&mut t),
+        [
+            osc(&format!("ac=status;id=s1;st={}", b64("OK"))),
+            osc(&format!(
+                "ac=status;id=s1;fid=f1;st={};tt=rsync",
+                b64("STARTED")
+            )),
+            osc(&format!("ac=status;id=s1;fid=f2;st={}", b64("OK"))),
+            osc(&format!(
+                "ac=status;id=s1;fid=f1;st={};sz=3",
+                b64("PROGRESS")
+            )),
+            osc(&format!("ac=status;id=s1;fid=f1;st={};sz=5", b64("OK"))),
+            osc(&format!(
+                "ac=status;id=s1;fid=f1;st={}",
+                b64("EIO:Failed to write")
+            )),
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn receive_session_runs_to_the_end() {
+    let input = [
+        osc("ac=receive;id=r1;sz=1"),
+        osc(&format!("ac=file;id=r1;fid=f1;n={}", b64("/some/dir"))),
+    ]
+    .concat();
+    let (mut t, evs) = transfer(&input);
+    assert!(matches!(&evs[0], FileTransferEvent::Receive(s) if s.paths == Some(1)));
+    assert!(matches!(&evs[1], FileTransferEvent::File(f) if f.name == "/some/dir"));
+
+    t.file_transfer_ok("r1", None, None, None);
+    t.file_transfer_listing(
+        "r1",
+        &FileTransferListing {
+            request_id: "f1".into(),
+            entry_id: "e1".into(),
+            name: "/some/dir".into(),
+            file_type: FileType::Directory,
+            mtime: Some(5),
+            permissions: Some(493),
+            size: None,
+            parent: None,
+            data: None,
+        },
+    );
+    t.file_transfer_listing(
+        "r1",
+        &FileTransferListing {
+            request_id: "f1".into(),
+            entry_id: "e2".into(),
+            name: "/some/dir/l".into(),
+            file_type: FileType::Symlink,
+            parent: Some("e1".into()),
+            data: Some(b"e1".to_vec()),
+            ..Default::default()
+        },
+    );
+    t.file_transfer_ok("r1", None, None, Some("/home/u"));
+    t.file_transfer_error(
+        "r1",
+        Some("f9"),
+        FileTransferError::Enoent,
+        "Does not exist",
+    );
+    t.file_transfer_data("r1", "e2", b"hello", true);
+    assert_eq!(
+        out(&mut t),
+        [
+            osc(&format!("ac=status;id=r1;st={}", b64("OK"))),
+            osc(&format!(
+                "ac=file;id=r1;fid=f1;st={};n={};ft=directory;mod=5;prm=493",
+                b64("e1"),
+                b64("/some/dir")
+            )),
+            osc(&format!(
+                "ac=file;id=r1;fid=f1;st={};n={};ft=symlink;pr=e1;d={}",
+                b64("e2"),
+                b64("/some/dir/l"),
+                b64("e1")
+            )),
+            osc(&format!(
+                "ac=status;id=r1;st={};n={}",
+                b64("OK"),
+                b64("/home/u")
+            )),
+            osc(&format!(
+                "ac=status;id=r1;fid=f9;st={}",
+                b64("ENOENT:Does not exist")
+            )),
+            osc(&format!("ac=end_data;id=r1;fid=e2;d={}", b64("hello"))),
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn cancel_is_answered_with_canceled() {
+    let (mut t, evs) = transfer(&osc("ac=cancel;id=c1"));
+    assert_eq!(evs, vec![FileTransferEvent::Cancel { id: "c1".into() }]);
+    t.file_transfer_canceled("c1");
+    assert_eq!(
+        out(&mut t),
+        osc(&format!("ac=status;id=c1;st={}", b64("CANCELED")))
+    );
+}
+
+#[test]
+fn refuse_is_eperm() {
+    let (mut t, _) = transfer(&osc("ac=send;id=x"));
+    t.file_transfer_refuse("x");
+    assert_eq!(
+        out(&mut t),
+        osc(&format!(
+            "ac=status;id=x;st={}",
+            b64("EPERM:User refused the transfer")
+        ))
+    );
+}
+
+#[test]
+fn bypass_password_is_decoded() {
+    let pw = b64("sha256:abc");
+    let (_, evs) = transfer(&osc(&format!("ac=send;id=b;pw={pw};q=2")));
+    assert!(matches!(
+        &evs[0],
+        FileTransferEvent::Send(s) if s.bypass.as_deref() == Some("sha256:abc") && s.quiet == 2
+    ));
+}
+
+#[test]
+fn quiet_levels_drop_replies() {
+    let (mut t, _) = transfer(&[osc("ac=send;id=q1;q=1"), osc("ac=send;id=q2;q=2")].concat());
+    t.file_transfer_ok("q1", None, None, None);
+    t.file_transfer_progress("q1", "f", 1);
+    t.file_transfer_canceled("q1");
+    t.file_transfer_error("q1", None, FileTransferError::Eio, "");
+    t.file_transfer_error("q2", None, FileTransferError::Eio, "");
+    t.file_transfer_ok("q2", None, None, None);
+    // 他のセッションと、データは省かない。
+    t.file_transfer_ok("q3", None, None, None);
+    t.file_transfer_data("q1", "f", b"x", false);
+    assert_eq!(
+        out(&mut t),
+        [
+            osc(&format!("ac=status;id=q1;st={}", b64("EIO"))),
+            osc(&format!("ac=status;id=q3;st={}", b64("OK"))),
+            osc(&format!("ac=data;id=q1;fid=f;d={}", b64("x"))),
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn data_is_chunked_at_4096_bytes() {
+    let mut t = Terminal::new(2, 10);
+    t.file_transfer_data("d", "f", &vec![7u8; 4096 * 2 + 1], true);
+    let s = out(&mut t);
+    let packets: Vec<_> = s.split("\x1b\\").filter(|p| !p.is_empty()).collect();
+    assert_eq!(packets.len(), 3);
+    assert!(packets[0].contains("ac=data;"));
+    assert!(packets[1].contains("ac=data;"));
+    assert!(packets[2].contains("ac=end_data;"));
+    let len = |p: &str| BASE64.decode(p.rsplit_once("d=").unwrap().1).unwrap().len();
+    assert_eq!(
+        (len(packets[0]), len(packets[1]), len(packets[2])),
+        (4096, 4096, 1)
+    );
+
+    // 空のデータは、データの無い end_data 1 つ。
+    t.file_transfer_data("d", "f", b"", true);
+    assert_eq!(out(&mut t), osc("ac=end_data;id=d;fid=f"));
+    // last でない空のデータは何も出さない。
+    t.file_transfer_data("d", "f", b"", false);
+    assert!(out(&mut t).is_empty());
+}
+
+#[test]
+fn unknown_and_malformed_packets_are_dropped() {
+    let cases = [
+        "ac=status;id=a;st=T0s=",
+        "ac=bogus;id=a",
+        "id=a",
+        "ac=send",
+        "ac=send;id=a b",
+        "ac=send;id=a;q=3",
+        "ac=send;id=a;pw=!!!",
+        "ac=send;id=a;sz=x",
+        "ac=file;id=a;n=Zg==",
+        "ac=file;id=a;fid=f",
+        "ac=file;id=a;fid=f;n=%%%",
+        "ac=file;id=a;fid=f;n=Zg==;ft=device",
+        "ac=file;id=a;fid=f;n=Zg==;zip=gzip",
+        "ac=file;id=a;fid=f;n=Zg==;tt=magic",
+        "ac=file;id=a;fid=f;n=Zg==;mod=1.5",
+        "ac=file;id=a;fid=f;n=/w==",
+        "ac=data;id=a;d=AQID",
+        "ac=data;id=a;fid=f;d=A",
+        "ac=finish",
+    ];
+    for c in cases {
+        let (mut t, evs) = transfer(&osc(c));
+        assert!(evs.is_empty(), "{c}");
+        assert!(out(&mut t).is_empty(), "{c}");
+    }
+}
+
+#[test]
+fn unknown_keys_are_ignored_and_unspecified_is_none() {
+    let (_, evs) = transfer(&osc(&format!(
+        "ac=file;id=a;fid=f;n={};zzz=1;mod=-1;prm=-1;sz=-1;zip=none;tt=simple;ft=link",
+        b64("/x")
+    )));
+    assert_eq!(
+        evs,
+        vec![FileTransferEvent::File(FileTransferFile {
+            id: "a".into(),
+            file_id: "f".into(),
+            name: "/x".into(),
+            file_type: FileType::Link,
+            ..Default::default()
+        })]
+    );
+}
+
+#[test]
+fn reset_forgets_quiet() {
+    let (mut t, _) = transfer(&osc("ac=send;id=q;q=2"));
+    t.reset();
+    t.file_transfer_ok("q", None, None, None);
+    assert!(!out(&mut t).is_empty());
 }

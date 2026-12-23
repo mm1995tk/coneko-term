@@ -250,7 +250,7 @@ console.log(term.cols(), term.cursor().x);
 
 ## v0.5 から次の版への移行
 
-次の版（まだ公開していません）で変わるのは npm パッケージだけです。ターミナルの描画だけが読むメンバーを、ターミナルから外しました。描画はパッケージの中でそれを読むので、代わりのものはありません。
+次の版（まだ公開していません）で変わるのは、npm パッケージと、Rust の crate のメソッド 1 つです（下の [Rust の crate](#rust-の-crate) を見てください）。ターミナルの描画だけが読むメンバーを、ターミナルから外しました。描画はパッケージの中でそれを読むので、代わりのものはありません。
 
 | `Terminal` から外したもの | 何に使っていたか |
 | --- | --- |
@@ -260,6 +260,23 @@ console.log(term.cols(), term.cursor().x);
 | `imageSerials()`・`imageInfo(id)`・`imageData(id)` | 描画が読み解く画像 |
 | `animationInfo(id)`・`animationStep(id)`・`frameOp(id, index)`・`frameOpData(id, index)` | 描画が作るアニメーションのコマ |
 
-描かずに画面を読むときは、`term.takeDirtyRows()`・`term.readRow(y)`・`term.readScrollbackRow(i)`・`term.getRowText(y)`・`term.readPlacements()` を使います（どれも変わっていません）。追加のカーソルは `term.extraCursors()`（主のカーソルに従う形は、いまの主の形にしてあります）、選択と URL は `term.getSelectionRange()` と `term.getVisibleUrls()` で読めます。ほかの公開のものと、PTY とやり取りするバイト列は変わりません。
+描かずに画面を読むときは、`term.takeDirtyRows()`・`term.readRow(y)`・`term.readScrollbackRow(i)`・`term.getRowText(y)`・`term.readPlacements()` を使います（どれも変わっていません）。追加のカーソルは `term.extraCursors()`（主のカーソルに従う形は、いまの主の形にしてあります）、選択と URL は `term.getSelectionRange()` と `term.getVisibleUrls()` で読めます。下の `SizedInfo` のほかの公開のものと、PTY とやり取りするバイト列は変わりません。
 
-kisui-terminal は、外したもののどれも使っていません。
+`SizedInfo`（OSC 66 で大きさを決めた字について `row.sized(i)` が返すもの）は、寄せ方を数でなく語で返します。
+
+| フィールド | 前 | いま |
+| --- | --- | --- |
+| `vertical` | `0`・`1`・`2` | `"top"`・`"bottom"`・`"center"` |
+| `horizontal` | `0`・`1`・`2` | `"left"`・`"right"`・`"center"` |
+
+kisui-terminal は、外したもののどれも使っておらず、`SizedInfo` も読みません。
+
+### Rust の crate
+
+`Screen::backspace()` を消しました。crate の中で使っているところはありませんでした。BS（`\x08`）のカーソルの移動はターミナルが自分でしていて、その移動は逆方向の折り返し（モード 45）にも従います（`backspace()` は従いませんでした）。
+
+| v0.5 | 次の版 |
+| --- | --- |
+| `term.screen_mut().backspace()` | ターミナルと同じに動かすなら `term.write(b"\x08")`、1 列だけ左へ動かして左端で止めるなら、カーソルの `x`・`y` で `screen.set_cursor(x.saturating_sub(1), y)` |
+
+kisui-terminal は `backspace()` を使っていません。

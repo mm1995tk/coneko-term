@@ -1,32 +1,28 @@
-//! ターミナル（[`WasmTerminal`]）の本体と、書き込み・大きさ・イベント・出口の基本の操作。
-//! 機能ごとの公開メソッドは子モジュールの `impl` に置く。
-
-pub(crate) mod color;
-mod cursor;
-pub(crate) mod images;
-mod input;
-pub(crate) mod rows;
-pub(crate) mod shell;
-mod transfer;
-mod window;
+//! ターミナル（[`WasmTerminal`]）の状態と、書き込み・大きさ・出口・フォーカス・OSC の登録の基本の操作。
+//! 機能ごとの公開メソッドは、その機能のファイル（`crate::clipboard` など）の `impl` に置く。
 
 use coneko_term::clipboard::ClipboardItem;
 use coneko_term::{Event, Terminal};
 use wasm_bindgen::prelude::*;
 
-use crate::WasmEvent;
-
 /// ターミナル。
 #[wasm_bindgen]
 pub struct WasmTerminal {
     pub(crate) term: Terminal,
-    cells: Vec<u32>,
-    clusters: Vec<String>,
-    sized: Vec<std::sync::Arc<coneko_term::screen::SizedBlock>>,
-    events: std::collections::VecDeque<Event>,
-    last_wrapped: bool,
-    last_input: bool,
-    clipboard_reply_items: Vec<ClipboardItem>,
+    /// 直前の `read_*` で書き出したセル（`crate::rows`）。
+    pub(crate) cells: Vec<u32>,
+    /// 直前の `read_*` で書き出したクラスターの字。
+    pub(crate) clusters: Vec<String>,
+    /// 直前の `read_*` で書き出した、複数のセルにまたがる字の四角。
+    pub(crate) sized: Vec<std::sync::Arc<coneko_term::screen::SizedBlock>>,
+    /// まだ取り出していないイベント（`crate::event`）。
+    pub(crate) events: std::collections::VecDeque<Event>,
+    /// 直前の `read_*` で書き出した行が折り返されているか。
+    pub(crate) last_wrapped: bool,
+    /// 直前の `read_*` で書き出した行が、シェルが入力を受けている行か。
+    pub(crate) last_input: bool,
+    /// クリップボードの読み取りの答えに入れるデータ（`crate::clipboard`）。
+    pub(crate) clipboard_reply_items: Vec<ClipboardItem>,
 }
 
 #[wasm_bindgen]
@@ -100,22 +96,6 @@ impl WasmTerminal {
     /// 代替画面か。
     pub fn is_alt_screen(&self) -> bool {
         self.term.screen().is_alt_screen()
-    }
-
-    /// 次のイベントを取り出す。無ければ `undefined`。
-    pub fn next_event(&mut self) -> Option<WasmEvent> {
-        self.events.pop_front().map(WasmEvent::from)
-    }
-
-    /// ホストが処理しないと決めたイベントに、既定の応答を返す（`Terminal::decline` と同じ）。
-    /// クリップボードの書き込み・読み取り、ドロップのデータの頼み、ドラッグを始める求めは `EPERM`
-    /// （OSC 52 の書き込みは返事無し、OSC 52 の読み取りは中身の無い返事）、ファイル転送の
-    /// `send`・`receive` は `EPERM`、`cancel` は `CANCELED`。ほかのイベントには何もしない。
-    /// イベントを取り出すだけでは答えないので、聞き手がいないときなどに明示して呼ぶ。
-    pub fn decline(&mut self, event: &WasmEvent) {
-        if let Some(reply) = &event.unhandled {
-            self.term.send_unhandled_reply(reply);
-        }
     }
 
     /// PTY へ送るバイト列を取り出す。

@@ -1,3 +1,4 @@
+import { WasmMouseButton } from "../wasm/coneko_term_wasm.js";
 import type { UrlClick } from "./urls.js";
 
 /** `Terminal.handleMouse` に渡すポインターのイベント。 */
@@ -73,8 +74,8 @@ export interface UrlPress {
 
 /** 押してから離すまで、押したボタンを受け持つ側。 */
 export type Press =
-  /** PTY へ報告する。`button` は WASM のボタンの番号、`held` は DOM の `MouseEvent.button`。 */
-  | { owner: "report"; button: number; held: number }
+  /** PTY へ報告する。`button` は WASM のボタン、`held` は DOM の `MouseEvent.button`。 */
+  | { owner: "report"; button: WasmMouseButton; held: number }
   /** 選択する（左ボタン）。`url` は URL の上で押したとき。 */
   | { owner: "select"; url?: UrlPress };
 
@@ -168,9 +169,16 @@ export function modifierBits(
   return (shift ? 1 : 0) | (ev.altKey ? 2 : 0) | (ev.ctrlKey ? 4 : 0);
 }
 
-/** ホイールのボタンの番号（6 上、7 下、8 左、9 右）。 */
-export function wheelButton(axis: "x" | "y", dx: number, dy: number): number {
-  return axis === "x" ? (dx < 0 ? 8 : 9) : dy < 0 ? 6 : 7;
+/** ホイールのボタン。 */
+export function wheelButton(
+  axis: "x" | "y",
+  dx: number,
+  dy: number,
+): WasmMouseButton {
+  if (axis === "x") {
+    return dx < 0 ? WasmMouseButton.WheelLeft : WasmMouseButton.WheelRight;
+  }
+  return dy < 0 ? WasmMouseButton.WheelUp : WasmMouseButton.WheelDown;
 }
 
 /** DOM の `MouseEvent.button` の値が、`MouseEvent.buttons` のどのビットか。 */
@@ -178,9 +186,18 @@ function buttonBit(b: number): number {
   return b === 1 ? 4 : b === 2 ? 2 : 1 << b;
 }
 
-/** DOM の `MouseEvent.button` を、WASM のボタンの番号にする。 */
-function domButton(b: number): number {
-  return b === 3 ? 4 : b === 4 ? 5 : b >= 0 && b <= 2 ? b : 3;
+/** DOM の `MouseEvent.button` の値ごとの、WASM のボタン。ほかの値は `NoButton`。 */
+const DOM_BUTTONS: readonly WasmMouseButton[] = [
+  WasmMouseButton.Left,
+  WasmMouseButton.Middle,
+  WasmMouseButton.Right,
+  WasmMouseButton.Back,
+  WasmMouseButton.Forward,
+];
+
+/** DOM の `MouseEvent.button` を、WASM のボタンにする。 */
+function domButton(b: number): WasmMouseButton {
+  return DOM_BUTTONS[b] ?? WasmMouseButton.NoButton;
 }
 
 /** ポインターのイベントと、画面の上か外か（-1 上の外、0 画面の上、1 下の外）。 */

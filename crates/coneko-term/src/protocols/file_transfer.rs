@@ -140,7 +140,8 @@ pub enum FileTransferError {
 }
 
 impl FileTransferError {
-    fn code(self) -> &'static str {
+    /// 誤りの名前（`EPERM` など）。
+    pub fn code(self) -> &'static str {
         match self {
             FileTransferError::Eperm => "EPERM",
             FileTransferError::Enoent => "ENOENT",
@@ -153,6 +154,24 @@ impl FileTransferError {
             FileTransferError::Efbig => "EFBIG",
             FileTransferError::Enospc => "ENOSPC",
         }
+    }
+
+    /// 名前（[`FileTransferError::code`] の値）に当たるエラー。知らない名前なら `None`。
+    pub fn from_code(code: &str) -> Option<FileTransferError> {
+        [
+            FileTransferError::Eperm,
+            FileTransferError::Enoent,
+            FileTransferError::Eexist,
+            FileTransferError::Eisdir,
+            FileTransferError::Enotdir,
+            FileTransferError::Eacces,
+            FileTransferError::Einval,
+            FileTransferError::Eio,
+            FileTransferError::Efbig,
+            FileTransferError::Enospc,
+        ]
+        .into_iter()
+        .find(|e| e.code() == code)
     }
 }
 
@@ -716,12 +735,10 @@ fn write_data(out: &mut Vec<u8>, id: &str, file_id: &str, bytes: &[u8], last: bo
 /// OSC の中身をファイルの転送の命令にする。Ps（最初の `;` の前）がちょうど `5113` でなければ `None`
 /// （`05113` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::request`] が `None`）。
 #[inline]
-pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
-    (KittyOsc::try_from(number) == Ok(KittyOsc::FileTransfer)).then_some(Command {
-        data,
-        terminator: Terminator::from_bell(bell_terminated),
-    })
+    (KittyOsc::try_from(number) == Ok(KittyOsc::FileTransfer))
+        .then_some(Command { data, terminator })
 }
 
 /// quiet を覚えるセッションの数の上限。
@@ -911,7 +928,7 @@ mod tests {
     use crate::vt::parser::read_osc;
 
     fn request_of(data: &[u8]) -> Option<Request<'_>> {
-        from_osc(data, false).expect("5113").request()
+        from_osc(data, Terminator::St).expect("5113").request()
     }
 
     fn written(f: impl FnOnce(&mut Vec<u8>)) -> String {
@@ -936,13 +953,13 @@ mod tests {
 
     #[test]
     fn numbers_and_semicolon() {
-        let c = from_osc(b"5113;ac=finish;id=a", true).unwrap();
+        let c = from_osc(b"5113;ac=finish;id=a", Terminator::Bel).unwrap();
         assert_eq!(c.number(), 5113);
         assert_eq!(c.text(), b"ac=finish;id=a");
         assert_eq!(c.data(), b"5113;ac=finish;id=a");
         assert_eq!(c.terminator(), Terminator::Bel);
         for other in [&b"05113;ac=finish;id=a"[..], b"5112;", b"", b"511"] {
-            assert_eq!(from_osc(other, false), None, "{other:?}");
+            assert_eq!(from_osc(other, Terminator::St), None, "{other:?}");
         }
         assert_eq!(request_of(b"5113"), None);
         assert_eq!(request_of(b"5113;"), None);
@@ -1178,12 +1195,15 @@ mod tests {
     /// OSC 5113 を振り分ける。番号だけのもの（本文の無いもの）も、この機能の命令になる。
     #[test]
     fn file_transfer_osc_is_typed() {
-        let kinds = read_osc(b"\x1b]5113;ac=finish;id=a\x07\x1b]5113\x1b\\", |d, bell| {
-            from_osc(d, bell).map(|c| {
-                let value = format!("{:?}", c.request());
-                (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
-            })
-        });
+        let kinds = read_osc(
+            b"\x1b]5113;ac=finish;id=a\x07\x1b]5113\x1b\\",
+            |d, terminator| {
+                from_osc(d, terminator).map(|c| {
+                    let value = format!("{:?}", c.request());
+                    (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
+                })
+            },
+        );
         assert_eq!(kinds.len(), 2);
         assert_eq!(
             kinds[0].as_ref().map(|k| k.2.as_str()),
@@ -1201,7 +1221,7 @@ mod tests {
         let mut ft = FileTransfer::default();
         for i in 0..=MAX_SESSIONS {
             let data = format!("5113;ac=send;id=s{i};q=2");
-            ft.apply(from_osc(data.as_bytes(), false).unwrap())
+            ft.apply(from_osc(data.as_bytes(), Terminator::St).unwrap())
                 .expect("send");
         }
         let ok = |ft: &FileTransfer, id: &str| {
@@ -1217,5 +1237,19 @@ mod tests {
         };
         assert!(ok(&ft, "s0"));
         assert!(!ok(&ft, "s1"));
+    }
+
+    #[test]
+    fn error_codes() {
+        assert_eq!(FileTransferError::Enospc.code(), "ENOSPC");
+        assert_eq!(
+            FileTransferError::from_code("ENOSPC"),
+            Some(FileTransferError::Enospc)
+        );
+        assert_eq!(
+            FileTransferError::from_code("EISDIR"),
+            Some(FileTransferError::Eisdir)
+        );
+        assert_eq!(FileTransferError::from_code("EBUSY"), None);
     }
 }

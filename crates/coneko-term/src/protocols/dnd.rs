@@ -226,6 +226,22 @@ impl DndError {
             DndError::Efbig => "EFBIG",
         }
     }
+
+    /// 名前（[`DndError::code`] の値）に当たるエラー。知らない名前なら `None`。
+    pub fn from_code(code: &str) -> Option<DndError> {
+        [
+            DndError::Enoent,
+            DndError::Einval,
+            DndError::Eunknown,
+            DndError::Eperm,
+            DndError::Eio,
+            DndError::Emfile,
+            DndError::Enomem,
+            DndError::Efbig,
+        ]
+        .into_iter()
+        .find(|e| e.code() == code)
+    }
 }
 
 /// ドロップされたデータの頼み。鍵は仕様の `x`・`y`・`Y`。
@@ -776,6 +792,7 @@ pub(crate) fn apply(dnd: &mut Dnd, command: Command<'_>) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vt::osc::Terminator;
 
     #[test]
     fn drag_image_format_and_opacity() {
@@ -834,7 +851,8 @@ mod tests {
     #[test]
     fn apply_returns_the_reply_and_the_events() {
         let mut dnd = Dnd::default();
-        let run = |dnd: &mut Dnd, data: &[u8]| apply(dnd, from_osc(data, false).expect("72"));
+        let run =
+            |dnd: &mut Dnd, data: &[u8]| apply(dnd, from_osc(data, Terminator::St).expect("72"));
         let written = |reply: &Outgoing<'_>| {
             let mut out = Vec::new();
             reply.write(&mut out);
@@ -888,5 +906,8 @@ mod tests {
     fn error_codes() {
         assert_eq!(DndError::Eunknown.code(), "EUNKNOWN");
         assert_eq!(DndError::Emfile.code(), "EMFILE");
+        assert_eq!(DndError::from_code("EUNKNOWN"), Some(DndError::Eunknown));
+        assert_eq!(DndError::from_code("EMFILE"), Some(DndError::Emfile));
+        assert_eq!(DndError::from_code("emfile"), None);
     }
 }

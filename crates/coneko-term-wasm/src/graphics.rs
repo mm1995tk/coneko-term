@@ -2,7 +2,7 @@
 
 use wasm_bindgen::prelude::*;
 
-use super::WasmTerminal;
+use crate::WasmTerminal;
 
 /// 画像の配置 1 つが使う数（`WasmTerminal::placements` の並び）の数。並びは次のとおり:
 ///

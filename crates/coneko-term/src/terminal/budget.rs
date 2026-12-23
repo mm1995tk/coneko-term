@@ -674,6 +674,18 @@ fn write_finishes_what_a_budgeted_write_left() {
     assert_eq!(row(&term, 0).trim_end(), "aaaaaaaZ");
 }
 
+/// 仕事量の足し算は、あふれずに上限で止まる。`write` は、仕事量がどれだけ大きくても 1 回で書き切る。
+#[test]
+fn write_finishes_in_one_call_even_when_the_work_counter_is_full() {
+    let mut term = Terminal::new(3, 10);
+    term.state.work.add(u64::MAX - 1);
+    term.state.charge(10);
+    assert_eq!(term.work_spent(), u64::MAX);
+    term.write(b"a\x1b[2000b\r\nZ");
+    assert!(!term.write_pending());
+    assert_eq!(row(&term, 2).trim_end(), "Z");
+}
+
 #[test]
 fn reset_drops_what_is_left_to_write() {
     for input in [

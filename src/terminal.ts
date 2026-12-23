@@ -1,4 +1,13 @@
-import { WasmSelection, WasmTerminal } from "./wasm/coneko_term_wasm.js";
+import {
+  WasmColorChange,
+  WasmCursorShape,
+  WasmEventKind,
+  WasmMouseAction,
+  WasmMouseButton,
+  WasmSelection,
+  WasmTerminal,
+  WasmWheelAction,
+} from "./wasm/coneko_term_wasm.js";
 import { getMemory } from "./memory.js";
 import { encodeKeyWith, type KeyEncoding, type KeyEvent } from "./key-event.js";
 import {
@@ -127,8 +136,6 @@ import {
   wheelAxis,
   wheelSteps,
   WHEEL_IDLE,
-  WHEEL_NONE,
-  WHEEL_SCROLLBACK,
   type Viewport,
   type Wheel,
 } from "./terminal/viewport.js";
@@ -1101,8 +1108,12 @@ function scrollbackLength(s: TerminalState): number {
   return core(s).scrollback_len();
 }
 
-/** カーソルの形。並びは本体の番号（`WasmTerminal.cursor`・`extra_cursors`）の順。 */
-const CURSOR_SHAPES = ["block", "underline", "bar"] as const;
+/** 本体のカーソルの形（`WasmTerminal.cursor`・`extra_cursors`）。`Main` は主のカーソルの形にする。 */
+const CURSOR_SHAPES: Partial<Record<WasmCursorShape, CursorState["shape"]>> = {
+  [WasmCursorShape.Block]: "block",
+  [WasmCursorShape.Underline]: "underline",
+  [WasmCursorShape.Bar]: "bar",
+};
 
 function cursor(s: TerminalState): CursorState {
   const [x, y, visible, blinking, shape] = core(s).cursor();
@@ -1111,13 +1122,13 @@ function cursor(s: TerminalState): CursorState {
     y,
     visible: visible === 1,
     blinking: blinking === 1,
-    shape: CURSOR_SHAPES[shape],
+    shape: CURSOR_SHAPES[shape as WasmCursorShape] ?? "block",
   };
 }
 
 /**
  * 追加のカーソル。本体の `[x, y, 形]` の並びを読むのはここだけ（描画もこれを読む）。
- * 形の番号 3（主のカーソルに従う）は、いまの主のカーソルの形にする。
+ * 形が `Main`（主のカーソルに従う）なら、いまの主のカーソルの形にする。
  */
 function extraCursors(s: TerminalState): ExtraCursorState[] {
   const flat = core(s).extra_cursors();
@@ -1128,7 +1139,7 @@ function extraCursors(s: TerminalState): ExtraCursorState[] {
     out.push({
       x: flat[i],
       y: flat[i + 1],
-      shape: CURSOR_SHAPES[flat[i + 2]] ?? main,
+      shape: CURSOR_SHAPES[flat[i + 2] as WasmCursorShape] ?? main,
     });
   }
   return out;
@@ -1211,57 +1222,56 @@ function flush(s: TerminalState): void {
     const ev = core(s).next_event();
     if (!ev) break;
     try {
-      const data = ev.data;
       switch (ev.kind) {
-        case 0:
+        case WasmEventKind.Bell:
           for (const f of [...l.bell]) f();
           break;
-        case 1: {
-          const title = decoder.decode(data);
+        case WasmEventKind.Title: {
+          const title = decoder.decode(ev.data);
           for (const f of [...l.title]) f(title);
           break;
         }
-        case 4: {
+        case WasmEventKind.Notification: {
           if (l.notification.size === 0) break;
           const n = notificationOf(ev);
           for (const f of [...l.notification]) f(n);
           break;
         }
-        case 5:
-        case 6:
-        case 7: {
-          const id = decoder.decode(data);
+        case WasmEventKind.NotificationClose:
+        case WasmEventKind.NotificationQuery:
+        case WasmEventKind.NotificationAlive: {
+          const id = ev.notification_id;
           const set =
-            ev.kind === 5
+            ev.kind === WasmEventKind.NotificationClose
               ? l.notificationClose
-              : ev.kind === 6
+              : ev.kind === WasmEventKind.NotificationQuery
                 ? l.notificationQuery
                 : l.notificationAlive;
           for (const f of [...set]) f(id);
           break;
         }
-        case 8: {
+        case WasmEventKind.ClipboardWrite: {
           // 頼みに答える聞き手がいなければ、既定の応答（断る・取り消しを認める）を Rust に任せる。
-          // 8 から 11 で同じ。
+          // クリップボード・ドラッグとドロップ・ファイル転送で同じ。
           if (l.clipboardWrite.size === 0) {
             core(s).decline(ev);
             break;
           }
-          const request = clipboardWriteRequestOf(ev, decoder.decode(data));
+          const request = clipboardWriteRequestOf(ev);
           // 聞き手ごとに別の値を渡す（`items` の配列は共有する）
           for (const f of [...l.clipboardWrite]) f({ ...request });
           break;
         }
-        case 9: {
+        case WasmEventKind.ClipboardRead: {
           if (l.clipboardRead.size === 0) {
             core(s).decline(ev);
             break;
           }
-          const request = clipboardReadRequestOf(ev, decoder.decode(data));
+          const request = clipboardReadRequestOf(ev);
           for (const f of [...l.clipboardRead]) f(request);
           break;
         }
-        case 10: {
+        case WasmEventKind.Dnd: {
           if (l.dnd.size === 0) {
             core(s).decline(ev);
             break;
@@ -1271,7 +1281,7 @@ function flush(s: TerminalState): void {
           for (const f of [...l.dnd]) f(e);
           break;
         }
-        case 11: {
+        case WasmEventKind.FileTransfer: {
           if (l.fileTransfer.size === 0) {
             core(s).decline(ev);
             break;
@@ -1281,13 +1291,13 @@ function flush(s: TerminalState): void {
           for (const f of [...l.fileTransfer]) f(e);
           break;
         }
-        case 12: {
-          const change = programStatusOf(decoder.decode(data));
+        case WasmEventKind.ProgramStatus: {
+          const change = programStatusOf(ev.program_status);
           for (const f of [...l.programStatus]) f(change);
           break;
         }
-        case 3: {
-          const text = decoder.decode(data);
+        case WasmEventKind.Osc: {
+          const text = decoder.decode(ev.data);
           for (const f of [...(s.oscHandlers.get(ev.ident) ?? [])]) f(text);
           break;
         }
@@ -1379,7 +1389,7 @@ export function syncColors(s: TerminalState): void {
   const changed = c.colors_changed();
   if (changed === 0) return;
   s.colors = changedColors(c, s.colors, changed);
-  if (changed & 1 && s.element) {
+  if (changed & WasmColorChange.Colors && s.element) {
     s.element.style.background = s.colors.theme.background;
   }
   s.renderer?.setOptions(renderOptions(s));
@@ -1923,7 +1933,7 @@ function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
   const row = clampCell(ev.row, rows(s));
   const rightHalf = clampedRightHalf(ev, cols(s));
   const shift = ev.shiftKey === true;
-  const report = (button: number, action: number): boolean =>
+  const report = (button: WasmMouseButton, action: WasmMouseAction): boolean =>
     core(s).report_mouse(
       button,
       action,
@@ -1943,7 +1953,7 @@ function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
     if (!press) return false;
     s.press = press;
     if (press.owner === "report") {
-      flushReport(report(press.button, 0));
+      flushReport(report(press.button, WasmMouseAction.Press));
       return true;
     }
     const url = (ev.clickCount ?? 1) > 1 ? undefined : urlAt(s, col, row);
@@ -1983,7 +1993,7 @@ function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
       return dispatchMouse(s, { ...ev, type: "up" });
     }
     if (press?.owner === "report") {
-      flushReport(report(press.button, 2));
+      flushReport(report(press.button, WasmMouseAction.Move));
       return true;
     }
     if (press?.owner === "select") {
@@ -1999,7 +2009,7 @@ function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
       return true;
     }
     if (core(s).mouse_reporting() && !shift) {
-      flushReport(report(3, 2));
+      flushReport(report(WasmMouseButton.NoButton, WasmMouseAction.Move));
       return true;
     }
     return false;
@@ -2010,7 +2020,7 @@ function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
   if (!press) return false;
   s.press = undefined;
   if (press.owner === "report") {
-    flushReport(report(press.button, 1));
+    flushReport(report(press.button, WasmMouseAction.Release));
     return true;
   }
   const down = press.url;
@@ -2048,8 +2058,8 @@ function handleWheel(s: TerminalState, ev: WheelInput): boolean {
   const button = wheelButton(axis, dx, ev.deltaY);
   // 行（列）の数を数える前に扱いを聞く。扱わない操作で端数を持ち越さないため。
   const action = core(s).wheel_action(button, ev.shiftKey === true);
-  if (action === WHEEL_NONE) return false;
-  if (action === WHEEL_SCROLLBACK) {
+  if (action === WasmWheelAction.None) return false;
+  if (action === WasmWheelAction.Scrollback) {
     const lines = ev.shiftKey ? 0 : wheelLines(s, ev);
     if (scrollbackLength(s) === 0) return false;
     if (lines !== 0) scrollLines(s, lines);
@@ -2070,7 +2080,7 @@ function handleWheel(s: TerminalState, ev: WheelInput): boolean {
     mods,
   );
   flush(s);
-  return done !== WHEEL_NONE;
+  return done !== WasmWheelAction.None;
 }
 
 /** 横のホイールが動かす列の数（左が負）。`wheelLines` と同じ式で、セルの幅を使う。 */

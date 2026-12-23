@@ -250,7 +250,7 @@ console.log(term.cols(), term.cursor().x);
 
 ## Migrating from v0.5 to the next version
 
-The next version (not released yet) changes only the npm package. The terminal no longer exposes the members that only its own renderer reads. The renderer now reads them inside the package, so nothing replaces them:
+The next version (not released yet) changes the npm package and one method of the Rust crate (see [The Rust crate](#the-rust-crate) below). The terminal no longer exposes the members that only its own renderer reads. The renderer now reads them inside the package, so nothing replaces them:
 
 | Removed from `Terminal` | What they were for |
 | --- | --- |
@@ -260,6 +260,23 @@ The next version (not released yet) changes only the npm package. The terminal n
 | `imageSerials()`, `imageInfo(id)`, `imageData(id)` | The images the renderer decodes |
 | `animationInfo(id)`, `animationStep(id)`, `frameOp(id, index)`, `frameOpData(id, index)` | The animation frames the renderer builds |
 
-To read the screen without drawing it, use `term.takeDirtyRows()`, `term.readRow(y)`, `term.readScrollbackRow(i)`, `term.getRowText(y)` and `term.readPlacements()` (all unchanged). `term.extraCursors()` gives the extra cursors, with the shape that follows the main cursor already resolved, and `term.getSelectionRange()` and `term.getVisibleUrls()` give the selection and the URLs. The other exports are unchanged, and so are the bytes exchanged with the PTY.
+To read the screen without drawing it, use `term.takeDirtyRows()`, `term.readRow(y)`, `term.readScrollbackRow(i)`, `term.getRowText(y)` and `term.readPlacements()` (all unchanged). `term.extraCursors()` gives the extra cursors, with the shape that follows the main cursor already resolved, and `term.getSelectionRange()` and `term.getVisibleUrls()` give the selection and the URLs. Apart from `SizedInfo` below, the other exports are unchanged, and so are the bytes exchanged with the PTY.
 
-kisui-terminal uses none of the removed members.
+`SizedInfo` (what `row.sized(i)` returns for text sized with OSC 66) gives the alignment as words instead of numbers:
+
+| Field | Before | Now |
+| --- | --- | --- |
+| `vertical` | `0`, `1`, `2` | `"top"`, `"bottom"`, `"center"` |
+| `horizontal` | `0`, `1`, `2` | `"left"`, `"right"`, `"center"` |
+
+kisui-terminal uses none of the removed members and does not read `SizedInfo`.
+
+### The Rust crate
+
+`Screen::backspace()` is removed. Nothing in the crate called it: the terminal moves the cursor for BS (`\x08`) itself, and that move also follows reverse wraparound (mode 45), which `backspace()` did not.
+
+| v0.5 | Next version |
+| --- | --- |
+| `term.screen_mut().backspace()` | `term.write(b"\x08")` to move as the terminal does, or `screen.set_cursor(x.saturating_sub(1), y)` with the cursor's `x` and `y` to move one column left and stop at the left edge |
+
+kisui-terminal does not call `backspace()`.

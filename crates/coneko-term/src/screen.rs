@@ -343,13 +343,6 @@ impl Screen {
         c.pending_wrap = false;
     }
 
-    /// カーソルを 1 つ左へ（BS）。左端では動かない。
-    pub fn backspace(&mut self) {
-        let c = &mut self.buf_mut().cursor;
-        c.x = c.x.saturating_sub(1);
-        c.pending_wrap = false;
-    }
-
     /// LF / IND。範囲の下端ならスクロールする。
     pub fn index(&mut self) {
         let pen = self.pen;
