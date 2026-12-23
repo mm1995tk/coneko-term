@@ -12,53 +12,139 @@ use crate::{WasmEvent, WasmTerminal};
 
 // ---- イベントの中身（`WasmEvent` の種類が `Dnd`）
 
-// OSC 72 のイベントは、数・文字列・バイト列の並びにして渡す。`dnd_kind` ごとの並びは次のとおり
-// （`dnd_ints` / `dnd_strings` / `dnd_blob`）。
-//
-// - 0 `DropEnabled`: / MIME の種類 /
-// - 1 `DropDisabled`
-// - 2 `DropResponse`: `[操作 (0 なし、1 copy、2 move), MIME の一覧があるか]` / MIME の種類 /
-// - 3 `DropRequest`: `[種類 (0 Data、1 Entry、2 DirEntry、3 DirClose), a, b]`。Data は `[0, index, 0]`、
-//   Entry は `[1, index, sub_index]`、DirEntry は `[2, handle, index]`、DirClose は `[3, handle, 0]`
-// - 4 `DropFinished`: `[操作]`
-// - 5 `DragEnabled`: `[機械の ID があるか]` / `[機械の ID]` /
-// - 6 `DragDisabled`
-// - 7 `DragStart`: `[許す操作, 始める画像の番号 (無ければ -1), MIME の数 n, 画像の数 m,
-//   先に送ったデータがあるか × n, (形式 0 Rgb・1 Rgba・2 Png・3 Text, 幅, 高さ, 不透明度) × m,
-//   機械の ID があるか]` / `MIME の種類 × n, [機械の ID]` / `データ × n, 画像のデータ × m`
-// - 8 `DragImage`: `[番号 (外すなら -1)]`
-// - 9 `DragData`: `[番号]` / / `[データ]`
-// - 10 `DragDataError`: `[番号]` / `[記号名, 説明]` /
-// - 11 `DragEntry`: `[index, sub_index, parent, 形 (0 File、1 Symlink、2 Directory), handle]` / / `[データ]`
-// - 12 `DragCanceled`
-// - 13 `DragAborted`: / `[記号名, 説明]` /
-// - 255 この版の WASM が知らないイベント
+/// OSC 72 のイベントの種類（[`WasmEvent::dnd_kind`]）。中身は、数の並び（[`WasmEvent::dnd_ints`]）・
+/// 文字列の並び（[`WasmEvent::dnd_strings`]）・バイト列（[`WasmEvent::dnd_blob`]）で渡す。並びは各値の
+/// 説明のとおりで、書いていない並びは空。数の並びの中の番号は [`WasmDndOperation`]・
+/// [`WasmDropRequestKind`]・[`WasmDragImageFormat`]・[`WasmDragEntryForm`] の値。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmDndKind {
+    /// プログラムがドロップを受け付ける。文字列は MIME の種類。
+    DropEnabled = 0,
+    /// プログラムがドロップを受け付けなくなった。
+    DropDisabled = 1,
+    /// ドラッグが窓の上にある間の答え。数は `[操作 (無ければ 0), MIME の一覧があるか]`、文字列は MIME の種類。
+    DropResponse = 2,
+    /// ドロップされたデータの頼み。数は `[種類, a, b]` で、`Data` は `[Data, index, 0]`、`Entry` は
+    /// `[Entry, index, sub_index]`、`DirEntry` は `[DirEntry, handle, index]`、`DirClose` は `[DirClose, handle, 0]`。
+    DropRequest = 3,
+    /// プログラムがドロップを読み終えた。数は `[操作 (無ければ 0)]`。
+    DropFinished = 4,
+    /// プログラムがドラッグを始められると言った。数は `[機械の ID があるか]`、文字列は `[機械の ID]`。
+    DragEnabled = 5,
+    /// プログラムがドラッグを始められなくなった。
+    DragDisabled = 6,
+    /// ドラッグを始める求め。数は `[許す操作 (WasmDndOperation のビットの和), 始める画像の番号 (無ければ -1),
+    /// MIME の数 n, 画像の数 m, 先に送ったデータがあるか × n, (形式, 幅, 高さ, 不透明度) × m, 機械の ID があるか]`、
+    /// 文字列は `MIME の種類 × n, [機械の ID]`、バイト列は `データ × n, 画像のデータ × m`。
+    DragStart = 7,
+    /// ドラッグの画像を変える。数は `[番号 (外すなら -1)]`。
+    DragImage = 8,
+    /// 頼んだデータ。数は `[番号]`、バイト列は `[データ]`。
+    DragData = 9,
+    /// 頼んだデータのエラー。数は `[番号]`、文字列は `[記号名, 説明]`。
+    DragDataError = 10,
+    /// 頼んだ項目のデータ。数は `[index, sub_index, parent, 形, handle]`、バイト列は `[データ]`。
+    DragEntry = 11,
+    /// プログラムがドラッグを取り消した。
+    DragCanceled = 12,
+    /// プログラムがドラッグをエラーで止めた。文字列は `[記号名, 説明]`。
+    DragAborted = 13,
+    /// この版の WASM が知らないイベント。
+    Unknown = 255,
+}
 
+/// ドロップやドラッグの操作。`drop_move`・`drop_drop` の `allowed` と、`DragStart` の許す操作は、
+/// この値のビットの和（3 が両方）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmDndOperation {
+    /// copy。
+    Copy = 1,
+    /// move。
+    Move = 2,
+}
+
+/// ドロップのデータの頼みの種類（`DropRequest` の数の並びの先頭、`drop_data_reply`・`drop_error_reply`）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmDropRequestKind {
+    /// MIME の種類のデータ（`a` が index）。
+    Data = 0,
+    /// `text/uri-list` の項目（`a` が index、`b` が sub_index）。
+    Entry = 1,
+    /// ディレクトリの項目（`a` が handle、`b` が index）。
+    DirEntry = 2,
+    /// ディレクトリを読み終えた（`a` が handle）。
+    DirClose = 3,
+}
+
+/// ドロップのデータの答えの形（`drop_data_reply` の `form`）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmDropForm {
+    /// MIME の種類のデータ（`remote` が遠くの機械か）。
+    Mime = 0,
+    /// 普通のファイルの中身。
+    File = 1,
+    /// シンボリックリンク。
+    Symlink = 2,
+    /// ディレクトリ（`handle` がその handle）。
+    Directory = 3,
+}
+
+/// ドラッグの画像の形式（`DragStart` の数の並び）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmDragImageFormat {
+    /// 24 ビットの RGB。
+    Rgb = 0,
+    /// 32 ビットの RGBA。
+    Rgba = 1,
+    /// PNG。
+    Png = 2,
+    /// UTF-8 のテキスト。
+    Text = 3,
+}
+
+/// 遠くの機械へのドラッグで、プログラムが返した項目の形（`DragEntry` の数の並び）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmDragEntryForm {
+    /// 普通のファイルの中身。
+    File = 0,
+    /// シンボリックリンク。
+    Symlink = 1,
+    /// ディレクトリ（数の並びの `handle` がその handle）。
+    Directory = 2,
+}
+
+/// 操作を数の並びに入れる値。無ければ 0。
 fn op_code(op: Option<DndOperation>) -> i32 {
     match op {
         None => 0,
-        Some(DndOperation::Copy) => 1,
-        Some(DndOperation::Move) => 2,
+        Some(DndOperation::Copy) => WasmDndOperation::Copy as i32,
+        Some(DndOperation::Move) => WasmDndOperation::Move as i32,
     }
 }
 
-fn kind_of(ev: &DndEvent) -> u8 {
+fn kind_of(ev: &DndEvent) -> WasmDndKind {
     match ev {
-        DndEvent::DropEnabled { .. } => 0,
-        DndEvent::DropDisabled => 1,
-        DndEvent::DropResponse { .. } => 2,
-        DndEvent::DropRequest(_) => 3,
-        DndEvent::DropFinished { .. } => 4,
-        DndEvent::DragEnabled { .. } => 5,
-        DndEvent::DragDisabled => 6,
-        DndEvent::DragStart(_) => 7,
-        DndEvent::DragImage { .. } => 8,
-        DndEvent::DragData { .. } => 9,
-        DndEvent::DragDataError { .. } => 10,
-        DndEvent::DragEntry { .. } => 11,
-        DndEvent::DragCanceled => 12,
-        DndEvent::DragAborted { .. } => 13,
-        _ => 255,
+        DndEvent::DropEnabled { .. } => WasmDndKind::DropEnabled,
+        DndEvent::DropDisabled => WasmDndKind::DropDisabled,
+        DndEvent::DropResponse { .. } => WasmDndKind::DropResponse,
+        DndEvent::DropRequest(_) => WasmDndKind::DropRequest,
+        DndEvent::DropFinished { .. } => WasmDndKind::DropFinished,
+        DndEvent::DragEnabled { .. } => WasmDndKind::DragEnabled,
+        DndEvent::DragDisabled => WasmDndKind::DragDisabled,
+        DndEvent::DragStart(_) => WasmDndKind::DragStart,
+        DndEvent::DragImage { .. } => WasmDndKind::DragImage,
+        DndEvent::DragData { .. } => WasmDndKind::DragData,
+        DndEvent::DragDataError { .. } => WasmDndKind::DragDataError,
+        DndEvent::DragEntry { .. } => WasmDndKind::DragEntry,
+        DndEvent::DragCanceled => WasmDndKind::DragCanceled,
+        DndEvent::DragAborted { .. } => WasmDndKind::DragAborted,
+        _ => WasmDndKind::Unknown,
     }
 }
 
@@ -67,16 +153,25 @@ fn ints_of(ev: &DndEvent) -> Vec<i32> {
         DndEvent::DropResponse { operation, mimes } => {
             vec![op_code(*operation), mimes.is_some() as i32]
         }
-        DndEvent::DropRequest(r) => match *r {
-            DropRequest::Data { index } => vec![0, index as i32, 0],
-            DropRequest::Entry { index, sub_index } => vec![1, index as i32, sub_index as i32],
-            DropRequest::DirEntry { handle, index } => vec![2, handle as i32, index as i32],
-            DropRequest::DirClose { handle } => vec![3, handle as i32, 0],
-        },
+        DndEvent::DropRequest(r) => {
+            let (kind, a, b) = match *r {
+                DropRequest::Data { index } => (WasmDropRequestKind::Data, index, 0),
+                DropRequest::Entry { index, sub_index } => {
+                    (WasmDropRequestKind::Entry, index, sub_index)
+                }
+                DropRequest::DirEntry { handle, index } => {
+                    (WasmDropRequestKind::DirEntry, handle, index)
+                }
+                DropRequest::DirClose { handle } => (WasmDropRequestKind::DirClose, handle, 0),
+            };
+            vec![kind as i32, a as i32, b as i32]
+        }
         DndEvent::DropFinished { operation } => vec![op_code(*operation)],
         DndEvent::DragEnabled { machine_id } => vec![machine_id.is_some() as i32],
         DndEvent::DragStart(o) => {
-            let ops = o.operations.copy as i32 | (o.operations.r#move as i32) << 1;
+            let bit = |on: bool, op: WasmDndOperation| if on { op as i32 } else { 0 };
+            let ops = bit(o.operations.copy, WasmDndOperation::Copy)
+                | bit(o.operations.r#move, WasmDndOperation::Move);
             let mut ints = vec![
                 ops,
                 o.image.map_or(-1, |i| i as i32),
@@ -85,12 +180,13 @@ fn ints_of(ev: &DndEvent) -> Vec<i32> {
             ];
             ints.extend(o.data.iter().map(|d| d.is_some() as i32));
             for img in &o.images {
-                ints.push(match img.format {
-                    DragImageFormat::Rgb => 0,
-                    DragImageFormat::Rgba => 1,
-                    DragImageFormat::Png => 2,
-                    _ => 3,
-                });
+                let format = match img.format {
+                    DragImageFormat::Rgb => WasmDragImageFormat::Rgb,
+                    DragImageFormat::Rgba => WasmDragImageFormat::Rgba,
+                    DragImageFormat::Png => WasmDragImageFormat::Png,
+                    DragImageFormat::Text => WasmDragImageFormat::Text,
+                };
+                ints.push(format as i32);
                 ints.push(img.width as i32);
                 ints.push(img.height as i32);
                 ints.push(img.opacity as i32);
@@ -104,15 +200,15 @@ fn ints_of(ev: &DndEvent) -> Vec<i32> {
         }
         DndEvent::DragEntry { key, form, .. } => {
             let (form, handle) = match form {
-                DragEntryForm::File => (0, 0),
-                DragEntryForm::Symlink => (1, 0),
-                DragEntryForm::Directory(h) => (2, *h as i32),
+                DragEntryForm::File => (WasmDragEntryForm::File, 0),
+                DragEntryForm::Symlink => (WasmDragEntryForm::Symlink, 0),
+                DragEntryForm::Directory(h) => (WasmDragEntryForm::Directory, *h as i32),
             };
             vec![
                 key.index as i32,
                 key.sub_index as i32,
                 key.parent as i32,
-                form,
+                form as i32,
                 handle,
             ]
         }
@@ -160,10 +256,10 @@ impl WasmEvent {
 
 #[wasm_bindgen]
 impl WasmEvent {
-    /// OSC 72 のイベントの種類（`WasmEvent` の種類が `Dnd` のとき）。並びは、このファイルの説明のとおり。
+    /// OSC 72 のイベントの種類（`WasmEvent` の種類が `Dnd` のとき）。並びは [`WasmDndKind`] の説明のとおり。
     #[wasm_bindgen(getter)]
-    pub fn dnd_kind(&self) -> u8 {
-        self.dnd().map_or(255, kind_of)
+    pub fn dnd_kind(&self) -> WasmDndKind {
+        self.dnd().map_or(WasmDndKind::Unknown, kind_of)
     }
     /// OSC 72 のイベントの数の並び。
     #[wasm_bindgen(getter)]
@@ -203,20 +299,19 @@ fn dnd_ops(bits: u8) -> DndOperations {
     DndOperations::from_bits(bits).unwrap_or_default()
 }
 
-fn dnd_request(kind: u8, a: u32, b: u32) -> Option<DropRequest> {
-    Some(match kind {
-        0 => DropRequest::Data { index: a },
-        1 => DropRequest::Entry {
+fn dnd_request(kind: WasmDropRequestKind, a: u32, b: u32) -> DropRequest {
+    match kind {
+        WasmDropRequestKind::Data => DropRequest::Data { index: a },
+        WasmDropRequestKind::Entry => DropRequest::Entry {
             index: a,
             sub_index: b,
         },
-        2 => DropRequest::DirEntry {
+        WasmDropRequestKind::DirEntry => DropRequest::DirEntry {
             handle: a,
             index: b,
         },
-        3 => DropRequest::DirClose { handle: a },
-        _ => return None,
-    })
+        WasmDropRequestKind::DirClose => DropRequest::DirClose { handle: a },
+    }
 }
 
 #[wasm_bindgen]
@@ -236,7 +331,7 @@ impl WasmTerminal {
         self.term.drop_machine_id().map(str::to_string)
     }
 
-    /// ドラッグが窓の上を動いた。`allowed` は 1 が copy、2 が move、3 が両方。
+    /// ドラッグが窓の上を動いた。`allowed` は許す操作の [`WasmDndOperation`] のビットの和。
     pub fn drop_move(
         &mut self,
         x: i32,
@@ -258,7 +353,7 @@ impl WasmTerminal {
         self.term.drop_leave()
     }
 
-    /// ドロップされた。
+    /// ドロップされた。`allowed` は `drop_move` と同じ。
     #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn drop_drop(
         &mut self,
@@ -279,45 +374,42 @@ impl WasmTerminal {
     }
 
     /// ドロップのデータの頼み（`dnd_ints` の並びの `request_kind`・`a`・`b`）にデータで答える。
-    /// `form` は 0 が MIME の種類のデータ（`flag` が遠くの機械か）、1 がファイル、2 がシンボリックリンク、
-    /// 3 がディレクトリ（`handle` がその handle）。
+    /// `handle` は `form` が `Directory` のときのその handle、`remote` は `form` が `Mime` のとき遠くの機械か。
     #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn drop_data_reply(
         &mut self,
-        request_kind: u8,
+        request_kind: WasmDropRequestKind,
         a: u32,
         b: u32,
-        form: u8,
+        form: WasmDropForm,
         handle: u32,
         remote: bool,
         data: Vec<u8>,
     ) {
-        let Some(req) = dnd_request(request_kind, a, b) else {
-            return;
-        };
         let form = match form {
-            0 => DropForm::Mime { remote },
-            1 => DropForm::File,
-            2 => DropForm::Symlink,
-            _ => DropForm::Directory(handle),
+            WasmDropForm::Mime => DropForm::Mime { remote },
+            WasmDropForm::File => DropForm::File,
+            WasmDropForm::Symlink => DropForm::Symlink,
+            WasmDropForm::Directory => DropForm::Directory(handle),
         };
-        self.term.drop_data_reply(&req, form, &data);
+        self.term
+            .drop_data_reply(&dnd_request(request_kind, a, b), form, &data);
     }
 
     /// ドロップのデータの頼みにエラーで答える。`error` は POSIX の記号名（`ENOENT` など）。
     pub fn drop_error_reply(
         &mut self,
-        request_kind: u8,
+        request_kind: WasmDropRequestKind,
         a: u32,
         b: u32,
         error: &str,
         description: &str,
     ) {
-        let Some(req) = dnd_request(request_kind, a, b) else {
-            return;
-        };
-        self.term
-            .drop_error_reply(&req, dnd_error(error), description);
+        self.term.drop_error_reply(
+            &dnd_request(request_kind, a, b),
+            dnd_error(error),
+            description,
+        );
     }
 
     /// プログラムがドラッグを始められると言っているか。
@@ -350,14 +442,12 @@ impl WasmTerminal {
         self.term.drag_accepted(index)
     }
 
-    /// 相手が行いそうな操作が変わった。`operation` は 0 が受け付けない、1 が copy、2 が move。
-    pub fn drag_action(&mut self, operation: u8) -> bool {
-        let op = match operation {
-            1 => Some(DndOperation::Copy),
-            2 => Some(DndOperation::Move),
-            _ => None,
-        };
-        self.term.drag_action(op)
+    /// 相手が行いそうな操作が変わった。`operation` が無ければ受け付けない。
+    pub fn drag_action(&mut self, operation: Option<WasmDndOperation>) -> bool {
+        self.term.drag_action(operation.map(|op| match op {
+            WasmDndOperation::Copy => DndOperation::Copy,
+            WasmDndOperation::Move => DndOperation::Move,
+        }))
     }
 
     /// ドラッグが相手に落とされた。
