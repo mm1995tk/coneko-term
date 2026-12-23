@@ -416,10 +416,10 @@ test("terminal の子 → ほかの子（crate::terminal と super::）", () => 
   assertModuleFails(up, `${CORE}/src/terminal/screen/cell.rs:`, "terminal のほかの子（probe）を使っている");
 });
 
-test("terminal の子 → 例外（画像の表 images → 画面 screen）だけは通る", () => {
+test("terminal の子 → 画像の表 images も画面 screen を使わない（例外なし）", () => {
   const dir = workspace();
   appendCore(dir, "src/terminal/images.rs", "\nuse crate::terminal::screen::Cell as _Cell;\n");
-  assertPasses(dir);
+  assertModuleFails(dir, `${CORE}/src/terminal/images.rs:`, "terminal のほかの子（screen）を使っている");
   const other = workspace();
   appendCore(other, "src/terminal/images.rs", "\nuse crate::terminal::colors::Theme as _Theme;\n");
   assertModuleFails(other, `${CORE}/src/terminal/images.rs:`, "terminal のほかの子（colors）を使っている");

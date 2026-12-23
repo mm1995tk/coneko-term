@@ -5,8 +5,7 @@
 //! [`last_char`]、シェルの入力 [`shell_input`]、モード [`modes`]、キーボードのフラグ [`keyboard_flags`]、色
 //! [`colors`]、画像の表 [`images`]、ポインターの形 [`pointer_shapes`]、ファイル転送のセッション [`file_transfer`]、
 //! プログラムの状態の記録 [`program_status`]、drag and drop の受け付けと申し出 [`drag_and_drop`]）。子は
-//! `support` と自分だけを使い、ほかの子も親も使わない（例外は 1 つ: 画像の表は、仮の配置を画面の配置の型で持つ
-//! ので、画面を使う）。親のここは、子を組み合わせた状態を持つ。
+//! `support` と自分だけを使い、ほかの子も親も使わない（例外は無い）。親のここは、子を組み合わせた状態を持つ。
 //!
 //! 通知（OSC 99）・クリップボード（OSC 52・5522）・drag and drop（OSC 72）・画像の分割送信の途中は、ここに入れない
 //! （drag and drop のうち、取り消すまで続く受け付けと申し出だけは [`drag_and_drop`] に置く）。

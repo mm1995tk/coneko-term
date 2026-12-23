@@ -537,7 +537,7 @@ impl Exec<'_> {
                         self.images.cell_size(),
                     ) {
                         Ok(placement) if place_keys.is_virtual() => {
-                            self.images.add_virtual(placement)
+                            self.images.add_virtual(place::into_virtual(placement))
                         }
                         Ok(placement) => self.effects.push(Effect::Place {
                             placement,

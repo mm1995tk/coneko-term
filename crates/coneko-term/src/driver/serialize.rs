@@ -119,7 +119,7 @@ impl Terminal {
         }
         for v in st.images.virtuals() {
             if out.images.contains(&v.image_id) {
-                out.place(v, true);
+                out.place_virtual(v);
             }
         }
 

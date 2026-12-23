@@ -72,14 +72,11 @@ const MODULE_RULES = [
 // terminal の子のモジュール（src/terminal/<名前>.rs と src/terminal/<名前>/ の下）の規則。
 // 子は純粋な計算だけのモジュールで、support と自分だけを使う（crate::terminal は自分の子を指すときだけ）。
 // ほかの子も親（terminal.rs の組み合わせた状態）も使わない。`super::` で src/terminal まで上がってほかの子を指す書き方と、
-// そこで `{...}` でまとめる書き方も違反にする。テストの中も見る。
-// 例外は 1 つだけ: 画像の表（images）は、仮の配置（kitty graphics の `U=1`）を、画面の行に付ける配置と同じ型
-// （screen::Placement）で持つので、画面（screen）を使ってよい。
+// そこで `{...}` でまとめる書き方も違反にする。テストの中も見る。例外は置かない。
 const TERMINAL_CHILD_RULE = {
   parent: "terminal",
   mayUse: ["support", "terminal"],
   allowed: "support と自分だけ",
-  exceptions: [{ from: "images", to: "screen" }],
 };
 
 // プロトコル（src/protocols/<組>/<名前>.rs と src/protocols/<組>/<名前>/ の下。組に入らないものは
@@ -431,7 +428,7 @@ export function checkModules(root) {
       errors.push(`${where(file, code, index)}: ${child.parent} の親を使っている（${child.parent} の子 ${own} は ${child.allowed}を使う）`);
     } else if (target === "{") {
       errors.push(`${where(file, code, index)}: ${child.parent} の {...} でまとめて使っている（どの子を使うかが読めない）`);
-    } else if (target !== own && !child.exceptions.some((e) => e.from === own && e.to === target)) {
+    } else if (target !== own) {
       errors.push(`${where(file, code, index)}: ${child.parent} のほかの子（${target}）を使っている（${child.parent} の子 ${own} は ${child.allowed}を使う。組み合わせは親か protocols がする）`);
     }
   }

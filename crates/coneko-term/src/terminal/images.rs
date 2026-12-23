@@ -4,11 +4,10 @@
 //! 命令（APC `G`）の読み取りと返事、どこに置くかを決めて画面に当てることは、プロトコル
 //! （`crate::protocols::display::graphics`）がする。仕様と決め事の説明もそちらにある。
 //!
-//! 仮の配置は、画面の行に付ける配置と同じ型（[`Placement`]、画面 `crate::terminal::screen` の型）で持つ。
-//! terminal の子どうしは使い合わない決まりの、ただ 1 つの例外（`scripts/check-crate-deps.mjs` に書いてある）。
+//! 仮の配置は、画面の行に付ける配置（`crate::terminal::screen::Placement`）とは別の、自分の型
+//! （[`VirtualPlacement`]）で持つ。画面には置かないので、位置（列）と、描く大きさの決め方を持たない。
 
 use crate::support::work;
-use crate::terminal::screen::Placement;
 use std::collections::{HashMap, VecDeque};
 
 /// 持つ画像の合計の大きさの既定の上限（バイト）。kitty の既定と同じ 320 MiB。
@@ -16,6 +15,37 @@ pub const DEFAULT_QUOTA: usize = 320 * 1024 * 1024;
 
 /// 持つ画像の数の上限。超えたら古いものから捨てる。
 pub const MAX_IMAGES: usize = 4096;
+
+/// 仮の配置（kitty graphics の `U=1`）。画面には置かず、Unicode placeholder が引く。
+///
+/// 画面の行に付ける配置と違って、位置（列）を持たない（どこに描くかは placeholder の字が決める）。描く大きさも、
+/// placeholder が `cols` x `rows` のセルの枠に画像を収めて決めるので、画素のままか・画素で決めた大きさかを持たない。
+/// `offset_*` と `z` は placeholder の描き方には使わないが、画面の保存（`a=p` で書き戻す）のために持つ。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VirtualPlacement {
+    /// 置く画像の ID。
+    pub(crate) image_id: u32,
+    /// 配置の番号（`p=`）。0 は番号が無い。
+    pub(crate) placement_id: u32,
+    /// 元の画像の使う部分の左端（画素）。
+    pub(crate) src_x: u32,
+    /// 元の画像の使う部分の上端（画素）。
+    pub(crate) src_y: u32,
+    /// 元の画像の使う部分の幅（画素）。0 は右端まで（画像の大きさが分からないときだけ）。
+    pub(crate) src_w: u32,
+    /// 元の画像の使う部分の高さ（画素）。0 は下端まで（画像の大きさが分からないときだけ）。
+    pub(crate) src_h: u32,
+    /// セルの中でのずれ、横（画素）。
+    pub(crate) offset_x: u32,
+    /// セルの中でのずれ、縦（画素）。
+    pub(crate) offset_y: u32,
+    /// 枠のセルの列数（1 以上）。
+    pub(crate) cols: u32,
+    /// 枠のセルの行数（1 以上）。
+    pub(crate) rows: u32,
+    /// 重ねる順（`z=`）。
+    pub(crate) z: i32,
+}
 
 /// 仮の配置（`U=1`）の数の上限。超えたら古いものから捨てる。
 pub const MAX_VIRTUALS: usize = 4096;
@@ -80,7 +110,7 @@ pub(crate) struct Images {
     /// 捨てた（または送り直して置き換えた）画像の ID。配置を消すために取り出す。
     removed: Vec<u32>,
     /// 仮の配置（`U=1`）。画面には置かず、Unicode placeholder が引く。
-    virtuals: Vec<Placement>,
+    virtuals: Vec<VirtualPlacement>,
     /// 今の呼び出し（プロトコルの実行・[`Images::set_quota`]）で使った仕事量（[`crate::support::work`]）。
     /// 呼び出しの終わりに取り出して返すので、呼び出しの間は 0。
     work: u64,
@@ -167,7 +197,7 @@ impl Images {
     }
 
     /// 仮の配置を足す。同じ画像の同じ番号のものは置き換える。数が上限を超えたら古いものから捨てる。
-    pub(crate) fn add_virtual(&mut self, p: Placement) {
+    pub(crate) fn add_virtual(&mut self, p: VirtualPlacement) {
         self.charge(self.virtuals.len());
         self.virtuals
             .retain(|v| !(v.image_id == p.image_id && v.placement_id == p.placement_id));
@@ -179,7 +209,7 @@ impl Images {
     }
 
     /// 仮の配置。足した順。
-    pub(crate) fn virtuals(&self) -> &[Placement] {
+    pub(crate) fn virtuals(&self) -> &[VirtualPlacement] {
         &self.virtuals
     }
 
@@ -189,7 +219,11 @@ impl Images {
     }
 
     /// 画像 `image_id` の仮の配置。`placement_id` が 0 なら、その画像のどれでもよい（新しいもの）。
-    pub(crate) fn virtual_placement(&self, image_id: u32, placement_id: u32) -> Option<&Placement> {
+    pub(crate) fn virtual_placement(
+        &self,
+        image_id: u32,
+        placement_id: u32,
+    ) -> Option<&VirtualPlacement> {
         self.virtuals.iter().rev().find(|v| {
             v.image_id == image_id && (placement_id == 0 || v.placement_id == placement_id)
         })
@@ -528,10 +562,9 @@ mod tests {
     #[test]
     fn the_number_of_virtual_placements_is_limited_and_the_oldest_go_first() {
         let mut g = Images::default();
-        let virt = |placement_id: u32| Placement {
+        let virt = |placement_id: u32| VirtualPlacement {
             image_id: 1,
             placement_id,
-            col: 0,
             src_x: 0,
             src_y: 0,
             src_w: 0,
@@ -541,8 +574,6 @@ mod tests {
             cols: 1,
             rows: 1,
             z: 0,
-            native_size: false,
-            dest_size: None,
         };
         let n = MAX_VIRTUALS as u32 + 5;
         for p in 1..=n {

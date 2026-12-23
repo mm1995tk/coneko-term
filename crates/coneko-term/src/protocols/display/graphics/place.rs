@@ -5,7 +5,7 @@ use super::keys::{Keys, Numbered};
 use super::protocol::Exec;
 use super::protocol::{send, Fail, Target, EINVAL};
 use super::{placeholder, PlacedImage};
-use crate::terminal::images::{Image, Images};
+use crate::terminal::images::{Image, Images, VirtualPlacement};
 use crate::terminal::screen::{Feed, Placement, Screen};
 use terminal_control_functions::kitty::graphics::{
     CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey, PlacementKind,
@@ -196,6 +196,40 @@ pub(super) fn resolve(
     })
 }
 
+/// 決めた配置を、仮の配置（`U=1`）にする。仮の配置は画面に置かないので、列（`resolve` では常に 0）と、
+/// 描く大きさの決め方（画素のままか・画素で決めた大きさか。placeholder が枠から決める）を捨てる。
+pub(super) fn into_virtual(p: Placement) -> VirtualPlacement {
+    let Placement {
+        image_id,
+        placement_id,
+        col: _,
+        src_x,
+        src_y,
+        src_w,
+        src_h,
+        offset_x,
+        offset_y,
+        cols,
+        rows,
+        z,
+        native_size: _,
+        dest_size: _,
+    } = p;
+    VirtualPlacement {
+        image_id,
+        placement_id,
+        src_x,
+        src_y,
+        src_w,
+        src_h,
+        offset_x,
+        offset_y,
+        cols,
+        rows,
+        z,
+    }
+}
+
 impl Exec<'_> {
     /// `a=p`。画像を ID か番号で引いて置く。返事はここで返す。
     pub(super) fn place_command(
@@ -242,7 +276,7 @@ impl Exec<'_> {
         let placement =
             resolve(image, &k, k.placement_id, self.images.cell_size()).map_err(|f| (id, f))?;
         if k.is_virtual() {
-            self.images.add_virtual(placement);
+            self.images.add_virtual(into_virtual(placement));
             return Ok((id, None));
         }
         Ok((

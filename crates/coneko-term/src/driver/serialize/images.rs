@@ -6,7 +6,7 @@ use super::{num, Out};
 use crate::protocols::display::editing::cursor::{self, RestoreMotion};
 use crate::protocols::display::graphics::restore;
 use crate::protocols::display::graphics::{Image, ImageFormat};
-use crate::terminal::images::Images;
+use crate::terminal::images::{Images, VirtualPlacement};
 use crate::terminal::screen::{Line, PerScreen, Placement, Screen};
 use terminal_control_functions::kitty::graphics::Format;
 
@@ -92,11 +92,10 @@ impl Out {
         );
     }
 
-    /// 配置を、いまのカーソルの位置に置く（`a=p`。カーソルは動かさず、返事はさせない）。
-    /// `virtual_placement` なら、`U=1` の仮の配置にする。
-    pub(super) fn place(&mut self, p: &Placement, virtual_placement: bool) {
+    /// 画面の配置を、いまのカーソルの位置に置く（`a=p`。カーソルは動かさず、返事はさせない）。
+    fn place(&mut self, p: &Placement) {
         // 画素のままの配置は、書かれる側のセルの大きさでセルの数を決め直す。
-        let cells = (virtual_placement || !p.native_size).then_some((p.cols, p.rows));
+        let cells = (!p.native_size).then_some((p.cols, p.rows));
         restore::write_placement(
             &mut self.buf,
             &restore::Placement {
@@ -106,7 +105,23 @@ impl Out {
                 offset: [p.offset_x, p.offset_y],
                 cells,
                 z: p.z,
-                virtual_placement,
+                virtual_placement: false,
+            },
+        );
+    }
+
+    /// 仮の配置（`U=1`）を書く（`a=p`。返事はさせない）。セルの数は、いつも書く。
+    pub(super) fn place_virtual(&mut self, v: &VirtualPlacement) {
+        restore::write_placement(
+            &mut self.buf,
+            &restore::Placement {
+                image_id: v.image_id,
+                placement_id: v.placement_id,
+                source: [v.src_x, v.src_y, v.src_w, v.src_h],
+                offset: [v.offset_x, v.offset_y],
+                cells: Some((v.cols, v.rows)),
+                z: v.z,
+                virtual_placement: true,
             },
         );
     }
@@ -143,7 +158,7 @@ impl Out {
                 } else {
                     self.cha(p.col);
                 }
-                self.place(p, false);
+                self.place(p);
             }
             if !absolute && up > 0 {
                 cursor::write_motion(&mut self.buf, RestoreMotion::Down(num(up)));
