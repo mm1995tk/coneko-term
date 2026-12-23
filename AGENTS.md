@@ -41,7 +41,7 @@ Run every command from the root of the repository.
 - **Dependencies**: after changing `Cargo.toml`, commit the updated `Cargo.lock`. The `wasm-bindgen` crate version must equal the `wasm-bindgen-cli` version in nixpkgs (the build fails with a schema version error otherwise).
   After adding or changing a `uses:` in `.github/workflows/`, update `.github/workflows/actions.lock` (`gh actions-lock`).
 - **Direction of the dependencies**: `scripts/check-crate-deps.mjs` (the `crate-deps` check of `nix flake check`) fails when:
-  - `terminal-control-functions` depends on any crate. It reads `cargo metadata --no-deps`. Every kind of dependency counts: normal, dev, build, target-specific (`[target.'cfg(...)'.dependencies]`) and optional, matched by the real package name.
+  - `terminal-control-functions` has any dependency: its `dependencies` in `cargo metadata --no-deps` must be empty. Every kind of dependency counts: normal, dev, build, target-specific (`[target.'cfg(...)'.dependencies]`) and optional.
   - a file of `crates/coneko-term/src/support` uses another module of the core (`vt`, `screen`, a protocol, `crate::terminal`, `crate::{...}`, or `super::` up to the crate root).
   - a file of `crates/coneko-term/src/vt` uses anything but `support` and `vt` (`screen`, a protocol, `crate::terminal`, `crate::{...}`, or `super::` up to the crate root).
   - a file of `screen` or `protocols` uses anything outside the modules allowed above (`screen` using `vt`, `crate::terminal`, `crate::Terminal`, `crate::{...}`, or `super::` up to the crate root).
@@ -49,11 +49,12 @@ Run every command from the root of the repository.
   - `crates/coneko-term/src` has a top-level module without a rule (only `support`, `vt`, `screen`, `protocols` and `terminal` may sit there). It looks at the `mod` lines of `lib.rs` and the `.rs` files directly under `src`.
 
   In these checks, `#[cfg(test)]` modules and files loaded by a `#[cfg(test)] mod` are not checked in `screen`. In `support`, `vt` and `protocols` they are: a protocol's tests call its own `from_*`, `write_*` and `apply` directly (building inputs with the `#[cfg(test)]` helpers of `vt::parser` and `vt::sequence`) and never use `crate::terminal`, the public `crate::Terminal` and `crate::Event`, or another protocol. Tests that drive the public `Terminal` go in `crates/coneko-term/tests` (or, when they need items the crate does not publish, in `src/terminal`).
-  - a function named `from_*` or `write_*` in `crates/coneko-term/src` takes `State`, `Screen`, `Terminal` or `Buffer` as an argument. Conversions take only bytes and command types (methods with `self` and `#[cfg(test)]` modules are not checked).
   - a file of `crates/coneko-term/tests` uses `terminal_control_functions`. Write the values of the standards as fixed bytes. Unit tests in `src` (the `#[cfg(test)]` modules) are not checked.
   - under `crates/*/src`, a folder holds only one `.rs` file and no subfolder (merge it into the parent file; split a file only when it holds two or more concerns), a file has a layer name (`model`, `types`, `codec`, `util(s)`, `helper(s)`, `common`, `mod`), or a file holds only tests (`tests.rs`, `*_tests.rs`; keep unit tests in a `#[cfg(test)]` module beside the code). Name a child file by what it contains.
 
   It reads the source without comments and strings. When you rename or add one of these crates or modules, update the rules in the script.
+
+  A convention that no check enforces (watch for it in review): a protocol's readers (`from_*`) and writers (`write_*`) take neither `State` nor `Screen` as an argument, only bytes and command types. Protocols may use `screen`, so nothing catches a `Screen` argument.
 - **Warnings**: warnings fail the pull request.
   - Rust: the `clippy` check of `nix flake check` runs `cargo clippy --workspace --all-targets -- -D warnings` (the default clippy lints and the rustc warnings) and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` (for example a public doc linking to a private item). The lint levels live in `[workspace.lints]` of the root `Cargo.toml` (`missing_docs` for every crate); each crate has `[lints] workspace = true`, so do not put `#![warn(...)]` in a `lib.rs`.
   - TypeScript: `tsconfig.json` (and `tsconfig.test.json`, which extends it) has `noUnusedLocals` and `noUnusedParameters`, so `tsc` in the `npm` check fails on an unused declaration, import or parameter. Prefix a parameter with `_` only when the signature must stay.
