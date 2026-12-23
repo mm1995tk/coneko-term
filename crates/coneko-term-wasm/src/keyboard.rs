@@ -8,89 +8,280 @@ use wasm_bindgen::prelude::*;
 
 use crate::WasmTerminal;
 
-/// `encode_key` の `value` が指すテンキーのキー。npm パッケージの `KEYPAD_KEYS`（`src/key-event.ts`）と同じ並び。
-const KEYPAD_KEYS: [KeypadKey; 29] = [
-    KeypadKey::Digit0,
-    KeypadKey::Digit1,
-    KeypadKey::Digit2,
-    KeypadKey::Digit3,
-    KeypadKey::Digit4,
-    KeypadKey::Digit5,
-    KeypadKey::Digit6,
-    KeypadKey::Digit7,
-    KeypadKey::Digit8,
-    KeypadKey::Digit9,
-    KeypadKey::Decimal,
-    KeypadKey::Divide,
-    KeypadKey::Multiply,
-    KeypadKey::Subtract,
-    KeypadKey::Add,
-    KeypadKey::Enter,
-    KeypadKey::Equal,
-    KeypadKey::Separator,
-    KeypadKey::Left,
-    KeypadKey::Right,
-    KeypadKey::Up,
-    KeypadKey::Down,
-    KeypadKey::PageUp,
-    KeypadKey::PageDown,
-    KeypadKey::Home,
-    KeypadKey::End,
-    KeypadKey::Insert,
-    KeypadKey::Delete,
-    KeypadKey::Begin,
-];
+/// `encode_key` の `key`: キーの種類。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmKeyKind {
+    /// 字のキー。`value` はコードポイント。
+    Char = 0,
+    /// どのキーか分からない（確定した字だけが届いた）。
+    Unidentified = 1,
+    /// Esc。
+    Escape = 2,
+    /// Enter。
+    Enter = 3,
+    /// Tab。
+    Tab = 4,
+    /// Backspace。
+    Backspace = 5,
+    /// Insert。
+    Insert = 6,
+    /// Delete。
+    Delete = 7,
+    /// 左。
+    Left = 8,
+    /// 右。
+    Right = 9,
+    /// 上。
+    Up = 10,
+    /// 下。
+    Down = 11,
+    /// Page Up。
+    PageUp = 12,
+    /// Page Down。
+    PageDown = 13,
+    /// Home。
+    Home = 14,
+    /// End。
+    End = 15,
+    /// Caps Lock。
+    CapsLock = 16,
+    /// Scroll Lock。
+    ScrollLock = 17,
+    /// Num Lock。
+    NumLock = 18,
+    /// Print Screen。
+    PrintScreen = 19,
+    /// Pause。
+    Pause = 20,
+    /// メニュー。
+    Menu = 21,
+    /// ファンクションキー。`value` は 1〜35。
+    Function = 22,
+    /// テンキー。どのキーかは `keypad`。
+    Keypad = 23,
+    /// 修飾キーそのもの。どのキーかは `modifier`。
+    Modifier = 24,
+}
 
-/// `encode_key` の `value` が指す修飾キー。npm パッケージの `MODIFIER_KEYS`（`src/key-event.ts`）と同じ並び。
-const MODIFIER_KEYS: [ModifierKey; 14] = [
-    ModifierKey::LeftShift,
-    ModifierKey::LeftControl,
-    ModifierKey::LeftAlt,
-    ModifierKey::LeftSuper,
-    ModifierKey::LeftHyper,
-    ModifierKey::LeftMeta,
-    ModifierKey::RightShift,
-    ModifierKey::RightControl,
-    ModifierKey::RightAlt,
-    ModifierKey::RightSuper,
-    ModifierKey::RightHyper,
-    ModifierKey::RightMeta,
-    ModifierKey::IsoLevel3Shift,
-    ModifierKey::IsoLevel5Shift,
-];
+/// `encode_key` の `kind`: 押した・繰り返した・離した。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmKeyEventKind {
+    /// 押した。
+    Press = 0,
+    /// 繰り返した。
+    Repeat = 1,
+    /// 離した。
+    Release = 2,
+}
 
-/// `encode_key` の `key`・`value` からキーを作る。知らない値は [`Key::Unidentified`]。
-fn key_of(key: u8, value: u32) -> Key {
-    let index = value as usize;
+/// `encode_key` の戻り値の先頭の 1 バイト: 送る形。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmKeyEncoding {
+    /// 何も送らない。
+    None = 0,
+    /// 確定した字そのまま。
+    Text = 1,
+    /// 従来の形式。
+    Legacy = 2,
+    /// kitty keyboard protocol の形式。
+    Kitty = 3,
+}
+
+/// `encode_key` の `keypad`: テンキーのキー（本体の [`KeypadKey`]）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmKeypadKey {
+    /// 0。
+    Digit0 = 0,
+    /// 1。
+    Digit1 = 1,
+    /// 2。
+    Digit2 = 2,
+    /// 3。
+    Digit3 = 3,
+    /// 4。
+    Digit4 = 4,
+    /// 5。
+    Digit5 = 5,
+    /// 6。
+    Digit6 = 6,
+    /// 7。
+    Digit7 = 7,
+    /// 8。
+    Digit8 = 8,
+    /// 9。
+    Digit9 = 9,
+    /// 小数点。
+    Decimal = 10,
+    /// /。
+    Divide = 11,
+    /// *。
+    Multiply = 12,
+    /// -。
+    Subtract = 13,
+    /// +。
+    Add = 14,
+    /// Enter。
+    Enter = 15,
+    /// =。
+    Equal = 16,
+    /// 区切り。
+    Separator = 17,
+    /// 左（Num Lock が切れているとき）。
+    Left = 18,
+    /// 右。
+    Right = 19,
+    /// 上。
+    Up = 20,
+    /// 下。
+    Down = 21,
+    /// Page Up。
+    PageUp = 22,
+    /// Page Down。
+    PageDown = 23,
+    /// Home。
+    Home = 24,
+    /// End。
+    End = 25,
+    /// Insert。
+    Insert = 26,
+    /// Delete。
+    Delete = 27,
+    /// 真ん中（Num Lock が切れているときの 5）。
+    Begin = 28,
+}
+
+impl From<WasmKeypadKey> for KeypadKey {
+    fn from(k: WasmKeypadKey) -> KeypadKey {
+        match k {
+            WasmKeypadKey::Digit0 => KeypadKey::Digit0,
+            WasmKeypadKey::Digit1 => KeypadKey::Digit1,
+            WasmKeypadKey::Digit2 => KeypadKey::Digit2,
+            WasmKeypadKey::Digit3 => KeypadKey::Digit3,
+            WasmKeypadKey::Digit4 => KeypadKey::Digit4,
+            WasmKeypadKey::Digit5 => KeypadKey::Digit5,
+            WasmKeypadKey::Digit6 => KeypadKey::Digit6,
+            WasmKeypadKey::Digit7 => KeypadKey::Digit7,
+            WasmKeypadKey::Digit8 => KeypadKey::Digit8,
+            WasmKeypadKey::Digit9 => KeypadKey::Digit9,
+            WasmKeypadKey::Decimal => KeypadKey::Decimal,
+            WasmKeypadKey::Divide => KeypadKey::Divide,
+            WasmKeypadKey::Multiply => KeypadKey::Multiply,
+            WasmKeypadKey::Subtract => KeypadKey::Subtract,
+            WasmKeypadKey::Add => KeypadKey::Add,
+            WasmKeypadKey::Enter => KeypadKey::Enter,
+            WasmKeypadKey::Equal => KeypadKey::Equal,
+            WasmKeypadKey::Separator => KeypadKey::Separator,
+            WasmKeypadKey::Left => KeypadKey::Left,
+            WasmKeypadKey::Right => KeypadKey::Right,
+            WasmKeypadKey::Up => KeypadKey::Up,
+            WasmKeypadKey::Down => KeypadKey::Down,
+            WasmKeypadKey::PageUp => KeypadKey::PageUp,
+            WasmKeypadKey::PageDown => KeypadKey::PageDown,
+            WasmKeypadKey::Home => KeypadKey::Home,
+            WasmKeypadKey::End => KeypadKey::End,
+            WasmKeypadKey::Insert => KeypadKey::Insert,
+            WasmKeypadKey::Delete => KeypadKey::Delete,
+            WasmKeypadKey::Begin => KeypadKey::Begin,
+        }
+    }
+}
+
+/// `encode_key` の `modifier`: 修飾キーそのもの（本体の [`ModifierKey`]）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmModifierKey {
+    /// 左の Shift。
+    LeftShift = 0,
+    /// 左の Control。
+    LeftControl = 1,
+    /// 左の Alt。
+    LeftAlt = 2,
+    /// 左の Super。
+    LeftSuper = 3,
+    /// 左の Hyper。
+    LeftHyper = 4,
+    /// 左の Meta。
+    LeftMeta = 5,
+    /// 右の Shift。
+    RightShift = 6,
+    /// 右の Control。
+    RightControl = 7,
+    /// 右の Alt。
+    RightAlt = 8,
+    /// 右の Super。
+    RightSuper = 9,
+    /// 右の Hyper。
+    RightHyper = 10,
+    /// 右の Meta。
+    RightMeta = 11,
+    /// ISO Level 3 Shift（AltGr）。
+    IsoLevel3Shift = 12,
+    /// ISO Level 5 Shift。
+    IsoLevel5Shift = 13,
+}
+
+impl From<WasmModifierKey> for ModifierKey {
+    fn from(k: WasmModifierKey) -> ModifierKey {
+        match k {
+            WasmModifierKey::LeftShift => ModifierKey::LeftShift,
+            WasmModifierKey::LeftControl => ModifierKey::LeftControl,
+            WasmModifierKey::LeftAlt => ModifierKey::LeftAlt,
+            WasmModifierKey::LeftSuper => ModifierKey::LeftSuper,
+            WasmModifierKey::LeftHyper => ModifierKey::LeftHyper,
+            WasmModifierKey::LeftMeta => ModifierKey::LeftMeta,
+            WasmModifierKey::RightShift => ModifierKey::RightShift,
+            WasmModifierKey::RightControl => ModifierKey::RightControl,
+            WasmModifierKey::RightAlt => ModifierKey::RightAlt,
+            WasmModifierKey::RightSuper => ModifierKey::RightSuper,
+            WasmModifierKey::RightHyper => ModifierKey::RightHyper,
+            WasmModifierKey::RightMeta => ModifierKey::RightMeta,
+            WasmModifierKey::IsoLevel3Shift => ModifierKey::IsoLevel3Shift,
+            WasmModifierKey::IsoLevel5Shift => ModifierKey::IsoLevel5Shift,
+        }
+    }
+}
+
+/// `encode_key` の引数からキーを作る。作れない組（字にならないコードポイント、範囲の外の
+/// ファンクションキー、`keypad`・`modifier` の無いテンキー・修飾キー）は [`Key::Unidentified`]。
+fn key_of(
+    key: WasmKeyKind,
+    value: u32,
+    keypad: Option<WasmKeypadKey>,
+    modifier: Option<WasmModifierKey>,
+) -> Key {
     match key {
-        0 => char::from_u32(value).map(Key::Char),
-        2 => Some(Key::Escape),
-        3 => Some(Key::Enter),
-        4 => Some(Key::Tab),
-        5 => Some(Key::Backspace),
-        6 => Some(Key::Insert),
-        7 => Some(Key::Delete),
-        8 => Some(Key::Left),
-        9 => Some(Key::Right),
-        10 => Some(Key::Up),
-        11 => Some(Key::Down),
-        12 => Some(Key::PageUp),
-        13 => Some(Key::PageDown),
-        14 => Some(Key::Home),
-        15 => Some(Key::End),
-        16 => Some(Key::CapsLock),
-        17 => Some(Key::ScrollLock),
-        18 => Some(Key::NumLock),
-        19 => Some(Key::PrintScreen),
-        20 => Some(Key::Pause),
-        21 => Some(Key::Menu),
-        22 => u8::try_from(value)
+        WasmKeyKind::Char => char::from_u32(value).map(Key::Char),
+        WasmKeyKind::Unidentified => None,
+        WasmKeyKind::Escape => Some(Key::Escape),
+        WasmKeyKind::Enter => Some(Key::Enter),
+        WasmKeyKind::Tab => Some(Key::Tab),
+        WasmKeyKind::Backspace => Some(Key::Backspace),
+        WasmKeyKind::Insert => Some(Key::Insert),
+        WasmKeyKind::Delete => Some(Key::Delete),
+        WasmKeyKind::Left => Some(Key::Left),
+        WasmKeyKind::Right => Some(Key::Right),
+        WasmKeyKind::Up => Some(Key::Up),
+        WasmKeyKind::Down => Some(Key::Down),
+        WasmKeyKind::PageUp => Some(Key::PageUp),
+        WasmKeyKind::PageDown => Some(Key::PageDown),
+        WasmKeyKind::Home => Some(Key::Home),
+        WasmKeyKind::End => Some(Key::End),
+        WasmKeyKind::CapsLock => Some(Key::CapsLock),
+        WasmKeyKind::ScrollLock => Some(Key::ScrollLock),
+        WasmKeyKind::NumLock => Some(Key::NumLock),
+        WasmKeyKind::PrintScreen => Some(Key::PrintScreen),
+        WasmKeyKind::Pause => Some(Key::Pause),
+        WasmKeyKind::Menu => Some(Key::Menu),
+        WasmKeyKind::Function => u8::try_from(value)
             .ok()
             .and_then(FunctionKey::from_number)
             .map(Key::Function),
-        23 => KEYPAD_KEYS.get(index).copied().map(Key::Keypad),
-        24 => MODIFIER_KEYS.get(index).copied().map(Key::Modifier),
-        _ => None,
+        WasmKeyKind::Keypad => keypad.map(|k| Key::Keypad(k.into())),
+        WasmKeyKind::Modifier => modifier.map(|k| Key::Modifier(k.into())),
     }
     .unwrap_or(Key::Unidentified)
 }
@@ -98,35 +289,33 @@ fn key_of(key: u8, value: u32) -> Key {
 #[wasm_bindgen]
 impl WasmTerminal {
     /// キー入力を、いまの DECCKM と、いまの画面の kitty のフラグに応じた形のバイト列にする。出口には入れない
-    /// （送るときは `queue_output` に渡す）。戻り値は、先頭の 1 バイトが形（0 何も送らない、1 字そのまま、
-    /// 2 従来の形式、3 kitty の形式）で、残りがバイト列。値を 2 つ返すためのオブジェクトをキーごとに作らないよう、
-    /// 1 つの配列にしている。
+    /// （送るときは `queue_output` に渡す）。戻り値は、先頭の 1 バイトが形（[`WasmKeyEncoding`]）で、
+    /// 残りがバイト列。値を 2 つ返すためのオブジェクトをキーごとに作らないよう、1 つの配列にしている。
     ///
-    /// - `kind`: 0 押した、1 繰り返した、2 離した。
-    /// - `key`・`value`: キーの種類と、その中の値。0 字のキー（`value` はコードポイント）、1 どのキーか分からない、
-    ///   2 Esc、3 Enter、4 Tab、5 Backspace、6 Insert、7 Delete、8 左、9 右、10 上、11 下、12 Page Up、13 Page Down、
-    ///   14 Home、15 End、16 Caps Lock、17 Scroll Lock、18 Num Lock、19 Print Screen、20 Pause、21 メニュー、
-    ///   22 ファンクションキー（`value` は 1〜35）、23 テンキー（`value` は `KEYPAD_KEYS` の番号）、
-    ///   24 修飾キー（`value` は `MODIFIER_KEYS` の番号）。知らない値は、どのキーか分からないものとして扱う。
+    /// - `kind`: 押した・繰り返した・離した。
+    /// - `key`・`value`・`keypad`・`modifier`: キーの種類と、その中のどのキーか（[`WasmKeyKind`] の説明を参照。
+    ///   使わないものは 0 か `undefined`）。
     /// - `modifiers`: 修飾キーとロックの状態のビット（kitty の修飾キーのビットと同じ）。
     /// - `shifted`・`base_layout`: Shift をかけた字と、標準の配列の字のコードポイント。無ければ 0。
     /// - `text`: このキーで確定した字。
     #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn encode_key(
         &self,
-        kind: u8,
-        key: u8,
+        kind: WasmKeyEventKind,
+        key: WasmKeyKind,
         value: u32,
+        keypad: Option<WasmKeypadKey>,
+        modifier: Option<WasmModifierKey>,
         modifiers: u8,
         shifted: u32,
         base_layout: u32,
         text: &str,
     ) -> Vec<u8> {
-        let event = KeyEvent::press(key_of(key, value))
+        let event = KeyEvent::press(key_of(key, value, keypad, modifier))
             .with_kind(match kind {
-                0 => KeyEventKind::Press,
-                1 => KeyEventKind::Repeat,
-                _ => KeyEventKind::Release,
+                WasmKeyEventKind::Press => KeyEventKind::Press,
+                WasmKeyEventKind::Repeat => KeyEventKind::Repeat,
+                WasmKeyEventKind::Release => KeyEventKind::Release,
             })
             .with_modifiers(Modifiers::from_bits(modifiers))
             .with_alternates(AlternateKeys {
@@ -135,12 +324,13 @@ impl WasmTerminal {
             })
             .with_text(text);
         let mut out = vec![0];
-        out[0] = match self.term.encode_key(&mut out, &event) {
-            KeyEncoding::None => 0,
-            KeyEncoding::Text => 1,
-            KeyEncoding::Legacy => 2,
-            KeyEncoding::Kitty => 3,
+        let form = match self.term.encode_key(&mut out, &event) {
+            KeyEncoding::None => WasmKeyEncoding::None,
+            KeyEncoding::Text => WasmKeyEncoding::Text,
+            KeyEncoding::Legacy => WasmKeyEncoding::Legacy,
+            KeyEncoding::Kitty => WasmKeyEncoding::Kitty,
         };
+        out[0] = form as u8;
         out
     }
 

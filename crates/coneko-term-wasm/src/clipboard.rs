@@ -10,7 +10,7 @@ use crate::{WasmEvent, WasmTerminal};
 
 #[wasm_bindgen]
 impl WasmEvent {
-    /// 頼みの `id`（無ければ空）。種類が 8 か 9 のとき。
+    /// 頼みの `id`（無ければ空）。種類が `ClipboardWrite` か `ClipboardRead` のとき。
     #[wasm_bindgen(getter)]
     pub fn clipboard_id(&self) -> String {
         match &self.event {
@@ -19,7 +19,7 @@ impl WasmEvent {
             _ => String::new(),
         }
     }
-    /// クリップボードの場所（種類が 8 か 9 のとき）。0 が主のクリップボード、1 が primary selection。
+    /// クリップボードの場所（種類が `ClipboardWrite` か `ClipboardRead` のとき）。0 が主のクリップボード、1 が primary selection。
     #[wasm_bindgen(getter)]
     pub fn clipboard_location(&self) -> u8 {
         let location = match &self.event {
@@ -32,7 +32,7 @@ impl WasmEvent {
             ClipboardLocation::Primary => 1,
         }
     }
-    /// 読み取りの頼みが種類の一覧（`.`）か（種類が 9 のとき）。
+    /// 読み取りの頼みが種類の一覧（`.`）か（種類が `ClipboardRead` のとき）。
     #[wasm_bindgen(getter)]
     pub fn clipboard_list(&self) -> bool {
         matches!(
@@ -43,7 +43,7 @@ impl WasmEvent {
             }
         )
     }
-    /// 書き込みの MIME の種類（種類が 8 のとき）か、読み取りで頼まれた MIME の種類（種類が 9 のとき）。
+    /// 書き込みの MIME の種類（種類が `ClipboardWrite` のとき）か、読み取りで頼まれた MIME の種類（種類が `ClipboardRead` のとき）。
     #[wasm_bindgen(getter)]
     pub fn clipboard_mimes(&self) -> Vec<String> {
         match &self.event {
@@ -55,7 +55,7 @@ impl WasmEvent {
             _ => Vec::new(),
         }
     }
-    /// 書き込みの `index` 番目の MIME の種類のデータ（種類が 8 のとき）。
+    /// 書き込みの `index` 番目の MIME の種類のデータ（種類が `ClipboardWrite` のとき）。
     pub fn clipboard_item_data(&self, index: usize) -> Vec<u8> {
         match &self.event {
             Event::ClipboardWrite(w) => w
@@ -70,7 +70,7 @@ impl WasmEvent {
 
 #[wasm_bindgen]
 impl WasmTerminal {
-    /// クリップボードへの書き込み（種類が 8 のイベント）に答える。`status` は `DONE`（成功）か、
+    /// クリップボードへの書き込み（種類が `ClipboardWrite` のイベント）に答える。`status` は `DONE`（成功）か、
     /// `EIO`・`EINVAL`・`ENOSYS`・`EPERM`・`EBUSY`・`EFBIG`。知らない値は `EIO`。
     pub fn clipboard_write_reply(&mut self, id: &str, status: &str) {
         let result = match status {
@@ -80,7 +80,7 @@ impl WasmTerminal {
         self.term.clipboard_write_reply(id, result);
     }
 
-    /// 読み取りの頼み（種類が 9 のイベント）の種類の一覧（`.`）に答える。
+    /// 読み取りの頼み（種類が `ClipboardRead` のイベント）の種類の一覧（`.`）に答える。
     pub fn clipboard_read_reply_types(&mut self, id: &str, mimes: Vec<String>) {
         self.term.clipboard_read_reply_types(id, &mimes);
     }

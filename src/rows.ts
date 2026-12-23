@@ -1,4 +1,4 @@
-import type { WasmTerminal } from "./wasm/coneko_term_wasm.js";
+import { WasmAlign, type WasmTerminal } from "./wasm/coneko_term_wasm.js";
 import { getMemory } from "./memory.js";
 
 /** セル 1 つが使う `u32` の数。`RowView.cells` の並びは `RowView` を参照。 */
@@ -51,11 +51,22 @@ export interface SizedInfo {
   readonly numerator: number;
   /** 分数の大きさの分母（0 なら分数の大きさは無い）。 */
   readonly denominator: number;
-  /** 縦の寄せ方（0 上、1 下、2 中央）。分数の大きさのときだけ効く。 */
-  readonly vertical: number;
-  /** 横の寄せ方（0 左、1 右、2 中央）。分数の大きさのときだけ効く。 */
-  readonly horizontal: number;
+  /** 縦の寄せ方。分数の大きさのときだけ効く。 */
+  readonly vertical: "top" | "bottom" | "center";
+  /** 横の寄せ方。分数の大きさのときだけ効く。 */
+  readonly horizontal: "left" | "right" | "center";
 }
+
+const VERTICAL: Record<WasmAlign, SizedInfo["vertical"]> = {
+  [WasmAlign.Start]: "top",
+  [WasmAlign.End]: "bottom",
+  [WasmAlign.Center]: "center",
+};
+const HORIZONTAL: Record<WasmAlign, SizedInfo["horizontal"]> = {
+  [WasmAlign.Start]: "left",
+  [WasmAlign.End]: "right",
+  [WasmAlign.Center]: "center",
+};
 
 /** 本体がいま読んだ `length` セルの行（`read_row` などのあと）を、WASM のメモリの上で見る。 */
 export function rowView(core: WasmTerminal, length: number): RowView {
@@ -81,8 +92,8 @@ export function rowView(core: WasmTerminal, length: number): RowView {
         scale,
         numerator,
         denominator,
-        vertical,
-        horizontal,
+        vertical: VERTICAL[vertical as WasmAlign] ?? "top",
+        horizontal: HORIZONTAL[horizontal as WasmAlign] ?? "left",
       };
     },
   };

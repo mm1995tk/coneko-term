@@ -10,7 +10,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::{WasmEvent, WasmTerminal};
 
-// ---- イベントの中身（`WasmEvent` の種類 10）
+// ---- イベントの中身（`WasmEvent` の種類が `Dnd`）
 
 // OSC 72 のイベントは、数・文字列・バイト列の並びにして渡す。`dnd_kind` ごとの並びは次のとおり
 // （`dnd_ints` / `dnd_strings` / `dnd_blob`）。
@@ -160,7 +160,7 @@ impl WasmEvent {
 
 #[wasm_bindgen]
 impl WasmEvent {
-    /// OSC 72 のイベントの種類（`WasmEvent` の種類が 10 のとき）。並びは、このファイルの説明のとおり。
+    /// OSC 72 のイベントの種類（`WasmEvent` の種類が `Dnd` のとき）。並びは、このファイルの説明のとおり。
     #[wasm_bindgen(getter)]
     pub fn dnd_kind(&self) -> u8 {
         self.dnd().map_or(255, kind_of)

@@ -26,9 +26,15 @@ mod terminal;
 mod urls;
 mod window;
 
-pub use event::WasmEvent;
+pub use color::WasmColorChange;
+pub use cursor::WasmCursorShape;
+pub use event::{WasmEvent, WasmEventKind};
 pub use graphics::PLACEMENT_STRIDE;
-pub use rows::{CELL_STRIDE, CLUSTER_FLAG};
+pub use keyboard::{
+    WasmKeyEncoding, WasmKeyEventKind, WasmKeyKind, WasmKeypadKey, WasmModifierKey,
+};
+pub use mouse::{WasmMouseAction, WasmMouseButton, WasmWheelAction};
+pub use rows::{WasmAlign, WasmColorKind, CELL_STRIDE, CLUSTER_FLAG};
 pub use selection::WasmSelection;
 pub use terminal::WasmTerminal;
 pub use urls::WasmUrls;

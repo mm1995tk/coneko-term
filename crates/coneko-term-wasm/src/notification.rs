@@ -17,7 +17,7 @@ impl WasmEvent {
 
 #[wasm_bindgen]
 impl WasmEvent {
-    /// 通知の `i=`（無ければ空）。種類が 4 から 7 のとき。
+    /// 通知の `i=`（無ければ空）。種類が `Notification`・`NotificationClose`・`NotificationQuery`・`NotificationAlive` のとき。
     #[wasm_bindgen(getter)]
     pub fn notification_id(&self) -> String {
         match &self.event {
@@ -28,7 +28,7 @@ impl WasmEvent {
             _ => String::new(),
         }
     }
-    /// 通知の題名。種類が 4 のとき。以降の `notification_*` も同じ。
+    /// 通知の題名。種類が `Notification` のとき。以降の `notification_*` も同じ。
     #[wasm_bindgen(getter)]
     pub fn notification_title(&self) -> String {
         self.with_notification(|n| n.title.clone())
@@ -112,7 +112,7 @@ impl WasmTerminal {
         self.term.notification_closed(id);
     }
 
-    /// `p=?` の問い合わせ（種類が 6 のイベント）に答える。
+    /// `p=?` の問い合わせ（種類が `NotificationQuery` のイベント）に答える。
     #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn notification_query_reply(
         &mut self,
@@ -141,7 +141,7 @@ impl WasmTerminal {
         );
     }
 
-    /// `p=alive` の問い合わせ（種類が 7 のイベント）に答える。
+    /// `p=alive` の問い合わせ（種類が `NotificationAlive` のイベント）に答える。
     pub fn notification_alive_reply(&mut self, id: &str, ids: Vec<String>) {
         self.term.notification_alive_reply(id, &ids);
     }

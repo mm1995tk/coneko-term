@@ -1,6 +1,9 @@
 // テーマといまの色。256 色の既定の色は Rust の本体（`Theme::palette_table`）が決め、ここは CSS の色の
 // 文字列とバイト列の変換と、描画に渡す色の表（`Palette`）を作ることをする。
-import type { WasmTerminal } from "../wasm/coneko_term_wasm.js";
+import {
+  WasmColorChange,
+  type WasmTerminal,
+} from "../wasm/coneko_term_wasm.js";
 import { createPalette, type Palette } from "../palette.js";
 
 /** 色。`#rgb` か `#rrggbb`。 */
@@ -157,8 +160,8 @@ export function themeColors(core: WasmTerminal, theme: Theme): Colors {
 }
 
 /**
- * プログラムが変えた色を本体から読む。`changed` は `colors_changed` の印（ビット 1: 256 色の表のほかの色、
- * ビット 2: 256 色の表）。選択範囲の背景は、字が見えるように設定済みの色と同じ透明度（`4d`）にする。
+ * プログラムが変えた色を本体から読む。`changed` は `colors_changed` の印（`WasmColorChange` のビットの和）。
+ * 選択範囲の背景は、字が見えるように設定済みの色と同じ透明度（`4d`）にする。
  */
 export function changedColors(
   core: WasmTerminal,
@@ -166,7 +169,7 @@ export function changedColors(
   changed: number,
 ): Colors {
   let next = colors;
-  if (changed & 1) {
+  if (changed & WasmColorChange.Colors) {
     const b = core.colors();
     next = {
       ...next,
@@ -180,7 +183,9 @@ export function changedColors(
       cursorText: b[9] === 1 ? rgbHex(b, 10) : undefined,
     };
   }
-  if (changed & 2) next = { ...next, table: paletteFromBytes(core.palette()) };
+  if (changed & WasmColorChange.Palette) {
+    next = { ...next, table: paletteFromBytes(core.palette()) };
+  }
   return next;
 }
 

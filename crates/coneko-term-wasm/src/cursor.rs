@@ -5,6 +5,20 @@ use wasm_bindgen::prelude::*;
 use crate::rows::ColorWord;
 use crate::WasmTerminal;
 
+/// カーソルの形（`cursor`・`extra_cursors` の並びの形の値）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmCursorShape {
+    /// ブロック。
+    Block = 0,
+    /// 下線。
+    Underline = 1,
+    /// 縦棒。
+    Bar = 2,
+    /// 主のカーソルに従う（追加のカーソルだけ）。
+    Main = 3,
+}
+
 #[wasm_bindgen]
 impl WasmTerminal {
     /// カーソルを点滅させるか（`DECSCUSR` で変わる）。
@@ -12,7 +26,7 @@ impl WasmTerminal {
         self.term.screen_mut().cursor_blinking = blink;
     }
 
-    /// カーソルの状態。`[x, y, 見えるか, 点滅するか, 形（0 ブロック 1 下線 2 縦棒）]`。
+    /// カーソルの状態。`[x, y, 見えるか, 点滅するか, 形]`。形は [`WasmCursorShape`] の値（`Main` は無い）。
     pub fn cursor(&self) -> Vec<u32> {
         use coneko_term::screen::CursorShape;
         let c = self.term.screen().cursor();
@@ -22,15 +36,15 @@ impl WasmTerminal {
             c.visible as u32,
             c.blinking as u32,
             match c.shape {
-                CursorShape::Underline => 1,
-                CursorShape::Bar => 2,
-                _ => 0,
-            },
+                CursorShape::Underline => WasmCursorShape::Underline,
+                CursorShape::Bar => WasmCursorShape::Bar,
+                _ => WasmCursorShape::Block,
+            } as u32,
         ]
     }
 
     /// 追加のカーソル（kitty の multiple cursors protocol）。`[x, y, 形]` の並び（上の行から、
-    /// 左の列の順）。形は 0 ブロック 1 下線 2 縦棒 3 主のカーソルに従う。
+    /// 左の列の順）。形は [`WasmCursorShape`] の値。
     pub fn extra_cursors(&self) -> Vec<u32> {
         use coneko_term::screen::ExtraCursorShape;
         let mut v = Vec::new();
@@ -38,17 +52,18 @@ impl WasmTerminal {
             v.push(x as u32);
             v.push(y as u32);
             v.push(match shape {
-                ExtraCursorShape::Block => 0,
-                ExtraCursorShape::Underline => 1,
-                ExtraCursorShape::Bar => 2,
-                _ => 3,
-            });
+                ExtraCursorShape::Block => WasmCursorShape::Block,
+                ExtraCursorShape::Underline => WasmCursorShape::Underline,
+                ExtraCursorShape::Bar => WasmCursorShape::Bar,
+                _ => WasmCursorShape::Main,
+            } as u32);
         }
         v
     }
 
     /// 追加のカーソルの色の組 `[字の色, カーソルの色]`。色の語は、セルの色と同じ書き方
-    /// （上位 8 ビットが種類: 0 主のカーソルと同じ、1 パレット、2 RGB、3 反転）。
+    /// （上位 8 ビットが種類 [`WasmColorKind`](crate::WasmColorKind)。`Default` は主のカーソルと同じ、
+    /// `Special` は反転）。
     pub fn extra_cursor_colors(&self) -> Vec<u32> {
         use coneko_term::screen::ExtraCursorColor;
         let word = |c: ExtraCursorColor| {

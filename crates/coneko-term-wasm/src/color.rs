@@ -5,6 +5,16 @@ use wasm_bindgen::prelude::*;
 
 use crate::WasmTerminal;
 
+/// `colors_changed` のビット。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmColorChange {
+    /// 256 色の表のほかの色（[`WasmTerminal::colors`] で読む）。
+    Colors = 1,
+    /// 256 色の表（[`WasmTerminal::palette`] で読む）。
+    Palette = 2,
+}
+
 /// 256 色の表を RGB の並び（768 バイト）にする。
 fn palette_bytes(palette: &[Rgb; 256]) -> Vec<u8> {
     palette.iter().flatten().copied().collect()
@@ -31,11 +41,12 @@ impl WasmTerminal {
     }
 
     /// 前に呼んでから変わった色（プログラムが OSC 4・10・11・12・21 で変えた、テーマを変えた、
-    /// 積み重ねから戻した）。ビット 1 は 256 色の表のほかの色（[`WasmTerminal::colors`] で読む）、
-    /// ビット 2 は 256 色の表（[`WasmTerminal::palette`] で読む）。呼ぶと印を消す。
+    /// 積み重ねから戻した）の、[`WasmColorChange`] のビットの和。呼ぶと印を消す。
     pub fn colors_changed(&mut self) -> u8 {
         let changes = self.term.take_color_changes();
-        u8::from(changes.colors) | (u8::from(changes.palette) << 1)
+        let bit = |changed: bool, bit: WasmColorChange| if changed { bit as u8 } else { 0 };
+        bit(changes.colors, WasmColorChange::Colors)
+            | bit(changes.palette, WasmColorChange::Palette)
     }
 
     /// いまの色のうち 256 色の表のほか（21 バイト）。並びは、文字・背景・カーソルの RGB（9 バイト）、
@@ -60,8 +71,8 @@ impl WasmTerminal {
         out
     }
 
-    /// いまの 256 色の表の RGB（768 バイト）。作ったときと、[`WasmTerminal::colors_changed`] の
-    /// ビット 2 が立ったときに読む。
+    /// いまの 256 色の表の RGB（768 バイト）。作ったときと、[`WasmTerminal::colors_changed`] に
+    /// [`WasmColorChange::Palette`] が立ったときに読む。
     pub fn palette(&self) -> Vec<u8> {
         palette_bytes(&self.term.colors().palette)
     }

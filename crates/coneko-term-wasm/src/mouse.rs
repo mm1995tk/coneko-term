@@ -5,6 +5,58 @@ use wasm_bindgen::prelude::*;
 
 use crate::WasmTerminal;
 
+/// マウスのボタン（`report_mouse`・`wheel_action`・`report_wheel` の `button`）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmMouseButton {
+    /// 左。
+    Left = 0,
+    /// 真ん中。
+    Middle = 1,
+    /// 右。
+    Right = 2,
+    /// 押していない（ボタンを押さずに動かした）。
+    NoButton = 3,
+    /// 戻る。
+    Back = 4,
+    /// 進む。
+    Forward = 5,
+    /// ホイールの上。
+    WheelUp = 6,
+    /// ホイールの下。
+    WheelDown = 7,
+    /// ホイールの左。
+    WheelLeft = 8,
+    /// ホイールの右。
+    WheelRight = 9,
+}
+
+/// マウスの操作（`report_mouse` の `action`）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmMouseAction {
+    /// 押した。
+    Press = 0,
+    /// 離した。
+    Release = 1,
+    /// 動かした。
+    Move = 2,
+}
+
+/// ホイールの操作を、いまの端末がどう扱うか（`wheel_action`・`report_wheel` の戻り値）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmWheelAction {
+    /// 何もしない（ホストも扱わない）。
+    None = 0,
+    /// マウスの報告として送る。
+    Report = 1,
+    /// 矢印キーとして送る。
+    CursorKeys = 2,
+    /// 履歴の表示位置を、ホストが動かす。
+    Scrollback = 3,
+}
+
 #[wasm_bindgen]
 impl WasmTerminal {
     /// マウスの報告が有効か。
@@ -14,14 +66,12 @@ impl WasmTerminal {
 
     /// マウスのイベントを報告する。報告したら `true`（バイト列は `take_output` に出る）。
     ///
-    /// `button`: 0 左、1 真ん中、2 右、3 押していない、4 戻る、5 進む、6 ホイール上、
-    /// 7 ホイール下、8 ホイール左、9 ホイール右。`action`: 0 押した、1 離した、2 動かした。
     /// `mods`: ビット 0 が Shift、1 が Alt、2 が Ctrl。`col` と `row` は 0 始まり。
     #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn report_mouse(
         &mut self,
-        button: u8,
-        action: u8,
+        button: WasmMouseButton,
+        action: WasmMouseAction,
         col: usize,
         row: usize,
         x: u32,
@@ -29,9 +79,9 @@ impl WasmTerminal {
         mods: u8,
     ) -> bool {
         let action = match action {
-            0 => MouseAction::Press,
-            1 => MouseAction::Release,
-            _ => MouseAction::Move,
+            WasmMouseAction::Press => MouseAction::Press,
+            WasmMouseAction::Release => MouseAction::Release,
+            WasmMouseAction::Move => MouseAction::Move,
         };
         self.term
             .report_mouse(&mouse_event(button, action, col, row, x, y, mods))
@@ -42,52 +92,51 @@ impl WasmTerminal {
         self.term.report_mouse_leave()
     }
 
-    /// ホイールのボタン `button`（6 上、7 下、8 左、9 右）の操作を、いまの端末がどう扱うか。何も送らない。
-    /// 0 は何もしない（ホストも扱わない）、1 は報告、2 は矢印キー、3 は履歴の表示位置（ホストが動かす）。
+    /// ホイールのボタン `button` の操作を、いまの端末がどう扱うか。何も送らない。
     /// `shift` は Shift を押しているか。
-    pub fn wheel_action(&self, button: u8, shift: bool) -> u8 {
+    pub fn wheel_action(&self, button: WasmMouseButton, shift: bool) -> WasmWheelAction {
         wheel_action_code(self.term.wheel_action(mouse_button(button), shift))
     }
 
     /// ホイールの操作を `count` 回分（行か列の数）送る（バイト列は `take_output` に出る）。引数は
-    /// `report_mouse` と同じ（`action` は無い）。戻り値は `wheel_action` と同じ番号で、矢印キーにする場面で
-    /// `count` が 0 なら 0。
+    /// `report_mouse` と同じ（`action` は無い）。戻り値は `wheel_action` と同じで、矢印キーにする場面で
+    /// `count` が 0 なら `None`。
     #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn report_wheel(
         &mut self,
-        button: u8,
+        button: WasmMouseButton,
         count: usize,
         col: usize,
         row: usize,
         x: u32,
         y: u32,
         mods: u8,
-    ) -> u8 {
+    ) -> WasmWheelAction {
         let e = mouse_event(button, MouseAction::Press, col, row, x, y, mods);
         wheel_action_code(self.term.report_wheel(&e, count))
     }
 }
 
-/// `report_mouse` などのボタンの番号を `MouseButton` にする。
-fn mouse_button(button: u8) -> MouseButton {
+/// ボタンを本体の [`MouseButton`] にする。
+fn mouse_button(button: WasmMouseButton) -> MouseButton {
     match button {
-        0 => MouseButton::Left,
-        1 => MouseButton::Middle,
-        2 => MouseButton::Right,
-        4 => MouseButton::Back,
-        5 => MouseButton::Forward,
-        6 => MouseButton::WheelUp,
-        7 => MouseButton::WheelDown,
-        8 => MouseButton::WheelLeft,
-        9 => MouseButton::WheelRight,
-        _ => MouseButton::NoButton,
+        WasmMouseButton::Left => MouseButton::Left,
+        WasmMouseButton::Middle => MouseButton::Middle,
+        WasmMouseButton::Right => MouseButton::Right,
+        WasmMouseButton::NoButton => MouseButton::NoButton,
+        WasmMouseButton::Back => MouseButton::Back,
+        WasmMouseButton::Forward => MouseButton::Forward,
+        WasmMouseButton::WheelUp => MouseButton::WheelUp,
+        WasmMouseButton::WheelDown => MouseButton::WheelDown,
+        WasmMouseButton::WheelLeft => MouseButton::WheelLeft,
+        WasmMouseButton::WheelRight => MouseButton::WheelRight,
     }
 }
 
 /// `report_mouse`・`report_wheel` の引数から `MouseEvent` を作る。`mods` はビット 0 が Shift、1 が Alt、2 が Ctrl。
 #[allow(clippy::too_many_arguments)] // `report_mouse`・`report_wheel` の引数をそのまま受ける
 fn mouse_event(
-    button: u8,
+    button: WasmMouseButton,
     action: MouseAction,
     col: usize,
     row: usize,
@@ -104,12 +153,12 @@ fn mouse_event(
     e
 }
 
-/// `WheelAction` を、`wheel_action`・`report_wheel` が返す番号にする。
-fn wheel_action_code(action: WheelAction) -> u8 {
+/// 本体の [`WheelAction`] を、`wheel_action`・`report_wheel` が返す値にする。
+fn wheel_action_code(action: WheelAction) -> WasmWheelAction {
     match action {
-        WheelAction::Report => 1,
-        WheelAction::CursorKeys => 2,
-        WheelAction::Scrollback => 3,
-        _ => 0,
+        WheelAction::Report => WasmWheelAction::Report,
+        WheelAction::CursorKeys => WasmWheelAction::CursorKeys,
+        WheelAction::Scrollback => WasmWheelAction::Scrollback,
+        _ => WasmWheelAction::None,
     }
 }

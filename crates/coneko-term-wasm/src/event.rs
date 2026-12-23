@@ -11,10 +11,10 @@ use wasm_bindgen::prelude::*;
 
 use crate::WasmTerminal;
 
-/// [`WasmEvent::kind`] の番号。
+/// イベントの種類（[`WasmEvent::kind`]）。
+#[wasm_bindgen]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-enum EventKind {
+pub enum WasmEventKind {
     /// BEL。
     Bell = 0,
     /// 題名（OSC 0・2）。`data` が題名（UTF-8）。
@@ -53,33 +53,28 @@ pub struct WasmEvent {
 
 #[wasm_bindgen]
 impl WasmEvent {
-    /// 種類。0 BEL、1 題名、2 アイコン名、3 登録した OSC、4 通知（OSC 99）、5 通知を閉じる求め、
-    /// 6 通知の対応の問い合わせ（`p=?`）、7 生きている通知の問い合わせ（`p=alive`）、
-    /// 8 クリップボードへの書き込み（OSC 5522）、9 クリップボードの読み取りの頼み、
-    /// 10 ドラッグとドロップ（OSC 72）、11 ファイル転送（OSC 5113）、
-    /// 12 プログラムの状態の記録の変化（OSC 7501）、255 この版の WASM が知らないイベント。
+    /// 種類。中身は種類ごとのメソッドで読む（[`WasmEventKind`] の説明を参照）。
     #[wasm_bindgen(getter)]
-    pub fn kind(&self) -> u8 {
-        let kind = match &self.event {
-            Event::Bell => EventKind::Bell,
-            Event::Title(_) => EventKind::Title,
-            Event::IconName(_) => EventKind::IconName,
-            Event::Osc { .. } => EventKind::Osc,
-            Event::Notification(_) => EventKind::Notification,
-            Event::NotificationClose { .. } => EventKind::NotificationClose,
-            Event::NotificationQuery { .. } => EventKind::NotificationQuery,
-            Event::NotificationAlive { .. } => EventKind::NotificationAlive,
-            Event::ClipboardWrite(_) => EventKind::ClipboardWrite,
-            Event::ClipboardRead { .. } => EventKind::ClipboardRead,
-            Event::Dnd(_) => EventKind::Dnd,
-            Event::FileTransfer(_) => EventKind::FileTransfer,
-            Event::ProgramStatus(_) => EventKind::ProgramStatus,
-            _ => EventKind::Unknown,
-        };
-        kind as u8
+    pub fn kind(&self) -> WasmEventKind {
+        match &self.event {
+            Event::Bell => WasmEventKind::Bell,
+            Event::Title(_) => WasmEventKind::Title,
+            Event::IconName(_) => WasmEventKind::IconName,
+            Event::Osc { .. } => WasmEventKind::Osc,
+            Event::Notification(_) => WasmEventKind::Notification,
+            Event::NotificationClose { .. } => WasmEventKind::NotificationClose,
+            Event::NotificationQuery { .. } => WasmEventKind::NotificationQuery,
+            Event::NotificationAlive { .. } => WasmEventKind::NotificationAlive,
+            Event::ClipboardWrite(_) => WasmEventKind::ClipboardWrite,
+            Event::ClipboardRead { .. } => WasmEventKind::ClipboardRead,
+            Event::Dnd(_) => WasmEventKind::Dnd,
+            Event::FileTransfer(_) => WasmEventKind::FileTransfer,
+            Event::ProgramStatus(_) => WasmEventKind::ProgramStatus,
+            _ => WasmEventKind::Unknown,
+        }
     }
 
-    /// OSC の番号（種類が 3 のとき）。
+    /// OSC の番号（種類が `Osc` のとき）。
     #[wasm_bindgen(getter)]
     pub fn ident(&self) -> u32 {
         match &self.event {
@@ -88,7 +83,8 @@ impl WasmEvent {
         }
     }
 
-    /// 中身。種類が 1 か 2 なら題名・アイコン名（UTF-8）、3 なら OSC のバイト列。ほかの種類は空。
+    /// 中身。種類が `Title`・`IconName` なら題名・アイコン名（UTF-8）、`Osc` なら OSC のバイト列。
+    /// ほかの種類は空。
     #[wasm_bindgen(getter)]
     pub fn data(&self) -> Vec<u8> {
         match &self.event {

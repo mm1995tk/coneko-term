@@ -1,3 +1,5 @@
+import { WasmColorKind } from "./wasm/coneko_term_wasm.js";
+
 /** 色の語（`RowView.cells` の色の並び）から作る、描画に使う色の表。`createPalette` で作る。 */
 export interface Palette {
   /** パレットの 0〜255 番の CSS の色。 */
@@ -43,8 +45,13 @@ export function paletteColor(palette: Palette, index: number): string {
   return palette.ansi[index] ?? palette.foreground;
 }
 
+/** 色の語（セルの色と追加のカーソルの色）の種類。上位 8 ビット。 */
+export function colorKind(word: number): WasmColorKind {
+  return (word >>> 24) as WasmColorKind;
+}
+
 /**
- * 色の語を CSS の色にする。上位 8 ビットが種類（0 既定、1 パレット、2 RGB）。
+ * 色の語を CSS の色にする。上位 8 ビットが種類（`colorKind`）、下位 24 ビットが値。
  * `bold` のときは、パレットの 0 から 7 を明るい色（8 から 15）にする（xterm.js の既定）。
  */
 export function resolveColor(
@@ -53,12 +60,12 @@ export function resolveColor(
   isBackground: boolean,
   bold = false,
 ): string {
-  const kind = word >>> 24;
+  const kind = colorKind(word);
   const value = word & 0xff_ffff;
-  if (kind === 1) {
+  if (kind === WasmColorKind.Palette) {
     return paletteColor(palette, bold && value < 8 ? value + 8 : value);
   }
-  if (kind === 2) {
+  if (kind === WasmColorKind.Rgb) {
     return `#${value.toString(16).padStart(6, "0")}`;
   }
   return isBackground ? palette.background : palette.foreground;

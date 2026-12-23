@@ -10,7 +10,7 @@ use crate::WasmTerminal;
 ///
 /// 0. 字。`0` は空、`CLUSTER_FLAG` つきは `cluster(番号)`、それ以外は Unicode のコードポイント。
 /// 1. 字が使うセルの数（全角の右半分は 0）。
-/// 2. 前景色。3. 背景色。色は上位 8 ビットが種類（0 既定、1 パレット、2 RGB）、下位 24 ビットが値。
+/// 2. 前景色。3. 背景色。色は上位 8 ビットが種類（[`WasmColorKind`]）、下位 24 ビットが値。
 /// 4. ビット 0 から 6 が属性（太字、薄字、斜体、点滅、反転、不可視、取り消し線）、
 ///    ビット 8 から 10 が下線の形（0 なし、1 1 本、2 2 本、3 波、4 点、5 破）。
 /// 5. 下線の色。
@@ -22,29 +22,55 @@ pub const CELL_STRIDE: usize = 7;
 /// クラスター（結合文字を含む書記素）のセルの字に立てるビット。残りのビットが `cluster(番号)` の番号。
 pub const CLUSTER_FLAG: u32 = 0x8000_0000;
 
-/// 色の語（セルの前景色・背景色・下線の色と、追加のカーソルの色）。上位 8 ビットが種類、下位 24 ビットが値。
+/// 色の語の種類（上位 8 ビット）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmColorKind {
+    /// セルなら既定の色、追加のカーソルなら主のカーソルと同じ色。値は 0。
+    Default = 0,
+    /// パレット。値はパレットの番号。
+    Palette = 1,
+    /// RGB。値は `0xRRGGBB`。
+    Rgb = 2,
+    /// 反転（追加のカーソルだけ）。値は 0。
+    Special = 3,
+}
+
+/// 色の語（セルの前景色・背景色・下線の色と、追加のカーソルの色）。上位 8 ビットが種類
+/// （[`WasmColorKind`]）、下位 24 ビットが値。
 #[derive(Clone, Copy)]
 pub(crate) enum ColorWord {
-    /// 種類 0。セルなら既定の色、追加のカーソルなら主のカーソルと同じ色。
     Default,
-    /// 種類 1。パレットの番号。
     Palette(u8),
-    /// 種類 2。RGB。
     Rgb(u8, u8, u8),
-    /// 種類 3。反転（追加のカーソルだけ）。
     Special,
 }
 
 impl ColorWord {
     pub(crate) fn encode(self) -> u32 {
         let (kind, value) = match self {
-            ColorWord::Default => (0, 0),
-            ColorWord::Palette(i) => (1, u32::from(i)),
-            ColorWord::Rgb(r, g, b) => (2, u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)),
-            ColorWord::Special => (3, 0),
+            ColorWord::Default => (WasmColorKind::Default, 0),
+            ColorWord::Palette(i) => (WasmColorKind::Palette, u32::from(i)),
+            ColorWord::Rgb(r, g, b) => (
+                WasmColorKind::Rgb,
+                u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b),
+            ),
+            ColorWord::Special => (WasmColorKind::Special, 0),
         };
-        kind << 24 | value
+        (kind as u32) << 24 | value
     }
+}
+
+/// 複数のセルにまたがる字の寄せ方（`sized_info` の縦・横の寄せ方の値）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmAlign {
+    /// 上か左。
+    Start = 0,
+    /// 下か右。
+    End = 1,
+    /// 中央。
+    Center = 2,
 }
 
 fn color_word(c: Color) -> u32 {
@@ -126,14 +152,14 @@ impl WasmTerminal {
     }
 
     /// 複数のセルにまたがる字の四角。幅（セル）・高さ（セル、大きさ `s`）・分数の分子・分母・縦の寄せ方・
-    /// 横の寄せ方（0 上または左、1 下または右、2 中央）の 6 つ。
+    /// 横の寄せ方（[`WasmAlign`] の値）の 6 つ。
     pub fn sized_info(&self, index: usize) -> Vec<u32> {
         use coneko_term::screen::Align;
         let code = |a: Align| match a {
-            Align::End => 1,
-            Align::Center => 2,
-            _ => 0,
-        };
+            Align::End => WasmAlign::End,
+            Align::Center => WasmAlign::Center,
+            _ => WasmAlign::Start,
+        } as u32;
         self.sized.get(index).map_or_else(Vec::new, |b| {
             vec![
                 u32::from(b.cols),

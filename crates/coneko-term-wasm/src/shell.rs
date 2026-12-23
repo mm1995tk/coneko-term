@@ -26,7 +26,7 @@ fn program_status_fields(id: &str, s: Option<&ProgramStatus>) -> String {
 
 #[wasm_bindgen]
 impl WasmEvent {
-    /// 変わった記録（種類が 12 のとき）。項目を `\0` で区切る（並びは `program_status_fields`）。
+    /// 変わった記録（種類が `ProgramStatus` のとき）。項目を `\0` で区切る（並びは `program_status_fields`）。
     /// ほかの種類は空。
     #[wasm_bindgen(getter)]
     pub fn program_status(&self) -> String {

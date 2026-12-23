@@ -30,8 +30,16 @@ sources directly. Generated files are overwritten on the next build.
   `WasmEvent` and the event kinds. A feature file (for example
   [src/clipboard.rs](src/clipboard.rs)) holds both the `WasmTerminal`
   methods of the feature and the `WasmEvent` methods that read its events.
+- When you add or change a code that TypeScript passes in or reads back
+  (an event kind, a key, a mouse button, a cursor shape and so on), make it
+  a `#[wasm_bindgen]` enum. TypeScript imports the enum from the generated
+  `src/wasm/` module, so the numbers are written only in Rust. The codes of
+  drag and drop, file transfer, selection, notifications and the clipboard
+  location are still plain numbers.
 - Keep the cell layout in [the row export](src/rows.rs) and
-  `src/terminal.ts` in sync. `cells_ptr()` points to a reusable row buffer
-  in WASM memory. Copy any data you need to keep before reading another row.
+  [`src/rows.ts`](../../src/rows.ts) in sync. The layout stays plain
+  numbers, because TypeScript reads it straight from WASM memory.
+  `cells_ptr()` points to a reusable row buffer in WASM memory. Copy any
+  data you need to keep before reading another row.
 - Match the `wasm-bindgen` version in [Cargo.toml](Cargo.toml) to the
   `wasm-bindgen-cli` version in the Nix shell. A mismatch can stop the build.

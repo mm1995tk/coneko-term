@@ -48,7 +48,7 @@ impl WasmEvent {
 
 #[wasm_bindgen]
 impl WasmEvent {
-    /// OSC 5113 の命令の種類（`WasmEvent` の種類が 11 のとき）。0 が send、1 が receive、2 が file、
+    /// OSC 5113 の命令の種類（`WasmEvent` の種類が `FileTransfer` のとき）。0 が send、1 が receive、2 が file、
     /// 3 が data、4 が end_data、5 が finish、6 が cancel、255 がこの版の WASM が知らない命令
     /// （知らない種類・圧縮・送り方の file を含む）。
     #[wasm_bindgen(getter)]

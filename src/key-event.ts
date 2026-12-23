@@ -1,3 +1,11 @@
+import {
+  WasmKeyEncoding,
+  WasmKeyEventKind,
+  WasmKeyKind,
+  WasmKeypadKey,
+  WasmModifierKey,
+} from "./wasm/coneko_term_wasm.js";
+
 // DOM のキーボードイベントを、端末に渡すキー入力（`KeyEvent`）に直す。
 //
 // ここが決めるのは「どのキーが、どの修飾キーと一緒に、どう動いたか」と「そのキーで確定した字」だけ。
@@ -46,87 +54,154 @@ export const KEY_MODIFIER_CAPS_LOCK = 64;
 export const KEY_MODIFIER_NUM_LOCK = 128;
 
 /**
- * テンキーのキーの名前。数字と記号のほかに、Num Lock が切れているときの移動のキー（`left` など）と
- * 真ん中のキー（`begin`）を分けて持つ。並びは WASM のバインディング（`KEYPAD_KEYS`）と同じ。
+ * テンキーのキー。数字と記号のほかに、Num Lock が切れているときの移動のキー（`left` など）と
+ * 真ん中のキー（`begin`）を分けて持つ。
  */
-const KEYPAD_KEYS = [
-  "0",
-  "1",
-  "2",
-  "3",
-  "4",
-  "5",
-  "6",
-  "7",
-  "8",
-  "9",
-  "decimal",
-  "divide",
-  "multiply",
-  "subtract",
-  "add",
-  "enter",
-  "equal",
-  "separator",
-  "left",
-  "right",
-  "up",
-  "down",
-  "pageUp",
-  "pageDown",
-  "home",
-  "end",
-  "insert",
-  "delete",
-  "begin",
-] as const;
-/** テンキーのキー。 */
-export type KeypadKey = (typeof KEYPAD_KEYS)[number];
+export type KeypadKey =
+  | "0"
+  | "1"
+  | "2"
+  | "3"
+  | "4"
+  | "5"
+  | "6"
+  | "7"
+  | "8"
+  | "9"
+  | "decimal"
+  | "divide"
+  | "multiply"
+  | "subtract"
+  | "add"
+  | "enter"
+  | "equal"
+  | "separator"
+  | "left"
+  | "right"
+  | "up"
+  | "down"
+  | "pageUp"
+  | "pageDown"
+  | "home"
+  | "end"
+  | "insert"
+  | "delete"
+  | "begin";
 
-/** 修飾キーそのものの名前。並びは WASM のバインディング（`MODIFIER_KEYS`）と同じ。 */
-const MODIFIER_KEYS = [
-  "leftShift",
-  "leftControl",
-  "leftAlt",
-  "leftSuper",
-  "leftHyper",
-  "leftMeta",
-  "rightShift",
-  "rightControl",
-  "rightAlt",
-  "rightSuper",
-  "rightHyper",
-  "rightMeta",
-  "isoLevel3Shift",
-  "isoLevel5Shift",
-] as const;
+/** テンキーのキーの、WASM の `encode_key` に渡す値。 */
+const KEYPAD_KEYS: Record<KeypadKey, WasmKeypadKey> = {
+  "0": WasmKeypadKey.Digit0,
+  "1": WasmKeypadKey.Digit1,
+  "2": WasmKeypadKey.Digit2,
+  "3": WasmKeypadKey.Digit3,
+  "4": WasmKeypadKey.Digit4,
+  "5": WasmKeypadKey.Digit5,
+  "6": WasmKeypadKey.Digit6,
+  "7": WasmKeypadKey.Digit7,
+  "8": WasmKeypadKey.Digit8,
+  "9": WasmKeypadKey.Digit9,
+  decimal: WasmKeypadKey.Decimal,
+  divide: WasmKeypadKey.Divide,
+  multiply: WasmKeypadKey.Multiply,
+  subtract: WasmKeypadKey.Subtract,
+  add: WasmKeypadKey.Add,
+  enter: WasmKeypadKey.Enter,
+  equal: WasmKeypadKey.Equal,
+  separator: WasmKeypadKey.Separator,
+  left: WasmKeypadKey.Left,
+  right: WasmKeypadKey.Right,
+  up: WasmKeypadKey.Up,
+  down: WasmKeypadKey.Down,
+  pageUp: WasmKeypadKey.PageUp,
+  pageDown: WasmKeypadKey.PageDown,
+  home: WasmKeypadKey.Home,
+  end: WasmKeypadKey.End,
+  insert: WasmKeypadKey.Insert,
+  delete: WasmKeypadKey.Delete,
+  begin: WasmKeypadKey.Begin,
+};
+
 /** 修飾キーそのもの（修飾キーだけを押した・離したことを表す）。 */
-export type ModifierKey = (typeof MODIFIER_KEYS)[number];
+export type ModifierKey =
+  | "leftShift"
+  | "leftControl"
+  | "leftAlt"
+  | "leftSuper"
+  | "leftHyper"
+  | "leftMeta"
+  | "rightShift"
+  | "rightControl"
+  | "rightAlt"
+  | "rightSuper"
+  | "rightHyper"
+  | "rightMeta"
+  | "isoLevel3Shift"
+  | "isoLevel5Shift";
 
-// 値を持たないキーの名前。番号（2 から）は WASM の `encode_key` の `key` と同じ。
-const NAMED_KEYS = [
-  "escape",
-  "enter",
-  "tab",
-  "backspace",
-  "insert",
-  "delete",
-  "left",
-  "right",
-  "up",
-  "down",
-  "pageUp",
-  "pageDown",
-  "home",
-  "end",
-  "capsLock",
-  "scrollLock",
-  "numLock",
-  "printScreen",
-  "pause",
-  "menu",
-] as const;
-type NamedKey = (typeof NAMED_KEYS)[number];
+/** 修飾キーそのものの、WASM の `encode_key` に渡す値。 */
+const MODIFIER_KEYS: Record<ModifierKey, WasmModifierKey> = {
+  leftShift: WasmModifierKey.LeftShift,
+  leftControl: WasmModifierKey.LeftControl,
+  leftAlt: WasmModifierKey.LeftAlt,
+  leftSuper: WasmModifierKey.LeftSuper,
+  leftHyper: WasmModifierKey.LeftHyper,
+  leftMeta: WasmModifierKey.LeftMeta,
+  rightShift: WasmModifierKey.RightShift,
+  rightControl: WasmModifierKey.RightControl,
+  rightAlt: WasmModifierKey.RightAlt,
+  rightSuper: WasmModifierKey.RightSuper,
+  rightHyper: WasmModifierKey.RightHyper,
+  rightMeta: WasmModifierKey.RightMeta,
+  isoLevel3Shift: WasmModifierKey.IsoLevel3Shift,
+  isoLevel5Shift: WasmModifierKey.IsoLevel5Shift,
+};
+
+// 値を持たないキー
+type NamedKey =
+  | "escape"
+  | "enter"
+  | "tab"
+  | "backspace"
+  | "insert"
+  | "delete"
+  | "left"
+  | "right"
+  | "up"
+  | "down"
+  | "pageUp"
+  | "pageDown"
+  | "home"
+  | "end"
+  | "capsLock"
+  | "scrollLock"
+  | "numLock"
+  | "printScreen"
+  | "pause"
+  | "menu";
+
+// 値を持たないキーの、WASM の `encode_key` に渡すキーの種類
+const NAMED_KEYS: Record<NamedKey, WasmKeyKind> = {
+  escape: WasmKeyKind.Escape,
+  enter: WasmKeyKind.Enter,
+  tab: WasmKeyKind.Tab,
+  backspace: WasmKeyKind.Backspace,
+  insert: WasmKeyKind.Insert,
+  delete: WasmKeyKind.Delete,
+  left: WasmKeyKind.Left,
+  right: WasmKeyKind.Right,
+  up: WasmKeyKind.Up,
+  down: WasmKeyKind.Down,
+  pageUp: WasmKeyKind.PageUp,
+  pageDown: WasmKeyKind.PageDown,
+  home: WasmKeyKind.Home,
+  end: WasmKeyKind.End,
+  capsLock: WasmKeyKind.CapsLock,
+  scrollLock: WasmKeyKind.ScrollLock,
+  numLock: WasmKeyKind.NumLock,
+  printScreen: WasmKeyKind.PrintScreen,
+  pause: WasmKeyKind.Pause,
+  menu: WasmKeyKind.Menu,
+};
 
 /** どのキーか（論理キー）。Rust の `coneko_term::keyboard::Key` と同じ分け方。 */
 export type Key =
@@ -472,33 +547,56 @@ export function keyEventFromDom(
   };
 }
 
-const KINDS = { press: 0, repeat: 1, release: 2 } as const;
-const FORMS = ["none", "text", "legacy", "kitty"] as const;
+const KINDS: Record<KeyEvent["kind"], WasmKeyEventKind> = {
+  press: WasmKeyEventKind.Press,
+  repeat: WasmKeyEventKind.Repeat,
+  release: WasmKeyEventKind.Release,
+};
+const FORMS: Record<WasmKeyEncoding, KeyEncoding["form"]> = {
+  [WasmKeyEncoding.None]: "none",
+  [WasmKeyEncoding.Text]: "text",
+  [WasmKeyEncoding.Legacy]: "legacy",
+  [WasmKeyEncoding.Kitty]: "kitty",
+};
 
-/** WASM の `encode_key` に渡すキーの種類と、その中の値。 */
-function keyNumbers(key: Key): [number, number] {
+/** WASM の `encode_key` に渡すキーの種類と、その中の値・テンキー・修飾キー。 */
+function keyArgs(
+  key: Key,
+): [
+  WasmKeyKind,
+  number,
+  WasmKeypadKey | undefined,
+  WasmModifierKey | undefined,
+] {
   switch (key.type) {
     case "char":
-      return [0, key.char.codePointAt(0) ?? 0];
+      return [
+        WasmKeyKind.Char,
+        key.char.codePointAt(0) ?? 0,
+        undefined,
+        undefined,
+      ];
     case "unidentified":
-      return [1, 0];
+      return [WasmKeyKind.Unidentified, 0, undefined, undefined];
     case "function":
-      return [22, key.number];
+      return [WasmKeyKind.Function, key.number, undefined, undefined];
     case "keypad":
-      return [23, KEYPAD_KEYS.indexOf(key.key)];
+      return [WasmKeyKind.Keypad, 0, KEYPAD_KEYS[key.key], undefined];
     case "modifier":
-      return [24, MODIFIER_KEYS.indexOf(key.key)];
+      return [WasmKeyKind.Modifier, 0, undefined, MODIFIER_KEYS[key.key]];
     default:
-      return [2 + NAMED_KEYS.indexOf(key.type), 0];
+      return [NAMED_KEYS[key.type], 0, undefined, undefined];
   }
 }
 
 /** WASM の `WasmTerminal` のうち、キー入力をバイト列にする入口。 */
 interface KeyEncoder {
   encode_key(
-    kind: number,
-    key: number,
+    kind: WasmKeyEventKind,
+    key: WasmKeyKind,
     value: number,
+    keypad: WasmKeypadKey | undefined,
+    modifier: WasmModifierKey | undefined,
     modifiers: number,
     shifted: number,
     baseLayout: number,
@@ -508,16 +606,17 @@ interface KeyEncoder {
 
 /** `Terminal.encodeKey` の中身。WASM の `encode_key` に数と文字列で渡し、結果を形とバイト列に分ける。 */
 export function encodeKeyWith(core: KeyEncoder, event: KeyEvent): KeyEncoding {
-  const [key, value] = keyNumbers(event.key);
   const out = core.encode_key(
     KINDS[event.kind],
-    key,
-    value,
+    ...keyArgs(event.key),
     event.modifiers & 0xff,
     event.shifted?.codePointAt(0) ?? 0,
     event.baseLayout?.codePointAt(0) ?? 0,
     event.text,
   );
   // `subarray` は、作ったばかりの小さな配列に対しては写すより 10 倍ほど遅い（バッファーを外に出すため）
-  return { form: FORMS[out[0]] ?? "none", data: out.slice(1) };
+  return {
+    form: FORMS[out[0] as WasmKeyEncoding] ?? "none",
+    data: out.slice(1),
+  };
 }
