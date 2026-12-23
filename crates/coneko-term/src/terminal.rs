@@ -44,7 +44,7 @@
 //! 端末は、画面（[`crate::screen`]）と、`src/protocols/` の下に兄弟で並ぶ機能（[`crate::protocols::keyboard`]・
 //! [`crate::protocols::mouse`]・[`crate::protocols::paste`]・[`crate::protocols::clipboard`]・[`crate::protocols::dnd`]・
 //! [`crate::protocols::file_transfer`]・[`crate::protocols::notification`]・[`crate::protocols::color`]・
-//! [`crate::protocols::shell`]・[`crate::protocols::graphics`]・[`crate::protocols::text`]・[`crate::protocols::modes`]・
+//! [`crate::protocols::prompt`]・[`crate::protocols::program_status`]・[`crate::protocols::graphics`]・[`crate::protocols::text`]・[`crate::protocols::modes`]・
 //! [`crate::protocols::report`]・[`crate::protocols::window`]・[`crate::protocols::multi_cursor`]・
 //! [`crate::protocols::editing`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、
 //! 自分の状態と実行を持ち、実行の結果（PTY へ返す返答、ホストへ知らせるもの、持ち越して書く字、端末にしてほしい
@@ -91,8 +91,18 @@ pub use input::UnhandledReply;
 
 // 使う側に見せるプロトコルのモジュール。`Terminal` の引数・戻り値と `Event` に出る型を持つ（crate の根が公開する）。
 pub use crate::protocols::{
-    clipboard, color, dnd, file_transfer, graphics, keyboard, mouse, notification, shell,
+    clipboard, color, dnd, file_transfer, graphics, keyboard, mouse, notification,
 };
+
+/// プログラムの状態の報告（OSC 7501）の型。記録の読み出しは [`Terminal::program_status`]、記録の変化は
+/// [`Event::ProgramStatus`] で知らせる。
+///
+/// 中身は `program_status` のプロトコルの型で、公開のパス（`coneko_term::shell`）を保つためにここで束ねる。
+pub mod shell {
+    pub use crate::protocols::program_status::{
+        ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange,
+    };
+}
 
 use crate::protocols::clipboard::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
@@ -107,7 +117,7 @@ use crate::protocols::graphics::{Image, PlacedImage};
 use crate::protocols::keyboard::{KeyEncoding, KeyEvent};
 use crate::protocols::mouse::{MouseButton, MouseEvent, MouseProtocol, WheelAction};
 use crate::protocols::notification::{Notification, NotificationSupport};
-use crate::protocols::shell::{ProgramStatus, ProgramStatusChange};
+use crate::protocols::program_status::{ProgramStatus, ProgramStatusChange};
 use crate::screen::Screen;
 use decode::Decoder;
 use input::Input;
@@ -395,7 +405,7 @@ impl Terminal {
     }
 }
 
-// ---- プログラムの状態（[`crate::protocols::shell`] の OSC 7501）----
+// ---- プログラムの状態（[`crate::protocols::program_status`] の OSC 7501）----
 
 impl Terminal {
     /// いま持っているプログラムの状態の記録（OSC 7501）。更新が古い順で、id は根の記録が空。

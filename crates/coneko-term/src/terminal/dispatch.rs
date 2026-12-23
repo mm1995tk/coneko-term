@@ -62,9 +62,9 @@ use crate::protocols::mouse::{self, AltScroll, ScrollDir, WheelAction};
 use crate::protocols::multi_cursor;
 use crate::protocols::notification::{self, Notifications};
 use crate::protocols::paste;
+use crate::protocols::program_status::{self, Output as ProgramStatusOutput};
+use crate::protocols::prompt::{self, Command as Prompt, PromptMark};
 use crate::protocols::report;
-use crate::protocols::shell::program_status::{self, Output as ProgramStatusOutput};
-use crate::protocols::shell::prompt::{self, Command as Prompt};
 use crate::protocols::text::text_sizing::{self, Parsed};
 use crate::protocols::text::{charsets, print, rect, sgr};
 use crate::protocols::window::{pointer_shape, title};
@@ -201,12 +201,15 @@ impl Handler for State {
 
             // 3. OSC
             // 133 は、呼ぶ側が拾うときも、シェルの入力の状態は見る（転送の前に印を記録する）。
+            // 呼ぶ側が拾わないときは、新しいシェルのプロンプト（`A`）で、プログラムの状態（OSC 7501）のうち
+            // 動いている・待っている記録を、もう古いので消す（2 つのプロトコルをつなぐのは端末）。
             Command::Prompt(c) => {
                 self.charge(work::DISPATCH + work::cells(c.data.len()));
                 prompt::apply(&mut self.shell_input, &mut self.screen, c);
-                if !forward_osc(&self.osc_handlers, &mut self.outbox, PROMPT, c.text()) {
-                    let gone = prompt::drop_stale(&mut self.program_status, c);
-                    push_program_status(&mut self.outbox, gone);
+                if !forward_osc(&self.osc_handlers, &mut self.outbox, PROMPT, c.text())
+                    && c.mark == Some(PromptMark::PromptStart)
+                {
+                    self.drop_running_program_status();
                 }
             }
             Command::Colour(c) => {

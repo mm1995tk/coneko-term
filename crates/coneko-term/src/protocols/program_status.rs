@@ -11,7 +11,8 @@
 //! 記録の寿命:
 //!
 //! - RIS は全部の記録を消す。DECSTR は消さない。
-//! - 新しいシェルのプロンプト（OSC 133 の `A`）が来ると、working・blocked・idle の記録を消す。
+//! - 新しいシェルのプロンプト（OSC 133 の `A`）が来ると、working・blocked・idle の記録を消す（OSC 133 は
+//!   別のプロトコル `prompt` のものなので、つなぐのは端末。端末が [`drop_running`] を呼ぶ）。
 //!   プロセスの終了（kitty の `launch --hold` のプログラムの終了）は端末の外のことなので、
 //!   呼ぶ側が [`Terminal::program_status_drop_running`](crate::Terminal::program_status_drop_running)
 //!   で知らせる。

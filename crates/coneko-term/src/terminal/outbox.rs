@@ -18,7 +18,7 @@
 
 use super::Event;
 use crate::protocols::dnd::DndEvent;
-use crate::protocols::shell::program_status::ProgramStatusChange;
+use crate::protocols::program_status::ProgramStatusChange;
 use crate::support::work::WorkMeter;
 
 /// 入力 1 バイトで増える、返答の残り枠のバイト数。
@@ -179,7 +179,7 @@ impl Sink<'_> {
     }
 }
 
-/// プログラムの状態の記録の変化（[`crate::protocols::shell::program_status`] が返したもの）を、イベントにして出口に入れる。
+/// プログラムの状態の記録の変化（[`crate::protocols::program_status`] が返したもの）を、イベントにして出口に入れる。
 pub(super) fn push_program_status(outbox: &mut Outbox, changes: Vec<ProgramStatusChange>) {
     for c in changes {
         outbox.push_event(Event::ProgramStatus(Box::new(c)));

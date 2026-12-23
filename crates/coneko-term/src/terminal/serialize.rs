@@ -81,7 +81,7 @@ use super::Terminal;
 use crate::protocols::editing::cursor::{self, Appearance, RestoreMotion, Shape};
 use crate::protocols::keyboard::flags::write_keyboard_push;
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
-use crate::protocols::shell::prompt::{self, PromptMark};
+use crate::protocols::prompt::{self, PromptMark};
 use crate::screen::{Attrs, CursorShape, PerScreen};
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
