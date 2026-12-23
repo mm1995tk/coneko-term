@@ -2,15 +2,14 @@
 //! 形（DECSCUSR）の読み取りと書き出し、その実行。
 //!
 //! 読み取り（`from_*`）は、構文だけで決まること（機能・省略値・行と列の順）を読む。書き出し（`write_*`）は、
-//! 画面の復元に使う。実行は、画面・文字集合（保存と復元）・モード（読むだけ）を受け取って、決まった移動先を
-//! 画面に当てる。移動先（スクロール範囲・原点モード・折り返し・画面の端）の計算は [`cursor_move`] にある。
-//! タブ位置への移動は、タブ位置を持つ画面に任せる。
+//! 画面の復元に使う。実行は、画面・文字集合（保存と復元）・モード（読むだけ）を受け取って、移動を画面の型
+//! （[`crate::screen::Motion`]。位置は 0 から数える）に読み替えて画面に渡す。移動先（スクロール範囲・原点モード・
+//! 逆方向の折り返し・画面の端）とタブ位置への移動は、画面（`Screen::move_cursor`・`Screen::step_back`）が決める。
 
 pub(in crate::terminal) use terminal_control_functions::ecma48::ControlSequence;
 
-use super::cursor_move;
 use crate::protocols::text::charsets::Charsets;
-use crate::screen::{CursorShape, Screen};
+use crate::screen::{self, CursorShape, Screen};
 use crate::terminal::Modes;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, single_intermediate, write_csi};
@@ -288,23 +287,17 @@ pub(in crate::terminal) fn cursor(
     match command {
         Command::Save | Command::SaveSco => save_cursor(screen, charsets),
         Command::Restore | Command::RestoreSco => restore_cursor(screen, charsets, modes),
-        Command::Move(m) => move_cursor(screen, modes, m.motion),
+        Command::Move(m) => screen.move_cursor(screen_motion(m.motion), modes.origin),
         Command::Style(style) => set_cursor_style(screen, style.appearance),
-        Command::Backspace => backspace(screen, modes),
+        Command::Backspace => screen.step_back(modes.reverse_wraparound),
         Command::Tab => screen.tab(),
         Command::CarriageReturn => screen.carriage_return(),
     }
 }
 
-/// 移動先の計算に貸す、画面の大きさ・スクロール範囲・原点モード。
-pub(in crate::terminal) fn limits(screen: &Screen, modes: &Modes) -> cursor_move::Limits {
-    cursor_move::Limits::of(screen, modes.origin)
-}
-
 /// カーソルを左上へ。原点モードではスクロール範囲の左上。
 pub(in crate::terminal) fn home_cursor(screen: &mut Screen, modes: &Modes) {
-    let y = limits(screen, modes).row_from_param(1);
-    screen.set_cursor(0, y);
+    screen.move_cursor(screen::Motion::Position { y: 0, x: 0 }, modes.origin);
 }
 
 /// DECSC（と 1048・1049）。カーソルと文字集合を保存する。
@@ -321,34 +314,29 @@ pub(in crate::terminal) fn restore_cursor(
 ) {
     screen.restore_cursor();
     charsets.restore();
-    if modes.origin {
-        let c = screen.cursor();
-        let y = cursor_move::restrict_to_region(c.y, limits(screen, modes));
-        screen.set_cursor(c.x, y);
-    }
+    screen.restrict_cursor_to_region(modes.origin);
 }
 
-fn move_cursor(screen: &mut Screen, modes: &Modes, motion: Motion) {
-    let c = screen.cursor();
-    let from = cursor_move::Pos { x: c.x, y: c.y };
-    if let Some(dest) = cursor_move::destination(motion, from, limits(screen, modes)) {
-        cursor_move::apply(screen, dest);
-        return;
-    }
-    // タブ位置は画面が持っているので、タブへの移動は画面に任せる
+/// 移動を画面の型にする。数はそのまま、1 から数えた位置は 0 から数える（どれも読み取りで 1 以上）。
+#[inline]
+fn screen_motion(motion: Motion) -> screen::Motion {
     let count = |n: u32| n as usize;
+    let at = |n: u32| count(n) - 1;
     match motion {
-        Motion::ForwardTab(n) => {
-            for _ in 0..count(n).min(screen.cols()) {
-                screen.tab();
-            }
-        }
-        Motion::BackwardTab(n) => {
-            for _ in 0..count(n).min(screen.cols()) {
-                screen.back_tab();
-            }
-        }
-        _ => {}
+        Motion::Up(n) => screen::Motion::Up(count(n)),
+        Motion::Down(n) => screen::Motion::Down(count(n)),
+        Motion::Forward(n) => screen::Motion::Forward(count(n)),
+        Motion::Backward(n) => screen::Motion::Backward(count(n)),
+        Motion::NextLine(n) => screen::Motion::NextLine(count(n)),
+        Motion::PrecedingLine(n) => screen::Motion::PrecedingLine(count(n)),
+        Motion::Column(n) => screen::Motion::Column(at(n)),
+        Motion::Row(n) => screen::Motion::Row(at(n)),
+        Motion::Position { row, column } => screen::Motion::Position {
+            y: at(row),
+            x: at(column),
+        },
+        Motion::ForwardTab(n) => screen::Motion::ForwardTab(count(n)),
+        Motion::BackwardTab(n) => screen::Motion::BackwardTab(count(n)),
     }
 }
 
@@ -364,26 +352,12 @@ fn set_cursor_style(screen: &mut Screen, appearance: Option<Appearance>) {
     screen.cursor_blinking = appearance.blinking;
 }
 
-/// BS。移動先は [`cursor_move::backspace_destination`] が決める。
-fn backspace(screen: &mut Screen, modes: &Modes) {
-    let c = screen.cursor();
-    let s = &*screen;
-    let to = cursor_move::backspace_destination(
-        cursor_move::Pos { x: c.x, y: c.y },
-        s.cols(),
-        s.scroll_region().0,
-        modes.reverse_wraparound,
-        || s.row(c.y - 1).is_wrapped(),
-    );
-    screen.set_cursor(to.x, to.y);
-}
-
 #[cfg(test)]
 mod tests {
-    //! カーソルの命令の読み取りと書き出しのテストと、移動先の範囲（[`limits`]）を直接見る検査。
+    //! カーソルの命令の読み取りと書き出しのテストと、移動の読み替えを端末に書いて確かめる検査。
     //! 命令のテストの入力と期待値はバイトと数のリテラルで書き、規格の定義の crate の定数を使わない。
-    //! 範囲は公開しないため、ここで確かめる。端末に命令を書いて移動先を見る検査は
-    //! `tests/terminal/cursor_moves.rs` にある。
+    //! 移動先の計算そのものは画面の側（`screen::motion`）で確かめる。端末に命令を書いて移動先を見る検査は
+    //! `tests/terminal/cursor_moves.rs` にもある。
 
     use super::*;
     use crate::terminal::decode::testing::{bytes, check_one, decode_all_splits, ps, raw_csi, Ev};
@@ -742,8 +716,6 @@ mod tests {
     fn origin_mode_huge_row_stays_in_region() {
         let mut t = term(10, 10);
         w(&mut t, "\x1b[3;6r\x1b[?6h");
-        let limits = limits(&t.state.screen, &t.state.modes);
-        assert_eq!(limits.row_from_param(usize::MAX), 5);
         w(&mut t, "\x1b[4294967295;1H");
         assert_eq!(pos(&t), (0, 5));
         w(&mut t, "\x1b[4294967295d");

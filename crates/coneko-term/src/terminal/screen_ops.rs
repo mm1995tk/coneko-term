@@ -5,21 +5,19 @@
 //! 当てる操作を並べて持つ。画面の状態そのもの（セル・カーソル・スクロール範囲・タブ位置・履歴）とその更新の
 //! 手続きは [`crate::screen`] が持つ。
 //!
-//! 位置や範囲の決め方が込み入った命令は、計算と適用を分けている。カーソルの移動先は
-//! [`cursor_move`]、消去の範囲と順序は [`erase_plan`] が、画面を借りずに決める。[`cursor`] と
-//! [`erase`] は、決まった結果を画面に当てる。
+//! 位置や範囲の決め方が込み入った命令は、命令を画面の型に読み替えて画面に渡し、決め方は画面に任せる。
+//! カーソルの移動先は `Screen::move_cursor`・`Screen::step_back`、消去の範囲と順序は `Screen::erase`、
+//! 矩形の範囲のセルは `Screen::change_attrs_in` が決める。
 //!
-//! - [`cursor`]・[`cursor_move`] が受け持つもの: カーソルの保存と復元・移動と位置指定・形・BS・HT・CR。
-//! - [`erase`]・[`erase_plan`] が受け持つもの: ED・EL・ECH。
+//! - [`cursor`] が受け持つもの: カーソルの保存と復元・移動と位置指定・形・BS・HT・CR。
+//! - [`erase`] が受け持つもの: ED・EL・ECH。
 //! - [`lines`] が受け持つもの: IND・NEL・RI・LF・VT・FF・ICH・DCH・IL・DL・スクロール・BEL・DECALN。
 //! - [`tab`] が受け持つもの: HTS・TBC。
 //! - [`multi_cursor`] が受け持つもの: kitty の multiple cursors protocol。
 //! - [`rect`] が受け持つもの: DECCARA・DECRARA・DECSACE。
 
 pub(super) mod cursor;
-pub(super) mod cursor_move;
 pub(super) mod erase;
-pub(super) mod erase_plan;
 pub(super) mod lines;
 pub(super) mod multi_cursor;
 pub(super) mod rect;

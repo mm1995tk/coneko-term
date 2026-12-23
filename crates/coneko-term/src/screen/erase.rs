@@ -1,0 +1,257 @@
+//! 行と画面の消去（[`Screen::erase`]）: 何を消すか（[`Erase`]）から、消す範囲と操作の順序を決めて、その通りに消す。
+//!
+//! 何を消すかを決める計算（[`plan`]）は、カーソルの位置と画面の大きさだけを見る純粋な関数で、画面を借りない。
+//! 決まった計画（[`Plan`]）の通りに画面を変える所（`Screen::run`）は、範囲を決めない。
+//! 消す仕事量（カーソル・背景色・画像配置・追加カーソル）は、計画の中身から決まる。
+//!
+//! 命令の書き方（ED・EL・ECH の値、省略値、定義に無い値）は知らない。定義に無い値は、呼ぶ側が何も消さない。
+
+use super::Screen;
+use crate::support::work;
+
+/// 何を消すか。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Erase {
+    /// カーソルの位置から行の終わりまで（カーソルの位置を含む）。
+    LineRight,
+    /// 行の始めからカーソルの位置まで（カーソルの位置を含む）。
+    LineLeft,
+    /// カーソルの行全体。
+    Line,
+    /// カーソルの位置から画面の終わりまで。
+    Below,
+    /// 画面の始めからカーソルの位置まで（カーソルの位置を含む）。
+    Above,
+    /// 画面全体。画面に見えている画像の配置と、追加のカーソルも消す。
+    Page,
+    /// 画面の内容（字と画像）をスクロールバックへ移してから、画面全体を消す（[`Erase::Page`] と同じ）。
+    PageToScrollback,
+    /// スクロールバックと、追加のカーソルを消す。画面は変えない。
+    Scrollback,
+    /// カーソルの位置から `n` 個のセル（カーソルも右のセルも動かさない）。
+    Chars(usize),
+}
+
+/// 1 行の中で消す桁の範囲 `x0..x1`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Span {
+    y: usize,
+    x0: usize,
+    x1: usize,
+}
+
+/// 消す内容と、その順序。上から順に行う。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Plan {
+    /// 先に、画面の内容（字と画像）をスクロールバックへ移す。
+    to_scrollback: bool,
+    /// 画面に見えている画像の配置を消す。
+    clear_placements: bool,
+    /// 追加カーソルを消す。
+    clear_extra_cursors: bool,
+    /// スクロールバックを消す。
+    clear_scrollback: bool,
+    /// カーソルの行より上の、行全体を消す行 `0..rows_before`。
+    rows_before: usize,
+    /// カーソルの行の中で消す範囲。
+    span: Option<Span>,
+    /// カーソルの行より下の、行全体を消す行 `rows_after..rows`（空なら `rows_after == rows`）。
+    rows_after: usize,
+    /// 画面の行数。
+    rows: usize,
+    /// 画面の桁数。
+    cols: usize,
+}
+
+/// カーソルの位置（0 始まり）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cursor {
+    x: usize,
+    y: usize,
+}
+
+/// 画面の大きさ。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Size {
+    rows: usize,
+    cols: usize,
+}
+
+fn nothing(size: Size) -> Plan {
+    Plan {
+        rows: size.rows,
+        cols: size.cols,
+        rows_after: size.rows,
+        ..Plan::default()
+    }
+}
+
+/// カーソルの行の中の `x0..x1` だけを消す計画。
+fn in_line(at: Cursor, x0: usize, x1: usize, size: Size) -> Plan {
+    Plan {
+        span: Some(Span { y: at.y, x0, x1 }),
+        ..nothing(size)
+    }
+}
+
+/// 消す計画。
+fn plan(erase: Erase, at: Cursor, size: Size) -> Plan {
+    let base = nothing(size);
+    match erase {
+        Erase::LineRight => in_line(at, at.x, size.cols, size),
+        Erase::LineLeft => in_line(at, 0, at.x + 1, size),
+        Erase::Line => in_line(at, 0, size.cols, size),
+        Erase::Chars(n) => in_line(at, at.x, at.x.saturating_add(n), size),
+        Erase::Below => Plan {
+            span: Some(Span {
+                y: at.y,
+                x0: at.x,
+                x1: size.cols,
+            }),
+            rows_after: at.y + 1,
+            ..base
+        },
+        Erase::Above => Plan {
+            rows_before: at.y,
+            span: Some(Span {
+                y: at.y,
+                x0: 0,
+                x1: at.x + 1,
+            }),
+            ..base
+        },
+        Erase::Page | Erase::PageToScrollback => Plan {
+            to_scrollback: erase == Erase::PageToScrollback,
+            clear_placements: true,
+            clear_extra_cursors: true,
+            rows_before: size.rows,
+            ..base
+        },
+        Erase::Scrollback => Plan {
+            clear_extra_cursors: true,
+            clear_scrollback: true,
+            ..base
+        },
+    }
+}
+
+impl Screen {
+    /// 消す。背景色は `pen` のものを使う。追加のカーソルを消すときは、消す数を仕事量に数える。
+    pub(crate) fn erase(&mut self, erase: Erase) {
+        let c = self.cursor();
+        let at = Cursor { x: c.x, y: c.y };
+        let size = Size {
+            rows: self.rows(),
+            cols: self.cols(),
+        };
+        self.run(&plan(erase, at, size));
+    }
+
+    /// 計画の通りに消す。`to_scrollback` を先に、`clear_placements` はその後に行う（画像もスクロールバックへ
+    /// 移るため）。
+    fn run(&mut self, plan: &Plan) {
+        if plan.clear_extra_cursors {
+            self.charge(work::cells(self.extra_cursors.len()));
+            self.extra_cursors.clear();
+        }
+        if plan.to_scrollback {
+            self.move_to_scrollback();
+        }
+        if plan.clear_placements {
+            self.clear_visible_placements();
+        }
+        if plan.clear_scrollback {
+            self.clear_scrollback();
+        }
+        for y in 0..plan.rows_before {
+            self.erase_cells(y, 0, plan.cols);
+        }
+        if let Some(s) = plan.span {
+            self.erase_cells(s.y, s.x0, s.x1);
+        }
+        for y in plan.rows_after..plan.rows {
+            self.erase_cells(y, 0, plan.cols);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: Size = Size { rows: 5, cols: 10 };
+    const AT: Cursor = Cursor { x: 3, y: 2 };
+
+    fn span(y: usize, x0: usize, x1: usize) -> Option<Span> {
+        Some(Span { y, x0, x1 })
+    }
+
+    #[test]
+    fn line_ranges_include_the_cursor_cell() {
+        assert_eq!(plan(Erase::LineRight, AT, SIZE).span, span(2, 3, 10));
+        assert_eq!(plan(Erase::LineLeft, AT, SIZE).span, span(2, 0, 4));
+        assert_eq!(plan(Erase::Line, AT, SIZE).span, span(2, 0, 10));
+    }
+
+    #[test]
+    fn line_erase_touches_only_the_line() {
+        let p = plan(Erase::Line, AT, SIZE);
+        assert_eq!((p.rows_before, p.rows_after), (0, SIZE.rows));
+        assert!(!p.clear_placements && !p.clear_extra_cursors && !p.clear_scrollback);
+    }
+
+    /// 字の数で消す範囲は、カーソルの位置から数え、あふれない（画面の端で切るのは行の側）。
+    #[test]
+    fn chars_start_at_the_cursor_and_touch_only_the_line() {
+        let p = plan(Erase::Chars(4), AT, SIZE);
+        assert_eq!(
+            p,
+            Plan {
+                span: span(2, 3, 7),
+                ..nothing(SIZE)
+            }
+        );
+        assert_eq!(
+            plan(Erase::Chars(usize::MAX), AT, SIZE).span,
+            span(2, 3, usize::MAX)
+        );
+    }
+
+    #[test]
+    fn page_to_end_and_from_start_split_at_the_cursor_row() {
+        let p = plan(Erase::Below, AT, SIZE);
+        assert_eq!(
+            (p.rows_before, p.span, p.rows_after),
+            (0, span(2, 3, 10), 3)
+        );
+        let p = plan(Erase::Above, AT, SIZE);
+        assert_eq!(
+            (p.rows_before, p.span, p.rows_after),
+            (2, span(2, 0, 4), SIZE.rows)
+        );
+    }
+
+    #[test]
+    fn page_to_end_on_the_last_row_has_no_rows_after() {
+        let p = plan(Erase::Below, Cursor { x: 0, y: 4 }, SIZE);
+        assert_eq!(p.rows_after, 5);
+    }
+
+    #[test]
+    fn whole_page_clears_images_and_cursors_and_22_moves_history_first() {
+        let p = plan(Erase::Page, AT, SIZE);
+        assert!(p.clear_placements && p.clear_extra_cursors);
+        assert!(!p.to_scrollback && !p.clear_scrollback);
+        assert_eq!((p.rows_before, p.span), (5, None));
+        let p = plan(Erase::PageToScrollback, AT, SIZE);
+        assert!(p.to_scrollback && p.clear_placements && p.clear_extra_cursors);
+    }
+
+    #[test]
+    fn saved_lines_clears_only_history_and_cursors() {
+        let p = plan(Erase::Scrollback, AT, SIZE);
+        assert!(p.clear_scrollback && p.clear_extra_cursors);
+        assert!(!p.clear_placements && !p.to_scrollback);
+        assert_eq!((p.rows_before, p.span, p.rows_after), (0, None, SIZE.rows));
+    }
+}
