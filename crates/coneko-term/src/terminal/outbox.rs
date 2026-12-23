@@ -12,8 +12,14 @@
 //! [`Outbox::take_output`] と [`Outbox::take_events`] だけ。枠を満たす操作も、溜まったものを捨てる
 //! 操作も作らない。これで、RIS と [`super::Terminal::reset`] が枠を補充せず、溜まった出力とイベントを
 //! 残すことを、型の上で守る。
+//!
+//! 出口と仕事量をいっしょに借りる [`Sink`]（返事を出す操作が受け取る）と、各機能が返した出力を
+//! イベントにして出口に入れる関数（プログラムの状態・drag and drop・呼ぶ側が拾う OSC）もここに置く。
 
 use super::Event;
+use crate::protocols::dnd::DndEvent;
+use crate::protocols::shell::program_status::ProgramStatusChange;
+use crate::support::work::WorkMeter;
 
 /// 入力 1 バイトで増える、返答の残り枠のバイト数。
 pub(super) const REPLY_BUDGET_PER_BYTE: usize = 16;
@@ -129,6 +135,75 @@ impl Outbox {
     pub(super) fn exhaust_reply_budget(&mut self) {
         self.budget.left = 0;
     }
+}
+
+/// 出口と仕事量を借りたもの。返事を出す操作が受け取る。返事は、捨てるときも作った長さを仕事量に数える
+/// ので、2 つを一緒に借りる。
+pub(super) struct Sink<'a> {
+    pub(super) outbox: &'a mut Outbox,
+    pub(super) work: &'a mut WorkMeter,
+}
+
+/// 端末の状態（`State`）の出口と仕事量だけを借りて [`Sink`] にする。マクロなのは、ほかの項目と同時に借りるため
+/// （メソッドにすると `State` 全体を借りてしまう）。
+macro_rules! sink {
+    ($state:expr) => {
+        $crate::terminal::outbox::Sink {
+            outbox: &mut $state.outbox,
+            work: &mut $state.work,
+        }
+    };
+}
+pub(super) use sink;
+
+impl Sink<'_> {
+    /// 入力への返事（自動応答）を出口に入れる（[`Outbox::reply`]）。返答の残り枠に足りなければ、
+    /// その返事は丸ごと捨てる。捨てる返事も、作った長さを仕事量に数える。呼ぶ側が起こした出力
+    /// （キー・マウス・フォーカス・アプリケーションが答えるデータ）は、[`Outbox::send`] で入れる。
+    pub(super) fn reply_bytes(&mut self, bytes: &[u8]) {
+        let len = self.outbox.reply(bytes);
+        self.work.charge(len);
+    }
+
+    /// 入力への返事（自動応答）を、出口の末尾へ `write` に直接書かせて入れる
+    /// （[`Outbox::reply_with`]）。各機能の書き出し関数（`write_*`。`&mut Vec<u8>` に書くもの）をそのまま
+    /// 渡せる。枠に足りなければ書いた分を捨て、捨てても書いた長さを仕事量に数える。
+    pub(super) fn reply_with(&mut self, write: impl FnOnce(&mut Vec<u8>)) {
+        let len = self.outbox.reply_with(write);
+        self.work.charge(len);
+    }
+
+    /// イベントを入れる。
+    pub(super) fn push_event(&mut self, event: Event) {
+        self.outbox.push_event(event);
+    }
+}
+
+/// プログラムの状態の記録の変化（[`crate::protocols::shell::program_status`] が返したもの）を、イベントにして出口に入れる。
+pub(super) fn push_program_status(outbox: &mut Outbox, changes: Vec<ProgramStatusChange>) {
+    for c in changes {
+        outbox.push_event(Event::ProgramStatus(Box::new(c)));
+    }
+}
+
+/// drag and drop（OSC 72）の状態が返したイベントを、イベントの列へ入れる。PTY からの入力のあとと、リセットのあとに呼ぶ。
+pub(super) fn push_dnd_events(outbox: &mut Outbox, events: Vec<DndEvent>) {
+    for ev in events {
+        outbox.push_event(Event::Dnd(Box::new(ev)));
+    }
+}
+
+/// 呼ぶ側が OSC の番号 `ident` を登録していれば（`register_osc`）、`text`（最初の `;` の後ろ）を
+/// [`Event::Osc`] にして出し、真を返す。
+pub(super) fn forward_osc(handlers: &[u32], outbox: &mut Outbox, ident: u32, text: &[u8]) -> bool {
+    if !handlers.contains(&ident) {
+        return false;
+    }
+    outbox.push_event(Event::Osc {
+        ident,
+        data: text.to_vec(),
+    });
+    true
 }
 
 #[cfg(test)]

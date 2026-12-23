@@ -57,7 +57,7 @@ mod osc5522;
 
 use std::borrow::Cow;
 
-use terminal_control_functions::kitty::clipboard::METADATA_END;
+use terminal_control_functions::kitty::clipboard::{METADATA_END, MIN_WRITE_CAPACITY};
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
 
@@ -68,9 +68,9 @@ use crate::support::work::{self, WorkMeter};
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 
-/// 1 つの書き込みの大きさの上限（バイト）。OSC 52 と OSC 5522 で同じ。仕様（OSC 5522）は 64 MB 以上を
-/// 受けることを求める。
-const MAX_WRITE_BYTES: usize = 64 * 1024 * 1024;
+/// 1 つの書き込みの大きさの上限（バイト）。OSC 52 と OSC 5522 で同じ。仕様（OSC 5522）が受けることを求める
+/// 下限（[`MIN_WRITE_CAPACITY`]）ちょうどにする。
+const MAX_WRITE_BYTES: usize = MIN_WRITE_CAPACITY;
 
 /// どちらのクリップボードか。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -184,7 +184,7 @@ pub(crate) enum Request<'a> {
 /// OSC の中身をクリップボードの命令にする。Ps（最初の `;` の前）がちょうど `52` か `5522` でなければ `None`
 /// （`0052` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::request`] が `None`）。
 #[inline]
-pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
     let function = match XtermOsc::try_from(number) {
         Ok(XtermOsc::ManipulateSelectionData) => Function::Selection,
@@ -196,7 +196,7 @@ pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>
     Some(Command {
         function,
         data,
-        terminator: Terminator::from_bell(bell_terminated),
+        terminator,
     })
 }
 
@@ -453,13 +453,13 @@ mod tests {
 
     #[test]
     fn numbers() {
-        let c = from_osc(b"52;c;?", true).unwrap();
+        let c = from_osc(b"52;c;?", Terminator::Bel).unwrap();
         assert_eq!(c.function(), Function::Selection);
         assert_eq!(c.number(), 52);
         assert_eq!(c.text(), b"c;?");
         assert_eq!(c.data(), b"52;c;?");
         assert_eq!(c.terminator(), Terminator::Bel);
-        let c = from_osc(b"5522;type=read", false).unwrap();
+        let c = from_osc(b"5522;type=read", Terminator::St).unwrap();
         assert_eq!(c.function(), Function::Kitty);
         assert_eq!(c.number(), 5522);
         assert_eq!(c.terminator(), Terminator::St);
@@ -471,11 +471,11 @@ mod tests {
             b"",
             b"x",
         ] {
-            assert_eq!(from_osc(other, false), None, "{other:?}");
+            assert_eq!(from_osc(other, Terminator::St), None, "{other:?}");
         }
         // `;` が無ければ、命令ではあるが中身は読まない
-        assert_eq!(from_osc(b"52", false).unwrap().request(), None);
-        assert_eq!(from_osc(b"5522", false).unwrap().request(), None);
+        assert_eq!(from_osc(b"52", Terminator::St).unwrap().request(), None);
+        assert_eq!(from_osc(b"5522", Terminator::St).unwrap().request(), None);
     }
 
     /// クリップボードの命令を続けて送る。
@@ -484,8 +484,9 @@ mod tests {
     fn clipboard_osc_is_typed() {
         let kinds = read_osc(
             b"\x1b]52;c;?\x07\x1b]5522;type=read;Lg==\x1b\\\x1b]052;c;?\x07\x1b]5522\x07",
-            |d, bell| {
-                from_osc(d, bell).map(|c| (c.data().to_vec(), c.terminator() == Terminator::Bel))
+            |d, terminator| {
+                from_osc(d, terminator)
+                    .map(|c| (c.data().to_vec(), c.terminator() == Terminator::Bel))
             },
         );
         assert_eq!(

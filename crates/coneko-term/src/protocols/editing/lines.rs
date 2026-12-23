@@ -1,5 +1,5 @@
 //! 行送り（IND・NEL・RI と LF・VT・FF）・挿入と削除（ICH・DCH・IL・DL）・スクロール（SU・SD・DECSTBM と
-//! kitty の unscroll）の命令の読み取りと書き出し、その実行と、DECALN の実行。
+//! kitty の unscroll）・DECALN の命令の読み取りと書き出し、その実行。
 //!
 //! 読み取りは、構文だけで決まること（機能・数と範囲の省略値）を読む。値の定義は `terminal-control-functions` の
 //! ECMA-48・DEC・kitty のものを使う。行送りの命令は、モードを参照せずに読む。
@@ -279,8 +279,26 @@ fn set_scroll_region(screen: &mut Screen, origin: bool, region: Region) {
     }
 }
 
-/// DECALN。
-pub(super) fn alignment_test(screen: &mut Screen) {
+/// DECALN（SCREEN ALIGNMENT PATTERN、`ESC # 8`）。画面を `E` で埋める（画面の位置合わせの試験）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlignmentTest;
+
+/// ESC シーケンスを DECALN にする。そうでなければ `None`。
+#[inline]
+pub(crate) fn alignment_test_from_esc(
+    intermediates: &[u8],
+    final_byte: u8,
+) -> Option<AlignmentTest> {
+    match intermediates {
+        &[dec::HashFinal::INTERMEDIATE] => match dec::HashFinal::try_from(final_byte).ok()? {
+            dec::HashFinal::Decaln => Some(AlignmentTest),
+        },
+        _ => None,
+    }
+}
+
+/// DECALN の実行。
+pub(super) fn alignment_test(screen: &mut Screen, _: AlignmentTest) {
     screen.fill_with('E');
 }
 
@@ -343,6 +361,19 @@ mod tests {
                 Some(I::LineFeed(Control::Ff)),
             ]
         );
+    }
+
+    /// DECALN（`ESC # 8`）だけを読む。同じ `#` の別の終端バイトと、`#` の無い `ESC 8`（DECRC）は受けない。
+    #[test]
+    fn alignment_test_is_read() {
+        let got = read_each(b"\x1b#8\x1b#3\x1b8", |s| match s {
+            Sequence::Esc {
+                intermediates,
+                final_byte,
+            } => alignment_test_from_esc(intermediates, final_byte),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(got, [Some(AlignmentTest), None, None]);
     }
 
     /// 改行の書き出しで CR と LF を区別する。

@@ -186,7 +186,7 @@ impl<'a> Command<'a> {
 /// OSC の中身を色の命令にする。Ps（最初の `;` の前）がちょうど `4`・`10`・`11`・`12`・`104`・`110`・
 /// `111`・`112`・`21` でなければ `None`（`0004` などは扱わない）。
 #[inline]
-pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>> {
+pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let number = crate::vt::osc::number(crate::vt::osc::split(data).0)?;
     let function = match XtermOsc::try_from(number) {
         Ok(XtermOsc::ChangeColourNumber) => Function::Palette,
@@ -205,7 +205,7 @@ pub(crate) fn from_osc(data: &[u8], bell_terminated: bool) -> Option<Command<'_>
     Some(Command {
         function,
         data,
-        terminator: Terminator::from_bell(bell_terminated),
+        terminator,
     })
 }
 
@@ -659,13 +659,16 @@ mod tests {
             (b"112;x", Function::ResetDynamic(Dynamic::Cursor), 112),
             (b"21;foreground=?", Function::Control, 21),
         ] {
-            let c = from_osc(data, false).expect("色の OSC");
+            let c = from_osc(data, Terminator::St).expect("色の OSC");
             assert_eq!(c.function(), function, "{data:?}");
             assert_eq!(c.number(), number, "{data:?}");
             assert_eq!(c.data(), data);
             assert_eq!(c.terminator(), Terminator::St);
         }
-        assert_eq!(from_osc(b"4", true).unwrap().terminator(), Terminator::Bel);
+        assert_eq!(
+            from_osc(b"4", Terminator::Bel).unwrap().terminator(),
+            Terminator::Bel
+        );
     }
 
     #[test]
@@ -685,13 +688,13 @@ mod tests {
             b";4",
             b"",
         ] {
-            assert!(from_osc(data, true).is_none(), "{data:?}");
+            assert!(from_osc(data, Terminator::Bel).is_none(), "{data:?}");
         }
     }
 
     #[test]
     fn text_is_after_the_first_separator() {
-        let text = |data: &'static [u8]| from_osc(data, true).unwrap().text();
+        let text = |data: &'static [u8]| from_osc(data, Terminator::Bel).unwrap().text();
         assert_eq!(text(b"4;1;?"), b"1;?");
         assert_eq!(text(b"104;"), b"");
         assert_eq!(text(b"104"), b"");
@@ -705,8 +708,8 @@ mod tests {
             Some((function, data.to_vec(), bell, format!("{requests:?}")))
         };
         let read = |bytes: &[u8]| {
-            read_osc(bytes, |d, bell| {
-                from_osc(d, bell).map(|c| {
+            read_osc(bytes, |d, terminator| {
+                from_osc(d, terminator).map(|c| {
                     let requests = format!("{:?}", c.requests().collect::<Vec<_>>());
                     (
                         c.function(),
@@ -767,7 +770,7 @@ mod tests {
     #[test]
     fn other_colour_like_osc_stay_raw() {
         for data in [&b"0004;1;?"[..], b"04;?", b"4?", b"0104", b"13;?"] {
-            assert!(from_osc(data, true).is_none(), "{data:?}");
+            assert!(from_osc(data, Terminator::Bel).is_none(), "{data:?}");
         }
     }
 
@@ -803,8 +806,8 @@ mod tests {
                 target: read,
                 colour: [0x12, 0x34, 0xab],
             };
-            let read = read_osc(&b, |d, bell| {
-                let c = from_osc(d, bell).expect("色の命令");
+            let read = read_osc(&b, |d, terminator| {
+                let c = from_osc(d, terminator).expect("色の命令");
                 assert_eq!(c.requests().collect::<Vec<_>>(), [request]);
             });
             assert_eq!(read.len(), 1);
@@ -815,14 +818,18 @@ mod tests {
     #[test]
     fn apply_yields_replies_in_order() {
         let mut colours = ColorState::default();
-        let command = from_osc(b"10;?;rgb:01/02/03", true).unwrap();
+        let command = from_osc(b"10;?;rgb:01/02/03", Terminator::Bel).unwrap();
         let replies: Vec<Vec<u8>> = apply(&mut colours, command)
             .map(|r| bytes(|o| r.write(o)))
             .collect();
         assert_eq!(replies, [b"\x1b]10;rgb:ffff/ffff/ffff\x07".to_vec()]);
         assert_eq!(colours.colors().background, [1, 2, 3]);
 
-        let command = from_osc(b"21;background=?;background=#0a0b0c;background=?", false).unwrap();
+        let command = from_osc(
+            b"21;background=?;background=#0a0b0c;background=?",
+            Terminator::St,
+        )
+        .unwrap();
         let replies: Vec<Vec<u8>> = apply(&mut colours, command)
             .map(|r| bytes(|o| r.write(o)))
             .collect();
@@ -836,7 +843,7 @@ mod tests {
     #[test]
     fn apply_commits_even_when_dropped_early() {
         let mut colours = ColorState::default();
-        let command = from_osc(b"4;1;?;1;rgb:01/02/03", true).unwrap();
+        let command = from_osc(b"4;1;?;1;rgb:01/02/03", Terminator::Bel).unwrap();
         drop(apply(&mut colours, command));
         assert_eq!(colours.colors().palette[1], [1, 2, 3]);
         assert!(colours.take_changed().palette);

@@ -27,7 +27,8 @@ pub(crate) fn number(ps: &[u8]) -> Option<u32> {
     Some(n)
 }
 
-/// OSC の終わり。返答も、頼みと同じ終わりで出す。
+/// OSC の終わり。パーサー（[`super::parser`]）が読んだ終わりの字を、そのまま各機能の読み取りへ渡す。
+/// 返答も、頼みと同じ終わりで出す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Terminator {
     /// BEL（xterm の慣習）。
@@ -37,16 +38,6 @@ pub enum Terminator {
 }
 
 impl Terminator {
-    /// パーサーの「BEL で終わったか」から。
-    #[inline]
-    pub(crate) fn from_bell(bell_terminated: bool) -> Terminator {
-        if bell_terminated {
-            Terminator::Bel
-        } else {
-            Terminator::St
-        }
-    }
-
     /// 終わりの字を `out` の後ろに書く。
     pub(crate) fn write(self, out: &mut Vec<u8>) {
         match self {
