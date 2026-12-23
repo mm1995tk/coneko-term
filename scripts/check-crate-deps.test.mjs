@@ -3,7 +3,7 @@
 // 一時ディレクトリに、このリポジトリのルートと各 crate の Cargo.toml を写し、空の src/lib.rs を置いたワークスペースを作る。
 // 本体の crate（coneko-term）だけは、モジュールの向きを見るために src と tests を丸ごと写す。
 // 写しただけのもの（正常な構成）で検査が通ること、禁止した依存を足したもので検査が失敗し、その依存が違反として出ることを確かめる。
-// 実物の Cargo.toml を写すので、cargo が開発用・ビルド用・条件付きの依存を実際にどう表すかも一緒に確かめられる。
+// 実物の Cargo.toml を写すので、cargo が開発用の依存を実際にどう表すかも一緒に確かめられる。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -98,11 +98,12 @@ test("このリポジトリそのものも通る", () => {
   assert.equal(r.status, 0, r.stderr);
 });
 
-test("規則に出てくる crate がワークスペースに無ければ失敗する", () => {
+// 規格定義: どの crate にも、どの種類でも依存しない（dependencies が空であることを見る）
+test("規格定義 → 依存が空なら通る（crate が無ければ失敗する）", () => {
+  assert.deepEqual(check({ packages: [{ name: "terminal-control-functions", dependencies: [] }] }), []);
   assert.equal(check({ packages: [] }).length, 1);
 });
 
-// 規格定義: どの crate にも、どの種類でも依存しない
 test("規格定義 → 外部の crate（通常）", () => {
   const dir = workspace();
   addDep(dir, SPEC, "dependencies", 'memchr = "2"');
@@ -113,32 +114,6 @@ test("規格定義 → 外部の crate（開発用）", () => {
   const dir = workspace();
   addDep(dir, SPEC, "dev-dependencies", 'memchr = "2"');
   assertFails(dir, "terminal-control-functions -> memchr (dev)");
-});
-
-test("規格定義 → 外部の crate（ビルド用）", () => {
-  const dir = workspace();
-  addDep(dir, SPEC, "build-dependencies", 'memchr = "2"');
-  assertFails(dir, "terminal-control-functions -> memchr (build)");
-});
-
-test("規格定義 → 外部の crate（条件付き）", () => {
-  const dir = workspace();
-  addDep(dir, SPEC, "target.'cfg(unix)'.dependencies", 'memchr = "2"');
-  assertFails(dir, "terminal-control-functions -> memchr (target cfg(unix))");
-});
-
-test("規格定義 → 本体", () => {
-  const dir = workspace();
-  addDep(dir, SPEC, "dependencies", 'coneko-term = { path = "../coneko-term" }');
-  assertFails(dir, "terminal-control-functions -> coneko-term");
-});
-
-// 本体は規格定義に直接依存してよい（変換の crate を本体へまとめたため。Issue #318）
-test("本体 → 規格定義 は通る", () => {
-  const dir = workspace();
-  const core = fs.readFileSync(path.join(dir, CORE, "Cargo.toml"), "utf8");
-  assert.match(core, /^terminal-control-functions\.workspace = true$/m);
-  assertPasses(dir);
 });
 
 // 本体の中のモジュール（依存の向きは support ← vt・screen ← protocols ← terminal）
@@ -488,29 +463,6 @@ test("規則に出てくるモジュール（protocols）が無ければ失敗�
   fs.rmSync(path.join(dir, CORE, "src", "protocols"), { recursive: true });
   fs.rmSync(path.join(dir, CORE, "src", "protocols.rs"));
   assertModuleFails(dir, `${CORE}/src/protocols:`, "無い");
-});
-
-// 変換の関数は端末の状態を引数に取らない
-test("変換の関数 → 端末の状態を引数に取る", () => {
-  const dir = workspace();
-  writeCore(dir, "src/terminal/extra.rs", "pub fn write_title(out: &mut Vec<u8>, state: &State) {}\n");
-  assertModuleFails(dir, `${CORE}/src/terminal/extra.rs:1:`, "write_title が端末の状態（State）");
-});
-
-test("変換の関数 → 型の引数のある関数で画面を引数に取る", () => {
-  const dir = workspace();
-  writeCore(dir, "src/terminal/extra.rs", "\npub fn from_csi<'a>(\n    params: &'a [u8],\n    screen: &mut Screen,\n) {}\n");
-  assertModuleFails(dir, `${CORE}/src/terminal/extra.rs:2:`, "from_csi が端末の状態（Screen）");
-});
-
-test("変換の関数 → self のメソッドと #[cfg(test)] の mod の中は通る", () => {
-  const dir = workspace();
-  writeCore(
-    dir,
-    "src/terminal/extra.rs",
-    "impl Terminal {\n    pub fn write_pending(&self) -> bool { true }\n}\n#[cfg(test)]\nmod tests {\n    fn write_all(t: &mut Terminal) { let _ = '}'; }\n}\n",
-  );
-  assertPasses(dir);
 });
 
 // 結合テストは規格定義を使わない

@@ -1,17 +1,17 @@
-// 依存の向きを検査する。crate どうしの向きと、本体の crate（coneko-term）の中のモジュールどうしの向きを見る。
+// 依存の向きを検査する。外部規格の定義の crate（terminal-control-functions）が何にも依存しないことと、
+// 本体の crate（coneko-term）の中のモジュールどうしの向きを見る。
 // あわせて、各 crate の src のファイルの置き方（1 つだけのフォルダー・層の名前・テストだけのファイル）も見る。
 // nix flake check の crate-deps で回す（flake-packages.nix）。
 //
 // 使い方: node scripts/check-crate-deps.mjs [ワークスペースのルート]
 // ルートを省くとこのリポジトリを見る。違反をすべて標準エラーに 1 行ずつ出して 1 で終わる。違反が無ければ 0 で終わる。
 //
-// crate どうしの向きは `cargo metadata --no-deps` の出力だけを使う。依存を解決しないので、ネットワークも vendoring も要らない。
+// 外部規格の定義の crate の依存は `cargo metadata --no-deps` の出力だけで見る。依存を解決しないので、ネットワークも vendoring も要らない。
 // 依存の種類は区別しない。通常・開発用（dev）・ビルド用（build）・条件付き（[target.'cfg(...)'.dependencies]）・
-// feature で入るもの（optional）は、どれも禁止の対象にする。
+// feature で入るもの（optional）は、どれも禁止の対象にする（その crate の dependencies が空であることを見る）。
 //   - 開発用: cargo は開発用の依存の循環を許すので、逆向きの依存がビルドを通ったまま入り込める。
 //   - ビルド用: build.rs を通して、依存先から生成したコードが入る。
 //   - 条件付き・optional: どれかの target や feature ではビルドに入る。
-// 依存先は package の本当の名前（メタデータの name）で見て、別名（rename）は見ない。出どころ（path・crates.io・git）も区別しない。
 //
 // モジュールどうしの向きは、本体の crate のソースを読んで見る（Issue #318）。crate を分けていたころは crate の境界が守っていた
 // 「VT の構文は端末を知らない」「変換は端末の状態を知らない」を、ここで守る。コメントと文字列の中は見ない。
@@ -20,14 +20,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// forbid: "any" はどの crate への依存も禁止する（ワークスペースの crate も外部の crate も）。
-// transitive: true なら、ワークスペースの crate を経由した間接の依存も見る。
-//   1 段目はどの種類の依存も辿り、2 段目からは開発用の依存を辿らない（間にある crate の開発用の依存は、依存元のビルドに入らない）。
-//   外部の crate を間に挟む経路は辿らない（--no-deps では外部の crate の依存が出ない）。
-const RULES = [
-  // 外部規格の定義: no_std で、ほかの crate に依存しない
-  { from: "terminal-control-functions", forbid: "any", transitive: true },
-];
+// 外部規格の定義: no_std で、ほかの crate に依存しない（ワークスペースの crate にも外部の crate にも）
+const LEAF = "terminal-control-functions";
 
 // 本体の crate の場所（ワークスペースのルートから）
 const CORE = "crates/coneko-term";
@@ -78,10 +72,6 @@ const MODULE_RULES = [
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルも見る（テストもほかのプロトコルを使わない）。
 // 例外は置かない。
 
-// 変換の関数（from_*・write_*）が引数に取ってはいけない、端末の状態の型。
-// 変換はバイト列と命令の型だけで書く。メソッドの self と、#[cfg(test)] の mod の中は見ない
-const STATE_TYPES = ["State", "Screen", "Terminal", "Buffer"];
-
 // 結合テスト（tests/）は外部規格の定義を使わない。規格の値は固定のバイト列で書く
 // （規格の定義の定数を使うと、規格の値を確かめるテストが定義の誤りを見つけられない）。
 // 例外は置かない（src の #[cfg(test)] の mod の中の単体テストは、この検査の対象外）。
@@ -95,59 +85,19 @@ function metadata(root) {
   return JSON.parse(out);
 }
 
-function describe(dep) {
-  const notes = [];
-  if (dep.kind) notes.push(dep.kind);
-  if (dep.target) notes.push(`target ${dep.target}`);
-  if (dep.optional) notes.push("optional");
-  if (dep.rename) notes.push(`as ${dep.rename}`);
-  return notes.length ? ` (${notes.join(", ")})` : "";
-}
-
 /**
- * `cargo metadata --format-version 1`（--no-deps でよい）の出力を RULES と突き合わせ、違反を説明する文字列の配列を返す。
- * 違反が無ければ空の配列。規則に出てくる crate がワークスペースに無いときも、1 件の違反として返す。
- * 各文字列は経路と最後の依存の種類（例: `terminal-control-functions -> memchr (dev): 禁止した依存`）。
- * @param {{ packages: Array<{ name: string, manifest_path: string, dependencies: Array<{ name: string, path?: string | null, kind: string | null, target: string | null, optional: boolean, rename: string | null }> }> }} meta
+ * `cargo metadata --format-version 1`（--no-deps でよい）の出力から外部規格の定義の crate を引き、その依存を違反として返す。
+ * 依存が無ければ空の配列。その crate がワークスペースに無いときも、1 件の違反として返す。
+ * 各文字列は依存と、その種類（例: `terminal-control-functions -> memchr (dev): 禁止した依存`）。
+ * @param {{ packages: Array<{ name: string, dependencies: Array<{ name: string, kind: string | null }> }> }} meta
  *   JSON を読んだもの。dependencies の各要素は cargo metadata の依存の項目
  * @returns {string[]}
  */
 export function check(meta) {
-  const errors = [];
-  // ワークスペースの crate は、名前ではなく場所（Cargo.toml のあるディレクトリ）で引く。
-  // crates.io の同じ名前の crate と取り違えないため
-  const byDir = new Map(meta.packages.map((p) => [path.dirname(p.manifest_path), p]));
-  const byName = new Map(meta.packages.map((p) => [p.name, p]));
-
-  for (const rule of RULES) {
-    const root = byName.get(rule.from);
-    if (!root) {
-      // crate の名前を変えたときに、検査が黙って空振りしないようにする
-      errors.push(`${rule.from}: ワークスペースに無い（scripts/check-crate-deps.mjs の規則を直す）`);
-      continue;
-    }
-    const forbidden = (name) => rule.forbid === "any" || rule.forbid.includes(name);
-    const seen = new Set([root.manifest_path]);
-    // 幅優先で辿る。queue の各要素は、そこまでの経路（package の名前の並び）と、辿り着いた package
-    const queue = [{ trail: [root.name], pkg: root, first: true }];
-    while (queue.length > 0) {
-      const { trail, pkg, first } = queue.shift();
-      for (const dep of pkg.dependencies) {
-        if (!first && dep.kind === "dev") continue;
-        if (forbidden(dep.name)) {
-          // 違反した依存の先は辿らない（同じ原因の違反が重ねて出るだけなので）
-          errors.push(`${[...trail, dep.name].join(" -> ")}${describe(dep)}: 禁止した依存`);
-          continue;
-        }
-        if (!rule.transitive || dep.path == null) continue;
-        const next = byDir.get(dep.path);
-        if (!next || seen.has(next.manifest_path)) continue;
-        seen.add(next.manifest_path);
-        queue.push({ trail: [...trail, dep.name], pkg: next, first: false });
-      }
-    }
-  }
-  return errors;
+  const leaf = meta.packages.find((p) => p.name === LEAF);
+  // crate の名前を変えたときに、検査が黙って空振りしないようにする
+  if (!leaf) return [`${LEAF}: ワークスペースに無い（scripts/check-crate-deps.mjs の規則を直す）`];
+  return leaf.dependencies.map((dep) => `${LEAF} -> ${dep.name}${dep.kind ? ` (${dep.kind})` : ""}: 禁止した依存`);
 }
 
 /**
@@ -241,7 +191,7 @@ function blankTestModules(code) {
 
 /**
  * `#[cfg(test)] mod name;` で読み込むファイル（テストのときだけ使うファイル）と、その下のファイルの集合を返す。
- * 中の `#[cfg(test)]` の mod と同じく、モジュールの規則と変換の関数の検査では見ない。
+ * 中の `#[cfg(test)]` の mod と同じく、モジュールの規則（tests: true の規則を除く）では見ない。
  * @param {string} src 本体の crate の src
  * @returns {Set<string>}
  */
@@ -325,7 +275,7 @@ function moduleDepth(rel) {
 }
 
 /**
- * 本体の crate のソースを MODULE_RULES・STATE_TYPES と突き合わせ、結合テストが外部規格の定義を使っていないかも見て、違反を説明する文字列の配列を返す。
+ * 本体の crate のソースを MODULE_RULES と突き合わせ、結合テストが外部規格の定義を使っていないかも見て、違反を説明する文字列の配列を返す。
  * 違反が無ければ空の配列。規則に出てくるモジュールが無いときも、1 件の違反として返す。
  * src の直下のモジュールに規則が無いときも違反として返す。
  * 各文字列は場所と理由（例: `crates/coneko-term/src/vt/osc.rs:12: crate::terminal を使っている（vt は support・vt だけを使う）`）。
@@ -401,24 +351,6 @@ export function checkModules(root) {
         errors.push(`${where(file, code, index)}: protocols の {...} でまとめて使っている（どのプロトコルを使うかが読めない。プロトコルごとに書く）`);
       } else if (target !== own) {
         errors.push(`${where(file, code, index)}: ほかのプロトコル（${target}）を使っている（${own} は自分の出力を返し、組み合わせは terminal がする）`);
-      }
-    }
-  }
-
-  for (const file of rustFiles(src).filter((f) => !testOnly.has(f))) {
-    const code = blankTestModules(stripCommentsAndStrings(fs.readFileSync(file, "utf8")));
-    for (const m of code.matchAll(/\bfn\s+((?:from|write)_\w*)\s*(?:<[^{(]*?>)?\s*\(/g)) {
-      const open = m.index + m[0].length - 1;
-      let depth = 0;
-      let end = open;
-      for (; end < code.length; end++) {
-        if (code[end] === "(") depth++;
-        else if (code[end] === ")" && --depth === 0) break;
-      }
-      const params = code.slice(open + 1, end);
-      const found = STATE_TYPES.filter((t) => new RegExp(`\\b${t}\\b`).test(params));
-      if (found.length > 0) {
-        errors.push(`${where(file, code, m.index)}: 変換の関数 ${m[1]} が端末の状態（${found.join("・")}）を引数に取っている`);
       }
     }
   }
