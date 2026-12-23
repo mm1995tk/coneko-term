@@ -1,7 +1,7 @@
 //! kitty graphics protocol の最初の段。APC で送られた画像を受け取り、持つ。
 //! 命令（APC `G`）の読み取りと実行と返事は `protocol`、キーの値の読み方は `keys`、置き方と消し方の読み取りと
 //! 画面への当て方は `place`、画面の復元に使う画像と配置の書き出しは `restore` に置く。実行
-//! （`Graphics::execute`）は画像の表と画面だけを書き、返事と残った行送りを返す。それを出口に書くのは
+//! （`apply`）は画像の表と画面だけを書き、返事と残った行送りを返す。それを出口に書くのは
 //! ターミナルの側。
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/graphics-protocol/>
@@ -86,7 +86,7 @@ pub(crate) mod restore;
 
 pub use animation::{Animation, FrameBase, FrameOp, PlayState, DEFAULT_GAP, MAX_FRAMES, MAX_OPS};
 pub use placeholder::PLACEHOLDER;
-pub(crate) use protocol::Output;
+pub(crate) use protocol::{apply, Output};
 
 use crate::screen::Placement;
 use place::Effect;
@@ -166,7 +166,7 @@ pub(crate) struct Graphics {
     effects: Vec<Effect>,
     /// 仮の配置（`U=1`）。画面には置かず、Unicode placeholder が引く。
     virtuals: Vec<Placement>,
-    /// 今の呼び出し（[`Graphics::execute`]・[`Graphics::set_quota`]）で使った仕事量（[`crate::support::work`]）。
+    /// 今の呼び出し（[`apply`]・[`Graphics::set_quota`]）で使った仕事量（[`crate::support::work`]）。
     /// 呼び出しの終わりに取り出して返すので、呼び出しの間は 0。
     work: u64,
 }

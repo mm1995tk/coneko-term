@@ -66,8 +66,8 @@ use crate::protocols::report;
 use crate::protocols::shell::program_status::{self, Output as ProgramStatusOutput};
 use crate::protocols::shell::prompt::{self, Command as Prompt};
 use crate::protocols::text::text_sizing::{self, Parsed};
-use crate::protocols::text::{print, rect, sgr};
-use crate::protocols::window::title;
+use crate::protocols::text::{charsets, print, rect, sgr};
+use crate::protocols::window::{pointer_shape, title};
 use crate::support::work;
 
 /// OSC 133 の番号。
@@ -89,7 +89,7 @@ impl Handler for State {
             Command::Control(_) => self.charge(work::DISPATCH),
             Command::Charset(c) => {
                 self.charge(work::DISPATCH);
-                self.charsets.apply(c);
+                charsets::apply(&mut self.charsets, c);
             }
             Command::Cursor(c) => {
                 self.charge(work::DISPATCH);
@@ -236,7 +236,7 @@ impl Handler for State {
             Command::PointerShape(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
                     let alt = self.screen.is_alt_screen();
-                    if let Some(reply) = self.pointer_shapes.apply(alt, c) {
+                    if let Some(reply) = pointer_shape::apply(&mut self.pointer_shapes, alt, c) {
                         sink!(self).reply_with(|out| reply.write(out));
                     }
                 }
@@ -351,7 +351,7 @@ impl State {
     /// 残った行送りを持ち越す。
     fn graphics_command(&mut self, command: graphics_protocol::Command<'_>) {
         let graphics::Output { reply, feed, work } =
-            self.graphics.execute(command, &mut self.screen);
+            graphics::apply(&mut self.graphics, &mut self.screen, command);
         self.work.add(work);
         if !reply.is_empty() {
             sink!(self).reply_bytes(&reply);
@@ -419,7 +419,7 @@ fn file_transfer_osc(
     outbox: &mut Outbox,
     command: file_transfer::Command<'_>,
 ) {
-    if let Some(ev) = state.apply(command) {
+    if let Some(ev) = file_transfer::apply(state, command) {
         outbox.push_event(Event::FileTransfer(Box::new(ev)));
     }
 }
@@ -443,7 +443,7 @@ fn notification_osc(
     outbox: &mut Outbox,
     command: notification::Command<'_>,
 ) {
-    let ev = match notifications.apply(command) {
+    let ev = match notification::apply(notifications, command) {
         Some(notification::Output::Notification(n)) => Event::Notification(n),
         Some(notification::Output::Close(id)) => Event::NotificationClose { id },
         Some(notification::Output::Query(id)) => Event::NotificationQuery { id },

@@ -240,15 +240,6 @@ impl PointerShapes {
         self.stacks.get(alt).last().map(|s| s.name())
     }
 
-    /// OSC 22。今の画面（`alt` なら代替画面）の積み重ねに命令を当てる。問い合わせには返答を返す。
-    pub(crate) fn apply(&mut self, alt: bool, command: Command<'_>) -> Option<Reply> {
-        let answers = self.request(alt, command.request()?)?;
-        Some(Reply {
-            answers,
-            terminator: command.terminator(),
-        })
-    }
-
     /// 画面 `alt` の積み重ねに、読んだ本文を当てる。問い合わせなら、名前ごとの答えを同じ順に返す。
     fn request(&mut self, alt: bool, request: Request<'_>) -> Option<Vec<Answer>> {
         let stack = self.stacks.get_mut(alt);
@@ -297,7 +288,16 @@ impl PointerShapes {
     }
 }
 
-/// 問い合わせへの返答（[`PointerShapes::apply`] の出力）。書き方を持つ（[`Reply::write`]）。
+/// OSC 22。今の画面（`alt` なら代替画面）の積み重ねに命令を当てる。問い合わせには返答を返す。
+pub(crate) fn apply(shapes: &mut PointerShapes, alt: bool, command: Command<'_>) -> Option<Reply> {
+    let answers = shapes.request(alt, command.request()?)?;
+    Some(Reply {
+        answers,
+        terminator: command.terminator(),
+    })
+}
+
+/// 問い合わせへの返答（[`apply`] の出力）。書き方を持つ（[`Reply::write`]）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reply {
     /// 名前ごとの答え（名前と同じ順）。
