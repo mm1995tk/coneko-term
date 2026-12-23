@@ -1,4 +1,10 @@
-import type { WasmEvent } from "../wasm/coneko_term_wasm.js";
+import {
+  WasmFileCompression,
+  WasmFileTransferAction,
+  WasmFileTransmission,
+  WasmFileType,
+  type WasmEvent,
+} from "../wasm/coneko_term_wasm.js";
 
 /** ファイル転送のセッションの始まり（`send` と `receive`）。 */
 export interface FileTransferStart {
@@ -79,16 +85,37 @@ export interface FileTransferListing {
   data?: Uint8Array;
 }
 
-const FILE_TYPES = ["regular", "directory", "symlink", "link"] as const;
+// ファイルの種類を、wasm の `WasmFileType` にする（`fileTypeOf` の逆）。
+function fileTypeCode(fileType: FileTransferFileType): WasmFileType {
+  switch (fileType) {
+    case "directory":
+      return WasmFileType.Directory;
+    case "symlink":
+      return WasmFileType.Symlink;
+    case "link":
+      return WasmFileType.Link;
+    default:
+      return WasmFileType.Regular;
+  }
+}
 
-/** ファイルの種類の、wasm 側の番号。 */
-function fileTypeCode(fileType: FileTransferFileType): number {
-  return Math.max(0, FILE_TYPES.indexOf(fileType));
+// wasm の `ft_file_type` を読む。
+function fileTypeOf(code: WasmFileType): FileTransferFileType {
+  switch (code) {
+    case WasmFileType.Directory:
+      return "directory";
+    case WasmFileType.Symlink:
+      return "symlink";
+    case WasmFileType.Link:
+      return "link";
+    default:
+      return "regular";
+  }
 }
 
 /**
  * 受け取りの一覧の項目を、wasm（`file_transfer_listing`）に渡す並び
- * `[頼みの fileId, fid, 名前, 種類の番号, 更新時刻, 許可, 大きさ, 親, データ]` にする。
+ * `[頼みの fileId, fid, 名前, 種類, 更新時刻, 許可, 大きさ, 親, データ]` にする。
  */
 export function fileTransferListingParts(
   entry: FileTransferListing,
@@ -96,7 +123,7 @@ export function fileTransferListingParts(
   string,
   string,
   string,
-  number,
+  WasmFileType,
   bigint | undefined,
   number | undefined,
   number | undefined,
@@ -121,44 +148,48 @@ export function fileTransferEventOf(
 ): FileTransferEvent | undefined {
   const id = ev.ft_id;
   switch (ev.ft_action) {
-    case 0:
-    case 1: {
+    case WasmFileTransferAction.Send:
+    case WasmFileTransferAction.Receive: {
       const q = ev.ft_quiet;
       const size = ev.ft_size;
       return {
-        type: ev.ft_action === 0 ? "send" : "receive",
+        type: ev.ft_action === WasmFileTransferAction.Send ? "send" : "receive",
         id,
         bypass: ev.ft_bypass ?? null,
         quiet: q === 1 ? 1 : q === 2 ? 2 : 0,
         paths: size ?? null,
       };
     }
-    case 2:
+    case WasmFileTransferAction.File:
       return {
         type: "file",
         id,
         fileId: ev.ft_file_id,
         name: ev.ft_name,
-        fileType: FILE_TYPES[ev.ft_file_type] ?? "regular",
-        compression: ev.ft_compression === 1 ? "zlib" : "none",
-        transmission: ev.ft_transmission === 1 ? "rsync" : "simple",
+        fileType: fileTypeOf(ev.ft_file_type),
+        compression:
+          ev.ft_compression === WasmFileCompression.Zlib ? "zlib" : "none",
+        transmission:
+          ev.ft_transmission === WasmFileTransmission.Rsync
+            ? "rsync"
+            : "simple",
         mtime: ev.ft_mtime ?? null,
         permissions: ev.ft_permissions ?? null,
         size: ev.ft_size ?? null,
         parent: ev.ft_parent ?? null,
       };
-    case 3:
-    case 4:
+    case WasmFileTransferAction.Data:
+    case WasmFileTransferAction.EndData:
       return {
         type: "data",
         id,
         fileId: ev.ft_file_id,
         data: ev.ft_data(),
-        end: ev.ft_action === 4,
+        end: ev.ft_action === WasmFileTransferAction.EndData,
       };
-    case 5:
+    case WasmFileTransferAction.Finish:
       return { type: "finish", id };
-    case 6:
+    case WasmFileTransferAction.Cancel:
       return { type: "cancel", id };
     default:
       return undefined;

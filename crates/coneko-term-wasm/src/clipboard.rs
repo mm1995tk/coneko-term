@@ -8,6 +8,16 @@ use wasm_bindgen::prelude::*;
 
 use crate::{WasmEvent, WasmTerminal};
 
+/// クリップボードの場所（[`WasmEvent::clipboard_location`]）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmClipboardLocation {
+    /// 主のクリップボード。
+    Clipboard = 0,
+    /// primary selection。
+    Primary = 1,
+}
+
 #[wasm_bindgen]
 impl WasmEvent {
     /// 頼みの `id`（無ければ空）。種類が `ClipboardWrite` か `ClipboardRead` のとき。
@@ -19,17 +29,17 @@ impl WasmEvent {
             _ => String::new(),
         }
     }
-    /// クリップボードの場所（種類が `ClipboardWrite` か `ClipboardRead` のとき）。0 が主のクリップボード、1 が primary selection。
+    /// クリップボードの場所（種類が `ClipboardWrite` か `ClipboardRead` のとき。ほかの種類では `Clipboard`）。
     #[wasm_bindgen(getter)]
-    pub fn clipboard_location(&self) -> u8 {
+    pub fn clipboard_location(&self) -> WasmClipboardLocation {
         let location = match &self.event {
             Event::ClipboardWrite(w) => w.location,
             Event::ClipboardRead { location, .. } => *location,
-            _ => return 0,
+            _ => return WasmClipboardLocation::Clipboard,
         };
         match location {
-            ClipboardLocation::Clipboard => 0,
-            ClipboardLocation::Primary => 1,
+            ClipboardLocation::Clipboard => WasmClipboardLocation::Clipboard,
+            ClipboardLocation::Primary => WasmClipboardLocation::Primary,
         }
     }
     /// 読み取りの頼みが種類の一覧（`.`）か（種類が `ClipboardRead` のとき）。

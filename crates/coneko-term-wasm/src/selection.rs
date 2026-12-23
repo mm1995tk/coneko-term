@@ -8,19 +8,40 @@ use crate::WasmTerminal;
 /// 選択の状態（ビューごとに 1 つ持つ）。端末とは別のオブジェクトで、画面を読む操作のたびに
 /// 端末を渡す。使い終えたら `free` する。
 ///
-/// 位置は、行の並び（スクロールバック + 画面）の行と列。選択の単位 `kind` は 0 がセル、
-/// 1 が単語、2 が行。セルの半分 `side` は 0 が指定なし、1 が左半分、2 が右半分。
+/// 位置は、行の並び（スクロールバック + 画面）の行と列。選択の単位は [`WasmSelectionKind`]、
+/// 押した所がセルの左右どちらの半分かは [`WasmCellSide`]（指定しないなら `undefined`）。
 #[wasm_bindgen]
 pub struct WasmSelection {
     selection: Selection,
 }
 
-fn cell_side(side: u8) -> Option<CellSide> {
-    match side {
-        1 => Some(CellSide::Left),
-        2 => Some(CellSide::Right),
-        _ => None,
-    }
+/// 選択の単位（[`WasmSelection::start`] の `kind`）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmSelectionKind {
+    /// セル（ドラッグ）。
+    Cell = 0,
+    /// 単語（ダブルクリック）。
+    Word = 1,
+    /// 折り返しでつながった行（トリプルクリック）。
+    Line = 2,
+}
+
+/// 押した所が、セルの左右どちらの半分か（[`WasmSelection`] の `side`）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmCellSide {
+    /// 左半分。
+    Left = 0,
+    /// 右半分。
+    Right = 1,
+}
+
+fn cell_side(side: Option<WasmCellSide>) -> Option<CellSide> {
+    side.map(|side| match side {
+        WasmCellSide::Left => CellSide::Left,
+        WasmCellSide::Right => CellSide::Right,
+    })
 }
 
 impl Default for WasmSelection {
@@ -51,11 +72,18 @@ impl WasmSelection {
     }
 
     /// `row` 行 `col` 列から選び始める。
-    pub fn start(&mut self, term: &WasmTerminal, kind: u8, row: usize, col: usize, side: u8) {
+    pub fn start(
+        &mut self,
+        term: &WasmTerminal,
+        kind: WasmSelectionKind,
+        row: usize,
+        col: usize,
+        side: Option<WasmCellSide>,
+    ) {
         let kind = match kind {
-            1 => SelectionKind::Word,
-            2 => SelectionKind::Line,
-            _ => SelectionKind::Cell,
+            WasmSelectionKind::Cell => SelectionKind::Cell,
+            WasmSelectionKind::Word => SelectionKind::Word,
+            WasmSelectionKind::Line => SelectionKind::Line,
         };
         self.selection.start(
             term.term.screen(),
@@ -66,13 +94,25 @@ impl WasmSelection {
     }
 
     /// ドラッグして `row` 行 `col` 列まで広げる。
-    pub fn extend(&mut self, term: &WasmTerminal, row: usize, col: usize, side: u8) {
+    pub fn extend(
+        &mut self,
+        term: &WasmTerminal,
+        row: usize,
+        col: usize,
+        side: Option<WasmCellSide>,
+    ) {
         self.selection
             .extend(term.term.screen(), Pos::new(row, col), cell_side(side));
     }
 
     /// 今の選択を `row` 行 `col` 列まで広げる（Shift を押したクリック）。
-    pub fn extend_to(&mut self, term: &WasmTerminal, row: usize, col: usize, side: u8) {
+    pub fn extend_to(
+        &mut self,
+        term: &WasmTerminal,
+        row: usize,
+        col: usize,
+        side: Option<WasmCellSide>,
+    ) {
         self.selection
             .extend_to(term.term.screen(), Pos::new(row, col), cell_side(side));
     }

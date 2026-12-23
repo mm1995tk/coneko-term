@@ -33,9 +33,9 @@ sources directly. Generated files are overwritten on the next build.
 - When you add or change a code that TypeScript passes in or reads back
   (an event kind, a key, a mouse button, a cursor shape and so on), make it
   a `#[wasm_bindgen]` enum. TypeScript imports the enum from the generated
-  `src/wasm/` module, so the numbers are written only in Rust. The codes of
-  drag and drop, file transfer, selection, notifications and the clipboard
-  location are still plain numbers.
+  `src/wasm/` module, so the numbers are written only in Rust. A list of
+  numbers that packs several values (such as `dnd_ints`) keeps its layout,
+  and the codes inside it are values of an enum.
 - Keep the cell layout in [the row export](src/rows.rs) and
   [`src/rows.ts`](../../src/rows.ts) in sync. The layout stays plain
   numbers, because TypeScript reads it straight from WASM memory.

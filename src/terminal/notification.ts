@@ -1,4 +1,7 @@
-import type { WasmEvent } from "../wasm/coneko_term_wasm.js";
+import {
+  WasmNotificationWhen,
+  type WasmEvent,
+} from "../wasm/coneko_term_wasm.js";
 
 /**
  * 組み立て終わった通知（kitty の desktop notifications、OSC 99）。
@@ -55,6 +58,18 @@ export interface NotificationSupport {
   types?: string[];
 }
 
+// wasm の `notification_when` を読む。
+function whenOf(code: WasmNotificationWhen): TerminalNotification["when"] {
+  switch (code) {
+    case WasmNotificationWhen.Unfocused:
+      return "unfocused";
+    case WasmNotificationWhen.Invisible:
+      return "invisible";
+    default:
+      return "always";
+  }
+}
+
 /** wasm の通知のイベント（`notification_*`）を、通知にする。 */
 export function notificationOf(ev: WasmEvent): TerminalNotification {
   const urgency = ev.notification_urgency;
@@ -66,9 +81,7 @@ export function notificationOf(ev: WasmEvent): TerminalNotification {
     body: ev.notification_body,
     urgency: urgency < 0 ? undefined : (urgency as 0 | 1 | 2),
     actions: { focus: (actions & 1) !== 0, report: (actions & 2) !== 0 },
-    when:
-      (["always", "unfocused", "invisible"] as const)[ev.notification_when] ??
-      "always",
+    when: whenOf(ev.notification_when),
     reportClose: ev.notification_report_close,
     appName: ev.notification_app_name,
     types: ev.notification_types,

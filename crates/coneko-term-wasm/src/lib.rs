@@ -26,16 +26,25 @@ mod terminal;
 mod urls;
 mod window;
 
+pub use clipboard::WasmClipboardLocation;
 pub use color::WasmColorChange;
 pub use cursor::WasmCursorShape;
+pub use dnd::{
+    WasmDndKind, WasmDndOperation, WasmDragEntryForm, WasmDragImageFormat, WasmDropForm,
+    WasmDropRequestKind,
+};
 pub use event::{WasmEvent, WasmEventKind};
+pub use file_transfer::{
+    WasmFileCompression, WasmFileTransferAction, WasmFileTransmission, WasmFileType,
+};
 pub use graphics::PLACEMENT_STRIDE;
 pub use keyboard::{
     WasmKeyEncoding, WasmKeyEventKind, WasmKeyKind, WasmKeypadKey, WasmModifierKey,
 };
 pub use mouse::{WasmMouseAction, WasmMouseButton, WasmWheelAction};
+pub use notification::WasmNotificationWhen;
 pub use rows::{WasmAlign, WasmColorKind, CELL_STRIDE, CLUSTER_FLAG};
-pub use selection::WasmSelection;
+pub use selection::{WasmCellSide, WasmSelection, WasmSelectionKind};
 pub use terminal::WasmTerminal;
 pub use urls::WasmUrls;
 

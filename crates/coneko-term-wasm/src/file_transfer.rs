@@ -9,25 +9,93 @@ use wasm_bindgen::prelude::*;
 
 use crate::{WasmEvent, WasmTerminal};
 
-/// ファイルの種類の番号（`ft_file_type`・`file_transfer_listing`）。
-fn file_type_code(t: FileType) -> Option<u8> {
+/// OSC 5113 の命令の種類（[`WasmEvent::ft_action`]）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmFileTransferAction {
+    /// `ac=send`。
+    Send = 0,
+    /// `ac=receive`。
+    Receive = 1,
+    /// `ac=file`。
+    File = 2,
+    /// `ac=data`。
+    Data = 3,
+    /// `ac=end_data`。
+    EndData = 4,
+    /// `ac=finish`。
+    Finish = 5,
+    /// `ac=cancel`。
+    Cancel = 6,
+    /// この版の WASM が知らない命令（知らない種類・圧縮・送り方の file を含む）。
+    Unknown = 255,
+}
+
+/// ファイルの種類（`ft_file_type`・`file_transfer_listing` の `file_type`）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmFileType {
+    /// 普通のファイル。
+    Regular = 0,
+    /// ディレクトリ。
+    Directory = 1,
+    /// シンボリックリンク。
+    Symlink = 2,
+    /// ハードリンク。
+    Link = 3,
+}
+
+/// データの圧縮（`ft_compression`）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmFileCompression {
+    /// 圧縮なし。
+    None = 0,
+    /// zlib。
+    Zlib = 1,
+}
+
+/// データの送り方（`ft_transmission`）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmFileTransmission {
+    /// そのまま送る。
+    Simple = 0,
+    /// rsync の署名と差分。
+    Rsync = 1,
+}
+
+fn file_type_of(t: FileType) -> Option<WasmFileType> {
     Some(match t {
-        FileType::Regular => 0,
-        FileType::Directory => 1,
-        FileType::Symlink => 2,
-        FileType::Link => 3,
+        FileType::Regular => WasmFileType::Regular,
+        FileType::Directory => WasmFileType::Directory,
+        FileType::Symlink => WasmFileType::Symlink,
+        FileType::Link => WasmFileType::Link,
+        _ => return None,
+    })
+}
+
+fn compression_of(c: FileCompression) -> Option<WasmFileCompression> {
+    Some(match c {
+        FileCompression::None => WasmFileCompression::None,
+        FileCompression::Zlib => WasmFileCompression::Zlib,
+        _ => return None,
+    })
+}
+
+fn transmission_of(t: FileTransmission) -> Option<WasmFileTransmission> {
+    Some(match t {
+        FileTransmission::Simple => WasmFileTransmission::Simple,
+        FileTransmission::Rsync => WasmFileTransmission::Rsync,
         _ => return None,
     })
 }
 
 /// `ac=file` を、この版の WASM が番号にできるか（種類・圧縮・送り方を知っているか）。
 fn known_file(f: &FileTransferFile) -> bool {
-    file_type_code(f.file_type).is_some()
-        && matches!(f.compression, FileCompression::None | FileCompression::Zlib)
-        && matches!(
-            f.transmission,
-            FileTransmission::Simple | FileTransmission::Rsync
-        )
+    file_type_of(f.file_type).is_some()
+        && compression_of(f.compression).is_some()
+        && transmission_of(f.transmission).is_some()
 }
 
 impl WasmEvent {
@@ -48,25 +116,18 @@ impl WasmEvent {
 
 #[wasm_bindgen]
 impl WasmEvent {
-    /// OSC 5113 の命令の種類（`WasmEvent` の種類が `FileTransfer` のとき）。0 が send、1 が receive、2 が file、
-    /// 3 が data、4 が end_data、5 が finish、6 が cancel、255 がこの版の WASM が知らない命令
-    /// （知らない種類・圧縮・送り方の file を含む）。
+    /// OSC 5113 の命令の種類（`WasmEvent` の種類が `FileTransfer` のとき）。
     #[wasm_bindgen(getter)]
-    pub fn ft_action(&self) -> u8 {
+    pub fn ft_action(&self) -> WasmFileTransferAction {
         match self.file_transfer() {
-            Some(FileTransferEvent::Send(_)) => 0,
-            Some(FileTransferEvent::Receive(_)) => 1,
-            Some(FileTransferEvent::File(f)) if known_file(f) => 2,
-            Some(FileTransferEvent::Data(d)) => {
-                if d.end {
-                    4
-                } else {
-                    3
-                }
-            }
-            Some(FileTransferEvent::Finish { .. }) => 5,
-            Some(FileTransferEvent::Cancel { .. }) => 6,
-            _ => 255,
+            Some(FileTransferEvent::Send(_)) => WasmFileTransferAction::Send,
+            Some(FileTransferEvent::Receive(_)) => WasmFileTransferAction::Receive,
+            Some(FileTransferEvent::File(f)) if known_file(f) => WasmFileTransferAction::File,
+            Some(FileTransferEvent::Data(d)) if d.end => WasmFileTransferAction::EndData,
+            Some(FileTransferEvent::Data(_)) => WasmFileTransferAction::Data,
+            Some(FileTransferEvent::Finish { .. }) => WasmFileTransferAction::Finish,
+            Some(FileTransferEvent::Cancel { .. }) => WasmFileTransferAction::Cancel,
+            _ => WasmFileTransferAction::Unknown,
         }
     }
     /// セッションの `id`。
@@ -110,28 +171,26 @@ impl WasmEvent {
             _ => 0,
         }
     }
-    /// 0 が regular、1 が directory、2 が symlink、3 が link（file）。
+    /// ファイルの種類（file。ほかの命令では `Regular`）。
     #[wasm_bindgen(getter)]
-    pub fn ft_file_type(&self) -> u8 {
+    pub fn ft_file_type(&self) -> WasmFileType {
         self.ft_file()
-            .and_then(|f| file_type_code(f.file_type))
-            .unwrap_or(0)
+            .and_then(|f| file_type_of(f.file_type))
+            .unwrap_or(WasmFileType::Regular)
     }
-    /// 0 が圧縮なし、1 が zlib（file）。
+    /// 圧縮（file。ほかの命令では `None`）。
     #[wasm_bindgen(getter)]
-    pub fn ft_compression(&self) -> u8 {
-        match self.ft_file().map(|f| f.compression) {
-            Some(FileCompression::Zlib) => 1,
-            _ => 0,
-        }
+    pub fn ft_compression(&self) -> WasmFileCompression {
+        self.ft_file()
+            .and_then(|f| compression_of(f.compression))
+            .unwrap_or(WasmFileCompression::None)
     }
-    /// 0 が simple、1 が rsync（file）。
+    /// 送り方（file。ほかの命令では `Simple`）。
     #[wasm_bindgen(getter)]
-    pub fn ft_transmission(&self) -> u8 {
-        match self.ft_file().map(|f| f.transmission) {
-            Some(FileTransmission::Rsync) => 1,
-            _ => 0,
-        }
+    pub fn ft_transmission(&self) -> WasmFileTransmission {
+        self.ft_file()
+            .and_then(|f| transmission_of(f.transmission))
+            .unwrap_or(WasmFileTransmission::Simple)
     }
     /// `mod`（ナノ秒。file）。
     #[wasm_bindgen(getter)]
@@ -215,7 +274,7 @@ impl WasmTerminal {
         self.term.file_transfer_canceled(id);
     }
 
-    /// 受け取りの一覧に項目を足す。`file_type` は 0 が regular、1 が directory、2 が symlink、3 が link。
+    /// 受け取りの一覧に項目を足す。
     #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn file_transfer_listing(
         &mut self,
@@ -223,7 +282,7 @@ impl WasmTerminal {
         request_id: String,
         entry_id: String,
         name: String,
-        file_type: u8,
+        file_type: WasmFileType,
         mtime: Option<i64>,
         permissions: Option<u32>,
         size: Option<f64>,
@@ -237,10 +296,10 @@ impl WasmTerminal {
                 entry_id,
                 name,
                 file_type: match file_type {
-                    1 => FileType::Directory,
-                    2 => FileType::Symlink,
-                    3 => FileType::Link,
-                    _ => FileType::Regular,
+                    WasmFileType::Regular => FileType::Regular,
+                    WasmFileType::Directory => FileType::Directory,
+                    WasmFileType::Symlink => FileType::Symlink,
+                    WasmFileType::Link => FileType::Link,
                 },
                 mtime,
                 permissions,

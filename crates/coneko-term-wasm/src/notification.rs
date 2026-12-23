@@ -6,6 +6,18 @@ use wasm_bindgen::prelude::*;
 
 use crate::{WasmEvent, WasmTerminal};
 
+/// いつ通知を出すか（[`WasmEvent::notification_when`]）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmNotificationWhen {
+    /// いつでも（`always`）。
+    Always = 0,
+    /// ウィンドウがフォーカスされていないとき（`unfocused`）。
+    Unfocused = 1,
+    /// ウィンドウが見えていないとき（`invisible`）。
+    Invisible = 2,
+}
+
 impl WasmEvent {
     fn with_notification<T: Default>(&self, f: impl FnOnce(&Notification) -> T) -> T {
         match &self.event {
@@ -48,14 +60,17 @@ impl WasmEvent {
     pub fn notification_actions(&self) -> u8 {
         self.with_notification(|n| n.actions.focus as u8 | (n.actions.report as u8) << 1)
     }
-    /// いつ出すか（`o`）。0 always、1 unfocused、2 invisible。
+    /// いつ出すか（`o`）。種類が `Notification` でなければ `Always`。
     #[wasm_bindgen(getter)]
-    pub fn notification_when(&self) -> u8 {
-        self.with_notification(|n| match n.when {
-            When::Unfocused => 1,
-            When::Invisible => 2,
-            _ => 0,
-        })
+    pub fn notification_when(&self) -> WasmNotificationWhen {
+        match &self.event {
+            Event::Notification(n) => match n.when {
+                When::Always => WasmNotificationWhen::Always,
+                When::Unfocused => WasmNotificationWhen::Unfocused,
+                When::Invisible => WasmNotificationWhen::Invisible,
+            },
+            _ => WasmNotificationWhen::Always,
+        }
     }
     /// 閉じられたときに知らせるか（`c=1`）。
     #[wasm_bindgen(getter)]

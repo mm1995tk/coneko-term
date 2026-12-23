@@ -1,3 +1,5 @@
+import { WasmCellSide, WasmSelectionKind } from "../wasm/coneko_term_wasm.js";
+
 /** 行の並び（0 がスクロールバックの一番古い行。代替画面では画面の 0 行目）の中の位置。 */
 export interface BufferPosition {
   /** 行。 */
@@ -15,16 +17,22 @@ export interface SelectionRange {
 /** 選択のしかた。 */
 export type SelectionKind = "cell" | "word" | "line";
 
-/** 選択の単位の番号（`WasmSelection.start` の `kind`）。 */
-export const SELECTION_KIND: Record<SelectionKind, number> = {
-  cell: 0,
-  word: 1,
-  line: 2,
+/** 選択の単位（`WasmSelection.start` の `kind`）。 */
+export const SELECTION_KIND: Record<SelectionKind, WasmSelectionKind> = {
+  cell: WasmSelectionKind.Cell,
+  word: WasmSelectionKind.Word,
+  line: WasmSelectionKind.Line,
 };
 
-/** セルの左右どちらの半分か（`WasmSelection` の `side`。0 は指定なし）。 */
-export function cellSide(rightHalf: boolean | undefined): number {
-  return rightHalf === undefined ? 0 : rightHalf ? 2 : 1;
+/** セルの左右どちらの半分か（`WasmSelection` の `side`。`undefined` は指定なし）。 */
+export function cellSide(
+  rightHalf: boolean | undefined,
+): WasmCellSide | undefined {
+  return rightHalf === undefined
+    ? undefined
+    : rightHalf
+      ? WasmCellSide.Right
+      : WasmCellSide.Left;
 }
 
 /** 行・列の番号を、WASM に渡せる 0 以上の整数にする（上限は Rust の側で画面に合わせる）。 */

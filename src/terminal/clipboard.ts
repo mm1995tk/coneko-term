@@ -1,11 +1,14 @@
-import type { WasmEvent } from "../wasm/coneko_term_wasm.js";
+import {
+  WasmClipboardLocation,
+  type WasmEvent,
+} from "../wasm/coneko_term_wasm.js";
 
 /** どちらのクリップボードか。 */
 export type ClipboardLocation = "clipboard" | "primary";
 
-// wasm 側の場所の番号（0 が主のクリップボード、1 が primary selection）。
-function clipboardLocationOf(code: number): ClipboardLocation {
-  return code === 1 ? "primary" : "clipboard";
+// wasm の `clipboard_location` を読む。
+function clipboardLocationOf(code: WasmClipboardLocation): ClipboardLocation {
+  return code === WasmClipboardLocation.Primary ? "primary" : "clipboard";
 }
 
 /** クリップボードの、ある MIME の種類のデータ。 */

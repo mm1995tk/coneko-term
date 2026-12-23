@@ -1,4 +1,12 @@
-import type { WasmEvent } from "../wasm/coneko_term_wasm.js";
+import {
+  WasmDndKind,
+  WasmDndOperation,
+  WasmDragEntryForm,
+  WasmDragImageFormat,
+  WasmDropForm,
+  WasmDropRequestKind,
+  type WasmEvent,
+} from "../wasm/coneko_term_wasm.js";
 
 /** ドロップやドラッグの操作。 */
 export type DndOperation = "copy" | "move";
@@ -9,17 +17,32 @@ export interface DndOperations {
   move?: boolean;
 }
 
+/** 許す操作を、wasm に渡す `WasmDndOperation` のビットの和にする。 */
 export function operationBits(ops: DndOperations): number {
-  return (ops.copy ? 1 : 0) | (ops.move ? 2 : 0);
+  return (
+    (ops.copy ? WasmDndOperation.Copy : 0) |
+    (ops.move ? WasmDndOperation.Move : 0)
+  );
 }
 
+// `dnd_ints` の操作（`WasmDndOperation`、無ければ 0）を読む。
 function operationOf(code: number): DndOperation | null {
-  return code === 1 ? "copy" : code === 2 ? "move" : null;
+  return code === WasmDndOperation.Copy
+    ? "copy"
+    : code === WasmDndOperation.Move
+      ? "move"
+      : null;
 }
 
-/** `operationOf` の逆。null は 0。 */
-export function operationCode(operation: DndOperation | null): number {
-  return operation === "copy" ? 1 : operation === "move" ? 2 : 0;
+/** 操作を、wasm（`drag_action`）に渡す値にする。null は `undefined`。 */
+export function operationCode(
+  operation: DndOperation | null,
+): WasmDndOperation | undefined {
+  return operation === "copy"
+    ? WasmDndOperation.Copy
+    : operation === "move"
+      ? WasmDndOperation.Move
+      : undefined;
 }
 
 /** ドラッグの位置（kitty の drag and drop protocol）。セルは左上が (0, 0)、画素は左上からのずれ。 */
@@ -145,33 +168,54 @@ export type DndEvent =
   | { type: "dragCanceled" }
   | { type: "dragAborted"; error: string; description: string };
 
-const DROP_REQUEST_KINDS = { data: 0, entry: 1, dirEntry: 2, dirClose: 3 };
-
-export function dropRequestParts(r: DropRequest): [number, number, number] {
+/** 頼みを、wasm に渡す `[種類, a, b]` にする（`dropRequestOf` の逆）。 */
+export function dropRequestParts(
+  r: DropRequest,
+): [WasmDropRequestKind, number, number] {
   switch (r.type) {
     case "data":
-      return [DROP_REQUEST_KINDS.data, r.index, 0];
+      return [WasmDropRequestKind.Data, r.index, 0];
     case "entry":
-      return [DROP_REQUEST_KINDS.entry, r.index, r.subIndex];
+      return [WasmDropRequestKind.Entry, r.index, r.subIndex];
     case "dirEntry":
-      return [DROP_REQUEST_KINDS.dirEntry, r.handle, r.index];
+      return [WasmDropRequestKind.DirEntry, r.handle, r.index];
     case "dirClose":
-      return [DROP_REQUEST_KINDS.dirClose, r.handle, 0];
+      return [WasmDropRequestKind.DirClose, r.handle, 0];
   }
 }
 
-/** 答えの形を、wasm に渡す `[形の番号, ディレクトリの handle, 遠くの機械か]` にする。 */
+// `dnd_ints` の `[種類, a, b]` を、頼みにする。
+function dropRequestOf(
+  kind: number,
+  a: number,
+  b: number,
+): DropRequest | undefined {
+  switch (kind) {
+    case WasmDropRequestKind.Data:
+      return { type: "data", index: a };
+    case WasmDropRequestKind.Entry:
+      return { type: "entry", index: a, subIndex: b };
+    case WasmDropRequestKind.DirEntry:
+      return { type: "dirEntry", handle: a, index: b };
+    case WasmDropRequestKind.DirClose:
+      return { type: "dirClose", handle: a };
+    default:
+      return undefined;
+  }
+}
+
+/** 答えの形を、wasm に渡す `[形, ディレクトリの handle, 遠くの機械か]` にする。 */
 export function dropDataFormParts(
   form: DropDataForm,
-): [number, number, boolean] {
+): [WasmDropForm, number, boolean] {
   const code =
     form.kind === "mime"
-      ? 0
+      ? WasmDropForm.Mime
       : form.kind === "file"
-        ? 1
+        ? WasmDropForm.File
         : form.kind === "symlink"
-          ? 2
-          : 3;
+          ? WasmDropForm.Symlink
+          : WasmDropForm.Directory;
   return [
     code,
     form.kind === "directory" ? form.handle : 0,
@@ -179,45 +223,61 @@ export function dropDataFormParts(
   ];
 }
 
-// wasm の `dnd_ints` / `dnd_strings` / `dnd_blob` を、イベントにする。並びは wasm 側の説明のとおり。
+// `dnd_ints` の画像の形式（`WasmDragImageFormat`）を読む。
+function imageFormatOf(code: number): DragImage["format"] {
+  switch (code) {
+    case WasmDragImageFormat.Rgb:
+      return "rgb";
+    case WasmDragImageFormat.Rgba:
+      return "rgba";
+    case WasmDragImageFormat.Text:
+      return "text";
+    default:
+      return "png";
+  }
+}
+
+// `dnd_ints` の項目の形（`WasmDragEntryForm`）を読む。
+function entryFormOf(code: number): "file" | "symlink" | "directory" {
+  switch (code) {
+    case WasmDragEntryForm.Symlink:
+      return "symlink";
+    case WasmDragEntryForm.Directory:
+      return "directory";
+    default:
+      return "file";
+  }
+}
+
+// wasm の `dnd_ints` / `dnd_strings` / `dnd_blob` を、イベントにする。並びは wasm 側の `WasmDndKind` の説明のとおり。
 export function dndEventOf(ev: WasmEvent): DndEvent | undefined {
   const ints = ev.dnd_ints;
   const strings = ev.dnd_strings;
   switch (ev.dnd_kind) {
-    case 0:
+    case WasmDndKind.DropEnabled:
       return { type: "dropEnabled", mimes: strings };
-    case 1:
+    case WasmDndKind.DropDisabled:
       return { type: "dropDisabled" };
-    case 2:
+    case WasmDndKind.DropResponse:
       return {
         type: "dropResponse",
         operation: operationOf(ints[0]),
         mimes: ints[1] ? strings : null,
       };
-    case 3: {
-      const [kind, a, b] = ints;
-      const request: DropRequest | undefined =
-        kind === 0
-          ? { type: "data", index: a }
-          : kind === 1
-            ? { type: "entry", index: a, subIndex: b }
-            : kind === 2
-              ? { type: "dirEntry", handle: a, index: b }
-              : kind === 3
-                ? { type: "dirClose", handle: a }
-                : undefined;
+    case WasmDndKind.DropRequest: {
+      const request = dropRequestOf(ints[0], ints[1], ints[2]);
       return request && { type: "dropRequest", request };
     }
-    case 4:
+    case WasmDndKind.DropFinished:
       return { type: "dropFinished", operation: operationOf(ints[0]) };
-    case 5:
+    case WasmDndKind.DragEnabled:
       return {
         type: "dragEnabled",
         machineId: ints[0] ? (strings[0] ?? null) : null,
       };
-    case 6:
+    case WasmDndKind.DragDisabled:
       return { type: "dragDisabled" };
-    case 7: {
+    case WasmDndKind.DragStart: {
       const [ops, image, nMimes, nImages] = ints;
       const hasMachine = ints[4 + nMimes + nImages * 4] !== 0;
       const data: (Uint8Array | null)[] = [];
@@ -228,7 +288,7 @@ export function dndEventOf(ev: WasmEvent): DndEvent | undefined {
       for (let i = 0; i < nImages; i++) {
         const at = 4 + nMimes + i * 4;
         images.push({
-          format: (["rgb", "rgba", "png", "text"] as const)[ints[at]] ?? "png",
+          format: imageFormatOf(ints[at]),
           width: ints[at + 1],
           height: ints[at + 2],
           opacity: ints[at + 3],
@@ -237,7 +297,10 @@ export function dndEventOf(ev: WasmEvent): DndEvent | undefined {
       }
       return {
         type: "dragStart",
-        operations: { copy: (ops & 1) !== 0, move: (ops & 2) !== 0 },
+        operations: {
+          copy: (ops & WasmDndOperation.Copy) !== 0,
+          move: (ops & WasmDndOperation.Move) !== 0,
+        },
         mimes: strings.slice(0, nMimes),
         data,
         images,
@@ -245,30 +308,30 @@ export function dndEventOf(ev: WasmEvent): DndEvent | undefined {
         machineId: hasMachine ? (strings[nMimes] ?? null) : null,
       };
     }
-    case 8:
+    case WasmDndKind.DragImage:
       return { type: "dragImage", index: ints[0] < 0 ? null : ints[0] };
-    case 9:
+    case WasmDndKind.DragData:
       return { type: "dragData", index: ints[0], data: ev.dnd_blob(0) };
-    case 10:
+    case WasmDndKind.DragDataError:
       return {
         type: "dragDataError",
         index: ints[0],
         error: strings[0] ?? "EUNKNOWN",
         description: strings[1] ?? "",
       };
-    case 11:
+    case WasmDndKind.DragEntry:
       return {
         type: "dragEntry",
         index: ints[0],
         subIndex: ints[1],
         parent: ints[2],
-        form: (["file", "symlink", "directory"] as const)[ints[3]] ?? "file",
+        form: entryFormOf(ints[3]),
         handle: ints[4],
         data: ev.dnd_blob(0),
       };
-    case 12:
+    case WasmDndKind.DragCanceled:
       return { type: "dragCanceled" };
-    case 13:
+    case WasmDndKind.DragAborted:
       return {
         type: "dragAborted",
         error: strings[0] ?? "EUNKNOWN",
