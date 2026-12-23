@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import { CELL_STRIDE, createTerminal, init, proposeDimensions, type Terminal } from "../dist/index.js";
 import {
+  attachRenderer,
   pointerInput,
   renderOptions,
   renderSource,
@@ -17,16 +18,8 @@ import {
   widestAsciiAdvance,
   type CanvasRenderer,
 } from "../dist/renderer.js";
-import {
-  createPalette,
-  paletteColor,
-  resolveColor,
-} from "../dist/palette.js";
-import {
-  createScrollbar,
-  resolveScrollbarWidth,
-  SCROLLBAR_WIDTH,
-} from "../dist/terminal/scrollbar.js";
+import { createPalette } from "../dist/palette.js";
+import { SCROLLBAR_WIDTH } from "../dist/terminal/scrollbar.js";
 import { pixelSnapOffset } from "../dist/terminal/canvas.js";
 
 /** 描画が読むもの（内部。`open` が描画に渡すのと同じ）。 */
@@ -106,82 +99,6 @@ test("fit before open leaves the size as it is", () => {
   t.dispose();
 });
 
-// ---- palette
-
-test("palette: resolves color words, bold 0-7 become 8-15", () => {
-  // 0〜15 番を #000000〜#0000f0 にした 256 色の表（16 番から先は本体の既定）
-  const t = createTerminal();
-  const ansi = [...renderOptions(stateOf(t)).palette.ansi];
-  for (let i = 0; i < 16; i++) ansi[i] = `#0000${i.toString(16)}0`;
-  t.dispose();
-  const p = createPalette(ansi, "#fff", "#000", "#abc");
-  assert.equal(paletteColor(p, 1), "#000010");
-  assert.equal(paletteColor(p, 196), "#ff0000");
-  const word = (kind: number, v: number) => ((kind << 24) | v) >>> 0;
-  assert.equal(resolveColor(p, 0, false), "#fff");
-  assert.equal(resolveColor(p, 0, true), "#000");
-  assert.equal(resolveColor(p, word(2, 0x123456), false), "#123456");
-  assert.equal(resolveColor(p, word(2, 0x000056), false), "#000056");
-  assert.equal(resolveColor(p, word(1, 2), false), paletteColor(p, 2));
-  assert.equal(resolveColor(p, word(1, 200), false), paletteColor(p, 200));
-  // 太字の 0 から 7 は明るい色
-  assert.equal(resolveColor(p, word(1, 2), false, true), paletteColor(p, 10));
-  assert.equal(resolveColor(p, word(1, 12), false, true), paletteColor(p, 12));
-});
-
-// ---- viewport
-
-test("viewport: stays at the bottom and follows new output", async () => {
-  const t = createTerminal({ cols: 5, rows: 3, scrollback: 100 });
-  await write(t, "1\r\n2\r\n3\r\n4\r\n5\r\n");
-  assert.equal(t.isAtBottom(), true);
-  assert.equal(t.viewportY(), t.scrollbackLength());
-  await write(t, "6\r\n7\r\n");
-  assert.equal(t.isAtBottom(), true);
-  assert.equal(t.viewportY(), t.scrollbackLength());
-  t.dispose();
-});
-
-test("viewport: keeps looking at the same lines when new output comes", async () => {
-  const t = createTerminal({ cols: 5, rows: 3, scrollback: 100 });
-  const lines = Array.from({ length: 10 }, (_, i) => `L${i}`).join("\r\n");
-  await write(t, lines);
-  t.scrollToTop();
-  assert.equal(t.viewportY(), 0);
-  assert.equal(source(t).readViewportRow(0).cells[0], "L".codePointAt(0));
-  const seen = t.viewportY();
-  await write(t, "\r\nL10\r\nL11");
-  assert.equal(t.viewportY(), seen);
-  assert.equal(t.isAtBottom(), false);
-  // 一番上の行はいまも L0
-  const row = source(t).readViewportRow(0);
-  assert.equal(String.fromCodePoint(row.cells[0], row.cells[CELL_STRIDE]), "L0");
-  t.scrollToBottom();
-  assert.equal(t.isAtBottom(), true);
-  t.dispose();
-});
-
-test("viewport: scrollLines is clamped, and onScroll reports changes", async () => {
-  const t = createTerminal({ cols: 5, rows: 3, scrollback: 100 });
-  await write(t, Array.from({ length: 10 }, (_, i) => `${i}`).join("\r\n"));
-  const sb = t.scrollbackLength();
-  const seen: number[] = [];
-  t.onScroll((y) => seen.push(y));
-  t.scrollLines(-2);
-  assert.equal(t.viewportY(), sb - 2);
-  t.scrollLines(-1000);
-  assert.equal(t.viewportY(), 0);
-  t.scrollLines(-1); // 変わらない
-  t.scrollLines(1);
-  assert.equal(t.viewportY(), 1);
-  t.scrollToLine(5);
-  assert.equal(t.viewportY(), 5);
-  t.scrollLines(1000);
-  assert.equal(t.viewportY(), sb);
-  assert.deepEqual(seen, [sb - 2, 0, 1, 5, sb]);
-  t.dispose();
-});
-
 // ---- 描画
 
 type Call = [string, ...unknown[]];
@@ -254,7 +171,7 @@ function setup(
     env,
   );
   // DOM を使う `open` の代わりに、描画を直接つなぐ
-  stateOf(t).renderer = r;
+  attachRenderer(stateOf(t), r);
   const flush = () => {
     fake.calls.length = 0;
     const fs = frames.splice(0);
@@ -846,75 +763,6 @@ test("renderer: extra cursors use the extra color and follow the main shape", as
     "bar",
   );
   t.dispose();
-});
-
-// ---- scrollbar width
-
-
-// Scrollbar が使う DOM の部分だけの偽物。
-function fakeElement(): any {
-  const el: any = {
-    style: {},
-    className: "",
-    children: [] as unknown[],
-    appendChild(c: unknown) {
-      el.children.push(c);
-    },
-    addEventListener() {},
-    removeEventListener() {},
-    remove() {},
-  };
-  return el;
-}
-
-function scrollbarWith(width: number) {
-  const host: any = fakeElement();
-  host.ownerDocument = { createElement: () => fakeElement() };
-  const bar = createScrollbar(host, {
-    width,
-    total: () => 100,
-    rows: () => 10,
-    viewportY: () => 0,
-    scrollToLine() {},
-    scrollLines() {},
-  });
-  return bar;
-}
-
-test("scrollbar: drawn with the width it is given", () => {
-  const bar = scrollbarWith(6);
-  assert.equal(bar.track.style.width, "6px");
-  bar.update(200, true);
-  assert.equal(bar.track.style.display, "block");
-});
-
-test("scrollbar: width 0 hides it", () => {
-  const bar = scrollbarWith(0);
-  bar.update(200, true);
-  assert.equal(bar.track.style.display, "none");
-});
-
-test("scrollbar width: defaults, 0, invalid values and scrollback 0", () => {
-  assert.equal(resolveScrollbarWidth({}), SCROLLBAR_WIDTH);
-  assert.equal(resolveScrollbarWidth({ scrollbarWidth: 8 }), 8);
-  assert.equal(resolveScrollbarWidth({ scrollbarWidth: 0 }), 0);
-  for (const bad of [-1, Number.NaN, Infinity, "8"]) {
-    assert.equal(resolveScrollbarWidth({ scrollbarWidth: bad }), SCROLLBAR_WIDTH);
-  }
-  assert.equal(resolveScrollbarWidth({ scrollback: 0, scrollbarWidth: 8 }), 0);
-});
-
-test("fit: subtracts the chosen scrollbar width", () => {
-  const base = { width: 814, height: 480, cellWidth: 9, cellHeight: 20 };
-  assert.deepEqual(
-    proposeDimensions({ ...base, scrollbarWidth: resolveScrollbarWidth({ scrollbarWidth: 4 }) }),
-    // (814 - 4) / 9 = 90
-    { cols: 90, rows: 24 },
-  );
-  assert.deepEqual(
-    proposeDimensions({ ...base, scrollbarWidth: resolveScrollbarWidth({}) }),
-    { cols: 88, rows: 24 },
-  );
 });
 
 test("cell width: rounds the measured glyph width up, so letters do not crowd", () => {

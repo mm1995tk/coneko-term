@@ -1,10 +1,17 @@
-// 256 色の表: 既定の色は Rust の本体が決め、OSC 4 の返事と描画の色の表（`Palette`）が同じ値を使うこと。
+// 色: テーマと 256 色の表、OSC の色の問い合わせと変更、描画に渡す色の表（`Palette`）と色の語の読み方。
+// 既定の色は Rust の本体が決め、OSC の返事と描画の色の表が同じ値を使うこと。
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import { createTerminal, init, type Terminal, type Theme } from "../dist/index.js";
-import { renderOptions, stateOf, syncColors } from "../dist/terminal.js";
-import { createPalette, paletteColor } from "../dist/palette.js";
+import { attachRenderer, renderOptions, stateOf, syncColors } from "../dist/terminal.js";
+import type { CanvasRenderer } from "../dist/renderer.js";
+import {
+  createPalette,
+  paletteColor,
+  resolveColor,
+  type Palette,
+} from "../dist/palette.js";
 
 before(async () => {
   await init(
@@ -17,6 +24,8 @@ before(async () => {
 function write(t: Terminal, data: string): Promise<void> {
   return new Promise((resolve) => t.write(data, resolve));
 }
+
+const dec = new TextDecoder();
 
 const hex = (r: number, g: number, b: number) =>
   `#${[r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
@@ -140,25 +149,54 @@ test("Terminal: the drawn palette follows OSC 4 and OSC 104", async () => {
   t.dispose();
 });
 
-test("Terminal: OSC 10 alone does not read the palette again", async () => {
+test("Terminal: OSC 10 alone keeps the 256-color table it has", async () => {
   const t = createTerminal();
-  const core = stateOf(t).wasm;
-  let reads = 0;
-  const original = core.palette.bind(core);
-  core.palette = () => {
-    reads++;
-    return original();
-  };
+  const table = stateOf(t).colors.table;
   await write(t, "\x1b]10;#010203\x07");
   sync(t);
-  assert.equal(reads, 0);
-  const opts = renderOptions(stateOf(t));
-  assert.equal(opts.palette.foreground, "#010203");
+  // 前景の色だけが変わったときは、256 色の表を本体から読み直さない（同じ表のまま）
+  assert.equal(stateOf(t).colors.table, table);
+  assert.equal(renderOptions(stateOf(t)).palette.foreground, "#010203");
   await write(t, "\x1b]4;20;#010203\x07");
   sync(t);
-  assert.equal(reads, 1);
+  assert.notEqual(stateOf(t).colors.table, table);
   assert.equal(drawnPalette(t)[20], "#010203");
   t.dispose();
+});
+
+test("OSC 11 answers with the theme's background", async () => {
+  const t = createTerminal({ theme: { background: "#102030" } });
+  const out: string[] = [];
+  t.onData((d) => out.push(dec.decode(d)));
+  await write(t, "\x1b]11;?\x07");
+  assert.deepEqual(out, ["\x1b]11;rgb:1010/2020/3030\x07"]);
+  t.dispose();
+});
+
+test("OSC 21 changes the colors the renderer uses, and OSC 4/10/11 read them", async () => {
+  const t = createTerminal();
+  const out: string[] = [];
+  t.onData((d) => out.push(dec.decode(d)));
+  const seen: unknown[] = [];
+  // 色を受け取るだけの描画
+  attachRenderer(stateOf(t), {
+    setOptions: (o: unknown) => seen.push(o),
+    touch: () => {},
+    deviceCellSize: () => ({ width: 9, height: 16 }),
+  } as unknown as CanvasRenderer);
+  await write(t, "\x1b]21;background=#102030;1=#ff8000\x07\x1b]10;?\x07\x1b]11;?\x07\x1b]4;1;?\x07");
+  assert.equal(
+    out.join(""),
+    "\x1b]10;rgb:ffff/ffff/ffff\x07\x1b]11;rgb:1010/2020/3030\x07\x1b]4;1;rgb:ffff/8080/0000\x07",
+  );
+  assert.equal(seen.length, 1);
+  const palette = (seen[0] as { palette: Palette }).palette;
+  assert.equal(palette.background, "#102030");
+  assert.equal(paletteColor(palette, 1), "#ff8000");
+  out.length = 0;
+  await write(t, "\x1b]21;background\x07\x1b]11;?\x07");
+  assert.deepEqual(out, ["\x1b]11;rgb:0000/0000/0000\x07"]);
+  assert.equal(seen.length, 2);
 });
 
 test("Palette needs all 256 colors", () => {
@@ -180,4 +218,23 @@ test("createTerminal rejects a theme color in another format", () => {
   }
   // 失敗の後も WebAssembly は使える
   assert.equal(tableOf().length, 256);
+});
+
+test("palette: resolves color words, bold 0-7 become 8-15", () => {
+  // 0〜15 番を #000000〜#0000f0 にした 256 色の表（16 番から先は本体の既定）
+  const ansi = tableOf();
+  for (let i = 0; i < 16; i++) ansi[i] = `#0000${i.toString(16)}0`;
+  const p = createPalette(ansi, "#fff", "#000", "#abc");
+  assert.equal(paletteColor(p, 1), "#000010");
+  assert.equal(paletteColor(p, 196), "#ff0000");
+  const word = (kind: number, v: number) => ((kind << 24) | v) >>> 0;
+  assert.equal(resolveColor(p, 0, false), "#fff");
+  assert.equal(resolveColor(p, 0, true), "#000");
+  assert.equal(resolveColor(p, word(2, 0x123456), false), "#123456");
+  assert.equal(resolveColor(p, word(2, 0x000056), false), "#000056");
+  assert.equal(resolveColor(p, word(1, 2), false), paletteColor(p, 2));
+  assert.equal(resolveColor(p, word(1, 200), false), paletteColor(p, 200));
+  // 太字の 0 から 7 は明るい色
+  assert.equal(resolveColor(p, word(1, 2), false, true), paletteColor(p, 10));
+  assert.equal(resolveColor(p, word(1, 12), false, true), paletteColor(p, 12));
 });
