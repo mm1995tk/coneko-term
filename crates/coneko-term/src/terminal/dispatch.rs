@@ -48,7 +48,7 @@ use super::decode::{Command, Decoder, Handler, Raw};
 use super::input::Input;
 use super::outbox::Outbox;
 use super::pending::Pending;
-use super::screen_ops::{cursor, erase, lines, multi_cursor, tab};
+use super::screen_ops::{cursor, erase, lines, tab};
 use super::state::{self, forward_osc, push_dnd_events, push_program_status, sink, Sink, State};
 use super::{Event, Terminal};
 use crate::protocols::clipboard::{self, Clipboard};
@@ -59,6 +59,7 @@ use crate::protocols::graphics::{self, protocol as graphics_protocol};
 use crate::protocols::keyboard::{self, write_legacy, Key, KeyEncoding, KeyEvent, LegacyOptions};
 use crate::protocols::modes::{self, Output as ModeOutput};
 use crate::protocols::mouse::{self, AltScroll, ScrollDir, WheelAction};
+use crate::protocols::multi_cursor;
 use crate::protocols::notification::{self, Notifications};
 use crate::protocols::paste;
 use crate::protocols::report;
@@ -159,7 +160,9 @@ impl Handler for State {
             }
             Command::MultiCursor(c) => {
                 self.charge(work::DISPATCH);
-                multi_cursor::multi_cursor(&mut self.screen, sink!(self), c);
+                if let Some(reply) = multi_cursor::apply(&mut self.screen, &mut self.work, c) {
+                    sink!(self).reply_with(|out| reply.write(out));
+                }
             }
             Command::Keyboard(c) => {
                 self.charge(work::DISPATCH);
