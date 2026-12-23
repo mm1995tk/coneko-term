@@ -4,7 +4,7 @@ use coneko_term::screen::Line;
 use coneko_term::screen::{Cell, Color, Content, UnderlineStyle};
 use wasm_bindgen::prelude::*;
 
-use super::WasmTerminal;
+use crate::WasmTerminal;
 
 /// セル 1 つが使う `u32` の数。1 つのセルは次の並び:
 ///
@@ -22,13 +22,38 @@ pub const CELL_STRIDE: usize = 7;
 /// クラスター（結合文字を含む書記素）のセルの字に立てるビット。残りのビットが `cluster(番号)` の番号。
 pub const CLUSTER_FLAG: u32 = 0x8000_0000;
 
+/// 色の語（セルの前景色・背景色・下線の色と、追加のカーソルの色）。上位 8 ビットが種類、下位 24 ビットが値。
+#[derive(Clone, Copy)]
+pub(crate) enum ColorWord {
+    /// 種類 0。セルなら既定の色、追加のカーソルなら主のカーソルと同じ色。
+    Default,
+    /// 種類 1。パレットの番号。
+    Palette(u8),
+    /// 種類 2。RGB。
+    Rgb(u8, u8, u8),
+    /// 種類 3。反転（追加のカーソルだけ）。
+    Special,
+}
+
+impl ColorWord {
+    pub(crate) fn encode(self) -> u32 {
+        let (kind, value) = match self {
+            ColorWord::Default => (0, 0),
+            ColorWord::Palette(i) => (1, u32::from(i)),
+            ColorWord::Rgb(r, g, b) => (2, u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)),
+            ColorWord::Special => (3, 0),
+        };
+        kind << 24 | value
+    }
+}
+
 fn color_word(c: Color) -> u32 {
     match c {
-        Color::Default => 0,
-        Color::Palette(i) => (1 << 24) | i as u32,
-        Color::Rgb(r, g, b) => (2 << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32,
-        _ => 0,
+        Color::Palette(i) => ColorWord::Palette(i),
+        Color::Rgb(r, g, b) => ColorWord::Rgb(r, g, b),
+        _ => ColorWord::Default,
     }
+    .encode()
 }
 
 fn underline_code(s: UnderlineStyle) -> u32 {

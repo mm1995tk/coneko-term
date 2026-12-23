@@ -1211,13 +1211,12 @@ function flush(s: TerminalState): void {
     const ev = core(s).next_event();
     if (!ev) break;
     try {
-      const data = ev.data;
       switch (ev.kind) {
         case 0:
           for (const f of [...l.bell]) f();
           break;
         case 1: {
-          const title = decoder.decode(data);
+          const title = decoder.decode(ev.data);
           for (const f of [...l.title]) f(title);
           break;
         }
@@ -1230,7 +1229,7 @@ function flush(s: TerminalState): void {
         case 5:
         case 6:
         case 7: {
-          const id = decoder.decode(data);
+          const id = ev.notification_id;
           const set =
             ev.kind === 5
               ? l.notificationClose
@@ -1247,7 +1246,7 @@ function flush(s: TerminalState): void {
             core(s).decline(ev);
             break;
           }
-          const request = clipboardWriteRequestOf(ev, decoder.decode(data));
+          const request = clipboardWriteRequestOf(ev);
           // 聞き手ごとに別の値を渡す（`items` の配列は共有する）
           for (const f of [...l.clipboardWrite]) f({ ...request });
           break;
@@ -1257,7 +1256,7 @@ function flush(s: TerminalState): void {
             core(s).decline(ev);
             break;
           }
-          const request = clipboardReadRequestOf(ev, decoder.decode(data));
+          const request = clipboardReadRequestOf(ev);
           for (const f of [...l.clipboardRead]) f(request);
           break;
         }
@@ -1282,12 +1281,12 @@ function flush(s: TerminalState): void {
           break;
         }
         case 12: {
-          const change = programStatusOf(decoder.decode(data));
+          const change = programStatusOf(ev.program_status);
           for (const f of [...l.programStatus]) f(change);
           break;
         }
         case 3: {
-          const text = decoder.decode(data);
+          const text = decoder.decode(ev.data);
           for (const f of [...(s.oscHandlers.get(ev.ident) ?? [])]) f(text);
           break;
         }

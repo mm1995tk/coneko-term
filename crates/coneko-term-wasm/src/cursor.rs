@@ -2,7 +2,8 @@
 
 use wasm_bindgen::prelude::*;
 
-use super::WasmTerminal;
+use crate::rows::ColorWord;
+use crate::WasmTerminal;
 
 #[wasm_bindgen]
 impl WasmTerminal {
@@ -50,13 +51,14 @@ impl WasmTerminal {
     /// （上位 8 ビットが種類: 0 主のカーソルと同じ、1 パレット、2 RGB、3 反転）。
     pub fn extra_cursor_colors(&self) -> Vec<u32> {
         use coneko_term::screen::ExtraCursorColor;
-        let word = |c: ExtraCursorColor| match c {
-            ExtraCursorColor::Special => 3 << 24,
-            ExtraCursorColor::Rgb(r, g, b) => {
-                (2 << 24) | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+        let word = |c: ExtraCursorColor| {
+            match c {
+                ExtraCursorColor::Special => ColorWord::Special,
+                ExtraCursorColor::Rgb(r, g, b) => ColorWord::Rgb(r, g, b),
+                ExtraCursorColor::Indexed(i) => ColorWord::Palette(i),
+                _ => ColorWord::Default,
             }
-            ExtraCursorColor::Indexed(i) => (1 << 24) | u32::from(i),
-            _ => 0,
+            .encode()
         };
         let c = &self.term.screen().extra_cursors;
         vec![word(c.text_color), word(c.cursor_color)]

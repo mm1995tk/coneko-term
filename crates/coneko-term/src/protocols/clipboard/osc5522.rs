@@ -328,6 +328,20 @@ impl ClipboardWriteError {
             ClipboardWriteError::Efbig => Status::TooBig,
         }
     }
+
+    /// 返事の状態の名前（`EIO` など）に当たるエラー。知らない名前と、エラーでない名前（`DONE` など）なら `None`。
+    pub fn from_code(code: &str) -> Option<ClipboardWriteError> {
+        [
+            ClipboardWriteError::Eio,
+            ClipboardWriteError::Einval,
+            ClipboardWriteError::Enosys,
+            ClipboardWriteError::Eperm,
+            ClipboardWriteError::Ebusy,
+            ClipboardWriteError::Efbig,
+        ]
+        .into_iter()
+        .find(|e| e.status().name() == code)
+    }
 }
 
 impl ClipboardReadError {
@@ -337,6 +351,17 @@ impl ClipboardReadError {
             ClipboardReadError::Eperm => Status::PermissionDenied,
             ClipboardReadError::Ebusy => Status::Busy,
         }
+    }
+
+    /// 返事の状態の名前（`EPERM` など）に当たるエラー。知らない名前と、読み取りの返事に使わない名前なら `None`。
+    pub fn from_code(code: &str) -> Option<ClipboardReadError> {
+        [
+            ClipboardReadError::Enosys,
+            ClipboardReadError::Eperm,
+            ClipboardReadError::Ebusy,
+        ]
+        .into_iter()
+        .find(|e| e.status().name() == code)
     }
 }
 
@@ -997,5 +1022,20 @@ mod tests {
             })
             .collect();
         assert_eq!(sizes, [4096, 4096, 1]);
+    }
+
+    #[test]
+    fn error_codes() {
+        assert_eq!(
+            ClipboardWriteError::from_code("EFBIG"),
+            Some(ClipboardWriteError::Efbig)
+        );
+        assert_eq!(ClipboardWriteError::from_code("DONE"), None);
+        assert_eq!(
+            ClipboardReadError::from_code("EBUSY"),
+            Some(ClipboardReadError::Ebusy)
+        );
+        // 読み取りの返事には EIO を使わない
+        assert_eq!(ClipboardReadError::from_code("EIO"), None);
     }
 }

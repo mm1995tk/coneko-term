@@ -1,14 +1,15 @@
-//! シェル。プログラムの状態の記録（OSC 7501）。
+//! シェル。プログラムの状態の記録（OSC 7501）の、イベントの中身の読み出しと操作。
 
 use coneko_term::shell::ProgramStatus;
+use coneko_term::Event;
 use wasm_bindgen::prelude::*;
 
-use super::WasmTerminal;
+use crate::{WasmEvent, WasmTerminal};
 
 /// プログラムの状態の記録を、`\0` で区切った項目にする。並びは、消えたか（`1`・`0`）、id、状態、
 /// `blocked` の理由、進み具合、app、title、msg。無い項目は空。報告の本文に制御文字は入らないので、
 /// `\0` で区切ってよい。
-pub(crate) fn program_status_fields(id: &str, s: Option<&ProgramStatus>) -> String {
+fn program_status_fields(id: &str, s: Option<&ProgramStatus>) -> String {
     let Some(s) = s else {
         return format!("1\0{id}\0\0\0\0\0\0");
     };
@@ -21,6 +22,19 @@ pub(crate) fn program_status_fields(id: &str, s: Option<&ProgramStatus>) -> Stri
         s.title.as_deref().unwrap_or_default(),
         s.msg.as_deref().unwrap_or_default(),
     )
+}
+
+#[wasm_bindgen]
+impl WasmEvent {
+    /// 変わった記録（種類が 12 のとき）。項目を `\0` で区切る（並びは `program_status_fields`）。
+    /// ほかの種類は空。
+    #[wasm_bindgen(getter)]
+    pub fn program_status(&self) -> String {
+        match &self.event {
+            Event::ProgramStatus(c) => program_status_fields(&c.id, c.status.as_ref()),
+            _ => String::new(),
+        }
+    }
 }
 
 #[wasm_bindgen]

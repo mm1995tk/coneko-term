@@ -226,6 +226,22 @@ impl DndError {
             DndError::Efbig => "EFBIG",
         }
     }
+
+    /// 名前（[`DndError::code`] の値）に当たるエラー。知らない名前なら `None`。
+    pub fn from_code(code: &str) -> Option<DndError> {
+        [
+            DndError::Enoent,
+            DndError::Einval,
+            DndError::Eunknown,
+            DndError::Eperm,
+            DndError::Eio,
+            DndError::Emfile,
+            DndError::Enomem,
+            DndError::Efbig,
+        ]
+        .into_iter()
+        .find(|e| e.code() == code)
+    }
 }
 
 /// ドロップされたデータの頼み。鍵は仕様の `x`・`y`・`Y`。
@@ -888,5 +904,8 @@ mod tests {
     fn error_codes() {
         assert_eq!(DndError::Eunknown.code(), "EUNKNOWN");
         assert_eq!(DndError::Emfile.code(), "EMFILE");
+        assert_eq!(DndError::from_code("EUNKNOWN"), Some(DndError::Eunknown));
+        assert_eq!(DndError::from_code("EMFILE"), Some(DndError::Emfile));
+        assert_eq!(DndError::from_code("emfile"), None);
     }
 }
