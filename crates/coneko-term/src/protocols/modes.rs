@@ -1,6 +1,6 @@
 //! モード: 切り替えと保存・復元の命令（SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM）の
-//! 読み取りと書き出し、その実行（[`apply`]）、DEC のモード（DECSET・DECRST）と ANSI のモード
-//! （SM・RM）のうち画面の外に出ないものの状態（[`Modes`]）。
+//! 読み取りと書き出し、その実行（[`apply`]）。DEC のモード（DECSET・DECRST）と ANSI のモード（SM・RM）のうち
+//! 画面の外に出ないものの状態（[`Modes`]）と、XTSAVE で保存したモードは端末の状態（[`crate::terminal::modes`]）が持つ。
 //!
 //! 画面の中のモード（自動折り返し、カーソルの表示と点滅、挿入モード）は
 //! [`Screen`](crate::screen::Screen) が持つ。モードの番号の表は、このファイルの後ろの方に置く（「モードの番号の表」）。
@@ -21,8 +21,9 @@
 //! この表でモードを名指しする。
 pub use terminal_control_functions::dec::ModeStatus;
 
+use crate::terminal::modes::Modes;
+use crate::terminal::modes::SavedModes;
 use crate::terminal::screen::Screen;
-use std::collections::BTreeMap;
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
 use crate::vt::parser::{Params, ParamsIter};
@@ -177,34 +178,6 @@ pub(crate) fn write_mode(out: &mut Vec<u8>, mode: Mode, on: bool) {
     write_csi(out, key, [u64::from(mode.number())]);
 }
 
-/// モードの状態。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Modes {
-    /// DECCKM（1）。アプリケーションカーソルキー。
-    pub application_cursor_keys: bool,
-    /// DECOM（6）。カーソルの位置がスクロール範囲の左上からになる。
-    pub origin: bool,
-    /// 逆方向の折り返し（45）。
-    pub reverse_wraparound: bool,
-    /// 66。アプリケーションキーパッド（`ESC =` と `ESC >` と同じ状態）。
-    pub application_keypad: bool,
-    /// 1004。フォーカスの出入りを報告する。
-    pub send_focus: bool,
-    /// 2004。bracketed paste。
-    pub bracketed_paste: bool,
-    /// 2026。同期した出力。状態を持つだけで、描画を止めるのは呼ぶ側。
-    pub synchronized_output: bool,
-    /// 5522。クリップボードの貼り付けイベント（kitty）を受けたいか。状態を持つだけで、
-    /// イベントを送るのは呼ぶ側。
-    pub clipboard_paste_events: bool,
-    /// LNM（20）。LF・VT・FF でカーソルが左端にも行く。
-    pub linefeed_newline: bool,
-    /// マウスの報告の種類。
-    pub mouse_protocol: MouseProtocol,
-    /// マウスの報告の書き方。
-    pub mouse_encoding: MouseEncoding,
-}
-
 // ---- モードの切り替えと保存・復元の実行 ----
 //
 // モードを変えたときに何が起きるか（画面の切り替え、端末にしてほしいカーソルの操作）と、番号の無い XTSAVE で
@@ -261,7 +234,7 @@ pub(crate) enum Output {
 /// （`saved`）は書く。
 pub(crate) fn apply<'a>(
     modes: &mut Modes,
-    saved: &mut BTreeMap<u32, bool>,
+    saved: &mut SavedModes,
     screen: &Screen,
     command: Command<'a>,
 ) -> Switch<'a> {
@@ -360,7 +333,7 @@ fn set_mode(
             return Some(Output::Home);
         }
         PrivateMode::AutoWrap => screen.wraparound = on,
-        PrivateMode::X10Mouse => set_mouse_protocol(modes, MouseProtocol::X10, on),
+        PrivateMode::X10Mouse => modes.set_mouse_protocol(MouseProtocol::X10, on),
         PrivateMode::BlinkingCursor => screen.cursor_blinking = on,
         PrivateMode::CursorVisible => screen.cursor_visible = on,
         PrivateMode::ReverseWraparound => modes.reverse_wraparound = on,
@@ -383,14 +356,14 @@ fn set_mode(
             }
         }
         PrivateMode::Keypad => modes.application_keypad = on,
-        PrivateMode::NormalMouse => set_mouse_protocol(modes, MouseProtocol::Vt200, on),
-        PrivateMode::ButtonEventMouse => set_mouse_protocol(modes, MouseProtocol::Drag, on),
-        PrivateMode::AnyEventMouse => set_mouse_protocol(modes, MouseProtocol::Any, on),
+        PrivateMode::NormalMouse => modes.set_mouse_protocol(MouseProtocol::Vt200, on),
+        PrivateMode::ButtonEventMouse => modes.set_mouse_protocol(MouseProtocol::Drag, on),
+        PrivateMode::AnyEventMouse => modes.set_mouse_protocol(MouseProtocol::Any, on),
         PrivateMode::FocusEvent => modes.send_focus = on,
-        PrivateMode::Utf8Mouse => set_mouse_encoding(modes, MouseEncoding::Utf8, on),
-        PrivateMode::SgrMouse => set_mouse_encoding(modes, MouseEncoding::Sgr, on),
-        PrivateMode::UrxvtMouse => set_mouse_encoding(modes, MouseEncoding::Urxvt, on),
-        PrivateMode::SgrPixelsMouse => set_mouse_encoding(modes, MouseEncoding::SgrPixels, on),
+        PrivateMode::Utf8Mouse => modes.set_mouse_encoding(MouseEncoding::Utf8, on),
+        PrivateMode::SgrMouse => modes.set_mouse_encoding(MouseEncoding::Sgr, on),
+        PrivateMode::UrxvtMouse => modes.set_mouse_encoding(MouseEncoding::Urxvt, on),
+        PrivateMode::SgrPixelsMouse => modes.set_mouse_encoding(MouseEncoding::SgrPixels, on),
         PrivateMode::BracketedPaste => modes.bracketed_paste = on,
         PrivateMode::SynchronizedOutput => modes.synchronized_output = on,
         PrivateMode::ClipboardPasteEvents => modes.clipboard_paste_events = on,
@@ -413,23 +386,10 @@ fn switch_screen(screen: &mut Screen, alt: bool) {
     screen.set_cursor(c.x, c.y);
 }
 
-fn set_mouse_protocol(modes: &mut Modes, p: MouseProtocol, on: bool) {
-    modes.mouse_protocol = if on { p } else { MouseProtocol::None };
-}
-
-fn set_mouse_encoding(modes: &mut Modes, e: MouseEncoding, on: bool) {
-    modes.mouse_encoding = if on { e } else { MouseEncoding::Default };
-}
-
 /// XTSAVE。番号を並べたら、そのモードを保存する。kitty の拡張で、番号が無いときは副作用の無いモードを
 /// すべて保存する。保存は 1 つのモードに 1 つで、保存し直すと置き換わる。画面を切り替えるモードと、
 /// 知らないモードは無視する。
-fn save_modes(
-    modes: &Modes,
-    saved: &mut BTreeMap<u32, bool>,
-    screen: &Screen,
-    selection: Selection<'_>,
-) {
+fn save_modes(modes: &Modes, saved: &mut SavedModes, screen: &Screen, selection: Selection<'_>) {
     let list: Vec<PrivateMode> = match selection {
         Selection::All => SIDE_EFFECT_FREE_MODES.to_vec(),
         Selection::Listed(modes) => modes.into_iter().filter_map(private).collect(),
@@ -454,17 +414,17 @@ fn save_modes(
 /// 報告の種類は互いに打ち消し合うので、下ろすものを先に、立てるものを後に並べる。
 fn modes_to_restore(
     modes: &Modes,
-    saved: &BTreeMap<u32, bool>,
+    saved: &SavedModes,
     screen: &Screen,
     selection: Selection<'_>,
 ) -> Vec<(PrivateMode, bool)> {
     let list: Vec<u32> = match selection {
-        Selection::All => saved.keys().copied().collect(),
+        Selection::All => saved.numbers().collect(),
         Selection::Listed(modes) => modes.into_iter().map(Mode::number).collect(),
     };
     let mut wanted: Vec<(PrivateMode, bool)> = list
         .into_iter()
-        .filter_map(|n| saved.get(&n).map(|&on| (PrivateMode::from_number(n), on)))
+        .filter_map(|n| saved.get(n).map(|on| (PrivateMode::from_number(n), on)))
         .filter(|&(m, on)| {
             mode_status(screen, modes, Mode::Private(m))
                 != if on {

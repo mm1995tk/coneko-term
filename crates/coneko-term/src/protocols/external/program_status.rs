@@ -12,7 +12,7 @@
 //!
 //! - RIS は全部の記録を消す。DECSTR は消さない。
 //! - 新しいシェルのプロンプト（OSC 133 の `A`）が来ると、working・blocked・idle の記録を消す（OSC 133 は
-//!   別のプロトコル `prompt` のものなので、つなぐのは端末。端末が [`drop_running`] を呼ぶ）。
+//!   別のプロトコル `prompt` のものなので、つなぐのは端末。端末が [`Records::drop_running`] を呼ぶ）。
 //!   プロセスの終了（kitty の `launch --hold` のプログラムの終了）は端末の外のことなので、
 //!   呼ぶ側が [`Terminal::program_status_drop_running`](crate::Terminal::program_status_drop_running)
 //!   で知らせる。
@@ -26,101 +26,19 @@ use terminal_control_functions::rex::{
     MAX_TITLE_DECODED_BYTES, MAX_TITLE_ENCODED_BYTES, QUERY,
 };
 
+pub(crate) use crate::terminal::program_status::{
+    ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange, Records,
+};
+
+/// `id` の部分どうしの区切り。
+use terminal_control_functions::rex::ID_SEGMENT_SEPARATOR;
+
 use crate::support::base64;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
-/// `id` の部分どうしの区切り。
-use terminal_control_functions::rex::ID_SEGMENT_SEPARATOR;
-/// 端末ごとの記録の数の上限（規格の上限。規格の下限 `MIN_RECORDS` より多い）。あふれたら、最後に変わったのが
-/// 一番古い記録を消す。
-use terminal_control_functions::rex::MAX_RECORDS;
 
 /// 列全体の上限（[`MAX_SEQUENCE_BYTES`]）のうち、OSC の中身の外にあるもの（`ESC ]` と ST）の長さ。
 const FRAMING: usize = 4;
-
-/// プログラムの状態。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ProgramState {
-    /// 待っている（次の指示を）。
-    Idle,
-    /// 動いている。
-    Working,
-    /// 一区切りの仕事が終わった。結果はまだ見られていない。
-    Done,
-    /// 利用者が何かするまで進めない。
-    Blocked,
-    /// 失敗して止まった。
-    Error,
-}
-
-impl ProgramState {
-    /// すべての状態（問い合わせへの返答に並べる順）。
-    const ALL: [ProgramState; 5] = [
-        ProgramState::Idle,
-        ProgramState::Working,
-        ProgramState::Done,
-        ProgramState::Blocked,
-        ProgramState::Error,
-    ];
-
-    fn value(self) -> rex::State {
-        match self {
-            ProgramState::Idle => rex::State::Idle,
-            ProgramState::Working => rex::State::Working,
-            ProgramState::Done => rex::State::Done,
-            ProgramState::Blocked => rex::State::Blocked,
-            ProgramState::Error => rex::State::Error,
-        }
-    }
-
-    /// 報告での名前。
-    pub fn name(self) -> &'static str {
-        self.value().name()
-    }
-}
-
-/// `blocked` の理由の種類。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ProgramKind {
-    /// 何かをする許可。
-    Permission,
-    /// 答えを打つ。
-    Question,
-    /// ログイン・トークン・資格情報。
-    Auth,
-}
-
-impl ProgramKind {
-    /// すべての種類（問い合わせへの返答に並べる順）。
-    const ALL: [ProgramKind; 3] = [
-        ProgramKind::Permission,
-        ProgramKind::Question,
-        ProgramKind::Auth,
-    ];
-
-    fn value(self) -> rex::Kind {
-        match self {
-            ProgramKind::Permission => rex::Kind::Permission,
-            ProgramKind::Question => rex::Kind::Question,
-            ProgramKind::Auth => rex::Kind::Auth,
-        }
-    }
-
-    /// 報告での名前。
-    pub fn name(self) -> &'static str {
-        self.value().name()
-    }
-
-    fn parse(s: &str) -> Option<ProgramKind> {
-        Some(match rex::Kind::try_from(s.as_bytes()).ok()? {
-            rex::Kind::Permission => ProgramKind::Permission,
-            rex::Kind::Question => ProgramKind::Question,
-            rex::Kind::Auth => ProgramKind::Auth,
-        })
-    }
-}
 
 /// プログラムの状態の OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -416,150 +334,16 @@ pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_
     }
 }
 
-// ---- 記録とイベント ----
-
-/// 記録の中身。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProgramStatus {
-    /// 状態。
-    pub state: ProgramState,
-    /// `blocked` の理由（`blocked` のときだけ）。
-    pub kind: Option<ProgramKind>,
-    /// 進み具合 0〜100（`working` と `blocked` のときだけ。無ければ分からない）。
-    pub progress: Option<u8>,
-    /// プログラムの識別子。報告に無ければ、いちばん近い親の記録のものを使う。
-    pub app: Option<String>,
-    /// 短い名札。
-    pub title: Option<String>,
-    /// 1 行の説明。
-    pub msg: Option<String>,
-}
-
-/// 記録が変わったこと。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProgramStatusChange {
-    /// 記録の id（根の記録は空）。
-    pub id: String,
-    /// 新しい中身。`None` は記録が消えた。`app` は、変わった時点で親から引き継いだものを入れてある。
-    pub status: Option<ProgramStatus>,
-}
-
-impl ProgramStatus {
-    /// 報告から読んだ記録の中身から。
-    fn from_report(status: Status<'_>) -> ProgramStatus {
-        ProgramStatus {
-            state: status.state,
-            kind: status.kind,
-            progress: status.progress,
-            app: status.app.map(str::to_string),
-            title: status.title,
-            msg: status.msg,
-        }
+/// 報告から読んだ記録の中身から。
+fn status_of(status: Status<'_>) -> ProgramStatus {
+    ProgramStatus {
+        state: status.state,
+        kind: status.kind,
+        progress: status.progress,
+        app: status.app.map(str::to_string),
+        title: status.title,
+        msg: status.msg,
     }
-}
-
-/// 記録の入れ物。更新が古い順に並べる。
-#[derive(Debug, Default)]
-pub(crate) struct Records {
-    list: Vec<(String, ProgramStatus)>,
-}
-
-fn is_descendant(id: &str, of: &str) -> bool {
-    id.len() > of.len() && id.starts_with(of) && id.as_bytes()[of.len()] == ID_SEGMENT_SEPARATOR
-}
-
-impl Records {
-    /// 親をたどって、`app` の無い記録に引き継ぐ。
-    fn resolve(&self, id: &str, mut status: ProgramStatus) -> ProgramStatus {
-        if status.app.is_none() {
-            let mut cur = id;
-            while let Some((parent, _)) = cur.rsplit_once(char::from(ID_SEGMENT_SEPARATOR)) {
-                cur = parent;
-                if let Some(app) = self.find(cur).and_then(|s| s.app.clone()) {
-                    status.app = Some(app);
-                    return status;
-                }
-            }
-            if !id.is_empty() {
-                status.app = self.find("").and_then(|s| s.app.clone());
-            }
-        }
-        status
-    }
-
-    fn find(&self, id: &str) -> Option<&ProgramStatus> {
-        self.list.iter().find(|(i, _)| i == id).map(|(_, s)| s)
-    }
-
-    /// 記録を置き換える。消えた記録（上限で追い出したもの）があれば、あとに続ける。
-    fn set(&mut self, id: String, status: ProgramStatus) -> Vec<ProgramStatusChange> {
-        self.list.retain(|(i, _)| *i != id);
-        let mut changes = Vec::new();
-        if self.list.len() >= MAX_RECORDS {
-            let (old, _) = self.list.remove(0);
-            changes.push(ProgramStatusChange {
-                id: old,
-                status: None,
-            });
-        }
-        self.list.push((id.clone(), status.clone()));
-        let resolved = self.resolve(&id, status);
-        changes.insert(
-            0,
-            ProgramStatusChange {
-                id,
-                status: Some(resolved),
-            },
-        );
-        changes
-    }
-
-    /// `id` とその下の記録を消す。`None` は全部。
-    pub(crate) fn clear(&mut self, id: Option<&str>) -> Vec<ProgramStatusChange> {
-        self.remove_where(|i, _| match id {
-            None => true,
-            Some(id) => i == id || is_descendant(i, id),
-        })
-    }
-
-    fn remove_where(
-        &mut self,
-        mut f: impl FnMut(&str, &ProgramStatus) -> bool,
-    ) -> Vec<ProgramStatusChange> {
-        let mut gone = Vec::new();
-        self.list.retain(|(i, s)| {
-            if f(i, s) {
-                gone.push(ProgramStatusChange {
-                    id: i.clone(),
-                    status: None,
-                });
-                false
-            } else {
-                true
-            }
-        });
-        gone
-    }
-
-    /// 持っている記録を、更新が古い順に。`app` は親から引き継いだもの。
-    pub(crate) fn all(&self) -> Vec<(String, ProgramStatus)> {
-        self.list
-            .iter()
-            .map(|(i, s)| (i.clone(), self.resolve(i, s.clone())))
-            .collect()
-    }
-}
-
-/// 動いている・待っている状態の記録を消す（新しいシェルのプロンプト、呼ぶ側のキー入力）。消えた記録を返す。
-pub(crate) fn drop_running(records: &mut Records) -> Vec<ProgramStatusChange> {
-    use ProgramState::*;
-    records.remove_where(|_, s| matches!(s.state, Idle | Working | Blocked))
-}
-
-/// 終わった状態の記録を消す。消えた記録を返す。
-pub(crate) fn drop_finished(records: &mut Records) -> Vec<ProgramStatusChange> {
-    use ProgramState::*;
-    records.remove_where(|_, s| matches!(s.state, Done | Error))
 }
 
 /// 問い合わせ（`OSC 7501 ; ?`）への返答。端末が [`QueryReply::write`] で PTY へ書く。
@@ -592,7 +376,7 @@ pub(crate) fn apply(records: &mut Records, command: Command<'_>) -> Option<Outpu
             terminator: command.terminator(),
         }),
         Report::Set { id, status } => {
-            Output::Changes(records.set(id.to_string(), ProgramStatus::from_report(status)))
+            Output::Changes(records.set(id.to_string(), status_of(status)))
         }
         Report::Clear { id } => Output::Changes(records.clear(id)),
     })
@@ -812,12 +596,6 @@ mod tests {
         let fits = 4096 - 4 - pad(0).len();
         assert!(report(pad(fits).as_bytes()).is_some());
         assert_eq!(report(pad(fits + 1).as_bytes()), None);
-    }
-
-    #[test]
-    fn names() {
-        assert_eq!(ProgramState::Blocked.name(), "blocked");
-        assert_eq!(ProgramKind::Permission.name(), "permission");
     }
 
     #[test]

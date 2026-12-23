@@ -1,4 +1,5 @@
-//! 字（`Print`）と、直前の字の繰り返しの命令（REP）の読み取りと実行、REP で繰り返す直前の字（[`LastChar`]）。
+//! 字（`Print`）と、直前の字の繰り返しの命令（REP）の読み取りと実行。REP で繰り返す直前の字（[`LastChar`]）は
+//! 端末の状態（[`crate::terminal::last_char`]）が持つ。
 //!
 //! 字は、文字集合で置き換えて画面に書き、REP のために覚える（[`print()`]・[`put`]）。シェルが入力を受けている
 //! 行に印を付けることは、シェルの入力の状態を並べて持つ端末の状態（`crate::terminal`）が、字を書いたあとにする。
@@ -6,12 +7,12 @@
 //! 繰り返す回数の上限は [`repeat`] が決める。字はその場では書かず、[`Repeat`] を返す（書き込みの繰り返しが
 //! 1 つずつ書く）。
 
-use super::charsets::Charsets;
+use crate::terminal::charsets::Charsets;
+use crate::terminal::last_char::LastChar;
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
 use crate::vt::sequence::count;
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey};
-use unicode_width::UnicodeWidthChar;
 
 /// REP（REPEAT、`CSI Pn b`、ECMA-48 8.3.103）。直前の字を、数だけ繰り返す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,28 +45,6 @@ pub(crate) fn from_csi<'a>(
             params,
         }),
         _ => None,
-    }
-}
-
-/// 直前に書いた字（REP で繰り返す）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LastChar(Option<char>);
-
-impl LastChar {
-    /// 書いた字を覚える。
-    #[inline]
-    fn remember(&mut self, c: char) {
-        self.0 = Some(c);
-    }
-
-    /// 忘れる（RIS、OSC 66 の大きさを変えた字のあと）。
-    pub(crate) fn forget(&mut self) {
-        self.0 = None;
-    }
-
-    /// REP で繰り返す字。幅 0 の字（結合文字など）は前の字に足されるだけなので、繰り返さない。
-    fn repeatable(&self) -> Option<char> {
-        self.0.filter(|c| c.width() != Some(0))
     }
 }
 

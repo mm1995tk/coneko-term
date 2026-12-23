@@ -14,7 +14,7 @@ use terminal_control_functions::kitty::text_sizing::{
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
-use super::print::LastChar;
+use crate::terminal::last_char::LastChar;
 use crate::terminal::screen::{Align, SizedBlock, MAX_SCALE};
 use unicode_width::UnicodeWidthStr;
 

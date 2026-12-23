@@ -40,7 +40,6 @@
 //! - `id`・`fid`・`pr`: 空でなく、`safe_string` の字だけ。
 //! - 同じキーが何度もあれば後のものを読み、`=` の無い項目と知らないキーは読み飛ばす。
 
-use std::collections::VecDeque;
 use std::io::Write as _;
 
 use terminal_control_functions::kitty::file_transfer::{
@@ -50,6 +49,7 @@ use terminal_control_functions::kitty::file_transfer::{
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
 use crate::support::base64;
+use crate::terminal::file_transfer::FileTransfer;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// `st` の値のうち成功を表すもの（[`ReplyStatus::Success`]）と、`q` の値（[`Start::quiet`]）。
@@ -741,9 +741,6 @@ pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_
         .then_some(Command { data, terminator })
 }
 
-/// quiet を覚えるセッションの数の上限。
-const MAX_SESSIONS: usize = 32;
-
 /// `ac=send`・`ac=receive` が運ぶ、セッションの始まり。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileTransferStart {
@@ -821,43 +818,17 @@ pub enum FileTransferEvent {
     },
 }
 
-/// 覚えているセッションの quiet。
-#[derive(Debug, Default)]
-pub(crate) struct FileTransfer {
-    quiet: VecDeque<(String, Quiet)>,
-}
-
-impl FileTransfer {
-    pub(crate) fn clear(&mut self) {
-        self.quiet.clear();
-    }
-
-    fn remember(&mut self, id: &str, quiet: Quiet) {
-        self.quiet.retain(|(i, _)| i != id);
-        if self.quiet.len() >= MAX_SESSIONS {
-            self.quiet.pop_front();
-        }
-        self.quiet.push_back((id.to_string(), quiet));
-    }
-
-    fn quiet_of(&self, id: &str) -> Quiet {
-        self.quiet
-            .iter()
-            .find(|(i, _)| i == id)
-            .map_or(Quiet::Verbose, |&(_, q)| q)
-    }
-
-    /// 呼ぶ側の答えを、送るなら返す。状態の返事は、quiet に従って省くとき `None`。一覧とデータは省かない。
-    pub(crate) fn reply<'a>(&self, reply: Reply<'a>) -> Option<Reply<'a>> {
-        let Reply::Status(status) = &reply else {
-            return Some(reply);
-        };
-        let is_error = matches!(status.status, ReplyStatus::Error(..));
-        match self.quiet_of(status.id) {
-            Quiet::Silent => None,
-            Quiet::Errors if !is_error => None,
-            Quiet::Verbose | Quiet::Errors => Some(reply),
-        }
+/// 呼ぶ側の答えを、送るなら返す。状態の返事は、セッションの quiet（`transfer`）に従って省くとき `None`。
+/// 一覧とデータは省かない。
+pub(crate) fn reply<'a>(transfer: &FileTransfer, reply: Reply<'a>) -> Option<Reply<'a>> {
+    let Reply::Status(status) = &reply else {
+        return Some(reply);
+    };
+    let is_error = matches!(status.status, ReplyStatus::Error(..));
+    match transfer.quiet_of(status.id) {
+        Quiet::Silent => None,
+        Quiet::Errors if !is_error => None,
+        Quiet::Verbose | Quiet::Errors => Some(reply),
     }
 }
 
@@ -1222,19 +1193,22 @@ mod tests {
     #[test]
     fn old_sessions_are_forgotten_past_the_cap() {
         let mut ft = FileTransfer::default();
-        for i in 0..=MAX_SESSIONS {
+        for i in 0..=crate::terminal::file_transfer::MAX_SESSIONS {
             let data = format!("5113;ac=send;id=s{i};q=2");
             apply(&mut ft, from_osc(data.as_bytes(), Terminator::St).unwrap()).expect("send");
         }
         let ok = |ft: &FileTransfer, id: &str| {
-            ft.reply(Reply::Status(StatusReply {
-                id,
-                file_id: None,
-                status: ReplyStatus::Success(Status::Ok),
-                size: None,
-                rsync: false,
-                name: None,
-            }))
+            reply(
+                ft,
+                Reply::Status(StatusReply {
+                    id,
+                    file_id: None,
+                    status: ReplyStatus::Success(Status::Ok),
+                    size: None,
+                    rsync: false,
+                    name: None,
+                }),
+            )
             .is_some()
         };
         assert!(ok(&ft, "s0"));

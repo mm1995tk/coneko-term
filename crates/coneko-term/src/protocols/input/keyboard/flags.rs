@@ -1,6 +1,7 @@
 //! kitty keyboard protocol のモードのフラグ（<https://sw.kovidgoyal.net/kitty/keyboard-protocol/>）の命令
-//! （`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）の読み取りと、フラグの積み重ね（[`KeyboardFlagStack`]）、
-//! 命令の実行（[`apply`]）、問い合わせへの返答（[`Reply`]）やフラグの保存用の命令の書き出し。
+//! （`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）の読み取りと、命令の実行（[`apply`]）、問い合わせへの返答
+//! （[`Reply`]）やフラグの保存用の命令の書き出し。フラグの積み重ね（[`KeyboardFlagStack`]）は端末の状態
+//! （[`crate::terminal::keyboard_flags`]）が持つ。
 //!
 //! 値の定義は `terminal-control-functions` の `kitty::keyboard` と `kitty::ControlSequence` を使う。
 //!
@@ -8,12 +9,10 @@
 //! 代替画面で別々のスタックを持つ（仕様どおり）。2 つのスタックは端末本体が持ち、いまの画面のものをここに渡す。
 //! 対応しないビットは積むときに捨てる。キー入力をどの形で送るかは、[`super::encode`] がこのフラグを読んで決める。
 
-// 一番上のフラグの変え方（`CSI = flags ; mode u` の mode）と、フラグのビット（対応するフラグを決めるのに使う）。
-use terminal_control_functions::kitty::keyboard::{
-    SetMode, DISAMBIGUATE_ESCAPE_CODES, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_ALTERNATE_KEYS,
-    REPORT_ASSOCIATED_TEXT, REPORT_EVENT_TYPES,
-};
+// 一番上のフラグの変え方（`CSI = flags ; mode u` の mode）。
+use terminal_control_functions::kitty::keyboard::SetMode;
 
+use crate::terminal::keyboard_flags::KeyboardFlagStack;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, param, single_intermediate, write_csi};
 use terminal_control_functions::ecma48::CsiKey;
@@ -117,65 +116,6 @@ pub(crate) fn write_keyboard_push(out: &mut Vec<u8>, flags: u32) {
 
 /// 対応しているフラグ（1・2・4・8・16）。ほかのビットは捨てる（アプリに、効いていないフラグを
 /// 効いていると思わせないため）。
-const SUPPORTED: u32 = DISAMBIGUATE_ESCAPE_CODES
-    | REPORT_EVENT_TYPES
-    | REPORT_ALTERNATE_KEYS
-    | REPORT_ALL_KEYS_AS_ESCAPE_CODES
-    | REPORT_ASSOCIATED_TEXT;
-
-/// スタックの深さの上限。超えたら古いものを捨てる。仕様は「適切な上限を置け」とだけ言い、
-/// 値は決めていない（kitty 本体は 8）。ここでは 100 にした。
-pub(crate) const MAX_DEPTH: usize = 100;
-
-/// フラグのスタック 1 つ分。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct KeyboardFlagStack {
-    stack: Vec<u32>,
-}
-
-impl KeyboardFlagStack {
-    /// 積んでいるフラグ。古いものが先。
-    pub(crate) fn entries(&self) -> &[u32] {
-        &self.stack
-    }
-
-    /// いまのフラグ。
-    pub fn flags(&self) -> u32 {
-        self.stack.last().copied().unwrap_or(0)
-    }
-
-    /// `CSI > flags u`。積む。
-    pub fn push(&mut self, flags: u32) {
-        if self.stack.len() >= MAX_DEPTH {
-            self.stack.remove(0);
-        }
-        self.stack.push(flags & SUPPORTED);
-    }
-
-    /// `CSI < n u`。`n` 個降ろす。積んでいる数より多くても、空になるだけ。
-    pub fn pop(&mut self, n: usize) {
-        let keep = self.stack.len().saturating_sub(n);
-        self.stack.truncate(keep);
-    }
-
-    /// `CSI = flags ; mode u`。一番上を置き換える（1）・足す（2）・引く（3）。
-    /// ほかの `mode` は捨てる。空なら、0 を積んだものとして変える。
-    pub fn modify(&mut self, flags: u32, mode: u32) {
-        let flags = flags & SUPPORTED;
-        let cur = self.flags();
-        let new = match SetMode::try_from(mode) {
-            Ok(SetMode::Replace) => flags,
-            Ok(SetMode::Set) => cur | flags,
-            Ok(SetMode::Reset) => cur & !flags,
-            Err(_) => return,
-        };
-        match self.stack.last_mut() {
-            Some(top) => *top = new,
-            None => self.stack.push(new),
-        }
-    }
-}
-
 /// 問い合わせ（`CSI ? u`）への返答（`CSI ? flags u`）。端末が [`Reply::write`] で PTY へ書く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Reply {
@@ -208,6 +148,7 @@ pub(crate) fn apply(stack: &mut KeyboardFlagStack, command: Command<'_>) -> Opti
 
 #[cfg(test)]
 mod tests {
+    use crate::terminal::keyboard_flags::KeyboardFlagStack;
     use crate::vt::parser::read_csi;
     use crate::vt::sequence::bytes;
 
@@ -290,26 +231,10 @@ mod tests {
         use crate::vt::parser::Params;
         let params = Params::from_groups(&[&[0x3f]]);
         let command = |marker| super::from_csi(&params, b"", Some(marker), b'u').unwrap();
-        let mut stack = super::KeyboardFlagStack::default();
+        let mut stack = KeyboardFlagStack::default();
         assert_eq!(super::apply(&mut stack, command(b'>')), None);
         let reply = super::apply(&mut stack, command(b'?')).expect("返答");
         assert_eq!(bytes(|o| reply.write(o)), b"\x1b[?31u");
-    }
-
-    /// 積める数（[`super::MAX_DEPTH`]）を超えて積むと、いちばん古いものを捨てる。深さは上限のまま。
-    #[test]
-    fn stack_drops_the_oldest_when_full() {
-        let mut stack = super::KeyboardFlagStack::default();
-        stack.push(0);
-        for _ in 0..super::MAX_DEPTH {
-            stack.push(1);
-        }
-        // 最初に積んだ 0 は捨てられている
-        assert_eq!(stack.entries(), [1; super::MAX_DEPTH]);
-        stack.pop(super::MAX_DEPTH - 1);
-        assert_eq!(stack.flags(), 1);
-        stack.pop(1);
-        assert_eq!(stack.flags(), 0);
     }
 
     /// キーボードのフラグがスタックへの追加として読み戻せる。

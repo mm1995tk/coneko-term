@@ -86,7 +86,7 @@ mod pending;
 mod serialize;
 mod state;
 
-pub use crate::protocols::modes::Modes;
+pub use crate::terminal::modes::Modes;
 pub use input::UnhandledReply;
 
 // 使う側に見せるプロトコルのモジュール。`Terminal` の引数・戻り値と `Event` に出る型を持つ（crate の根が公開する）。
@@ -97,9 +97,9 @@ pub use crate::protocols::input::{keyboard, mouse};
 /// プログラムの状態の報告（OSC 7501）の型。記録の読み出しは [`Terminal::program_status`]、記録の変化は
 /// [`Event::ProgramStatus`] で知らせる。
 ///
-/// 中身は `program_status` のプロトコルの型で、公開のパス（`coneko_term::shell`）を保つためにここで束ねる。
+/// 中身は端末の状態の記録（`crate::terminal::program_status`）の型で、公開のパス（`coneko_term::shell`）を保つためにここで束ねる。
 pub mod shell {
-    pub use crate::protocols::external::program_status::{
+    pub use crate::terminal::program_status::{
         ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange,
     };
 }
@@ -117,9 +117,9 @@ use crate::protocols::external::file_transfer::{
     FileTransferError, FileTransferEvent, FileTransferListing,
 };
 use crate::protocols::external::notification::{Notification, NotificationSupport};
-use crate::protocols::external::program_status::{ProgramStatus, ProgramStatusChange};
 use crate::protocols::input::keyboard::{KeyEncoding, KeyEvent};
 use crate::protocols::input::mouse::{MouseButton, MouseEvent, MouseProtocol, WheelAction};
+use crate::terminal::program_status::{ProgramStatus, ProgramStatusChange};
 use crate::terminal::screen::Screen;
 use decode::Decoder;
 use input::Input;
@@ -785,10 +785,11 @@ impl Terminal {
     /// OSC 22 で決まった、いまのポインターの形（CSS の `cursor` の値）。今の画面のもので、
     /// 決まっていなければ `None`（形は呼ぶ側の自由）。
     pub fn pointer_shape(&self) -> Option<&'static str> {
-        self.state
-            .terminal
+        let terminal = &self.state.terminal;
+        terminal
             .pointer_shapes
-            .current(self.state.terminal.screen.is_alt_screen())
+            .get(terminal.screen.is_alt_screen())
+            .current()
     }
 
     /// 通知（OSC 99）が押されたことを、アプリケーションへ返す。`button` はボタンの番号（1 始まり）。

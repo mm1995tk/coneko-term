@@ -1,9 +1,12 @@
 //! 端末の状態（[`State`]）。画面と、各プロトコルの状態を同じ並びに持つ。公開しない（子の [`screen`] だけは、crate の根が公開する）。
 //!
-//! プロトコルの命令は、どれもこの状態のどこかを書き換える。だから端末の状態を真ん中に置く。画面は子のモジュール
-//! （[`screen`]）。子は `support` と自分だけを使い、ほかの子も親も使わない。ほかのプロトコルの状態の型は、今はまだ
-//! そのプロトコルのファイル（`crate::protocols` の下）に置いたまま、ここで組み合わせる。プロトコルは
-//! この状態全体を見ない（自分の状態と、要るもの、たとえば `&mut Screen` やモードの値だけを受け取る）。
+//! プロトコルの命令は、どれもこの状態のどこかを書き換える。だから端末の状態を真ん中に置く。子のモジュールは、
+//! それぞれ 1 つの状態と、その状態への純粋な操作を持つ（画面 [`screen`]、文字集合 [`charsets`]、直前の字
+//! [`last_char`]、シェルの入力 [`shell_input`]、モード [`modes`]、キーボードのフラグ [`keyboard_flags`]、
+//! ポインターの形 [`pointer_shapes`]、ファイル転送のセッション [`file_transfer`]、プログラムの状態の記録
+//! [`program_status`]）。子は `support` と自分だけを使い、ほかの子も親も使わない。まだ状態の型がプロトコルの
+//! ファイル（`crate::protocols` の下）にあるもの（色・画像・通知・クリップボード・drag and drop）は、ここで
+//! プロトコルから組み合わせる。プロトコルはこの状態全体を見ない（要る子の状態だけを受け取る）。
 //!
 //! ここに置くのは、副作用の無いことだけ。PTY へ送るバイト列・[`crate::Terminal`] のイベントの列・返事の予算・
 //! 仕事量・書きかけの持ち越し・呼ぶ側が拾う OSC の番号は、入出力の係（`crate::driver`）が持つ。いくつかの
@@ -18,24 +21,35 @@
 // 画面（セル・カーソル・スクロールバック・代替画面）。公開する（crate の根が `coneko_term::screen` として出す）。
 pub mod screen;
 
+// 各プロトコルの状態と、その状態への純粋な操作。子どうしは使い合わない。
+pub(crate) mod charsets;
+pub(crate) mod file_transfer;
+pub(crate) mod keyboard_flags;
+pub(crate) mod last_char;
+pub(crate) mod modes;
+pub(crate) mod pointer_shapes;
+pub(crate) mod program_status;
+pub(crate) mod shell_input;
+
 use crate::protocols::display::editing::{self, cursor};
 use crate::protocols::display::graphics::Graphics;
-use crate::protocols::display::prompt::ShellInput;
-use crate::protocols::display::text::charsets::Charsets;
-use crate::protocols::display::text::print::{self, LastChar};
+use crate::protocols::display::prompt;
+use crate::protocols::display::text::print;
 use crate::protocols::external::clipboard;
 use crate::protocols::external::color::ColorState;
 use crate::protocols::external::dnd::{self, DndEvent};
-use crate::protocols::external::file_transfer;
 use crate::protocols::external::notification;
-use crate::protocols::external::program_status::{self, ProgramStatusChange};
 use crate::protocols::external::report;
-use crate::protocols::external::window::pointer_shape;
-use crate::protocols::input::keyboard::flags::KeyboardFlagStack;
 use crate::protocols::input::keyboard::KeyModes;
-use crate::protocols::modes::{self, Modes, Output as ModeOutput};
+use crate::protocols::modes::{self as mode_protocol, Output as ModeOutput};
+use charsets::Charsets;
+use keyboard_flags::KeyboardFlagStack;
+use last_char::LastChar;
+use modes::{Modes, SavedModes};
+use pointer_shapes::PointerShapeStack;
+use program_status::{ProgramStatusChange, Records};
 use screen::{Extent, PerScreen, Screen};
-use std::collections::BTreeMap;
+use shell_input::ShellInput;
 use terminal_control_functions::ecma48::{IndependentControl, C0};
 
 /// 端末の状態。画面と各プロトコルの状態を、同じ並びに持つ。
@@ -54,7 +68,7 @@ pub(crate) struct State {
     /// 画面の外に出ないモード（DECSET・DECRST と SM・RM）。
     pub(crate) modes: Modes,
     /// `CSI ? s` で保存したモード（番号と、設定中か）。
-    pub(crate) saved_modes: BTreeMap<u32, bool>,
+    pub(crate) saved_modes: SavedModes,
     /// kitty keyboard protocol のフラグの積み重ね。主画面と代替画面で別々。
     pub(crate) keyboard_flags: PerScreen<KeyboardFlagStack>,
     /// テーマ・いまの色・色の積み重ね・変更の印。
@@ -69,10 +83,10 @@ pub(crate) struct State {
     pub(crate) dnd: dnd::Dnd,
     /// kitty の file transfer protocol（OSC 5113）の、セッションごとの quiet。
     pub(crate) file_transfer: file_transfer::FileTransfer,
-    /// kitty の mouse pointer shapes（OSC 22）の、主画面と代替画面の形の積み重ね。
-    pub(crate) pointer_shapes: pointer_shape::PointerShapes,
+    /// kitty の mouse pointer shapes（OSC 22）の形の積み重ね。主画面と代替画面で別々。
+    pub(crate) pointer_shapes: PerScreen<PointerShapeStack>,
     /// プログラムの状態の記録（OSC 7501）。
-    pub(crate) program_status: program_status::Records,
+    pub(crate) program_status: Records,
 }
 
 /// RIS（[`State::full_reset`]）で起きたこと。入出力の係が、この順にイベントにする。
@@ -128,7 +142,7 @@ impl State {
     #[inline]
     fn mark_text_line(&mut self) {
         if let Some(mark) = self.shell_input.line_mark_for_text() {
-            mark.apply(&mut self.screen);
+            prompt::mark_line(&mut self.screen, mark);
         }
     }
 
@@ -151,10 +165,10 @@ impl State {
     }
 
     /// SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM。モードの切り替えは、並べたモードの順に、
-    /// モード（[`modes::Switch::step`]）が返したカーソルの操作と交互に進める。カーソルの保存と復元は、DECSC・DECRC と
+    /// モード（[`mode_protocol::Switch::step`]）が返したカーソルの操作と交互に進める。カーソルの保存と復元は、DECSC・DECRC と
     /// 同じに編集（[`editing`]）に当てる（文字集合も保存して戻す）。
-    pub(crate) fn switch_modes(&mut self, command: modes::Command<'_>) {
-        let mut switch = modes::apply(
+    pub(crate) fn switch_modes(&mut self, command: mode_protocol::Command<'_>) {
+        let mut switch = mode_protocol::apply(
             &mut self.modes,
             &mut self.saved_modes,
             &self.screen,
@@ -171,15 +185,15 @@ impl State {
         }
     }
 
-    /// DECRQM で問い合わせたモード（[`report::ModeQuery`]）の状態を、モードの表（[`modes::mode_status`]）で引く。
+    /// DECRQM で問い合わせたモード（[`report::ModeQuery`]）の状態を、モードの表（[`mode_protocol::mode_status`]）で引く。
     /// 問い合わせ（report）はモードを使わないので、名前空間をここでモードの型に変える。
     pub(crate) fn mode_status(&self, query: report::ModeQuery) -> report::ModeStatus {
         let kind = match query.kind {
-            report::ModeKind::Ansi => modes::Kind::Ansi,
-            report::ModeKind::Private => modes::Kind::Private,
+            report::ModeKind::Ansi => mode_protocol::Kind::Ansi,
+            report::ModeKind::Private => mode_protocol::Kind::Private,
         };
-        let mode = modes::Mode::from_number(kind, query.number);
-        modes::mode_status(&self.screen, &self.modes, mode)
+        let mode = mode_protocol::Mode::from_number(kind, query.number);
+        mode_protocol::mode_status(&self.screen, &self.modes, mode)
     }
 
     /// RIS と [`crate::Terminal::reset`]。初期状態へ戻し、起きたこと（消えたプログラムの状態の記録と、
@@ -217,7 +231,7 @@ impl State {
         clipboard.clear();
         let dnd = dnd.reset();
         file_transfer.clear();
-        pointer_shapes.clear();
+        *pointer_shapes = Default::default();
         saved_modes.clear();
         let program_status = program_status.clear(None);
         colours.reset();
@@ -229,12 +243,12 @@ impl State {
 
     /// 動いている・待っている状態の記録を消し、消えた記録を返す。
     pub(crate) fn drop_running_program_status(&mut self) -> Vec<ProgramStatusChange> {
-        program_status::drop_running(&mut self.program_status)
+        self.program_status.drop_running()
     }
 
     /// 終わった状態の記録を消し、消えた記録を返す。
     pub(crate) fn drop_finished_program_status(&mut self) -> Vec<ProgramStatusChange> {
-        program_status::drop_finished(&mut self.program_status)
+        self.program_status.drop_finished()
     }
 
     /// 今の画面（主画面か代替画面か）の、kitty keyboard protocol のフラグの積み重ね。

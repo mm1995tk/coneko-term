@@ -1,17 +1,15 @@
-//! kitty の mouse pointer shapes（OSC 22）: 命令の読み取りと問い合わせへの返答の書き出し、形の積み重ね。
+//! kitty の mouse pointer shapes（OSC 22）: 命令の読み取りと実行、問い合わせへの返答の書き出し。
 //! <https://sw.kovidgoyal.net/kitty/pointer-shapes/>
 //!
 //! 操作・形の名前・問い合わせの名前・返答の値の定義は `terminal-control-functions` の `kitty::pointer_shape` の
-//! ものを使う。本文を読むことと返答のバイト列を書くことに加えて、形を主画面と代替画面で別々の積み重ねに持つことと、
-//! 問い合わせに何を答えるかを決めることをする。空なら、使う形は呼ぶ側（ブラウザー）の自由。マウスの報告が
-//! 有効かどうかには関わらない。
+//! ものを使う。本文を読むことと返答のバイト列を書くことに加えて、命令を形の積み重ねに当てることと、問い合わせに
+//! 何を答えるかを決めることをする。積み重ね（主画面と代替画面で別々）は端末の状態（[`crate::terminal::pointer_shapes`]）
+//! が持つ。空なら、使う形は呼ぶ側（ブラウザー）の自由。マウスの報告が有効かどうかには関わらない。
 
-use terminal_control_functions::kitty::pointer_shape::{
-    Operation, MIN_STACK_DEPTH, NAME_SEPARATOR, NO_SHAPE,
-};
+use terminal_control_functions::kitty::pointer_shape::{Operation, NAME_SEPARATOR, NO_SHAPE};
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
-use crate::terminal::screen::PerScreen;
+use crate::terminal::pointer_shapes::PointerShapeStack;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// 形の名前・問い合わせの名前・対応の有無（[`Names`]・[`QueryItem`]・[`Answer`]）。
@@ -212,85 +210,56 @@ pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_
     }
 }
 
-// ---- 形の積み重ね ----
-
-/// 積み重ねの最大の長さ。仕様の下限（[`MIN_STACK_DEPTH`]）より深くする。あふれたら一番下を捨てる。
-const MAX_STACK: usize = 32;
-const _: () = assert!(MAX_STACK >= MIN_STACK_DEPTH);
+// ---- 問い合わせへの答え ----
 
 /// `__default__` に答える形。
 const DEFAULT_SHAPE: Shape = Shape::Text;
 /// `__grabbed__` に答える形。
 const GRABBED_SHAPE: Shape = Shape::Default;
 
-/// 主画面と代替画面の形の積み重ね。
-#[derive(Debug, Default)]
-pub(crate) struct PointerShapes {
-    stacks: PerScreen<Vec<Shape>>,
-}
-
-impl PointerShapes {
-    /// 両方の積み重ねを空にする。
-    pub(crate) fn clear(&mut self) {
-        self.stacks = Default::default();
-    }
-
-    /// 画面 `alt` の今の形（積み重ねの一番上）。空なら `None`。
-    pub(crate) fn current(&self, alt: bool) -> Option<&'static str> {
-        self.stacks.get(alt).last().map(|s| s.name())
-    }
-
-    /// 画面 `alt` の積み重ねに、読んだ本文を当てる。問い合わせなら、名前ごとの答えを同じ順に返す。
-    fn request(&mut self, alt: bool, request: Request<'_>) -> Option<Vec<Answer>> {
-        let stack = self.stacks.get_mut(alt);
-        match request {
-            Request::Set(names) => {
-                if names.is_blank() {
-                    stack.clear();
-                } else if let Some(shape) = names.into_iter().next() {
-                    match stack.last_mut() {
-                        Some(top) => *top = shape,
-                        None => stack.push(shape),
+/// 画面 1 つの積み重ねに、読んだ本文を当てる。問い合わせなら、名前ごとの答えを同じ順に返す。
+fn request(stack: &mut PointerShapeStack, request: Request<'_>) -> Option<Vec<Answer>> {
+    match request {
+        Request::Set(names) => {
+            if names.is_blank() {
+                stack.clear();
+            } else if let Some(shape) = names.into_iter().next() {
+                stack.replace_top(shape);
+            }
+            None
+        }
+        Request::Push(names) => {
+            for shape in names {
+                stack.push(shape);
+            }
+            None
+        }
+        Request::Pop => {
+            stack.pop();
+            None
+        }
+        Request::Query(names) => {
+            let current = stack.top();
+            let answers = names
+                .into_iter()
+                .map(|item| match item {
+                    QueryItem::Name(QueryName::Current) => {
+                        current.map_or(Answer::NoShape, Answer::Shape)
                     }
-                }
-                None
-            }
-            Request::Push(names) => {
-                for shape in names {
-                    if stack.len() >= MAX_STACK {
-                        stack.remove(0);
-                    }
-                    stack.push(shape);
-                }
-                None
-            }
-            Request::Pop => {
-                stack.pop();
-                None
-            }
-            Request::Query(names) => {
-                let current = stack.last().copied();
-                let answers = names
-                    .into_iter()
-                    .map(|item| match item {
-                        QueryItem::Name(QueryName::Current) => {
-                            current.map_or(Answer::NoShape, Answer::Shape)
-                        }
-                        QueryItem::Name(QueryName::Default) => Answer::Shape(DEFAULT_SHAPE),
-                        QueryItem::Name(QueryName::Grabbed) => Answer::Shape(GRABBED_SHAPE),
-                        QueryItem::Shape(Some(_)) => Answer::Support(Support::Supported),
-                        QueryItem::Shape(None) => Answer::Support(Support::Unsupported),
-                    })
-                    .collect();
-                Some(answers)
-            }
+                    QueryItem::Name(QueryName::Default) => Answer::Shape(DEFAULT_SHAPE),
+                    QueryItem::Name(QueryName::Grabbed) => Answer::Shape(GRABBED_SHAPE),
+                    QueryItem::Shape(Some(_)) => Answer::Support(Support::Supported),
+                    QueryItem::Shape(None) => Answer::Support(Support::Unsupported),
+                })
+                .collect();
+            Some(answers)
         }
     }
 }
 
-/// OSC 22。今の画面（`alt` なら代替画面）の積み重ねに命令を当てる。問い合わせには返答を返す。
-pub(crate) fn apply(shapes: &mut PointerShapes, alt: bool, command: Command<'_>) -> Option<Reply> {
-    let answers = shapes.request(alt, command.request()?)?;
+/// OSC 22。今の画面の積み重ね（`stack`）に命令を当てる。問い合わせには返答を返す。
+pub(crate) fn apply(stack: &mut PointerShapeStack, command: Command<'_>) -> Option<Reply> {
+    let answers = request(stack, command.request()?)?;
     Some(Reply {
         answers,
         terminator: command.terminator(),

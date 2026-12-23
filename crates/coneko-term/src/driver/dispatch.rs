@@ -59,7 +59,7 @@ use crate::protocols::display::text::{charsets, print, rect, sgr};
 use crate::protocols::external::clipboard::{self, Clipboard};
 use crate::protocols::external::color::{self, stack::Syntax};
 use crate::protocols::external::dnd::{self, Dnd};
-use crate::protocols::external::file_transfer::{self, FileTransfer};
+use crate::protocols::external::file_transfer;
 use crate::protocols::external::notification::{self, Notifications};
 use crate::protocols::external::program_status::{self, Output as ProgramStatusOutput};
 use crate::protocols::external::report;
@@ -71,6 +71,7 @@ use crate::protocols::input::mouse::{self, AltScroll, ScrollDir, WheelAction};
 use crate::protocols::input::paste;
 use crate::support::work;
 use crate::terminal;
+use crate::terminal::file_transfer::FileTransfer;
 
 /// OSC 133 の番号。
 const PROMPT: u32 = Prompt::NUMBER;
@@ -250,7 +251,7 @@ impl Handler for State {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
                     let alt = self.terminal.screen.is_alt_screen();
                     if let Some(reply) =
-                        pointer_shape::apply(&mut self.terminal.pointer_shapes, alt, c)
+                        pointer_shape::apply(self.terminal.pointer_shapes.get_mut(alt), c)
                     {
                         sink!(self).reply_with(|out| reply.write(out));
                     }
@@ -599,7 +600,7 @@ impl Terminal {
             }
             Input::FileTransfer(reply) => {
                 // quiet に従って省くかは、機能の状態が決める
-                let reply = state.terminal.file_transfer.reply(reply);
+                let reply = file_transfer::reply(&state.terminal.file_transfer, reply);
                 send(&mut state.outbox, reply, |r, out| r.write(out));
                 Outcome::Nothing
             }

@@ -245,7 +245,8 @@ impl<H> Bridge<H> {
 }
 
 impl<H: Handler> Perform for Bridge<H> {
-    #[inline]
+    // 字の書き込みは最も熱い経路なので、パーサーの字の所に展開させる（画面の Screen::print と同じ理由）。
+    #[inline(always)]
     fn print(&mut self, c: char) {
         self.0.command(Command::Print(c));
     }
