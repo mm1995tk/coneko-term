@@ -2,7 +2,7 @@
 
 [README](../README.ja.md) · [English](migration.md)
 
-v0.3 から上げるときは、このページの最後の [v0.3 から v0.4 への移行](#v03-から-v04-への移行) を見てください。
+v0.3 から上げるときは、このページの終わりのほうの [v0.3 から v0.4 への移行](#v03-から-v04-への移行) を、v0.4 から上げるときは最後の [v0.4 から次の版への移行](#v04-から次の版への移行) を見てください。
 
 v0.2.5（コミット `6989d99`）より後の main で、Rust の crate `coneko-term` と npm のパッケージ `coneko-term` の公開 API を変えました。入力（キー・貼り付け・ホイール）、256 色の表、URL、選択、未処理の要求への既定の応答を Rust 本体に移し、ブラウザーとネイティブのアプリが同じ結果を得られるようにしたためです。端末が PTY とやり取りするバイト列と画面の内容は変えていません。
 
@@ -201,3 +201,20 @@ crate `coneko-term-codec`（端末のバイト列と型付きの命令の変換�
 `coneko-term` v0.3 のほかの公開のパス（`Terminal`・`Event`・`version` と、モジュール `screen`・`mouse`・`keyboard`・`graphics`。ただし上の `graphics::Placement` を除く）は変わりません。PTY とやり取りするバイト列と、`Terminal::serialize` が書くバイト列も変わりません。何を公開しているかは、`crates/coneko-term/src/lib.rs` の `pub mod` と `pub use` の行を見れば分かります。
 
 kisui-terminal は `coneko-term` だけに依存しているので、版を上げ（`coneko-term = "0.4"`）、使っているもののパスを上の表のとおりに直します（たとえば `coneko_term::selection` を `coneko_term::screen::selection` に）。
+
+## v0.4 から次の版への移行
+
+次の版（まだ公開していません）で変わるのは npm パッケージだけです。描画と入力の部品として公開するのは `Terminal` だけになり、`Terminal` を作っている部品（canvas の描画・色の表・画像の入れ物・キーと IME の受け取り）は内部のものになりました。内部のものは、どの版でも変わることがあります。`Terminal`・`init`・`version`・`proposeDimensions`・`keyEventFromDom` と、その設定・戻り値・イベントの型だけを使っているなら、変えるところはありません。
+
+| v0.4 | 次の版 |
+| --- | --- |
+| `CanvasRenderer`・`RenderSource`・`RenderOptions`・`RenderEnv`・`browserEnv` | `term.open(host)`。`Terminal` が canvas を作って描きます |
+| `Palette`・`themePalette` | 色は `new Terminal({ ... })` の `theme` に渡します。`Terminal` は 256 色の表を Rust の本体から受け取り、OSC 4・OSC 104 にも従います |
+| `SCROLLBAR_WIDTH`・`resolveScrollbarWidth` | 設定の `scrollbarWidth`（既定は 14。`scrollback` が 0 なら 0）。`term.fit()` と `term.proposeDimensions()` がその幅を引きます |
+| `pixelSnapOffset` | `Terminal` が canvas を画面の点の境目に自分でそろえます |
+| `ImageCache`・`ImageLimits`・`DEFAULT_IMAGE_LIMITS`・`ImageDecoder`・`ImageSource`・`DrawableImage`・`browserImageDecoder`・`parsePlacements`・`Z_UNDER_BACKGROUND` | `Terminal` が画像を読み解いて描きます。上限は [復号後の画素数とメモリ](protocol-support.ja.md#復号後の画素数とメモリ) のとおりで、変えられなくなりました |
+| `KeyHandler`・`KeyHandlerHost`・`CompositionHelper`・`CompositionAnchor`・`CompositionViewLike`・`TextareaLike`・`HostMoveWatcher` | `term.open(host)` が要素の中に見えない `textarea` を置き、キー・IME・貼り付けを受けます。キーを自分で送るときは、DOM のイベントを `keyEventFromDom` で `KeyEvent` にし、`term.encodeKey` に渡します（どちらも変わっていません） |
+
+`PLACEMENT_STRIDE` と型 `ImagePlacement` は、`term.readPlacements()` の戻り値を読むために残します。ほかの公開のものと、PTY とやり取りするバイト列は変わりません。
+
+kisui-terminal は、外したもののどれも使っていません。

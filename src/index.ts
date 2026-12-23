@@ -82,35 +82,12 @@ export {
 export { type UrlClick, type VisibleUrl } from "./terminal/urls.js";
 
 export {
-  browserEnv,
-  CanvasRenderer,
-  Palette,
-  SCROLLBAR_WIDTH,
-  pixelSnapOffset,
   proposeDimensions,
-  resolveScrollbarWidth,
   type CellSize,
   type FitInput,
-  type RenderEnv,
-  type RenderOptions,
-  type RenderSource,
 } from "./renderer.js";
 
-export { themePalette } from "./color.js";
-
-export {
-  PLACEMENT_STRIDE,
-  Z_UNDER_BACKGROUND,
-  DEFAULT_IMAGE_LIMITS,
-  ImageCache,
-  browserImageDecoder,
-  parsePlacements,
-  type DrawableImage,
-  type ImageDecoder,
-  type ImageLimits,
-  type ImagePlacement,
-  type ImageSource,
-} from "./images.js";
+export { PLACEMENT_STRIDE, type ImagePlacement } from "./images.js";
 
 export {
   type BufferPosition,
@@ -141,13 +118,3 @@ export {
   type KeypadKey,
   type ModifierKey,
 } from "./key-event.js";
-
-export {
-  CompositionHelper,
-  HostMoveWatcher,
-  KeyHandler,
-  type CompositionAnchor,
-  type CompositionViewLike,
-  type KeyHandlerHost,
-  type TextareaLike,
-} from "./input.js";

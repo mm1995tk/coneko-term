@@ -50,198 +50,240 @@ export interface CompositionAnchor {
 }
 
 /**
- * 変換（IME）の間は送らず、確定した字を送る。変換中の字は、カーソルの位置に見せる。
- * xterm.js の `CompositionHelper` と同じ流れ。
+ * 変換（IME）の間は送らず、確定した字を送るための状態（`createComposition` で作る）。変換中の字は、
+ * カーソルの位置に見せる。xterm.js の `CompositionHelper` と同じ流れ。
  */
-export class CompositionHelper {
-  private composing = false;
-  private sending = false;
-  private position = { start: 0, end: 0 };
-  private dataAlreadySent = "";
+export interface Composition {
+  readonly textarea: TextareaLike;
+  readonly view: CompositionViewLike;
+  /** 確定した字を送る。 */
+  readonly send: (data: string) => void;
+  /** 変換中の字と `textarea` を置く位置。 */
+  readonly anchor: () => CompositionAnchor | undefined;
+  readonly font: () => { family: string; size: number };
+  /** `textarea` の値が変わるのを待って `f` を呼ぶ（既定は `setTimeout(f, 0)`）。 */
+  readonly schedule: (f: () => void) => void;
+  /** 変換中か。 */
+  composing: boolean;
+  /** 確定した字を、`textarea` の値が変わるのを待って送るところか。 */
+  sending: boolean;
+  /** 変換中の字の、`textarea` の値の中の位置。 */
+  readonly position: { start: number; end: number };
+  /** 変換中に keydown で先に送った字（確定のときに二重に送らない）。 */
+  dataAlreadySent: string;
+}
 
-  constructor(
-    private readonly textarea: TextareaLike,
-    private readonly view: CompositionViewLike,
-    private readonly send: (data: string) => void,
-    private readonly anchor: () => CompositionAnchor | undefined,
-    private readonly font: () => { family: string; size: number },
-    private readonly schedule: (f: () => void) => void = (f) => void setTimeout(f, 0),
-  ) {}
+/** 変換の状態を作る。 */
+export function createComposition(
+  textarea: TextareaLike,
+  view: CompositionViewLike,
+  send: (data: string) => void,
+  anchor: () => CompositionAnchor | undefined,
+  font: () => { family: string; size: number },
+  schedule: (f: () => void) => void = (f) => void setTimeout(f, 0),
+): Composition {
+  return {
+    textarea,
+    view,
+    send,
+    anchor,
+    font,
+    schedule,
+    composing: false,
+    sending: false,
+    position: { start: 0, end: 0 },
+    dataAlreadySent: "",
+  };
+}
 
-  get isComposing(): boolean {
-    return this.composing;
-  }
+/** `compositionstart`。 */
+export function compositionStart(c: Composition): void {
+  c.composing = true;
+  c.position.start = c.textarea.value.length;
+  c.view.textContent = "";
+  c.dataAlreadySent = "";
+  c.view.show();
+}
 
-  compositionstart(): void {
-    this.composing = true;
-    this.position.start = this.textarea.value.length;
-    this.view.textContent = "";
-    this.dataAlreadySent = "";
-    this.view.show();
-  }
+/** `compositionupdate`。 */
+export function compositionUpdate(c: Composition, data: string): void {
+  c.view.textContent = data;
+  placeCompositionElements(c);
+  c.schedule(() => {
+    c.position.end = c.textarea.value.length;
+  });
+}
 
-  compositionupdate(data: string): void {
-    this.view.textContent = data;
-    this.updateCompositionElements();
-    this.schedule(() => {
-      this.position.end = this.textarea.value.length;
-    });
-  }
-
-  compositionend(): void {
-    this.finalize(true);
-  }
-
-  /**
-   * キーが押されたとき、変換のためのキーなら `false`（呼ぶ側は何もしない）、
-   * 普通のキーなら `true`。変換の途中で普通のキーが来たら、先に変換を確定する。
-   */
-  keydown(ev: Pick<KeyEventLike, "keyCode">): boolean {
-    if (this.composing || this.sending) {
-      // 20 は CapsLock、229 は変換中のキー
-      if (ev.keyCode === 20 || ev.keyCode === 229) return false;
-      // 修飾キーだけなら変換を続ける
-      if (ev.keyCode === 16 || ev.keyCode === 17 || ev.keyCode === 18) {
-        return false;
-      }
-      // Enter などで、コマンドが走る前に確定した字を送る
-      this.finalize(false);
-    }
-    if (ev.keyCode === 229) {
-      // 変換の字ではない字（数字や記号）が、IME が有効なまま打たれた
-      this.handleAnyTextareaChanges();
-      return false;
-    }
-    return true;
-  }
-
-  private finalize(waitForPropagation: boolean): void {
-    this.view.hide();
-    this.composing = false;
-    if (!waitForPropagation) {
-      this.sending = false;
-      const input = this.textarea.value.substring(
-        this.position.start,
-        this.position.end,
-      );
-      this.send(input);
-      return;
-    }
-    // 多くのブラウザーで、composition のイベントは `textarea` の値が変わる前に来る。
-    // `compositionend` の `data` はあてにならないので、一度待って値を読む
-    const current = { ...this.position };
-    this.sending = true;
-    this.schedule(() => {
-      if (!this.sending) return;
-      this.sending = false;
-      // keydown で先に送った分を引く（二重に打たれるのを防ぐ）
-      current.start += this.dataAlreadySent.length;
-      const input = this.composing
-        ? this.textarea.value.substring(current.start, this.position.start)
-        : this.textarea.value.substring(current.start);
-      if (input.length > 0) this.send(input);
-    });
-  }
-
-  private handleAnyTextareaChanges(): void {
-    const oldValue = this.textarea.value;
-    this.schedule(() => {
-      if (this.composing) return;
-      const newValue = this.textarea.value;
-      const diff = newValue.replace(oldValue, "");
-      this.dataAlreadySent = diff;
-      if (newValue.length > oldValue.length) this.send(diff);
-      else if (newValue.length < oldValue.length) this.send("\x7f");
-      else if (newValue !== oldValue) this.send(newValue);
-    });
-  }
-
-  /**
-   * `textarea` が画面の中で動いたとき、macOS が入力の表示（あ / A）を出す位置を求め直すように促す。
-   * WebKit（WKWebView）は、選択範囲の矩形を UI プロセスへ送り直すのを、選択範囲・値・スタイルの
-   * 適用が変わったときにしかしない。レイアウトで要素が動いただけでは送らず、同じ位置に選択範囲を
-   * 置き直しても何もしない。そこで、値の終わりに字を 1 つ足して選択範囲を本当に動かし、すぐ元に戻す。
-   * コードから値を変えても `input` イベントは来ないので、PTY には何も送らない。
-   * フォーカスが無いときは何もしない（WebKit は送らず、フォーカスを得たときに自分で送り直す）。
-   */
-  nudge(): void {
-    // 変換中に値や選択範囲を変えると、変換中の字が確定や取り消しになるブラウザーがある
-    if (this.composing) return;
-    const ta = this.textarea;
-    if (!ta.setSelectionRange) return;
-    if (ta.ownerDocument && ta.ownerDocument.activeElement !== ta) return;
-    const v = ta.value;
-    ta.value = v + " ";
-    ta.setSelectionRange(v.length + 1, v.length + 1);
-    ta.value = v;
-    ta.setSelectionRange(v.length, v.length);
-  }
-
-  /**
-   * `textarea` を、いつもカーソルの位置に置く（macOS の入力の表示（あ / A）や IME の候補の窓が、
-   * カーソルの近くに出る）。変換中は、変換の字もカーソルの位置へ動かす。
-   * カーソルが見えないとき（さかのぼって見ているとき）は、動かさない。
-   */
-  updateCompositionElements(dontRecurse = false): void {
-    const a = this.anchor();
-    if (!a) {
-      if (this.composing && !dontRecurse) {
-        this.schedule(() => this.updateCompositionElements(true));
-      }
-      return;
-    }
-    const ts = this.textarea.style;
-    ts.left = `${a.left}px`;
-    ts.top = `${a.top}px`;
-    if (!this.composing) {
-      // xterm.js と同じく 1 セルにする。0x0 だと動かない IME がある
-      ts.width = `${Math.max(a.cellWidth, 1)}px`;
-      ts.height = `${Math.max(a.cellHeight, 1)}px`;
-      ts.lineHeight = `${a.cellHeight}px`;
-      return;
-    }
-    const f = this.font();
-    const vs = this.view.style;
-    vs.left = `${a.left}px`;
-    vs.top = `${a.top}px`;
-    vs.height = `${a.cellHeight}px`;
-    vs.lineHeight = `${a.cellHeight}px`;
-    vs.fontFamily = f.family;
-    vs.fontSize = `${f.size}px`;
-    const b = this.view.getBoundingClientRect();
-    // 1x1 より小さいと動かない IME がある
-    ts.width = `${Math.max(b.width, 1)}px`;
-    ts.height = `${Math.max(b.height, 1)}px`;
-    ts.lineHeight = `${b.height}px`;
-    if (!dontRecurse) this.schedule(() => this.updateCompositionElements(true));
-  }
+/** `compositionend`。 */
+export function compositionEnd(c: Composition): void {
+  finalizeComposition(c, true);
 }
 
 /**
- * `textarea` の、画面の中の位置が変わったかを見る。変わったら `onMoved` を呼ぶ
- * （大きさだけの変化は数えない）。置いた要素ごと動いたときも、カーソルのセルへ `textarea` を
- * 動かしたときも数える。動いたことを知らせる決まったイベントが無いので、
- * キーやフォーカスや画面の更新のたびに `check` を呼ぶ。
+ * キーが押されたとき、変換のためのキーなら `false`（呼ぶ側は何もしない）、
+ * 普通のキーなら `true`。変換の途中で普通のキーが来たら、先に変換を確定する。
  */
-export class HostMoveWatcher {
-  private last: { left: number; top: number } | undefined;
-
-  constructor(
-    private readonly position: () => { left: number; top: number },
-    private readonly onMoved: () => void,
-  ) {}
-
-  /**
-   * `textarea` の今の位置を読み、前回の `check` から変わっていれば `onMoved` を呼ぶ。
-   * 最初の呼び出しでは位置を覚えるだけで、知らせない（作ったときに一度呼んでおくと、その後の動きを見逃さない）。
-   */
-  check(): void {
-    const p = this.position();
-    const last = this.last;
-    this.last = { left: p.left, top: p.top };
-    if (last && (last.left !== p.left || last.top !== p.top)) this.onMoved();
+export function compositionKeyDown(
+  c: Composition,
+  ev: Pick<KeyEventLike, "keyCode">,
+): boolean {
+  if (c.composing || c.sending) {
+    // 20 は CapsLock、229 は変換中のキー
+    if (ev.keyCode === 20 || ev.keyCode === 229) return false;
+    // 修飾キーだけなら変換を続ける
+    if (ev.keyCode === 16 || ev.keyCode === 17 || ev.keyCode === 18) {
+      return false;
+    }
+    // Enter などで、コマンドが走る前に確定した字を送る
+    finalizeComposition(c, false);
   }
+  if (ev.keyCode === 229) {
+    // 変換の字ではない字（数字や記号）が、IME が有効なまま打たれた
+    handleAnyTextareaChanges(c);
+    return false;
+  }
+  return true;
 }
+
+function finalizeComposition(c: Composition, waitForPropagation: boolean): void {
+  c.view.hide();
+  c.composing = false;
+  if (!waitForPropagation) {
+    c.sending = false;
+    const input = c.textarea.value.substring(c.position.start, c.position.end);
+    c.send(input);
+    return;
+  }
+  // 多くのブラウザーで、composition のイベントは `textarea` の値が変わる前に来る。
+  // `compositionend` の `data` はあてにならないので、一度待って値を読む
+  const current = { ...c.position };
+  c.sending = true;
+  c.schedule(() => {
+    if (!c.sending) return;
+    c.sending = false;
+    // keydown で先に送った分を引く（二重に打たれるのを防ぐ）
+    current.start += c.dataAlreadySent.length;
+    const input = c.composing
+      ? c.textarea.value.substring(current.start, c.position.start)
+      : c.textarea.value.substring(current.start);
+    if (input.length > 0) c.send(input);
+  });
+}
+
+function handleAnyTextareaChanges(c: Composition): void {
+  const oldValue = c.textarea.value;
+  c.schedule(() => {
+    if (c.composing) return;
+    const newValue = c.textarea.value;
+    const diff = newValue.replace(oldValue, "");
+    c.dataAlreadySent = diff;
+    if (newValue.length > oldValue.length) c.send(diff);
+    else if (newValue.length < oldValue.length) c.send("\x7f");
+    else if (newValue !== oldValue) c.send(newValue);
+  });
+}
+
+/**
+ * `textarea` が画面の中で動いたとき、macOS が入力の表示（あ / A）を出す位置を求め直すように促す。
+ * WebKit（WKWebView）は、選択範囲の矩形を UI プロセスへ送り直すのを、選択範囲・値・スタイルの
+ * 適用が変わったときにしかしない。レイアウトで要素が動いただけでは送らず、同じ位置に選択範囲を
+ * 置き直しても何もしない。そこで、値の終わりに字を 1 つ足して選択範囲を本当に動かし、すぐ元に戻す。
+ * コードから値を変えても `input` イベントは来ないので、PTY には何も送らない。
+ * フォーカスが無いときは何もしない（WebKit は送らず、フォーカスを得たときに自分で送り直す）。
+ */
+export function nudgeTextarea(c: Composition): void {
+  // 変換中に値や選択範囲を変えると、変換中の字が確定や取り消しになるブラウザーがある
+  if (c.composing) return;
+  const ta = c.textarea;
+  if (!ta.setSelectionRange) return;
+  if (ta.ownerDocument && ta.ownerDocument.activeElement !== ta) return;
+  const v = ta.value;
+  ta.value = v + " ";
+  ta.setSelectionRange(v.length + 1, v.length + 1);
+  ta.value = v;
+  ta.setSelectionRange(v.length, v.length);
+}
+
+/**
+ * `textarea` を、いつもカーソルの位置に置く（macOS の入力の表示（あ / A）や IME の候補の窓が、
+ * カーソルの近くに出る）。変換中は、変換の字もカーソルの位置へ動かす。
+ * カーソルが見えないとき（さかのぼって見ているとき）は、動かさない。
+ */
+export function placeCompositionElements(
+  c: Composition,
+  dontRecurse = false,
+): void {
+  const a = c.anchor();
+  if (!a) {
+    if (c.composing && !dontRecurse) {
+      c.schedule(() => placeCompositionElements(c, true));
+    }
+    return;
+  }
+  const ts = c.textarea.style;
+  ts.left = `${a.left}px`;
+  ts.top = `${a.top}px`;
+  if (!c.composing) {
+    // xterm.js と同じく 1 セルにする。0x0 だと動かない IME がある
+    ts.width = `${Math.max(a.cellWidth, 1)}px`;
+    ts.height = `${Math.max(a.cellHeight, 1)}px`;
+    ts.lineHeight = `${a.cellHeight}px`;
+    return;
+  }
+  const f = c.font();
+  const vs = c.view.style;
+  vs.left = `${a.left}px`;
+  vs.top = `${a.top}px`;
+  vs.height = `${a.cellHeight}px`;
+  vs.lineHeight = `${a.cellHeight}px`;
+  vs.fontFamily = f.family;
+  vs.fontSize = `${f.size}px`;
+  const b = c.view.getBoundingClientRect();
+  // 1x1 より小さいと動かない IME がある
+  ts.width = `${Math.max(b.width, 1)}px`;
+  ts.height = `${Math.max(b.height, 1)}px`;
+  ts.lineHeight = `${b.height}px`;
+  if (!dontRecurse) c.schedule(() => placeCompositionElements(c, true));
+}
+
+/** 画面の中の位置（CSS ピクセル）。 */
+interface Point {
+  left: number;
+  top: number;
+}
+
+/**
+ * `textarea` の、画面の中の位置が変わったかを見るための状態（`createHostMoveWatcher` で作る）。変わったら
+ * `onMoved` を呼ぶ（大きさだけの変化は数えない）。置いた要素ごと動いたときも、カーソルのセルへ `textarea` を
+ * 動かしたときも数える。動いたことを知らせる決まったイベントが無いので、
+ * キーやフォーカスや画面の更新のたびに `checkHostMove` を呼ぶ。
+ */
+export interface HostMoveWatcher {
+  readonly position: () => Point;
+  readonly onMoved: () => void;
+  /** 前回の `checkHostMove` で読んだ位置。まだ読んでいなければ `undefined`。 */
+  last: Point | undefined;
+}
+
+/** 位置を見る状態を作る。 */
+export function createHostMoveWatcher(
+  position: () => Point,
+  onMoved: () => void,
+): HostMoveWatcher {
+  return { position, onMoved, last: undefined };
+}
+
+/**
+ * `textarea` の今の位置を読み、前回の `checkHostMove` から変わっていれば `onMoved` を呼ぶ。
+ * 最初の呼び出しでは位置を覚えるだけで、知らせない（作ったときに一度呼んでおくと、その後の動きを見逃さない）。
+ */
+export function checkHostMove(w: HostMoveWatcher): void {
+  const p = w.position();
+  const last = w.last;
+  w.last = { left: p.left, top: p.top };
+  if (last && (last.left !== p.left || last.top !== p.top)) w.onMoved();
+}
+
 
 /** `KeyHandler` が読む、プラットフォームと端末。 */
 export interface KeyHandlerHost {
@@ -276,224 +318,244 @@ type KeyDownLike = KeyEventLike & {
 const NOT_ENCODED: KeyEncoding = { form: "none", data: new Uint8Array(0) };
 
 /**
- * `textarea` の `keydown`・`keypress`・`keyup`・`input` と変換のイベントを受けて、送るものを決める。
- * キーを送るバイト列は、端末（`KeyHandlerHost.encodeKey`）が決める。ここは DOM に固有の決まり
- * （IME、dead key、字を打つ Option・AltGr、字を keydown と keypress のどちらで送るか、離したことを送るキーの
- * 記録、Shift+PageUp のスクロール）を受け持つ。xterm.js 6.0.0 の `CoreBrowserTerminal` と同じ流れ。
+ * `textarea` の `keydown`・`keypress`・`keyup`・`input` と変換のイベントを受けて、送るものを決めるための状態
+ * （`createKeyHandler` で作る）。キーを送るバイト列は、端末（`KeyHandlerHost.encodeKey`）が決める。ここは DOM に
+ * 固有の決まり（IME、dead key、字を打つ Option・AltGr、字を keydown と keypress のどちらで送るか、離したことを
+ * 送るキーの記録、Shift+PageUp のスクロール）を受け持つ。xterm.js 6.0.0 の `CoreBrowserTerminal` と同じ流れ。
  */
-export class KeyHandler {
-  private keyDownSeen = false;
-  private keyPressHandled = false;
-  private unprocessedDeadKey = false;
-  // 押したことを送ったキー。離したことを端末に渡すのは、これに入っているキーだけ。変換の確定の Enter のように、
-  // 押したのを送っていないキーの離すだけを送ってしまわないため。値は、字を打つキーとして覚えたか
-  // （押したことを字のまま keydown・keypress・input で送ったキー。kitty は、この場合も離すを `CSI` の形で送る）
-  private readonly pressed = new Map<string, boolean>();
-  // 直近の keydown のキー（keypress・input の字を、どのキーが打ったか結びつける）。変換のキーと、macOS の Cmd を押したキーでは null
-  private lastDown: string | null = null;
+export interface KeyHandler {
+  readonly host: KeyHandlerHost;
+  readonly textarea: TextareaLike;
+  readonly composition: Composition;
+  keyDownSeen: boolean;
+  keyPressHandled: boolean;
+  unprocessedDeadKey: boolean;
+  /**
+   * 押したことを送ったキー。離したことを端末に渡すのは、これに入っているキーだけ。変換の確定の Enter のように、
+   * 押したのを送っていないキーの離すだけを送ってしまわないため。値は、字を打つキーとして覚えたか
+   * （押したことを字のまま keydown・keypress・input で送ったキー。kitty は、この場合も離すを `CSI` の形で送る）
+   */
+  readonly pressed: Map<string, boolean>;
+  /** 直近の keydown のキー（keypress・input の字を、どのキーが打ったか結びつける）。変換のキーと、macOS の Cmd を押したキーでは null */
+  lastDown: string | null;
+}
 
-  constructor(
-    private readonly host: KeyHandlerHost,
-    private readonly textarea: TextareaLike,
-    readonly composition: CompositionHelper,
-  ) {}
+/** キーの入力の状態を作る。 */
+export function createKeyHandler(
+  host: KeyHandlerHost,
+  textarea: TextareaLike,
+  composition: Composition,
+): KeyHandler {
+  return {
+    host,
+    textarea,
+    composition,
+    keyDownSeen: false,
+    keyPressHandled: false,
+    unprocessedDeadKey: false,
+    pressed: new Map(),
+    lastDown: null,
+  };
+}
 
-  private cancel(ev: { preventDefault(): void; stopPropagation(): void }): void {
-    ev.preventDefault();
-    ev.stopPropagation();
-  }
+function cancel(ev: { preventDefault(): void; stopPropagation(): void }): void {
+  ev.preventDefault();
+  ev.stopPropagation();
+}
 
-  /** macOS の Option（`macOptionIsMeta` が false のとき）と、Windows の AltGr は、字を打つキー。 */
-  private isThirdLevelShift(ev: KeyDownLike): boolean {
-    const h = this.host;
-    const thirdLevel =
-      (h.isMac && !h.macOptionIsMeta && ev.altKey && !ev.ctrlKey && !ev.metaKey) ||
-      (h.isWindows && ev.altKey && ev.ctrlKey && !ev.metaKey) ||
-      (h.isWindows && !!ev.getModifierState?.("AltGraph"));
-    if (ev.type === "keypress") return thirdLevel;
-    // 矢印や Backspace などは、keydown では三段目のシフトとして扱わない
-    return thirdLevel && (!ev.keyCode || ev.keyCode > 47);
-  }
+/** macOS の Option（`macOptionIsMeta` が false のとき）と、Windows の AltGr は、字を打つキー。 */
+function isThirdLevelShift(h: KeyHandlerHost, ev: KeyDownLike): boolean {
+  const thirdLevel =
+    (h.isMac && !h.macOptionIsMeta && ev.altKey && !ev.ctrlKey && !ev.metaKey) ||
+    (h.isWindows && ev.altKey && ev.ctrlKey && !ev.metaKey) ||
+    (h.isWindows && !!ev.getModifierState?.("AltGraph"));
+  if (ev.type === "keypress") return thirdLevel;
+  // 矢印や Backspace などは、keydown では三段目のシフトとして扱わない
+  return thirdLevel && (!ev.keyCode || ev.keyCode > 47);
+}
 
-  keyDown(ev: KeyDownLike): boolean | undefined {
-    this.keyDownSeen = true;
-    this.lastDown = null;
-    const custom = this.host.customKeyHandler();
-    if (custom && custom(ev as unknown as KeyboardEvent) === false) return false;
-    const h = this.host;
-    // macOptionIsMeta のとき、Option の変換は使わない
-    const ignoreComposition = h.isMac && h.macOptionIsMeta && ev.altKey;
-    if (!ignoreComposition && !this.composition.keydown(ev)) {
-      // 変換のキー。変換中の字は一番下のカーソルの位置に出すので、さかのぼっていたら戻す（xterm.js と同じ）
-      h.scrollToBottom();
-      return false;
-    }
-    // Cmd を押したキーは送らない（アプリのショートカットに任せる）。変換の確定のあとで判断する
-    if (h.isMac && ev.metaKey) return true;
-    this.lastDown = keyId(ev);
-
-    if (!ignoreComposition && (ev.key === "Dead" || ev.key === "AltGraph")) {
-      this.unprocessedDeadKey = true;
-    }
-
-    const flags = h.keyboardFlags();
-    const event = keyEventFromDom(ev, ev.repeat ? "repeat" : "press", h);
-    const { form, data } = event ? h.encodeKey(event) : NOT_ENCODED;
-
-    // Shift+PageUp・PageDown は、端末が送らないとき（テンキーの Page Up を kitty の形式で送るとき以外）、
-    // 表示位置を 1 ページ動かす
-    if (form === "none" && ev.shiftKey && (ev.keyCode === 33 || ev.keyCode === 34)) {
-      h.scrollPages(ev.keyCode === 33 ? -1 : 1);
-      this.cancel(ev);
-      return false;
-    }
-    if (this.isThirdLevelShift(ev)) return true;
-    // 送らないときも既定の動きを止めるキー: kitty の形式で送るキー、従来の形式の Tab（Shift なし）・Enter・Esc、
-    // macOS 以外の Alt+dead key（US 配列の Alt+N・E・U などが変換の途中の字になるのを止める。
-    // https://github.com/xtermjs/xterm.js/issues/3725 ）
-    if (
-      form === "kitty" ||
-      (form === "legacy" &&
-        (ev.keyCode === 13 || ev.keyCode === 27 || (ev.keyCode === 9 && !ev.shiftKey))) ||
-      isAltDeadKey(ev, h.isMac)
-    ) {
-      this.cancel(ev);
-    }
-    // macOS 以外で Alt を押した dead key は、Alt つきのキーとして扱い（送るものは無い）、変換の途中の印を下ろす。
-    // 下ろさないと、既定の動きを止めて変換が始まらなかったとき、keypress・input が来ずに印が残り、
-    // 次の Enter・Esc・矢印などが送られない（xterm.js と同じ扱い）
-    if (form === "none" && !h.isMac && ev.altKey && !ev.metaKey && ev.key === "Dead") {
-      this.unprocessedDeadKey = false;
-    }
-    if (form === "none") return true;
-    if (form === "text") {
-      // 字そのままを keydown で送るのは、1 字（UTF-16 の 1 単位）になるキーだけ。空白や、keyCode の無い字は
-      // keypress・input に任せる
-      if (!(ev.keyCode >= 48 && ev.key.length === 1)) return true;
-      // 大文字は keypress で処理する（CapsLock のとき小文字が打てない macOS の IME への対策）。
-      // kitty の `CSI` の形で送るキーは keypress を通らないので、keydown で送る
-      const c = ev.key.charCodeAt(0);
-      if (c >= 65 && c <= 90) return true;
-    }
-    if (this.unprocessedDeadKey) {
-      this.unprocessedDeadKey = false;
-      return true;
-    }
-    // xterm.js と同じく、Ctrl+C と Enter のあとは `textarea` に字をためない
-    if (
-      (data.length === 1 && (data[0] === 0x03 || data[0] === 0x0d)) ||
-      ev.keyCode === 13 ||
-      (ev.ctrlKey && ev.keyCode === 67)
-    ) {
-      this.textarea.value = "";
-    }
-
-    this.rememberPress(ev, flags);
-    h.send(data);
-    this.cancel(ev);
+/** `keydown`。 */
+export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
+  k.keyDownSeen = true;
+  k.lastDown = null;
+  const h = k.host;
+  const custom = h.customKeyHandler();
+  if (custom && custom(ev as unknown as KeyboardEvent) === false) return false;
+  // macOptionIsMeta のとき、Option の変換は使わない
+  const ignoreComposition = h.isMac && h.macOptionIsMeta && ev.altKey;
+  if (!ignoreComposition && !compositionKeyDown(k.composition, ev)) {
+    // 変換のキー。変換中の字は一番下のカーソルの位置に出すので、さかのぼっていたら戻す（xterm.js と同じ）
+    h.scrollToBottom();
     return false;
   }
+  // Cmd を押したキーは送らない（アプリのショートカットに任せる）。変換の確定のあとで判断する
+  if (h.isMac && ev.metaKey) return true;
+  k.lastDown = keyId(ev);
 
-  /** keydown で押したことを送ったキーを覚える（離したことを送るため）。 */
-  private rememberPress(ev: KeyDownLike, flags: number): void {
-    // 字を打つキー（小文字、Ctrl+a の `\x01`、Alt+a の `ESC a` など）は、押したときのフラグによらず覚える。
-    // ほかのキー（矢印、Esc、修飾キーだけ…）は、押したときに離したことを報告するフラグ（2）が有効だったものだけ
-    const text = !ev.metaKey && [...ev.key].length === 1;
-    if (text || flags & KITTY_REPORT_EVENT_TYPES) this.pressed.set(keyId(ev), text);
+  if (!ignoreComposition && (ev.key === "Dead" || ev.key === "AltGraph")) {
+    k.unprocessedDeadKey = true;
   }
 
-  /** 押したままフォーカスを失うと keyup が来ないので、`textarea` の blur で呼ぶ。 */
-  reset(): void {
-    this.pressed.clear();
-  }
+  const flags = h.keyboardFlags();
+  const event = keyEventFromDom(ev, ev.repeat ? "repeat" : "press", h);
+  const { form, data } = event ? h.encodeKey(event) : NOT_ENCODED;
 
-  keyUp(ev: KeyDownLike): void {
-    this.keyDownSeen = false;
-    const custom = this.host.customKeyHandler();
-    if (custom && custom(ev as unknown as KeyboardEvent) === false) return;
-    this.keyPressHandled = false;
-    // 離す（kitty のフラグ 2）。押したことを送ったキーだけ。どの形で送るか・送らないかは端末が決める
-    const id = keyId(ev);
-    const wasText = this.pressed.get(id);
-    if (wasText === undefined) return;
-    this.pressed.delete(id);
-    const h = this.host;
-    if (!(h.keyboardFlags() & KITTY_REPORT_EVENT_TYPES)) return;
-    // 変換の途中の keyup は送らない（変換の動きは変えない）
-    if (this.composition.isComposing || ev.keyCode === 229) return;
-    // 字を打つ修飾（macOS の Option・Windows の AltGr）。kitty は離すのとき、Option を Alt として
-    // 送り、AltGr は修飾に出さない（Linux）。押すは字のまま送るので、ここは離すだけの扱い
-    let source: KeyEventLike = ev;
-    let isMac = h.isMac;
-    if (wasText && this.isThirdLevelShift(ev)) {
-      if (h.isWindows) {
-        source = withValues(ev, { ctrlKey: false, altKey: false });
-      } else {
-        // Option で変わった字（å）ではなく、押したキー（a）で送る（kitty と同じ）。
-        // `keyEventFromDom` は macOS の Option を字のキーとして除くので、離すに限って除かせない
-        source = withValues(ev, { key: "" });
-        isMac = false;
-      }
-    }
-    const event = keyEventFromDom(source, "release", {
-      isMac,
-      macOptionIsMeta: h.macOptionIsMeta,
-    });
-    if (!event) return;
-    const { data } = h.encodeKey(event);
-    if (data.length > 0) h.send(data);
+  // Shift+PageUp・PageDown は、端末が送らないとき（テンキーの Page Up を kitty の形式で送るとき以外）、
+  // 表示位置を 1 ページ動かす
+  if (form === "none" && ev.shiftKey && (ev.keyCode === 33 || ev.keyCode === 34)) {
+    h.scrollPages(ev.keyCode === 33 ? -1 : 1);
+    cancel(ev);
+    return false;
   }
-
-  keyPress(
-    ev: KeyDownLike & {
-      readonly charCode: number;
-      readonly which?: number | null;
-    },
-  ): boolean {
-    this.keyPressHandled = false;
-    const custom = this.host.customKeyHandler();
-    if (custom && custom(ev as unknown as KeyboardEvent) === false) return false;
-    // 送らないキー（Cmd を押したキーなど）は止めない。macOS の WKWebView は、keypress が止められると
-    // キーを「ページが処理した」と見なし、メニューのキーの割り当て（Cmd+V の貼り付けなど）に送らない
-    let key: number;
-    if (ev.charCode) key = ev.charCode;
-    else if (ev.which === null || ev.which === undefined) key = ev.keyCode;
-    else if (ev.which !== 0 && ev.charCode !== 0) key = ev.which;
-    else return false;
-    if (!key || ((ev.altKey || ev.ctrlKey || ev.metaKey) && !this.isThirdLevelShift(ev))) {
-      return false;
-    }
-    this.cancel(ev);
-    this.host.send(String.fromCharCode(key));
-    if (this.lastDown) this.pressed.set(this.lastDown, true);
-    this.keyPressHandled = true;
-    this.unprocessedDeadKey = false;
+  if (isThirdLevelShift(h, ev)) return true;
+  // 送らないときも既定の動きを止めるキー: kitty の形式で送るキー、従来の形式の Tab（Shift なし）・Enter・Esc、
+  // macOS 以外の Alt+dead key（US 配列の Alt+N・E・U などが変換の途中の字になるのを止める。
+  // https://github.com/xtermjs/xterm.js/issues/3725 ）
+  if (
+    form === "kitty" ||
+    (form === "legacy" &&
+      (ev.keyCode === 13 || ev.keyCode === 27 || (ev.keyCode === 9 && !ev.shiftKey))) ||
+    isAltDeadKey(ev, h.isMac)
+  ) {
+    cancel(ev);
+  }
+  // macOS 以外で Alt を押した dead key は、Alt つきのキーとして扱い（送るものは無い）、変換の途中の印を下ろす。
+  // 下ろさないと、既定の動きを止めて変換が始まらなかったとき、keypress・input が来ずに印が残り、
+  // 次の Enter・Esc・矢印などが送られない（xterm.js と同じ扱い）
+  if (form === "none" && !h.isMac && ev.altKey && !ev.metaKey && ev.key === "Dead") {
+    k.unprocessedDeadKey = false;
+  }
+  if (form === "none") return true;
+  if (form === "text") {
+    // 字そのままを keydown で送るのは、1 字（UTF-16 の 1 単位）になるキーだけ。空白や、keyCode の無い字は
+    // keypress・input に任せる
+    if (!(ev.keyCode >= 48 && ev.key.length === 1)) return true;
+    // 大文字は keypress で処理する（CapsLock のとき小文字が打てない macOS の IME への対策）。
+    // kitty の `CSI` の形で送るキーは keypress を通らないので、keydown で送る
+    const c = ev.key.charCodeAt(0);
+    if (c >= 65 && c <= 90) return true;
+  }
+  if (k.unprocessedDeadKey) {
+    k.unprocessedDeadKey = false;
     return true;
   }
+  // xterm.js と同じく、Ctrl+C と Enter のあとは `textarea` に字をためない
+  if (
+    (data.length === 1 && (data[0] === 0x03 || data[0] === 0x0d)) ||
+    ev.keyCode === 13 ||
+    (ev.ctrlKey && ev.keyCode === 67)
+  ) {
+    k.textarea.value = "";
+  }
 
-  /** `input` イベント。絵文字の IME など、keydown・keypress を通らない字を送る。 */
-  input(ev: {
+  rememberPress(k, ev, flags);
+  h.send(data);
+  cancel(ev);
+  return false;
+}
+
+/** keydown で押したことを送ったキーを覚える（離したことを送るため）。 */
+function rememberPress(k: KeyHandler, ev: KeyDownLike, flags: number): void {
+  // 字を打つキー（小文字、Ctrl+a の `\x01`、Alt+a の `ESC a` など）は、押したときのフラグによらず覚える。
+  // ほかのキー（矢印、Esc、修飾キーだけ…）は、押したときに離したことを報告するフラグ（2）が有効だったものだけ
+  const text = !ev.metaKey && [...ev.key].length === 1;
+  if (text || flags & KITTY_REPORT_EVENT_TYPES) k.pressed.set(keyId(ev), text);
+}
+
+/** 押したままフォーカスを失うと keyup が来ないので、`textarea` の blur で呼ぶ。 */
+export function resetKeys(k: KeyHandler): void {
+  k.pressed.clear();
+}
+
+/** `keyup`。 */
+export function keyUp(k: KeyHandler, ev: KeyDownLike): void {
+  k.keyDownSeen = false;
+  const h = k.host;
+  const custom = h.customKeyHandler();
+  if (custom && custom(ev as unknown as KeyboardEvent) === false) return;
+  k.keyPressHandled = false;
+  // 離す（kitty のフラグ 2）。押したことを送ったキーだけ。どの形で送るか・送らないかは端末が決める
+  const id = keyId(ev);
+  const wasText = k.pressed.get(id);
+  if (wasText === undefined) return;
+  k.pressed.delete(id);
+  if (!(h.keyboardFlags() & KITTY_REPORT_EVENT_TYPES)) return;
+  // 変換の途中の keyup は送らない（変換の動きは変えない）
+  if (k.composition.composing || ev.keyCode === 229) return;
+  // 字を打つ修飾（macOS の Option・Windows の AltGr）。kitty は離すのとき、Option を Alt として
+  // 送り、AltGr は修飾に出さない（Linux）。押すは字のまま送るので、ここは離すだけの扱い
+  let source: KeyEventLike = ev;
+  let isMac = h.isMac;
+  if (wasText && isThirdLevelShift(h, ev)) {
+    if (h.isWindows) {
+      source = withValues(ev, { ctrlKey: false, altKey: false });
+    } else {
+      // Option で変わった字（å）ではなく、押したキー（a）で送る（kitty と同じ）。
+      // `keyEventFromDom` は macOS の Option を字のキーとして除くので、離すに限って除かせない
+      source = withValues(ev, { key: "" });
+      isMac = false;
+    }
+  }
+  const event = keyEventFromDom(source, "release", {
+    isMac,
+    macOptionIsMeta: h.macOptionIsMeta,
+  });
+  if (!event) return;
+  const { data } = h.encodeKey(event);
+  if (data.length > 0) h.send(data);
+}
+
+/** `keypress`。 */
+export function keyPress(
+  k: KeyHandler,
+  ev: KeyDownLike & {
+    readonly charCode: number;
+    readonly which?: number | null;
+  },
+): boolean {
+  k.keyPressHandled = false;
+  const custom = k.host.customKeyHandler();
+  if (custom && custom(ev as unknown as KeyboardEvent) === false) return false;
+  // 送らないキー（Cmd を押したキーなど）は止めない。macOS の WKWebView は、keypress が止められると
+  // キーを「ページが処理した」と見なし、メニューのキーの割り当て（Cmd+V の貼り付けなど）に送らない
+  let key: number;
+  if (ev.charCode) key = ev.charCode;
+  else if (ev.which === null || ev.which === undefined) key = ev.keyCode;
+  else if (ev.which !== 0 && ev.charCode !== 0) key = ev.which;
+  else return false;
+  if (!key || ((ev.altKey || ev.ctrlKey || ev.metaKey) && !isThirdLevelShift(k.host, ev))) {
+    return false;
+  }
+  cancel(ev);
+  k.host.send(String.fromCharCode(key));
+  if (k.lastDown) k.pressed.set(k.lastDown, true);
+  k.keyPressHandled = true;
+  k.unprocessedDeadKey = false;
+  return true;
+}
+
+/** `input` イベント。絵文字の IME など、keydown・keypress を通らない字を送る。 */
+export function keyInput(
+  k: KeyHandler,
+  ev: {
     readonly data: string | null;
     readonly inputType: string;
     readonly composed: boolean;
     preventDefault(): void;
     stopPropagation(): void;
-  }): boolean {
-    if (
-      ev.data &&
-      ev.inputType === "insertText" &&
-      (!ev.composed || !this.keyDownSeen)
-    ) {
-      if (this.keyPressHandled) return false;
-      this.unprocessedDeadKey = false;
-      this.host.send(ev.data);
-      if (this.keyDownSeen && this.lastDown) this.pressed.set(this.lastDown, true);
-      this.cancel(ev);
-      return true;
-    }
-    return false;
+  },
+): boolean {
+  if (ev.data && ev.inputType === "insertText" && (!ev.composed || !k.keyDownSeen)) {
+    if (k.keyPressHandled) return false;
+    k.unprocessedDeadKey = false;
+    k.host.send(ev.data);
+    if (k.keyDownSeen && k.lastDown) k.pressed.set(k.lastDown, true);
+    cancel(ev);
+    return true;
   }
+  return false;
 }
+
 
 /** `ev` のうち `keyEventFromDom` が読む値を写し、一部を差し替える。 */
 function withValues(ev: KeyEventLike, values: Partial<KeyEventLike>): KeyEventLike {

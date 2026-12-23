@@ -37,13 +37,7 @@ term.onCellSizeChange(() => term.fit()); // フォントを読み終えた、dev
 
 描画は Canvas 2D で、字はブラウザーのフォントで描きます（日本語は fallback で描けます）。`devicePixelRatio` が高くてもにじまず、`requestAnimationFrame` でまとめて、変わった行だけを描き直します。`viewportY`、`scrollLines(n)`、`scrollToTop()`、`scrollToBottom()`、`scrollToLine(n)`、`onScroll` でスクロールバックを見る位置を動かせます。一番下を見ているときは新しい出力に付いていきます。`npm run build && node demo/serve.mjs` のあと `/demo/` を開くと試せます。
 
-256 色の表（テーマの 16 色、6x6x6 の立方体、24 段階の灰色）は Rust の本体が計算し、`Terminal` はプログラムが表を変えたとき（OSC 4・OSC 104 など）だけ読み直します。`Terminal` を使わずに `CanvasRenderer` で描くときは、`await init()` の後に `themePalette()` で 256 色を作って `Palette` に渡します。
-
-```ts
-const palette = new Palette(themePalette(ansi16), "#ffffff", "#000000", "#ffffff");
-```
-
-`themePalette(ansi16)` はテーマの 16 色（`#rgb` か `#rrggbb`。省くと既定のテーマ）を受け取り、数や形が違えば例外を投げます。`new Palette(...)` は 256 色でなければ例外を投げます。前の版は 16 色を受け取って残りを TypeScript で計算していたので、更新するときは 16 色を `themePalette()` に通してから渡してください。
+256 色の表（テーマの 16 色、6x6x6 の立方体、24 段階の灰色）は、`theme` の設定から Rust の本体が計算します。`Terminal` はプログラムが表を変えたとき（OSC 4・OSC 104 など）だけ読み直します。
 
 ## URL とシェル入力行
 
@@ -83,7 +77,7 @@ Shift を押していれば、報告せずに選択します。報告が無効�
 - IME: 変換している間は送らず、確定した字を送ります。変換中の字はカーソルの位置に見せます。
 - `paste` イベントを受けます。`term.paste(text)` でも同じことができます。改行は `\r` にそろえ、bracketed paste（2004）が有効なら `ESC [200~` と `ESC [201~` で囲み、中身からはこの印（U+009B で始まる 8 ビットの形も）を除きます。変換は Rust（crate の `Terminal::paste`）がするので、ネイティブのアプリでも同じバイト列になります。`term.input(data)` は、渡したものをそのまま送ります。
 - フォーカスの報告（1004）が有効なら、`textarea` がフォーカスを得たときと失ったときに `CSI I` と `CSI O` を送ります。
-- kitty keyboard protocol が有効なとき（アプリがフラグを立てたとき）は、仕様どおり `CSI ... u` で送ります。フラグ 2 のため `KeyHandler` は `keyup` も受けますが、離すを送るのは、押したのを送ったキーだけです（IME の変換を確定する Enter が、押していないのに離すだけ送られることはありません）。変換中の動きは変わらず、エスケープコードにせず、確定した字はそのままの文字で送ります。ベースのレイアウトのキー（フラグ 4）は `KeyboardEvent.code` から決めます（PC-101 の US 配列を基準にします）。
+- kitty keyboard protocol が有効なとき（アプリがフラグを立てたとき）は、仕様どおり `CSI ... u` で送ります。フラグ 2 のため、`open` で作った要素は `keyup` も受けますが、離すを送るのは、押したのを送ったキーだけです（IME の変換を確定する Enter が、押していないのに離すだけ送られることはありません）。変換中の動きは変わらず、エスケープコードにせず、確定した字はそのままの文字で送ります。ベースのレイアウトのキー（フラグ 4）は `KeyboardEvent.code` から決めます（PC-101 の US 配列を基準にします）。
 - `attachCustomKeyEventHandler(fn)` はキーのイベントを先に見ます。`false` を返したキーは処理しません。`scrollOnUserInput`（既定は true）は、入力したら一番下へ戻します。
 
 [プロトコルの対応状況と制限](protocol-support.ja.md) · [Rust の構成](architecture.ja.md) · [v0.2.5 からの移行](migration.ja.md)

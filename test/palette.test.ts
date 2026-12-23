@@ -1,8 +1,14 @@
-// 256 色の表: 既定の色は Rust の本体が決め、`themePalette`・`Terminal`・`Palette` が同じ値を使うこと。
+// 256 色の表: 既定の色は Rust の本体が決め、`themePalette`・`Terminal`・描画の色の表（`Palette`）が同じ値を使うこと。
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
-import { init, Palette, Terminal, themePalette } from "../dist/index.js";
+import { init, Terminal } from "../dist/index.js";
+import { themePalette } from "../dist/color.js";
+import {
+  createPalette,
+  paletteColor,
+  type Palette,
+} from "../dist/renderer/palette.js";
 import { theme_palette } from "../dist/wasm/coneko_term_wasm.js";
 
 before(async () => {
@@ -52,7 +58,7 @@ async function queryPalette(t: Terminal): Promise<string[]> {
 /** `Terminal` が描画に渡す色の表。 */
 function drawnPalette(t: Terminal): string[] {
   const opts = (t as unknown as { renderOptions(): { palette: Palette } }).renderOptions();
-  return Array.from({ length: 256 }, (_, i) => opts.palette.get(i));
+  return Array.from({ length: 256 }, (_, i) => paletteColor(opts.palette, i));
 }
 
 /** 変わった色を描画に反映させる（描画の前に `Terminal` がすること）。 */
@@ -139,12 +145,12 @@ test("Terminal: OSC 10 alone does not read the palette again", async () => {
 test("Palette needs all 256 colors and points to themePalette", () => {
   for (const n of [16, 255, 257, 0]) {
     assert.throws(
-      () => new Palette(Array.from({ length: n }, () => "#000000"), "#fff", "#000", "#fff"),
+      () => createPalette(Array.from({ length: n }, () => "#000000"), "#fff", "#000", "#fff"),
       /themePalette/,
       `${n} colors`,
     );
   }
-  assert.doesNotThrow(() => new Palette(themePalette(), "#fff", "#000", "#fff"));
+  assert.doesNotThrow(() => createPalette(themePalette(), "#fff", "#000", "#fff"));
 });
 
 test("themePalette rejects a wrong count or format", () => {

@@ -2,16 +2,29 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import {
-  CompositionHelper,
-  HostMoveWatcher,
-  type CompositionAnchor,
   init,
-  KeyHandler,
   keyEventFromDom,
   Terminal,
   type KeyEvent,
   type KeyEventLike,
 } from "../dist/index.js";
+import {
+  checkHostMove,
+  compositionEnd,
+  compositionStart,
+  compositionUpdate,
+  createComposition,
+  createHostMoveWatcher,
+  createKeyHandler,
+  keyDown,
+  keyInput,
+  keyPress,
+  keyUp,
+  nudgeTextarea,
+  placeCompositionElements,
+  resetKeys,
+  type CompositionAnchor,
+} from "../dist/input.js";
 
 // DOM のキーボードイベントから PTY へ送るバイト列までの検査。イベントを `keyEventFromDom` でキー入力に直し、
 // 本物の端末（WASM）の `Terminal.encodeKey` に通す。端末のモードとキー入力の組み合わせの表は
@@ -314,7 +327,7 @@ async function makeHandler(opts: { isMac?: boolean; isWindows?: boolean; macOpti
       this.shown = false;
     },
   };
-  const composition = new CompositionHelper(
+  const composition = createComposition(
     textarea,
     view,
     send,
@@ -322,7 +335,7 @@ async function makeHandler(opts: { isMac?: boolean; isWindows?: boolean; macOpti
     () => ({ family: "monospace", size: 15 }),
     (f) => timers.push(f),
   );
-  const handler = new KeyHandler(
+  const handler = createKeyHandler(
     {
       send,
       encodeKey: (event) => term.encodeKey(event),
@@ -358,12 +371,12 @@ function domEvent(keyCode: number, extra: Partial<KeyEventLike> = {}) {
 test("KeyHandler sends the key and cancels the event; Shift+PageUp scrolls", async () => {
   const h = await makeHandler();
   const e = domEvent(13);
-  h.handler.keyDown(e);
+  keyDown(h.handler, e);
   assert.deepEqual(h.sent, ["\r"]);
   assert.equal(e.prevented, true);
-  h.handler.keyDown(domEvent(65, { key: "a" }));
+  keyDown(h.handler, domEvent(65, { key: "a" }));
   assert.deepEqual(h.sent, ["\r", "a"]);
-  h.handler.keyDown(domEvent(33, { shiftKey: true }));
+  keyDown(h.handler, domEvent(33, { shiftKey: true }));
   assert.deepEqual(h.pages, [-1]);
   assert.equal(h.sent.length, 2);
 });
@@ -374,11 +387,11 @@ test("KeyHandler.keyPress does not cancel Cmd keys (macOS menu shortcuts) but ca
     ...domEvent(86, { key: "v", code: "KeyV", metaKey: true }),
     charCode: 118,
   };
-  assert.equal(h.handler.keyPress(cmdV), false);
+  assert.equal(keyPress(h.handler, cmdV), false);
   assert.equal(cmdV.prevented, false);
   assert.deepEqual(h.sent, []);
   const a = { ...domEvent(97, { key: "a", code: "KeyA" }), charCode: 97 };
-  assert.equal(h.handler.keyPress(a), true);
+  assert.equal(keyPress(h.handler, a), true);
   assert.equal(a.prevented, true);
   assert.deepEqual(h.sent, ["a"]);
 });
@@ -390,27 +403,27 @@ test("KeyHandler.keyPress cancels and sends a third-level shift key (macOS Optio
     type: "keypress",
     charCode: 229,
   };
-  assert.equal(h.handler.keyPress(opt), true);
+  assert.equal(keyPress(h.handler, opt), true);
   assert.equal(opt.prevented, true);
   assert.deepEqual(h.sent, ["å"]);
 });
 
 test("KeyHandler leaves capital letters to keypress, and Cmd keys to the app", async () => {
   const h = await makeHandler({ isMac: true });
-  h.handler.keyDown(domEvent(65, { key: "A", shiftKey: true }));
+  keyDown(h.handler, domEvent(65, { key: "A", shiftKey: true }));
   assert.deepEqual(h.sent, []);
-  h.handler.keyPress({ ...domEvent(65, { key: "A" }), charCode: 65 });
+  keyPress(h.handler, { ...domEvent(65, { key: "A" }), charCode: 65 });
   assert.deepEqual(h.sent, ["A"]);
   const cmdC = domEvent(67, { key: "c", metaKey: true });
-  assert.equal(h.handler.keyDown(cmdC), true);
+  assert.equal(keyDown(h.handler, cmdC), true);
   assert.equal(cmdC.prevented, false);
   assert.deepEqual(h.sent, ["A"]);
-  h.handler.keyUp(domEvent(65));
+  keyUp(h.handler, domEvent(65));
   // Option は字を打つキー。keydown では送らず、字は input で来る
   const opt = domEvent(65, { key: "å", altKey: true });
-  h.handler.keyDown(opt);
+  keyDown(h.handler, opt);
   assert.deepEqual(h.sent, ["A"]);
-  h.handler.input({
+  keyInput(h.handler, {
     data: "å",
     inputType: "insertText",
     composed: false,
@@ -422,38 +435,38 @@ test("KeyHandler leaves capital letters to keypress, and Cmd keys to the app", a
 
 test("composition: nothing is sent while converting, the confirmed text is sent once", async () => {
   const h = await makeHandler();
-  h.composition.compositionstart();
+  compositionStart(h.composition);
   assert.equal(h.view.shown, true);
   // 変換中のキー（keyCode 229）は何も送らない
-  assert.equal(h.handler.keyDown(domEvent(229, { key: "Process" })), false);
+  assert.equal(keyDown(h.handler, domEvent(229, { key: "Process" })), false);
   h.textarea.value = "に";
-  h.composition.compositionupdate("に");
+  compositionUpdate(h.composition, "に");
   assert.equal(h.view.textContent, "に");
   assert.equal(h.view.style["left"], "16px");
   assert.equal(h.view.style["top"], "40px");
   assert.equal(h.textarea.style["left"], "16px");
   assert.equal(h.textarea.style["width"], "30px");
   h.run();
-  h.handler.keyDown(domEvent(229, { key: "Process" }));
+  keyDown(h.handler, domEvent(229, { key: "Process" }));
   h.textarea.value = "日本語";
-  h.composition.compositionupdate("日本語");
+  compositionUpdate(h.composition, "日本語");
   h.run();
   assert.deepEqual(h.sent, []);
-  h.composition.compositionend();
+  compositionEnd(h.composition);
   assert.equal(h.view.shown, false);
   assert.deepEqual(h.sent, []);
   h.run();
   assert.deepEqual(h.sent, ["日本語"]);
-  assert.equal(h.composition.isComposing, false);
+  assert.equal(h.composition.composing, false);
 });
 
 test("composition: Enter while converting confirms the text first", async () => {
   const h = await makeHandler();
-  h.composition.compositionstart();
+  compositionStart(h.composition);
   h.textarea.value = "かな";
-  h.composition.compositionupdate("かな");
+  compositionUpdate(h.composition, "かな");
   h.run();
-  h.handler.keyDown(domEvent(13));
+  keyDown(h.handler, domEvent(13));
   // 確定した字が先、Enter が後
   assert.deepEqual(h.sent, ["かな", "\r"]);
   h.run();
@@ -462,12 +475,12 @@ test("composition: Enter while converting confirms the text first", async () => 
 
 test("composition: a Cmd key while converting confirms the text, then is left to the app", async () => {
   const h = await makeHandler({ isMac: true });
-  h.composition.compositionstart();
+  compositionStart(h.composition);
   h.textarea.value = "かな";
-  h.composition.compositionupdate("かな");
+  compositionUpdate(h.composition, "かな");
   h.run();
   const e = domEvent(67, { key: "c", metaKey: true });
-  assert.equal(h.handler.keyDown(e), true);
+  assert.equal(keyDown(h.handler, e), true);
   assert.deepEqual(h.sent, ["かな"]);
   assert.equal(e.prevented, false);
 });
@@ -564,8 +577,8 @@ test("flag 0 leaves the legacy bytes unchanged", async () => {
 
 test("KeyHandler sends the kitty form when the terminal's flag is 1", async () => {
   const h = await makeHandler({ flags: 1 });
-  h.handler.keyDown(domEvent(27));
-  h.handler.keyDown(domEvent(65, { ctrlKey: true }));
+  keyDown(h.handler, domEvent(27));
+  keyDown(h.handler, domEvent(65, { ctrlKey: true }));
   assert.deepEqual(h.sent, [`${ESC}[27u`, `${ESC}[97;5u`]);
 });
 
@@ -783,88 +796,88 @@ test("kitty flags: without flag 2 a repeat is a press and a release sends nothin
 
 test("KeyHandler sends repeat and release with flag 2, only for keys it reported", async () => {
   const h = await makeHandler({ flags: F1 | F2 | F8 | F16 });
-  h.handler.keyDown(domEvent(65, { key: "a", code: "KeyA" }));
-  h.handler.keyDown(domEvent(65, { key: "a", code: "KeyA", repeat: true }));
-  h.handler.keyUp(domEvent(65, { key: "a", code: "KeyA" }));
+  keyDown(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
+  keyDown(h.handler, domEvent(65, { key: "a", code: "KeyA", repeat: true }));
+  keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.deepEqual(h.sent, [`${ESC}[97;;97u`, `${ESC}[97;1:2;97u`, `${ESC}[97;1:3u`]);
   // 押したのを送っていないキーの離すは送らない
-  h.handler.keyUp(domEvent(66, { key: "b", code: "KeyB" }));
+  keyUp(h.handler, domEvent(66, { key: "b", code: "KeyB" }));
   assert.equal(h.sent.length, 3);
   // 大文字（Shift）も keypress を待たずに送る。キーを離したときに Shift は付かない
   h.sent.length = 0;
-  h.handler.keyDown(domEvent(65, { key: "A", code: "KeyA", shiftKey: true }));
-  h.handler.keyUp(domEvent(65, { key: "a", code: "KeyA" }));
+  keyDown(h.handler, domEvent(65, { key: "A", code: "KeyA", shiftKey: true }));
+  keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.deepEqual(h.sent, [`${ESC}[97;2;65u`, `${ESC}[97;1:3u`]);
 });
 
 test("KeyHandler: flag 2 without flag 8 sends the release of a text key (press stays a plain character)", async () => {
   const h = await makeHandler({ flags: F2 });
   // 小文字や記号: 字は keydown が送る
-  h.handler.keyDown(domEvent(220, { key: "\\", code: "Backslash" }));
-  h.handler.keyUp(domEvent(220, { key: "\\", code: "Backslash" }));
+  keyDown(h.handler, domEvent(220, { key: "\\", code: "Backslash" }));
+  keyUp(h.handler, domEvent(220, { key: "\\", code: "Backslash" }));
   assert.deepEqual(h.sent, ["\\", `${ESC}[92;1:3u`]);
   // 大文字（Shift）は keypress が送る。離したときの key は小文字でも、押したキーの離すを送る
   h.sent.length = 0;
-  h.handler.keyDown(domEvent(65, { key: "A", code: "KeyA", shiftKey: true }));
-  h.handler.keyPress({ ...domEvent(65, { key: "A", code: "KeyA" }), charCode: 65 });
-  h.handler.keyUp(domEvent(65, { key: "a", code: "KeyA" }));
+  keyDown(h.handler, domEvent(65, { key: "A", code: "KeyA", shiftKey: true }));
+  keyPress(h.handler, { ...domEvent(65, { key: "A", code: "KeyA" }), charCode: 65 });
+  keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.deepEqual(h.sent, ["A", `${ESC}[97;1:3u`]);
   // 離すは 1 回だけ
-  h.handler.keyUp(domEvent(65, { key: "a", code: "KeyA" }));
+  keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.equal(h.sent.length, 2);
 });
 
 test("KeyHandler: flag 2 release of a text key typed through input", async () => {
   // デッドキーのあとの字は keydown では送らず、input で来る
   const h = await makeHandler({ flags: F2 });
-  h.handler.keyDown(domEvent(69, { key: "Dead", code: "KeyE" }));
-  h.handler.keyUp(domEvent(69, { key: "Dead", code: "KeyE" }));
-  h.handler.keyDown(domEvent(69, { key: "é", code: "KeyE" }));
-  h.handler.input({
+  keyDown(h.handler, domEvent(69, { key: "Dead", code: "KeyE" }));
+  keyUp(h.handler, domEvent(69, { key: "Dead", code: "KeyE" }));
+  keyDown(h.handler, domEvent(69, { key: "é", code: "KeyE" }));
+  keyInput(h.handler, {
     data: "é",
     inputType: "insertText",
     composed: false,
     preventDefault() {},
     stopPropagation() {},
   });
-  h.handler.keyUp(domEvent(69, { key: "é", code: "KeyE" }));
+  keyUp(h.handler, domEvent(69, { key: "é", code: "KeyE" }));
   assert.deepEqual(h.sent, ["é", `${ESC}[233;1:3u`]);
 });
 
 test("KeyHandler: flag 2 without flag 8 releases Ctrl and Alt text keys like kitty", async () => {
   const h = await makeHandler({ flags: F2 });
-  h.handler.keyDown(domEvent(65, { key: "a", code: "KeyA", ctrlKey: true }));
-  h.handler.keyUp(domEvent(65, { key: "a", code: "KeyA", ctrlKey: true }));
+  keyDown(h.handler, domEvent(65, { key: "a", code: "KeyA", ctrlKey: true }));
+  keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA", ctrlKey: true }));
   assert.deepEqual(h.sent, ["\x01", `${ESC}[97;5:3u`]);
   h.sent.length = 0;
-  h.handler.keyDown(domEvent(65, { key: "a", code: "KeyA", altKey: true }));
-  h.handler.keyUp(domEvent(65, { key: "a", code: "KeyA", altKey: true }));
+  keyDown(h.handler, domEvent(65, { key: "a", code: "KeyA", altKey: true }));
+  keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA", altKey: true }));
   assert.deepEqual(h.sent, [`${ESC}a`, `${ESC}[97;3:3u`]);
 });
 
 test("KeyHandler: flag 2 without flag 8 releases a macOS Option text key", async () => {
   const press = (h: Awaited<ReturnType<typeof makeHandler>>) => {
-    h.handler.keyDown(domEvent(65, { key: "å", code: "KeyA", altKey: true }));
-    h.handler.keyPress({ ...domEvent(65, { key: "å", code: "KeyA", altKey: true }), charCode: 229 });
+    keyDown(h.handler, domEvent(65, { key: "å", code: "KeyA", altKey: true }));
+    keyPress(h.handler, { ...domEvent(65, { key: "å", code: "KeyA", altKey: true }), charCode: 229 });
   };
   // Option を押したまま離す
   const a = await makeHandler({ flags: F2, isMac: true });
   press(a);
-  a.handler.keyUp(domEvent(65, { key: "å", code: "KeyA", altKey: true }));
+  keyUp(a.handler, domEvent(65, { key: "å", code: "KeyA", altKey: true }));
   assert.deepEqual(a.sent, ["å", `${ESC}[97;3:3u`]);
   // Option を先に離す
   const b = await makeHandler({ flags: F2, isMac: true });
   press(b);
-  b.handler.keyUp(domEvent(65, { key: "a", code: "KeyA" }));
+  keyUp(b.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.deepEqual(b.sent, ["å", `${ESC}[97;1:3u`]);
 });
 
 test("KeyHandler: flag 2 without flag 8 releases a Windows AltGr text key without Ctrl+Alt", async () => {
   const h = await makeHandler({ flags: F2, isWindows: true });
   const e = { key: "@", code: "KeyQ", ctrlKey: true, altKey: true };
-  h.handler.keyDown(domEvent(81, e));
-  h.handler.keyPress({ ...domEvent(81, e), charCode: 64 });
-  h.handler.keyUp(domEvent(81, e));
+  keyDown(h.handler, domEvent(81, e));
+  keyPress(h.handler, { ...domEvent(81, e), charCode: 64 });
+  keyUp(h.handler, domEvent(81, e));
   assert.deepEqual(h.sent, ["@", `${ESC}[64;1:3u`]);
 });
 
@@ -876,47 +889,47 @@ test("KeyHandler: flag 2 without flag 8 does not release keys whose press was no
     [9, "Tab", "Tab"],
     [8, "Backspace", "Backspace"],
   ] as const) {
-    h.handler.keyDown(domEvent(kc, { key, code }));
-    h.handler.keyUp(domEvent(kc, { key, code }));
+    keyDown(h.handler, domEvent(kc, { key, code }));
+    keyUp(h.handler, domEvent(kc, { key, code }));
   }
   assert.deepEqual(h.sent, ["\r", "\t", "\x7f"]);
   // 押すを送っていないキー（keydown が来ていない）
   h.sent.length = 0;
-  h.handler.keyUp(domEvent(65, { key: "a", code: "KeyA" }));
+  keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.deepEqual(h.sent, []);
   // Cmd（macOS）を押したキー
   const m = await makeHandler({ flags: F2, isMac: true });
-  m.handler.keyDown(domEvent(67, { key: "c", code: "KeyC", metaKey: true }));
-  m.handler.keyPress({ ...domEvent(67, { key: "c", code: "KeyC", metaKey: true }), charCode: 99 });
-  m.handler.keyUp(domEvent(67, { key: "c", code: "KeyC", metaKey: true }));
+  keyDown(m.handler, domEvent(67, { key: "c", code: "KeyC", metaKey: true }));
+  keyPress(m.handler, { ...domEvent(67, { key: "c", code: "KeyC", metaKey: true }), charCode: 99 });
+  keyUp(m.handler, domEvent(67, { key: "c", code: "KeyC", metaKey: true }));
   assert.deepEqual(m.sent, []);
   // 変換の途中の keyup（keyCode 229）
   const i = await makeHandler({ flags: F2 });
-  i.composition.compositionstart();
-  i.handler.keyDown(domEvent(229, { key: "Process", code: "KeyN" }));
-  i.handler.keyUp(domEvent(229, { key: "Process", code: "KeyN" }));
+  compositionStart(i.composition);
+  keyDown(i.handler, domEvent(229, { key: "Process", code: "KeyN" }));
+  keyUp(i.handler, domEvent(229, { key: "Process", code: "KeyN" }));
   assert.deepEqual(i.sent, []);
 });
 
 test("KeyHandler: flags 1 and 2 release a text key whose modifier was released first", async () => {
   // Super+a。押下は `CSI 97 ; 9 u`。Super を先に離してから a を離す
   const h = await makeHandler({ flags: F1 | F2 });
-  h.handler.keyDown(domEvent(65, { key: "a", code: "KeyA", metaKey: true }));
-  h.handler.keyUp(domEvent(91, { key: "Meta", code: "MetaLeft" }));
-  h.handler.keyUp(domEvent(65, { key: "a", code: "KeyA" }));
+  keyDown(h.handler, domEvent(65, { key: "a", code: "KeyA", metaKey: true }));
+  keyUp(h.handler, domEvent(91, { key: "Meta", code: "MetaLeft" }));
+  keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.deepEqual(h.sent, [`${ESC}[97;9u`, `${ESC}[97;1:3u`]);
   // macOS で Option を Alt として使うときの Option+n（`key` は Dead）
   const m = await makeHandler({ flags: F1 | F2, isMac: true, macOptionIsMeta: true });
-  m.handler.keyDown(domEvent(78, { key: "Dead", code: "KeyN", altKey: true }));
-  m.handler.keyUp(domEvent(18, { key: "Alt", code: "AltLeft" }));
-  m.handler.keyUp(domEvent(78, { key: "n", code: "KeyN" }));
+  keyDown(m.handler, domEvent(78, { key: "Dead", code: "KeyN", altKey: true }));
+  keyUp(m.handler, domEvent(18, { key: "Alt", code: "AltLeft" }));
+  keyUp(m.handler, domEvent(78, { key: "n", code: "KeyN" }));
   assert.deepEqual(m.sent, [`${ESC}[110;3u`, `${ESC}[110;1:3u`]);
 });
 
 test("KeyHandler: the release of a character whose key is unknown is not sent", async () => {
   const h = await makeHandler({ flags: F2 | F8 | F16 });
-  h.handler.keyDown(domEvent(0, { key: "😀", code: "" }));
-  h.handler.keyUp(domEvent(0, { key: "😀", code: "" }));
+  keyDown(h.handler, domEvent(0, { key: "😀", code: "" }));
+  keyUp(h.handler, domEvent(0, { key: "😀", code: "" }));
   assert.deepEqual(h.sent, [`${ESC}[0;;128512u`]);
 });
 
@@ -924,11 +937,11 @@ test("KeyHandler: Alt + dead key outside macOS is cancelled and nothing is sent"
   const h = await makeHandler();
   // keyCode 229 のものは変換のキーとして先に除かれるので、ここへは来ない
   const e = domEvent(0, { key: "Dead", code: "KeyN", altKey: true });
-  assert.equal(h.handler.keyDown(e), true);
+  assert.equal(keyDown(h.handler, e), true);
   assert.equal(e.prevented, true);
   assert.deepEqual(h.sent, []);
   // 変換は始まらないので、次の Enter は送られる
-  h.handler.keyDown(domEvent(13, { key: "Enter", code: "Enter" }));
+  keyDown(h.handler, domEvent(13, { key: "Enter", code: "Enter" }));
   assert.deepEqual(h.sent, ["\r"]);
 });
 
@@ -937,24 +950,24 @@ test("KeyHandler: Alt + dead key with a letter keyCode outside macOS is not canc
   // `keyCode` が英字のものは既定の動きを止めない。送らないのは Alt なしの dead key と同じだが、
   // 変換の途中の印は残さない
   const e = domEvent(78, { key: "Dead", code: "KeyN", altKey: true });
-  assert.equal(h.handler.keyDown(e), true);
+  assert.equal(keyDown(h.handler, e), true);
   assert.equal(e.prevented, false);
   assert.deepEqual(h.sent, []);
-  h.handler.keyDown(domEvent(27, { key: "Escape", code: "Escape" }));
+  keyDown(h.handler, domEvent(27, { key: "Escape", code: "Escape" }));
   assert.deepEqual(h.sent, [ESC]);
 });
 
 test("KeyHandler: each key is one onData call, in order with the terminal's replies", async () => {
   const h = await makeHandler({ flags: F1 });
-  h.handler.keyDown(domEvent(27, { key: "Escape", code: "Escape" }));
+  keyDown(h.handler, domEvent(27, { key: "Escape", code: "Escape" }));
   // 端末の返事（DSR への答え）は、キーの間に、書いた順に出る
   await new Promise<void>((done) => h.term.write("\x1b[5n", done));
-  h.handler.keyDown(domEvent(65, { key: "a", code: "KeyA" }));
-  h.handler.keyDown(domEvent(38, { key: "ArrowUp", code: "ArrowUp", ctrlKey: true }));
+  keyDown(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
+  keyDown(h.handler, domEvent(38, { key: "ArrowUp", code: "ArrowUp", ctrlKey: true }));
   assert.deepEqual(h.sent, [`${ESC}[27u`, `${ESC}[0n`, "a", `${ESC}[1;5A`]);
   // 送らないキー（修飾キーだけ、離す）は onData を呼ばない
-  h.handler.keyDown(domEvent(16, { key: "Shift", code: "ShiftLeft", shiftKey: true }));
-  h.handler.keyUp(domEvent(65, { key: "a", code: "KeyA" }));
+  keyDown(h.handler, domEvent(16, { key: "Shift", code: "ShiftLeft", shiftKey: true }));
+  keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.equal(h.sent.length, 4);
 });
 
@@ -965,8 +978,8 @@ test("KeyHandler: a custom handler that returns false keeps the key from the ter
   let allow = false;
   const textarea = { value: "", style: {} as never };
   const view = { textContent: "", style: {} as never, getBoundingClientRect: () => ({ width: 1, height: 1 }), show() {}, hide() {} };
-  const composition = new CompositionHelper(textarea, view, () => {}, () => undefined, () => ({ family: "m", size: 1 }), () => {});
-  const handler = new KeyHandler(
+  const composition = createComposition(textarea, view, () => {}, () => undefined, () => ({ family: "m", size: 1 }), () => {});
+  const handler = createKeyHandler(
     {
       send: (d) => term.input(d),
       encodeKey: (event) => term.encodeKey(event),
@@ -982,35 +995,35 @@ test("KeyHandler: a custom handler that returns false keeps the key from the ter
     composition,
   );
   const e = domEvent(13, { key: "Enter", code: "Enter" });
-  assert.equal(handler.keyDown(e), false);
+  assert.equal(keyDown(handler, e), false);
   assert.equal(e.prevented, false);
   assert.deepEqual(sent, []);
   allow = true;
-  handler.keyDown(domEvent(13, { key: "Enter", code: "Enter" }));
+  keyDown(handler, domEvent(13, { key: "Enter", code: "Enter" }));
   assert.deepEqual(sent, ["\r"]);
 });
 
 test("KeyHandler: a text key pressed before blur does not release after reset", async () => {
   const h = await makeHandler({ flags: F2 });
-  h.handler.keyDown(domEvent(65, { key: "a", code: "KeyA" }));
-  h.handler.reset();
-  h.handler.keyUp(domEvent(65, { key: "a", code: "KeyA" }));
+  keyDown(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
+  resetKeys(h.handler);
+  keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.deepEqual(h.sent, ["a"]);
 });
 
 test("KeyHandler releases arrows pressed as SS3 (application cursor keys)", async () => {
   const h = await makeHandler({ app: true, flags: F2 });
-  h.handler.keyDown(domEvent(38, { key: "ArrowUp", code: "ArrowUp" }));
-  h.handler.keyDown(domEvent(38, { key: "ArrowUp", code: "ArrowUp", repeat: true }));
-  h.handler.keyUp(domEvent(38, { key: "ArrowUp", code: "ArrowUp" }));
+  keyDown(h.handler, domEvent(38, { key: "ArrowUp", code: "ArrowUp" }));
+  keyDown(h.handler, domEvent(38, { key: "ArrowUp", code: "ArrowUp", repeat: true }));
+  keyUp(h.handler, domEvent(38, { key: "ArrowUp", code: "ArrowUp" }));
   assert.deepEqual(h.sent, [`${ESC}OA`, `${ESC}[1;1:2A`, `${ESC}[1;1:3A`]);
 });
 
 test("KeyHandler does not send a stale release after reset (blur)", async () => {
   const h = await makeHandler({ flags: F2 | F8 });
-  h.handler.keyDown(domEvent(65, { key: "a", code: "KeyA" }));
-  h.handler.reset();
-  h.handler.keyUp(domEvent(65, { key: "a", code: "KeyA" }));
+  keyDown(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
+  resetKeys(h.handler);
+  keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.deepEqual(h.sent, [`${ESC}[97u`]);
 });
 
@@ -1020,56 +1033,56 @@ test("kitty flag 8: a dead key is not a key event", async () => {
 
 test("KeyHandler reports modifier keys alone with flag 8", async () => {
   const h = await makeHandler({ flags: F2 | F8 });
-  h.handler.keyDown(domEvent(16, { key: "Shift", code: "ShiftLeft", shiftKey: true }));
-  h.handler.keyUp(domEvent(16, { key: "Shift", code: "ShiftLeft" }));
+  keyDown(h.handler, domEvent(16, { key: "Shift", code: "ShiftLeft", shiftKey: true }));
+  keyUp(h.handler, domEvent(16, { key: "Shift", code: "ShiftLeft" }));
   assert.deepEqual(h.sent, [`${ESC}[57441;2u`, `${ESC}[57441;1:3u`]);
 });
 
 test("KeyHandler: without flag 2 a release sends nothing; flag 0 is unchanged", async () => {
   const h = await makeHandler({ flags: F8 });
-  h.handler.keyDown(domEvent(65, { key: "a", code: "KeyA" }));
-  h.handler.keyUp(domEvent(65, { key: "a", code: "KeyA" }));
+  keyDown(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
+  keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.deepEqual(h.sent, [`${ESC}[97u`]);
   const z = await makeHandler();
-  z.handler.keyDown(domEvent(65, { key: "a", code: "KeyA" }));
-  z.handler.keyUp(domEvent(65, { key: "a", code: "KeyA" }));
+  keyDown(z.handler, domEvent(65, { key: "a", code: "KeyA" }));
+  keyUp(z.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.deepEqual(z.sent, ["a"]);
 });
 
 for (const flags of [F8, F1 | F2 | F4 | F8 | F16]) {
   test(`IME: converting and confirming is not changed by kitty flags (${flags})`, async () => {
     const h = await makeHandler({ flags });
-    h.composition.compositionstart();
+    compositionStart(h.composition);
     // 変換中のキー（keyCode 229）は何も送らず、離しも送らない
-    assert.equal(h.handler.keyDown(domEvent(229, { key: "Process", code: "KeyN" })), false);
-    h.handler.keyUp(domEvent(229, { key: "Process", code: "KeyN" }));
+    assert.equal(keyDown(h.handler, domEvent(229, { key: "Process", code: "KeyN" })), false);
+    keyUp(h.handler, domEvent(229, { key: "Process", code: "KeyN" }));
     h.textarea.value = "に";
-    h.composition.compositionupdate("に");
+    compositionUpdate(h.composition, "に");
     h.run();
-    h.handler.keyDown(domEvent(229, { key: "Process", code: "KeyH" }));
+    keyDown(h.handler, domEvent(229, { key: "Process", code: "KeyH" }));
     h.textarea.value = "日本語";
-    h.composition.compositionupdate("日本語");
+    compositionUpdate(h.composition, "日本語");
     h.run();
     // 変換中は修飾キーだけも送らない
-    h.handler.keyDown(domEvent(16, { key: "Shift", code: "ShiftLeft", shiftKey: true }));
+    keyDown(h.handler, domEvent(16, { key: "Shift", code: "ShiftLeft", shiftKey: true }));
     assert.deepEqual(h.sent, []);
-    h.composition.compositionend();
+    compositionEnd(h.composition);
     assert.deepEqual(h.sent, []);
     h.run();
     // 確定した字は、そのままの文字で 1 回だけ（CSI u にしない）
     assert.deepEqual(h.sent, ["日本語"]);
     // 確定の Enter の keyup は、押したのを送っていないので何も送らない
-    h.handler.keyUp(domEvent(13, { key: "Enter", code: "Enter" }));
+    keyUp(h.handler, domEvent(13, { key: "Enter", code: "Enter" }));
     assert.deepEqual(h.sent, ["日本語"]);
   });
 
   test(`IME: Enter while converting confirms first, then Enter is the escape code (${flags})`, async () => {
     const h = await makeHandler({ flags });
-    h.composition.compositionstart();
+    compositionStart(h.composition);
     h.textarea.value = "かな";
-    h.composition.compositionupdate("かな");
+    compositionUpdate(h.composition, "かな");
     h.run();
-    h.handler.keyDown(domEvent(13, { key: "Enter", code: "Enter" }));
+    keyDown(h.handler, domEvent(13, { key: "Enter", code: "Enter" }));
     assert.deepEqual(h.sent, ["かな", `${ESC}[13u`]);
     h.run();
     assert.deepEqual(h.sent, ["かな", `${ESC}[13u`]);
@@ -1078,7 +1091,7 @@ for (const flags of [F8, F1 | F2 | F4 | F8 | F16]) {
 
 test("変換していないときも、textarea はカーソルの位置に置く（1 セルの大きさ）", async () => {
   const h = await makeHandler();
-  h.composition.updateCompositionElements(true);
+  placeCompositionElements(h.composition, true);
   assert.equal(h.textarea.style["left"], "16px");
   assert.equal(h.textarea.style["top"], "40px");
   assert.equal(h.textarea.style["width"], "9px");
@@ -1093,9 +1106,9 @@ test("カーソルが見えない（アンカーが無い）ときは、textarea
     cellHeight: 20,
   };
   const h = await makeHandler({ anchor: () => anchor });
-  h.composition.updateCompositionElements(true);
+  placeCompositionElements(h.composition, true);
   anchor = undefined;
-  h.composition.updateCompositionElements(true);
+  placeCompositionElements(h.composition, true);
   assert.equal(h.textarea.style["left"], "16px");
   assert.equal(h.textarea.style["top"], "40px");
 });
@@ -1103,17 +1116,17 @@ test("カーソルが見えない（アンカーが無い）ときは、textarea
 test("HostMoveWatcher は、位置が変わったときだけ知らせる（最初の呼び出しと、同じ位置のままでは知らせない）", async () => {
   let pos = { left: 10, top: 20 };
   let moved = 0;
-  const w = new HostMoveWatcher(() => pos, () => moved++);
-  w.check();
-  w.check();
+  const w = createHostMoveWatcher(() => pos, () => moved++);
+  checkHostMove(w);
+  checkHostMove(w);
   assert.equal(moved, 0);
   pos = { left: 30, top: 20 };
-  w.check();
+  checkHostMove(w);
   assert.equal(moved, 1);
-  w.check();
+  checkHostMove(w);
   assert.equal(moved, 1);
   pos = { left: 30, top: 25 };
-  w.check();
+  checkHostMove(w);
   assert.equal(moved, 2);
 });
 
@@ -1138,8 +1151,8 @@ test("nudge は、値の終わりに字を 1 つ足して選択範囲を動か�
   const h = await makeHandler();
   h.textarea.value = "ab";
   const log = recordTextarea(h.textarea);
-  h.composition.updateCompositionElements(true);
-  h.composition.nudge();
+  placeCompositionElements(h.composition, true);
+  nudgeTextarea(h.composition);
   assert.deepEqual(log, ['value="ab "', "select=3,3", 'value="ab"', "select=2,2"]);
   assert.equal(h.textarea.value, "ab");
   // 置き場所はずらさない（カーソルのセルのまま）
@@ -1150,10 +1163,10 @@ test("nudge は、値の終わりに字を 1 つ足して選択範囲を動か�
 test("nudge は、PTY に何も送らない（値が空でも、続けて呼んでも）", async () => {
   const h = await makeHandler();
   recordTextarea(h.textarea);
-  h.composition.nudge();
+  nudgeTextarea(h.composition);
   h.textarea.value = "x";
-  h.composition.nudge();
-  h.composition.nudge();
+  nudgeTextarea(h.composition);
+  nudgeTextarea(h.composition);
   h.run();
   assert.deepEqual(h.sent, []);
   assert.equal(h.textarea.value, "x");
@@ -1163,12 +1176,12 @@ test("nudge のあとの変換は、確定した字だけを送る（足した�
   const h = await makeHandler();
   h.textarea.value = "ab";
   recordTextarea(h.textarea);
-  h.composition.nudge();
-  h.composition.compositionstart();
+  nudgeTextarea(h.composition);
+  compositionStart(h.composition);
   h.textarea.value = "ab日本";
-  h.composition.compositionupdate("日本");
+  compositionUpdate(h.composition, "日本");
   h.run();
-  h.composition.compositionend();
+  compositionEnd(h.composition);
   h.run();
   assert.deepEqual(h.sent, ["日本"]);
 });
@@ -1177,8 +1190,8 @@ test("変換中の nudge は、textarea の値も選択範囲も触らない", a
   const h = await makeHandler();
   h.textarea.value = "か";
   const log = recordTextarea(h.textarea);
-  h.composition.compositionstart();
-  h.composition.nudge();
+  compositionStart(h.composition);
+  nudgeTextarea(h.composition);
   assert.deepEqual(log, []);
   assert.deepEqual(h.sent, []);
 });
@@ -1189,9 +1202,9 @@ test("フォーカスの無い textarea では、nudge は値も選択範囲も�
   const doc = { activeElement: null as unknown };
   Object.defineProperty(h.textarea, "ownerDocument", { value: doc });
   const log = recordTextarea(h.textarea);
-  h.composition.nudge();
+  nudgeTextarea(h.composition);
   assert.deepEqual(log, []);
   doc.activeElement = h.textarea;
-  h.composition.nudge();
+  nudgeTextarea(h.composition);
   assert.deepEqual(log, ['value="ab "', "select=3,3", 'value="ab"', "select=2,2"]);
 });

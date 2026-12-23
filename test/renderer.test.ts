@@ -1,25 +1,27 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
-import {
-  CanvasRenderer,
-  CELL_STRIDE,
-  init,
-  Palette,
-  proposeDimensions,
-  resolveScrollbarWidth,
-  SCROLLBAR_WIDTH,
-  Terminal,
-  themePalette,
-} from "../dist/index.js";
+import { CELL_STRIDE, init, proposeDimensions, Terminal } from "../dist/index.js";
+import { themePalette } from "../dist/color.js";
 import {
   cellWidthFor,
+  createCanvasRenderer,
   pixelSnapOffset,
-  Scrollbar,
   WIDE_GLYPH_SCALE,
   wideGlyphScale,
   widestAsciiAdvance,
+  type CanvasRenderer,
 } from "../dist/renderer.js";
+import {
+  createPalette,
+  paletteColor,
+  resolveColor,
+} from "../dist/renderer/palette.js";
+import {
+  createScrollbar,
+  resolveScrollbarWidth,
+  SCROLLBAR_WIDTH,
+} from "../dist/renderer/scrollbar.js";
 
 before(async () => {
   await init(
@@ -99,19 +101,19 @@ test("fit before open leaves the size as it is", () => {
 
 test("palette: resolves color words, bold 0-7 become 8-15", () => {
   const ansi = Array.from({ length: 16 }, (_, i) => `#0000${i.toString(16)}0`);
-  const p = new Palette(themePalette(ansi), "#fff", "#000", "#abc");
-  assert.equal(p.get(1), "#000010");
-  assert.equal(p.get(196), "#ff0000");
+  const p = createPalette(themePalette(ansi), "#fff", "#000", "#abc");
+  assert.equal(paletteColor(p, 1), "#000010");
+  assert.equal(paletteColor(p, 196), "#ff0000");
   const word = (kind: number, v: number) => ((kind << 24) | v) >>> 0;
-  assert.equal(p.resolve(0, false), "#fff");
-  assert.equal(p.resolve(0, true), "#000");
-  assert.equal(p.resolve(word(2, 0x123456), false), "#123456");
-  assert.equal(p.resolve(word(2, 0x000056), false), "#000056");
-  assert.equal(p.resolve(word(1, 2), false), p.get(2));
-  assert.equal(p.resolve(word(1, 200), false), p.get(200));
+  assert.equal(resolveColor(p, 0, false), "#fff");
+  assert.equal(resolveColor(p, 0, true), "#000");
+  assert.equal(resolveColor(p, word(2, 0x123456), false), "#123456");
+  assert.equal(resolveColor(p, word(2, 0x000056), false), "#000056");
+  assert.equal(resolveColor(p, word(1, 2), false), paletteColor(p, 2));
+  assert.equal(resolveColor(p, word(1, 200), false), paletteColor(p, 200));
   // 太字の 0 から 7 は明るい色
-  assert.equal(p.resolve(word(1, 2), false, true), p.get(10));
-  assert.equal(p.resolve(word(1, 12), false, true), p.get(12));
+  assert.equal(resolveColor(p, word(1, 2), false, true), paletteColor(p, 10));
+  assert.equal(resolveColor(p, word(1, 12), false, true), paletteColor(p, 12));
 });
 
 // ---- viewport
@@ -229,13 +231,13 @@ function setup(
     requestFrame: (cb: () => void) => frames.push(cb),
     cancelFrame: () => {},
   };
-  const palette = new Palette(
+  const palette = createPalette(
     themePalette(Array.from({ length: 16 }, () => "#111111")),
     "#ffffff",
     "#000000",
     "#00ff00",
   );
-  const r = new CanvasRenderer(
+  const r = createCanvasRenderer(
     fake.canvas,
     t,
     { fontFamily: "mono", fontSize: 16, lineHeight: 1, palette },
@@ -256,7 +258,7 @@ test("renderer: measures the cell and sizes the canvas in device pixels", () => 
   const t = new Terminal({ cols: 10, rows: 4 });
   const { r, fake } = setup(t, 2);
   // 幅は ASCII の字の送り幅の最大値 9、高さは 12 + 4
-  assert.deepEqual(r.cellSize, { width: 4.5, height: 8 });
+  assert.deepEqual(r.cellSize(), { width: 4.5, height: 8 });
   assert.equal(fake.raw.width, 90);
   assert.equal(fake.raw.height, 64);
   assert.equal(fake.raw.style.width, "45px");
@@ -347,8 +349,8 @@ test("zoom: silent DPR changes update density and fit before the frame ends", as
       proposeDimensions({
         width: host.clientWidth - 1 / ratio,
         height: host.clientHeight - 1 / ratio,
-        cellWidth: r.cellSize.width,
-        cellHeight: r.cellSize.height,
+        cellWidth: r.cellSize().width,
+        cellHeight: r.cellSize().height,
         scrollbarWidth: 0,
       }),
     );
@@ -380,7 +382,7 @@ test("zoom: glyphs, cursor and selection use the same device cells", async (cont
     t.selectAll();
     fake.calls.length = 0;
     r.render();
-    const { width: w, height: h } = r.deviceCellSize;
+    const { width: w, height: h } = r.deviceCellSize();
     assert.ok(
       fake.calls.some(
         (c) => c[0] === "set font" && c[1] === `${16 * ratio}px mono`,
@@ -428,8 +430,8 @@ test("zoom: pointer coordinates follow CSS cells after silent DPR changes", asyn
     ).pointerInput(
       { getBoundingClientRect: () => ({ left: 10, top: 20 }) },
       {
-        clientX: 10 + 2.5 * r.cellSize.width,
-        clientY: 20 + 1.5 * r.cellSize.height,
+        clientX: 10 + 2.5 * r.cellSize().width,
+        clientY: 20 + 1.5 * r.cellSize().height,
       },
       "move",
     );
@@ -499,7 +501,7 @@ test("zoom: saved zoom and silent display density changes use the current DPR", 
   for (const ratio of [1, 2, 1.5]) {
     dpr = ratio;
     watcher.tick();
-    assert.equal(fake.raw.width, t.cols * r.deviceCellSize.width);
+    assert.equal(fake.raw.width, t.cols * r.deviceCellSize().width);
     assert.equal(
       fake.raw.width / Number.parseFloat(fake.raw.style.width),
       ratio,
@@ -865,7 +867,7 @@ function fakeElement(): any {
 function scrollbarWith(width: number) {
   const host: any = fakeElement();
   host.ownerDocument = { createElement: () => fakeElement() };
-  const bar = new Scrollbar(host, {
+  const bar = createScrollbar(host, {
     width,
     total: () => 100,
     rows: () => 10,
@@ -937,7 +939,7 @@ test("cell width: the renderer sizes cells by the widest ASCII glyph", () => {
   // W は 13.2、m だけ 14.4 の送り幅を返す Canvas。W だけを測ると 14、m まで測ると 15
   const t = new Terminal({ cols: 4, rows: 2 });
   const { r } = setup(t, 2, false, (ch) => (ch === "m" ? 14.4 : 13.2));
-  assert.equal(r.deviceCellSize.width, 15);
+  assert.equal(r.deviceCellSize().width, 15);
   t.dispose();
 });
 

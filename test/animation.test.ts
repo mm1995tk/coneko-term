@@ -2,16 +2,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import { deflateSync } from "node:zlib";
+import { init, Terminal } from "../dist/index.js";
+import { themePalette } from "../dist/color.js";
 import {
   browserImageDecoder,
-  CanvasRenderer,
-  init,
-  Palette,
-  Terminal,
   type DrawableImage,
   type ImageDecoder,
-  themePalette,
-} from "../dist/index.js";
+} from "../dist/images.js";
+import { createCanvasRenderer, type CanvasRenderer } from "../dist/renderer.js";
+import { createPalette } from "../dist/renderer/palette.js";
 
 before(async () => {
   await init(
@@ -91,13 +90,13 @@ function setup(t: Terminal) {
     imageDecoder: fakeDecoder(inflateLimits),
     now: () => clock.now,
   };
-  const palette = new Palette(
+  const palette = createPalette(
     themePalette(Array.from({ length: 16 }, () => "#111111")),
     "#ffffff",
     "#000000",
     "#00ff00",
   );
-  const r = new CanvasRenderer(
+  const r = createCanvasRenderer(
     canvas as unknown as HTMLCanvasElement,
     t,
     { fontFamily: "mono", fontSize: 16, lineHeight: 1, palette },

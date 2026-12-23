@@ -2,7 +2,7 @@
 
 [README](../README.md) · [日本語](migration.ja.md)
 
-Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) at the end of this page.
+Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) near the end of this page. Upgrading from v0.4? See [Migrating from v0.4 to the next version](#migrating-from-v04-to-the-next-version) at the end.
 
 After v0.2.5 (commit `6989d99`), `main` changed the public API of the Rust crate `coneko-term` and of the npm package `coneko-term`. Input (keys, paste, the wheel), the 256-color palette, URLs, selection and the default answers to unhandled requests moved into the Rust core, so a browser and a native application get the same results. The bytes exchanged with the PTY and the contents of the screen did not change.
 
@@ -201,3 +201,20 @@ The rest of the typed command API of `coneko-term-codec` is no longer public: `C
 The other public paths of `coneko-term` v0.3 (`Terminal`, `Event`, `version`, and the modules `screen`, `mouse`, `keyboard` and `graphics`, except `graphics::Placement` above) are unchanged, and so are the bytes exchanged with the PTY and the bytes `Terminal::serialize` writes. What is public is listed in one place: the `pub mod` and `pub use` lines of `crates/coneko-term/src/lib.rs`.
 
 kisui-terminal depends only on `coneko-term`, so it needs the version bump (`coneko-term = "0.4"`) and the new paths above for what it uses (for example `coneko_term::screen::selection` in place of `coneko_term::selection`).
+
+## Migrating from v0.4 to the next version
+
+The next version (not released yet) changes only the npm package. The package exposes `Terminal` as its only part for drawing and input: the parts it is built from (the canvas renderer, the palette, the image cache and the keyboard and IME handlers) are internal now and may change in any release. If you only use `Terminal`, `init`, `version`, `proposeDimensions`, `keyEventFromDom` and the types of their options, results and events, you have nothing to change.
+
+| v0.4 | Next version |
+| --- | --- |
+| `CanvasRenderer`, `RenderSource`, `RenderOptions`, `RenderEnv`, `browserEnv` | `term.open(host)`. `Terminal` makes its canvas and draws on it |
+| `Palette`, `themePalette` | Pass the colors in `theme` of `new Terminal({ ... })`. `Terminal` gets the 256-color palette from the Rust core and follows OSC 4 and OSC 104 |
+| `SCROLLBAR_WIDTH`, `resolveScrollbarWidth` | The `scrollbarWidth` option (14 by default, 0 when `scrollback` is 0). `term.fit()` and `term.proposeDimensions()` subtract it |
+| `pixelSnapOffset` | `Terminal` aligns its canvas to the device pixels itself |
+| `ImageCache`, `ImageLimits`, `DEFAULT_IMAGE_LIMITS`, `ImageDecoder`, `ImageSource`, `DrawableImage`, `browserImageDecoder`, `parsePlacements`, `Z_UNDER_BACKGROUND` | `Terminal` decodes and draws the images itself, with the limits in [Decoded pixels and memory](protocol-support.md#decoded-pixels-and-memory). The limits can no longer be changed |
+| `KeyHandler`, `KeyHandlerHost`, `CompositionHelper`, `CompositionAnchor`, `CompositionViewLike`, `TextareaLike`, `HostMoveWatcher` | `term.open(host)` puts a hidden `textarea` in the element and handles keys, IME and paste. To send a key yourself, turn the DOM event into a `KeyEvent` with `keyEventFromDom` and pass it to `term.encodeKey` (both unchanged) |
+
+`PLACEMENT_STRIDE` and the type `ImagePlacement` stay, for reading what `term.readPlacements()` returns. The other exports are unchanged, and so are the bytes exchanged with the PTY.
+
+kisui-terminal uses none of the removed exports.

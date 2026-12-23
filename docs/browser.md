@@ -37,13 +37,7 @@ The scrollbar is 14 CSS pixels wide by default. Pass `scrollbarWidth` to `new Te
 
 Drawing uses Canvas 2D with the browser's fonts (fallback fonts work for CJK), is crisp at any `devicePixelRatio`, and is batched with `requestAnimationFrame`: only changed rows are redrawn. `viewportY`, `scrollLines(n)`, `scrollToTop()`, `scrollToBottom()`, `scrollToLine(n)` and `onScroll` move the viewport into the scrollback; at the bottom it follows new output. Try it with `npm run build && node demo/serve.mjs` (open `/demo/`).
 
-The 256-color palette (the 16 theme colors, the 6x6x6 cube and the 24 grays) is computed by the Rust core, and `Terminal` reads it only when a program changes it (OSC 4, OSC 104 and so on). To draw with `CanvasRenderer` without a `Terminal`, build a `Palette` from all 256 colors with `themePalette()` after `await init()`:
-
-```ts
-const palette = new Palette(themePalette(ansi16), "#ffffff", "#000000", "#ffffff");
-```
-
-`themePalette(ansi16)` takes the 16 theme colors (`#rgb` or `#rrggbb`; omit it for the default theme) and throws for any other count or format. `new Palette(...)` throws unless it gets exactly 256 colors; earlier versions accepted 16 and computed the rest in TypeScript, so pass the 16 colors through `themePalette()` when you upgrade.
+The 256-color palette (the 16 theme colors, the 6x6x6 cube and the 24 grays) is computed by the Rust core from the `theme` option, and `Terminal` reads it only when a program changes it (OSC 4, OSC 104 and so on).
 
 ## URLs and shell input lines
 
@@ -83,7 +77,7 @@ The ends of a dragged range fall between characters, by which half of a characte
 - IME: nothing is sent while converting; the confirmed text is sent. The text being converted is shown at the cursor.
 - `paste` events are handled; `term.paste(text)` does the same. Newlines become `\r`; with bracketed paste (2004) the text is wrapped in `ESC [200~` and `ESC [201~`, and those markers (also in the 8-bit form starting with U+009B) are removed from the text. The conversion runs in Rust (`Terminal::paste` of the crate), so a native application gets the same bytes. `term.input(data)` sends its data as is.
 - With focus reporting (1004), `CSI I` and `CSI O` are sent when the `textarea` gains and loses focus.
-- With the kitty keyboard protocol on (flags set by the app), keys go out as `CSI ... u` as the spec says. `KeyHandler` also listens to `keyup` for flag 2: a release is sent only for a key whose press it sent, so the Enter that ends an IME conversion does not produce a stray release. While converting, nothing changes: no escape codes, and the confirmed text is sent as plain text. Where the key is on the layout (flag 4) comes from `KeyboardEvent.code`, assuming a US PC-101 base layout.
+- With the kitty keyboard protocol on (flags set by the app), keys go out as `CSI ... u` as the spec says. The element made by `open` also listens to `keyup` for flag 2: a release is sent only for a key whose press it sent, so the Enter that ends an IME conversion does not produce a stray release. While converting, nothing changes: no escape codes, and the confirmed text is sent as plain text. Where the key is on the layout (flag 4) comes from `KeyboardEvent.code`, assuming a US PC-101 base layout.
 - `attachCustomKeyEventHandler(fn)` sees key events first; return `false` to skip a key. `scrollOnUserInput` (default true) returns to the bottom when you type.
 
 [Protocol support and limits](protocol-support.md) · [Rust architecture](architecture.md) · [Migrating from v0.2.5](migration.md)

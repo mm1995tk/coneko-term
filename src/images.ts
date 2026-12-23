@@ -265,7 +265,7 @@ interface Entry {
   started?: boolean;
   anim?: AnimState;
   /**
-   * 読み解いた画素に使っているバイト数（`ImageCache.recount`）と、アニメーションに予約したバイト数
+   * 読み解いた画素に使っているバイト数（`recount`）と、アニメーションに予約したバイト数
    * （`AnimState.reserved`）の和。読み解いている間の見込みは、ここではなく `ImageCache.inflight` に数える。
    */
   bytes: number;
@@ -309,671 +309,694 @@ interface Timer {
 }
 
 /**
- * 読み解いた画像を ID ごとに覚えておく。画像が消えたり、同じ ID で別の画像に変わったら捨てる
- * （`sync`）。読み解けない画像は描かない（エラーにしない）。読み解きは非同期なので、
- * 終わったら `onReady` を呼ぶ。
+ * 読み解いた画像を ID ごとに覚えておく入れ物（`createImageCache` で作る）。画像が消えたり、同じ ID で別の
+ * 画像に変わったら捨てる（`syncImageCache`）。読み解けない画像は描かない（エラーにしない）。読み解きは
+ * 非同期なので、終わったら `onReady` を呼ぶ。
  *
  * コマを足した画像（アニメーション）は、コマを作る操作を順に当てて画素を作り、いまのコマの
- * 絵を返す（`get`）。コマを進める時刻は `tick` で決める。時計はこちらが持つ。
+ * 絵を返す（`getImage`）。コマを進める時刻は `tickImage` で決める。時計はこちらが持つ。
  */
-export class ImageCache {
+export interface ImageCache {
+  readonly source: ImageSource;
+  readonly decoder: ImageDecoder;
+  /** 読み解きが終わった（描き直してよい）ことを知らせる。 */
+  readonly onReady: () => void;
+  readonly limits: Readonly<ImageLimits>;
   /** 画像。並びは使った順（古いものが先）。 */
-  private entries = new Map<number, Entry>();
-  private timers = new Map<number, Timer>();
-  private limits: ImageLimits;
+  readonly entries: Map<number, Entry>;
+  readonly timers: Map<number, Timer>;
   /** `entries` の `bytes` の合計。 */
-  private used = 0;
+  used: number;
   /**
    * 読み解いている最中の画素の見込みのバイト数の合計。読み解きが終わる（成功しても失敗しても）まで
    * 減らさない（画像が捨てられても、読み解きそのものは止まらないため）。
    */
-  private inflight = 0;
-  /** 描画の番号。`sync`（描画ごとに 1 回）のたびに増える。 */
-  private generation = 0;
+  inflight: number;
+  /** 描画の番号。`syncImageCache`（描画ごとに 1 回）のたびに増える。 */
+  generation: number;
   /** 次の描画で試すために描き直しを頼んだ描画の番号（同じ描画で何度も頼まない）。 */
-  private retryAsked = -1;
+  retryAsked: number;
+}
 
-  constructor(
-    private source: ImageSource,
-    private decoder: ImageDecoder,
-    private onReady: () => void,
-    limits: Partial<ImageLimits> = {},
-  ) {
-    const merged = { ...DEFAULT_IMAGE_LIMITS, ...limits };
-    // 画像 1 つの見込みが合計の上限を超えないようにする（超える画像は、どのみち描けない）
-    merged.maxPixels = Math.min(merged.maxPixels, Math.floor(merged.maxBytes / 4));
-    this.limits = merged;
+/** 空の `ImageCache` を作る。`limits` で省いたものは `DEFAULT_IMAGE_LIMITS` の値。 */
+export function createImageCache(
+  source: ImageSource,
+  decoder: ImageDecoder,
+  onReady: () => void,
+  limits: Partial<ImageLimits> = {},
+): ImageCache {
+  const merged = { ...DEFAULT_IMAGE_LIMITS, ...limits };
+  // 画像 1 つの見込みが合計の上限を超えないようにする（超える画像は、どのみち描けない）
+  merged.maxPixels = Math.min(merged.maxPixels, Math.floor(merged.maxBytes / 4));
+  return {
+    source,
+    decoder,
+    onReady,
+    limits: merged,
+    entries: new Map(),
+    timers: new Map(),
+    used: 0,
+    inflight: 0,
+    generation: 0,
+    retryAsked: -1,
+  };
+}
+
+/** 読み解いた画素と、読み解いている最中の画素の見込みに使っているバイト数の合計。 */
+export function usedImageBytes(c: ImageCache): number {
+  return c.used + c.inflight;
+}
+
+/*
+ * 合計の上限の決まり（ここにまとめる）:
+ * - 数えるもの: 画像の読み解いた画素（`entries` の `bytes`）と、読み解いている最中の見込み
+ *   （`inflight`）。アニメーションは、コマと絵に使いうる大きさを、コマを作り始める前に 1 回で予約する
+ *   （`startAnimation`）。予約を超えるコマは作らず、根だけを描く（`checkAnimation`）。途中で場所を
+ *   取りに行かない。
+ * - 場所を空けるときに捨ててよいのは、いまの描画でも 1 つ前の描画でも使っていない画像だけ
+ *   （`evictable`）。見えている画像どうしは捨て合わない（捨て合うと、描くたびに読み解き直し続ける）。
+ * - 空けられなければ、読み解きを始めない（次の描画で試す）。育って上限を超えた画像は、自分を捨てる。
+ * - 捨てた画像は、場所を空けられるようになるまで読み解き直さない（`getImage`）。
+ */
+
+/** 画像 `id` のために場所を空けるとき、捨ててよい画像か。 */
+function evictable(c: ImageCache, id: number, other: number, e: Entry): boolean {
+  return other !== id && e.bytes > 0 && (e.usedIn ?? -Infinity) < c.generation - 1;
+}
+
+/**
+ * 画像 `id` のために、合計に `bytes` を足せるだけの場所を空ける。捨ててよい画像を古いものから
+ * 捨てる。空けられなければ何も捨てずに `false`。
+ */
+function makeRoom(c: ImageCache, id: number, bytes: number): boolean {
+  let over = usedImageBytes(c) + bytes - c.limits.maxBytes;
+  if (over <= 0) return true;
+  const victims: [number, Entry][] = [];
+  for (const [other, e] of c.entries) {
+    if (over <= 0) break;
+    if (!evictable(c, id, other, e)) continue;
+    victims.push([other, e]);
+    over -= freeable(e);
   }
-
-  /** 読み解いた画素と、読み解いている最中の画素の見込みに使っているバイト数の合計。 */
-  usedBytes(): number {
-    return this.used + this.inflight;
-  }
-
-  /*
-   * 合計の上限の決まり（ここにまとめる）:
-   * - 数えるもの: 画像の読み解いた画素（`entries` の `bytes`）と、読み解いている最中の見込み
-   *   （`inflight`）。アニメーションは、コマと絵に使いうる大きさを、コマを作り始める前に 1 回で予約する
-   *   （`startAnimation`）。予約を超えるコマは作らず、根だけを描く（`checkAnimation`）。途中で場所を
-   *   取りに行かない。
-   * - 場所を空けるときに捨ててよいのは、いまの描画でも 1 つ前の描画でも使っていない画像だけ
-   *   （`evictable`）。見えている画像どうしは捨て合わない（捨て合うと、描くたびに読み解き直し続ける）。
-   * - 空けられなければ、読み解きを始めない（次の描画で試す）。育って上限を超えた画像は、自分を捨てる。
-   * - 捨てた画像は、場所を空けられるようになるまで読み解き直さない（`get`）。
-   */
-
-  /** 画像 `id` のために場所を空けるとき、捨ててよい画像か。 */
-  private evictable(id: number, other: number, e: Entry): boolean {
-    return other !== id && e.bytes > 0 && (e.usedIn ?? -Infinity) < this.generation - 1;
-  }
-
-  /**
-   * 画像 `id` のために、合計に `bytes` を足せるだけの場所を空ける。捨ててよい画像を古いものから
-   * 捨てる。空けられなければ何も捨てずに `false`。
-   */
-  private makeRoom(id: number, bytes: number): boolean {
-    let over = this.usedBytes() + bytes - this.limits.maxBytes;
-    if (over <= 0) return true;
-    const victims: [number, Entry][] = [];
-    for (const [other, e] of this.entries) {
-      if (over <= 0) break;
-      if (!this.evictable(id, other, e)) continue;
-      victims.push([other, e]);
-      over -= this.freeable(e);
-    }
-    if (over > 0) {
-      this.retryIfNextDrawCan();
-      return false;
-    }
-    for (const [other, e] of victims) this.evict(other, e);
-    return true;
-  }
-
-  /**
-   * 画像 `e` を捨てたときに、すぐ空く バイト数。読み解きや絵づくりが途中のアニメーションの予約は、
-   * 捨てても終わるまで数えたまま（`AnimState.held`）なので、空かない。
-   */
-  private freeable(e: Entry): number {
-    const a = e.anim;
-    return a && (a.busy || a.pending.size > 0) ? e.bytes - a.reserved : e.bytes;
-  }
-
-  /**
-   * 場所を空けられなかったとき、この描画が終わってから、1 つ前の描画で使い、この描画では使わなかった
-   * 画像（スクロールで見えなくなった画像など）が場所をふさいでいるかを見る。あれば、次の描画では
-   * それを捨てられるので、描き直しを 1 回頼む。この描画で使った画像だけなら頼まない（描き直し続ける）。
-   */
-  private retryIfNextDrawCan(): void {
-    if (this.retryAsked === this.generation) return;
-    const generation = (this.retryAsked = this.generation);
-    queueMicrotask(() => {
-      if (this.generation !== generation) return;
-      for (const e of this.entries.values()) {
-        if (e.bytes > 0 && e.usedIn === generation - 1) {
-          this.onReady();
-          return;
-        }
-      }
-    });
-  }
-
-  /**
-   * 画像 `entry` が使うバイト数を数え直す。合計が上限を超えたら、捨ててよい画像を捨てて場所を空け、
-   * 空けられなければその画像を捨てる。
-   */
-  private recount(id: number, entry: Entry): void {
-    const bytes = bytesOf(entry.image) + (entry.anim?.reserved ?? 0);
-    this.used += bytes - entry.bytes;
-    entry.bytes = bytes;
-    if (!this.makeRoom(id, 0)) this.evict(id, entry);
-  }
-
-  /**
-   * 合計の上限のために、画像を捨てる。`needs`（バイト）の場所を空けられるようになるまで、読み解き直さない
-   * （`get`）。
-   */
-  private evict(id: number, entry: Entry, needs = entry.bytes): void {
-    this.drop(id, entry);
-    this.entries.set(id, { serial: entry.serial, bytes: 0, evicted: needs, usedIn: entry.usedIn });
-  }
-
-  /**
-   * 形式 `format` で幅 `width`・高さ `height` のデータを読み解いた後の、見込みのバイト数。圧縮した
-   * PNG は、戻すまで大きさが分からないので、画素の数の上限で見込む。画素の数の上限を超える画像は
-   * 読み解かないので、見込みは `maxBytes` を超えない。
-   */
-  private estimate(format: number, compressed: boolean, width: number, height: number): number {
-    const pixels =
-      format === 2 && compressed
-        ? this.limits.maxPixels
-        : Math.min(Math.max(width * height, 0) || 0, this.limits.maxPixels);
-    return pixels * 4;
-  }
-
-  /** 読み解きを始める前に、見込みのバイト数を `inflight` に数える。場所が空けられなければ `false`。 */
-  private reserve(id: number, bytes: number): boolean {
-    if (!this.makeRoom(id, bytes)) return false;
-    this.inflight += bytes;
-    return true;
-  }
-
-  /** 読み解きが終わったので、`reserve` した分を返す。場所が空いたので、描き直しを頼む。 */
-  private release(bytes: number): void {
-    if (bytes === 0) return;
-    this.inflight -= bytes;
-    this.onReady();
-  }
-
-  /** 使った画像を、使った順の最後へ動かす。 */
-  private touch(id: number, entry: Entry): void {
-    this.entries.delete(id);
-    this.entries.set(id, entry);
-    entry.usedIn = this.generation;
-  }
-
-  /** 持っている画像に合わせて、いらなくなったものを捨てる。描画ごとに 1 回呼ぶ。 */
-  sync(): void {
-    this.generation++;
-    if (this.entries.size === 0) return;
-    const alive = new Map<number, number>();
-    const flat = this.source.imageSerials();
-    for (let i = 0; i + 1 < flat.length; i += 2) alive.set(flat[i], flat[i + 1]);
-    for (const [id, entry] of this.entries) {
-      if (alive.get(id) !== entry.serial) this.drop(id, entry);
-    }
-    for (const id of this.timers.keys()) {
-      if (!alive.has(id)) this.timers.delete(id);
-    }
-  }
-
-  /** 画像 `id` の、コマを足してあれば、その状態。 */
-  private animation(id: number): ArrayLike<number> | undefined {
-    const info = this.source.animationInfo?.(id);
-    return info && info.length >= 5 && info[4] > 0 ? info : undefined;
-  }
-
-  /**
-   * 時刻 `now`（ミリ秒）で、画像 `id` のコマを進める。表示時間が過ぎていたら次のコマへ。
-   * 回し続けている（また呼ぶ必要がある）なら `true`。
-   */
-  tick(id: number, now: number): boolean {
-    // コマを使わなくなった画像（根だけを描く）は、回さない
-    if (this.entries.get(id)?.anim?.dead) return false;
-    const info = this.animation(id);
-    if (!info) return false;
-    const [frames, current, state, gap] = Array.from(info);
-    if (frames < 2) return false;
-    const timer = this.timers.get(id);
-    if (!timer || timer.current !== current || state === 1) {
-      this.timers.set(id, { current, since: now });
-      return state !== 1;
-    }
-    if (now - timer.since >= Math.max(gap, 0)) {
-      if (this.source.animationStep?.(id)) {
-        const after = this.source.animationInfo?.(id);
-        this.timers.set(id, { current: after?.[1] ?? current, since: now });
-      } else {
-        timer.since = now;
-      }
-    }
-    return true;
-  }
-
-  /** 画像 `id` の絵が変わるたびに増える数（アニメーションでなければ 0）。 */
-  version(id: number): number {
-    return this.entries.get(id)?.anim?.version ?? 0;
-  }
-
-  /** 読み解き終えた画像。まだ、または読み解けなかったら `undefined`（初めて頼まれたら読み解きを始める）。 */
-  get(id: number): DrawableImage | undefined {
-    let entry = this.entries.get(id);
-    if (entry?.evicted !== undefined) {
-      // 捨てた画像は、いまの描画と 1 つ前の描画で使っていない画像を捨てて場所を空けられるときだけ読み解き直す
-      entry.usedIn = this.generation;
-      if (!this.makeRoom(id, entry.evicted)) return undefined;
-      this.entries.delete(id);
-      entry = undefined;
-    }
-    if (entry) this.touch(id, entry);
-    const anim = entry?.anim?.dead ? undefined : this.animation(id);
-    if (anim) {
-      if (!entry) {
-        const info = this.source.imageInfo(id);
-        if (info.length < 5) return undefined;
-        entry = { serial: info[0], bytes: 0, usedIn: this.generation };
-        this.entries.set(id, entry);
-      }
-      return this.getAnimated(id, entry, anim);
-    }
-    if (entry) {
-      // コマを使えない画像は、根だけを通常の画像として描く
-      if (entry.anim?.dead && !entry.started) this.startDecode(id, entry);
-      return entry.image;
-    }
-    const info = this.source.imageInfo(id);
-    if (info.length < 5) return undefined;
-    const fresh: Entry = { serial: info[0], bytes: 0, usedIn: this.generation };
-    this.entries.set(id, fresh);
-    if (!this.startDecode(id, fresh)) this.entries.delete(id); // 次に頼まれたときに試す
-    return undefined;
-  }
-
-  /**
-   * 画像そのもの（根）を読み解き始める。場所を空けられなければ、始めずに `false`（次に頼まれたときに
-   * 試す）。
-   */
-  private startDecode(id: number, fresh: Entry): boolean {
-    const info = this.source.imageInfo(id);
-    if (info.length < 5) return false;
-    const [, format, compressed, width, height] = Array.from(info);
-    fresh.started = true;
-    // 読み解く前に大きさが分かって上限を超える画像は、描けないので、場所を予約せずに断る
-    // （描けない画像のために、ほかの画像を捨てない）。圧縮していない PNG は IHDR の幅と高さで
-    // 確かめて見込む（`imageInfo` の幅と高さは 0 のことがある）。バイト列はそのときだけ先に読む
-    let data: Uint8Array | undefined;
-    let size = { width, height };
-    if (format === 2 && compressed === 0) {
-      data = this.source.imageData(id);
-      const header = pngSize(data);
-      if (!header) return true;
-      size = header;
-    }
-    const knownSize = format !== 2 || compressed === 0;
-    if (knownSize && !fits(size.width, size.height, this.limits.maxPixels)) return true;
-    const reserved = this.estimate(format, compressed !== 0, size.width, size.height);
-    if (!this.reserve(id, reserved)) {
-      fresh.started = false;
-      return false;
-    }
-    data ??= this.source.imageData(id);
-    const alive = () => this.entries.get(id) === fresh;
-    void this.decode(info, data).then(
-      (image) => {
-        // 見込みを返してから、実際の大きさで数える
-        this.inflight -= reserved;
-        if (alive()) {
-          fresh.image = image; // 読み解けなければ undefined（描かない）
-          this.recount(id, fresh);
-        } else {
-          image?.close?.();
-        }
-        this.onReady();
-      },
-      () => this.release(reserved), // 読み解けない画像は描かない
-    );
-    return true;
-  }
-
-  private drop(id: number, entry: Entry): void {
-    this.entries.delete(id);
-    entry.image?.close?.();
-    entry.image = undefined;
-    if (entry.anim) {
-      const a = entry.anim;
-      this.dropFrames(a);
-      // 読み解きや絵づくりが途中なら、予約は終わるまで inflight に残す（releaseHeld）
-      if (a.busy || a.pending.size > 0) {
-        a.held += a.reserved;
-        this.inflight += a.reserved;
-      }
-      // 予約は entry.bytes と一緒にここで返す（後で読み解きが終わっても、もう返さない）
-      a.reserved = 0;
-    }
-    this.used -= entry.bytes;
-    entry.bytes = 0;
-  }
-
-  /** 捨てたアニメーションの途中の処理が全部終わったら、残しておいた予約を返す。 */
-  private releaseHeld(a: AnimState): void {
-    if (a.held > 0 && !a.busy && a.pending.size === 0) {
-      this.inflight -= a.held;
-      a.held = 0;
-      // 場所が空いたので、入れなかった画像を描けるよう、描き直しを頼む
-      this.onReady();
-    }
-  }
-
-  /** アニメーションのコマの画素と絵を捨てる。 */
-  private dropFrames(a: AnimState): void {
-    const all = new Set([...a.bitmaps.values(), a.shown]);
-    for (const b of all) b?.close?.();
-    a.bitmaps.clear();
-    a.shown = undefined;
-    a.frames = [];
-  }
-
-  private async decode(
-    info: ArrayLike<number>,
-    data: Uint8Array,
-  ): Promise<DrawableImage | undefined> {
-    const [, format, compressed, width, height] = Array.from(info);
-    if (format !== 2 && !fits(width, height, this.limits.maxPixels)) return undefined;
-    let bytes = data;
-    if (compressed) bytes = await this.decoder.inflate(bytes, inflateLimit(format, width, height));
-    if (format === 2) {
-      if (!this.pngFits(bytes)) return undefined;
-      return this.decoder.fromPng(bytes);
-    }
-    const pixels = fromRaw(bytes, format === 0 ? 3 : 4, width, height);
-    if (!pixels) return undefined;
-    return this.decoder.fromRgba(pixels.rgba, width, height);
-  }
-
-  /**
-   * 形式 `format`（0 RGB、1 RGBA、2 PNG）のデータを、画素の並びに読み解く。画素の数が `maxPixels`
-   * （既定は画素の数の上限）を超えるものは読み解かない。
-   */
-  private async toPixels(
-    format: number,
-    compressed: boolean,
-    data: Uint8Array,
-    width: number,
-    height: number,
-    maxPixels = this.limits.maxPixels,
-  ): Promise<Pixels | undefined> {
-    if (format !== 2 && !fits(width, height, maxPixels)) return undefined;
-    const bytes = compressed
-      ? await this.decoder.inflate(data, inflateLimit(format, width, height))
-      : data;
-    if (format === 2) {
-      return this.pngFits(bytes, maxPixels) ? this.decoder.toRgba?.(bytes) : undefined;
-    }
-    return fromRaw(bytes, format === 0 ? 3 : 4, width, height);
-  }
-
-  /** PNG の幅と高さ（IHDR）が読めて、画素の数 `maxPixels` に収まるか。読み解く前に確かめる。 */
-  private pngFits(bytes: Uint8Array, maxPixels = this.limits.maxPixels): boolean {
-    const size = pngSize(bytes);
-    return size !== undefined && fits(size.width, size.height, maxPixels);
-  }
-
-  /**
-   * アニメーション `a` のコマが上限を超えたら、コマを捨てて根だけを（通常の画像として）描くようにする。
-   * 続けてよいなら `true`。
-   */
-  private checkAnimation(entry: Entry, a: AnimState): boolean {
-    if (frameBytes(a) <= a.frameBudget && a.work <= this.limits.maxAnimationWork) return true;
-    a.dead = true;
-    this.dropFrames(a);
-    // 作っている途中の絵は、まだ画素を持っている。予約は終わるまで inflight に残す（releaseHeld）
-    if (a.pending.size > 0) {
-      a.held += a.reserved;
-      this.inflight += a.reserved;
-    }
-    this.shrinkReservation(entry, a, 0);
-    this.onReady(); // 根を通常の画像として描き直す
+  if (over > 0) {
+    retryIfNextDrawCan(c);
     return false;
   }
+  for (const [other, e] of victims) evict(c, other, e);
+  return true;
+}
 
-  /**
-   * アニメーション `id` が、コマと絵に使いうるバイト数を、読み解く前に決める（`shareOf`）。根の大きさが
-   * 読み解く前に分からない（圧縮した PNG）ときは `maxAnimationBytes` を取り、根を読み解いたら実際の
-   * 大きさに縮める（縮めるだけで、増やさない）。根が画素の数の上限を超えるなら `undefined`。
-   */
-  private animationShare(
-    id: number,
-  ): { frames: number; total: number; root?: number } | undefined {
-    const info = this.source.imageInfo(id);
-    if (info.length < 5) return undefined;
-    const [, format, compressed, width, height] = Array.from(info);
-    if (format === 2 && compressed !== 0) {
-      return { frames: this.limits.maxAnimationBytes, total: this.limits.maxAnimationBytes };
-    }
-    const size = format === 2 ? pngSize(this.source.imageData(id)) : { width, height };
-    if (!size || !fits(size.width, size.height, this.limits.maxPixels)) return undefined;
-    const root = size.width * size.height * 4;
-    return { ...this.shareOf(root), root };
-  }
+/**
+ * 画像 `e` を捨てたときに、すぐ空く バイト数。読み解きや絵づくりが途中のアニメーションの予約は、
+ * 捨てても終わるまで数えたまま（`AnimState.held`）なので、空かない。
+ */
+function freeable(e: Entry): number {
+  const a = e.anim;
+  return a && (a.busy || a.pending.size > 0) ? e.bytes - a.reserved : e.bytes;
+}
 
-  /**
-   * 根が `rootBytes` のアニメーションの、コマの画素に使ってよいバイト数（`frames`）と、予約するバイト数
-   * （`total`）。コマはどれも根と同じ大きさなので、使いうるのは「根 × コマの数の上限」と「根 × 同時に
-   * 持ちうる絵の数」の和。予約は `maxAnimationBytes` を超えない。絵の分を除いて根 1 つ分も残らないなら、
-   * `frames` は根より小さくなり、コマは使えない。
-   */
-  private shareOf(rootBytes: number): { frames: number; total: number } {
-    const total = Math.min(this.limits.maxAnimationBytes, rootBytes * (MAX_FRAMES + BITMAP_SLOTS));
-    return { frames: total - rootBytes * BITMAP_SLOTS, total };
-  }
-
-  /**
-   * アニメーションのコマを作り始める前に、合計に場所を予約する。予約が合計の上限を超えるか、根が
-   * 大きすぎるなら、コマを使わず根だけを描く。場所を空けられなければ、始めずに `undefined`（次に
-   * 頼まれたときに試す）。
-   */
-  private startAnimation(id: number, entry: Entry): AnimState | undefined {
-    const share = this.animationShare(id);
-    const a: AnimState = {
-      frames: [],
-      applied: 0,
-      busy: false,
-      // コマを使えないと分かっていれば、予約を取りに行かずに根だけを描く
-      dead:
-        share === undefined ||
-        share.total > this.limits.maxBytes ||
-        (share.root !== undefined && share.frames < share.root),
-      bitmaps: new Map(),
-      pending: new Set(),
-      version: 0,
-      frameBudget: share?.frames ?? 0,
-      work: 0,
-      reserved: 0,
-      held: 0,
-      failed: new WeakMap(),
-    };
-    if (!a.dead && share) {
-      if (!this.makeRoom(id, share.total)) return undefined;
-      a.reserved = share.total;
-      entry.bytes += share.total;
-      this.used += share.total;
-    }
-    entry.anim = a;
-    return a;
-  }
-
-  /** アニメーション `a` の予約を、`bytes` に変える（減らすだけ）。 */
-  private shrinkReservation(entry: Entry, a: AnimState, bytes: number): void {
-    const freed = a.reserved - bytes;
-    if (freed <= 0) return;
-    a.reserved = bytes;
-    entry.bytes -= freed;
-    this.used -= freed;
-  }
-
-  private getAnimated(
-    id: number,
-    entry: Entry,
-    info: ArrayLike<number>,
-  ): DrawableImage | undefined {
-    const a = entry.anim ?? this.startAnimation(id, entry);
-    if (!a) {
-      // 場所を空けられなかった。根だけの画像を読み解いていなければ、次に頼まれたときに初めから試す
-      if (!entry.image && !entry.started) this.entries.delete(id);
-      return entry.image;
-    }
-    if (a.dead) {
-      // コマを使えない。根だけを通常の画像として描く
-      if (!entry.started) this.startDecode(id, entry);
-      return entry.image;
-    }
-    if (a.applied < info[4] && !a.busy && !a.dead) void this.pump(id, entry, a);
-    const frame = info[1];
-    const bitmap = a.bitmaps.get(frame);
-    if (bitmap) {
-      if (a.shown !== bitmap) {
-        const old = a.shown;
-        a.shown = bitmap;
-        a.version++;
-        // 前に見せていた絵が、もうどのコマの絵でもなければ（操作で作り直された）、閉じる
-        if (old && ![...a.bitmaps.values()].includes(old)) old.close?.();
+/**
+ * 場所を空けられなかったとき、この描画が終わってから、1 つ前の描画で使い、この描画では使わなかった
+ * 画像（スクロールで見えなくなった画像など）が場所をふさいでいるかを見る。あれば、次の描画では
+ * それを捨てられるので、描き直しを 1 回頼む。この描画で使った画像だけなら頼まない（描き直し続ける）。
+ */
+function retryIfNextDrawCan(c: ImageCache): void {
+  if (c.retryAsked === c.generation) return;
+  const generation = (c.retryAsked = c.generation);
+  queueMicrotask(() => {
+    if (c.generation !== generation) return;
+    for (const e of c.entries.values()) {
+      if (e.bytes > 0 && e.usedIn === generation - 1) {
+        c.onReady();
+        return;
       }
-      return bitmap;
     }
-    const pixels = a.frames[frame - 1];
-    // 作っている最中の絵は 1 つまで（予約は、その 1 つ分を数えている）
-    if (pixels && a.pending.size === 0 && !a.failed.get(pixels)?.has(frame)) {
-      a.pending.add(frame);
-      void this.decoder.fromRgba(pixels.rgba.slice(), pixels.width, pixels.height).then(
-        (image) => {
-          a.pending.delete(frame);
-          if (this.entries.get(id) !== entry || a.frames[frame - 1] !== pixels) {
-            // 捨てられたか、操作でこのコマが変わった（古い絵なので使わない）
-            image.close?.();
-          } else {
-            a.bitmaps.set(frame, image);
-            this.trim(a);
-          }
-          this.releaseHeld(a);
-          this.onReady();
-        },
-        () => {
-          // 作れない絵は描かない（同じ画素では作り直さない）。待っていたほかのコマの絵を作れるよう、描き直しを頼む
-          a.pending.delete(frame);
-          a.failed.set(pixels, (a.failed.get(pixels) ?? new Set()).add(frame));
-          this.releaseHeld(a);
-          this.onReady();
-        },
-      );
-    }
-    return a.shown ?? entry.image;
-  }
+  });
+}
 
-  /** 覚えている絵が多すぎたら、見せていない古いものから閉じる。 */
-  private trim(a: AnimState): void {
-    for (const [frame, image] of a.bitmaps) {
-      if (a.bitmaps.size <= BITMAP_LIMIT) break;
-      if (image === a.shown) continue;
-      a.bitmaps.delete(frame);
-      image.close?.();
+/**
+ * 画像 `entry` が使うバイト数を数え直す。合計が上限を超えたら、捨ててよい画像を捨てて場所を空け、
+ * 空けられなければその画像を捨てる。
+ */
+function recount(c: ImageCache, id: number, entry: Entry): void {
+  const bytes = bytesOf(entry.image) + (entry.anim?.reserved ?? 0);
+  c.used += bytes - entry.bytes;
+  entry.bytes = bytes;
+  if (!makeRoom(c, id, 0)) evict(c, id, entry);
+}
+
+/**
+ * 合計の上限のために、画像を捨てる。`needs`（バイト）の場所を空けられるようになるまで、読み解き直さない
+ * （`getImage`）。
+ */
+function evict(c: ImageCache, id: number, entry: Entry, needs = entry.bytes): void {
+  dropEntry(c, id, entry);
+  c.entries.set(id, { serial: entry.serial, bytes: 0, evicted: needs, usedIn: entry.usedIn });
+}
+
+/**
+ * 形式 `format` で幅 `width`・高さ `height` のデータを読み解いた後の、見込みのバイト数。圧縮した
+ * PNG は、戻すまで大きさが分からないので、画素の数の上限で見込む。画素の数の上限を超える画像は
+ * 読み解かないので、見込みは `maxBytes` を超えない。
+ */
+function estimate(c: ImageCache, format: number, compressed: boolean, width: number, height: number): number {
+  const pixels =
+    format === 2 && compressed
+      ? c.limits.maxPixels
+      : Math.min(Math.max(width * height, 0) || 0, c.limits.maxPixels);
+  return pixels * 4;
+}
+
+/** 読み解きを始める前に、見込みのバイト数を `inflight` に数える。場所が空けられなければ `false`。 */
+function reserveBytes(c: ImageCache, id: number, bytes: number): boolean {
+  if (!makeRoom(c, id, bytes)) return false;
+  c.inflight += bytes;
+  return true;
+}
+
+/** 読み解きが終わったので、`reserve` した分を返す。場所が空いたので、描き直しを頼む。 */
+function releaseReserved(c: ImageCache, bytes: number): void {
+  if (bytes === 0) return;
+  c.inflight -= bytes;
+  c.onReady();
+}
+
+/** 使った画像を、使った順の最後へ動かす。 */
+function touchEntry(c: ImageCache, id: number, entry: Entry): void {
+  c.entries.delete(id);
+  c.entries.set(id, entry);
+  entry.usedIn = c.generation;
+}
+
+/** 持っている画像に合わせて、いらなくなったものを捨てる。描画ごとに 1 回呼ぶ。 */
+export function syncImageCache(c: ImageCache): void {
+  c.generation++;
+  if (c.entries.size === 0) return;
+  const alive = new Map<number, number>();
+  const flat = c.source.imageSerials();
+  for (let i = 0; i + 1 < flat.length; i += 2) alive.set(flat[i], flat[i + 1]);
+  for (const [id, entry] of c.entries) {
+    if (alive.get(id) !== entry.serial) dropEntry(c, id, entry);
+  }
+  for (const id of c.timers.keys()) {
+    if (!alive.has(id)) c.timers.delete(id);
+  }
+}
+
+/** 画像 `id` の、コマを足してあれば、その状態。 */
+function animationOf(c: ImageCache, id: number): ArrayLike<number> | undefined {
+  const info = c.source.animationInfo?.(id);
+  return info && info.length >= 5 && info[4] > 0 ? info : undefined;
+}
+
+/**
+ * 時刻 `now`（ミリ秒）で、画像 `id` のコマを進める。表示時間が過ぎていたら次のコマへ。
+ * 回し続けている（また呼ぶ必要がある）なら `true`。
+ */
+export function tickImage(c: ImageCache, id: number, now: number): boolean {
+  // コマを使わなくなった画像（根だけを描く）は、回さない
+  if (c.entries.get(id)?.anim?.dead) return false;
+  const info = animationOf(c, id);
+  if (!info) return false;
+  const [frames, current, state, gap] = Array.from(info);
+  if (frames < 2) return false;
+  const timer = c.timers.get(id);
+  if (!timer || timer.current !== current || state === 1) {
+    c.timers.set(id, { current, since: now });
+    return state !== 1;
+  }
+  if (now - timer.since >= Math.max(gap, 0)) {
+    if (c.source.animationStep?.(id)) {
+      const after = c.source.animationInfo?.(id);
+      c.timers.set(id, { current: after?.[1] ?? current, since: now });
+    } else {
+      timer.since = now;
     }
   }
+  return true;
+}
 
-  /** 届いている操作を、まだ当てていないぶん順に当てる。 */
-  private async pump(id: number, entry: Entry, a: AnimState): Promise<void> {
-    a.busy = true;
-    const alive = () => this.entries.get(id) === entry;
-    try {
-      if (a.frames.length === 0) {
-        const info = this.source.imageInfo(id);
-        if (info.length < 5) return;
-        const [, format, compressed, width, height] = Array.from(info);
-        // 根は予約に収まる大きさまでしか読み解かない（圧縮した PNG は、読み解くまで大きさが分からない）
-        const root = await this.toPixels(
-          format,
-          compressed !== 0,
-          this.source.imageData(id),
-          width,
-          height,
-          Math.min(this.limits.maxPixels, Math.floor(a.reserved / 4)),
-        );
-        if (!alive()) return;
-        if (!root) {
-          a.dead = true;
-          this.shrinkReservation(entry, a, 0);
-          return;
+/** 画像 `id` の絵が変わるたびに増える数（アニメーションでなければ 0）。 */
+export function imageVersion(c: ImageCache, id: number): number {
+  return c.entries.get(id)?.anim?.version ?? 0;
+}
+
+/** 読み解き終えた画像。まだ、または読み解けなかったら `undefined`（初めて頼まれたら読み解きを始める）。 */
+export function getImage(c: ImageCache, id: number): DrawableImage | undefined {
+  let entry = c.entries.get(id);
+  if (entry?.evicted !== undefined) {
+    // 捨てた画像は、いまの描画と 1 つ前の描画で使っていない画像を捨てて場所を空けられるときだけ読み解き直す
+    entry.usedIn = c.generation;
+    if (!makeRoom(c, id, entry.evicted)) return undefined;
+    c.entries.delete(id);
+    entry = undefined;
+  }
+  if (entry) touchEntry(c, id, entry);
+  const anim = entry?.anim?.dead ? undefined : animationOf(c, id);
+  if (anim) {
+    if (!entry) {
+      const info = c.source.imageInfo(id);
+      if (info.length < 5) return undefined;
+      entry = { serial: info[0], bytes: 0, usedIn: c.generation };
+      c.entries.set(id, entry);
+    }
+    return getAnimated(c, id, entry, anim);
+  }
+  if (entry) {
+    // コマを使えない画像は、根だけを通常の画像として描く
+    if (entry.anim?.dead && !entry.started) startDecode(c, id, entry);
+    return entry.image;
+  }
+  const info = c.source.imageInfo(id);
+  if (info.length < 5) return undefined;
+  const fresh: Entry = { serial: info[0], bytes: 0, usedIn: c.generation };
+  c.entries.set(id, fresh);
+  if (!startDecode(c, id, fresh)) c.entries.delete(id); // 次に頼まれたときに試す
+  return undefined;
+}
+
+/**
+ * 画像そのもの（根）を読み解き始める。場所を空けられなければ、始めずに `false`（次に頼まれたときに
+ * 試す）。
+ */
+function startDecode(c: ImageCache, id: number, fresh: Entry): boolean {
+  const info = c.source.imageInfo(id);
+  if (info.length < 5) return false;
+  const [, format, compressed, width, height] = Array.from(info);
+  fresh.started = true;
+  // 読み解く前に大きさが分かって上限を超える画像は、描けないので、場所を予約せずに断る
+  // （描けない画像のために、ほかの画像を捨てない）。圧縮していない PNG は IHDR の幅と高さで
+  // 確かめて見込む（`imageInfo` の幅と高さは 0 のことがある）。バイト列はそのときだけ先に読む
+  let data: Uint8Array | undefined;
+  let size = { width, height };
+  if (format === 2 && compressed === 0) {
+    data = c.source.imageData(id);
+    const header = pngSize(data);
+    if (!header) return true;
+    size = header;
+  }
+  const knownSize = format !== 2 || compressed === 0;
+  if (knownSize && !fits(size.width, size.height, c.limits.maxPixels)) return true;
+  const reserved = estimate(c, format, compressed !== 0, size.width, size.height);
+  if (!reserveBytes(c, id, reserved)) {
+    fresh.started = false;
+    return false;
+  }
+  data ??= c.source.imageData(id);
+  const alive = () => c.entries.get(id) === fresh;
+  void decodeImage(c, info, data).then(
+    (image) => {
+      // 見込みを返してから、実際の大きさで数える
+      c.inflight -= reserved;
+      if (alive()) {
+        fresh.image = image; // 読み解けなければ undefined（描かない）
+        recount(c, id, fresh);
+      } else {
+        image?.close?.();
+      }
+      c.onReady();
+    },
+    () => releaseReserved(c, reserved), // 読み解けない画像は描かない
+  );
+  return true;
+}
+
+function dropEntry(c: ImageCache, id: number, entry: Entry): void {
+  c.entries.delete(id);
+  entry.image?.close?.();
+  entry.image = undefined;
+  if (entry.anim) {
+    const a = entry.anim;
+    dropFrames(a);
+    // 読み解きや絵づくりが途中なら、予約は終わるまで inflight に残す（releaseHeld）
+    if (a.busy || a.pending.size > 0) {
+      a.held += a.reserved;
+      c.inflight += a.reserved;
+    }
+    // 予約は entry.bytes と一緒にここで返す（後で読み解きが終わっても、もう返さない）
+    a.reserved = 0;
+  }
+  c.used -= entry.bytes;
+  entry.bytes = 0;
+}
+
+/** 捨てたアニメーションの途中の処理が全部終わったら、残しておいた予約を返す。 */
+function releaseHeld(c: ImageCache, a: AnimState): void {
+  if (a.held > 0 && !a.busy && a.pending.size === 0) {
+    c.inflight -= a.held;
+    a.held = 0;
+    // 場所が空いたので、入れなかった画像を描けるよう、描き直しを頼む
+    c.onReady();
+  }
+}
+
+/** アニメーションのコマの画素と絵を捨てる。 */
+function dropFrames(a: AnimState): void {
+  const all = new Set([...a.bitmaps.values(), a.shown]);
+  for (const b of all) b?.close?.();
+  a.bitmaps.clear();
+  a.shown = undefined;
+  a.frames = [];
+}
+
+async function decodeImage(
+  c: ImageCache,
+  info: ArrayLike<number>,
+  data: Uint8Array,
+): Promise<DrawableImage | undefined> {
+  const [, format, compressed, width, height] = Array.from(info);
+  if (format !== 2 && !fits(width, height, c.limits.maxPixels)) return undefined;
+  let bytes = data;
+  if (compressed) bytes = await c.decoder.inflate(bytes, inflateLimit(format, width, height));
+  if (format === 2) {
+    if (!pngFits(c, bytes)) return undefined;
+    return c.decoder.fromPng(bytes);
+  }
+  const pixels = fromRaw(bytes, format === 0 ? 3 : 4, width, height);
+  if (!pixels) return undefined;
+  return c.decoder.fromRgba(pixels.rgba, width, height);
+}
+
+/**
+ * 形式 `format`（0 RGB、1 RGBA、2 PNG）のデータを、画素の並びに読み解く。画素の数が `maxPixels`
+ * （既定は画素の数の上限）を超えるものは読み解かない。
+ */
+async function toPixels(
+  c: ImageCache,
+  format: number,
+  compressed: boolean,
+  data: Uint8Array,
+  width: number,
+  height: number,
+  maxPixels = c.limits.maxPixels,
+): Promise<Pixels | undefined> {
+  if (format !== 2 && !fits(width, height, maxPixels)) return undefined;
+  const bytes = compressed
+    ? await c.decoder.inflate(data, inflateLimit(format, width, height))
+    : data;
+  if (format === 2) {
+    return pngFits(c, bytes, maxPixels) ? c.decoder.toRgba?.(bytes) : undefined;
+  }
+  return fromRaw(bytes, format === 0 ? 3 : 4, width, height);
+}
+
+/** PNG の幅と高さ（IHDR）が読めて、画素の数 `maxPixels` に収まるか。読み解く前に確かめる。 */
+function pngFits(c: ImageCache, bytes: Uint8Array, maxPixels = c.limits.maxPixels): boolean {
+  const size = pngSize(bytes);
+  return size !== undefined && fits(size.width, size.height, maxPixels);
+}
+
+/**
+ * アニメーション `a` のコマが上限を超えたら、コマを捨てて根だけを（通常の画像として）描くようにする。
+ * 続けてよいなら `true`。
+ */
+function checkAnimation(c: ImageCache, entry: Entry, a: AnimState): boolean {
+  if (frameBytes(a) <= a.frameBudget && a.work <= c.limits.maxAnimationWork) return true;
+  a.dead = true;
+  dropFrames(a);
+  // 作っている途中の絵は、まだ画素を持っている。予約は終わるまで inflight に残す（releaseHeld）
+  if (a.pending.size > 0) {
+    a.held += a.reserved;
+    c.inflight += a.reserved;
+  }
+  shrinkReservation(c, entry, a, 0);
+  c.onReady(); // 根を通常の画像として描き直す
+  return false;
+}
+
+/**
+ * アニメーション `id` が、コマと絵に使いうるバイト数を、読み解く前に決める（`shareOf`）。根の大きさが
+ * 読み解く前に分からない（圧縮した PNG）ときは `maxAnimationBytes` を取り、根を読み解いたら実際の
+ * 大きさに縮める（縮めるだけで、増やさない）。根が画素の数の上限を超えるなら `undefined`。
+ */
+function animationShare(
+  c: ImageCache,
+  id: number,
+): { frames: number; total: number; root?: number } | undefined {
+  const info = c.source.imageInfo(id);
+  if (info.length < 5) return undefined;
+  const [, format, compressed, width, height] = Array.from(info);
+  if (format === 2 && compressed !== 0) {
+    return { frames: c.limits.maxAnimationBytes, total: c.limits.maxAnimationBytes };
+  }
+  const size = format === 2 ? pngSize(c.source.imageData(id)) : { width, height };
+  if (!size || !fits(size.width, size.height, c.limits.maxPixels)) return undefined;
+  const root = size.width * size.height * 4;
+  return { ...shareOf(c, root), root };
+}
+
+/**
+ * 根が `rootBytes` のアニメーションの、コマの画素に使ってよいバイト数（`frames`）と、予約するバイト数
+ * （`total`）。コマはどれも根と同じ大きさなので、使いうるのは「根 × コマの数の上限」と「根 × 同時に
+ * 持ちうる絵の数」の和。予約は `maxAnimationBytes` を超えない。絵の分を除いて根 1 つ分も残らないなら、
+ * `frames` は根より小さくなり、コマは使えない。
+ */
+function shareOf(c: ImageCache, rootBytes: number): { frames: number; total: number } {
+  const total = Math.min(c.limits.maxAnimationBytes, rootBytes * (MAX_FRAMES + BITMAP_SLOTS));
+  return { frames: total - rootBytes * BITMAP_SLOTS, total };
+}
+
+/**
+ * アニメーションのコマを作り始める前に、合計に場所を予約する。予約が合計の上限を超えるか、根が
+ * 大きすぎるなら、コマを使わず根だけを描く。場所を空けられなければ、始めずに `undefined`（次に
+ * 頼まれたときに試す）。
+ */
+function startAnimation(c: ImageCache, id: number, entry: Entry): AnimState | undefined {
+  const share = animationShare(c, id);
+  const a: AnimState = {
+    frames: [],
+    applied: 0,
+    busy: false,
+    // コマを使えないと分かっていれば、予約を取りに行かずに根だけを描く
+    dead:
+      share === undefined ||
+      share.total > c.limits.maxBytes ||
+      (share.root !== undefined && share.frames < share.root),
+    bitmaps: new Map(),
+    pending: new Set(),
+    version: 0,
+    frameBudget: share?.frames ?? 0,
+    work: 0,
+    reserved: 0,
+    held: 0,
+    failed: new WeakMap(),
+  };
+  if (!a.dead && share) {
+    if (!makeRoom(c, id, share.total)) return undefined;
+    a.reserved = share.total;
+    entry.bytes += share.total;
+    c.used += share.total;
+  }
+  entry.anim = a;
+  return a;
+}
+
+/** アニメーション `a` の予約を、`bytes` に変える（減らすだけ）。 */
+function shrinkReservation(c: ImageCache, entry: Entry, a: AnimState, bytes: number): void {
+  const freed = a.reserved - bytes;
+  if (freed <= 0) return;
+  a.reserved = bytes;
+  entry.bytes -= freed;
+  c.used -= freed;
+}
+
+function getAnimated(
+  c: ImageCache,
+  id: number,
+  entry: Entry,
+  info: ArrayLike<number>,
+): DrawableImage | undefined {
+  const a = entry.anim ?? startAnimation(c, id, entry);
+  if (!a) {
+    // 場所を空けられなかった。根だけの画像を読み解いていなければ、次に頼まれたときに初めから試す
+    if (!entry.image && !entry.started) c.entries.delete(id);
+    return entry.image;
+  }
+  if (a.dead) {
+    // コマを使えない。根だけを通常の画像として描く
+    if (!entry.started) startDecode(c, id, entry);
+    return entry.image;
+  }
+  if (a.applied < info[4] && !a.busy && !a.dead) void pump(c, id, entry, a);
+  const frame = info[1];
+  const bitmap = a.bitmaps.get(frame);
+  if (bitmap) {
+    if (a.shown !== bitmap) {
+      const old = a.shown;
+      a.shown = bitmap;
+      a.version++;
+      // 前に見せていた絵が、もうどのコマの絵でもなければ（操作で作り直された）、閉じる
+      if (old && ![...a.bitmaps.values()].includes(old)) old.close?.();
+    }
+    return bitmap;
+  }
+  const pixels = a.frames[frame - 1];
+  // 作っている最中の絵は 1 つまで（予約は、その 1 つ分を数えている）
+  if (pixels && a.pending.size === 0 && !a.failed.get(pixels)?.has(frame)) {
+    a.pending.add(frame);
+    void c.decoder.fromRgba(pixels.rgba.slice(), pixels.width, pixels.height).then(
+      (image) => {
+        a.pending.delete(frame);
+        if (c.entries.get(id) !== entry || a.frames[frame - 1] !== pixels) {
+          // 捨てられたか、操作でこのコマが変わった（古い絵なので使わない）
+          image.close?.();
+        } else {
+          a.bitmaps.set(frame, image);
+          trim(a);
         }
-        // 圧縮した PNG は、根の大きさが分かったので、予約を実際の大きさに縮める
-        const share = this.shareOf(root.rgba.length);
-        a.frameBudget = Math.min(a.frameBudget, share.frames);
-        this.shrinkReservation(entry, a, share.total);
-        a.frames.push(root);
-        if (!this.checkAnimation(entry, a)) return;
-      }
-      let sliceStart = performance.now();
-      for (;;) {
-        const total = this.animation(id)?.[4] ?? 0;
-        if (a.applied >= total || !alive()) break;
-        const op = this.source.frameOp?.(id, a.applied);
-        if (!op || op.length === 0) break;
-        // 操作は await しても待たずに続くことがあるので、時間で区切ってほかの仕事にゆずる
-        if (performance.now() - sliceStart >= ANIMATION_SLICE_MS) {
-          await yieldToEventLoop();
-          if (!alive() || a.dead) return;
-          sliceStart = performance.now();
-          continue;
-        }
-        a.work += a.frames[0].width * a.frames[0].height;
-        if (!this.checkAnimation(entry, a)) return;
-        const touched = await this.apply(id, a, op, a.applied);
-        if (!alive()) return;
-        a.applied++;
-        // 変わったコマの絵は作り直す
-        const old = a.bitmaps.get(touched);
-        a.bitmaps.delete(touched);
-        if (old && old !== a.shown) old.close?.();
-        if (!this.checkAnimation(entry, a)) return;
-      }
-    } catch {
-      // 根が読めなければ、コマは使わない。操作が当てられないだけなら、飛ばして次へ
-      if (a.frames.length === 0) {
-        a.dead = true;
-        this.shrinkReservation(entry, a, 0);
-      }
-    } finally {
-      a.busy = false;
-      this.releaseHeld(a);
-      // 途中で終わったとき（根が読めずに予約を返したときなど）も、描き直しを頼む。場所が空いて、ほかの画像が
-      // 描けるようになっていることがある
-      if (alive()) this.onReady();
-    }
+        releaseHeld(c, a);
+        c.onReady();
+      },
+      () => {
+        // 作れない絵は描かない（同じ画素では作り直さない）。待っていたほかのコマの絵を作れるよう、描き直しを頼む
+        a.pending.delete(frame);
+        a.failed.set(pixels, (a.failed.get(pixels) ?? new Set()).add(frame));
+        releaseHeld(c, a);
+        c.onReady();
+      },
+    );
   }
+  return a.shown ?? entry.image;
+}
 
-  /** 操作 1 つを当てる。変わったコマの番号（1 始まり）を返す。 */
-  private async apply(
-    id: number,
-    a: AnimState,
-    op: ArrayLike<number>,
-    index: number,
-  ): Promise<number> {
-    const root = a.frames[0];
-    if (op[0] === 1) {
-      const [, srcFrame, dstFrame, sx, sy, dx, dy, w, h, overwrite] = Array.from(op);
-      const src = a.frames[srcFrame - 1];
-      const dst = a.frames[dstFrame - 1];
-      if (src && dst) {
-        // 絵を作っている途中の写しと取り違えないよう、新しい画素に差し替える
-        const next = clone(dst);
-        compose(next, src, sx, sy, dx, dy, w, h, overwrite !== 0);
-        a.frames[dstFrame - 1] = next;
-      }
-      return dstFrame;
-    }
-    const [, target, baseKind, baseValue, x, y, width, height, overwrite, format, compressed] =
-      Array.from(op);
-    const base =
-      baseKind === 0
-        ? a.frames[target - 1]
-        : baseKind === 1
-          ? a.frames[baseValue - 1]
-          : undefined;
-    // 差し替えるので、元の画素は書き換えない
-    const canvas = base
-      ? clone(base)
-      : solid(root.width, root.height, baseKind === 2 ? baseValue : 0);
-    // 読み解けないデータでも、コマは作る（下地のまま）
-    const data = this.source.frameOpData?.(id, index) ?? new Uint8Array();
-    try {
-      // コマは根と同じ大きさなので、根より大きな差分は読み解かない（予約は根の大きさで数えている）
-      const pixels = await this.toPixels(
+/** 覚えている絵が多すぎたら、見せていない古いものから閉じる。 */
+function trim(a: AnimState): void {
+  for (const [frame, image] of a.bitmaps) {
+    if (a.bitmaps.size <= BITMAP_LIMIT) break;
+    if (image === a.shown) continue;
+    a.bitmaps.delete(frame);
+    image.close?.();
+  }
+}
+
+/** 届いている操作を、まだ当てていないぶん順に当てる。 */
+async function pump(c: ImageCache, id: number, entry: Entry, a: AnimState): Promise<void> {
+  a.busy = true;
+  const alive = () => c.entries.get(id) === entry;
+  try {
+    if (a.frames.length === 0) {
+      const info = c.source.imageInfo(id);
+      if (info.length < 5) return;
+      const [, format, compressed, width, height] = Array.from(info);
+      // 根は予約に収まる大きさまでしか読み解かない（圧縮した PNG は、読み解くまで大きさが分からない）
+      const root = await toPixels(
+        c,
         format,
         compressed !== 0,
-        data,
+        c.source.imageData(id),
         width,
         height,
-        root.width * root.height,
+        Math.min(c.limits.maxPixels, Math.floor(a.reserved / 4)),
       );
-      if (pixels) compose(canvas, pixels, 0, 0, x, y, pixels.width, pixels.height, overwrite !== 0);
-    } catch {
-      // 下地のまま
+      if (!alive()) return;
+      if (!root) {
+        a.dead = true;
+        shrinkReservation(c, entry, a, 0);
+        return;
+      }
+      // 圧縮した PNG は、根の大きさが分かったので、予約を実際の大きさに縮める
+      const share = shareOf(c, root.rgba.length);
+      a.frameBudget = Math.min(a.frameBudget, share.frames);
+      shrinkReservation(c, entry, a, share.total);
+      a.frames.push(root);
+      if (!checkAnimation(c, entry, a)) return;
     }
-    if (target > a.frames.length) a.frames.push(canvas);
-    else a.frames[target - 1] = canvas;
-    return target;
+    let sliceStart = performance.now();
+    for (;;) {
+      const total = animationOf(c, id)?.[4] ?? 0;
+      if (a.applied >= total || !alive()) break;
+      const op = c.source.frameOp?.(id, a.applied);
+      if (!op || op.length === 0) break;
+      // 操作は await しても待たずに続くことがあるので、時間で区切ってほかの仕事にゆずる
+      if (performance.now() - sliceStart >= ANIMATION_SLICE_MS) {
+        await yieldToEventLoop();
+        if (!alive() || a.dead) return;
+        sliceStart = performance.now();
+        continue;
+      }
+      a.work += a.frames[0].width * a.frames[0].height;
+      if (!checkAnimation(c, entry, a)) return;
+      const touched = await applyFrameOp(c, id, a, op, a.applied);
+      if (!alive()) return;
+      a.applied++;
+      // 変わったコマの絵は作り直す
+      const old = a.bitmaps.get(touched);
+      a.bitmaps.delete(touched);
+      if (old && old !== a.shown) old.close?.();
+      if (!checkAnimation(c, entry, a)) return;
+    }
+  } catch {
+    // 根が読めなければ、コマは使わない。操作が当てられないだけなら、飛ばして次へ
+    if (a.frames.length === 0) {
+      a.dead = true;
+      shrinkReservation(c, entry, a, 0);
+    }
+  } finally {
+    a.busy = false;
+    releaseHeld(c, a);
+    // 途中で終わったとき（根が読めずに予約を返したときなど）も、描き直しを頼む。場所が空いて、ほかの画像が
+    // 描けるようになっていることがある
+    if (alive()) c.onReady();
   }
+}
 
-  /** 全部捨てる。 */
-  dispose(): void {
-    for (const [id, entry] of [...this.entries]) this.drop(id, entry);
-    this.timers.clear();
+/** 操作 1 つを当てる。変わったコマの番号（1 始まり）を返す。 */
+async function applyFrameOp(
+  c: ImageCache,
+  id: number,
+  a: AnimState,
+  op: ArrayLike<number>,
+  index: number,
+): Promise<number> {
+  const root = a.frames[0];
+  if (op[0] === 1) {
+    const [, srcFrame, dstFrame, sx, sy, dx, dy, w, h, overwrite] = Array.from(op);
+    const src = a.frames[srcFrame - 1];
+    const dst = a.frames[dstFrame - 1];
+    if (src && dst) {
+      // 絵を作っている途中の写しと取り違えないよう、新しい画素に差し替える
+      const next = clone(dst);
+      compose(next, src, sx, sy, dx, dy, w, h, overwrite !== 0);
+      a.frames[dstFrame - 1] = next;
+    }
+    return dstFrame;
   }
+  const [, target, baseKind, baseValue, x, y, width, height, overwrite, format, compressed] =
+    Array.from(op);
+  const base =
+    baseKind === 0
+      ? a.frames[target - 1]
+      : baseKind === 1
+        ? a.frames[baseValue - 1]
+        : undefined;
+  // 差し替えるので、元の画素は書き換えない
+  const canvas = base
+    ? clone(base)
+    : solid(root.width, root.height, baseKind === 2 ? baseValue : 0);
+  // 読み解けないデータでも、コマは作る（下地のまま）
+  const data = c.source.frameOpData?.(id, index) ?? new Uint8Array();
+  try {
+    // コマは根と同じ大きさなので、根より大きな差分は読み解かない（予約は根の大きさで数えている）
+    const pixels = await toPixels(
+      c,
+      format,
+      compressed !== 0,
+      data,
+      width,
+      height,
+      root.width * root.height,
+    );
+    if (pixels) compose(canvas, pixels, 0, 0, x, y, pixels.width, pixels.height, overwrite !== 0);
+  } catch {
+    // 下地のまま
+  }
+  if (target > a.frames.length) a.frames.push(canvas);
+  else a.frames[target - 1] = canvas;
+  return target;
+}
+
+/** 全部捨てる。 */
+export function disposeImageCache(c: ImageCache): void {
+  for (const [id, entry] of [...c.entries]) dropEntry(c, id, entry);
+  c.timers.clear();
 }
