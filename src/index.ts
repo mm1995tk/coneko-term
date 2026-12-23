@@ -30,8 +30,6 @@ export {
   Terminal,
   type CursorState,
   type ExtraCursorState,
-  type MouseInput,
-  type WheelInput,
   type Disposable,
   type RowView,
   type SizedInfo,
@@ -66,6 +64,8 @@ export {
   type FileTransferListing,
   type FileTransferStart,
 } from "./terminal/file-transfer.js";
+
+export { type MouseInput, type WheelInput } from "./terminal/mouse.js";
 
 export {
   type NotificationSupport,
@@ -116,7 +116,7 @@ export {
   type BufferPosition,
   type SelectionKind,
   type SelectionRange,
-} from "./selection.js";
+} from "./terminal/selection.js";
 
 export {
   KEY_MODIFIER_ALT,
