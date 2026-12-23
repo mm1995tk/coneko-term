@@ -60,7 +60,6 @@
 //! | [`color`] | 色（パレット・テーマ・色の変化） |
 //! | [`shell`] | プログラムの状態（OSC 7501） |
 //! | [`graphics`] | 画像（kitty graphics） |
-#![warn(missing_docs)]
 
 // 画面（セル・カーソル・スクロールバック・代替画面）。
 pub mod screen;

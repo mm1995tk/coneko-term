@@ -111,7 +111,7 @@ impl WasmTerminal {
     /// - `modifiers`: 修飾キーとロックの状態のビット（kitty の修飾キーのビットと同じ）。
     /// - `shifted`・`base_layout`: Shift をかけた字と、標準の配列の字のコードポイント。無ければ 0。
     /// - `text`: このキーで確定した字。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn encode_key(
         &self,
         kind: u8,

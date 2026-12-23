@@ -356,7 +356,7 @@ impl Screen {
         self.buf_mut().index(&pen);
     }
 
-    /// IND を `n` 回したのと同じ（[`Screen::feed_start`] から [`Screen::feed_step`] を終わるまで）。
+    /// IND を `n` 回したのと同じ（`feed_start` から `feed_step` を終わるまで）。
     pub fn index_n(&mut self, n: usize) {
         let mut feed = self.feed_start(n);
         while !feed.is_done() {

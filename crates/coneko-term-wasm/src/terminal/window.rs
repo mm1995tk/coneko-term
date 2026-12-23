@@ -19,7 +19,7 @@ impl WasmTerminal {
     }
 
     /// `p=?` の問い合わせに答える。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn notification_query_reply(
         &mut self,
         id: &str,

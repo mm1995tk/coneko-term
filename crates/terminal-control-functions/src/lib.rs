@@ -79,7 +79,6 @@
 //! 定義に無い値は `None`、`TryFrom` では元の入力を `Err` で返す。知らない値の扱い、省略時の値、座標、色の割り当ては
 //! 端末の側が決める。
 #![no_std]
-#![warn(missing_docs)]
 
 #[macro_use]
 mod support;

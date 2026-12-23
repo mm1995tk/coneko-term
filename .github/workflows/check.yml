@@ -3,9 +3,10 @@ name: 検査
 # flake の checks（nix flake check）を Linux と macOS で回す。手元の nix flake check と同じもの:
 #   formatting … nix fmt で差分が出ない（nix fmt と同じ treefmt で確かめる）
 #   cargo-test … cargo test（全 crate）
+#   clippy     … cargo clippy（全 crate・全 target）と cargo doc を、警告で落とす（lint はルートの Cargo.toml の [workspace.lints]）
 #   crate-deps … 依存の向き（crate どうしと、本体の中のモジュールどうし。scripts/check-crate-deps.mjs）
 #   publish-crates … 公開する crate の決め方のテスト（scripts/publish-crates.test.mjs）
-#   npm        … npm パッケージを作り、その中で TypeScript のテスト（npm test）を回す
+#   npm        … npm パッケージを作り、その中で TypeScript のテスト（npm test）を回す。tsc は使われていない宣言・引数でも落ちる
 
 on:
   pull_request:

@@ -18,7 +18,7 @@
       pkgs.nodejs_26
       pkgs.typescript
       pkgs.git
-      # LSP のヒントの自動修正を当てる（scripts/autofix.sh。CI の autofix.yml も devShell から使う）
+      # Nix の使われていない let を消す（scripts/autofix.sh。CI の autofix.yml も devShell から使う）
       pkgs.deadnix
     ];
 

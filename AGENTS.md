@@ -31,7 +31,7 @@ Run these from the Nix devShell (`nix develop`, or `direnv allow`). Do not insta
 cargo test           # must pass
 npm ci --ignore-scripts && npm run build && npm test   # builds the WASM and the package, runs the TypeScript tests
 nix fmt              # must leave no changes (nixfmt / rustfmt / taplo / prettier)
-nix flake check      # what CI runs: formatting, cargo test, and the npm package build with its tests
+nix flake check      # what CI runs: formatting, cargo test, clippy and cargo doc, the dependency checks, and the npm package build with its tests
 ```
 
 Run every command from the root of the repository.
@@ -54,7 +54,10 @@ Run every command from the root of the repository.
   - under `crates/*/src`, a folder holds only one `.rs` file and no subfolder (merge it into the parent file; split a file only when it holds two or more concerns), a file has a layer name (`model`, `types`, `codec`, `util(s)`, `helper(s)`, `common`, `mod`), or a file holds only tests (`tests.rs`, `*_tests.rs`; keep unit tests in a `#[cfg(test)]` module beside the code). Name a child file by what it contains.
 
   It reads the source without comments and strings. When you rename or add one of these crates or modules, update the rules in the script.
-- **Hints of the language servers**: `.github/workflows/autofix.yml` runs `scripts/autofix.sh` on `main` every day and commits what it fixes: the code fixes of the TypeScript hints (unused declarations and imports are deleted; `scripts/ts-hints-fix.mjs`), the machine-applicable suggestions of clippy, and the unused Nix bindings (deadnix). Pull requests do not wait for it. Run it yourself in the devShell (`npm ci`, then `scripts/autofix.sh`), and prefer fixing the hints in your change over leaving them for the daily run.
+- **Warnings**: warnings fail the pull request.
+  - Rust: the `clippy` check of `nix flake check` runs `cargo clippy --workspace --all-targets -- -D warnings` (the default clippy lints and the rustc warnings) and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` (for example a public doc linking to a private item). The lint levels live in `[workspace.lints]` of the root `Cargo.toml` (`missing_docs` for every crate); each crate has `[lints] workspace = true`, so do not put `#![warn(...)]` in a `lib.rs`.
+  - TypeScript: `tsconfig.json` (and `tsconfig.test.json`, which extends it) has `noUnusedLocals` and `noUnusedParameters`, so `tsc` in the `npm` check fails on an unused declaration, import or parameter. Prefix a parameter with `_` only when the signature must stay.
+- **Hints of the language servers**: `.github/workflows/autofix.yml` runs `scripts/autofix.sh` on `main` every day and commits what it fixes: the unused Nix bindings (deadnix), then `nix fmt`. Pull requests do not wait for it. Run it yourself in the devShell (`scripts/autofix.sh`), and prefer fixing the hints in your change over leaving them for the daily run.
 
 ## Conventions
 

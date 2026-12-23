@@ -1,8 +1,8 @@
 name: LSP のヒントの自動修正を当てる
 
-# scripts/autofix.sh（TypeScript のヒントの修正・clippy の機械で当てられる提案・
-# Nix の使われていない let の削除・整形）を main で動かし、直したものがあれば、
+# scripts/autofix.sh（Nix の使われていない let の削除・整形）を main で動かし、直したものがあれば、
 # nix flake check が通ったときだけ main に commit して push する。
+# TypeScript の使われていない宣言と clippy の警告は、PR の CI（nix flake check）が止めるので、ここでは扱わない。
 #
 # PR の CI では動かさない。遅いため（PR の CI を待つ時間を増やさない）。代わりに毎日 main で直す。
 # main に直接 push したものも、ここで直る。
@@ -16,7 +16,6 @@ on:
     paths:
       - .github/workflows/autofix.yml
       - scripts/autofix.sh
-      - scripts/ts-hints-fix.mjs
 
 permissions:
   contents: write
@@ -32,9 +31,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: cachix/install-nix-action@v31.11.3
-      - name: npm ci
-        run: nix develop --command npm ci
-
       - name: scripts/autofix.sh を動かす
         run: nix develop --command scripts/autofix.sh
 

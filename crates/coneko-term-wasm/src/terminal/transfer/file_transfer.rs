@@ -65,7 +65,7 @@ impl WasmTerminal {
     }
 
     /// 受け取りの一覧に項目を足す。`file_type` は 0 が regular、1 が directory、2 が symlink、3 が link。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn file_transfer_listing(
         &mut self,
         id: &str,
