@@ -4,10 +4,12 @@
 //! それぞれ 1 つの状態と、その状態への純粋な操作を持つ（画面 [`screen`]、文字集合 [`charsets`]、直前の字
 //! [`last_char`]、シェルの入力 [`shell_input`]、モード [`modes`]、キーボードのフラグ [`keyboard_flags`]、色
 //! [`colors`]、画像の表 [`images`]、ポインターの形 [`pointer_shapes`]、ファイル転送のセッション [`file_transfer`]、
-//! プログラムの状態の記録 [`program_status`]）。子は `support` と自分だけを使い、ほかの子も親も使わない（例外は
-//! 1 つ: 画像の表は、仮の配置を画面の配置の型で持つので、画面を使う）。親のここは、子を組み合わせた状態を持つ。
+//! プログラムの状態の記録 [`program_status`]、drag and drop の受け付けと申し出 [`drag_and_drop`]）。子は
+//! `support` と自分だけを使い、ほかの子も親も使わない（例外は 1 つ: 画像の表は、仮の配置を画面の配置の型で持つ
+//! ので、画面を使う）。親のここは、子を組み合わせた状態を持つ。
 //!
-//! 通知（OSC 99）・クリップボード（OSC 52・5522）・drag and drop（OSC 72）・画像の分割送信の途中は、ここに入れない。
+//! 通知（OSC 99）・クリップボード（OSC 52・5522）・drag and drop（OSC 72）・画像の分割送信の途中は、ここに入れない
+//! （drag and drop のうち、取り消すまで続く受け付けと申し出だけは [`drag_and_drop`] に置く）。
 //! どれも、いくつかのシーケンスに分けて送られる命令の続きか、呼ぶ側やプログラムの答え待ちで、命令の読み書きと
 //! 切り離せない（返事の終わりの字のような線の上の値も持つ）。プロトコルの型のまま、入出力の係が持つ。
 //!
@@ -22,6 +24,7 @@ pub mod screen;
 // 各プロトコルの状態と、その状態への純粋な操作。子どうしは使い合わない。
 pub(crate) mod charsets;
 pub(crate) mod colors;
+pub(crate) mod drag_and_drop;
 pub(crate) mod file_transfer;
 pub(crate) mod images;
 pub(crate) mod keyboard_flags;
@@ -33,6 +36,7 @@ pub(crate) mod shell_input;
 
 use charsets::Charsets;
 use colors::ColorState;
+use drag_and_drop::DragAndDrop;
 use images::Images;
 use keyboard_flags::KeyboardFlagStack;
 use last_char::LastChar;
@@ -71,6 +75,8 @@ pub(crate) struct State {
     pub(crate) pointer_shapes: PerScreen<PointerShapeStack>,
     /// プログラムの状態の記録（OSC 7501）。
     pub(crate) program_status: Records,
+    /// kitty の drag and drop protocol（OSC 72）の、ドロップの受け付けとドラッグの申し出。
+    pub(crate) drag_and_drop: DragAndDrop,
 }
 
 impl State {
@@ -90,6 +96,7 @@ impl State {
             file_transfer: Default::default(),
             pointer_shapes: Default::default(),
             program_status: Default::default(),
+            drag_and_drop: Default::default(),
         }
     }
 
@@ -112,6 +119,7 @@ impl State {
             file_transfer,
             pointer_shapes,
             program_status,
+            drag_and_drop,
         } = self;
         screen.reset();
         charsets.reset();
@@ -124,6 +132,7 @@ impl State {
         file_transfer.clear();
         *pointer_shapes = Default::default();
         saved_modes.clear();
+        drag_and_drop.reset();
         let gone = program_status.clear(None);
         colours.reset();
         gone

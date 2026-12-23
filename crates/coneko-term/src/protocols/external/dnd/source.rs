@@ -1,4 +1,8 @@
-//! ドラッグを始める側（Starting drags）の状態と遷移。
+//! ドラッグを始める側（Starting drags）の、やり取りの途中の状態と遷移。
+//!
+//! 始められるか・機械の ID・`i` は、取り消すまで続く状態なので、端末が持つ
+//! （`crate::terminal::drag_and_drop::DragOffering`）。ここは、それを受け取って読み書きし、身振りと溜めている
+//! 申し出・始まったドラッグ（[`DragSource`]）と組み合わせる。
 //!
 //! プログラムからのパケット（`t=o` の有効化・無効化と申し出、`t=p`・`t=P`・`t=e`・`t=E`・`t=k`）と、
 //! GUI からの身振り・開始の答え・進み具合の知らせを受け持つ。分けて送られるパケットの組み立てと、
@@ -18,6 +22,7 @@ use super::{
     DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragImageFormat, DragNotice,
     EventType, OfferSwitch, Outgoing, Output, MAX_DESCRIPTION,
 };
+use crate::terminal::drag_and_drop::DragOffering;
 
 /// 先に送るデータの合計の上限（バイト）。仕様が受けることを求める下限（[`MIN_PRESENT_CAPACITY`]）ちょうどにする。
 pub(super) const MAX_PRESENT_BYTES: usize = MIN_PRESENT_CAPACITY;
@@ -56,6 +61,11 @@ pub struct DragOffer {
     pub image: Option<u32>,
     /// `t=o:x=1` で渡された、プログラムの機械の ID。
     pub machine_id: Option<String>,
+}
+
+/// 始める側の `t=E`（説明なし）。`id` は `t=o` の `i`。
+fn drag_error_packet(id: u32, y: Option<i32>, e: DndError) -> Output {
+    Output::reply(send::drag_error(y, id, e, String::new()))
 }
 
 /// `POSIX の記号名[:説明]`。
@@ -168,52 +178,49 @@ struct ActiveDrag {
     buffered: usize,
 }
 
-/// ドラッグを始める側の状態。
+/// ドラッグを始める側の、やり取りの途中の状態。始められるか・機械の ID・`i` は、続く状態として端末が持つ
+/// （[`DragOffering`]）。
 #[derive(Debug, Default)]
 pub(crate) struct DragSource {
-    /// プログラムがドラッグを始められると言っているか（`t=o:x=1` のあと、`t=o:x=2` の前）。
-    enabled: bool,
-    /// `t=o:x=1` で渡された機械の ID。
-    machine_id: Option<String>,
-    /// `t=o` の `i`（多重化装置のため、送るものに入れる）。
-    id: u32,
     /// 身振りを知らせたか（続く申し出を 1 回だけ受ける）。
     gesture: bool,
     drag: Drag,
 }
 
 impl DragSource {
-    /// 全部捨てる（リセット）。申し出ていたなら、それを知らせるイベントを返す。
-    pub(super) fn reset(&mut self) -> Option<DndEvent> {
-        let enabled = self.enabled;
+    /// 全部捨てる（リセット）。申し出ていた（`offering`）なら、それを知らせるイベントを返す。申し出の状態は読むだけ
+    /// （RIS で端末が初期に戻す）。
+    pub(super) fn reset(&mut self, offering: &DragOffering) -> Option<DndEvent> {
         *self = DragSource::default();
-        enabled.then_some(DndEvent::DragDisabled)
+        offering.enabled().then_some(DndEvent::DragDisabled)
     }
 
     /// そろったパケット 1 つ（始める側の `t`）を処理する。`ended` は、最後のパケットのペイロードが
     /// 空だった（データの終わりの印）こと。ほかの `t` は無視する。
-    pub(super) fn process(&mut self, meta: &Meta, payload: &[u8], ended: bool) -> Output {
+    pub(super) fn process(
+        &mut self,
+        offering: &mut DragOffering,
+        meta: &Meta,
+        payload: &[u8],
+        ended: bool,
+    ) -> Output {
+        let id = offering.id();
         match meta.event_type() {
-            Some(EventType::Offer) => self.offer(meta, payload),
-            Some(EventType::PresentData) => self.present(meta, payload, ended),
-            Some(EventType::DragImage) => self.drag_command(meta),
-            Some(EventType::OfferEvent) => self.drag_data(meta, payload, ended),
-            Some(EventType::OfferError) => self.drag_error_from_client(meta, payload),
-            Some(EventType::RemoteData) => self.drag_entry(meta, payload, ended),
+            Some(EventType::Offer) => self.offer(offering, meta, payload),
+            Some(EventType::PresentData) => self.present(id, meta, payload, ended),
+            Some(EventType::DragImage) => self.drag_command(offering, meta),
+            Some(EventType::OfferEvent) => self.drag_data(id, meta, payload, ended),
+            Some(EventType::OfferError) => self.drag_error_from_client(id, meta, payload),
+            Some(EventType::RemoteData) => self.drag_entry(id, meta, payload, ended),
             _ => Output::default(),
         }
     }
 
     // ---- プログラムから ----
 
-    /// 始める側の `t=E`（説明なし）。
-    fn drag_error_packet(&self, y: Option<i32>, e: DndError) -> Output {
-        Output::reply(send::drag_error(y, self.id, e, String::new()))
-    }
-
-    /// エラーを返して、ドラッグを捨てる。
-    pub(super) fn fail(&mut self, e: DndError) -> Output {
-        let out = self.drag_error_packet(None, e);
+    /// エラーを返して、ドラッグを捨てる。`id` は `t=o` の `i`。
+    pub(super) fn fail(&mut self, id: u32, e: DndError) -> Output {
+        let out = drag_error_packet(id, None, e);
         out.with_events(self.cancel_drag())
     }
 
@@ -226,42 +233,39 @@ impl DragSource {
         .then_some(DndEvent::DragCanceled)
     }
 
-    fn offer(&mut self, meta: &Meta, payload: &[u8]) -> Output {
-        if meta.id != 0 {
-            self.id = meta.id;
-        }
+    fn offer(&mut self, offering: &mut DragOffering, meta: &Meta, payload: &[u8]) -> Output {
+        offering.note_id(meta.id);
+        let id = offering.id();
         match meta.offer_switch() {
             Some(OfferSwitch::Enable) => {
-                self.enabled = true;
-                self.gesture = false;
-                self.drag = Drag::Idle;
-                self.machine_id = parse_machine_id(payload);
-                return Output::event(DndEvent::DragEnabled {
-                    machine_id: self.machine_id.clone(),
-                });
+                *self = DragSource::default();
+                let machine_id = parse_machine_id(payload);
+                offering.enable(machine_id.clone());
+                return Output::event(DndEvent::DragEnabled { machine_id });
             }
             Some(OfferSwitch::Disable) => {
-                self.gesture = false;
-                self.drag = Drag::Idle;
-                self.machine_id = None;
-                let disabled = std::mem::take(&mut self.enabled);
+                *self = DragSource::default();
+                let disabled = offering.disable();
                 return Output::default().with_events(disabled.then_some(DndEvent::DragDisabled));
             }
             None => {}
         }
         // 申し出。身振りの知らせ（`drag_gesture`）のあとの 1 回だけ受ける。
-        if !self.enabled || !std::mem::take(&mut self.gesture) || !matches!(self.drag, Drag::Idle) {
-            return self.drag_error_packet(None, DndError::Eperm);
+        if !offering.enabled()
+            || !std::mem::take(&mut self.gesture)
+            || !matches!(self.drag, Drag::Idle)
+        {
+            return drag_error_packet(id, None, DndError::Eperm);
         }
         let Some(operations) = meta.offered_operations() else {
-            return self.drag_error_packet(None, DndError::Einval);
+            return drag_error_packet(id, None, DndError::Einval);
         };
         let mimes = match parse_mimes(payload) {
             Ok(m) => m,
-            Err(e) => return self.drag_error_packet(None, e),
+            Err(e) => return drag_error_packet(id, None, e),
         };
         if mimes.is_empty() {
-            return self.drag_error_packet(None, DndError::Einval);
+            return drag_error_packet(id, None, DndError::Einval);
         }
         self.drag = Drag::Building(Builder {
             operations,
@@ -285,12 +289,12 @@ impl DragSource {
 
     /// `t=p`: 先に送るデータと画像。データは何度かに分けて来てよく、空のパケットが終わりの印
     /// （kitty の dnd kitten は、データのあとに空のパケットを別に送る）。送られた順につなげる。
-    fn present(&mut self, meta: &Meta, payload: &[u8], ended: bool) -> Output {
+    fn present(&mut self, id: u32, meta: &Meta, payload: &[u8], ended: bool) -> Output {
         let Drag::Building(b) = &mut self.drag else {
-            return self.drag_error_packet(None, DndError::Eperm);
+            return drag_error_packet(id, None, DndError::Eperm);
         };
         let Some(bytes) = packet::decode(payload) else {
-            return self.fail(DndError::Einval);
+            return self.fail(id, DndError::Einval);
         };
         let idx = meta.x.unwrap_or(0);
         let result = if idx >= 0 {
@@ -300,16 +304,17 @@ impl DragSource {
         };
         match result {
             Ok(()) => Output::default(),
-            Err(e) => self.fail(e),
+            Err(e) => self.fail(id, e),
         }
     }
 
-    fn drag_command(&mut self, meta: &Meta) -> Output {
+    fn drag_command(&mut self, offering: &DragOffering, meta: &Meta) -> Output {
+        let id = offering.id();
         let idx = meta.x.unwrap_or(0);
         match &mut self.drag {
             Drag::Building(b) if meta.starts_drag() => {
                 if !b.images.iter().all(Self::image_valid) {
-                    return self.fail(DndError::Einval);
+                    return self.fail(id, DndError::Einval);
                 }
                 let image = b.image.or(if b.images.is_empty() { None } else { Some(0) });
                 let offer = DragOffer {
@@ -318,7 +323,7 @@ impl DragSource {
                     data: std::mem::take(&mut b.data),
                     images: std::mem::take(&mut b.images),
                     image,
-                    machine_id: self.machine_id.clone(),
+                    machine_id: offering.machine_id().map(str::to_string),
                 };
                 self.drag = Drag::Starting {
                     mimes: offer.mimes.len(),
@@ -337,7 +342,7 @@ impl DragSource {
                 let index = u32::try_from(idx).ok().filter(|&i| (i as usize) < a.images);
                 Output::event(DndEvent::DragImage { index })
             }
-            Drag::Idle => self.drag_error_packet(None, DndError::Eperm),
+            Drag::Idle => drag_error_packet(id, None, DndError::Eperm),
             // 始まったあとの `t=P:x=-1`、答えを待つ間の画像の変更: 黙って捨てる。
             _ => Output::default(),
         }
@@ -345,14 +350,14 @@ impl DragSource {
 
     /// `t=e:y=idx`: 頼んだデータ。何度かに分けて来てよく、空のパケットが終わりの印。
     /// そろってから 1 つの [`DndEvent::DragData`] にする。`y` が無ければ 0。
-    fn drag_data(&mut self, meta: &Meta, payload: &[u8], ended: bool) -> Output {
+    fn drag_data(&mut self, id: u32, meta: &Meta, payload: &[u8], ended: bool) -> Output {
         let Drag::Active(a) = &mut self.drag else {
             // 始まる前の `t=e` は不正（仕様）。
-            return self.fail(DndError::Einval);
+            return self.fail(id, DndError::Einval);
         };
         let y = meta.y.unwrap_or(0);
         let Some(index) = u32::try_from(y).ok().filter(|&i| (i as usize) < a.mimes) else {
-            return self.drag_error_packet(Some(y), DndError::Einval);
+            return drag_error_packet(id, Some(y), DndError::Einval);
         };
         let Some(bytes) = packet::decode(payload) else {
             a.data.remove(&index);
@@ -364,7 +369,7 @@ impl DragSource {
         };
         a.buffered += bytes.len();
         if a.buffered > MAX_PRESENT_BYTES {
-            return self.fail(DndError::Efbig);
+            return self.fail(id, DndError::Efbig);
         }
         a.data.entry(index).or_default().extend_from_slice(&bytes);
         if !ended {
@@ -375,7 +380,7 @@ impl DragSource {
         Output::event(DndEvent::DragData { index, data })
     }
 
-    fn drag_error_from_client(&mut self, meta: &Meta, payload: &[u8]) -> Output {
+    fn drag_error_from_client(&mut self, id: u32, meta: &Meta, payload: &[u8]) -> Output {
         let (error, description) = parse_error(payload);
         match (&mut self.drag, meta.y) {
             (Drag::Idle, _) => Output::default(),
@@ -390,7 +395,7 @@ impl DragSource {
                         description,
                     })
                 } else {
-                    self.drag_error_packet(Some(y), DndError::Einval)
+                    drag_error_packet(id, Some(y), DndError::Einval)
                 }
             }
             (Drag::Building(_), _) => {
@@ -405,14 +410,14 @@ impl DragSource {
                 self.drag = Drag::Idle;
                 Output::event(DndEvent::DragAborted { error, description })
             }
-            (Drag::Starting { .. } | Drag::Active(_), Some(_)) => self.fail(DndError::Einval),
+            (Drag::Starting { .. } | Drag::Active(_), Some(_)) => self.fail(id, DndError::Einval),
         }
     }
 
     /// `t=k`: 遠くの機械へのドラッグの項目。`t=e` と同じく、空のパケットが終わりの印。
-    fn drag_entry(&mut self, meta: &Meta, payload: &[u8], ended: bool) -> Output {
+    fn drag_entry(&mut self, id: u32, meta: &Meta, payload: &[u8], ended: bool) -> Output {
         let Drag::Active(a) = &mut self.drag else {
-            return self.fail(DndError::Einval);
+            return self.fail(id, DndError::Einval);
         };
         let u = |n: Option<i32>| n.and_then(|n| u32::try_from(n).ok());
         let Some(index) = u(meta.x).filter(|&i| i >= 1) else {
@@ -427,11 +432,11 @@ impl DragSource {
             parent: u(meta.pixel_y).unwrap_or(0),
         };
         let Some(bytes) = packet::decode(payload) else {
-            return self.fail(DndError::Einval);
+            return self.fail(id, DndError::Einval);
         };
         a.buffered += bytes.len();
         if a.buffered > MAX_PRESENT_BYTES {
-            return self.fail(DndError::Efbig);
+            return self.fail(id, DndError::Efbig);
         }
         let slot = a
             .entries
@@ -451,25 +456,21 @@ impl DragSource {
 
     // ---- GUI から ----
 
-    pub(crate) fn enabled(&self) -> bool {
-        self.enabled
-    }
-
-    pub(crate) fn machine_id(&self) -> Option<&str> {
-        self.machine_id.as_deref()
-    }
-
     /// ドラッグの身振り（`t=o`）。申し出ていないとき・ドラッグの途中のとき・位置が負のときは `None`。
-    pub(crate) fn drag_gesture(&mut self, loc: DndLocation) -> Option<Outgoing<'static>> {
-        if !self.enabled || !matches!(self.drag, Drag::Idle) || loc.x < 0 || loc.y < 0 {
+    pub(crate) fn drag_gesture(
+        &mut self,
+        offering: &DragOffering,
+        loc: DndLocation,
+    ) -> Option<Outgoing<'static>> {
+        if !offering.enabled() || !matches!(self.drag, Drag::Idle) || loc.x < 0 || loc.y < 0 {
             return None;
         }
         self.gesture = true;
-        Some(send::drag_gesture(loc, self.id))
+        Some(send::drag_gesture(loc, offering.id()))
     }
 
     /// `DragStart` への答え（成功）。答えを待っていなければ `None`。
-    pub(crate) fn drag_started(&mut self) -> Option<Outgoing<'static>> {
+    pub(crate) fn drag_started(&mut self, offering: &DragOffering) -> Option<Outgoing<'static>> {
         let Drag::Starting { mimes, images } = self.drag else {
             return None;
         };
@@ -478,13 +479,14 @@ impl DragSource {
             images,
             ..ActiveDrag::default()
         });
-        Some(send::drag_started(self.id))
+        Some(send::drag_started(offering.id()))
     }
 
     /// `DragStart` への答え（失敗）、またはドラッグを止める。`t=E` を返して、ドラッグを捨てる。
     /// ドラッグが無ければ `None`。
     pub(crate) fn drag_error(
         &mut self,
+        offering: &DragOffering,
         e: DndError,
         description: &str,
     ) -> Option<Outgoing<'static>> {
@@ -494,7 +496,7 @@ impl DragSource {
         self.drag = Drag::Idle;
         Some(send::drag_error(
             None,
-            self.id,
+            offering.id(),
             e,
             clean_text(description, MAX_DESCRIPTION),
         ))
@@ -504,25 +506,41 @@ impl DragSource {
         matches!(self.drag, Drag::Active(_))
     }
 
-    pub(crate) fn drag_accepted(&mut self, index: u32) -> Option<Outgoing<'static>> {
-        self.drag_notice(DragNotice::Accepted(index))
+    pub(crate) fn drag_accepted(
+        &mut self,
+        offering: &DragOffering,
+        index: u32,
+    ) -> Option<Outgoing<'static>> {
+        self.drag_notice(offering, DragNotice::Accepted(index))
     }
 
-    pub(crate) fn drag_action(&mut self, op: Option<DndOperation>) -> Option<Outgoing<'static>> {
-        self.drag_notice(DragNotice::ActionChanged(op))
+    pub(crate) fn drag_action(
+        &mut self,
+        offering: &DragOffering,
+        op: Option<DndOperation>,
+    ) -> Option<Outgoing<'static>> {
+        self.drag_notice(offering, DragNotice::ActionChanged(op))
     }
 
-    pub(crate) fn drag_dropped(&mut self) -> Option<Outgoing<'static>> {
-        self.drag_notice(DragNotice::Dropped)
+    pub(crate) fn drag_dropped(&mut self, offering: &DragOffering) -> Option<Outgoing<'static>> {
+        self.drag_notice(offering, DragNotice::Dropped)
     }
 
-    pub(crate) fn drag_finished(&mut self, canceled: bool) -> Option<Outgoing<'static>> {
-        let notice = self.drag_notice(DragNotice::Finished { canceled })?;
+    pub(crate) fn drag_finished(
+        &mut self,
+        offering: &DragOffering,
+        canceled: bool,
+    ) -> Option<Outgoing<'static>> {
+        let notice = self.drag_notice(offering, DragNotice::Finished { canceled })?;
         self.drag = Drag::Idle;
         Some(notice)
     }
 
-    pub(crate) fn drag_data_request(&mut self, index: u32) -> Option<Outgoing<'static>> {
+    pub(crate) fn drag_data_request(
+        &mut self,
+        offering: &DragOffering,
+        index: u32,
+    ) -> Option<Outgoing<'static>> {
         let Drag::Active(a) = &self.drag else {
             return None;
         };
@@ -530,22 +548,30 @@ impl DragSource {
         if (index as usize) >= mimes {
             return None;
         }
-        self.drag_notice(DragNotice::DataRequest(index))
+        self.drag_notice(offering, DragNotice::DataRequest(index))
     }
 
     /// ドラッグの申し出の出来事（`t=e`）。ドラッグが始まっていなければ `None`。
-    fn drag_notice(&mut self, notice: DragNotice) -> Option<Outgoing<'static>> {
+    fn drag_notice(
+        &self,
+        offering: &DragOffering,
+        notice: DragNotice,
+    ) -> Option<Outgoing<'static>> {
         if !self.drag_active() {
             return None;
         }
-        Some(send::drag_notice(notice, self.id))
+        Some(send::drag_notice(notice, offering.id()))
     }
 
     /// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目を頼む。
-    pub(crate) fn drag_entry_request(&mut self, index: u32) -> Option<Outgoing<'static>> {
+    pub(crate) fn drag_entry_request(
+        &mut self,
+        offering: &DragOffering,
+        index: u32,
+    ) -> Option<Outgoing<'static>> {
         if !self.drag_active() || index == 0 {
             return None;
         }
-        Some(send::remote_request(index, self.id))
+        Some(send::remote_request(index, offering.id()))
     }
 }

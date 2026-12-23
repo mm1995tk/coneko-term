@@ -54,11 +54,15 @@
 //! - `packet`: 受け取ったパケット 1 つの読み取り（`packet::Command`・`packet::Meta`・データの頼み）と、
 //!   ペイロード（MIME の種類の並び・誤り・base64）の読み方。
 //! - `send`: PTY へ出すパケット（`Outgoing`）とその書き出し、上限を超えるデータの分け方。
-//! - `target`: ドロップを受ける側の状態と遷移（`target::DropTarget`）。
-//! - `source`: ドラッグを始める側の状態と遷移（`source::DragSource`）。
+//! - `target`: ドロップを受ける側のやり取りの途中の状態と遷移（`target::DropTarget`）。
+//! - `source`: ドラッグを始める側のやり取りの途中の状態と遷移（`source::DragSource`）。
+//!
+//! 取り消すまで続く状態（ドロップを受け付けているか・ドラッグを始められるか・機械の ID・`i`）は、端末の状態の
+//! `crate::terminal::drag_and_drop` が持つ。ここ（`apply` と `Dnd::answer`）は、それを引数で受け取り、2 つの側に
+//! それぞれの分を渡して、途中の状態と組み合わせる。途中の状態（`Dnd`）は入出力の係が持つ。
 //!
 //! 2 つの側は互いの状態を読まない。両側に関わる処理（分けて送られるデータが上限を超えたときのドラッグの
-//! 失敗と、リセット）は、ここが呼ぶ順を決める。状態は端末が持つ。呼ぶ側の働きかけ（[`crate::Terminal`] の
+//! 失敗と、リセット）は、ここが呼ぶ順を決める。呼ぶ側の働きかけ（[`crate::Terminal`] の
 //! `drop_*`・`drag_*`）は、端末が `Answer` にして `Dnd::answer` に渡し、返ったパケットを出口に入れる
 //! （`terminal/dispatch.rs`）。
 
@@ -79,9 +83,10 @@ pub use source::{DragImage, DragOffer};
 // `t` の値（`Meta::event_type`）と、`t=o` の `x` の値（`Meta::offer_switch`）。
 use terminal_control_functions::kitty::dnd::{EventType, OfferSwitch};
 
-pub(crate) use source::DragSource;
+use crate::terminal::drag_and_drop::DragAndDrop;
+use source::DragSource;
 use source::MAX_PRESENT_BYTES;
-pub(crate) use target::DropTarget;
+use target::DropTarget;
 
 /// 分けて送られるデータ 1 つの上限（base64 のまま、バイト）。
 const MAX_DATA_CHAIN: usize = MAX_PRESENT_BYTES / 3 * 4 + 1024;
@@ -540,14 +545,16 @@ impl Output {
     }
 }
 
-/// OSC 72 の状態。
+/// OSC 72 のやり取りの途中の状態。受け付け・申し出の続く状態は端末の状態が持ち（[`DragAndDrop`]）、
+/// 命令の処理（[`apply`]）と呼ぶ側の答え（[`Dnd::answer`]）に渡す。読むだけの API（`Terminal::drop_accepting`・
+/// `Terminal::drag_offers_enabled` など）は、端末の状態を直に読む。
 #[derive(Debug, Default)]
 pub(crate) struct Dnd {
     chain: Option<Chain>,
-    /// ドロップを受ける側。呼ぶ側の答えは [`Dnd::answer`] から渡す。読むだけの API（`Terminal::drop_accepting` など）は直に読む。
-    pub(crate) target: DropTarget,
-    /// ドラッグを始める側。呼ぶ側の答えは [`Dnd::answer`] から渡す。読むだけの API（`Terminal::drag_offers_enabled` など）は直に読む。
-    pub(crate) source: DragSource,
+    /// ドロップを受ける側（窓の上のドラッグとドロップの途中）。
+    target: DropTarget,
+    /// ドラッグを始める側（身振り・溜めている申し出・始まったドラッグ）。
+    source: DragSource,
 }
 
 // ---- 文字列（両側で使う）----
@@ -591,18 +598,18 @@ fn chain_cap(meta: &Meta) -> usize {
 }
 
 impl Dnd {
-    /// 全部捨てる（リセット）。受け付けていた・申し出ていたなら、それを知らせるイベントを返す。
-    /// イベントの順は、ドロップの途中なら `DropFinished`、受け付けていたら `DropDisabled`、
-    /// 申し出ていたら `DragDisabled`。
-    pub(crate) fn reset(&mut self) -> Vec<DndEvent> {
+    /// やり取りの途中を全部捨てる（リセット）。受け付けていた・申し出ていた（`lasting`）なら、それを知らせる
+    /// イベントを返す。イベントの順は、ドロップの途中なら `DropFinished`、受け付けていたら `DropDisabled`、
+    /// 申し出ていたら `DragDisabled`。続く状態は読むだけ（RIS で端末が初期に戻す。この後に戻すこと）。
+    pub(crate) fn reset(&mut self, lasting: &DragAndDrop) -> Vec<DndEvent> {
         self.chain = None;
-        let mut events: Vec<DndEvent> = self.target.reset().collect();
-        events.extend(self.source.reset());
+        let mut events: Vec<DndEvent> = self.target.reset(&lasting.drops).collect();
+        events.extend(self.source.reset(&lasting.drags));
         events
     }
 
     /// パケット 1 つを処理する。
-    fn packet(&mut self, packet: Packet<'_>) -> Output {
+    fn packet(&mut self, lasting: &mut DragAndDrop, packet: Packet<'_>) -> Output {
         let Packet { meta, payload } = packet;
         if meta.event_type() == Some(EventType::Query) {
             // 問い合わせは、分けて送られている途中でもよい。
@@ -615,7 +622,7 @@ impl Dnd {
                     self.chain = None;
                     if carries_data {
                         // データを運ぶ種類（`t=p`・`t=e`・`t=k`）はすべてドラッグ側。
-                        return self.source.fail(DndError::Efbig);
+                        return self.source.fail(lasting.drags.id(), DndError::Efbig);
                     }
                     return Output::default();
                 }
@@ -625,7 +632,7 @@ impl Dnd {
                 }
                 let chain = self.chain.take().expect("chain");
                 // 最後のパケットが空なら、データの終わりの印。
-                return self.process(&chain.meta, &chain.payload, payload.is_empty());
+                return self.process(lasting, &chain.meta, &chain.payload, payload.is_empty());
             }
             // 分けて送っている途中に別のパケットが来た: 仕様の違反。途中のものを捨てる。
             self.chain = None;
@@ -633,7 +640,7 @@ impl Dnd {
         if meta.more {
             if payload.len() > chain_cap(&meta) {
                 if meta.carries_data() {
-                    return self.source.fail(DndError::Efbig);
+                    return self.source.fail(lasting.drags.id(), DndError::Efbig);
                 }
                 return Output::default();
             }
@@ -643,19 +650,25 @@ impl Dnd {
             });
             return Output::default();
         }
-        self.process(&meta, payload, payload.is_empty())
+        self.process(lasting, &meta, payload, payload.is_empty())
     }
 
     /// そろったパケットを、`t` の種類で受ける側か始める側の 1 つだけに渡す。
     /// `ended`: 最後のパケットのペイロードが空だった（データの終わりの印）。
-    fn process(&mut self, meta: &Meta, payload: &[u8], ended: bool) -> Output {
+    fn process(
+        &mut self,
+        lasting: &mut DragAndDrop,
+        meta: &Meta,
+        payload: &[u8],
+        ended: bool,
+    ) -> Output {
         match meta.event_type() {
             Some(
                 EventType::AcceptDrops
                 | EventType::StopAcceptingDrops
                 | EventType::DropMove
                 | EventType::RequestData,
-            ) => self.target.process(meta, payload),
+            ) => self.target.process(&mut lasting.drops, meta, payload),
             Some(
                 EventType::Offer
                 | EventType::PresentData
@@ -663,7 +676,9 @@ impl Dnd {
                 | EventType::OfferEvent
                 | EventType::OfferError
                 | EventType::RemoteData,
-            ) => self.source.process(meta, payload, ended),
+            ) => self
+                .source
+                .process(&mut lasting.drags, meta, payload, ended),
             Some(EventType::Dropped | EventType::RequestError | EventType::Query) | None => {
                 Output::default()
             }
@@ -743,48 +758,56 @@ pub(crate) enum Answer<'a> {
 impl Dnd {
     /// 呼ぶ側の働きかけを、ドロップを受ける側かドラッグを始める側に渡し、PTY へ送るパケットを返す。送らないとき
     /// （受け付けていない・申し出ていないなど）は `None`。答えでイベントは出ない。
-    pub(crate) fn answer<'a>(&mut self, answer: Answer<'a>) -> Option<Outgoing<'a>> {
+    pub(crate) fn answer<'a>(
+        &mut self,
+        lasting: &DragAndDrop,
+        answer: Answer<'a>,
+    ) -> Option<Outgoing<'a>> {
         let (target, source) = (&mut self.target, &mut self.source);
+        let (drops, drags) = (&lasting.drops, &lasting.drags);
         match answer {
             Answer::DropMove {
                 location,
                 mimes,
                 allowed,
-            } => target.drop_move(location, mimes, allowed),
-            Answer::DropLeave => target.drop_leave(),
+            } => target.drop_move(drops, location, mimes, allowed),
+            Answer::DropLeave => target.drop_leave(drops),
             Answer::DropDrop {
                 location,
                 mimes,
                 allowed,
                 from_this_window,
-            } => target.drop_drop(location, mimes, allowed, from_this_window),
+            } => target.drop_drop(drops, location, mimes, allowed, from_this_window),
             Answer::DropData {
                 request,
                 form,
                 data,
-            } => target.drop_data_reply(request, form, data),
+            } => target.drop_data_reply(drops, request, form, data),
             Answer::DropError {
                 request,
                 error,
                 description,
-            } => target.drop_error_reply(request, error, description),
-            Answer::DragGesture(location) => source.drag_gesture(location),
-            Answer::DragStarted => source.drag_started(),
-            Answer::DragError { error, description } => source.drag_error(error, description),
-            Answer::DragAccepted(index) => source.drag_accepted(index),
-            Answer::DragAction(operation) => source.drag_action(operation),
-            Answer::DragDropped => source.drag_dropped(),
-            Answer::DragFinished(canceled) => source.drag_finished(canceled),
-            Answer::DragDataRequest(index) => source.drag_data_request(index),
-            Answer::DragEntryRequest(index) => source.drag_entry_request(index),
+            } => target.drop_error_reply(drops, request, error, description),
+            Answer::DragGesture(location) => source.drag_gesture(drags, location),
+            Answer::DragStarted => source.drag_started(drags),
+            Answer::DragError { error, description } => {
+                source.drag_error(drags, error, description)
+            }
+            Answer::DragAccepted(index) => source.drag_accepted(drags, index),
+            Answer::DragAction(operation) => source.drag_action(drags, operation),
+            Answer::DragDropped => source.drag_dropped(drags),
+            Answer::DragFinished(canceled) => source.drag_finished(drags, canceled),
+            Answer::DragDataRequest(index) => source.drag_data_request(drags, index),
+            Answer::DragEntryRequest(index) => source.drag_entry_request(drags, index),
         }
     }
 }
 
-/// OSC 72 を 1 つ処理し、PTY からの入力で出た返事（問い合わせの返事・断り）とイベントを返す。
-pub(crate) fn apply(dnd: &mut Dnd, command: Command<'_>) -> Output {
+/// OSC 72 を 1 つ処理し、PTY からの入力で出た返事（問い合わせの返事・断り）とイベントを返す。`dnd` はやり取りの
+/// 途中（入出力の係が持つ）、`lasting` は受け付け・申し出の続く状態（端末の状態が持つ）。
+pub(crate) fn apply(dnd: &mut Dnd, lasting: &mut DragAndDrop, command: Command<'_>) -> Output {
     match command.packet() {
-        Some(packet) => dnd.packet(packet),
+        Some(packet) => dnd.packet(lasting, packet),
         None => Output::default(),
     }
 }
@@ -851,15 +874,17 @@ mod tests {
     #[test]
     fn apply_returns_the_reply_and_the_events() {
         let mut dnd = Dnd::default();
-        let run =
-            |dnd: &mut Dnd, data: &[u8]| apply(dnd, from_osc(data, Terminator::St).expect("72"));
+        let mut lasting = DragAndDrop::default();
+        let run = |dnd: &mut Dnd, lasting: &mut DragAndDrop, data: &[u8]| {
+            apply(dnd, lasting, from_osc(data, Terminator::St).expect("72"))
+        };
         let written = |reply: &Outgoing<'_>| {
             let mut out = Vec::new();
             reply.write(&mut out);
             String::from_utf8(out).unwrap()
         };
 
-        let out = run(&mut dnd, b"72;t=a;text/plain");
+        let out = run(&mut dnd, &mut lasting, b"72;t=a;text/plain");
         assert_eq!(out.reply, None);
         assert_eq!(
             out.events,
@@ -868,7 +893,7 @@ mod tests {
             }]
         );
 
-        let out = run(&mut dnd, b"72;t=q:i=5");
+        let out = run(&mut dnd, &mut lasting, b"72;t=q:i=5");
         assert_eq!(
             out.reply.as_ref().map(written).as_deref(),
             Some("\x1b]72;t=q:i=5\x1b\\")
@@ -876,7 +901,7 @@ mod tests {
         assert!(out.events.is_empty());
 
         // ドロップの前のデータの頼みは、断りだけ。
-        let out = run(&mut dnd, b"72;t=r:x=1");
+        let out = run(&mut dnd, &mut lasting, b"72;t=r:x=1");
         assert_eq!(
             out.reply.as_ref().map(written).as_deref(),
             Some("\x1b]72;t=R:x=1;EPERM\x1b\\")
@@ -888,9 +913,9 @@ mod tests {
         let mimes = ["text/plain".to_string()];
         assert!(dnd
             .target
-            .drop_drop(loc, &mimes, DndOperations::default(), false)
+            .drop_drop(&lasting.drops, loc, &mimes, DndOperations::default(), false)
             .is_some());
-        let out = run(&mut dnd, b"72;t=A");
+        let out = run(&mut dnd, &mut lasting, b"72;t=A");
         assert_eq!(out.reply, None);
         assert_eq!(
             out.events,
@@ -899,7 +924,7 @@ mod tests {
                 DndEvent::DropDisabled
             ]
         );
-        assert!(dnd.reset().is_empty());
+        assert!(dnd.reset(&lasting).is_empty());
     }
 
     #[test]

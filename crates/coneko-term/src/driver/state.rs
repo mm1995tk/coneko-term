@@ -36,7 +36,8 @@ pub(super) struct State {
     pub(super) notifications: notification::Notifications,
     /// クリップボード（OSC 52・5522）: 組み立て中の書き込みと、答えを待つ読み取り。
     pub(super) clipboard: clipboard::Clipboard,
-    /// kitty の drag and drop protocol（OSC 72）: ドロップを受ける側とドラッグを始める側のやり取り。
+    /// kitty の drag and drop protocol（OSC 72）: ドロップを受ける側とドラッグを始める側のやり取りの途中
+    /// （受け付け・申し出の続く状態は terminal が持つ）。
     pub(super) dnd: dnd::Dnd,
 }
 
@@ -87,7 +88,8 @@ impl State {
         *graphics_upload = Default::default();
         notifications.clear();
         clipboard.clear();
-        let dnd = dnd.reset();
+        // drag and drop の知らせは、続く状態（端末の状態）を戻す前に読む。
+        let dnd = dnd.reset(&terminal.drag_and_drop);
         let program_status = terminal.full_reset();
         // リセットで出るのはイベントだけ（PTY へ出すものは無い）。プログラムの状態の記録の変化、drag and drop の順。
         push_program_status(outbox, program_status);

@@ -73,6 +73,7 @@ use crate::protocols::input::paste;
 use crate::protocols::modes;
 use crate::support::work;
 use crate::terminal;
+use crate::terminal::drag_and_drop::DragAndDrop;
 use crate::terminal::file_transfer::FileTransfer;
 
 /// OSC 133 の番号。
@@ -303,7 +304,12 @@ impl Handler for State {
             }
             Command::DragAndDrop(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    dnd_osc(&mut self.dnd, sink!(self), c);
+                    dnd_osc(
+                        &mut self.dnd,
+                        &mut self.terminal.drag_and_drop,
+                        sink!(self),
+                        c,
+                    );
                 }
             }
             Command::FileTransfer(c) => {
@@ -412,8 +418,13 @@ fn clipboard_osc(state: &mut Clipboard, mut sink: Sink<'_>, command: clipboard::
 
 /// OSC 72。出たイベントをイベントの列へ入れ、PTY からの入力で出た返事（問い合わせの返事・断り）は、
 /// 返答の残り枠を通す。
-fn dnd_osc(state: &mut Dnd, mut sink: Sink<'_>, command: dnd::Command<'_>) {
-    let dnd::Output { reply, events } = dnd::apply(state, command);
+fn dnd_osc(
+    state: &mut Dnd,
+    lasting: &mut DragAndDrop,
+    mut sink: Sink<'_>,
+    command: dnd::Command<'_>,
+) {
+    let dnd::Output { reply, events } = dnd::apply(state, lasting, command);
     push_dnd_events(sink.outbox, events);
     if let Some(reply) = reply {
         sink.reply_with(|out| reply.write(out));
@@ -631,7 +642,7 @@ impl Terminal {
                 Outcome::Nothing
             }
             Input::Dnd(answer) => {
-                let packet = state.dnd.answer(answer);
+                let packet = state.dnd.answer(&state.terminal.drag_and_drop, answer);
                 Outcome::Sent(send(&mut state.outbox, packet, |p, out| p.write(out)))
             }
             Input::FileTransfer(reply) => {

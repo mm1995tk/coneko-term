@@ -548,18 +548,18 @@ impl Terminal {
     /// プログラムがドロップを受け付けると言っているか（`t=a` のあと、`t=A` の前）。
     /// 偽の間、`drop_*` は何もしない。
     pub fn drop_accepting(&self) -> bool {
-        self.state.dnd.target.accepting()
+        self.state.terminal.drag_and_drop.drops.accepting()
     }
 
     /// プログラムが受け付けると言った MIME の種類（`t=a` のペイロード。空でもよい）。
     pub fn drop_accepted_mimes(&self) -> &[String] {
-        self.state.dnd.target.mimes()
+        self.state.terminal.drag_and_drop.drops.mimes()
     }
 
     /// プログラムが `t=a:x=1` で渡した機械の ID。GUI は、自分の機械の ID と比べて、別の機械なら
     /// [`DropForm::Mime`] の `remote` を真にする（知らない版の ID は別の機械として扱う）。
     pub fn drop_machine_id(&self) -> Option<&str> {
-        self.state.dnd.target.machine_id()
+        self.state.terminal.drag_and_drop.drops.machine_id()
     }
 
     /// ドラッグが窓の上を動いた。`mimes` はドラッグされているものの MIME の種類、`allowed` は
@@ -625,12 +625,12 @@ impl Terminal {
 
     /// プログラムがドラッグを始められると言っているか（`t=o:x=1` のあと、`t=o:x=2` の前）。
     pub fn drag_offers_enabled(&self) -> bool {
-        self.state.dnd.source.enabled()
+        self.state.terminal.drag_and_drop.drags.enabled()
     }
 
     /// プログラムが `t=o:x=1` で渡した機械の ID。
     pub fn drag_machine_id(&self) -> Option<&str> {
-        self.state.dnd.source.machine_id()
+        self.state.terminal.drag_and_drop.drags.machine_id()
     }
 
     /// ドラッグの身振りを見つけた。プログラムへ `t=o`（位置つき）を送り、続く申し出を 1 回だけ
