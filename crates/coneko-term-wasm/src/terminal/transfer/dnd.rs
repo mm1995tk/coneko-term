@@ -87,6 +87,7 @@ impl WasmTerminal {
     }
 
     /// ドロップされた。
+    #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn drop_drop(
         &mut self,
         x: i32,
@@ -108,6 +109,7 @@ impl WasmTerminal {
     /// ドロップのデータの頼み（`dnd_ints` の並びの `request_kind`・`a`・`b`）にデータで答える。
     /// `form` は 0 が MIME の種類のデータ（`flag` が遠くの機械か）、1 がファイル、2 がシンボリックリンク、
     /// 3 がディレクトリ（`handle` がその handle）。
+    #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn drop_data_reply(
         &mut self,
         request_kind: u8,

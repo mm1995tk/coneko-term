@@ -49,6 +49,25 @@ let
     buildPhase = "true";
   };
 
+  # cargo clippy（全 crate・全 target。warn も止める）と cargo doc（doc の警告も止める）。
+  # lint の決まりはルートの Cargo.toml の [workspace.lints] に置く
+  cargoClippy = rustPlatform.buildRustPackage {
+    pname = "coneko-term-cargo-clippy";
+    inherit version;
+    src = rustSrc;
+    cargoLock.lockFile = ./Cargo.lock;
+    # 検査だけで出すものが無いので、cargo-auditable（依存の一覧をバイナリーに埋める）を使わない
+    auditable = false;
+    doCheck = false;
+    buildPhase = ''
+      runHook preBuild
+      cargo clippy --frozen --workspace --all-targets -- -D warnings
+      RUSTDOCFLAGS="-D warnings" cargo doc --frozen --no-deps
+      runHook postBuild
+    '';
+    installPhase = "touch $out";
+  };
+
   # scripts/ の node の検査を、Rust のワークスペースと一緒に置いて回す。
   # cargo metadata --no-deps だけを使い依存を解決しないので、依存の取り込み（cargoLock）は要らない
   nodeCheck =
@@ -163,6 +182,7 @@ in
   inherit
     wasm
     cargoTest
+    cargoClippy
     crateDeps
     publishCrates
     npm

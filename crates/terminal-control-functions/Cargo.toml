@@ -8,3 +8,6 @@ repository.workspace = true
 
 # 外部規格の値だけを置く。no_std で、ほかの crate に依存しない（開発用・ビルド用の依存も持たない）
 [dependencies]
+
+[lints]
+workspace = true

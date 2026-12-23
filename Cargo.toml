@@ -12,6 +12,11 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/mm1995tk/coneko-term"
 
+# lint はここにまとめて書き、各 crate は [lints] の workspace = true で使う。
+# CI（flake の clippy の検査）は `cargo clippy --workspace --all-targets -- -D warnings` で回すので、warn も PR を止める
+[workspace.lints.rust]
+missing_docs = "warn"
+
 # ワークスペースの crate どうしの依存は、ここにまとめて書く（各 crate は `<名前>.workspace = true` で参照する）。
 # 公開する crate は path の依存にも版の指定が要る。全部の crate を同じ版で出すので、[workspace.package] の版に完全一致で固定する。
 # 版は scripts/set-version.sh が [workspace.package] の version と一緒に書き換える（path = を持つ行だけ）。

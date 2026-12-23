@@ -17,7 +17,7 @@ impl WasmTerminal {
     /// `button`: 0 左、1 真ん中、2 右、3 押していない、4 戻る、5 進む、6 ホイール上、
     /// 7 ホイール下、8 ホイール左、9 ホイール右。`action`: 0 押した、1 離した、2 動かした。
     /// `mods`: ビット 0 が Shift、1 が Alt、2 が Ctrl。`col` と `row` は 0 始まり。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn report_mouse(
         &mut self,
         button: u8,
@@ -52,7 +52,7 @@ impl WasmTerminal {
     /// ホイールの操作を `count` 回分（行か列の数）送る（バイト列は `take_output` に出る）。引数は
     /// `report_mouse` と同じ（`action` は無い）。戻り値は `wheel_action` と同じ番号で、矢印キーにする場面で
     /// `count` が 0 なら 0。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn report_wheel(
         &mut self,
         button: u8,
@@ -85,7 +85,7 @@ fn mouse_button(button: u8) -> MouseButton {
 }
 
 /// `report_mouse`・`report_wheel` の引数から `MouseEvent` を作る。`mods` はビット 0 が Shift、1 が Alt、2 が Ctrl。
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // `report_mouse`・`report_wheel` の引数をそのまま受ける
 fn mouse_event(
     button: u8,
     action: MouseAction,
