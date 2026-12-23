@@ -45,7 +45,8 @@
 //! [`crate::protocols::mouse`]・[`crate::protocols::paste`]・[`crate::protocols::clipboard`]・[`crate::protocols::dnd`]・
 //! [`crate::protocols::file_transfer`]・[`crate::protocols::notification`]・[`crate::protocols::color`]・
 //! [`crate::protocols::shell`]・[`crate::protocols::graphics`]・[`crate::protocols::text`]・[`crate::protocols::modes`]・
-//! [`crate::protocols::report`]・[`crate::protocols::window`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、
+//! [`crate::protocols::report`]・[`crate::protocols::window`]・[`crate::protocols::multi_cursor`]・
+//! [`crate::protocols::editing`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書き、
 //! 自分の状態と実行を持ち、実行の結果（PTY へ返す返答、ホストへ知らせるもの、持ち越して書く字、端末にしてほしい
 //! カーソルの操作）を値で返す。それを出口に入れ、[`Event`] にするのは端末がする。依存の向きは `support` ← `vt`・`screen` ← 機能 ← 端末で、
 //! 機能は端末を使わない。このモジュールは公開しない（公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、
@@ -71,8 +72,6 @@
 //!   - `outbox.rs`: PTY への返事とイベントの出口、返事の予算。`pending.rs`: 書きかけ（REP・OSC 66 の字、
 //!     行送り）の持ち越し。
 //! - 端末の中だけの機能:
-//!   - `screen_ops/`: 画面操作（カーソル・消去・行の操作・タブ・矩形の領域への属性）。画面の状態
-//!     そのものを持つ [`crate::screen`] に、命令を当てる側。
 //!   - `serialize.rs`（子は `attrs`・`lines`・`buffer`・`images`）: 画面の書き出し（[`Terminal::serialize`]）。
 //! - テストのときだけ: `budget.rs`（子は `before_after`・`bench`）: 予算つきの書き込みの検査（1 回の仕事量の上限・
 //!   どう区切っても同じ結果になること）と、変更の前後の比較・重さの計測の道具。
@@ -85,7 +84,6 @@ mod dispatch;
 mod input;
 mod outbox;
 mod pending;
-mod screen_ops;
 mod serialize;
 mod state;
 

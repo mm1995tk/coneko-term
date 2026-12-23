@@ -313,7 +313,7 @@ function topModules(src) {
   return [...names].sort();
 }
 
-// src からの相対のパス（例: terminal/screen_ops/cursor.rs）から、モジュールの深さ（3）を出す
+// src からの相対のパス（例: protocols/editing/cursor.rs）から、モジュールの深さ（3）を出す
 function moduleDepth(rel) {
   const parts = rel.replace(/\.rs$/, "").split("/");
   if (parts[parts.length - 1] === "mod") parts.pop();

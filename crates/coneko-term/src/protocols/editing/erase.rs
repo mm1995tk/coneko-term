@@ -99,7 +99,7 @@ impl InLine {
 /// 私用の印も中間バイトも無いものだけを受ける（`CSI ? Ps J` の DECSED などは `None`）。値は最初の
 /// パラメーターの最初の値で、パラメーターが無ければ 0（ECH の数は、無いか 0 なら 1）。2 つ目以降のパラメーターとサブパラメーターは使わない。
 #[inline]
-pub(in crate::terminal) fn from_csi<'a>(
+pub(crate) fn from_csi<'a>(
     params: &'a Params,
     intermediates: &[u8],
     marker: Option<u8>,
@@ -119,12 +119,12 @@ pub(in crate::terminal) fn from_csi<'a>(
 }
 
 /// ECH（`CSI n X`）。
-pub(in crate::terminal) fn write_erase_characters(out: &mut Vec<u8>, n: u32) {
+pub(crate) fn write_erase_characters(out: &mut Vec<u8>, n: u32) {
     write_csi(out, ControlSequence::Ech.key(), [u64::from(n)]);
 }
 
 /// ED・EL・ECH。定義に無い値は何もしない。
-pub(in crate::terminal) fn erase(screen: &mut Screen, command: Command<'_>) {
+pub(super) fn erase(screen: &mut Screen, command: Command<'_>) {
     let erase = match command.function {
         Function::InPage(range) => match range {
             InPage::ToEnd => Erase::Below,
@@ -148,8 +148,8 @@ pub(in crate::terminal) fn erase(screen: &mut Screen, command: Command<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocols::editing::erase;
     use crate::terminal::decode::testing::{bytes, decode_all_splits, Ev};
-    use crate::terminal::screen_ops::erase;
 
     fn check(action: u8, groups: &[&[u32]], expected: Function) {
         let params = Params::from_groups(groups);

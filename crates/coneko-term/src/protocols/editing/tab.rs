@@ -51,10 +51,7 @@ impl Scope {
 
 /// ESC シーケンスをタブ位置の命令にする。HTS でなければ `None`。
 #[inline]
-pub(in crate::terminal) fn from_esc(
-    intermediates: &[u8],
-    final_byte: u8,
-) -> Option<Command<'static>> {
+pub(crate) fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command<'static>> {
     if !intermediates.is_empty() {
         return None;
     }
@@ -69,7 +66,7 @@ pub(in crate::terminal) fn from_esc(
 /// 私用の印も中間バイトも無いものだけを受ける。値は最初のパラメーターの最初の値で、パラメーターが無ければ 0。
 /// 2 つ目以降のパラメーターとサブパラメーターは使わない。
 #[inline]
-pub(in crate::terminal) fn from_csi<'a>(
+pub(crate) fn from_csi<'a>(
     params: &'a Params,
     intermediates: &[u8],
     marker: Option<u8>,
@@ -88,7 +85,7 @@ pub(in crate::terminal) fn from_csi<'a>(
 }
 
 /// TBC で、タブ位置を全部消す（`CSI 3 g`）。
-pub(in crate::terminal) fn write_clear_all_tabs(out: &mut Vec<u8>) {
+pub(crate) fn write_clear_all_tabs(out: &mut Vec<u8>) {
     write_csi(
         out,
         ControlSequence::Tbc.key(),
@@ -97,12 +94,12 @@ pub(in crate::terminal) fn write_clear_all_tabs(out: &mut Vec<u8>) {
 }
 
 /// HTS（`ESC H`）。いまの列をタブ位置にする。
-pub(in crate::terminal) fn write_tab_set(out: &mut Vec<u8>) {
+pub(crate) fn write_tab_set(out: &mut Vec<u8>) {
     out.extend_from_slice(&[u8::from(C0::Esc), C1::Hts.esc_final()]);
 }
 
 /// HTS・TBC。タブ位置は画面が持つ。
-pub(in crate::terminal) fn tab_stops(screen: &mut Screen, command: Command<'_>) {
+pub(super) fn tab_stops(screen: &mut Screen, command: Command<'_>) {
     match command {
         Command::Set => screen.set_tab_stop(),
         Command::Clear(clear) => match clear.scope {
@@ -116,8 +113,8 @@ pub(in crate::terminal) fn tab_stops(screen: &mut Screen, command: Command<'_>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocols::editing::tab;
     use crate::terminal::decode::testing::{bytes, decode_all_splits, ps, Ev, TabOp};
-    use crate::terminal::screen_ops::tab;
 
     #[test]
     fn tab_stop_commands() {

@@ -32,10 +32,10 @@
 //! # 例 2: 行の消去 `CSI K`
 //!
 //! `ESC`・`[`・`K` の各バイトを読む（各 1）→ `K` でパーサーが CSI を終え、読み取りの
-//! `erase::from_csi` が `Command::Erase`（行の消去・カーソルから行末）にする → [`Handler::command`] が
-//! `work::DISPATCH` を足し、画面だけを渡して [`erase::erase`] を呼ぶ → 画面の型（`Erase::LineRight`）に
-//! 読み替えて `Screen::erase` を呼ぶ → 画面が範囲と順序を決めて消す → 消したセルの分を画面が数え、書き込みの
-//! 繰り返しが回収する。
+//! `editing::erase::from_csi` が `Command::Erase`（行の消去・カーソルから行末）にする → [`Handler::command`] が
+//! `work::DISPATCH` を足し、画面とモードの値を渡して [`editing::apply`] を呼ぶ → 消去（`editing::erase`）が
+//! 画面の型（`Erase::LineRight`）に読み替えて `Screen::erase` を呼ぶ → 画面が範囲と順序を決めて消す → 消したセルの
+//! 分を画面が数え、書き込みの繰り返しが回収する。
 //!
 //! # アプリからの入力（`Terminal::input`）
 //!
@@ -48,12 +48,12 @@ use super::decode::{Command, Decoder, Handler, Raw};
 use super::input::Input;
 use super::outbox::Outbox;
 use super::pending::Pending;
-use super::screen_ops::{cursor, erase, lines, tab};
 use super::state::{self, forward_osc, push_dnd_events, push_program_status, sink, Sink, State};
 use super::{Event, Terminal};
 use crate::protocols::clipboard::{self, Clipboard};
 use crate::protocols::color::{self, stack::Syntax};
 use crate::protocols::dnd::{self, Dnd};
+use crate::protocols::editing::{self, cursor};
 use crate::protocols::file_transfer::{self, FileTransfer};
 use crate::protocols::graphics::{self, protocol as graphics_protocol};
 use crate::protocols::keyboard::{self, write_legacy, Key, KeyEncoding, KeyEvent, LegacyOptions};
@@ -93,27 +93,27 @@ impl Handler for State {
             }
             Command::Cursor(c) => {
                 self.charge(work::DISPATCH);
-                cursor::cursor(&mut self.screen, &mut self.charsets, &self.modes, c);
+                self.edit(editing::Command::Cursor(c));
             }
             Command::Index(c) => {
                 self.charge(work::DISPATCH);
-                lines::index(&mut self.screen, &self.modes, c);
+                self.edit(editing::Command::Index(c));
             }
             Command::Tab(c) => {
                 self.charge(work::DISPATCH);
-                tab::tab_stops(&mut self.screen, c);
+                self.edit(editing::Command::Tab(c));
             }
             Command::Edit(c) => {
                 self.charge(work::DISPATCH);
-                lines::edit(&mut self.screen, c);
+                self.edit(editing::Command::Edit(c));
             }
             Command::Scroll(c) => {
                 self.charge(work::DISPATCH);
-                lines::scroll(&mut self.screen, &self.modes, c);
+                self.edit(editing::Command::Scroll(c));
             }
             Command::Erase(c) => {
                 self.charge(work::DISPATCH);
-                erase::erase(&mut self.screen, c);
+                self.edit(editing::Command::Erase(c));
             }
             Command::Repeat(c) => {
                 self.charge(work::DISPATCH);
@@ -127,10 +127,10 @@ impl Handler for State {
             Command::Terminal(c) => {
                 self.charge(work::DISPATCH);
                 match c {
-                    state::Command::Bell => lines::bell(&mut self.outbox),
+                    state::Command::Bell => self.outbox.push_event(Event::Bell),
                     // RIS は全部の項目を初期化するので、`State` 全体を渡す
                     state::Command::FullReset => self.full_reset(),
-                    state::Command::AlignmentTest => lines::alignment_test(&mut self.screen),
+                    state::Command::AlignmentTest => self.edit(editing::Command::AlignmentTest),
                 }
             }
             Command::Report(c) => {
@@ -294,8 +294,27 @@ impl Handler for State {
 }
 
 impl State {
+    /// 画面の編集の命令（[`editing::apply`]）。モードは値にして渡し、カーソルの保存と復元を伝えられたら、
+    /// カーソルに付く文字集合も保存して戻す。
+    ///
+    /// 呼ぶ所ごとに展開させる。CR・LF・BS・HT と移動では出力が無いと決まるので、出力の `match` は消える。
+    #[inline(always)]
+    fn edit(&mut self, command: editing::Command<'_>) {
+        let modes = editing::Modes {
+            origin: self.modes.origin,
+            reverse_wraparound: self.modes.reverse_wraparound,
+            linefeed_newline: self.modes.linefeed_newline,
+        };
+        match editing::apply(&mut self.screen, modes, command) {
+            None => {}
+            Some(editing::Output::CursorSaved) => self.charsets.save(),
+            Some(editing::Output::CursorRestored) => self.charsets.restore(),
+        }
+    }
+
     /// SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM。モードの切り替えは、並べたモードの順に、
-    /// モード（[`modes::Switch::step`]）が返したカーソルの操作と交互に進める（カーソルの保存は文字集合も保存する）。
+    /// モード（[`modes::Switch::step`]）が返したカーソルの操作と交互に進める。カーソルの保存と復元は、DECSC・DECRC と
+    /// 同じに編集（[`editing`]）に当てる（文字集合も保存して戻す）。
     fn switch_modes(&mut self, command: modes::Command<'_>) {
         let mut switch = modes::apply(
             &mut self.modes,
@@ -305,10 +324,10 @@ impl State {
         );
         while let Some(out) = switch.step(&mut self.modes, &mut self.screen) {
             match out {
-                ModeOutput::Home => cursor::home_cursor(&mut self.screen, &self.modes),
-                ModeOutput::Save => cursor::save_cursor(&mut self.screen, &mut self.charsets),
+                ModeOutput::Home => cursor::home_cursor(&mut self.screen, self.modes.origin),
+                ModeOutput::Save => self.edit(editing::Command::Cursor(cursor::Command::Save)),
                 ModeOutput::Restore => {
-                    cursor::restore_cursor(&mut self.screen, &mut self.charsets, &self.modes)
+                    self.edit(editing::Command::Cursor(cursor::Command::Restore))
                 }
             }
         }

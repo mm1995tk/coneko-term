@@ -2,9 +2,9 @@
 //! （折り返し待ちを含む）を書く。
 
 use super::{num, Out};
+use crate::protocols::editing::{cursor, erase, lines, tab};
 use crate::screen::{Attrs, Content};
 use crate::screen::{Buffer, Line};
-use crate::terminal::screen_ops::{cursor, erase, lines, tab};
 
 impl Out {
     /// 1 枚分の画面を書く。`scrollback` が真なら、新しいほうから `max_scrollback` 行の scrollback も。
