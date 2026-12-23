@@ -2,10 +2,6 @@ import { WasmSelection, WasmTerminal } from "./wasm/coneko_term_wasm.js";
 import { getMemory } from "./memory.js";
 import { encodeKeyWith, type KeyEncoding, type KeyEvent } from "./key-event.js";
 import {
-  type SelectionKind,
-  type SelectionRange,
-} from "./selection.js";
-import {
   CompositionHelper,
   HostMoveWatcher,
   KeyHandler,
@@ -72,77 +68,55 @@ import {
   type ProgramStatus,
   type ProgramStatusChange,
 } from "./terminal/program-status.js";
+import {
+  clampCell,
+  clampedRightHalf,
+  hoverOf,
+  modifierBits,
+  pixelOf,
+  pressOf,
+  releasedWithoutUp,
+  urlPressOf,
+  wheelButton,
+  type Hover,
+  type MouseInput,
+  type Press,
+  type WheelInput,
+} from "./terminal/mouse.js";
+import {
+  cellIndex,
+  cellSide,
+  clickKind,
+  DEFAULT_SELECTION,
+  parseSelectionColor,
+  SELECTION_KIND,
+  selectionChanged,
+  selectionMark,
+  selectionRangeOf,
+  selectionSpanOf,
+  type SelectionMark,
+  type SelectionRange,
+} from "./terminal/selection.js";
 import { readUrls, type UrlClick, type VisibleUrl } from "./terminal/urls.js";
+import {
+  followScrollback,
+  resizedViewport,
+  scrollTo,
+  visibleOffset,
+  wheelAxis,
+  wheelSteps,
+  WHEEL_IDLE,
+  WHEEL_NONE,
+  WHEEL_SCROLLBACK,
+  type Viewport,
+  type Wheel,
+} from "./terminal/viewport.js";
 
 /** セル 1 つが使う `u32` の数。`RowView.cells` の並びは README を参照。 */
 export const CELL_STRIDE = 7;
 
 /** セルの字（並びの 0 番目）にこのビットが立っていたら、残りのビットが `RowView.cluster` の番号。 */
 export const CLUSTER_FLAG = 0x8000_0000;
-
-/** `Terminal.handleMouse` に渡すポインターのイベント。 */
-export interface MouseInput {
-  /** 押した、離した、動かした、窓から出た（`leave`。kitty の拡張）。 */
-  type: "down" | "up" | "move" | "leave";
-  /** DOM の `MouseEvent.button` と同じ（0 左、1 真ん中、2 右、3 戻る、4 進む）。`down` だけが使う。 */
-  button: number;
-  /** 見えている画面の列（0 始まり）。範囲の外は端に寄せる。 */
-  col: number;
-  /** 見えている画面の行（0 始まり）。範囲の外は端に寄せる。 */
-  row: number;
-  /** 画面の左端からの CSS ピクセル（`CSI ? 1016 h` のときだけ使う）。 */
-  x?: number;
-  /**
-   * `col` のセルの右半分にいるか。あれば、ドラッグで選ぶ範囲の端をセルの境目で決める
-   * （左半分から右半分へ動かせば、その 1 字を選ぶ）。無ければ、押したセルから今のセルまでを
-   * 両端を含めて選ぶ（同じセルの中では選ばない）。
-   */
-  rightHalf?: boolean;
-  /** 画面の上端からの CSS ピクセル（`CSI ? 1016 h` のときだけ使う）。 */
-  y?: number;
-  /** Shift を押している。 */
-  shiftKey?: boolean;
-  /** Alt（Option）を押している。 */
-  altKey?: boolean;
-  /** Ctrl を押している。 */
-  ctrlKey?: boolean;
-  /** cmd（macOS）/ Windows キーを押している。`onUrlClick` に伝わるだけで、PTY への報告には使わない。 */
-  metaKey?: boolean;
-  /** 連続して押した回数（DOM の `MouseEvent.detail`）。1 は範囲、2 は単語、3 は行。`down` だけが使う。 */
-  clickCount?: number;
-  /**
-   * 今押しているボタン（DOM の `MouseEvent.buttons`）。`move` だけが使う。
-   * あれば、押したボタンがもう離れている `move` を、離した（`up`）として扱う。
-   * 右クリックのメニューなどが離したイベントを取ったとき、押したままの扱いが残らないようにするため。
-   */
-  buttons?: number;
-}
-
-/** `Terminal.handleWheel` に渡すホイールのイベント。 */
-export interface WheelInput {
-  /** 縦の量（DOM の `WheelEvent.deltaY`）。負が上。 */
-  deltaY: number;
-  /** 横の量（DOM の `WheelEvent.deltaX`）。負が左。無ければ 0。マウスの報告が有効なときだけ使う。 */
-  deltaX?: number;
-  /** イベントの時刻（ミリ秒。DOM の `WheelEvent.timeStamp`）。一続きの動きの区切りに使う（無ければ `performance.now()`）。 */
-  time?: number;
-  /** 0 がピクセル、1 が行、2 がページ（DOM の `WheelEvent.deltaMode`）。 */
-  deltaMode?: number;
-  /** 見えている画面の列（0 始まり）。報告が有効なときだけ使う（無ければ 0）。 */
-  col?: number;
-  /** 見えている画面の行（0 始まり）。報告が有効なときだけ使う（無ければ 0）。 */
-  row?: number;
-  /** 画面の左端からの CSS ピクセル（`CSI ? 1016 h` の報告だけが使う）。 */
-  x?: number;
-  /** 画面の上端からの CSS ピクセル（`CSI ? 1016 h` の報告だけが使う）。 */
-  y?: number;
-  /** Shift を押している。押していると縦に動かさない。 */
-  shiftKey?: boolean;
-  /** Alt（Option）を押している。 */
-  altKey?: boolean;
-  /** Ctrl を押している。 */
-  ctrlKey?: boolean;
-}
 
 /** 後始末ができるもの。 */
 export interface Disposable {
@@ -276,44 +250,8 @@ export interface SizedInfo {
   readonly horizontal: number;
 }
 
-/** ホイールのイベントがこれだけ（ミリ秒）空いたら、一続きの動きが終わったとみなす。 */
-const WHEEL_GESTURE_GAP_MS = 150;
-/** 反対の軸の量が今の軸の量のこの倍より大きいイベントを、「反対の軸がはっきり大きい」とみなす。 */
-const WHEEL_SWITCH_RATIO = 2;
-/** 「反対の軸がはっきり大きい」イベントがこの回数続けて来たら、軸を切り替える。 */
-const WHEEL_SWITCH_COUNT = 3;
-/** `wheel_action`・`report_wheel`（Rust 本体の `WheelAction`）の番号: 端末もホストも扱わない。 */
-const WHEEL_NONE = 0;
-/** 同じく: 履歴の表示位置をホストが動かす（主画面で、マウスの報告が無効な縦の操作）。 */
-const WHEEL_SCROLLBACK = 3;
 const DEFAULT_FONT_FAMILY = "monospace";
 const DEFAULT_FONT_SIZE = 15;
-
-/** xterm.js 6.0.0 の選択範囲の既定の色（白の 30%）。 */
-const DEFAULT_SELECTION = "#ffffff4d";
-
-/** 選択の単位の番号（`WasmSelection.start` の `kind`）。 */
-const SELECTION_KIND: Record<SelectionKind, number> = { cell: 0, word: 1, line: 2 };
-
-/** セルの左右どちらの半分か（`WasmSelection` の `side`。0 は指定なし）。 */
-function cellSide(rightHalf: boolean | undefined): number {
-  return rightHalf === undefined ? 0 : rightHalf ? 2 : 1;
-}
-
-/** 行・列の番号を、WASM に渡せる 0 以上の整数にする（上限は Rust の側で画面に合わせる）。 */
-function cellIndex(n: number): number {
-  return Math.max(0, Math.min(0xffff_ffff, Math.trunc(n))) || 0;
-}
-
-function parseSelectionColor(value: string): string {
-  const v = value.trim();
-  if (!/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) {
-    throw new Error(
-      `coneko-term: unsupported selectionBackground "${value}" (use #rgb, #rgba, #rrggbb or #rrggbbaa)`,
-    );
-  }
-  return v;
-}
 
 /**
  * コアを 1 回呼ぶときの仕事量の予算（`write_budgeted`）。仕事量は、読んだバイト数ではなく、動かした
@@ -350,8 +288,8 @@ export class Terminal {
   private scrollbar?: Scrollbar;
   private focused = false;
   /** 画面の一番下から何行さかのぼって見ているか。0 なら一番下。 */
-  private viewOffset = 0;
-  private lastScrollback = 0;
+  /** 主画面の表示位置。 */
+  private viewport: Viewport = { offset: 0, scrollback: 0 };
   private scrollListeners = new Set<(viewportY: number) => void>();
   private cellSizeListeners = new Set<(size: CellSize) => void>();
   private wasm: WasmTerminal;
@@ -371,21 +309,14 @@ export class Terminal {
   /** 同じ URL がかかる行（通し番号）。 */
   private hoverUnderlineRows: number[] = [];
   private urlClickListeners = new Set<(e: UrlClick) => void>();
-  /** 押した位置が URL の上なら、その URL と修飾キー。離したのが同じセルなら、クリックとして知らせる。 */
-  private urlDown?: { col: number; row: number; click: UrlClick };
   /** マウスが最後にいた位置と、そのときの cmd・Shift。cmd を押して URL の上にいる間、ポインターを指の形にするのに使う。 */
-  private hoverAt?: { col: number; row: number; meta: boolean; shift: boolean };
-  private lastSelectionKey = "";
-  private lastTrimmed = 0;
+  private hoverAt?: Hover;
+  /** 前に聞き手に知らせた選択。 */
+  private lastSelection: SelectionMark = selectionMark(undefined, 0);
   /** 押してから離すまで、マウスのイベントを受け持つもの。 */
-  private mouseOwner?: "report" | "select";
-  private reportButton = 0;
-  /** 押しているボタン（DOM の `MouseEvent.button`）。`mouseOwner` があるときだけ意味を持つ。 */
-  private heldButton = 0;
-  private wheelPartial = 0;
-  private wheelPartialX = 0;
-  /** 今の一続きの動きが決めた軸と、最後のイベントの時刻と、反対の軸がはっきり大きいイベントが続けて来た回数（軸の切り替えに使う）。 */
-  private wheelGesture?: { axis: "x" | "y"; last: number; otherAxisStreak: number };
+  private press?: Press;
+  /** ホイールの一続きの動きと端数。 */
+  private wheel: Wheel = WHEEL_IDLE;
 
   /** `dispose` のあとに触ると、分かりやすい例外にする。 */
   private get core(): WasmTerminal {
@@ -436,7 +367,10 @@ export class Terminal {
     if (options.wordSeparator !== undefined) {
       this.selection.set_word_separators(options.wordSeparator);
     }
-    this.lastTrimmed = this.core.scrollback_trimmed();
+    this.lastSelection = selectionMark(
+      undefined,
+      this.core.scrollback_trimmed(),
+    );
   }
 
   private applyTheme(theme: Theme): void {
@@ -1276,8 +1210,7 @@ export class Terminal {
     // 初期状態に戻したことは、画面の大きさや種類からは分からないので、ここで消す
     this.selection.clear();
     this.syncSelection();
-    this.viewOffset = 0;
-    this.lastScrollback = this.core.scrollback_len();
+    this.viewport = { offset: 0, scrollback: this.core.scrollback_len() };
     this.afterChange();
   }
 
@@ -1288,8 +1221,7 @@ export class Terminal {
     // `Selection::sync` は大きさが変わったときだけ消すので、ここは自分で消す）
     this.selection.clear();
     this.syncSelection();
-    this.lastScrollback = this.core.scrollback_len();
-    this.viewOffset = Math.min(this.viewOffset, this.lastScrollback);
+    this.viewport = resizedViewport(this.viewport, this.core.scrollback_len());
     this.renderer?.resize();
     this.afterChange();
   }
@@ -1656,7 +1588,7 @@ export class Terminal {
 
   /** 実際に使う、さかのぼっている行数。代替画面では常に 0。 */
   get viewportOffset(): number {
-    return this.core.is_alt_screen() ? 0 : this.viewOffset;
+    return visibleOffset(this.viewport, this.core.is_alt_screen());
   }
 
   /** 一番上に見えている行の番号。0 がスクロールバックの一番古い行で、一番下を見ているときは `scrollbackLength`。 */
@@ -1671,7 +1603,7 @@ export class Terminal {
 
   /** `n` 行ぶん動かす。負の数で上（古い方）、正の数で下。 */
   scrollLines(n: number): void {
-    this.setViewOffset(this.viewOffset - Math.trunc(n));
+    this.setViewOffset(this.viewport.offset - Math.trunc(n));
   }
 
   /** 一番上に見える行を `line`（0 がスクロールバックの一番古い行）にする。 */
@@ -1697,7 +1629,7 @@ export class Terminal {
   private setViewOffset(offset: number): void {
     if (this.disposed) return;
     const before = this.viewportY;
-    this.viewOffset = Math.max(0, Math.min(offset, this.scrollbackLength));
+    this.viewport = scrollTo(this.viewport, offset, this.scrollbackLength);
     if (this.viewportY === before) return;
     this.renderer?.invalidate();
     this.afterChange();
@@ -1706,11 +1638,7 @@ export class Terminal {
 
   /** 書き込みでスクロールバックが増えたとき、さかのぼって見ているなら同じ内容を見続ける。 */
   private syncViewport(): void {
-    const len = this.core.scrollback_len();
-    const grown = len - this.lastScrollback;
-    this.lastScrollback = len;
-    if (this.viewOffset > 0 && grown > 0) this.viewOffset += grown;
-    this.viewOffset = Math.min(this.viewOffset, len);
+    this.viewport = followScrollback(this.viewport, this.core.scrollback_len());
   }
 
   /** 画面の更新のたびにレイアウトを確定させないよう、`textarea` の位置を見るのは描画のフレームに 1 回にする。 */
@@ -1762,7 +1690,7 @@ export class Terminal {
    */
   get hoveringUrl(): boolean {
     const h = this.hoverAt;
-    if (!h || !h.meta || this.mouseOwner) return false;
+    if (!h || !h.meta || this.press) return false;
     if (this.core.mouse_reporting() && !h.shift) return false;
     return this.urlAt(h.col, h.row) !== undefined;
   }
@@ -1947,12 +1875,7 @@ export class Terminal {
    * （代替画面では画面の 0 行目が 0）。選択が無ければ `undefined`。
    */
   getSelectionRange(): SelectionRange | undefined {
-    const r = this.selection.range(this.core);
-    if (r.length < 4) return undefined;
-    return {
-      start: { row: r[0], col: r[1] },
-      end: { row: r[2], col: r[3] },
-    };
+    return selectionRangeOf(this.selection.range(this.core));
   }
 
   /**
@@ -1993,25 +1916,19 @@ export class Terminal {
     const trimmed = this.core.scrollback_trimmed();
     // 主画面と代替画面は別の行の並びなので、切り替わっていたら選択は消える
     this.selection.sync(this.core);
-    const moved = trimmed !== this.lastTrimmed;
-    this.lastTrimmed = trimmed;
-    const r = this.getSelectionRange();
-    const key = r
-      ? `${r.start.row}:${r.start.col}-${r.end.row}:${r.end.col}`
-      : "";
-    if (key === this.lastSelectionKey && !(moved && r)) return;
-    this.lastSelectionKey = key;
+    const mark = selectionMark(this.getSelectionRange(), trimmed);
+    const changed = selectionChanged(this.lastSelection, mark);
+    this.lastSelection = mark;
+    if (!changed) return;
     this.renderer?.invalidate();
     for (const l of [...this.selectionListeners]) this.guard(l);
   }
 
   /** 表示位置を考えた、いま見えている `y` 行目の選択範囲 `[開始の列, 終わりの列)`（描画が使う）。 */
   selectionSpan(y: number): [number, number] | undefined {
-    const span = this.selection.columns_in_row(
-      this.core,
-      cellIndex(this.viewportY + y),
+    return selectionSpanOf(
+      this.selection.columns_in_row(this.core, cellIndex(this.viewportY + y)),
     );
-    return span.length < 2 ? undefined : [span[0], span[1]];
   }
 
   // ---- URL
@@ -2050,7 +1967,7 @@ export class Terminal {
    */
   private hoveredUrl(): VisibleUrl | undefined {
     const h = this.hoverAt;
-    if (!h || this.mouseOwner) return undefined;
+    if (!h || this.press) return undefined;
     if (this.core.mouse_reporting() && !h.shift) return undefined;
     return this.foundUrlAt(h.col, h.row);
   }
@@ -2112,15 +2029,7 @@ export class Terminal {
    */
   handleMouse(ev: MouseInput): boolean {
     if (this.disposed) return false;
-    this.hoverAt =
-      ev.type === "leave"
-        ? undefined
-        : {
-            col: clamp(Math.trunc(ev.col), 0, this.cols - 1),
-            row: clamp(Math.trunc(ev.row), 0, this.rows - 1),
-            meta: ev.metaKey === true,
-            shift: ev.shiftKey === true,
-          };
+    this.hoverAt = hoverOf(ev, this.cols, this.rows);
     try {
       return this.dispatchMouse(ev);
     } finally {
@@ -2130,17 +2039,9 @@ export class Terminal {
   }
 
   private dispatchMouse(ev: MouseInput): boolean {
-    const col = clamp(Math.trunc(ev.col), 0, this.cols - 1);
-    const row = clamp(Math.trunc(ev.row), 0, this.rows - 1);
-    // 列を端に寄せたときは、左の外は左半分、右の外は右半分
-    const rightHalf =
-      ev.rightHalf === undefined
-        ? undefined
-        : ev.col < 0
-          ? false
-          : ev.col > this.cols - 1
-            ? true
-            : ev.rightHalf;
+    const col = clampCell(ev.col, this.cols);
+    const row = clampCell(ev.row, this.rows);
+    const rightHalf = clampedRightHalf(ev, this.cols);
     const shift = ev.shiftKey === true;
     const report = (button: number, action: number): boolean =>
       this.core.report_mouse(
@@ -2148,41 +2049,26 @@ export class Terminal {
         action,
         col,
         row,
-        Math.max(0, Math.floor(ev.x ?? 0)),
-        Math.max(0, Math.floor(ev.y ?? 0)),
-        (shift ? 1 : 0) | (ev.altKey ? 2 : 0) | (ev.ctrlKey ? 4 : 0),
+        pixelOf(ev.x),
+        pixelOf(ev.y),
+        modifierBits(shift, ev),
       );
     const flushReport = (sent: boolean) => {
       if (sent) this.flush();
     };
 
     if (ev.type === "down") {
-      if (this.mouseOwner) return true;
-      if (this.core.mouse_reporting() && !shift) {
-        const button = domButton(ev.button);
-        this.mouseOwner = "report";
-        this.reportButton = button;
-        this.heldButton = ev.button;
-        flushReport(report(button, 0));
+      if (this.press) return true;
+      const press = pressOf(ev, this.core.mouse_reporting());
+      if (!press) return false;
+      this.press = press;
+      if (press.owner === "report") {
+        flushReport(report(press.button, 0));
         return true;
       }
-      if (ev.button !== 0) return false;
-      this.mouseOwner = "select";
-      this.heldButton = 0;
-      this.urlDown = undefined;
       const url = (ev.clickCount ?? 1) > 1 ? undefined : this.urlAt(col, row);
       if (url !== undefined) {
-        this.urlDown = {
-          col,
-          row,
-          click: {
-            url,
-            shiftKey: shift,
-            altKey: ev.altKey === true,
-            ctrlKey: ev.ctrlKey === true,
-            metaKey: ev.metaKey === true,
-          },
-        };
+        this.press = { owner: "select", url: urlPressOf(col, row, url, ev) };
       }
       const atRow = cellIndex(this.viewportY + row);
       const atCol = cellIndex(col);
@@ -2190,11 +2076,9 @@ export class Terminal {
       if (shift && this.hasSelection()) {
         this.selection.extend_to(this.core, atRow, atCol, side);
       } else {
-        const n = ((Math.max(1, ev.clickCount ?? 1) - 1) % 3) + 1;
-        const kind: SelectionKind = n === 1 ? "cell" : n === 2 ? "word" : "line";
         this.selection.start(
           this.core,
-          SELECTION_KIND[kind],
+          SELECTION_KIND[clickKind(ev.clickCount)],
           atRow,
           atCol,
           side,
@@ -2206,26 +2090,23 @@ export class Terminal {
 
     if (ev.type === "leave") {
       // 押している間は、窓の外へ出てもボタンの報告が続くので、出たことは報告しない
-      if (!this.mouseOwner) flushReport(this.core.report_mouse_leave());
+      if (!this.press) flushReport(this.core.report_mouse_leave());
       return false;
     }
 
     if (ev.type === "move") {
+      const press = this.press;
       // 離したイベントが届かなかった（右クリックのメニューが取った、など）。ここで離したことにする。
       // URL を押していても、離した所はわからないので開かない
-      if (
-        this.mouseOwner &&
-        ev.buttons !== undefined &&
-        (ev.buttons & buttonBit(this.heldButton)) === 0
-      ) {
-        this.urlDown = undefined;
+      if (press && releasedWithoutUp(press, ev)) {
+        if (press.owner === "select") this.press = { owner: "select" };
         return this.dispatchMouse({ ...ev, type: "up" });
       }
-      if (this.mouseOwner === "report") {
-        flushReport(report(this.reportButton, 2));
+      if (press?.owner === "report") {
+        flushReport(report(press.button, 2));
         return true;
       }
-      if (this.mouseOwner === "select") {
+      if (press?.owner === "select") {
         this.selection.extend(
           this.core,
           cellIndex(this.viewportY + row),
@@ -2233,7 +2114,7 @@ export class Terminal {
           cellSide(rightHalf),
         );
         // ドラッグで選んだら URL のクリックではない（同じセルの中で 1 字を選んだときも）
-        if (this.hasSelection()) this.urlDown = undefined;
+        if (this.hasSelection()) this.press = { owner: "select" };
         this.syncSelection();
         return true;
       }
@@ -2245,14 +2126,15 @@ export class Terminal {
     }
 
     // up
-    const owner = this.mouseOwner;
-    if (!owner) return false;
-    this.mouseOwner = undefined;
-    if (owner === "report") flushReport(report(this.reportButton, 1));
-    const down = this.urlDown;
-    this.urlDown = undefined;
+    const press = this.press;
+    if (!press) return false;
+    this.press = undefined;
+    if (press.owner === "report") {
+      flushReport(report(press.button, 1));
+      return true;
+    }
+    const down = press.url;
     if (
-      owner === "select" &&
       down &&
       down.col === col &&
       down.row === row &&
@@ -2290,9 +2172,16 @@ export class Terminal {
     if (this.disposed) return false;
     const dx = ev.deltaX ?? 0;
     if (ev.deltaY === 0 && dx === 0) return false;
-    const axis = this.wheelAxis(dx, ev.deltaY, ev.time ?? performance.now());
+    const wheel = wheelAxis(
+      this.wheel,
+      dx,
+      ev.deltaY,
+      ev.time ?? performance.now(),
+    );
+    this.wheel = wheel;
+    const axis = wheel.gesture.axis;
     if (axis === "y" && ev.deltaY === 0) return false;
-    const button = axis === "x" ? (dx < 0 ? 8 : 9) : ev.deltaY < 0 ? 6 : 7;
+    const button = wheelButton(axis, dx, ev.deltaY);
     // 行（列）の数を数える前に扱いを聞く。扱わない操作で端数を持ち越さないため。
     const action = this.core.wheel_action(button, ev.shiftKey === true);
     if (action === WHEEL_NONE) return false;
@@ -2304,77 +2193,46 @@ export class Terminal {
     }
     // 報告は Shift つきでもするので、Shift は数に影響させない。
     const n = Math.abs(axis === "x" ? this.wheelCols(ev, dx) : this.wheelLines(ev));
-    const col = clamp(Math.trunc(ev.col ?? 0), 0, this.cols - 1);
-    const row = clamp(Math.trunc(ev.row ?? 0), 0, this.rows - 1);
-    const x = Math.max(0, Math.floor(ev.x ?? 0));
-    const y = Math.max(0, Math.floor(ev.y ?? 0));
-    const mods = (ev.shiftKey ? 1 : 0) | (ev.altKey ? 2 : 0) | (ev.ctrlKey ? 4 : 0);
-    const done = this.core.report_wheel(button, n, col, row, x, y, mods);
+    const col = clampCell(ev.col ?? 0, this.cols);
+    const row = clampCell(ev.row ?? 0, this.rows);
+    const mods = modifierBits(Boolean(ev.shiftKey), ev);
+    const done = this.core.report_wheel(
+      button,
+      n,
+      col,
+      row,
+      pixelOf(ev.x),
+      pixelOf(ev.y),
+      mods,
+    );
     this.flush();
     return done !== WHEEL_NONE;
   }
 
-  /**
-   * このイベントを処理する軸を決める（一続きの動きの最初なら決め直し、続きなら固定か切り替え）。
-   * `wheelGesture` と端数を更新する。
-   */
-  private wheelAxis(dx: number, dy: number, now: number): "x" | "y" {
-    const g = this.wheelGesture;
-    if (!g || now - g.last >= WHEEL_GESTURE_GAP_MS || now < g.last) {
-      // 一続きの動きの最初。軸を決め直す。軸が変わるときだけ、端数を持ち越さない。
-      const axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
-      if (axis !== g?.axis) {
-        this.wheelPartial = 0;
-        this.wheelPartialX = 0;
-      }
-      this.wheelGesture = { axis, last: now, otherAxisStreak: 0 };
-    } else {
-      g.last = now;
-      // 反対の軸がはっきり大きいイベントが続けて来たら、軸を切り替える（このイベントから新しい軸）。
-      // 間に 1 つでも違うイベントが入れば数え直す。斜めの動きに混ざる反対の軸は、切り替えない。
-      const cur = g.axis === "x" ? Math.abs(dx) : Math.abs(dy);
-      const opp = g.axis === "x" ? Math.abs(dy) : Math.abs(dx);
-      g.otherAxisStreak = opp > cur * WHEEL_SWITCH_RATIO ? g.otherAxisStreak + 1 : 0;
-      if (g.otherAxisStreak >= WHEEL_SWITCH_COUNT) {
-        g.axis = g.axis === "x" ? "y" : "x";
-        g.otherAxisStreak = 0;
-        this.wheelPartial = 0;
-        this.wheelPartialX = 0;
-      }
-    }
-    return this.wheelGesture!.axis;
-  }
-
   /** 横のホイールが動かす列の数（左が負）。`wheelLines` と同じ式で、セルの幅を使う。 */
   private wheelCols(ev: WheelInput, dx: number): number {
-    let amount = dx;
-    if (ev.deltaMode === 0) {
-      const w = this.renderer?.cellSize.width || 1;
-      this.wheelPartialX += amount / w;
-      amount = Math.trunc(this.wheelPartialX);
-      this.wheelPartialX -= amount;
-    } else if (ev.deltaMode === 2) {
-      amount *= this.cols;
-    }
-    return Math.trunc(amount);
+    const r = wheelSteps(
+      this.wheel.partialX,
+      dx,
+      ev.deltaMode,
+      this.renderer?.cellSize.width,
+      this.cols,
+    );
+    this.wheel = { ...this.wheel, partialX: r.partial };
+    return r.steps;
   }
 
-  /**
-   * ホイールが動かす行の数（上が負）。Shift は見ない（呼ぶ側が決める）。
-   * xterm.js の `getLinesScrolled` と同じ式。
-   */
+  /** ホイールが動かす行の数（上が負）。Shift は見ない（呼ぶ側が決める）。 */
   private wheelLines(ev: WheelInput): number {
-    let amount = ev.deltaY;
-    if (ev.deltaMode === 0) {
-      // ピクセル: 行の高さで割り、端数は次に回す
-      const h = this.renderer?.cellSize.height || 1;
-      this.wheelPartial += amount / h;
-      amount = Math.trunc(this.wheelPartial);
-      this.wheelPartial -= amount;
-    } else if (ev.deltaMode === 2) {
-      amount *= this.rows;
-    }
-    return Math.trunc(amount);
+    const r = wheelSteps(
+      this.wheel.partialY,
+      ev.deltaY,
+      ev.deltaMode,
+      this.renderer?.cellSize.height,
+      this.rows,
+    );
+    this.wheel = { ...this.wheel, partialY: r.partial };
+    return r.steps;
   }
 
   /** DOM のマウスのイベントを `MouseInput` にする。 */
@@ -2422,10 +2280,10 @@ export class Terminal {
       move: (e) => {
         last = e;
         const outside = this.pointerInput(canvas, e, "move").outside;
-        if (this.mouseOwner !== "select" || outside === 0) return stop();
+        if (this.press?.owner !== "select" || outside === 0) return stop();
         timer ??= setInterval(() => {
           const i = last && this.pointerInput(canvas, last, "move");
-          if (!i || this.mouseOwner !== "select" || i.outside === 0) return stop();
+          if (!i || this.press?.owner !== "select" || i.outside === 0) return stop();
           this.scrollLines(i.outside);
           this.handleMouse(i);
         }, 50);
@@ -2453,7 +2311,7 @@ export class Terminal {
     const onMove = (e: MouseEvent) => {
       this.handleMouse(this.pointerInput(canvas, e, "move"));
       // ボタンがもう離れていて、handleMouse が離したことにした
-      if (!this.mouseOwner) return detach();
+      if (!this.press) return detach();
       auto.move(e);
     };
     const onUp = (e: MouseEvent) => {
@@ -2471,7 +2329,7 @@ export class Terminal {
     };
     // ボタンを押していない動きは、canvas の上のものだけ報告する
     const onHover = (e: MouseEvent) => {
-      if (!this.mouseOwner) this.handleMouse(this.pointerInput(canvas, e, "move"));
+      if (!this.press) this.handleMouse(this.pointerInput(canvas, e, "move"));
     };
     canvas.addEventListener("mousedown", onDown);
     canvas.addEventListener("mousemove", onHover);
@@ -2571,20 +2429,6 @@ export class Terminal {
     this.selection.free();
     this.wasm.free();
   }
-}
-
-function clamp(n: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, n));
-}
-
-/** DOM の `MouseEvent.button` を、WASM のボタンの番号にする。 */
-/** DOM の `MouseEvent.button` の値が、`MouseEvent.buttons` のどのビットか。 */
-function buttonBit(b: number): number {
-  return b === 1 ? 4 : b === 2 ? 2 : 1 << b;
-}
-
-function domButton(b: number): number {
-  return b === 3 ? 4 : b === 4 ? 5 : b >= 0 && b <= 2 ? b : 3;
 }
 
 function addListener<T>(set: Set<T>, listener: T): Disposable {

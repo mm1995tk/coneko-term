@@ -1,0 +1,127 @@
+/** 主画面の表示位置。 */
+export interface Viewport {
+  /** さかのぼっている行数（0 なら一番下を見ている）。代替画面では使わない。 */
+  offset: number;
+  /** 前に見たスクロールバックの行数。書き込みで増えた行数を知るのに使う。 */
+  scrollback: number;
+}
+
+/** 実際に使う、さかのぼっている行数。代替画面では常に 0。 */
+export function visibleOffset(v: Viewport, altScreen: boolean): number {
+  return altScreen ? 0 : v.offset;
+}
+
+/** さかのぼる行数を `offset` にする（0 から `scrollbackLength` に収める）。 */
+export function scrollTo(
+  v: Viewport,
+  offset: number,
+  scrollbackLength: number,
+): Viewport {
+  return { ...v, offset: Math.max(0, Math.min(offset, scrollbackLength)) };
+}
+
+/** 書き込みでスクロールバックが増えたとき、さかのぼって見ているなら同じ内容を見続ける。 */
+export function followScrollback(v: Viewport, scrollback: number): Viewport {
+  const grown = scrollback - v.scrollback;
+  const offset = v.offset > 0 && grown > 0 ? v.offset + grown : v.offset;
+  return { offset: Math.min(offset, scrollback), scrollback };
+}
+
+/** 大きさを変えたあと。スクロールバックの行数を取り直し、さかのぼる行数をその中に収める。 */
+export function resizedViewport(v: Viewport, scrollback: number): Viewport {
+  return { offset: Math.min(v.offset, scrollback), scrollback };
+}
+
+/** ホイールのイベントがこれだけ（ミリ秒）空いたら、一続きの動きが終わったとみなす。 */
+const WHEEL_GESTURE_GAP_MS = 150;
+/** 反対の軸の量が今の軸の量のこの倍より大きいイベントを、「反対の軸がはっきり大きい」とみなす。 */
+const WHEEL_SWITCH_RATIO = 2;
+/** 「反対の軸がはっきり大きい」イベントがこの回数続けて来たら、軸を切り替える。 */
+const WHEEL_SWITCH_COUNT = 3;
+/** `wheel_action`・`report_wheel`（Rust 本体の `WheelAction`）の番号: 端末もホストも扱わない。 */
+export const WHEEL_NONE = 0;
+/** 同じく: 履歴の表示位置をホストが動かす（主画面で、マウスの報告が無効な縦の操作）。 */
+export const WHEEL_SCROLLBACK = 3;
+
+/** 一続きの動き（トラックパッドの 1 回の指の動きと、その慣性）。 */
+export interface WheelGesture {
+  /** 処理する軸。 */
+  axis: "x" | "y";
+  /** 最後のイベントの時刻（ミリ秒）。 */
+  last: number;
+  /** 「反対の軸がはっきり大きい」イベントが続けて来た回数。 */
+  otherAxisStreak: number;
+}
+
+/** ホイールの状態。一続きの動きと、1 行（1 列）に満たない端数。 */
+export interface Wheel {
+  gesture?: WheelGesture;
+  /** 縦の端数（行）。 */
+  partialY: number;
+  /** 横の端数（列）。 */
+  partialX: number;
+}
+
+/** 動きの始まる前のホイール。 */
+export const WHEEL_IDLE: Wheel = { partialY: 0, partialX: 0 };
+
+/**
+ * このイベントを処理する軸を決める（一続きの動きの最初なら決め直し、続きなら固定か切り替え）。
+ * 決めた軸は、返す値の `gesture.axis`。軸が変わったら端数を捨てる。
+ */
+export function wheelAxis(
+  w: Wheel,
+  dx: number,
+  dy: number,
+  now: number,
+): Wheel & { gesture: WheelGesture } {
+  const g = w.gesture;
+  if (!g || now - g.last >= WHEEL_GESTURE_GAP_MS || now < g.last) {
+    // 一続きの動きの最初。軸を決め直す。軸が変わるときだけ、端数を持ち越さない。
+    const axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+    const gesture: WheelGesture = { axis, last: now, otherAxisStreak: 0 };
+    return axis === g?.axis
+      ? { ...w, gesture }
+      : { gesture, partialY: 0, partialX: 0 };
+  }
+  // 反対の軸がはっきり大きいイベントが続けて来たら、軸を切り替える（このイベントから新しい軸）。
+  // 間に 1 つでも違うイベントが入れば数え直す。斜めの動きに混ざる反対の軸は、切り替えない。
+  const cur = g.axis === "x" ? Math.abs(dx) : Math.abs(dy);
+  const opp = g.axis === "x" ? Math.abs(dy) : Math.abs(dx);
+  const streak = opp > cur * WHEEL_SWITCH_RATIO ? g.otherAxisStreak + 1 : 0;
+  if (streak >= WHEEL_SWITCH_COUNT) {
+    const axis = g.axis === "x" ? "y" : "x";
+    return {
+      gesture: { axis, last: now, otherAxisStreak: 0 },
+      partialY: 0,
+      partialX: 0,
+    };
+  }
+  return {
+    ...w,
+    gesture: { axis: g.axis, last: now, otherAxisStreak: streak },
+  };
+}
+
+/**
+ * ホイールが動かす行（列）の数（上・左が負）と、次に回す端数。xterm.js の `getLinesScrolled` と同じ式。
+ * `deltaMode` が 0（ピクセル）ならセルの大きさ `cell` で割り、端数は次に回す。2（ページ）なら
+ * `page`（行・列の数）を掛ける。
+ */
+export function wheelSteps(
+  partial: number,
+  delta: number,
+  deltaMode: number | undefined,
+  cell: number | undefined,
+  page: number,
+): { steps: number; partial: number } {
+  let amount = delta;
+  if (deltaMode === 0) {
+    partial += delta / (cell || 1);
+    amount = Math.trunc(partial);
+    partial -= amount;
+  } else if (deltaMode === 2) {
+    amount *= page;
+  }
+  return { steps: Math.trunc(amount), partial };
+}

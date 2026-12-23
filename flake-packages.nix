@@ -127,7 +127,6 @@ let
         ./src/key-event.ts
         ./src/memory.ts
         ./src/renderer.ts
-        ./src/selection.ts
         ./src/terminal.ts
         ./src/terminal
         ./test
