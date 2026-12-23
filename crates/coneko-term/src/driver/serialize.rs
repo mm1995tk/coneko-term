@@ -99,7 +99,7 @@ impl Terminal {
         let PerScreen { main: primary, alt } = screen.buffers();
         let alt_active = screen.is_alt_screen();
         let mut out = Out {
-            images: images::select(screen, &st.graphics, max_scrollback, image_base64_limit),
+            images: images::select(screen, &st.images, max_scrollback, image_base64_limit),
             ..Out::default()
         };
 
@@ -112,12 +112,12 @@ impl Terminal {
 
         // 画像のデータ（持っている順。書かれる側で、古いものから捨てる順が同じになる）と、仮の配置。
         // 画面の配置は、行を書くときに置く。
-        for image in st.graphics.iter() {
+        for image in st.images.iter() {
             if out.images.contains(&image.id) {
                 out.transmit(image);
             }
         }
-        for v in st.graphics.virtuals() {
+        for v in st.images.virtuals() {
             if out.images.contains(&v.image_id) {
                 out.place(v, true);
             }

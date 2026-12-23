@@ -20,8 +20,8 @@ use super::animation::{self, FrameKeys};
 use super::keys::{last, lenient, Keys, Numbered};
 use super::place::{self, Effect, PlaceKeys};
 use super::restore::Apc;
-use super::{Graphics, Image, ImageFormat};
 use crate::support::base64::Base64Decoder;
+use crate::terminal::images::{Image, ImageFormat, Images, AUTO_ID_BASE};
 use crate::terminal::screen::{Feed, Screen};
 use terminal_control_functions::kitty::graphics::{
     Action, AnimationKey, CompositionKey, Compression, DeleteKey, DisplayKey, Format, FrameKey,
@@ -222,9 +222,23 @@ impl Response<'_> {
 /// 幅・高さの上限（kitty と同じ）。
 const MAX_DIMENSION: u32 = 10000;
 
+/// 分割送信の途中（APC `G` の `m=1` の続きを待っている間）。命令の読み取りの続きなので、画像の表
+/// （[`Images`]）には入れず、プロトコルの型のまま入出力の係（`crate::driver`）が持つ。RIS で捨てる。
+#[derive(Debug, Default)]
+pub(crate) struct Upload {
+    pending: Option<Pending>,
+}
+
+/// 命令 1 つを実行する間の、画像の表と、分割送信の途中と、画面に頼む仕事（置く・消す）。
+pub(super) struct Exec<'a> {
+    pub(super) images: &'a mut Images,
+    upload: &'a mut Upload,
+    pub(super) effects: Vec<Effect>,
+}
+
 /// 分割送信の途中の状態。
 #[derive(Debug)]
-pub(crate) struct Pending {
+struct Pending {
     /// 最初の塊の命令。`None` は、読み捨てている（最初の塊でもう返事をした）。
     cmd: Option<ParsedTransmission>,
     /// 届いた塊を、届くたびに base64 から戻して溜める。
@@ -321,7 +335,7 @@ fn parse_command(
     // `i=` と `I=` の両方は誤り。ただし `i=` がターミナルの決める ID の範囲なら受け入れる。
     // `I=` で送った画像の ID はターミナルが決めるので、書き出した画面（`Terminal::serialize`）を
     // 書き戻すときに ID と番号の両方を戻すには、この形しかない。
-    if target.id != 0 && target.number != 0 && target.id < super::AUTO_ID_BASE {
+    if target.id != 0 && target.number != 0 && target.id < AUTO_ID_BASE {
         return Err(fail((EINVAL, "cannot specify both i and I")));
     }
     match t.keys.medium() {
@@ -394,12 +408,12 @@ pub(crate) struct Output {
     pub(crate) work: u64,
 }
 
-impl Graphics {
+impl Exec<'_> {
     /// APC `G` の命令 1 つを処理する。返事は `out` に入れる。分割送信の続きの塊か、どの動作かだけを決める。
     fn command(&mut self, apc: Command<'_>, out: &mut Vec<u8>) {
         let payload = apc.payload().unwrap_or_default();
         let more = apc.more();
-        if let Some(p) = self.pending.take() {
+        if let Some(p) = self.upload.pending.take() {
             return self.continue_chunk(p, payload, more, out);
         }
         let target = apc.target();
@@ -418,7 +432,7 @@ impl Graphics {
     fn continue_chunk(&mut self, mut p: Pending, payload: &[u8], more: bool, out: &mut Vec<u8>) {
         self.push_chunk(&mut p, payload, out);
         if more {
-            self.pending = Some(p);
+            self.upload.pending = Some(p);
         } else if let Some(cmd) = p.cmd {
             self.finish(cmd, p.data, out);
         }
@@ -448,7 +462,7 @@ impl Graphics {
                 data: Base64Decoder::default(),
             };
             self.push_chunk(&mut p, payload, out);
-            self.pending = Some(p);
+            self.upload.pending = Some(p);
         } else {
             let mut data = Base64Decoder::default();
             data.push(payload);
@@ -459,7 +473,7 @@ impl Graphics {
     /// 続きの塊があれば、読み捨てる状態にする。
     fn discard_rest(&mut self, more: bool) {
         if more {
-            self.pending = Some(Pending {
+            self.upload.pending = Some(Pending {
                 cmd: None,
                 data: Base64Decoder::default(),
             });
@@ -470,7 +484,7 @@ impl Graphics {
     fn push_chunk(&self, p: &mut Pending, payload: &[u8], out: &mut Vec<u8>) {
         let Some(cmd) = &p.cmd else { return };
         p.data.push(payload);
-        if p.data.len() / 4 * 3 > self.quota {
+        if p.data.len() / 4 * 3 > self.images.quota() {
             send(&cmd.reply(), 0, Err(too_big()), out);
             p.cmd = None;
             p.data = Base64Decoder::default();
@@ -500,29 +514,31 @@ impl Graphics {
                 cmd.action,
                 TransmitAction::Transmit | TransmitAction::TransmitPlace
             ) {
-            self.fresh_id()
+            self.images.fresh_id()
         } else {
             cmd.target.id
         };
         match self.build(cmd, assigned, b64) {
             Ok(image) => {
                 if let Some(image) = image {
-                    if !self.insert(image) {
+                    if !self.images.insert(image) {
                         send(&reply, assigned, Err(too_big()), out);
                         return;
                     }
                 }
                 if place {
-                    let Some(image) = self.get(assigned) else {
+                    let Some(image) = self.images.get(assigned) else {
                         return;
                     };
                     match place::resolve(
                         image,
                         &place_keys,
                         place_keys.placement_id(),
-                        self.cell_size,
+                        self.images.cell_size(),
                     ) {
-                        Ok(placement) if place_keys.is_virtual() => self.add_virtual(placement),
+                        Ok(placement) if place_keys.is_virtual() => {
+                            self.images.add_virtual(placement)
+                        }
                         Ok(placement) => self.effects.push(Effect::Place {
                             placement,
                             move_cursor: !place_keys.no_move(),
@@ -549,7 +565,7 @@ impl Graphics {
         if b64.is_empty() {
             return Err(("ENODATA", "no image data"));
         }
-        if b64.len() / 4 * 3 > self.quota {
+        if b64.len() / 4 * 3 > self.images.quota() {
             return Err(too_big());
         }
         let data = b64.finish().ok_or((EINVAL, "invalid base64 data"))?;
@@ -601,14 +617,27 @@ impl Graphics {
 
 /// APC `G` の命令 1 つを実行する。画像の表を書き、命令が頼んだ仕事（置く・消す）を画面に当て、
 /// 返事と残った行送りと、画像の側で使った仕事量を返す。画面の分の仕事量は画面が溜める。
-pub(crate) fn apply(graphics: &mut Graphics, screen: &mut Screen, command: Command<'_>) -> Output {
+pub(crate) fn apply(
+    images: &mut Images,
+    upload: &mut Upload,
+    screen: &mut Screen,
+    command: Command<'_>,
+) -> Output {
     let mut reply = Vec::new();
-    graphics.command(command, &mut reply);
-    let feed = graphics.apply_effects(screen);
+    let mut exec = Exec {
+        images,
+        upload,
+        effects: Vec::new(),
+    };
+    exec.command(command, &mut reply);
+    let Exec {
+        images, effects, ..
+    } = exec;
+    let feed = place::apply_effects(images, screen, effects);
     Output {
         reply,
         feed,
-        work: graphics.take_work(),
+        work: images.take_work(),
     }
 }
 

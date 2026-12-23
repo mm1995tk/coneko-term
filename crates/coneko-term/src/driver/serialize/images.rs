@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use super::{num, Out};
 use crate::protocols::display::editing::cursor::{self, RestoreMotion};
 use crate::protocols::display::graphics::restore;
-use crate::protocols::display::graphics::{Graphics, Image, ImageFormat};
+use crate::protocols::display::graphics::{Image, ImageFormat};
+use crate::terminal::images::Images;
 use crate::terminal::screen::{Line, PerScreen, Placement, Screen};
 use terminal_control_functions::kitty::graphics::Format;
 
@@ -22,7 +23,7 @@ pub const MAX_IMAGE_BASE64_LEN: usize = 32 * 1024 * 1024;
 /// 字数）が `base64_limit` を超える画像は飛ばす。
 pub(super) fn select(
     screen: &Screen,
-    graphics: &Graphics,
+    graphics: &Images,
     max_scrollback: usize,
     base64_limit: usize,
 ) -> HashSet<u32> {
@@ -231,7 +232,7 @@ mod tests {
         let mut b = replay(&t, 100);
         assert_eq!(b.images().count(), 2);
         assert!(b.image(9).is_none());
-        t.state.terminal.graphics.remove(9);
+        t.state.terminal.images.remove(9);
         same_images(&t, &b);
         assert_eq!(b.image_by_number(3).unwrap().id, auto);
 

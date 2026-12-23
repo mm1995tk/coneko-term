@@ -97,7 +97,7 @@ pub use crate::protocols::input::{keyboard, mouse};
 /// プログラムの状態の報告（OSC 7501）の型。記録の読み出しは [`Terminal::program_status`]、記録の変化は
 /// [`Event::ProgramStatus`] で知らせる。
 ///
-/// 中身は端末の状態の記録（`crate::terminal::program_status`）の型で、公開のパス（`coneko_term::shell`）を保つためにここで束ねる。
+/// 中身はプログラムの状態の記録の型で、公開のパス（`coneko_term::shell`）を保つためにここで束ねる。
 pub mod shell {
     pub use crate::terminal::program_status::{
         ProgramKind, ProgramState, ProgramStatus, ProgramStatusChange,
@@ -541,18 +541,18 @@ impl Terminal {
     /// プログラムがドロップを受け付けると言っているか（`t=a` のあと、`t=A` の前）。
     /// 偽の間、`drop_*` は何もしない。
     pub fn drop_accepting(&self) -> bool {
-        self.state.terminal.dnd.target.accepting()
+        self.state.dnd.target.accepting()
     }
 
     /// プログラムが受け付けると言った MIME の種類（`t=a` のペイロード。空でもよい）。
     pub fn drop_accepted_mimes(&self) -> &[String] {
-        self.state.terminal.dnd.target.mimes()
+        self.state.dnd.target.mimes()
     }
 
     /// プログラムが `t=a:x=1` で渡した機械の ID。GUI は、自分の機械の ID と比べて、別の機械なら
     /// [`DropForm::Mime`] の `remote` を真にする（知らない版の ID は別の機械として扱う）。
     pub fn drop_machine_id(&self) -> Option<&str> {
-        self.state.terminal.dnd.target.machine_id()
+        self.state.dnd.target.machine_id()
     }
 
     /// ドラッグが窓の上を動いた。`mimes` はドラッグされているものの MIME の種類、`allowed` は
@@ -618,12 +618,12 @@ impl Terminal {
 
     /// プログラムがドラッグを始められると言っているか（`t=o:x=1` のあと、`t=o:x=2` の前）。
     pub fn drag_offers_enabled(&self) -> bool {
-        self.state.terminal.dnd.source.enabled()
+        self.state.dnd.source.enabled()
     }
 
     /// プログラムが `t=o:x=1` で渡した機械の ID。
     pub fn drag_machine_id(&self) -> Option<&str> {
-        self.state.terminal.dnd.source.machine_id()
+        self.state.dnd.source.machine_id()
     }
 
     /// ドラッグの身振りを見つけた。プログラムへ `t=o`（位置つき）を送り、続く申し出を 1 回だけ
@@ -825,22 +825,22 @@ impl Terminal {
 impl Terminal {
     /// 受け取った画像を ID で引く（kitty graphics の `i=`）。
     pub fn image(&self, id: u32) -> Option<&Image> {
-        self.state.terminal.graphics.get(id)
+        self.state.terminal.images.get(id)
     }
 
     /// 受け取った画像を番号で引く（`I=`）。同じ番号の画像が複数あるときは、いちばん新しいもの。
     pub fn image_by_number(&self, number: u32) -> Option<&Image> {
-        self.state.terminal.graphics.get_by_number(number)
+        self.state.terminal.images.get_by_number(number)
     }
 
     /// 持っている画像を古い順に。
     pub fn images(&self) -> impl Iterator<Item = &Image> {
-        self.state.terminal.graphics.iter()
+        self.state.terminal.images.iter()
     }
 
     /// 持っている画像のバイト列の合計。
     pub fn image_bytes(&self) -> usize {
-        self.state.terminal.graphics.bytes()
+        self.state.terminal.images.bytes()
     }
 
     /// 画像 `id` のいまのコマの表示時間が過ぎたと知らせ、次のコマへ進める。進んだら `true`。
@@ -852,7 +852,7 @@ impl Terminal {
 
     /// 画像の合計の大きさの上限（バイト）。既定は [`crate::protocols::display::graphics::DEFAULT_QUOTA`]。
     pub fn image_quota(&self) -> usize {
-        self.state.terminal.graphics.quota()
+        self.state.terminal.images.quota()
     }
 
     /// 画像の合計の大きさの上限を変える。超えている分は、古い画像から捨てる。
@@ -863,15 +863,13 @@ impl Terminal {
     /// 画面に置いてある画像の配置を、上の行から順に。今の画面（主画面か代替画面）のもので、
     /// スクロールバックの中のものも含む。
     pub fn placements(&self) -> Vec<PlacedImage> {
-        self.state
-            .terminal
-            .graphics
-            .placements(&self.state.terminal.screen)
+        let terminal = &self.state.terminal;
+        graphics::placements(&terminal.images, &terminal.screen)
     }
 
     /// セルの大きさ（画素。幅, 高さ）。
     pub fn cell_size(&self) -> (u32, u32) {
-        self.state.terminal.graphics.cell_size()
+        self.state.terminal.images.cell_size()
     }
 
     /// セルの大きさを教える。`c`・`r` が無い画像の配置の大きさを決めるのに使う。0 は無視する。

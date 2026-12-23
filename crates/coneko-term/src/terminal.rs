@@ -2,17 +2,20 @@
 //!
 //! プロトコルの命令は、どれもこの状態のどこかを書き換える。だから端末の状態を真ん中に置く。子のモジュールは、
 //! それぞれ 1 つの状態と、その状態への純粋な操作を持つ（画面 [`screen`]、文字集合 [`charsets`]、直前の字
-//! [`last_char`]、シェルの入力 [`shell_input`]、モード [`modes`]、キーボードのフラグ [`keyboard_flags`]、
-//! ポインターの形 [`pointer_shapes`]、ファイル転送のセッション [`file_transfer`]、プログラムの状態の記録
-//! [`program_status`]）。子は `support` と自分だけを使い、ほかの子も親も使わない。まだ状態の型がプロトコルの
-//! ファイル（`crate::protocols` の下）にあるもの（色・画像・通知・クリップボード・drag and drop）は、ここで
-//! プロトコルから組み合わせる。プロトコルはこの状態全体を見ない（要る子の状態だけを受け取る）。
+//! [`last_char`]、シェルの入力 [`shell_input`]、モード [`modes`]、キーボードのフラグ [`keyboard_flags`]、色
+//! [`colors`]、画像の表 [`images`]、ポインターの形 [`pointer_shapes`]、ファイル転送のセッション [`file_transfer`]、
+//! プログラムの状態の記録 [`program_status`]）。子は `support` と自分だけを使い、ほかの子も親も使わない（例外は
+//! 1 つ: 画像の表は、仮の配置を画面の配置の型で持つので、画面を使う）。親のここは、子を組み合わせた状態を持つ。
+//!
+//! 通知（OSC 99）・クリップボード（OSC 52・5522）・drag and drop（OSC 72）・画像の分割送信の途中は、ここに入れない。
+//! どれも、いくつかのシーケンスに分けて送られる命令の続きか、呼ぶ側やプログラムの答え待ちで、命令の読み書きと
+//! 切り離せない（返事の終わりの字のような線の上の値も持つ）。プロトコルの型のまま、入出力の係が持つ。
 //!
 //! ここに置くのは、副作用の無いことだけ。PTY へ送るバイト列・[`crate::Terminal`] のイベントの列・返事の予算・
 //! 仕事量・書きかけの持ち越し・呼ぶ側が拾う OSC の番号は、入出力の係（`crate::driver`）が持つ。いくつかの
 //! プロトコルの状態を一緒に読み書きすること（字を書いて行に印を付ける、カーソルの保存で文字集合も保存する、モードの
 //! 切り替えと保存・復元、DECRQM の引き当て、RIS）は、副作用が無いのでここでする。何が起きたかは値で返し
-//! （RIS なら [`Reset`]）、それをイベントにして出口に入れるのは入出力の係。
+//! （RIS なら消えたプログラムの状態の記録）、それをイベントにして出口に入れるのは入出力の係。
 //!
 //! 端末そのものへの命令（BEL・RIS、[`Command`]）の読み取りと、RIS の書き出しもここに置く。
 //!
@@ -23,7 +26,9 @@ pub mod screen;
 
 // 各プロトコルの状態と、その状態への純粋な操作。子どうしは使い合わない。
 pub(crate) mod charsets;
+pub(crate) mod colors;
 pub(crate) mod file_transfer;
+pub(crate) mod images;
 pub(crate) mod keyboard_flags;
 pub(crate) mod last_char;
 pub(crate) mod modes;
@@ -32,17 +37,14 @@ pub(crate) mod program_status;
 pub(crate) mod shell_input;
 
 use crate::protocols::display::editing::{self, cursor};
-use crate::protocols::display::graphics::Graphics;
 use crate::protocols::display::prompt;
 use crate::protocols::display::text::print;
-use crate::protocols::external::clipboard;
-use crate::protocols::external::color::ColorState;
-use crate::protocols::external::dnd::{self, DndEvent};
-use crate::protocols::external::notification;
 use crate::protocols::external::report;
 use crate::protocols::input::keyboard::KeyModes;
 use crate::protocols::modes::{self as mode_protocol, Output as ModeOutput};
 use charsets::Charsets;
+use colors::ColorState;
+use images::Images;
 use keyboard_flags::KeyboardFlagStack;
 use last_char::LastChar;
 use modes::{Modes, SavedModes};
@@ -74,29 +76,13 @@ pub(crate) struct State {
     /// テーマ・いまの色・色の積み重ね・変更の印。
     pub(crate) colours: ColorState,
     /// kitty graphics で受け取った画像。
-    pub(crate) graphics: Graphics,
-    /// 組み立て中の通知（OSC 99）。
-    pub(crate) notifications: notification::Notifications,
-    /// 組み立て中のクリップボードへの書き込み（OSC 5522）。
-    pub(crate) clipboard: clipboard::Clipboard,
-    /// kitty の drag and drop protocol（OSC 72）の状態。
-    pub(crate) dnd: dnd::Dnd,
+    pub(crate) images: Images,
     /// kitty の file transfer protocol（OSC 5113）の、セッションごとの quiet。
     pub(crate) file_transfer: file_transfer::FileTransfer,
     /// kitty の mouse pointer shapes（OSC 22）の形の積み重ね。主画面と代替画面で別々。
     pub(crate) pointer_shapes: PerScreen<PointerShapeStack>,
     /// プログラムの状態の記録（OSC 7501）。
     pub(crate) program_status: Records,
-}
-
-/// RIS（[`State::full_reset`]）で起きたこと。入出力の係が、この順にイベントにする。
-#[must_use]
-#[derive(Debug)]
-pub(crate) struct Reset {
-    /// 消えたプログラムの状態の記録（OSC 7501）。
-    pub(crate) program_status: Vec<ProgramStatusChange>,
-    /// drag and drop（OSC 72）を終わらせたことの知らせ。
-    pub(crate) dnd: Vec<DndEvent>,
 }
 
 impl State {
@@ -112,10 +98,7 @@ impl State {
             saved_modes: Default::default(),
             keyboard_flags: Default::default(),
             colours: ColorState::default(),
-            graphics: Graphics::default(),
-            notifications: Default::default(),
-            clipboard: Default::default(),
-            dnd: Default::default(),
+            images: Images::default(),
             file_transfer: Default::default(),
             pointer_shapes: Default::default(),
             program_status: Default::default(),
@@ -196,11 +179,11 @@ impl State {
         mode_protocol::mode_status(&self.screen, &self.modes, mode)
     }
 
-    /// RIS と [`crate::Terminal::reset`]。初期状態へ戻し、起きたこと（消えたプログラムの状態の記録と、
-    /// drag and drop を終わらせた知らせ）を返す。テーマは残す。
+    /// RIS と [`crate::Terminal::reset`]。初期状態へ戻し、消えたプログラムの状態の記録を返す。テーマは残す。
     ///
     /// 項目を分解してから書くので、`State` に項目を足したときに、ここで扱うかを決め忘れるとコンパイルが通らない。
-    pub(crate) fn full_reset(&mut self) -> Reset {
+    #[must_use]
+    pub(crate) fn full_reset(&mut self) -> Vec<ProgramStatusChange> {
         let State {
             screen,
             charsets,
@@ -211,10 +194,7 @@ impl State {
             saved_modes,
             keyboard_flags,
             colours,
-            graphics,
-            notifications,
-            clipboard,
-            dnd,
+            images,
             file_transfer,
             pointer_shapes,
             program_status,
@@ -226,19 +206,13 @@ impl State {
         *rect_extent = Extent::Stream;
         *modes = Modes::default();
         *keyboard_flags = Default::default();
-        graphics.clear();
-        notifications.clear();
-        clipboard.clear();
-        let dnd = dnd.reset();
+        images.clear();
         file_transfer.clear();
         *pointer_shapes = Default::default();
         saved_modes.clear();
-        let program_status = program_status.clear(None);
+        let gone = program_status.clear(None);
         colours.reset();
-        Reset {
-            program_status,
-            dnd,
-        }
+        gone
     }
 
     /// 動いている・待っている状態の記録を消し、消えた記録を返す。

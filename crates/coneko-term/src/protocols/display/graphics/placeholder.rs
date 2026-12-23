@@ -8,7 +8,8 @@
 //! として持つ。画面のコピー、組み直し、消去がほかの字と同じに働くため。画像は、画面を読む
 //! たびにセルから導き、[`PlacedImage`] にして返す（画面には保存しない）。
 
-use super::{Graphics, PlacedImage};
+use super::PlacedImage;
+use crate::terminal::images::Images;
 use crate::terminal::screen::{Cell, Color, Content, Placement};
 
 use terminal_control_functions::kitty::graphics::diacritic_number;
@@ -94,7 +95,7 @@ struct Run {
 
 /// 見えている行と、スクロールバックの行を読み、placeholder が表す画像を配置にして返す。
 pub(crate) fn derive<'a>(
-    graphics: &Graphics,
+    graphics: &Images,
     rows: impl Iterator<Item = (i64, &'a [Cell])>,
 ) -> Vec<PlacedImage> {
     let mut out = Vec::new();
@@ -147,7 +148,7 @@ fn div_ceil(a: u64, b: u64) -> u64 {
 ///
 /// 仮の配置の `cols` x `rows` のセルの枠に、画像（`src_*` の部分）を縦横比を保って収め、
 /// 中央に置く。連なりのセルがその枠のどこにあたるかから、使う画素の部分と描く場所を決める。
-fn finish(graphics: &Graphics, row: i64, run: &Run, out: &mut Vec<PlacedImage>) {
+fn finish(graphics: &Images, row: i64, run: &Run, out: &mut Vec<PlacedImage>) {
     let Some(vp) = graphics.virtual_placement(run.image_id, run.placement_id) else {
         return;
     };

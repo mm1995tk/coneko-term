@@ -1,11 +1,14 @@
 //! 入出力の係の状態（[`State`]）の定義・初期化・リセット（RIS）。
 //!
 //! 端末の状態（[`terminal::State`]、画面と各プロトコルの状態）を 1 つの項目に持ち、その横に入出力の項目
-//! （出口・呼ぶ側が拾う OSC の番号・仕事量・書きかけの持ち越し）を持つ。命令ごとの操作は、読み書きする項目だけを
+//! （出口・呼ぶ側が拾う OSC の番号・仕事量・書きかけの持ち越し）と、プロトコルが自分の型のまま持つやり取りの途中
+//! （画像の分割送信・通知・クリップボード・drag and drop）を持つ。命令ごとの操作は、読み書きする項目だけを
 //! 借りる（振り分けは [`super::dispatch`]）。
 
 use super::outbox::{push_dnd_events, push_program_status, Outbox};
 use super::pending::Pending;
+use crate::protocols::display::graphics;
+use crate::protocols::external::{clipboard, dnd, notification};
 use crate::support::work::WorkMeter;
 use crate::terminal;
 use crate::terminal::screen::Screen;
@@ -24,6 +27,17 @@ pub(super) struct State {
     pub(super) work: WorkMeter,
     /// 書く字の残り。RIS と [`super::Terminal::reset`] で空にする。
     pub(super) pending: Option<Pending>,
+    // ここから下は、プロトコルが自分の型のまま持つ、やり取りの途中（いくつかのシーケンスに分けて送られる命令の
+    // 続きと、呼ぶ側やプログラムの答え待ち）。命令の読み書きと切り離せないので、端末の状態（terminal）には入れない。
+    // RIS と [`super::Terminal::reset`] で捨てる。
+    /// kitty graphics の分割送信の途中（APC `G` の `m=1`）。
+    pub(super) graphics_upload: graphics::Upload,
+    /// 組み立て中の通知（OSC 99）。
+    pub(super) notifications: notification::Notifications,
+    /// クリップボード（OSC 52・5522）: 組み立て中の書き込みと、答えを待つ読み取り。
+    pub(super) clipboard: clipboard::Clipboard,
+    /// kitty の drag and drop protocol（OSC 72）: ドロップを受ける側とドラッグを始める側のやり取り。
+    pub(super) dnd: dnd::Dnd,
 }
 
 impl State {
@@ -35,6 +49,10 @@ impl State {
             osc_handlers: Vec::new(),
             work: WorkMeter::default(),
             pending: None,
+            graphics_upload: Default::default(),
+            notifications: Default::default(),
+            clipboard: Default::default(),
+            dnd: Default::default(),
         }
     }
 
@@ -60,12 +78,20 @@ impl State {
             osc_handlers: _,
             work: _,
             pending,
+            graphics_upload,
+            notifications,
+            clipboard,
+            dnd,
         } = self;
         *pending = None;
-        let reset = terminal.full_reset();
+        *graphics_upload = Default::default();
+        notifications.clear();
+        clipboard.clear();
+        let dnd = dnd.reset();
+        let program_status = terminal.full_reset();
         // リセットで出るのはイベントだけ（PTY へ出すものは無い）。プログラムの状態の記録の変化、drag and drop の順。
-        push_program_status(outbox, reset.program_status);
-        push_dnd_events(outbox, reset.dnd);
+        push_program_status(outbox, program_status);
+        push_dnd_events(outbox, dnd);
     }
 
     /// 動いている・待っている状態の記録を消し、消えた記録をイベントにする（公開のメソッドが呼ぶ）。

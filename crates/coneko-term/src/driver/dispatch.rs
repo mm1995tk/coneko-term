@@ -234,12 +234,12 @@ impl Handler for State {
             }
             Command::Clipboard(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    clipboard_osc(&mut self.terminal.clipboard, sink!(self), c);
+                    clipboard_osc(&mut self.clipboard, sink!(self), c);
                 }
             }
             Command::Notification(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    notification_osc(&mut self.terminal.notifications, &mut self.outbox, c);
+                    notification_osc(&mut self.notifications, &mut self.outbox, c);
                 }
             }
             Command::Title(c) => {
@@ -285,7 +285,7 @@ impl Handler for State {
             }
             Command::DragAndDrop(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    dnd_osc(&mut self.terminal.dnd, sink!(self), c);
+                    dnd_osc(&mut self.dnd, sink!(self), c);
                 }
             }
             Command::FileTransfer(c) => {
@@ -317,7 +317,8 @@ impl State {
     /// 残った行送りを持ち越す。
     fn graphics_command(&mut self, command: graphics_protocol::Command<'_>) {
         let graphics::Output { reply, feed, work } = graphics::apply(
-            &mut self.terminal.graphics,
+            &mut self.terminal.images,
+            &mut self.graphics_upload,
             &mut self.terminal.screen,
             command,
         );
@@ -574,28 +575,23 @@ impl Terminal {
             }
             Input::ImageQuota(bytes) => {
                 // 書き込みの外なので、画像の側の仕事量は、画面の分と同じく次の書き込みで数える
-                let work = state.terminal.graphics.set_quota(bytes);
+                let work = state.terminal.images.set_quota(bytes);
                 state.work.carry(work);
-                state
-                    .terminal
-                    .graphics
-                    .drop_removed(&mut state.terminal.screen);
+                graphics::drop_removed(&mut state.terminal.images, &mut state.terminal.screen);
                 Outcome::Nothing
             }
             Input::CellSize { width, height } => {
-                state.terminal.graphics.set_cell_size(width, height);
+                state.terminal.images.set_cell_size(width, height);
                 Outcome::Nothing
             }
-            Input::AnimationStep(id) => {
-                Outcome::Stepped(state.terminal.graphics.step_animation(id))
-            }
+            Input::AnimationStep(id) => Outcome::Stepped(state.terminal.images.step_animation(id)),
             Input::Clipboard(answer) => {
-                let reply = state.terminal.clipboard.answer(answer);
+                let reply = state.clipboard.answer(answer);
                 send(&mut state.outbox, reply, |r, out| r.write(out));
                 Outcome::Nothing
             }
             Input::Dnd(answer) => {
-                let packet = state.terminal.dnd.answer(answer);
+                let packet = state.dnd.answer(answer);
                 Outcome::Sent(send(&mut state.outbox, packet, |p, out| p.write(out)))
             }
             Input::FileTransfer(reply) => {
