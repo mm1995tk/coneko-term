@@ -281,11 +281,45 @@ pub fn urls_in_rows(screen: &Screen, rows: Range<usize>) -> Vec<FoundUrl> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screen::{Align, SizedBlock};
 
+    /// 画面に字を書く。`\r\n` で区切った行を、改行（CR と LF）でつないで書く。スクロールバックは 1000 行。
     fn screen(rows: usize, cols: usize, input: &str) -> Screen {
-        let mut t = crate::Terminal::with_screen(Screen::with_scrollback(rows, cols, 1000));
-        t.write(input.as_bytes());
-        t.screen().clone()
+        let mut s = Screen::with_scrollback(rows, cols, 1000);
+        write(&mut s, input);
+        s
+    }
+
+    /// `\r\n` で区切った行を、改行（CR と LF）でつないで、カーソルの位置から書く。
+    fn write(s: &mut Screen, input: &str) {
+        for (i, line) in input.split("\r\n").enumerate() {
+            if i > 0 {
+                s.carriage_return();
+                s.index();
+            }
+            s.print_str(line);
+        }
+    }
+
+    /// シェルが入力を受けている間に書く字。端末と同じく、字を 1 つ書くたびにその行に入力の印を付ける。
+    fn write_input(s: &mut Screen, input: &str) {
+        for c in input.chars() {
+            s.print(c);
+            s.mark_input();
+        }
+    }
+
+    /// 大きさ `scale`、幅 `scale` セルの字（OSC 66 の `s=scale`）を書く。
+    fn print_sized(s: &mut Screen, text: &str, scale: u8) {
+        s.print_sized(SizedBlock {
+            text: text.into(),
+            cols: scale,
+            scale,
+            numerator: 0,
+            denominator: 0,
+            vertical: Align::default(),
+            horizontal: Align::default(),
+        });
     }
 
     fn seg(row: usize, start_col: usize, end_col: usize) -> UrlSegment {
@@ -387,14 +421,12 @@ mod tests {
 
     #[test]
     fn input_rows_are_left_out() {
-        let prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
-        let s = screen(
-            12,
-            10,
-            &format!(
-                "{prompt}https://example.com/abc\r\n\x1b]133;C\x07https://example.com/x\r\n{prompt}curl https://t.example"
-            ),
-        );
+        // プロンプト（OSC 133 の A・B のあと）で打った行、出力（C のあと）の行、次のプロンプトで打った行
+        let mut s = Screen::with_scrollback(12, 10, 1000);
+        write_input(&mut s, "$ https://example.com/abc");
+        write(&mut s, "\r\nhttps://example.com/x\r\n");
+        s.mark_prompt_start();
+        write_input(&mut s, "$ curl https://t.example");
         assert!(s.row(0).is_input());
         assert_eq!(all(&s), ["https://example.com/x"]);
         assert_eq!(url_at(&s, 0, 4), None);
@@ -412,15 +444,18 @@ mod tests {
 
     #[test]
     fn a_sized_character_is_not_part_of_a_url() {
-        let s = screen(3, 30, "https://ab\x1b]66;s=2;X\x1b\\cd");
+        let mut s = screen(3, 30, "https://ab");
+        print_sized(&mut s, "X", 2);
+        write(&mut s, "cd");
         assert!(s.row(0).cells()[10].is_sized());
         assert_eq!(all(&s), ["https://ab"]);
         // 高さ 2 の字の 2 段目の行: 四角の下半分の左右の字はつながらない
-        let s = screen(
-            4,
-            20,
-            "0123456789\x1b]66;s=2;X\x1b\\\x1b[2;1Hhttps://ab\x1b[2;13Hcd",
-        );
+        let mut s = screen(4, 20, "0123456789");
+        print_sized(&mut s, "X", 2);
+        s.set_cursor(0, 1);
+        write(&mut s, "https://ab");
+        s.set_cursor(12, 1);
+        write(&mut s, "cd");
         assert!(s.row(1).cells()[10].is_sized());
         let found = urls_in_rows(&s, 0..4);
         assert_eq!(found.len(), 1);

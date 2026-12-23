@@ -37,7 +37,7 @@ const CORE = "crates/coneko-term";
 // （mayUse が "any" ならどれでもよい）。
 // `super::` で src の直下まで上がる書き方と、`crate::{...}` のまとめた書き方も違反にする（どのモジュールを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは、tests: true の規則のときだけ見る
-// （ほかの規則では、テストは端末を使ってよい）。
+// （terminal は何を使ってもよいので、テストも見ない）。
 // src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 5 つだけ）。
 // 依存の向きは support ← vt・screen ← protocols ← terminal。vt と screen は使い合わない。
 // protocols の中のプロトコルどうしは使い合わない（例外なし）。
@@ -48,8 +48,9 @@ const MODULE_RULES = [
   // VT の構文（パーサー・OSC と CSI の共通処理）: 線の上の形だけを扱い、画面・プロトコル・端末の本体を使わない。
   // テストの中でも使わない
   { module: "vt", mayUse: ["support", "vt"], allowed: "support・vt だけ", tests: true },
-  // 画面: 全部のプロトコルが共有する状態。VT の構文と端末の本体は使わない
-  { module: "screen", mayUse: ["support", "screen"], allowed: "support・screen だけ" },
+  // 画面: 全部のプロトコルが共有する状態。VT の構文・プロトコル・端末の本体は使わない。
+  // テストの中でも使わない（テストは画面の公開メソッドで字を書く。端末に書いて確かめるテストは結合テスト（tests/）に置く）
+  { module: "screen", mayUse: ["support", "screen"], allowed: "support・screen だけ", tests: true },
   // プロトコル: 自分の状態と命令を受け取り、自分の出力を返す。端末の本体（Terminal・Event・出口・State）は使わない。
   // crate::protocols は自分のプロトコルを指すときだけ使える（ほかのプロトコルを使わないことは、下の検査で見る）。
   // テストの中も見る。テストは自分の読み取りの関数（from_*）・書き出しの関数（write_*）・apply を直接呼び、
