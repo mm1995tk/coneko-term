@@ -482,17 +482,38 @@ fn drop_removed(images: &mut Images, screen: &mut Screen) {
 /// 画面に置いてある画像の配置を、上の行から順に。画面（今の主画面か代替画面）に置いたものと、
 /// Unicode placeholder の字から導いたもの。スクロールバックの中のものも含む。
 pub(crate) fn placements(images: &Images, screen: &Screen) -> Vec<PlacedImage> {
-    let mut out: Vec<PlacedImage> = screen
+    let mut out: Vec<PlacedImage> = on_screen(images, screen).collect();
+    out.extend(placeholder::derive(images, screen.rows_with_index()));
+    out
+}
+
+/// [`placements`] のうち、`offset` 行さかのぼった表示の範囲にかかるもの。Unicode placeholder の字は、
+/// その範囲の行だけを読む。
+pub(crate) fn visible_placements(
+    images: &Images,
+    screen: &Screen,
+    offset: usize,
+) -> Vec<PlacedImage> {
+    let top = -(offset.min(screen.scrollback_len()) as i64);
+    let bottom = top + screen.rows() as i64;
+    let mut out: Vec<PlacedImage> = on_screen(images, screen)
+        .filter(|p| p.row < bottom && p.row + i64::from(p.placement.rows) > top)
+        .collect();
+    out.extend(placeholder::derive(images, screen.rows_in_view(offset)));
+    out
+}
+
+/// 画面に置いた画像の配置に、描く大きさを付けたもの。
+fn on_screen<'a>(images: &Images, screen: &'a Screen) -> impl Iterator<Item = PlacedImage> + 'a {
+    let cell = images.cell_size();
+    screen
         .placements()
         .into_iter()
-        .map(|(row, p)| PlacedImage {
+        .map(move |(row, p)| PlacedImage {
             row,
             placement: Placement {
-                dest_size: aspect_size(p, images.cell_size()),
+                dest_size: aspect_size(p, cell),
                 ..p.clone()
             },
         })
-        .collect();
-    out.extend(placeholder::derive(images, screen.rows_with_index()));
-    out
 }

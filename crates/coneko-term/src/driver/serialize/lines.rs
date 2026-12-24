@@ -38,6 +38,9 @@ impl Out {
                     lines::write_line_break(&mut self.buf);
                 }
             }
+            if line.prompt && !carry {
+                self.prompt_start();
+            }
             self.input_state(line.is_input());
             let cx = self.row(line.cells(), absolute);
             carry = self.carry(line, lines.get(i + 1), cx, cols, absolute);

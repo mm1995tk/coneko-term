@@ -18,8 +18,9 @@
 //! - 文字・背景・カーソルの色とパレットのうち、[`Theme`](super::Theme) の色から変わっているもの。
 //!   書く側と書かれる側のテーマが同じであることを前提にする。
 //!
-//! - シェルが入力を受けている行の印（OSC 133 の `B` と `D` にして書く。`C` は、一度でも出していたときだけ）。
-//!   書かれる側がこの印を戻すので、書き直したあとも、コマンドの行は出力の行と見分けられる。
+//! - シェルが入力を受けている行の印（OSC 133 の `B` と `D` にして書く。`C` は、一度でも出していたときだけ）と、
+//!   プロンプトの始まりの行の印（`A`）。書かれる側がこの印を戻すので、書き直したあとも、コマンドの行は
+//!   出力の行と見分けられ、幅を変えたときの組み直しも同じになる。
 //!
 //! - kitty graphics の画像と配置（下の「画像」の節）。
 //!
@@ -224,6 +225,12 @@ impl Out {
         }
     }
 
+    /// カーソルのある行に、プロンプトの始まりの印を付けさせる。書かれる側は、入力を受けている間になる。
+    fn prompt_start(&mut self) {
+        self.shell_input = true;
+        prompt::write_prompt_mark(&mut self.buf, PromptMark::PromptStart);
+    }
+
     fn mode(&mut self, mode: PrivateMode, on: bool) {
         modes::write_mode(&mut self.buf, Mode::Private(mode), on);
     }
@@ -287,6 +294,7 @@ mod tests {
                 "{what}: wrapped of line {i}"
             );
             assert_eq!(x.is_input(), y.is_input(), "{what}: input of line {i}");
+            assert_eq!(x.prompt, y.prompt, "{what}: prompt start of line {i}");
         }
         assert_eq!(a.cursor, b.cursor, "{what}: cursor");
         assert_eq!(a.saved, b.saved, "{what}: saved cursor");
@@ -489,6 +497,25 @@ mod tests {
         let mut b = b;
         w(&mut b, "x\r\n");
         assert!(b.screen().row(2).is_input());
+    }
+
+    /// 書き戻したあとに幅を変えても、元の端末と同じく、プロンプトから下は組み直さない。
+    #[test]
+    fn the_prompt_start_survives_a_write_back() {
+        let mut t = term();
+        w(&mut t, "\x1b]133;C\x07out\r\n\x1b]133;D\x07");
+        w(
+            &mut t,
+            "\x1b]133;A\x07~/dir\r\n$ \x1b]133;B\x07a long command that wraps",
+        );
+        let mut b = replay(&t, 100);
+        t.resize(ROWS, COLS / 2);
+        b.resize(ROWS, COLS / 2);
+        same_buffer(
+            &t.screen().buffers().main,
+            &b.screen().buffers().main,
+            "after resize",
+        );
     }
 
     #[test]

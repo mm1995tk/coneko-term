@@ -304,3 +304,35 @@ fn dropping_top_rows_does_not_leave_lower_halves() {
     w(&mut t, "\n\n\n");
     assert_eq!(sized(&t), 0);
 }
+
+/// 異体字選択子で広がった字の右半分が、大きな字にかかったら、大きな字を全部消す。
+#[test]
+fn a_char_that_widens_into_a_block_erases_the_whole_block() {
+    let mut t = term(3, 6);
+    w(
+        &mut t,
+        "\x1b[1;2H\x1b]66;s=2;A\x07\x1b[1;1H\u{2764}\u{FE0F}",
+    );
+    assert_eq!(t.screen().row(0).cells()[0].text(), "\u{2764}\u{FE0F}");
+    for (x, y) in [(2, 0), (1, 1), (2, 1)] {
+        assert!(is_empty(&t, x, y), "({x}, {y})");
+    }
+}
+
+/// 行末に入りきらずに折り返した全角の字も、大きな字の下の行を飛び越える。
+#[test]
+fn a_wrapped_wide_char_skips_the_lower_rows_of_a_block() {
+    let mut t = term(4, 7);
+    w(&mut t, "\x1b]66;s=2;A\x07bcdeあ");
+    assert!(is_piece(&t, 0, 1, "A", 0, 1));
+    assert_eq!(t.screen().row(1).cells()[2].text(), "あ");
+    // 飛び越えた先に入りきらなければ、もう 1 行下へ
+    let mut t = term(4, 3);
+    w(&mut t, "\x1b]66;s=2;A\x07あ");
+    assert!(is_piece(&t, 0, 1, "A", 0, 1));
+    assert_eq!(t.screen().row(2).cells()[0].text(), "あ");
+    // 範囲より下の最後の行では、下へ動けない。止まらずに終わる
+    let mut t = term(3, 3);
+    w(&mut t, "\x1b[2;1H\x1b]66;s=2;A\x07\x1b[1;2r\x1b[3;3Hあ");
+    assert_eq!(pos(&t).1, 2);
+}

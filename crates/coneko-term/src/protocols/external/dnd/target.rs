@@ -49,8 +49,8 @@ pub(crate) struct DropTarget {
     from_self: bool,
     /// `text/uri-list` を頼まれたか。
     uri_list: bool,
-    /// 答え待ちの頼みの数。
-    pending: usize,
+    /// 答え待ちの頼み。ここに無い頼みへの答えは、終わったドロップのものなので出さない。
+    pending: Vec<DropRequest>,
     /// 答えたディレクトリの handle。
     handles: HashSet<u32>,
 }
@@ -243,13 +243,13 @@ impl DropTarget {
         if matches!(req, DropRequest::DirClose { .. }) {
             return Output::event(DndEvent::DropRequest(req));
         }
-        if self.pending >= MAX_PENDING {
+        if self.pending.len() >= MAX_PENDING {
             // 頼みが多すぎる: 断ってドロップを終わらせる（仕様）。
             let reply = drop_error(acceptance, keys, DndError::Emfile, "");
             *self = DropTarget::default();
             return Output::reply(reply).with_event(DndEvent::DropFinished { operation: None });
         }
-        self.pending += 1;
+        self.pending.push(req);
         Output::event(DndEvent::DropRequest(req))
     }
 
@@ -332,7 +332,13 @@ impl DropTarget {
         ))
     }
 
-    /// データの答え。ドロップの途中でなければ出さない（`None`）。
+    /// 答え待ちの頼み `req` を 1 つ外す。待っていなければ偽。
+    fn take_pending(&mut self, req: &DropRequest) -> bool {
+        let found = self.pending.iter().position(|p| p == req);
+        found.map(|i| self.pending.remove(i)).is_some()
+    }
+
+    /// データの答え。いまのドロップで答えを待っている頼みでなければ出さない（`None`）。
     pub(crate) fn drop_data_reply<'a>(
         &mut self,
         acceptance: &DropAcceptance,
@@ -340,7 +346,7 @@ impl DropTarget {
         form: DropForm,
         data: &'a [u8],
     ) -> Option<Outgoing<'a>> {
-        if self.phase != Phase::Dropped || matches!(req, DropRequest::DirClose { .. }) {
+        if !self.pending.contains(req) {
             return None;
         }
         if let DropForm::Directory(h) = form {
@@ -354,11 +360,12 @@ impl DropTarget {
             }
             self.handles.insert(h);
         }
-        self.pending = self.pending.saturating_sub(1);
+        self.take_pending(req);
         Some(send::drop_data(*req, form, acceptance.id(), data))
     }
 
-    /// エラーの答え（`t=R`）。ディレクトリを閉じる知らせには答えない（`None`）。
+    /// エラーの答え（`t=R`）。いまのドロップで答えを待っている頼みでなければ出さない（`None`。
+    /// ディレクトリを閉じる知らせも、答えを待たない）。
     pub(crate) fn drop_error_reply(
         &mut self,
         acceptance: &DropAcceptance,
@@ -366,10 +373,9 @@ impl DropTarget {
         e: DndError,
         description: &str,
     ) -> Option<Outgoing<'static>> {
-        if matches!(req, DropRequest::DirClose { .. }) {
+        if !self.take_pending(req) {
             return None;
         }
-        self.pending = self.pending.saturating_sub(1);
         Some(drop_error(
             acceptance,
             RequestKeys::Request(*req),

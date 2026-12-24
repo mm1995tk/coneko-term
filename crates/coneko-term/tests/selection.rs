@@ -146,6 +146,24 @@ fn word_on_whitespace_selects_the_blank_run() {
     assert_eq!(word(&s, 0, 20), (p(0, 9), p(0, 30)));
 }
 
+/// 全角の字が行末に入りきらずに折り返したとき、空いた 1 セルは空白にしない。
+#[test]
+fn the_cell_left_before_a_wrapped_wide_char_is_not_text() {
+    let input = "ab日本語 x日本";
+    for cols in 3..=20 {
+        let s = screen(8, cols, input);
+        let all = text(&s, p(0, 0), p(8, 0));
+        assert_eq!(all.trim_end(), input, "{cols} columns");
+        let (from, to) = word_at(&s, 0, 0, DEFAULT_WORD_SEPARATORS);
+        assert_eq!(text(&s, from, to), "ab日本語", "{cols} columns");
+    }
+    // 空いたセルの上なら、続きの字の単語
+    let s = screen(8, 5, input);
+    assert!(s.row(0).cells()[4].is_empty());
+    let (from, to) = word_at(&s, 0, 4, DEFAULT_WORD_SEPARATORS);
+    assert_eq!(text(&s, from, to), "ab日本語");
+}
+
 #[test]
 fn word_follows_wrapped_lines() {
     let s = screen(3, 5, "abc defghijk lm");
@@ -467,6 +485,38 @@ fn word_and_line_selections_are_trimmed_too() {
     sel.start(t.screen(), SelectionKind::Word, p(0, 0), None);
     assert_eq!(sel.text(t.screen()), "r2");
     t.write(b"\r\nr7");
+    assert_eq!(sel.range(t.screen()), None);
+}
+
+/// 代替画面とスクロールバックの無い主画面でも、行送りで動いた字についていき、画面から出たら消える。
+#[test]
+fn the_selection_follows_the_text_without_scrollback() {
+    for (scrollback, alt) in [(0, ""), (100, "\x1b[?1049h\x1b[H")] {
+        let mut t = term(3, 10, scrollback, &format!("{alt}one\r\ntwo\r\nthree"));
+        let mut sel = Selection::new();
+        drag(&mut sel, t.screen(), p(1, 0), p(1, 2));
+        assert_eq!(sel.text(t.screen()), "two");
+        t.write(b"\r\nfour");
+        assert_eq!(sel.text(t.screen()), "two");
+        assert_eq!(sel.range(t.screen()).unwrap().start, p(0, 0));
+        t.write(b"\r\nfive");
+        assert_eq!(sel.range(t.screen()), None);
+        // スクロール範囲の下にある行は動かないので、その行の選択も動かない
+        let mut t = term(3, 10, scrollback, &format!("{alt}one\r\ntwo\r\nstatus"));
+        drag(&mut sel, t.screen(), p(2, 0), p(2, 5));
+        t.write(b"\x1b[1;2r\x1b[2;1H\n\n\n\n\n");
+        assert_eq!(sel.text(t.screen()), "status");
+    }
+}
+
+/// プログラムが初期状態に戻したら（RIS）、選択は消える。
+#[test]
+fn ris_clears_the_selection() {
+    let mut t = term(3, 10, 100, "secret");
+    let mut sel = Selection::new();
+    drag(&mut sel, t.screen(), p(0, 0), p(0, 3));
+    t.write(b"\x1bcnew text");
+    sel.sync(t.screen());
     assert_eq!(sel.range(t.screen()), None);
 }
 

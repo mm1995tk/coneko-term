@@ -131,6 +131,8 @@ pub struct Screen {
     pub extra_cursors: ExtraCursors,
     /// まだ回収していない仕事量のうち、どちらのバッファのものでもない分（[`crate::support::work`]）。
     work: u64,
+    /// 初期の状態に戻した回数（[`Screen::reset`]）。覚えている行の位置が、戻す前のものかを知るのに使う。
+    resets: u64,
 }
 
 impl Screen {
@@ -156,7 +158,13 @@ impl Screen {
             insert_mode: false,
             extra_cursors: ExtraCursors::default(),
             work: 0,
+            resets: 0,
         }
+    }
+
+    /// 初期の状態に戻した回数。
+    pub(crate) fn resets(&self) -> u64 {
+        self.resets
     }
 
     /// まだ回収していない仕事量を取り出して 0 に戻す。主画面と代替画面の両方のバッファの分を含む
@@ -232,7 +240,8 @@ impl Screen {
         self.buf().scrollback_len()
     }
 
-    /// スクロールバックの上から捨てた行の数の合計（代替画面では常に 0）。
+    /// 上から捨てた行の数の合計。スクロールバックがあれば、その上から捨てた行。代替画面のように
+    /// 無ければ、画面の全体の行送りで上から出た行。
     /// 行の位置にこの値を足した「通し番号」は、スクロールで行が捨てられても変わらない。
     /// 大きさを変えて組み直したときは、通し番号は引き継がれない。
     pub fn scrollback_trimmed(&self) -> u64 {
@@ -586,7 +595,9 @@ impl Screen {
             (self.buffers.main.lines.len() + self.buffers.alt.lines.len()).saturating_mul(cols);
         let made = rows.saturating_mul(cols).saturating_mul(2);
         let cursors = self.extra_cursors.len();
+        let resets = self.resets + 1;
         *self = Screen::with_scrollback(rows, cols, max);
+        self.resets = resets;
         self.work = carried;
         self.charge(work::cells(dropped.saturating_add(made)) + cursors);
     }
@@ -633,6 +644,15 @@ impl Screen {
     }
 
     // ---- 画面を読む ----
+
+    /// `offset` 行（スクロールバックの行数まで）さかのぼった表示の範囲の行のセルと、その行（数え方は
+    /// [`Screen::rows_with_index`] と同じ）。
+    pub(crate) fn rows_in_view(&self, offset: usize) -> impl Iterator<Item = (i64, &[Cell])> {
+        let b = self.buf();
+        let back = offset.min(b.scrollback_len());
+        let first = b.scrollback_len() - back;
+        (0..b.rows).map(move |i| (i as i64 - back as i64, b.nth_line(first + i).cells()))
+    }
 
     /// 今の画面の行のセルと、その行（見えている画面の一番上を 0 とし、スクロールバックの中は負）。
     pub(crate) fn rows_with_index(&self) -> impl Iterator<Item = (i64, &[Cell])> {

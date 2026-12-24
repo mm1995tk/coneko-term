@@ -309,6 +309,35 @@ fn error_reply_has_a_posix_name_and_a_description() {
     assert_eq!(t.out(), "\x1b]72;t=R:x=1;EIO:disk gone\x1b\\");
 }
 
+/// 終わったドロップへの遅い答えは出さない。次のドロップが始まっていても混ざらない。
+#[test]
+fn late_replies_of_a_finished_drop_are_not_sent() {
+    for finish in [("t=r:o=1", ""), ("t=A", "")] {
+        let mut t = H::default();
+        dropped(&mut t, &["text/plain"], false);
+        t.send("t=r:x=1", "");
+        let DndEvent::DropRequest(req) = t.dnd().remove(0) else {
+            panic!()
+        };
+        t.send(finish.0, finish.1);
+        t.out();
+        t.drop_error_reply(&req, DndError::Eio, "late");
+        t.drop_data_reply(&req, DropForm::Mime { remote: false }, b"late");
+        assert_eq!(t.out(), "");
+        dropped(&mut t, &["text/plain"], false);
+        t.out();
+        t.drop_data_reply(&req, DropForm::Mime { remote: false }, b"late");
+        t.drop_error_reply(&req, DndError::Eio, "late");
+        assert_eq!(t.out(), "");
+        // 答えは、1 つの頼みに 1 度だけ
+        t.send("t=r:x=1", "");
+        t.drop_data_reply(&req, DropForm::Mime { remote: false }, b"new");
+        assert!(t.out().starts_with("\x1b]72;t=r:x=1:m=1;"));
+        t.drop_data_reply(&req, DropForm::Mime { remote: false }, b"new");
+        assert_eq!(t.out(), "");
+    }
+}
+
 #[test]
 fn finishing_the_drop_ends_it() {
     let mut t = H::default();

@@ -202,9 +202,9 @@ impl Osc5522 {
         let Some(mime) = decode_mime(mime) else {
             return Some(error(&p.id, ClipboardWriteError::Einval));
         };
-        // 大きさは、戻したあとの大きさを base64 の長さから見積もる。
-        p.total += packet.payload.len() / 4 * 3;
-        if p.total > MAX_WRITE_BYTES {
+        // 大きさは、戻したあとの大きさを、つなげた base64 の長さから見積もる。
+        p.total += packet.payload.len();
+        if p.total / 4 * 3 > MAX_WRITE_BYTES {
             return Some(error(&p.id, ClipboardWriteError::Efbig));
         }
         match p.items.iter_mut().find(|i| i.0 == mime) {
@@ -254,7 +254,7 @@ impl Pending {
             };
             items.push(ClipboardItem { mime, data });
         }
-        let mut total = self.total;
+        let mut total = self.total / 4 * 3;
         for (target, names) in &self.aliases {
             let Some(data) = items
                 .iter()
@@ -775,6 +775,26 @@ mod tests {
         // エラーのあとは読み捨てる。
         h.send("type=wdata");
         assert!(h.take().is_empty());
+    }
+
+    /// 大きさは、塊の分け方によらず、合計で数える。
+    #[test]
+    fn the_total_counts_every_chunk() {
+        let mut h = H::default();
+        h.send("type=write");
+        let m = b64("a/b");
+        for _ in 0..100 {
+            h.send(&format!("type=wdata:mime={m};AAA"));
+        }
+        let p = h.c.pending.as_mut().unwrap();
+        assert_eq!(p.total, 300);
+        // 数えているのは base64 の長さ。別名を足すときも、戻したあとの大きさにして上限と比べる
+        p.total = MAX_WRITE_BYTES;
+        h.send(&format!("type=walias:mime={m};{}", b64("c/d")));
+        h.send("type=wdata");
+        assert!(
+            matches!(h.take().as_slice(), [Output::Write { write, .. }] if write.items.len() == 2)
+        );
     }
 
     #[test]

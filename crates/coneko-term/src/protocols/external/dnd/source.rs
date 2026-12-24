@@ -360,7 +360,7 @@ impl DragSource {
             return drag_error_packet(id, Some(y), DndError::Einval);
         };
         let Some(bytes) = packet::decode(payload) else {
-            a.data.remove(&index);
+            a.buffered -= a.data.remove(&index).map_or(0, |d| d.len());
             return Output::event(DndEvent::DragDataError {
                 index,
                 error: DndError::Einval.code().to_string(),
@@ -573,5 +573,42 @@ impl DragSource {
             return None;
         }
         Some(send::remote_request(index, offering.id()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! 溜めているバイト数の数え方。端末を通した状態遷移の検査は `tests/dnd/source.rs` にある。
+
+    use super::*;
+
+    /// 途中で壊れたデータが来て捨てた分は、溜めている量から引く（引かないと、続けるうちに上限に達する）。
+    #[test]
+    fn data_dropped_on_a_decode_error_is_not_counted() {
+        let mut s = DragSource {
+            gesture: false,
+            drag: Drag::Active(ActiveDrag {
+                mimes: 1,
+                ..ActiveDrag::default()
+            }),
+        };
+        let meta = Meta {
+            kind: 'e',
+            kind_given: true,
+            more: false,
+            id: 0,
+            operation: None,
+            x: None,
+            y: Some(0),
+            pixel_x: None,
+            pixel_y: None,
+        };
+        for payload in [&b"QUJD"[..], b"!!!!", b"QUJD"] {
+            s.drag_data(0, &meta, payload, false);
+        }
+        let Drag::Active(a) = &s.drag else {
+            panic!("the drag goes on")
+        };
+        assert_eq!((a.buffered, a.data[&0].len()), (3, 3));
     }
 }

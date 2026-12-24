@@ -874,6 +874,14 @@ impl Terminal {
         graphics::placements(&terminal.images, &terminal.screen)
     }
 
+    /// [`Terminal::placements`] のうち、`offset` 行（0 なら一番下。スクロールバックの行数まで）
+    /// さかのぼった表示の範囲にかかるもの。描くたびに呼ぶときは、こちらを使う（スクロールバックの全部の行を
+    /// 読まない）。行の数え方は同じ（見えている画面の一番上が 0 で、スクロールバックの中は負）。
+    pub fn visible_placements(&self, offset: usize) -> Vec<PlacedImage> {
+        let terminal = &self.state.terminal;
+        graphics::visible_placements(&terminal.images, &terminal.screen, offset)
+    }
+
     /// セルの大きさ（画素。幅, 高さ）。
     pub fn cell_size(&self) -> (u32, u32) {
         self.state.terminal.images.cell_size()

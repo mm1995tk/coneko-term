@@ -167,8 +167,8 @@ pub(crate) struct Buffer {
     pub tabs: Vec<bool>,
     /// 列の数が変わったとき、折り返した行を組み直すか（主画面だけ）。
     pub reflow_enabled: bool,
-    /// スクロールバックの上から捨てた行の数の合計。行の「通し番号」（位置 + この値）が
-    /// 変わらないので、選択の位置を覚えておくのに使う。
+    /// 上から捨てた行の数の合計。行の「通し番号」（位置 + この値）が変わらないので、選択の位置を覚えて
+    /// おくのに使う。スクロールバックを持たない画面では、画面の全体の行送りで上から出た行を数える。
     pub trimmed: u64,
     /// 画像の配置の数の見積もり。足すたびに増やし、数え直すまで減らさないので、本当の数以上。
     placements_bound: usize,
@@ -359,9 +359,19 @@ impl Buffer {
 
     fn wrap_to_next_line(&mut self, pen: &Attrs) {
         let y = self.cursor.y;
-        self.line_mut(y).wrapped = true;
         self.cursor.x = 0;
+        if y != self.scroll_bottom {
+            self.line_mut(y).wrapped = true;
+            self.index(pen);
+            return;
+        }
         self.index(pen);
+        // 送ると、下端の行の印は下りる（下に入るのは続きの行ではない）ので、送ったあとに付ける。
+        // 1 行だけの範囲で、送った行を残さずに捨てたときは、付ける行が無い。
+        if self.scroll_top < y || (y == 0 && self.max_scrollback > 0) {
+            let i = self.idx(y);
+            self.lines[i - 1].wrapped = true;
+        }
     }
 
     /// カーソルのある行に、シェルが入力を受けている行の印をつける。
@@ -399,6 +409,17 @@ impl Buffer {
             line.wrapped = false;
             line.input = false;
             line.prompt = false;
+            self.unlink_above(y);
+        }
+    }
+
+    /// 行 `y` の 1 つ上の行（`y` が 0 ならスクロールバックの最後の行）の、折り返しの印を下ろす。行 `y` を
+    /// 消したり、間に行が入ったりして、上の行の続きではなくなったときに呼ぶ。
+    fn unlink_above(&mut self, y: usize) {
+        // すぐ上が空の行の並び（[`gaps`]）のときは、並びの前の行に当たる。その行も折り返していない。
+        let i = self.idx(y);
+        if i > 0 {
+            self.lines[i - 1].wrapped = false;
         }
     }
 
@@ -453,6 +474,7 @@ impl Buffer {
             line.input = false;
             line.prompt = false;
         }
+        self.unlink_above(0);
         self.repair_sized(0, self.rows - 1);
     }
 

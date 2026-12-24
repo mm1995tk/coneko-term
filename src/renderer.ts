@@ -147,8 +147,8 @@ export interface RenderSource extends ImageSource {
    * 行を取ってから別の呼び出しをはさむ処理は、先にその呼び出しを済ませること。
    */
   readViewportRow(y: number): RowView;
-  /** 画像の配置の並び（`WasmTerminal.placements` と同じ）。 */
-  readPlacements(): ArrayLike<number>;
+  /** `offset` 行さかのぼった表示の範囲にかかる画像の配置の並び（`WasmTerminal.placements` と同じ形）。 */
+  readPlacements(offset: number): ArrayLike<number>;
   /** 追加のカーソル。上の行から、左の列の順。 */
   extraCursors(): readonly RenderExtraCursor[];
   /** 追加のカーソルの色の語 `[字の色, カーソルの色]`（`WasmTerminal.extra_cursor_colors` と同じ）。 */
@@ -270,6 +270,11 @@ function resolveRowColors(
     colors[x] = { fg, bg, flags };
   }
   return colors;
+}
+
+/** 列 `x` の字の始まりの列。全角の右半分（幅 0）なら 1 つ左。 */
+function glyphStart(cells: Uint32Array, x: number): number {
+  return x > 0 && cells[x * CELL_STRIDE + 1] === 0 ? x - 1 : x;
 }
 
 /** 追加のカーソルを、いま見える行ごとに集める。さかのぼって見ているときは出さない。 */
@@ -515,7 +520,7 @@ export function createCanvasRenderer(
    */
   const collectImages = (offset: number): boolean => {
     const src = source;
-    const flat = src.readPlacements();
+    const flat = src.readPlacements(offset);
     const next: ImageLayers = { under: [], below: [], above: [] };
     let key = "";
     if (flat.length > 0) {
@@ -622,13 +627,14 @@ export function createCanvasRenderer(
     // 下から順に: 背景色の下の画像、背景色、字の下の画像、選択範囲、字、字の上の画像
     drawImages(layers.under, y, offset);
     const n = Math.min(row.length, cols);
+    // 全角の右半分にあるブロックは、左半分と一緒に、字の全体に塗る
     const colors = resolveRowColors(
       palette,
       extraColors,
       row.cells,
       n,
-      solidBlock ? cursor.x : -1,
-      solidExtra,
+      solidBlock ? glyphStart(row.cells, cursor.x) : -1,
+      new Set([...solidExtra].map((x) => glyphStart(row.cells, x))),
     );
     fillBackgroundRuns(row.cells, colors, n, top);
     drawImages(layers.below, y, offset);
@@ -907,14 +913,16 @@ export function createCanvasRenderer(
     cells: Uint32Array,
     top: number,
   ): void => {
-    const width = Math.max(1, cells[x * CELL_STRIDE + 1] || 1);
-    const left = x * cellW;
+    // 中抜きのブロックは、塗るブロックと同じく、字の全体を囲む
+    const hollow = !source.isFocused();
+    const at = hollow ? glyphStart(cells, x) : x;
+    const width = Math.max(1, cells[at * CELL_STRIDE + 1] || 1);
+    const left = at * cellW;
     const w = width * cellW;
     const t = lineThickness();
     ctx.fillStyle = color;
     ctx.strokeStyle = color;
-    if (!source.isFocused()) {
-      // 中抜きのブロック
+    if (hollow) {
       ctx.lineWidth = t;
       ctx.strokeRect(left + t / 2, top + t / 2, w - t, cellH - t);
     } else if (shape === "underline") {

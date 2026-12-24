@@ -616,6 +616,31 @@ test("renderer: the cursor is drawn as a block, an outline without focus, a bar 
   t.dispose();
 });
 
+test("renderer: a block cursor on the right half of a wide character covers the whole character", async () => {
+  const t = createTerminal({ cols: 10, rows: 2 });
+  const { fake, flush } = setup(t);
+  flush();
+  t.setFocused(true);
+  await write(t, "aあ\b");
+  assert.equal(t.cursor().x, 2);
+  flush();
+  const at = fake.calls.findIndex((c) => c[0] === "set fillStyle" && c[1] === "#00ff00");
+  assert.deepEqual(fake.calls[at + 1], ["fillRect", 9, 0, 18, 16]);
+  // フォーカスなしの中抜きも、字の全体を囲む
+  t.setFocused(false);
+  flush();
+  assert.deepEqual(
+    fake.calls.filter((c) => c[0] === "strokeRect"),
+    [["strokeRect", 9.5, 0.5, 17, 15]],
+  );
+  // 追加のカーソル
+  await write(t, "\x1b[?25l\x1b[>1;2:1:3 q");
+  t.setFocused(true);
+  flush();
+  assert.ok(fake.calls.some((c) => c[0] === "fillRect" && c[1] === 9 && c[3] === 18 && c[4] === 16));
+  t.dispose();
+});
+
 test("renderer: scrolled back, the old lines are drawn and the cursor is hidden", async () => {
   const t = createTerminal({ cols: 5, rows: 2, scrollback: 100 });
   const { flush } = setup(t);
