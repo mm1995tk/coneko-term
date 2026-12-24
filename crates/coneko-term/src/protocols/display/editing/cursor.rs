@@ -66,20 +66,9 @@ pub struct Style<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Appearance {
     /// 形。
-    pub shape: Shape,
+    pub shape: CursorShape,
     /// 点滅するとき真。
     pub blinking: bool,
-}
-
-/// カーソルの形。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shape {
-    /// ブロック。
-    Block,
-    /// 下線。
-    Underline,
-    /// 棒。
-    Bar,
 }
 
 /// 解釈した移動。数と位置はどれも省略値を当てた後の値で、1 以上。位置は 1 から数える。
@@ -196,15 +185,17 @@ fn other_csi<'a>(params: &'a Params, key: CsiKey) -> Option<Command<'a>> {
 fn appearance(n: u32) -> Option<Appearance> {
     let (shape, blinking) = if let Ok(style) = dec::CursorStyle::try_from(n) {
         match style {
-            dec::CursorStyle::Default | dec::CursorStyle::BlinkingBlock => (Shape::Block, true),
-            dec::CursorStyle::SteadyBlock => (Shape::Block, false),
-            dec::CursorStyle::BlinkingUnderline => (Shape::Underline, true),
-            dec::CursorStyle::SteadyUnderline => (Shape::Underline, false),
+            dec::CursorStyle::Default | dec::CursorStyle::BlinkingBlock => {
+                (CursorShape::Block, true)
+            }
+            dec::CursorStyle::SteadyBlock => (CursorShape::Block, false),
+            dec::CursorStyle::BlinkingUnderline => (CursorShape::Underline, true),
+            dec::CursorStyle::SteadyUnderline => (CursorShape::Underline, false),
         }
     } else {
         match xterm::CursorStyle::try_from(n).ok()? {
-            xterm::CursorStyle::BlinkingBar => (Shape::Bar, true),
-            xterm::CursorStyle::SteadyBar => (Shape::Bar, false),
+            xterm::CursorStyle::BlinkingBar => (CursorShape::Bar, true),
+            xterm::CursorStyle::SteadyBar => (CursorShape::Bar, false),
         }
     };
     Some(Appearance { shape, blinking })
@@ -262,12 +253,12 @@ pub(crate) fn write_save_cursor(out: &mut Vec<u8>) {
 /// DECSCUSR（`CSI n SP q`、1〜6）。
 pub(crate) fn write_cursor_style(out: &mut Vec<u8>, appearance: Appearance) {
     let n = match (appearance.shape, appearance.blinking) {
-        (Shape::Block, true) => u32::from(dec::CursorStyle::BlinkingBlock),
-        (Shape::Block, false) => u32::from(dec::CursorStyle::SteadyBlock),
-        (Shape::Underline, true) => u32::from(dec::CursorStyle::BlinkingUnderline),
-        (Shape::Underline, false) => u32::from(dec::CursorStyle::SteadyUnderline),
-        (Shape::Bar, true) => u32::from(xterm::CursorStyle::BlinkingBar),
-        (Shape::Bar, false) => u32::from(xterm::CursorStyle::SteadyBar),
+        (CursorShape::Block, true) => u32::from(dec::CursorStyle::BlinkingBlock),
+        (CursorShape::Block, false) => u32::from(dec::CursorStyle::SteadyBlock),
+        (CursorShape::Underline, true) => u32::from(dec::CursorStyle::BlinkingUnderline),
+        (CursorShape::Underline, false) => u32::from(dec::CursorStyle::SteadyUnderline),
+        (CursorShape::Bar, true) => u32::from(xterm::CursorStyle::BlinkingBar),
+        (CursorShape::Bar, false) => u32::from(xterm::CursorStyle::SteadyBar),
     };
     write_csi(out, dec::ControlSequence::Decscusr.key(), [u64::from(n)]);
 }
@@ -327,11 +318,7 @@ fn set_cursor_style(screen: &mut Screen, appearance: Option<Appearance>) {
     let Some(appearance) = appearance else {
         return;
     };
-    screen.cursor_shape = match appearance.shape {
-        Shape::Block => CursorShape::Block,
-        Shape::Underline => CursorShape::Underline,
-        Shape::Bar => CursorShape::Bar,
-    };
+    screen.cursor_shape = appearance.shape;
     screen.cursor_blinking = appearance.blinking;
 }
 
@@ -547,8 +534,8 @@ mod tests {
 
     #[test]
     fn cursor_style_values() {
-        use Shape::{Bar, Block, Underline};
-        let check = |groups: &[&[u32]], expected: Option<(Shape, bool)>| {
+        use CursorShape::{Bar, Block, Underline};
+        let check = |groups: &[&[u32]], expected: Option<(CursorShape, bool)>| {
             let params = Params::from_groups(groups);
             let Some(Command::Style(style)) = from_csi(&params, b" ", None, b'q') else {
                 panic!("{groups:?}")
@@ -612,7 +599,7 @@ mod tests {
             other => panic!("{other:?}"),
         });
         let underline = Appearance {
-            shape: Shape::Underline,
+            shape: CursorShape::Underline,
             blinking: true,
         };
         assert_eq!(got, [(Some(underline), vec![vec![3]])]);
@@ -652,12 +639,12 @@ mod tests {
     #[test]
     fn cursor_styles_are_read_back() {
         for (shape, blinking, want) in [
-            (Shape::Block, true, b"\x1b[1 q"),
-            (Shape::Block, false, b"\x1b[2 q"),
-            (Shape::Underline, true, b"\x1b[3 q"),
-            (Shape::Underline, false, b"\x1b[4 q"),
-            (Shape::Bar, true, b"\x1b[5 q"),
-            (Shape::Bar, false, b"\x1b[6 q"),
+            (CursorShape::Block, true, b"\x1b[1 q"),
+            (CursorShape::Block, false, b"\x1b[2 q"),
+            (CursorShape::Underline, true, b"\x1b[3 q"),
+            (CursorShape::Underline, false, b"\x1b[4 q"),
+            (CursorShape::Bar, true, b"\x1b[5 q"),
+            (CursorShape::Bar, false, b"\x1b[6 q"),
         ] {
             let appearance = Appearance { shape, blinking };
             let b = bytes(|o| write_cursor_style(o, appearance));

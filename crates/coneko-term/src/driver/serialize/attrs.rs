@@ -15,13 +15,10 @@ impl Out {
         self.pen = a;
         let f = a.flags;
         let flag = |flag: AttrFlags, attribute: Attribute| f.contains(flag).then_some(attribute);
-        let underline = match a.underline.style {
-            UnderlineStyle::None => None,
-            UnderlineStyle::Single => Some(sgr::UnderlineStyle::Single),
-            UnderlineStyle::Double => Some(sgr::UnderlineStyle::Double),
-            UnderlineStyle::Curly => Some(sgr::UnderlineStyle::Curly),
-            UnderlineStyle::Dotted => Some(sgr::UnderlineStyle::Dotted),
-            UnderlineStyle::Dashed => Some(sgr::UnderlineStyle::Dashed),
+        let underline = a.underline.style;
+        // 既定に戻した後なので、既定の色は書かない
+        let color = |c: Color, attribute: fn(Color) -> Attribute| {
+            (c != Color::Default).then(|| attribute(c))
         };
         let attributes = [
             Some(Attribute::Reset),
@@ -32,10 +29,10 @@ impl Out {
             flag(AttrFlags::INVERSE, Attribute::Inverse),
             flag(AttrFlags::INVISIBLE, Attribute::Conceal),
             flag(AttrFlags::STRIKETHROUGH, Attribute::CrossedOut),
-            underline.map(Attribute::Underline),
-            colour(a.fg).map(Attribute::Foreground),
-            colour(a.bg).map(Attribute::Background),
-            colour(a.underline.color).map(Attribute::UnderlineColour),
+            (underline != UnderlineStyle::None).then_some(Attribute::Underline(underline)),
+            color(a.fg, Attribute::Foreground),
+            color(a.bg, Attribute::Background),
+            color(a.underline.color, Attribute::UnderlineColour),
         ];
         sgr::write_rendition(&mut self.buf, attributes.into_iter().flatten());
     }
@@ -57,15 +54,6 @@ impl Out {
                 color::write_colour(&mut self.buf, XtermTarget::Palette(i), *a);
             }
         }
-    }
-}
-
-/// セルの色を、SGR の色にする。既定の色は `None`（既定に戻した後なので書かない）。
-fn colour(c: Color) -> Option<sgr::Colour> {
-    match c {
-        Color::Default => None,
-        Color::Palette(n) => Some(sgr::Colour::Indexed(n)),
-        Color::Rgb(r, g, b) => Some(sgr::Colour::Rgb(r, g, b)),
     }
 }
 

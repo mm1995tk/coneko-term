@@ -78,11 +78,11 @@ use std::collections::HashSet;
 
 use super::Terminal;
 use crate::protocols::device;
-use crate::protocols::display::editing::cursor::{self, Appearance, RestoreMotion, Shape};
+use crate::protocols::display::editing::cursor::{self, Appearance, RestoreMotion};
 use crate::protocols::display::prompt::{self, PromptMark};
 use crate::protocols::input::keyboard::flags::write_keyboard_push;
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
-use crate::terminal::screen::{Attrs, CursorShape, PerScreen};
+use crate::terminal::screen::{Attrs, PerScreen};
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;
@@ -185,13 +185,8 @@ impl Terminal {
         if m.linefeed_newline {
             modes::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::LinefeedNewline), true);
         }
-        let shape = match screen.cursor_shape {
-            CursorShape::Block => Shape::Block,
-            CursorShape::Underline => Shape::Underline,
-            CursorShape::Bar => Shape::Bar,
-        };
         let appearance = Appearance {
-            shape,
+            shape: screen.cursor_shape,
             blinking: screen.cursor_blinking,
         };
         cursor::write_cursor_style(&mut out.buf, appearance);

@@ -8,7 +8,7 @@
 //! - [`write_rendition`] は、画面の復元に使う属性を書き出す。
 //! - [`rendition`]・[`apply`] は、読んだ属性 1 つを、セルの属性（[`Attrs`]）に当てる。
 
-use crate::terminal::screen::{self, AttrFlags, Attrs, Color, Screen};
+use crate::terminal::screen::{AttrFlags, Attrs, Color, Screen, UnderlineStyle};
 use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::{single_intermediate, write_decimal};
 use terminal_control_functions::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
@@ -77,41 +77,11 @@ pub enum Attribute {
     /// 29。
     NotCrossedOut,
     /// 字の色（30〜37・90〜97・38・39）。
-    Foreground(Colour),
+    Foreground(Color),
     /// 背景の色（40〜47・100〜107・48・49）。
-    Background(Colour),
+    Background(Color),
     /// 下線の色（58・59、kitty）。
-    UnderlineColour(Colour),
-}
-
-/// 色。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Colour {
-    /// 既定の色（39・49・59）。
-    Default,
-    /// 色の表の番号。30〜37・40〜47 は 0〜7、90〜97・100〜107 は 8〜15。
-    Indexed(u8),
-    /// RGB。
-    Rgb(u8, u8, u8),
-}
-
-/// 下線の形（`4:n` の n）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnderlineStyle {
-    /// 0。下線なし。
-    None,
-    /// 1（と `4` だけのとき）。
-    Single,
-    /// 2（と SGR 21）。
-    Double,
-    /// 3。波線。
-    Curly,
-    /// 4。点線。
-    Dotted,
-    /// 5。破線。
-    Dashed,
-    /// 定義に無い値。そのままの数を持つ（何で描くかは、ペンに当てるときに決める）。
-    Other(u32),
+    UnderlineColour(Color),
 }
 
 /// 色の指定（38・48・58）の `;` 形式で、2 つ目のパラメーターが 5・2 以外のときの読み方。
@@ -214,34 +184,34 @@ impl AttributeIter<'_> {
                 S::PositiveImage => Attribute::NotInverse,
                 S::Revealed => Attribute::Reveal,
                 S::NotCrossedOut => Attribute::NotCrossedOut,
-                S::Foreground(c) => Attribute::Foreground(Colour::Indexed(u8::from(c))),
+                S::Foreground(c) => Attribute::Foreground(Color::Palette(u8::from(c))),
                 S::ForegroundT416 => Attribute::Foreground(self.colour(p)?),
-                S::DefaultForeground => Attribute::Foreground(Colour::Default),
-                S::Background(c) => Attribute::Background(Colour::Indexed(u8::from(c))),
+                S::DefaultForeground => Attribute::Foreground(Color::Default),
+                S::Background(c) => Attribute::Background(Color::Palette(u8::from(c))),
                 S::BackgroundT416 => Attribute::Background(self.colour(p)?),
-                S::DefaultBackground => Attribute::Background(Colour::Default),
+                S::DefaultBackground => Attribute::Background(Color::Default),
             });
         }
         if let Some(sgr) = xterm::Sgr::from_param(n) {
             return match sgr {
                 xterm::Sgr::BrightForeground(c) => {
-                    Some(Attribute::Foreground(Colour::Indexed(BRIGHT + u8::from(c))))
+                    Some(Attribute::Foreground(Color::Palette(BRIGHT + u8::from(c))))
                 }
                 xterm::Sgr::BrightBackground(c) => {
-                    Some(Attribute::Background(Colour::Indexed(BRIGHT + u8::from(c))))
+                    Some(Attribute::Background(Color::Palette(BRIGHT + u8::from(c))))
                 }
             };
         }
         match kitty::Sgr::try_from(n).ok()? {
             kitty::Sgr::UnderlineColour => Some(Attribute::UnderlineColour(self.colour(p)?)),
-            kitty::Sgr::DefaultUnderlineColour => Some(Attribute::UnderlineColour(Colour::Default)),
+            kitty::Sgr::DefaultUnderlineColour => Some(Attribute::UnderlineColour(Color::Default)),
             kitty::Sgr::NotBold => Some(Attribute::NotBold),
             kitty::Sgr::NotFaint => Some(Attribute::NotFaint),
         }
     }
 
     /// 38・48・58 に続く色の指定を読む。読めなければ `None`（`;` 形式で読んだパラメーターは進める）。
-    fn colour(&mut self, p: &[u32]) -> Option<Colour> {
+    fn colour(&mut self, p: &[u32]) -> Option<Color> {
         if p.len() > 1 {
             // `:` 形式。続くパラメーターは読まない
             let sub = &p[1..];
@@ -280,19 +250,19 @@ impl AttributeIter<'_> {
 /// 明るい色（90〜97・100〜107）の、色の表での始まり。
 const BRIGHT: u8 = 8;
 
-fn indexed(v: u32) -> Option<Colour> {
-    u8::try_from(v).ok().map(Colour::Indexed)
+fn indexed(v: u32) -> Option<Color> {
+    u8::try_from(v).ok().map(Color::Palette)
 }
 
-fn rgb(r: u32, g: u32, b: u32) -> Option<Colour> {
-    Some(Colour::Rgb(
+fn rgb(r: u32, g: u32, b: u32) -> Option<Color> {
+    Some(Color::Rgb(
         u8::try_from(r).ok()?,
         u8::try_from(g).ok()?,
         u8::try_from(b).ok()?,
     ))
 }
 
-/// `4` に続くサブパラメーターの値を、下線の形にする。無ければ 1 本線。
+/// `4` に続くサブパラメーターの値を、下線の形にする。無ければ 1 本線。定義に無い値も 1 本線にする。
 fn read_underline_style(sub: Option<u32>) -> UnderlineStyle {
     let Some(v) = sub else {
         return UnderlineStyle::Single;
@@ -304,7 +274,7 @@ fn read_underline_style(sub: Option<u32>) -> UnderlineStyle {
         Ok(kitty::UnderlineStyle::Curly) => UnderlineStyle::Curly,
         Ok(kitty::UnderlineStyle::Dotted) => UnderlineStyle::Dotted,
         Ok(kitty::UnderlineStyle::Dashed) => UnderlineStyle::Dashed,
-        Err(v) => UnderlineStyle::Other(v),
+        Err(_) => UnderlineStyle::Single,
     }
 }
 
@@ -398,15 +368,14 @@ fn underline_number(style: UnderlineStyle) -> Option<u32> {
         UnderlineStyle::Curly => u32::from(K::Curly),
         UnderlineStyle::Dotted => u32::from(K::Dotted),
         UnderlineStyle::Dashed => u32::from(K::Dashed),
-        UnderlineStyle::Other(v) => v,
     })
 }
 
 /// 色の属性（38・48・58 の `;` の形か、39・49・59）。
-fn write_colour_attribute(out: &mut Vec<u8>, set: u64, default: u64, colour: Colour) {
+fn write_colour_attribute(out: &mut Vec<u8>, set: u64, default: u64, colour: Color) {
     match colour {
-        Colour::Default => write_decimal(out, default),
-        Colour::Indexed(i) => {
+        Color::Default => write_decimal(out, default),
+        Color::Palette(i) => {
             for v in [
                 set,
                 u64::from(u32::from(ColourSpecification::Indexed)),
@@ -417,7 +386,7 @@ fn write_colour_attribute(out: &mut Vec<u8>, set: u64, default: u64, colour: Col
             }
             out.pop();
         }
-        Colour::Rgb(r, g, b) => {
+        Color::Rgb(r, g, b) => {
             for v in [
                 set,
                 u64::from(u32::from(ColourSpecification::Direct)),
@@ -444,28 +413,6 @@ pub(crate) fn rendition(screen: &mut Screen, command: Command<'_>) {
     screen.pen = pen;
 }
 
-/// 色をセルの色にする。
-fn color(c: Colour) -> Color {
-    match c {
-        Colour::Default => Color::Default,
-        Colour::Indexed(n) => Color::Palette(n),
-        Colour::Rgb(r, g, b) => Color::Rgb(r, g, b),
-    }
-}
-
-/// 下線の形をセルの下線の形にする。知らない形は 1 本線にする。
-pub(crate) fn underline_style(s: UnderlineStyle) -> screen::UnderlineStyle {
-    use UnderlineStyle as U;
-    match s {
-        U::None => screen::UnderlineStyle::None,
-        U::Single | U::Other(_) => screen::UnderlineStyle::Single,
-        U::Double => screen::UnderlineStyle::Double,
-        U::Curly => screen::UnderlineStyle::Curly,
-        U::Dotted => screen::UnderlineStyle::Dotted,
-        U::Dashed => screen::UnderlineStyle::Dashed,
-    }
-}
-
 /// 属性 1 つを `pen` に当てる。DECCARA はセルごとに呼ぶので、呼ぶ所に展開させる。
 #[inline]
 pub(crate) fn apply(pen: &mut Attrs, a: Attribute) {
@@ -474,7 +421,7 @@ pub(crate) fn apply(pen: &mut Attrs, a: Attribute) {
         Attribute::Bold => pen.flags.insert(AttrFlags::BOLD),
         Attribute::Faint => pen.flags.insert(AttrFlags::DIM),
         Attribute::Italic => pen.flags.insert(AttrFlags::ITALIC),
-        Attribute::Underline(s) => pen.underline.style = underline_style(s),
+        Attribute::Underline(s) => pen.underline.style = s,
         Attribute::SlowBlink | Attribute::RapidBlink => pen.flags.insert(AttrFlags::BLINK),
         Attribute::Inverse => pen.flags.insert(AttrFlags::INVERSE),
         Attribute::Conceal => pen.flags.insert(AttrFlags::INVISIBLE),
@@ -486,14 +433,14 @@ pub(crate) fn apply(pen: &mut Attrs, a: Attribute) {
         Attribute::NotBold => pen.flags.remove(AttrFlags::BOLD),
         Attribute::NotFaint => pen.flags.remove(AttrFlags::DIM),
         Attribute::NotItalic => pen.flags.remove(AttrFlags::ITALIC),
-        Attribute::NotUnderlined => pen.underline.style = screen::UnderlineStyle::None,
+        Attribute::NotUnderlined => pen.underline.style = UnderlineStyle::None,
         Attribute::NotBlinking => pen.flags.remove(AttrFlags::BLINK),
         Attribute::NotInverse => pen.flags.remove(AttrFlags::INVERSE),
         Attribute::Reveal => pen.flags.remove(AttrFlags::INVISIBLE),
         Attribute::NotCrossedOut => pen.flags.remove(AttrFlags::STRIKETHROUGH),
-        Attribute::Foreground(c) => pen.fg = color(c),
-        Attribute::Background(c) => pen.bg = color(c),
-        Attribute::UnderlineColour(c) => pen.underline.color = color(c),
+        Attribute::Foreground(c) => pen.fg = c,
+        Attribute::Background(c) => pen.bg = c,
+        Attribute::UnderlineColour(c) => pen.underline.color = c,
     }
 }
 
@@ -529,7 +476,7 @@ mod tests {
             &[&[38], &[9], &[1], &[4, 7], &[21], &[4, 0], &[4]],
             &[
                 A::Bold,
-                A::Underline(UnderlineStyle::Other(7)),
+                A::Underline(UnderlineStyle::Single),
                 A::Underline(UnderlineStyle::Double),
                 A::Underline(UnderlineStyle::None),
                 A::Underline(UnderlineStyle::Single),
@@ -547,19 +494,19 @@ mod tests {
                 &[3],
             ],
             &[
-                A::Foreground(Colour::Rgb(1, 2, 3)),
-                A::UnderlineColour(Colour::Indexed(9)),
+                A::Foreground(Color::Rgb(1, 2, 3)),
+                A::UnderlineColour(Color::Palette(9)),
                 A::Italic,
             ],
         );
         check(
             &[&[91], &[107], &[59], &[39], &[49], &[221], &[222], &[99]],
             &[
-                A::Foreground(Colour::Indexed(9)),
-                A::Background(Colour::Indexed(15)),
-                A::UnderlineColour(Colour::Default),
-                A::Foreground(Colour::Default),
-                A::Background(Colour::Default),
+                A::Foreground(Color::Palette(9)),
+                A::Background(Color::Palette(15)),
+                A::UnderlineColour(Color::Default),
+                A::Foreground(Color::Default),
+                A::Background(Color::Default),
                 A::NotBold,
                 A::NotFaint,
             ],
@@ -567,8 +514,8 @@ mod tests {
         check(
             &[&[38, 2, 4, 5, 6], &[48, 5, 7], &[38], &[2], &[1], &[2]],
             &[
-                A::Foreground(Colour::Rgb(4, 5, 6)),
-                A::Background(Colour::Indexed(7)),
+                A::Foreground(Color::Rgb(4, 5, 6)),
+                A::Background(Color::Palette(7)),
             ],
         );
     }
@@ -580,7 +527,7 @@ mod tests {
             read(b"\x1b[38:2::1:2:3;3m"),
             [Some((
                 vec![
-                    Attribute::Foreground(Colour::Rgb(1, 2, 3)),
+                    Attribute::Foreground(Color::Rgb(1, 2, 3)),
                     Attribute::Italic
                 ],
                 vec![vec![38, 2, 0, 1, 2, 3], vec![3]]
@@ -611,9 +558,9 @@ mod tests {
             Attribute::Underline(UnderlineStyle::Curly),
             Attribute::Underline(UnderlineStyle::Dotted),
             Attribute::Underline(UnderlineStyle::Dashed),
-            Attribute::Foreground(Colour::Indexed(1)),
-            Attribute::Background(Colour::Rgb(1, 2, 3)),
-            Attribute::UnderlineColour(Colour::Indexed(200)),
+            Attribute::Foreground(Color::Palette(1)),
+            Attribute::Background(Color::Rgb(1, 2, 3)),
+            Attribute::UnderlineColour(Color::Palette(200)),
         ];
         // パーサーが読むパラメーターの数には上限があるので、2 つに分けて確かめる。
         let b = bytes(|o| write_rendition(o, attrs));
@@ -638,16 +585,15 @@ mod tests {
             Attribute::Reveal,
             Attribute::NotCrossedOut,
             Attribute::Underline(UnderlineStyle::None),
-            Attribute::Underline(UnderlineStyle::Other(9)),
-            Attribute::UnderlineColour(Colour::Rgb(9, 8, 7)),
-            Attribute::Foreground(Colour::Default),
-            Attribute::Background(Colour::Default),
-            Attribute::UnderlineColour(Colour::Default),
+            Attribute::UnderlineColour(Color::Rgb(9, 8, 7)),
+            Attribute::Foreground(Color::Default),
+            Attribute::Background(Color::Default),
+            Attribute::UnderlineColour(Color::Default),
         ];
         let b = bytes(|o| write_rendition(o, rest));
         assert_eq!(
             b,
-            b"\x1b[6;22;221;222;23;24;25;27;28;29;4:0;4:9;58;2;9;8;7;39;49;59m"
+            b"\x1b[6;22;221;222;23;24;25;27;28;29;4:0;58;2;9;8;7;39;49;59m"
         );
         let [Some((got, _))] = <[_; 1]>::try_from(read(&b)).unwrap() else {
             panic!("想定外の命令: {b:?}")
