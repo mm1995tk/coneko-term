@@ -5,7 +5,7 @@
 
 use super::keys::{Keys, Numbered};
 use super::protocol::Exec;
-use super::protocol::{send, Fail, Target, EINVAL};
+use super::protocol::{send, too_big, Fail, Target, EINVAL};
 use crate::terminal::images::{
     FrameBase, FrameOp, Image, PlayState, DEFAULT_GAP, MAX_FRAMES, MAX_OPS,
 };
@@ -121,7 +121,9 @@ impl Exec<'_> {
             compressed: data.compressed,
             data: data.data,
         };
-        self.images.push_op(id, op).map_err(|f| (id, f))?;
+        if !self.images.push_op(id, op) {
+            return Err((id, too_big()));
+        }
         if let Some(img) = self.images.image_mut(id) {
             let gaps = &mut img.animation.gaps;
             if target > count {
@@ -261,22 +263,20 @@ impl Exec<'_> {
         if src == dst && overlap(src_x, dst_x, width) && overlap(src_y, dst_y, height) {
             return Err((id, (EINVAL, "source and destination rectangles overlap")));
         }
-        self.images
-            .push_op(
-                id,
-                FrameOp::Compose {
-                    src,
-                    dst,
-                    src_x,
-                    src_y,
-                    dst_x,
-                    dst_y,
-                    width,
-                    height,
-                    overwrite,
-                },
-            )
-            .map_err(|f| (id, f))?;
+        let op = FrameOp::Compose {
+            src,
+            dst,
+            src_x,
+            src_y,
+            dst_x,
+            dst_y,
+            width,
+            height,
+            overwrite,
+        };
+        if !self.images.push_op(id, op) {
+            return Err((id, too_big()));
+        }
         Ok(id)
     }
 }

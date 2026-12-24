@@ -334,25 +334,23 @@ impl Images {
         self.images.get_mut(&id)
     }
 
-    /// 操作を足す。上限を超えるなら、ほかの画像を古いものから捨てる。足せなければ `EFBIG`。
-    pub(crate) fn push_op(
-        &mut self,
-        id: u32,
-        op: FrameOp,
-    ) -> Result<(), (&'static str, &'static str)> {
+    /// 画像 `id` にコマの操作を足す。上限を超えるなら、ほかの画像を古いものから捨てる。その画像だけで上限を超えるときは
+    /// 足さずに `false`。
+    #[must_use]
+    pub(crate) fn push_op(&mut self, id: u32, op: FrameOp) -> bool {
         let cost = op.cost();
         // 上限に数えるバイト数は、画像のコマの操作を全部なめて出す
         self.charge(self.get(id).map_or(0, |i| i.animation.ops.len()));
         let own = self.get(id).map_or(0, Image::stored_bytes);
         if own + cost > self.quota {
-            return Err(("EFBIG", "image is larger than the storage quota"));
+            return false;
         }
         self.evict_keeping(self.quota - cost, id);
         if let Some(img) = self.image_mut(id) {
             img.animation.ops.push(op);
             self.bytes += cost;
         }
-        Ok(())
+        true
     }
 
     /// 画像 `id` の仮の配置を消す。`placement` が 0 なら、その画像のどれでも。
