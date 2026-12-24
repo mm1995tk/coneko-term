@@ -1161,6 +1161,21 @@ function guard(f: () => void): void {
   }
 }
 
+/**
+ * 聞き手を 1 つずつ、`call` で呼ぶ。聞き手の例外は `guard` が報告し、残りの聞き手と呼ぶ側の処理は続ける。
+ * 聞き手がターミナルを `dispose` したら、残りの聞き手は呼ばない。
+ */
+function emit<F>(
+  s: TerminalState,
+  listeners: Iterable<F>,
+  call: (listener: F) => void,
+): void {
+  for (const l of [...listeners]) {
+    if (s.disposed) return;
+    guard(() => call(l));
+  }
+}
+
 // ---- 書き込みと、出たものの受け渡し
 
 function write(
@@ -1198,10 +1213,10 @@ async function pump(s: TerminalState): Promise<void> {
       syncViewport(s);
       syncSelection(s);
       afterChange(s);
-      // 聞き手や done の例外で残りの処理を止めない。投げ直して報告する
       guard(() => flush(s));
       if (s.disposed) break;
-      if (finished) {
+      // 聞き手が reset したら、この job はもう待ち行列に無い（先頭は、そのあとに書かれた別の job）
+      if (finished && s.queue[0] === job) {
         s.queue.shift();
         if (job.done) guard(job.done);
       }
@@ -1215,26 +1230,26 @@ async function pump(s: TerminalState): Promise<void> {
   }
 }
 
-/** PTY へ送るバイト列とイベントを、聞き手に渡す。 */
+/** PTY へ送るバイト列とイベントを、聞き手に渡す。聞き手が `dispose` したら、そこで終える。 */
 function flush(s: TerminalState): void {
   const l = s.listeners;
-  for (;;) {
+  while (!s.disposed) {
     const ev = core(s).next_event();
     if (!ev) break;
     try {
       switch (ev.kind) {
         case WasmEventKind.Bell:
-          for (const f of [...l.bell]) f();
+          emit(s, l.bell, (f) => f());
           break;
         case WasmEventKind.Title: {
           const title = decoder.decode(ev.data);
-          for (const f of [...l.title]) f(title);
+          emit(s, l.title, (f) => f(title));
           break;
         }
         case WasmEventKind.Notification: {
           if (l.notification.size === 0) break;
           const n = notificationOf(ev);
-          for (const f of [...l.notification]) f(n);
+          emit(s, l.notification, (f) => f(n));
           break;
         }
         case WasmEventKind.NotificationClose:
@@ -1247,7 +1262,7 @@ function flush(s: TerminalState): void {
               : ev.kind === WasmEventKind.NotificationQuery
                 ? l.notificationQuery
                 : l.notificationAlive;
-          for (const f of [...set]) f(id);
+          emit(s, set, (f) => f(id));
           break;
         }
         case WasmEventKind.ClipboardWrite: {
@@ -1259,7 +1274,7 @@ function flush(s: TerminalState): void {
           }
           const request = clipboardWriteRequestOf(ev);
           // 聞き手ごとに別の値を渡す（`items` の配列は共有する）
-          for (const f of [...l.clipboardWrite]) f({ ...request });
+          emit(s, l.clipboardWrite, (f) => f({ ...request }));
           break;
         }
         case WasmEventKind.ClipboardRead: {
@@ -1268,7 +1283,7 @@ function flush(s: TerminalState): void {
             break;
           }
           const request = clipboardReadRequestOf(ev);
-          for (const f of [...l.clipboardRead]) f(request);
+          emit(s, l.clipboardRead, (f) => f(request));
           break;
         }
         case WasmEventKind.Dnd: {
@@ -1278,7 +1293,7 @@ function flush(s: TerminalState): void {
           }
           const e = dndEventOf(ev);
           if (!e) break;
-          for (const f of [...l.dnd]) f(e);
+          emit(s, l.dnd, (f) => f(e));
           break;
         }
         case WasmEventKind.FileTransfer: {
@@ -1288,17 +1303,17 @@ function flush(s: TerminalState): void {
           }
           const e = fileTransferEventOf(ev);
           if (!e) break;
-          for (const f of [...l.fileTransfer]) f(e);
+          emit(s, l.fileTransfer, (f) => f(e));
           break;
         }
         case WasmEventKind.ProgramStatus: {
           const change = programStatusOf(ev.program_status);
-          for (const f of [...l.programStatus]) f(change);
+          emit(s, l.programStatus, (f) => f(change));
           break;
         }
         case WasmEventKind.Osc: {
           const text = decoder.decode(ev.data);
-          for (const f of [...(s.oscHandlers.get(ev.ident) ?? [])]) f(text);
+          emit(s, s.oscHandlers.get(ev.ident) ?? [], (f) => f(text));
           break;
         }
       }
@@ -1306,11 +1321,10 @@ function flush(s: TerminalState): void {
       ev.free();
     }
   }
+  if (s.disposed) return;
   const out = core(s).take_output();
-  if (out.length > 0) {
-    for (const f of [...l.data]) f(out);
-  }
-  syncColors(s);
+  if (out.length > 0) emit(s, l.data, (f) => f(out));
+  if (!s.disposed) syncColors(s);
 }
 
 /** ホストの答えを本体に渡し、出たものを聞き手に渡す。`dispose` のあとは何もしない。 */
@@ -1527,7 +1541,7 @@ function open(s: TerminalState, host: HTMLElement): void {
   attachRenderer(s, renderer);
   renderer.onCellSizeChange((size) => {
     syncCellSize(s);
-    for (const l of [...s.listeners.cellSize]) l(size);
+    emit(s, s.listeners.cellSize, (l) => l(size));
   });
   s.cleanups.push(() => renderer.dispose());
   s.cleanups.push(
@@ -1720,7 +1734,7 @@ function setViewOffset(s: TerminalState, offset: number): void {
   if (viewportY(s) === before) return;
   s.renderer?.invalidate();
   afterChange(s);
-  for (const l of [...s.listeners.scroll]) guard(() => l(viewportY(s)));
+  emit(s, s.listeners.scroll, (l) => l(viewportY(s)));
 }
 
 /** 書き込みでスクロールバックが増えたとき、さかのぼって見ているなら同じ内容を見続ける。 */
@@ -1824,7 +1838,7 @@ function syncSelection(s: TerminalState): void {
   s.lastSelection = mark;
   if (!changed) return;
   s.renderer?.invalidate();
-  for (const l of [...s.listeners.selection]) guard(l);
+  emit(s, s.listeners.selection, (l) => l());
 }
 
 // ---- URL とポインターの形
@@ -2030,7 +2044,7 @@ function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
     down.row === row &&
     urlAt(s, col, row) === down.click.url
   ) {
-    for (const l of [...s.listeners.urlClick]) guard(() => l(down.click));
+    emit(s, s.listeners.urlClick, (l) => l(down.click));
   }
   return true;
 }

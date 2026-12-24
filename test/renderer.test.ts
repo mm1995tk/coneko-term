@@ -691,6 +691,29 @@ test("sized text: a fractional scale shrinks the font and the alignment places i
   t.dispose();
 });
 
+test("sized text: bold and italic change the font, as kitty does", async () => {
+  const t = createTerminal({ cols: 10, rows: 3 });
+  const { fake, flush } = setup(t);
+  flush();
+  const fontOf = (text: string) => {
+    const at = fake.calls.findIndex((c) => c[0] === "fillText" && c[1] === text);
+    return fake.calls
+      .slice(0, at)
+      .filter((c) => c[0] === "set font")
+      .at(-1)?.[1];
+  };
+  await write(
+    t,
+    "\x1b[1m\x1b]66;s=2;B\x07\x1b[0;3m\x1b]66;s=2;I\x07\x1b[1m\x1b]66;s=2;X\x07\x1b[0m\x1b]66;s=2;N\x07",
+  );
+  flush();
+  assert.equal(fontOf("B"), "bold 32px mono");
+  assert.equal(fontOf("I"), "italic 32px mono");
+  assert.equal(fontOf("X"), "italic bold 32px mono");
+  assert.equal(fontOf("N"), "32px mono");
+  t.dispose();
+});
+
 test("renderer: extra cursors are drawn at their cells in their shapes, even when the main cursor is hidden", async () => {
   const t = createTerminal({ cols: 10, rows: 3 });
   const { fake, flush } = setup(t);

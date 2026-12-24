@@ -752,7 +752,7 @@ export function createCanvasRenderer(
       // 複数のセルにまたがる字は、この行にかかる四角の一番左のセルで、四角ごと描く
       if ((mark & 0xffff) !== 0 && ((mark >>> 16) & 0xff) === 0) {
         ctx.globalAlpha = flags & 2 ? 0.5 : 1;
-        drawSized(row.sized((mark & 0xffff) - 1), mark >>> 24, x, top, fg);
+        drawSized(row.sized((mark & 0xffff) - 1), mark >>> 24, x, top, fg, flags);
       }
       const cp = cells[o];
       let ul = (flags >>> 8) & 7;
@@ -814,7 +814,8 @@ export function createCanvasRenderer(
   /**
    * 複数のセルにまたがる字（OSC 66）を描く。`dy` は、いまの行が四角の上から何行目か。
    * 描くのは四角のうち、いまの行にかかる横長の帯だけ（行ごとに描き直すため）。
-   * 分数の大きさのときだけ、`v`・`h` の寄せ方で四角の中に置く。
+   * 分数の大きさのときだけ、`v`・`h` の寄せ方で四角の中に置く。太字と斜体（`flags`）は、ふつうの字と
+   * 同じくフォントに反映する（kitty と同じ）。
    */
   const drawSized = (
     info: SizedInfo,
@@ -822,6 +823,7 @@ export function createCanvasRenderer(
     x: number,
     top: number,
     fill: string,
+    flags: number,
   ): void => {
     const frac =
       info.denominator > info.numerator ? info.numerator / info.denominator : 1;
@@ -835,7 +837,7 @@ export function createCanvasRenderer(
     ctx.beginPath();
     ctx.rect(left, top, blockW, cellH);
     ctx.clip();
-    ctx.font = font(false, false, k);
+    ctx.font = font((flags & 1) !== 0, (flags & 4) !== 0, k);
     ctx.fillStyle = fill;
     const align = (
       a: SizedInfo["vertical"] | SizedInfo["horizontal"],
