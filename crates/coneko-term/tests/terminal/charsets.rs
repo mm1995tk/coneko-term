@@ -43,6 +43,33 @@ fn charset_restore_without_decsc_is_ascii() {
     assert_eq!(text(&t, 0), "q");
 }
 
+/// DECSC で保存する文字集合は、カーソルと同じく画面ごと。代替画面の中の DECSC は、`CSI ? 1049 l` で主画面に
+/// 戻る文字集合を変えない。
+#[test]
+fn decsc_in_alt_screen_keeps_main_saved_charset() {
+    let mut t = term(2, 10);
+    w(&mut t, "\x1b[?1049h\x1b(0\x1b7\x1b(B\x1b[?1049lqqq");
+    assert_eq!(text(&t, 0), "qqq");
+}
+
+/// 主画面の DECSC で保存した文字集合は、代替画面の DECRC に出ない。主画面に戻れば、DECRC で戻る。
+#[test]
+fn main_saved_charset_is_not_restored_in_alt_screen() {
+    let mut t = term(2, 10);
+    w(&mut t, "\x1b(0\x1b7\x1b(B\x1b[?47h\x1b8qqq");
+    assert_eq!(text(&t, 0), "qqq");
+    w(&mut t, "\x1b[?47l\x1b8q");
+    assert_eq!(text(&t, 0), "─");
+}
+
+/// 代替画面で保存した文字集合は、カーソルと同じく、代替画面に入り直すと残らない。
+#[test]
+fn alt_saved_charset_is_dropped_when_alt_screen_starts_again() {
+    let mut t = term(2, 10);
+    w(&mut t, "\x1b[?47h\x1b(0\x1b7\x1b(B\x1b[?47l\x1b[?47h\x1b8q");
+    assert_eq!(text(&t, 0), "q");
+}
+
 /// 対応していない文字集合を指定すると、その G は ASCII に戻る。
 #[test]
 fn unsupported_designation_resets_set_to_ascii() {

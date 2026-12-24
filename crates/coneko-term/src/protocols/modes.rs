@@ -23,7 +23,7 @@ pub use terminal_control_functions::dec::ModeStatus;
 use crate::terminal::charsets::Charsets;
 use crate::terminal::modes::Modes;
 use crate::terminal::modes::SavedModes;
-use crate::terminal::screen::{Motion, Screen};
+use crate::terminal::screen::{Motion, PerScreen, Screen};
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 
 use crate::vt::parser::{Params, ParamsIter};
@@ -231,12 +231,13 @@ enum Output {
 /// SM・RM・DECSET・DECRST・XTSAVE・XTRESTORE・DECKPAM・DECKPNM。保存（XTSAVE）とキーパッドの形はその場で済ませ、
 /// 復元（XTRESTORE）は戻すモードを先に決める（今の状態で決めるので、変える前に読む）。モードの切り替えは、並べた
 /// モードの順に、切り替え（[`Switch::step`]）が返したカーソルの操作と交互に進める。カーソルの保存と復元は DECSC・
-/// DECRC と同じに、カーソルに付く文字集合（`charsets`）も保存して戻す。
+/// DECRC と同じに、カーソルに付く文字集合（`charsets`）も画面ごと（`saved_charsets`）に保存して戻す。
 pub(crate) fn apply(
     modes: &mut Modes,
     saved: &mut SavedModes,
     screen: &mut Screen,
     charsets: &mut Charsets,
+    saved_charsets: &mut PerScreen<Charsets>,
     command: Command<'_>,
 ) {
     let mut switch = start(modes, saved, screen, command);
@@ -245,12 +246,15 @@ pub(crate) fn apply(
             Output::Home => screen.move_cursor(Motion::Position { y: 0, x: 0 }, modes.origin),
             Output::Save => {
                 screen.save_cursor();
-                charsets.save();
+                *saved_charsets.get_mut(screen.is_alt_screen()) = *charsets;
             }
             Output::Restore => {
                 screen.restore_cursor();
                 screen.restrict_cursor_to_region(modes.origin);
-                charsets.restore();
+                *charsets = match screen.saved_cursor() {
+                    Some(_) => *saved_charsets.get(screen.is_alt_screen()),
+                    None => Charsets::default(),
+                };
             }
         }
     }

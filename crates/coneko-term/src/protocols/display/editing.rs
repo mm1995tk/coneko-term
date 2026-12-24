@@ -26,7 +26,7 @@ pub(crate) mod tab;
 
 use crate::terminal::charsets::Charsets;
 use crate::terminal::modes::Modes as TerminalModes;
-use crate::terminal::screen::Screen;
+use crate::terminal::screen::{PerScreen, Screen};
 
 /// 編集の命令が読むモード。[`apply`] が端末のモードから作って子に渡す（この機能はモードを書かない）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,8 @@ enum Output {
 }
 
 /// 編集の命令を画面に当てる。モード（`modes`）は読むだけ。カーソルを保存・復元したら、カーソルに付く文字集合
-/// （`charsets`）も保存して戻す（DECSC・DECRC）。
+/// （`charsets`）も、カーソルと同じく画面ごと（`saved_charsets`）に保存して戻す（DECSC・DECRC）。保存したカーソルが
+/// 無い画面では、文字集合もカーソルと同じく既定に戻す。
 ///
 /// 呼ぶ所ごとに展開させ、命令の種類で分ける `match` と出力の `match` を消す（CR・LF・BS・HT と
 /// カーソルの移動は多い。これらでは出力が無いと決まるので、出力の `match` は消える）。
@@ -77,6 +78,7 @@ enum Output {
 pub(crate) fn apply(
     screen: &mut Screen,
     charsets: &mut Charsets,
+    saved_charsets: &mut PerScreen<Charsets>,
     modes: &TerminalModes,
     command: Command<'_>,
 ) {
@@ -87,8 +89,13 @@ pub(crate) fn apply(
     };
     match edit_screen(screen, modes, command) {
         None => {}
-        Some(Output::CursorSaved) => charsets.save(),
-        Some(Output::CursorRestored) => charsets.restore(),
+        Some(Output::CursorSaved) => *saved_charsets.get_mut(screen.is_alt_screen()) = *charsets,
+        Some(Output::CursorRestored) => {
+            *charsets = match screen.saved_cursor() {
+                Some(_) => *saved_charsets.get(screen.is_alt_screen()),
+                None => Charsets::default(),
+            }
+        }
     }
 }
 
