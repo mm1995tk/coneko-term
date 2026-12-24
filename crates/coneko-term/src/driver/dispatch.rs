@@ -18,7 +18,7 @@
 //! [`super::Terminal`] の書き込みの繰り返しの 1 歩のあとだけなので、1 歩の中で足す順序は結果を変えない。
 //!
 //! 型の無いシーケンス（`Command::Raw`）は、仕事量を足すだけ。ただし型の無い OSC は、番号を
-//! 命令の読み取り（`Raw::osc_ident`）で読み、登録した番号なら [`super::Event::Osc`] にする。端末は命令の
+//! 命令の読み取り（`Raw::osc_ident`）で読み、登録した番号なら [`super::Event::Osc`] にする。ここは命令の
 //! 中身のバイト列を読まない（読むのは長さだけ）。
 //!
 //! # 例 1: 通常の字 `A`
@@ -232,7 +232,7 @@ impl Handler for State {
             // 3. OSC
             // 133 は、呼ぶ側が拾うときも、シェルの入力の状態は見る（転送の前に印を記録する）。
             // 呼ぶ側が拾わないときは、新しいシェルのプロンプト（`A`）で、プログラムの状態（OSC 7501）のうち
-            // 動いている・待っている記録を、もう古いので消す（2 つのプロトコルをつなぐのは端末）。
+            // 動いている・待っている記録を、もう古いので消す（2 つのプロトコルをつなぐのは入出力の係）。
             Command::Prompt(c) => {
                 self.charge(work::DISPATCH + work::cells(c.data.len()));
                 prompt::apply(&mut self.terminal.shell_input, &mut self.terminal.screen, c);

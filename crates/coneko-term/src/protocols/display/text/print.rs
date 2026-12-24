@@ -77,7 +77,7 @@ pub(crate) fn put(last: &mut LastChar, shell: &ShellInput, screen: &mut Screen, 
 /// REP の繰り返しの上限。
 const MAX_REPEAT: usize = 65535;
 
-/// REP で書く字と回数（[`repeat`] が返す）。端末が持ち越しに置き、1 字ずつ書く。繰り返しの字は
+/// REP で書く字と回数（[`repeat`] が返す）。入出力の係が持ち越しに置き、1 字ずつ書く。繰り返しの字は
 /// 行に印を付けず、直前の字も変えない（今までどおり）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Repeat {

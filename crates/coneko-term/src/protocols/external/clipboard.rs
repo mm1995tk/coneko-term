@@ -229,7 +229,7 @@ pub enum ClipboardReadRequest {
     Mimes(Vec<String>),
 }
 
-/// クリップボードの OSC 1 つのうち、外へ知らせるもの。端末が、書き込みと読み取りの頼みはホストへの
+/// クリップボードの OSC 1 つのうち、外へ知らせるもの。入出力の係が、書き込みと読み取りの頼みはホストへの
 /// イベント（`Event::ClipboardWrite`・`Event::ClipboardRead`）に、返事は PTY への自動の返事にする。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Output {
@@ -250,7 +250,7 @@ pub(crate) enum Output {
 }
 
 /// PTY へ送る返事 1 つ。命令への返事（[`Output::Reply`]）と、呼ぶ側の答え（[`Clipboard`] の `reply_*`）から
-/// 作る。端末が [`Reply::write`] で出口に書く。
+/// 作る。入出力の係が [`Reply::write`] で出口に書く。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Reply<'a> {
     /// OSC 52 の読み取りへの返事（`OSC 52 ; Pc ; base64`）。

@@ -1,7 +1,7 @@
 //! 貼り付け（ctlseqs の「Bracketed Paste Mode」、DECSET 2004）。貼り付ける文字列 1 つを、PTY へ送るバイト列にする。
 //!
 //! 値の定義は `terminal-control-functions` の `xterm::PasteMarker`・`xterm::TILDE_KEY_FINAL` を使う。
-//! 囲むかどうかは、モード（[`crate::Modes`] の `bracketed_paste`）を端末が読んで渡す。状態は持たない。
+//! 囲むかどうかは、モード（[`crate::Modes`] の `bracketed_paste`）を入出力の係が読んで渡す。状態は持たない。
 //!
 //! 改行（LF と CR LF）は CR にそろえる（xterm.js と同じ。単独の CR はそのまま）。囲むときは、中身にある囲みの印
 //! （`ESC [ 200 ~`・`ESC [ 201 ~` と、8 ビットの CSI U+009B で始まる形）を除く。中身に終わりの印が残ると、受け取る
@@ -14,7 +14,7 @@ use terminal_control_functions::xterm::{PasteMarker, TILDE_KEY_FINAL};
 
 use crate::vt::sequence::write_csi;
 
-/// PTY へ送る貼り付け 1 つ。書き方を持つ値で、端末が [`Paste::write`] で出口に書く。
+/// PTY へ送る貼り付け 1 つ。書き方を持つ値で、入出力の係が [`Paste::write`] で出口に書く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Paste<'a> {
     text: &'a str,

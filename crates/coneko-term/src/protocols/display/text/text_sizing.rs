@@ -188,7 +188,7 @@ pub(crate) fn write_sized_text(out: &mut Vec<u8>, text: &SizedText<'_>) {
     Terminator::St.write(out);
 }
 
-/// 字の置き方（[`layout`] が分けたもの、[`apply`] の出力）。端末が持ち越しに置き、1 つずつ書く。
+/// 字の置き方（[`layout`] が分けたもの、[`apply`] の出力）。入出力の係が持ち越しに置き、1 つずつ書く。
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Parsed {
     /// ふつうの大きさ・幅の字（`s=1`、`w` なし、分数なし）。ふつうに書く。
@@ -263,7 +263,7 @@ fn layout(sized: SizedText<'_>) -> Parsed {
     Parsed::Blocks(blocks)
 }
 
-/// OSC 66。字はここでは書かず、書く字を置き方ごとに返す（端末が持ち越しに置き、1 つずつ書く）。
+/// OSC 66。字はここでは書かず、書く字を置き方ごとに返す（入出力の係が持ち越しに置き、1 つずつ書く）。
 /// 大きさを変えた字が空なら、直前の字（`last`）を忘れて `None` を返す。読めない命令も `None`。
 pub(crate) fn apply(last: &mut LastChar, command: Command<'_>) -> Option<Parsed> {
     match command.sized_text().map(layout)? {

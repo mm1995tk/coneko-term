@@ -36,7 +36,7 @@ key_category!(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidValue;
 
-/// 数の値。規格にある数か、規格に無い数か。規格に無い数をどう扱うかは端末本体が決める。
+/// 数の値。規格にある数か、規格に無い数か。規格に無い数をどう扱うかは、命令の実行が決める。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Numbered<T> {
     /// 規格にある数。
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(read(b"Ga=p,z=2147483647"), Ok(Some(i32::MAX)));
         assert_eq!(read(b"Ga=p,z=-2147483648"), Ok(Some(i32::MIN)));
         assert_eq!(read(b"Ga=p,z=2147483648"), Err(InvalidValue));
-        // 負の側は、10 桁までなら i32 の下限に収める（端末本体の前からの読み方）
+        // 負の側は、10 桁までなら i32 の下限に収める（前からの読み方）
         assert_eq!(read(b"Ga=p,z=-2147483649"), Ok(Some(i32::MIN)));
         assert_eq!(read(b"Ga=p,z=-4294967295"), Ok(Some(i32::MIN)));
         assert_eq!(read(b"Ga=p,z=-4294967296"), Err(InvalidValue));

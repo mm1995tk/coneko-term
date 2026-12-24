@@ -144,7 +144,7 @@ pub(super) struct Sink<'a> {
     pub(super) work: &'a mut WorkMeter,
 }
 
-/// 端末の状態（`State`）の出口と仕事量だけを借りて [`Sink`] にする。マクロなのは、ほかの項目と同時に借りるため
+/// 入出力の係の状態（`State`）の出口と仕事量だけを借りて [`Sink`] にする。マクロなのは、ほかの項目と同時に借りるため
 /// （メソッドにすると `State` 全体を借りてしまう）。
 macro_rules! sink {
     ($state:expr) => {

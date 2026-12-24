@@ -72,7 +72,7 @@
 //!     [`Terminal`] が持つ）。端末そのものへの命令（BEL・RIS）の型と読み取りは `crate::protocols::device` にある。
 //!   - `outbox.rs`: PTY への返事とイベントの出口、返事の予算、出口と仕事量をいっしょに借りる `Sink`、機能の出力を
 //!     イベントにして出口に入れること。`pending.rs`: 書きかけ（REP・OSC 66 の字、行送り）の持ち越し。
-//! - 端末の中だけの機能:
+//! - 入出力の係の中だけの機能:
 //!   - `serialize.rs`（子は `attrs`・`lines`・`buffer`・`images`）: 画面の書き出し（[`Terminal::serialize`]）。
 //! - テストのときだけ: `budget.rs`（子は `before_after`・`bench`）: 予算つきの書き込みの検査（1 回の仕事量の上限・
 //!   どう区切っても同じ結果になること）と、変更の前後の比較・重さの計測の道具。

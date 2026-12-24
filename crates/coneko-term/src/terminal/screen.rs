@@ -36,7 +36,7 @@ pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
 pub use cell::{
     Align, AttrFlags, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle,
 };
-// 字の大きさ（OSC 66）の `s` の最大。端末の OSC 66 の読み取りも使う
+// 字の大きさ（OSC 66）の `s` の最大。プロトコルの OSC 66 の読み取りも使う
 pub(crate) use cell::MAX_SCALE;
 pub(crate) use erase::Erase;
 pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, MAX_EXTRA_CURSORS};
@@ -77,7 +77,7 @@ pub struct Cursor {
 }
 
 /// 主画面と代替画面で 1 つずつ持つ値。どちらを使うかは、代替画面に切り替わっているか
-/// （[`Screen::is_alt_screen`]）で選ぶ。画面のバッファのほか、端末とプロトコルが画面ごとに持つ状態
+/// （[`Screen::is_alt_screen`]）で選ぶ。画面のバッファのほか、端末の状態が画面ごとに持つもの
 /// （kitty keyboard protocol のフラグ・ポインターの形の積み重ね）にも使う。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PerScreen<T> {

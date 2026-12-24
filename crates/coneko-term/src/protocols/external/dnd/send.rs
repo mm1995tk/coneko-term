@@ -1,6 +1,6 @@
 //! PTY に送る OSC 72 のパケット（[`Outgoing`]）と、その書き出し、上限を超えるデータの分け方。
 //!
-//! 両側は、送るものを [`Outgoing`] の値で返す。端末がそれを [`Outgoing::write`] で出口に書く。
+//! 両側は、送るものを [`Outgoing`] の値で返す。入出力の係がそれを [`Outgoing::write`] で出口に書く。
 
 use std::io::Write as _;
 
@@ -23,7 +23,7 @@ use crate::vt::osc::Terminator;
 const RAW_CHUNK: usize = MAX_CHUNK_ENCODED_BYTES / 4 * 3;
 
 /// PTY へ送るもの 1 つ。上限を超えるデータとテキストは、書くときに `m=1` のパケットの並びに分ける。
-/// 書き方を持つ値で、端末が [`Outgoing::write`] で出口に書く。`'a` は、呼ぶ側が渡したデータ（ドロップの
+/// 書き方を持つ値で、入出力の係が [`Outgoing::write`] で出口に書く。`'a` は、呼ぶ側が渡したデータ（ドロップの
 /// データの答え）を借りる長さ。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Outgoing<'a>(Kind<'a>);

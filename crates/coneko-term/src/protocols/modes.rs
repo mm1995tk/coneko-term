@@ -50,7 +50,7 @@ pub enum Command<'a> {
 /// XTSAVE・XTRESTORE の対象。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Selection<'a> {
-    /// 番号が無い（kitty の拡張。どのモードかは端末本体が決める）。
+    /// 番号が無い（kitty の拡張。どのモードかは、実行（`apply`）が決める）。
     All,
     /// 並べたモード。
     Listed(ModeList<'a>),
@@ -180,7 +180,7 @@ pub(crate) fn write_mode(out: &mut Vec<u8>, mode: Mode, on: bool) {
 
 // ---- モードの切り替えと保存・復元の実行 ----
 //
-// モードを変えたときに何が起きるか（画面の切り替え、端末にしてほしいカーソルの操作）と、番号の無い XTSAVE で
+// モードを変えたときに何が起きるか（画面の切り替えと、`apply` が続けてするカーソルの操作）と、番号の無い XTSAVE で
 // 保存するモードを決める。
 
 /// 副作用の無いモード（番号の無い XTSAVE の対象）。DECOM（6）はカーソルを動かし、47・1047・1048・1049 は
@@ -308,7 +308,7 @@ enum Rest<'a> {
 }
 
 impl Switch<'_> {
-    /// 端末にしてほしいことが出るまでモードを変え、それを返す。残りが無ければ `None`。返したことは、次に
+    /// 続けてすること（[`Output`]）が出るまでモードを変え、それを返す。残りが無ければ `None`。返したことは、次に
     /// 呼ぶ前にすること（後ろのモードの切り替えが、その結果のカーソルを見る）。
     fn step(&mut self, modes: &mut Modes, screen: &mut Screen) -> Option<Output> {
         if std::mem::take(&mut self.then_alt_screen) {
@@ -330,7 +330,7 @@ impl Switch<'_> {
     }
 }
 
-/// モードを立てる・下ろす。知らないモードは何もしない。端末にしてほしいことがあれば返す。1049 を立てて
+/// モードを立てる・下ろす。知らないモードは何もしない。続けてすること（[`Output`]）があれば返す。1049 を立てて
 /// 代替画面へ移るときは、カーソルの保存を返し、移ることは `then_alt_screen` に残す（保存のあとで移る）。
 fn set_mode(
     modes: &mut Modes,
