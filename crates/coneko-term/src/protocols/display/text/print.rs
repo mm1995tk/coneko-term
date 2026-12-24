@@ -4,8 +4,8 @@
 //! 字は、文字集合で置き換えて画面に書き、REP のために覚え、シェルが入力を受けている間（OSC 133 の状態）なら
 //! 行に印を付ける（[`print()`]・[`put`]）。端末の状態の文字集合・直前の字・シェルの入力・画面を組み合わせる。
 //! REP は構文だけで決まること（機能・数の省略値）を [`from_csi`] で読み、何を繰り返すか（直前の表示した字）と
-//! 繰り返す回数の上限は [`repeat`] が決める。字はその場では書かず、[`Repeat`] を返す（書き込みの繰り返しが
-//! 1 つずつ書く）。
+//! 繰り返す回数の上限は [`repeat`] が決める。字はその場では書かず、[`Repeat`] を返す。入出力の係がそれを持ち、
+//! 書き込みの繰り返しごとに [`repeat_step`] で 1 字ずつ書く。
 
 use crate::terminal::charsets::Charsets;
 use crate::terminal::last_char::LastChar;
@@ -77,14 +77,13 @@ pub(crate) fn put(last: &mut LastChar, shell: &ShellInput, screen: &mut Screen, 
 /// REP の繰り返しの上限。
 const MAX_REPEAT: usize = 65535;
 
-/// REP で書く字と回数（[`repeat`] が返す）。入出力の係が持ち越しに置き、1 字ずつ書く。繰り返しの字は
-/// 行に印を付けず、直前の字も変えない（今までどおり）。
+/// REP のまだ書いていない分（[`repeat`] が返す）。入出力の係が持ち越しに置き、[`repeat_step`] で 1 字ずつ書く。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Repeat {
     /// 繰り返す字。
     pub(crate) ch: char,
-    /// 書く回数（上限で切り詰めたもの、1 以上）。
-    pub(crate) count: usize,
+    /// あと何回書くか（初めは、上限で切り詰めた回数。1 以上）。
+    pub(crate) left: usize,
 }
 
 /// REP。字はここでは書かず、書く字と回数を返す。回数の上限もここで決める。直前の字（`last`）は読むだけ。
@@ -92,8 +91,16 @@ pub(crate) struct Repeat {
 pub(crate) fn repeat(last: &LastChar, command: Command<'_>) -> Option<Repeat> {
     last.repeatable().map(|ch| Repeat {
         ch,
-        count: (command.count as usize).min(MAX_REPEAT),
+        left: (command.count as usize).min(MAX_REPEAT),
     })
+}
+
+/// REP の字を 1 つ書き、まだ残りがあるかを返す。繰り返しの字は、行に印を付けず、直前の字も変えない。
+#[inline]
+pub(crate) fn repeat_step(screen: &mut Screen, repeat: &mut Repeat) -> bool {
+    screen.print(repeat.ch);
+    repeat.left -= 1;
+    repeat.left > 0
 }
 
 #[cfg(test)]
@@ -130,12 +137,12 @@ mod tests {
         assert_eq!(repeat(&last, rep(3)), None);
         let shell = ShellInput::default();
         print(&Charsets::default(), &mut last, &shell, &mut screen, 'a');
-        assert_eq!(repeat(&last, rep(3)), Some(Repeat { ch: 'a', count: 3 }));
+        assert_eq!(repeat(&last, rep(3)), Some(Repeat { ch: 'a', left: 3 }));
         assert_eq!(
             repeat(&last, rep(u32::MAX)),
             Some(Repeat {
                 ch: 'a',
-                count: MAX_REPEAT
+                left: MAX_REPEAT
             })
         );
         put(&mut last, &shell, &mut screen, '\u{301}');

@@ -6,7 +6,8 @@
 //! 受信時はメタデータと字を読み、規格の範囲に収まるかを確かめる（[`Command::sized_text`]）。知っているキーの値が
 //! 範囲の外なら、列全体を捨てる（規格は決めていないので、描いてはいけないものを描くより捨てる）。知らないキーは
 //! 読み飛ばす。読んだ字は、ふつうの字として書くか、複数のセルにまたがる四角に分けるかを決め、四角の幅を字の幅
-//! から決める（[`layout`]）。復元時は [`write_sized_text`] がメタデータと字を書き出す。
+//! から決める（[`layout`]）。字はその場では書かず、まだ書いていない分（[`Rest`]）を返し、[`step`] が 1 つずつ書く。
+//! 復元時は [`write_sized_text`] がメタデータと字を書き出す。
 
 use terminal_control_functions::kitty::text_sizing::{
     MetadataKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_FRACTION, MAX_TEXT_BYTES, MAX_WIDTH,
@@ -14,8 +15,11 @@ use terminal_control_functions::kitty::text_sizing::{
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
+use super::print::put;
 use crate::terminal::last_char::LastChar;
-use crate::terminal::screen::{Align, SizedBlock, MAX_SCALE};
+use crate::terminal::screen::{Align, Screen, SizedBlock, MAX_SCALE};
+use crate::terminal::shell_input::ShellInput;
+use std::collections::VecDeque;
 use unicode_width::UnicodeWidthStr;
 
 use crate::vt::osc;
@@ -188,13 +192,14 @@ pub(crate) fn write_sized_text(out: &mut Vec<u8>, text: &SizedText<'_>) {
     Terminator::St.write(out);
 }
 
-/// 字の置き方（[`layout`] が分けたもの、[`apply`] の出力）。入出力の係が持ち越しに置き、1 つずつ書く。
+/// 置き方に分けた字（[`layout`]）の、まだ書いていない分（[`apply`] の出力）。入出力の係が持ち越しに置き、[`step`] で
+/// 1 つずつ書く。
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Parsed {
-    /// ふつうの大きさ・幅の字（`s=1`、`w` なし、分数なし）。ふつうに書く。
-    Plain(String),
+pub(crate) enum Rest {
+    /// ふつうの大きさ・幅の字（`s=1`、`w` なし、分数なし）。`text` の `at` バイト目から先を、ふつうに書く。
+    Plain { text: String, at: usize },
     /// 複数のセルにまたがる字。左から順に書く。
-    Blocks(Vec<SizedBlock>),
+    Blocks(VecDeque<SizedBlock>),
 }
 
 fn vertical(v: VerticalAlignment) -> Align {
@@ -214,7 +219,7 @@ fn horizontal(h: HorizontalAlignment) -> Align {
 }
 
 /// 読んだ字（[`Command::sized_text`]）を、置き方に分ける。
-fn layout(sized: SizedText<'_>) -> Parsed {
+fn layout(sized: SizedText<'_>) -> Rest {
     let SizedText {
         scale: s,
         width: w,
@@ -226,7 +231,10 @@ fn layout(sized: SizedText<'_>) -> Parsed {
     } = sized;
     let (vertical, horizontal) = (vertical(v), horizontal(h));
     if s == 1 && w == 0 && d == 0 {
-        return Parsed::Plain(text.to_string());
+        return Rest::Plain {
+            text: text.to_string(),
+            at: 0,
+        };
     }
     let block = |text: &str, cols: usize| SizedBlock {
         text: text.into(),
@@ -238,7 +246,7 @@ fn layout(sized: SizedText<'_>) -> Parsed {
         horizontal,
     };
     if w > 0 {
-        return Parsed::Blocks(vec![block(text, usize::from(w) * usize::from(s))]);
+        return Rest::Blocks([block(text, usize::from(w) * usize::from(s))].into());
     }
     // 幅が 0 なら、ふつうの字と同じに幅を決めて、1 つずつの四角に分ける。
     let mut clusters: Vec<String> = Vec::new();
@@ -260,18 +268,49 @@ fn layout(sized: SizedText<'_>) -> Parsed {
             )
         })
         .collect();
-    Parsed::Blocks(blocks)
+    Rest::Blocks(blocks)
 }
 
-/// OSC 66。字はここでは書かず、書く字を置き方ごとに返す（入出力の係が持ち越しに置き、1 つずつ書く）。
+/// OSC 66。字はここでは書かず、書く字を返す（[`step`] が 1 つずつ書く）。
 /// 大きさを変えた字が空なら、直前の字（`last`）を忘れて `None` を返す。読めない命令も `None`。
-pub(crate) fn apply(last: &mut LastChar, command: Command<'_>) -> Option<Parsed> {
+pub(crate) fn apply(last: &mut LastChar, command: Command<'_>) -> Option<Rest> {
     match command.sized_text().map(layout)? {
-        Parsed::Blocks(blocks) if blocks.is_empty() => {
+        Rest::Blocks(blocks) if blocks.is_empty() => {
             last.forget();
             None
         }
-        parsed => Some(parsed),
+        rest => Some(rest),
+    }
+}
+
+/// 残りの字を 1 つ（ふつうの字は 1 字、大きさを変えた字は四角 1 つ）書き、まだ残りがあるかを返す。ふつうの字は
+/// 入力の字と同じに書く（[`put`]。REP のために覚え、シェルが入力を受けている間なら行に印を付ける）。大きさを変えた
+/// 字は REP で繰り返せないので、書き終えたら直前の字（`last`）を忘れる。
+#[inline]
+pub(crate) fn step(
+    last: &mut LastChar,
+    shell: &ShellInput,
+    screen: &mut Screen,
+    rest: &mut Rest,
+) -> bool {
+    match rest {
+        Rest::Plain { text, at } => {
+            if let Some(c) = text[*at..].chars().next() {
+                put(last, shell, screen, c);
+                *at += c.len_utf8();
+            }
+            *at < text.len()
+        }
+        Rest::Blocks(blocks) => {
+            if let Some(block) = blocks.pop_front() {
+                screen.print_sized(block);
+            }
+            let more = !blocks.is_empty();
+            if !more {
+                last.forget();
+            }
+            more
+        }
     }
 }
 
@@ -490,24 +529,31 @@ mod tests {
     // ---- 置き方（`layout`） ----
 
     /// `data` は `66;` より後ろ（`メタデータ;字`）。読んでから置き方に分ける。
-    fn parse(data: &[u8]) -> Option<Parsed> {
+    fn parse(data: &[u8]) -> Option<Rest> {
         let data = [b"66;", data].concat();
         from_osc(&data, Terminator::Bel)
             .and_then(|c| c.sized_text())
             .map(layout)
     }
 
+    fn plain(text: &str) -> Rest {
+        Rest::Plain {
+            text: text.into(),
+            at: 0,
+        }
+    }
+
     fn blocks(data: &str) -> Vec<SizedBlock> {
         match parse(data.as_bytes()) {
-            Some(Parsed::Blocks(b)) => b,
+            Some(Rest::Blocks(b)) => b.into(),
             other => panic!("not blocks: {other:?}"),
         }
     }
 
     #[test]
     fn plain_when_nothing_to_size() {
-        assert_eq!(parse(b";abc"), Some(Parsed::Plain("abc".into())));
-        assert_eq!(parse(b"s=1:v=2;abc"), Some(Parsed::Plain("abc".into())));
+        assert_eq!(parse(b";abc"), Some(plain("abc")));
+        assert_eq!(parse(b"s=1:v=2;abc"), Some(plain("abc")));
     }
 
     #[test]
@@ -574,8 +620,8 @@ mod tests {
     fn layout_ignores_unknown_keys() {
         assert_eq!(blocks("s=2:z=9;a")[0].scale, 2);
         // n だけ（d が 0）は分数の大きさにならない
-        assert_eq!(parse(b"n=1;a"), Some(Parsed::Plain("a".into())));
+        assert_eq!(parse(b"n=1;a"), Some(plain("a")));
         // 分子が 0 でも同じ
-        assert_eq!(parse(b"n=0:d=2;a"), Some(Parsed::Plain("a".into())));
+        assert_eq!(parse(b"n=0:d=2;a"), Some(plain("a")));
     }
 }
