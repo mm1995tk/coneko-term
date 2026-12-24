@@ -17,8 +17,8 @@ use super::packet::{self, Meta};
 use super::send;
 use super::{
     clean_text, parse_machine_id, parse_mimes, valid_mime, DndError, DndEvent, DndLocation,
-    DndOperations, DropForm, DropRequest, EventType, Outgoing, Output, RejectedRequest,
-    RequestKeys, MAX_DESCRIPTION, MAX_MIMES,
+    DndOperations, DropForm, DropRequest, DropRequestKind, EventType, Outgoing, Output,
+    RejectedRequest, RequestKeys, MAX_DESCRIPTION, MAX_MIMES,
 };
 use crate::terminal::drag_and_drop::DropAcceptance;
 
@@ -40,6 +40,8 @@ enum Phase {
 /// MIME の種類・機械の ID・`i` は、続く状態として端末の状態が持つ（[`DropAcceptance`]）。
 #[derive(Debug, Default)]
 pub(crate) struct DropTarget {
+    /// いまか、最後のドロップの番号（[`DropRequest::drop`]）。途中を捨てても、続きから数える。
+    drop: u32,
     phase: Phase,
     /// 最後に送った MIME の一覧。
     announced: Vec<String>,
@@ -108,12 +110,20 @@ fn reject_request(acceptance: &DropAcceptance, rejected: RejectedRequest) -> Out
 }
 
 impl DropTarget {
-    /// 全部捨てる（リセット）。ドロップの途中なら取り消しを、受け付けていた（`acceptance`）ならそれを知らせる
+    /// 窓の上のドラッグと、ドロップの途中を捨てる。
+    fn clear(&mut self) {
+        *self = DropTarget {
+            drop: self.drop,
+            ..DropTarget::default()
+        };
+    }
+
+    /// 途中を全部捨てる（リセット）。ドロップの途中なら取り消しを、受け付けていた（`acceptance`）ならそれを知らせる
     /// イベントを返す（この順）。受け付けの状態は読むだけ（RIS で初期に戻すのは端末の状態）。
     pub(super) fn reset(&mut self, acceptance: &DropAcceptance) -> impl Iterator<Item = DndEvent> {
         let dropped = self.phase == Phase::Dropped;
         let accepting = acceptance.accepting();
-        *self = DropTarget::default();
+        self.clear();
         let finished = dropped.then_some(DndEvent::DropFinished { operation: None });
         finished
             .into_iter()
@@ -141,9 +151,10 @@ impl DropTarget {
     fn stop_accepting(&mut self, acceptance: &mut DropAcceptance) -> Output {
         let mut out = Output::default();
         // ドロップの途中なら、取り消しとして終わらせる（GUI が OS のドロップを閉じられるように）。
-        if std::mem::take(self).phase == Phase::Dropped {
+        if self.phase == Phase::Dropped {
             out.events.push(DndEvent::DropFinished { operation: None });
         }
+        self.clear();
         if acceptance.stop() {
             out.events.push(DndEvent::DropDisabled);
         }
@@ -179,12 +190,12 @@ impl DropTarget {
             ));
         }
         let operation = meta.drop_operation().unwrap_or(None);
-        *self = DropTarget::default();
+        self.clear();
         Output::event(DndEvent::DropFinished { operation })
     }
 
     /// 頼みを検査する。通れば、必要な状態（`text/uri-list` を頼んだ、handle を閉じた）を更新する。
-    fn check_request(&mut self, accepting: bool, req: &DropRequest) -> Result<(), DndError> {
+    fn check_request(&mut self, accepting: bool, kind: &DropRequestKind) -> Result<(), DndError> {
         // ドロップの前の頼みは断る。ドロップは終わらない。
         if !accepting || self.phase != Phase::Dropped {
             return Err(DndError::Eperm);
@@ -195,8 +206,8 @@ impl DropTarget {
                 .get(index as usize - 1)
                 .is_some_and(|m| packet::is_uri_list(m))
         };
-        match *req {
-            DropRequest::Data { index } => {
+        match *kind {
+            DropRequestKind::Data { index } => {
                 if index as usize > dropped.len() {
                     return Err(DndError::Enoent);
                 }
@@ -204,7 +215,7 @@ impl DropTarget {
                     self.uri_list = true;
                 }
             }
-            DropRequest::Entry { index, .. } => {
+            DropRequestKind::Entry { index, .. } => {
                 if !self.uri_list || !is_list(index) {
                     return Err(DndError::Einval);
                 }
@@ -212,7 +223,7 @@ impl DropTarget {
                     return Err(DndError::Eperm);
                 }
             }
-            DropRequest::DirEntry { handle, .. } => {
+            DropRequestKind::DirEntry { handle, .. } => {
                 if !self.handles.contains(&handle) {
                     return Err(DndError::Einval);
                 }
@@ -220,7 +231,7 @@ impl DropTarget {
                     return Err(DndError::Eperm);
                 }
             }
-            DropRequest::DirClose { handle } => {
+            DropRequestKind::DirClose { handle } => {
                 if !self.handles.remove(&handle) {
                     return Err(DndError::Einval);
                 }
@@ -230,23 +241,27 @@ impl DropTarget {
     }
 
     fn drop_request(&mut self, acceptance: &DropAcceptance, meta: &Meta) -> Output {
-        let req = match DropRequest::from_meta(meta) {
+        let kind = match DropRequestKind::from_meta(meta) {
             // 終わり: `t=r:o=operation`。
             None => return self.drop_finish(acceptance, meta),
-            Some(Ok(r)) => r,
+            Some(Ok(kind)) => kind,
             Some(Err(rejected)) => return Output::reply(reject_request(acceptance, rejected)),
         };
-        let keys = RequestKeys::Request(req);
-        if let Err(e) = self.check_request(acceptance.accepting(), &req) {
+        let req = DropRequest {
+            drop: self.drop,
+            kind,
+        };
+        let keys = RequestKeys::Request(kind);
+        if let Err(e) = self.check_request(acceptance.accepting(), &kind) {
             return Output::reply(drop_error(acceptance, keys, e, ""));
         }
-        if matches!(req, DropRequest::DirClose { .. }) {
+        if matches!(kind, DropRequestKind::DirClose { .. }) {
             return Output::event(DndEvent::DropRequest(req));
         }
         if self.pending.len() >= MAX_PENDING {
             // 頼みが多すぎる: 断ってドロップを終わらせる（仕様）。
             let reply = drop_error(acceptance, keys, DndError::Emfile, "");
-            *self = DropTarget::default();
+            self.clear();
             return Output::reply(reply).with_event(DndEvent::DropFinished { operation: None });
         }
         self.pending.push(req);
@@ -268,7 +283,7 @@ impl DropTarget {
         }
         if self.phase == Phase::Dropped {
             // 前のドロップが終わらないまま、新しいドラッグが入ってきた。
-            *self = DropTarget::default();
+            self.clear();
         }
         self.phase = Phase::Over;
         let valid: Vec<String> = mimes.iter().filter(|m| valid_mime(m)).cloned().collect();
@@ -292,7 +307,7 @@ impl DropTarget {
         if !acceptance.accepting() || self.phase != Phase::Over {
             return None;
         }
-        *self = DropTarget::default();
+        self.clear();
         Some(send::drop_position(
             false,
             DndLocation::LEFT_WINDOW,
@@ -317,6 +332,7 @@ impl DropTarget {
         }
         let text = mimes_text(&valid);
         *self = DropTarget {
+            drop: self.drop.wrapping_add(1),
             phase: Phase::Dropped,
             announced: valid.clone(),
             dropped: valid,
@@ -361,7 +377,7 @@ impl DropTarget {
             self.handles.insert(h);
         }
         self.take_pending(req);
-        Some(send::drop_data(*req, form, acceptance.id(), data))
+        Some(send::drop_data(req.kind, form, acceptance.id(), data))
     }
 
     /// エラーの答え（`t=R`）。いまのドロップで答えを待っている頼みでなければ出さない（`None`。
@@ -378,7 +394,7 @@ impl DropTarget {
         }
         Some(drop_error(
             acceptance,
-            RequestKeys::Request(*req),
+            RequestKeys::Request(req.kind),
             e,
             description,
         ))

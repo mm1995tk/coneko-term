@@ -15,7 +15,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use coneko_term::dnd::{
     DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragOffer,
-    DropForm, DropRequest,
+    DropForm, DropRequest, DropRequestKind,
 };
 use coneko_term::{Event, Terminal};
 
@@ -436,11 +436,17 @@ fn full_drop_flow() {
                 operation: Some(DndOperation::Copy),
                 mimes: None
             },
-            DndEvent::DropRequest(DropRequest::Data { index: 1 }),
+            DndEvent::DropRequest(DropRequest {
+                drop: 1,
+                kind: DropRequestKind::Data { index: 1 },
+            }),
         ]
     );
     t.drop_data_reply(
-        &DropRequest::Data { index: 1 },
+        &DropRequest {
+            drop: 1,
+            kind: DropRequestKind::Data { index: 1 },
+        },
         DropForm::Mime { remote: false },
         b"hi",
     );
@@ -482,7 +488,10 @@ fn both_sides_at_once() {
     assert_eq!(
         dnd(&mut t),
         vec![
-            DndEvent::DropRequest(DropRequest::Data { index: 1 }),
+            DndEvent::DropRequest(DropRequest {
+                drop: 1,
+                kind: DropRequestKind::Data { index: 1 },
+            }),
             DndEvent::DragData {
                 index: 0,
                 data: b"abc".to_vec()

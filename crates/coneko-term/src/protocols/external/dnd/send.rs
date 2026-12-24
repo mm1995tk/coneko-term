@@ -12,7 +12,7 @@ use terminal_control_functions::kitty::dnd::{
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
 use super::{
-    DndError, DndLocation, DndOperation, DndOperations, DragNotice, DropForm, DropRequest,
+    DndError, DndLocation, DndOperation, DndOperations, DragNotice, DropForm, DropRequestKind,
     EventType, RequestKeys,
 };
 use crate::support::base64;
@@ -41,7 +41,7 @@ enum Kind<'a> {
         mimes: String,
     },
     DropData {
-        request: DropRequest,
+        request: DropRequestKind,
         form: DropForm,
         id: u32,
         data: &'a [u8],
@@ -138,7 +138,7 @@ pub(super) fn drop_position(
 
 /// ドロップされたデータの頼みへの答え（`t=r`）。
 pub(super) fn drop_data(
-    request: DropRequest,
+    request: DropRequestKind,
     form: DropForm,
     id: u32,
     data: &[u8],
@@ -201,19 +201,19 @@ pub(super) fn remote_request(index: u32, id: u32) -> Outgoing<'static> {
     Outgoing(Kind::RemoteRequest { index, id })
 }
 
-impl DropRequest {
+impl DropRequestKind {
     fn write_keys(&self, out: &mut Vec<u8>) {
         match *self {
-            DropRequest::Data { index } => key(out, MetadataKey::X, index.into()),
-            DropRequest::Entry { index, sub_index } => {
+            DropRequestKind::Data { index } => key(out, MetadataKey::X, index.into()),
+            DropRequestKind::Entry { index, sub_index } => {
                 key(out, MetadataKey::X, index.into());
                 key(out, MetadataKey::Y, sub_index.into());
             }
-            DropRequest::DirEntry { handle, index } => {
+            DropRequestKind::DirEntry { handle, index } => {
                 key(out, MetadataKey::PixelY, handle.into());
                 key(out, MetadataKey::X, index.into());
             }
-            DropRequest::DirClose { handle } => key(out, MetadataKey::PixelY, handle.into()),
+            DropRequestKind::DirClose { handle } => key(out, MetadataKey::PixelY, handle.into()),
         }
     }
 }
@@ -348,7 +348,13 @@ fn write_drop_position(
 }
 
 /// ドロップされたデータの頼みへの答え（`t=r`）を書く。データは base64 にして分ける。
-fn write_drop_data(out: &mut Vec<u8>, request: &DropRequest, form: DropForm, id: u32, data: &[u8]) {
+fn write_drop_data(
+    out: &mut Vec<u8>,
+    request: &DropRequestKind,
+    form: DropForm,
+    id: u32,
+    data: &[u8],
+) {
     let x = match form {
         DropForm::Mime { remote: true } => Some(i64::from(REMOTE_SOURCE_X)),
         DropForm::Symlink => Some(i64::from(ENTRY_SYMLINK)),
@@ -591,7 +597,7 @@ mod tests {
         assert_eq!(e(RequestKeys::None, ""), "\x1b]72;t=R:i=4;ENOENT\x1b\\");
         assert_eq!(
             e(
-                RequestKeys::Request(DropRequest::DirEntry {
+                RequestKeys::Request(DropRequestKind::DirEntry {
                     handle: 5,
                     index: 2
                 }),
@@ -614,7 +620,7 @@ mod tests {
 
     #[test]
     fn drop_data_is_chunked() {
-        let req = DropRequest::Entry {
+        let req = DropRequestKind::Entry {
             index: 1,
             sub_index: 2,
         };
@@ -625,7 +631,7 @@ mod tests {
         assert_eq!(
             written(|o| write_drop_data(
                 o,
-                &DropRequest::Data { index: 1 },
+                &DropRequestKind::Data { index: 1 },
                 DropForm::File,
                 3,
                 b""
@@ -635,7 +641,7 @@ mod tests {
         assert_eq!(
             written(|o| write_drop_data(
                 o,
-                &DropRequest::Data { index: 1 },
+                &DropRequestKind::Data { index: 1 },
                 DropForm::Directory(7),
                 0,
                 b""
@@ -645,7 +651,7 @@ mod tests {
         assert_eq!(
             written(|o| write_drop_data(
                 o,
-                &DropRequest::Data { index: 1 },
+                &DropRequestKind::Data { index: 1 },
                 DropForm::Symlink,
                 0,
                 b""
@@ -656,7 +662,7 @@ mod tests {
         let s = written(|o| {
             write_drop_data(
                 o,
-                &DropRequest::Data { index: 1 },
+                &DropRequestKind::Data { index: 1 },
                 DropForm::File,
                 0,
                 &[0; 3072],
@@ -667,7 +673,7 @@ mod tests {
         let s = written(|o| {
             write_drop_data(
                 o,
-                &DropRequest::Data { index: 1 },
+                &DropRequestKind::Data { index: 1 },
                 DropForm::File,
                 0,
                 &[0; 3073],

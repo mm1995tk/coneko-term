@@ -12,7 +12,9 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use coneko_term::clipboard::ClipboardItem;
-use coneko_term::dnd::{DndEvent, DndLocation, DndOperations, DropForm, DropRequest};
+use coneko_term::dnd::{
+    DndEvent, DndLocation, DndOperations, DropForm, DropRequest, DropRequestKind,
+};
 use coneko_term::{Event, Terminal, UnhandledReply};
 
 fn term() -> Terminal {
@@ -103,11 +105,20 @@ fn drop_requests_get_eperm_and_dir_close_gets_nothing() {
     t.write(b"\x1b]72;t=r:x=1\x1b\\");
     t.take_events();
     t.drop_data_reply(
-        &DropRequest::Data { index: 1 },
+        &DropRequest {
+            drop: 1,
+            kind: DropRequestKind::Data { index: 1 },
+        },
         DropForm::Directory(5),
         b"a\0",
     );
     out(&mut t);
+    let request = |kind| {
+        Event::Dnd(Box::new(DndEvent::DropRequest(DropRequest {
+            drop: 1,
+            kind,
+        })))
+    };
     let (events, reply) = decline_all(
         &mut t,
         "\x1b]72;t=r:Y=5:x=1\x1b\\\x1b]72;t=r:Y=5\x1b\\\x1b]72;t=r:x=1\x1b\\",
@@ -115,16 +126,12 @@ fn drop_requests_get_eperm_and_dir_close_gets_nothing() {
     assert_eq!(
         events,
         vec![
-            Event::Dnd(Box::new(DndEvent::DropRequest(DropRequest::DirEntry {
+            request(DropRequestKind::DirEntry {
                 handle: 5,
                 index: 1
-            }))),
-            Event::Dnd(Box::new(DndEvent::DropRequest(DropRequest::DirClose {
-                handle: 5
-            }))),
-            Event::Dnd(Box::new(DndEvent::DropRequest(DropRequest::Data {
-                index: 1
-            }))),
+            }),
+            request(DropRequestKind::DirClose { handle: 5 }),
+            request(DropRequestKind::Data { index: 1 }),
         ]
     );
     assert_eq!(

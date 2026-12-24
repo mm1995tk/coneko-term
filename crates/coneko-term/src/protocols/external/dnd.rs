@@ -249,9 +249,20 @@ impl DndError {
     }
 }
 
-/// ドロップされたデータの頼み。鍵は仕様の `x`・`y`・`Y`。
+/// ドロップされたデータの頼み。答え（`Terminal::drop_data_reply`・`Terminal::drop_error_reply`）には、
+/// 受け取った頼みをそのまま渡す。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DropRequest {
+pub struct DropRequest {
+    /// どのドロップの頼みか。ドロップのたびに変わる番号で、終わったドロップへの遅れた答えを、次のドロップの
+    /// 同じ頼みへの答えと取り違えないために使う。プログラムには送らない。
+    pub drop: u32,
+    /// 頼まれたもの。
+    pub kind: DropRequestKind,
+}
+
+/// ドロップの頼みの種類。鍵は仕様の `x`・`y`・`Y`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropRequestKind {
     /// `t=r:x=idx`: 落とされた一覧の `index` 番目（1 始まり）の MIME の種類のデータ。
     Data {
         /// 1 始まりの番号。
@@ -279,7 +290,7 @@ pub enum DropRequest {
     },
 }
 
-/// 組めなかった頼み（[`DropRequest::from_meta`]）。断りの `t=R` に、届いたキーをそのまま付けて返すため。
+/// 組めなかった頼み（[`DropRequestKind::from_meta`]）。断りの `t=R` に、届いたキーをそのまま付けて返すため。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RejectedRequest {
     /// `x`。
@@ -293,7 +304,7 @@ struct RejectedRequest {
 /// データの答えの形（`X` 鍵）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropForm {
-    /// MIME の種類のデータ（[`DropRequest::Data`] への答え）。`remote` が真なら、送り元が別の
+    /// MIME の種類のデータ（[`DropRequestKind::Data`] への答え）。`remote` が真なら、送り元が別の
     /// 機械（`X=1`、`text/uri-list` の答えにだけ付ける）。
     Mime {
         /// 送り元が、プログラムとは別の機械か。
@@ -399,7 +410,7 @@ enum RequestKeys {
     /// キーを付けない（ドロップの前の終わりの知らせなど）。
     None,
     /// 組めた頼みのキー。
-    Request(DropRequest),
+    Request(DropRequestKind),
     /// 組めなかった頼みの、届いたキー（`x`・`y`・`Y` の順）。
     Rejected(RejectedRequest),
 }

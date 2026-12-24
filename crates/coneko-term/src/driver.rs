@@ -604,7 +604,8 @@ impl Terminal {
         .sent()
     }
 
-    /// [`DndEvent::DropRequest`] に、データで答える。データは全部を一度に渡す
+    /// [`DndEvent::DropRequest`] に、データで答える。`request` は、受け取ったものをそのまま渡す。
+    /// 終わったドロップの頼みと、答え終わった頼みには、何も送らない。データは全部を一度に渡す
     /// （4096 バイトのパケットに分けて、終わりの空のパケットまで出す）。
     pub fn drop_data_reply(&mut self, request: &DropRequest, form: DropForm, data: &[u8]) {
         self.input(Input::Dnd(dnd::Answer::DropData {
@@ -614,7 +615,8 @@ impl Terminal {
         }));
     }
 
-    /// [`DndEvent::DropRequest`] に、エラーで答える（`t=R`）。`description` は省いてよい。
+    /// [`DndEvent::DropRequest`] に、エラーで答える（`t=R`）。`request` は、受け取ったものをそのまま渡す。
+    /// `description` は省いてよい。
     pub fn drop_error_reply(&mut self, request: &DropRequest, error: DndError, description: &str) {
         self.input(Input::Dnd(dnd::Answer::DropError {
             request,

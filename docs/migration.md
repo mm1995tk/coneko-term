@@ -305,9 +305,12 @@ The rest changes what programs see, to match kitty and xterm. Your code needs no
 
 ## Migrating from v0.6 to the next version
 
-The next version (not released yet) only fixes bugs. No API is removed, and none changes its name or type. You only have something to change if one of these applies:
+The next version (not released yet) only fixes bugs. The only type that changes is the drop request of OSC 72 (`DropRequest`). You only have something to change if one of these applies:
 
 - **You answer drop requests of OSC 72** (`Terminal::drop_data_reply()` and `drop_error_reply()` in Rust, `replyDropData()` and `replyDropError()` in npm): each request is answered once. Answers to requests of a drop that has ended, and a second answer to the same request, are not sent.
+  - `DropRequest` now carries `drop`, a number that tells which drop the request belongs to, so that a late answer is not taken for the answer to the same request of the next drop. If you pass back the request you received, the code that answers does not change. If you build the request yourself, put the `drop` you received in it.
+  - In npm, this only adds one field. Code that reads the request does not change.
+  - In Rust, `DropRequest` is now a struct, and what is requested is in its `kind` (`DropRequestKind`). Change `match request { DropRequest::Data { index } => … }` to `match request.kind { DropRequestKind::Data { index } => … }`.
 - **You draw images yourself** (Rust): if you call `Terminal::placements()` for every frame, use the new `Terminal::visible_placements(offset)` instead. It returns only the placements in view.
 - **You read `Screen::scrollback_trimmed()`**: on the alternate screen, and on a main screen with a scrollback of 0 rows, it now counts the rows that go off the top when the whole screen scrolls. It used to be always 0 there. On a main screen with a scrollback, nothing changes.
 

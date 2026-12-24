@@ -20,7 +20,9 @@ use terminal_control_functions::kitty::dnd::{
 };
 use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
-use super::{DndOperation, DndOperations, DropRequest, EventType, OfferSwitch, RejectedRequest};
+use super::{
+    DndOperation, DndOperations, DropRequestKind, EventType, OfferSwitch, RejectedRequest,
+};
 use crate::support::base64;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
@@ -188,24 +190,24 @@ pub struct Packet<'a> {
     pub payload: &'a [u8],
 }
 
-impl DropRequest {
+impl DropRequestKind {
     /// `t=r` のメタデータから頼みを組む。データの頼みでなく、ドロップの終わり（`x` も `Y` も無い）なら
     /// `None`。頼みとして組めなければ `Some(Err(…))`。
-    pub(super) fn from_meta(meta: &Meta) -> Option<Result<DropRequest, RejectedRequest>> {
+    pub(super) fn from_meta(meta: &Meta) -> Option<Result<DropRequestKind, RejectedRequest>> {
         if meta.x.is_none() && meta.pixel_y.is_none() {
             return None;
         }
         let positive = |n: Option<i32>| n.and_then(|n| u32::try_from(n).ok()).filter(|&n| n >= 1);
         let handle = meta.pixel_y.map(|h| u32::try_from(h).unwrap_or(u32::MAX));
         let req = match (handle, meta.x, meta.y) {
-            (Some(handle), None, _) => Some(DropRequest::DirClose { handle }),
+            (Some(handle), None, _) => Some(DropRequestKind::DirClose { handle }),
             (Some(handle), Some(_), _) => {
-                positive(meta.x).map(|index| DropRequest::DirEntry { handle, index })
+                positive(meta.x).map(|index| DropRequestKind::DirEntry { handle, index })
             }
             (None, Some(_), Some(_)) => positive(meta.x)
                 .zip(positive(meta.y))
-                .map(|(index, sub_index)| DropRequest::Entry { index, sub_index }),
-            (None, Some(_), None) => positive(meta.x).map(|index| DropRequest::Data { index }),
+                .map(|(index, sub_index)| DropRequestKind::Entry { index, sub_index }),
+            (None, Some(_), None) => positive(meta.x).map(|index| DropRequestKind::Data { index }),
             (None, None, _) => None,
         };
         Some(req.ok_or(RejectedRequest {
@@ -429,30 +431,33 @@ mod tests {
 
     #[test]
     fn drop_requests() {
-        let req = |data: &[u8]| DropRequest::from_meta(&meta(data));
+        let req = |data: &[u8]| DropRequestKind::from_meta(&meta(data));
         assert_eq!(req(b"72;t=r:o=1"), None);
-        assert_eq!(req(b"72;t=r:x=2"), Some(Ok(DropRequest::Data { index: 2 })));
+        assert_eq!(
+            req(b"72;t=r:x=2"),
+            Some(Ok(DropRequestKind::Data { index: 2 }))
+        );
         assert_eq!(
             req(b"72;t=r:x=2:y=3"),
-            Some(Ok(DropRequest::Entry {
+            Some(Ok(DropRequestKind::Entry {
                 index: 2,
                 sub_index: 3
             }))
         );
         assert_eq!(
             req(b"72;t=r:Y=5:x=1"),
-            Some(Ok(DropRequest::DirEntry {
+            Some(Ok(DropRequestKind::DirEntry {
                 handle: 5,
                 index: 1
             }))
         );
         assert_eq!(
             req(b"72;t=r:Y=5"),
-            Some(Ok(DropRequest::DirClose { handle: 5 }))
+            Some(Ok(DropRequestKind::DirClose { handle: 5 }))
         );
         assert_eq!(
             req(b"72;t=r:Y=-1"),
-            Some(Ok(DropRequest::DirClose { handle: u32::MAX }))
+            Some(Ok(DropRequestKind::DirClose { handle: u32::MAX }))
         );
         assert_eq!(
             req(b"72;t=r:x=0:y=-1"),

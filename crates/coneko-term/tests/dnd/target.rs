@@ -5,6 +5,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use coneko_term::dnd::{
     DndError, DndEvent, DndLocation, DndOperation, DndOperations, DropForm, DropRequest,
+    DropRequestKind,
 };
 use coneko_term::Event;
 use coneko_term::Terminal;
@@ -44,6 +45,14 @@ impl H {
                 _ => None,
             })
             .collect()
+    }
+
+    /// 端末が出したデータの頼み。ほかのイベントがあれば落ちる。
+    fn requests(&mut self) -> impl Iterator<Item = DropRequest> {
+        self.dnd().into_iter().map(|e| match e {
+            DndEvent::DropRequest(r) => r,
+            e => panic!("{e:?}"),
+        })
     }
 
     fn accepting(&self) -> bool {
@@ -231,10 +240,10 @@ fn drop_sends_the_full_list_and_requests_become_events() {
     t.send("t=r:x=2", "");
     t.send("t=r:x=1", "");
     assert_eq!(
-        t.dnd(),
-        vec![
-            DndEvent::DropRequest(DropRequest::Data { index: 2 }),
-            DndEvent::DropRequest(DropRequest::Data { index: 1 })
+        t.requests().map(|r| r.kind).collect::<Vec<_>>(),
+        [
+            DropRequestKind::Data { index: 2 },
+            DropRequestKind::Data { index: 1 }
         ]
     );
 }
@@ -271,10 +280,7 @@ fn data_reply_is_chunked_and_ends_with_an_empty_packet() {
     let mut t = H::default();
     dropped(&mut t, &["text/plain"], false);
     t.send("t=r:x=1", "");
-    let req = match t.dnd().remove(0) {
-        DndEvent::DropRequest(r) => r,
-        e => panic!("{e:?}"),
-    };
+    let req = t.requests().next().unwrap();
     t.drop_data_reply(&req, DropForm::Mime { remote: false }, b"hello");
     assert_eq!(
         t.out(),
@@ -302,38 +308,41 @@ fn error_reply_has_a_posix_name_and_a_description() {
     let mut t = H::default();
     dropped(&mut t, &["text/plain"], false);
     t.send("t=r:x=1", "");
-    let DndEvent::DropRequest(req) = t.dnd().remove(0) else {
-        panic!()
-    };
+    let req = t.requests().next().unwrap();
     t.drop_error_reply(&req, DndError::Eio, "disk\x1b gone");
     assert_eq!(t.out(), "\x1b]72;t=R:x=1;EIO:disk gone\x1b\\");
 }
 
-/// 終わったドロップへの遅い答えは出さない。次のドロップが始まっていても混ざらない。
+/// 終わったドロップへの遅い答えは出さない。次のドロップが始まっていても、同じ番号のデータを頼んでいても、
+/// 混ざらない。
 #[test]
 fn late_replies_of_a_finished_drop_are_not_sent() {
-    for finish in [("t=r:o=1", ""), ("t=A", "")] {
+    let text = DropForm::Mime { remote: false };
+    // ドロップの終わり方: 読み終えた、受け付けをやめた、初期状態に戻した、終わらないまま次のドラッグが来た
+    for finish in ["\x1b]72;t=r:o=1\x1b\\", "\x1b]72;t=A\x1b\\", "\x1bc", ""] {
         let mut t = H::default();
         dropped(&mut t, &["text/plain"], false);
         t.send("t=r:x=1", "");
-        let DndEvent::DropRequest(req) = t.dnd().remove(0) else {
-            panic!()
-        };
-        t.send(finish.0, finish.1);
+        let old = t.requests().next().unwrap();
+        t.t.write(finish.as_bytes());
         t.out();
-        t.drop_error_reply(&req, DndError::Eio, "late");
-        t.drop_data_reply(&req, DropForm::Mime { remote: false }, b"late");
-        assert_eq!(t.out(), "");
+        if !finish.is_empty() {
+            t.drop_error_reply(&old, DndError::Eio, "late");
+            t.drop_data_reply(&old, text, b"late");
+            assert_eq!(t.out(), "", "{finish:?}");
+        }
         dropped(&mut t, &["text/plain"], false);
-        t.out();
-        t.drop_data_reply(&req, DropForm::Mime { remote: false }, b"late");
-        t.drop_error_reply(&req, DndError::Eio, "late");
-        assert_eq!(t.out(), "");
-        // 答えは、1 つの頼みに 1 度だけ
+        t.dnd();
         t.send("t=r:x=1", "");
-        t.drop_data_reply(&req, DropForm::Mime { remote: false }, b"new");
+        let new = t.requests().next().unwrap();
+        t.out();
+        t.drop_data_reply(&old, text, b"late");
+        t.drop_error_reply(&old, DndError::Eio, "late");
+        assert_eq!(t.out(), "", "{finish:?}");
+        // 答えは、1 つの頼みに 1 度だけ
+        t.drop_data_reply(&new, text, b"new");
         assert!(t.out().starts_with("\x1b]72;t=r:x=1:m=1;"));
-        t.drop_data_reply(&req, DropForm::Mime { remote: false }, b"new");
+        t.drop_data_reply(&new, text, b"new");
         assert_eq!(t.out(), "");
     }
 }
@@ -388,9 +397,7 @@ fn remote_drop_of_files_and_directories() {
     t.send("t=r:x=2:y=1", "");
     assert_eq!(t.out(), "\x1b]72;t=R:x=2:y=1;EINVAL\x1b\\");
     t.send("t=r:x=2", "");
-    let DndEvent::DropRequest(list) = t.dnd().remove(0) else {
-        panic!()
-    };
+    let list = t.requests().next().unwrap();
     t.drop_data_reply(
         &list,
         DropForm::Mime { remote: true },
@@ -403,22 +410,15 @@ fn remote_drop_of_files_and_directories() {
     // ファイル、シンボリックリンク。
     t.send("t=r:x=2:y=1", "");
     t.send("t=r:x=2:y=2", "");
-    let reqs: Vec<_> = t
-        .dnd()
-        .into_iter()
-        .map(|e| match e {
-            DndEvent::DropRequest(r) => r,
-            e => panic!("{e:?}"),
-        })
-        .collect();
+    let reqs: Vec<_> = t.requests().collect();
     assert_eq!(
-        reqs,
-        vec![
-            DropRequest::Entry {
+        reqs.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        [
+            DropRequestKind::Entry {
                 index: 2,
                 sub_index: 1
             },
-            DropRequest::Entry {
+            DropRequestKind::Entry {
                 index: 2,
                 sub_index: 2
             }
@@ -437,22 +437,15 @@ fn remote_drop_of_files_and_directories() {
     assert!(t.out().starts_with("\x1b]72;t=r:x=2:y=2:X=5:m=1;"));
     t.send("t=r:Y=5:x=1", "");
     t.send("t=r:Y=5:x=2", "");
-    let reqs: Vec<_> = t
-        .dnd()
-        .into_iter()
-        .map(|e| match e {
-            DndEvent::DropRequest(r) => r,
-            e => panic!("{e:?}"),
-        })
-        .collect();
+    let reqs: Vec<_> = t.requests().collect();
     assert_eq!(
-        reqs,
-        vec![
-            DropRequest::DirEntry {
+        reqs.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        [
+            DropRequestKind::DirEntry {
                 handle: 5,
                 index: 1
             },
-            DropRequest::DirEntry {
+            DropRequestKind::DirEntry {
                 handle: 5,
                 index: 2
             }
@@ -465,8 +458,8 @@ fn remote_drop_of_files_and_directories() {
     // ディレクトリを閉じると handle は無効になる。
     t.send("t=r:Y=5", "");
     assert_eq!(
-        t.dnd(),
-        vec![DndEvent::DropRequest(DropRequest::DirClose { handle: 5 })]
+        t.requests().map(|r| r.kind).collect::<Vec<_>>(),
+        [DropRequestKind::DirClose { handle: 5 }]
     );
     t.send("t=r:Y=5:x=1", "");
     assert_eq!(t.out(), "\x1b]72;t=R:Y=5:x=1;EINVAL\x1b\\");
