@@ -1,4 +1,4 @@
-//! 文字集合の状態: G0〜G3 に指定した文字集合、GL に呼び出している枠、DECSC で保存した組と、書く字の置き換え。
+//! 文字集合の状態: G0〜G3 に指定した文字集合と、GL に呼び出している枠。それと、書く字の置き換え。
 //!
 //! 値の定義は `terminal-control-functions` のもの（ECMA-35 の枠、文字集合の終端バイト）を使う。命令の読み取りは
 //! プロトコル（`crate::protocols::display::text::charsets`）がする。置き換えは読み取り専用で、画面を用意せずに確かめられる。
@@ -6,27 +6,19 @@
 use terminal_control_functions::charset::Charset94;
 use terminal_control_functions::ecma35::GraphicSet;
 
-/// 文字集合の状態。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Charsets {
-    /// 今の指定と選択。
-    active: Shifts,
-    /// DECSC で保存した組。保存が無ければ `None`。
-    saved: Option<Shifts>,
-}
-
-/// 指定と選択の組。既定値は G0〜G3 がすべて ASCII、GL は G0。
+/// 文字集合の指定と選択。既定値は G0〜G3 がすべて ASCII、GL は G0。DECSC は、この値をそのまま画面ごとに保存する
+/// （端末の状態の `saved_charsets`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Shifts {
+pub(crate) struct Charsets {
     /// G0〜G3 に指定した文字集合。
     sets: [Charset; 4],
     /// GL に呼び出している枠。
     gl: GraphicSet,
 }
 
-impl Default for Shifts {
-    fn default() -> Shifts {
-        Shifts {
+impl Default for Charsets {
+    fn default() -> Charsets {
+        Charsets {
             sets: [Charset::Ascii; 4],
             gl: GraphicSet::G0,
         }
@@ -34,35 +26,20 @@ impl Default for Shifts {
 }
 
 impl Charsets {
-    /// 今の指定と選択を保存する（DECSC）。
-    pub(crate) fn save(&mut self) {
-        self.saved = Some(self.active);
-    }
-
-    /// 保存した指定と選択に戻す（DECRC）。保存が無ければ既定値に戻す。
-    pub(crate) fn restore(&mut self) {
-        self.active = self.saved.unwrap_or_default();
-    }
-
-    /// 既定値に戻し、保存も消す（RIS）。
-    pub(crate) fn reset(&mut self) {
-        *self = Charsets::default();
-    }
-
     /// 枠 `set` に 94 文字集合 `charset` を指定する。定義に無い文字集合（`None`）は ASCII として扱う。
     pub(crate) fn designate(&mut self, set: GraphicSet, charset: Option<Charset94>) {
-        self.active.sets[graphic_set_index(set)] = Charset::from_designated(charset);
+        self.sets[graphic_set_index(set)] = Charset::from_designated(charset);
     }
 
     /// GL に枠 `set` を呼び出す。
     pub(crate) fn select(&mut self, set: GraphicSet) {
-        self.active.gl = set;
+        self.gl = set;
     }
 
     /// 書く字を GL の文字集合で変換する。ASCII でない字は変換しない。
     pub(crate) fn map(&self, c: char) -> char {
         if c.is_ascii() {
-            self.active.sets[graphic_set_index(self.active.gl)].map(c)
+            self.sets[graphic_set_index(self.gl)].map(c)
         } else {
             c
         }
@@ -211,44 +188,5 @@ mod tests {
         c.designate(GraphicSet::G0, charset(b'0'));
         assert_eq!(c.map('あ'), 'あ');
         assert_eq!(c.map('£'), '£');
-    }
-
-    #[test]
-    fn save_and_restore() {
-        let mut c = Charsets::default();
-        c.designate(GraphicSet::G1, charset(b'0'));
-        c.select(LockingShift::Ls1.invokes());
-        c.save();
-        c.designate(GraphicSet::G1, charset(b'B'));
-        c.select(LockingShift::Ls0.invokes());
-        assert_eq!(c.map('q'), 'q');
-        c.restore();
-        assert_eq!(c.map('q'), '─');
-        // 保存は復元しても残る
-        c.select(LockingShift::Ls0.invokes());
-        c.restore();
-        assert_eq!(c.map('q'), '─');
-    }
-
-    #[test]
-    fn restore_without_save_is_default() {
-        let mut c = Charsets::default();
-        c.designate(GraphicSet::G0, charset(b'0'));
-        c.designate(GraphicSet::G1, charset(b'A'));
-        c.select(LockingShift::Ls1.invokes());
-        c.restore();
-        assert_eq!(c, Charsets::default());
-    }
-
-    #[test]
-    fn reset_clears_saved() {
-        let mut c = Charsets::default();
-        c.designate(GraphicSet::G0, charset(b'0'));
-        c.save();
-        c.reset();
-        assert_eq!(c, Charsets::default());
-        // 保存も消えているので、復元しても既定値のまま
-        c.restore();
-        assert_eq!(c.map('q'), 'q');
     }
 }

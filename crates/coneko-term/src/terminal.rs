@@ -50,8 +50,11 @@ use shell_input::ShellInput;
 pub(crate) struct State {
     /// 画面（セル・カーソル・スクロールバック・代替画面）。
     pub(crate) screen: Screen,
-    /// 文字集合（G0〜G3 と GL）と、DECSC で保存した組。
+    /// 文字集合（G0〜G3 と GL）。
     pub(crate) charsets: Charsets,
+    /// カーソルの保存（DECSC）といっしょに保存した文字集合。主画面と代替画面で別々。その画面に保存したカーソル
+    /// （[`Screen::saved_cursor`]）があるときだけ意味を持つ。
+    pub(crate) saved_charsets: PerScreen<Charsets>,
     /// 直前に書いた字（REP で繰り返す）。
     pub(crate) last_char: LastChar,
     /// シェルの入力の状態（OSC 133）。
@@ -84,6 +87,7 @@ impl State {
         State {
             screen,
             charsets: Charsets::default(),
+            saved_charsets: Default::default(),
             last_char: LastChar::default(),
             shell_input: ShellInput::default(),
             rect_extent: Extent::Stream,
@@ -107,6 +111,7 @@ impl State {
         let State {
             screen,
             charsets,
+            saved_charsets,
             last_char,
             shell_input,
             rect_extent,
@@ -121,7 +126,8 @@ impl State {
             drag_and_drop,
         } = self;
         screen.reset();
-        charsets.reset();
+        *charsets = Charsets::default();
+        *saved_charsets = Default::default();
         shell_input.reset();
         last_char.forget();
         *rect_extent = Extent::Stream;

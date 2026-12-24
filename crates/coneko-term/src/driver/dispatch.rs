@@ -183,6 +183,7 @@ impl Handler for State {
                     &mut t.saved_modes,
                     &mut t.screen,
                     &mut t.charsets,
+                    &mut t.saved_charsets,
                     c,
                 );
             }
@@ -343,7 +344,13 @@ impl State {
     #[inline(always)]
     fn edit(&mut self, command: editing::Command<'_>) {
         let t = &mut self.terminal;
-        editing::apply(&mut t.screen, &mut t.charsets, &t.modes, command);
+        editing::apply(
+            &mut t.screen,
+            &mut t.charsets,
+            &mut t.saved_charsets,
+            &t.modes,
+            command,
+        );
     }
 
     /// kitty graphics の命令（APC `G`）。画像の側に実行させ、仕事量を計器に足し、返事を出口に入れ、
