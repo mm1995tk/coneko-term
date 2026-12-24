@@ -45,31 +45,18 @@ pub enum Function {
     /// パラメーターが無い。対応の問い合わせ。
     QuerySupport,
     /// 0（`None`: 消す）・1・2・3・29。2 つ目以降の欄の座標（[`Command::targets`]）に形を当てる。
-    Place(Option<Shape>),
+    Place(Option<ExtraCursorShape>),
     /// 30・40。色を決める。
     SetColour {
         /// どの色か。
         target: ColourTarget,
         /// 色。
-        colour: CursorColour,
+        colour: ExtraCursorColor,
     },
     /// 100。置いたカーソルを問い合わせる。
     QueryCursors,
     /// 101。色を問い合わせる。
     QueryColours,
-}
-
-/// カーソルの形。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shape {
-    /// 1。ブロック。
-    Block,
-    /// 2。縦棒。
-    Beam,
-    /// 3。下線。
-    Underline,
-    /// 29。主のカーソルと同じ形。
-    FollowMain,
 }
 
 /// 決める色の種類。
@@ -79,19 +66,6 @@ pub enum ColourTarget {
     Text,
     /// 40。カーソルの色。
     Cursor,
-}
-
-/// 追加のカーソルの色。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CursorColour {
-    /// 0。主のカーソルと同じ。
-    Unset,
-    /// 1。反転のような特別の見せ方。
-    Special,
-    /// 2。RGB。
-    Rgb(u8, u8, u8),
-    /// 5。色の表の番号。
-    Indexed(u8),
 }
 
 /// 形を当てる座標 1 つ。値は 1 から数えた、書かれたままのもの（画面に収めるのは [`apply`]）。
@@ -193,14 +167,14 @@ impl Iterator for Targets<'_> {
 }
 
 /// 色の欄（`色の種類 : 値…`）を読む。ちょうどの形でなければ `None`。
-fn colour(spec: &[u32]) -> Option<CursorColour> {
+fn colour(spec: &[u32]) -> Option<ExtraCursorColor> {
     let byte = |v: u32| u8::try_from(v).ok();
     let (&space, values) = spec.split_first()?;
     match (ColourSpace::try_from(space).ok()?, values) {
-        (ColourSpace::Unset, []) => Some(CursorColour::Unset),
-        (ColourSpace::Special, []) => Some(CursorColour::Special),
-        (ColourSpace::Rgb, &[r, g, b]) => Some(CursorColour::Rgb(byte(r)?, byte(g)?, byte(b)?)),
-        (ColourSpace::Indexed, &[i]) => Some(CursorColour::Indexed(byte(i)?)),
+        (ColourSpace::Unset, []) => Some(ExtraCursorColor::Unset),
+        (ColourSpace::Special, []) => Some(ExtraCursorColor::Special),
+        (ColourSpace::Rgb, &[r, g, b]) => Some(ExtraCursorColor::Rgb(byte(r)?, byte(g)?, byte(b)?)),
+        (ColourSpace::Indexed, &[i]) => Some(ExtraCursorColor::Indexed(byte(i)?)),
         (
             ColourSpace::Unset | ColourSpace::Special | ColourSpace::Rgb | ColourSpace::Indexed,
             _,
@@ -236,10 +210,10 @@ pub(crate) fn from_csi<'a>(
     };
     let function = match Capability::try_from(first[0]).ok()? {
         Capability::Remove => Function::Place(None),
-        Capability::Block => Function::Place(Some(Shape::Block)),
-        Capability::Beam => Function::Place(Some(Shape::Beam)),
-        Capability::Underline => Function::Place(Some(Shape::Underline)),
-        Capability::FollowMain => Function::Place(Some(Shape::FollowMain)),
+        Capability::Block => Function::Place(Some(ExtraCursorShape::Block)),
+        Capability::Beam => Function::Place(Some(ExtraCursorShape::Bar)),
+        Capability::Underline => Function::Place(Some(ExtraCursorShape::Underline)),
+        Capability::FollowMain => Function::Place(Some(ExtraCursorShape::Follow)),
         Capability::TextColour => set_colour(ColourTarget::Text)?,
         Capability::CursorColour => set_colour(ColourTarget::Cursor)?,
         Capability::QueryCursors => Function::QueryCursors,
@@ -248,29 +222,25 @@ pub(crate) fn from_csi<'a>(
     Some(Command { function, params })
 }
 
-impl Shape {
-    fn number(self) -> u32 {
-        match self {
-            Shape::Block => u32::from(Capability::Block),
-            Shape::Beam => u32::from(Capability::Beam),
-            Shape::Underline => u32::from(Capability::Underline),
-            Shape::FollowMain => u32::from(Capability::FollowMain),
-        }
-    }
+/// 形の番号（`CSI > 形 ; … SP q` の最初の値）。
+fn shape_number(shape: ExtraCursorShape) -> u32 {
+    u32::from(match shape {
+        ExtraCursorShape::Block => Capability::Block,
+        ExtraCursorShape::Bar => Capability::Beam,
+        ExtraCursorShape::Underline => Capability::Underline,
+        ExtraCursorShape::Follow => Capability::FollowMain,
+    })
 }
 
-impl CursorColour {
-    /// 色の欄の値（`色の種類 : 値…`）。
-    fn values(self) -> impl Iterator<Item = u64> {
-        let (space, values, len): (ColourSpace, [u8; 3], usize) = match self {
-            CursorColour::Unset => (ColourSpace::Unset, [0; 3], 0),
-            CursorColour::Special => (ColourSpace::Special, [0; 3], 0),
-            CursorColour::Rgb(r, g, b) => (ColourSpace::Rgb, [r, g, b], 3),
-            CursorColour::Indexed(i) => (ColourSpace::Indexed, [i, 0, 0], 1),
-        };
-        std::iter::once(u64::from(u32::from(space)))
-            .chain(values.into_iter().take(len).map(u64::from))
-    }
+/// 色の欄の値（`色の種類 : 値…`）。
+fn colour_values(colour: ExtraCursorColor) -> impl Iterator<Item = u64> {
+    let (space, values, len): (ColourSpace, [u8; 3], usize) = match colour {
+        ExtraCursorColor::Unset => (ColourSpace::Unset, [0; 3], 0),
+        ExtraCursorColor::Special => (ColourSpace::Special, [0; 3], 0),
+        ExtraCursorColor::Rgb(r, g, b) => (ColourSpace::Rgb, [r, g, b], 3),
+        ExtraCursorColor::Indexed(i) => (ColourSpace::Indexed, [i, 0, 0], 1),
+    };
+    std::iter::once(u64::from(u32::from(space))).chain(values.into_iter().take(len).map(u64::from))
 }
 
 /// 対応の問い合わせへの返答（`CSI > Ps ; … SP q`）を `out` の後ろに書く。`supported` は対応する項目。
@@ -284,11 +254,19 @@ fn write_support(out: &mut Vec<u8>, supported: &[Capability]) {
 
 /// 置いたカーソルの問い合わせへの返答（`CSI > 100 ; 形:2:y:x ; … SP q`）を `out` の後ろに書く。
 /// `cursors` は `(形, 行, 列)` で、行と列は 1 から数える。
-fn write_cursors(out: &mut Vec<u8>, cursors: impl IntoIterator<Item = (Shape, usize, usize)>) {
+fn write_cursors(
+    out: &mut Vec<u8>,
+    cursors: impl IntoIterator<Item = (ExtraCursorShape, usize, usize)>,
+) {
     let points = u64::from(u32::from(CoordinateType::Points));
     let head = Group::of(&[u32::from(Capability::QueryCursors).into()]);
     let cursors = cursors.into_iter().map(|(shape, row, column)| {
-        Group::of(&[shape.number().into(), points, row as u64, column as u64])
+        Group::of(&[
+            shape_number(shape).into(),
+            points,
+            row as u64,
+            column as u64,
+        ])
     });
     write_csi_groups(
         out,
@@ -298,10 +276,10 @@ fn write_cursors(out: &mut Vec<u8>, cursors: impl IntoIterator<Item = (Shape, us
 }
 
 /// 色の問い合わせへの返答（`CSI > 101 ; 30:色 ; 40:色 SP q`）を `out` の後ろに書く。
-fn write_colours(out: &mut Vec<u8>, text: CursorColour, cursor: CursorColour) {
-    let field = |which: Capability, c: CursorColour| {
+fn write_colours(out: &mut Vec<u8>, text: ExtraCursorColor, cursor: ExtraCursorColor) {
+    let field = |which: Capability, c: ExtraCursorColor| {
         let mut g = Group::of(&[u32::from(which).into()]);
-        for v in c.values() {
+        for v in colour_values(c) {
             g.push(v);
         }
         g
@@ -359,42 +337,6 @@ const SUPPORTED: [Capability; 8] = [
     Capability::QueryColours,
 ];
 
-fn shape(s: Shape) -> ExtraCursorShape {
-    match s {
-        Shape::Block => ExtraCursorShape::Block,
-        Shape::Beam => ExtraCursorShape::Bar,
-        Shape::Underline => ExtraCursorShape::Underline,
-        Shape::FollowMain => ExtraCursorShape::Follow,
-    }
-}
-
-fn shape_of(s: ExtraCursorShape) -> Shape {
-    match s {
-        ExtraCursorShape::Block => Shape::Block,
-        ExtraCursorShape::Bar => Shape::Beam,
-        ExtraCursorShape::Underline => Shape::Underline,
-        _ => Shape::FollowMain,
-    }
-}
-
-fn color(c: CursorColour) -> ExtraCursorColor {
-    match c {
-        CursorColour::Unset => ExtraCursorColor::Unset,
-        CursorColour::Special => ExtraCursorColor::Special,
-        CursorColour::Rgb(r, g, b) => ExtraCursorColor::Rgb(r, g, b),
-        CursorColour::Indexed(i) => ExtraCursorColor::Indexed(i),
-    }
-}
-
-fn colour_of(c: ExtraCursorColor) -> CursorColour {
-    match c {
-        ExtraCursorColor::Special => CursorColour::Special,
-        ExtraCursorColor::Rgb(r, g, b) => CursorColour::Rgb(r, g, b),
-        ExtraCursorColor::Indexed(i) => CursorColour::Indexed(i),
-        _ => CursorColour::Unset,
-    }
-}
-
 /// 問い合わせへの返答。
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Reply<'a> {
@@ -405,9 +347,9 @@ pub(crate) enum Reply<'a> {
     /// 色の問い合わせへの返答（`CSI > 101 ; 30:色 ; 40:色 SP q`）。
     Colours {
         /// カーソルの下の字の色。
-        text: CursorColour,
+        text: ExtraCursorColor,
         /// カーソルの色。
-        cursor: CursorColour,
+        cursor: ExtraCursorColor,
     },
 }
 
@@ -416,10 +358,9 @@ impl Reply<'_> {
     pub(crate) fn write(&self, out: &mut Vec<u8>) {
         match *self {
             Reply::Support => write_support(out, &SUPPORTED),
-            Reply::Cursors(cursors) => write_cursors(
-                out,
-                cursors.iter().map(|(x, y, s)| (shape_of(s), y + 1, x + 1)),
-            ),
+            Reply::Cursors(cursors) => {
+                write_cursors(out, cursors.iter().map(|(x, y, s)| (s, y + 1, x + 1)))
+            }
             Reply::Colours { text, cursor } => write_colours(out, text, cursor),
         }
     }
@@ -435,7 +376,6 @@ pub(crate) fn apply<'s>(
     match command.function {
         Function::QuerySupport => return Some(Reply::Support),
         Function::Place(s) => {
-            let s = s.map(shape);
             for target in command.targets() {
                 set_extra_cursors(screen, work, s, target);
             }
@@ -443,8 +383,8 @@ pub(crate) fn apply<'s>(
         Function::SetColour { target, colour } => {
             let cursors = &mut screen.extra_cursors;
             match target {
-                ColourTarget::Text => cursors.text_color = color(colour),
-                ColourTarget::Cursor => cursors.cursor_color = color(colour),
+                ColourTarget::Text => cursors.text_color = colour,
+                ColourTarget::Cursor => cursors.cursor_color = colour,
             }
         }
         Function::QueryCursors => {
@@ -454,8 +394,8 @@ pub(crate) fn apply<'s>(
         Function::QueryColours => {
             let c = &screen.extra_cursors;
             return Some(Reply::Colours {
-                text: colour_of(c.text_color),
-                cursor: colour_of(c.cursor_color),
+                text: c.text_color,
+                cursor: c.cursor_color,
             });
         }
     }
@@ -566,7 +506,7 @@ mod tests {
 
     #[test]
     fn multi_cursor_replies() {
-        use super::{Capability as C, CursorColour, Shape};
+        use super::{Capability as C, ExtraCursorColor, ExtraCursorShape};
         let mut out = Vec::new();
         super::write_support(
             &mut out,
@@ -583,10 +523,22 @@ mod tests {
         );
         assert_eq!(out, b"\x1b[>1;2;3;29;30;40;100;101 q");
         out.clear();
-        super::write_cursors(&mut out, [(Shape::Block, 1, 2), (Shape::FollowMain, 3, 4)]);
+        super::write_cursors(
+            &mut out,
+            [
+                (ExtraCursorShape::Block, 1, 2),
+                (ExtraCursorShape::Follow, 3, 4),
+            ],
+        );
         assert_eq!(out, b"\x1b[>100;1:2:1:2;29:2:3:4 q");
         out.clear();
-        super::write_cursors(&mut out, [(Shape::Beam, 1, 1), (Shape::Underline, 2, 2)]);
+        super::write_cursors(
+            &mut out,
+            [
+                (ExtraCursorShape::Bar, 1, 1),
+                (ExtraCursorShape::Underline, 2, 2),
+            ],
+        );
         assert_eq!(out, b"\x1b[>100;2:2:1:1;3:2:2:2 q");
         out.clear();
         super::write_cursors(&mut out, []);
@@ -594,12 +546,12 @@ mod tests {
         out.clear();
         super::write_colours(
             &mut out,
-            CursorColour::Rgb(1, 2, 3),
-            CursorColour::Indexed(9),
+            ExtraCursorColor::Rgb(1, 2, 3),
+            ExtraCursorColor::Indexed(9),
         );
         assert_eq!(out, b"\x1b[>101;30:2:1:2:3;40:5:9 q");
         out.clear();
-        super::write_colours(&mut out, CursorColour::Special, CursorColour::Unset);
+        super::write_colours(&mut out, ExtraCursorColor::Special, ExtraCursorColor::Unset);
         assert_eq!(out, b"\x1b[>101;30:1;40:0 q");
     }
 
@@ -607,13 +559,15 @@ mod tests {
     /// 解釈できない指定は生の CSI に残す。
     #[test]
     fn multi_cursor_commands() {
-        use multi_cursor::{ColourTarget, CursorColour, Function as F, Shape, Target as T};
+        use multi_cursor::{
+            ColourTarget, ExtraCursorColor, ExtraCursorShape, Function as F, Target as T,
+        };
         assert_eq!(
             read(b"\x1b[> q\x1b[>1;2:1:2:3;0;4;4:1:1:2:2:9;7:1 q\x1b[>29:5 q"),
             [
                 Some((F::QuerySupport, vec![], vec![])),
                 Some((
-                    F::Place(Some(Shape::Block)),
+                    F::Place(Some(ExtraCursorShape::Block)),
                     vec![
                         T::Point { row: 1, column: 2 },
                         T::MainCursor,
@@ -634,7 +588,11 @@ mod tests {
                         &[7, 1]
                     ]),
                 )),
-                Some((F::Place(Some(Shape::FollowMain)), vec![], ps(&[&[29, 5]]))),
+                Some((
+                    F::Place(Some(ExtraCursorShape::Follow)),
+                    vec![],
+                    ps(&[&[29, 5]])
+                )),
             ]
         );
         assert_eq!(
@@ -648,7 +606,7 @@ mod tests {
                 Some((
                     F::SetColour {
                         target: ColourTarget::Text,
-                        colour: CursorColour::Rgb(1, 2, 3),
+                        colour: ExtraCursorColor::Rgb(1, 2, 3),
                     },
                     vec![],
                     ps(&[&[30], &[2, 1, 2, 3]]),
@@ -656,7 +614,7 @@ mod tests {
                 Some((
                     F::SetColour {
                         target: ColourTarget::Cursor,
-                        colour: CursorColour::Special,
+                        colour: ExtraCursorColor::Special,
                     },
                     vec![],
                     ps(&[&[40], &[1]]),

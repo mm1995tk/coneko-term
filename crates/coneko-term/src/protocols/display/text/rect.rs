@@ -181,7 +181,7 @@ fn reverse_attr(attrs: &mut Attrs, a: Attribute) {
 
 fn toggle_dec(attrs: &mut Attrs) {
     toggle(attrs, AttrFlags::BOLD);
-    toggle_underline(attrs, sgr::UnderlineStyle::Single);
+    toggle_underline(attrs, UnderlineStyle::Single);
     toggle(attrs, AttrFlags::BLINK);
     toggle(attrs, AttrFlags::INVERSE);
 }
@@ -195,12 +195,12 @@ fn toggle(attrs: &mut Attrs, flag: AttrFlags) {
 }
 
 /// 下線があれば消し、無ければ `style` の下線を付ける。`style` が「下線なし」（`4:0`）なら 1 本線。
-fn toggle_underline(attrs: &mut Attrs, style: sgr::UnderlineStyle) {
+fn toggle_underline(attrs: &mut Attrs, style: UnderlineStyle) {
     if attrs.underline.style != UnderlineStyle::None {
         attrs.underline.style = UnderlineStyle::None;
         return;
     }
-    attrs.underline.style = match sgr::underline_style(style) {
+    attrs.underline.style = match style {
         UnderlineStyle::None => UnderlineStyle::Single,
         s => s,
     };
