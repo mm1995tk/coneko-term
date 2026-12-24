@@ -64,7 +64,6 @@ use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
 use osc52::Selection;
 use osc5522::Packet;
 
-use crate::support::work::{self, WorkMeter};
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 
@@ -130,11 +129,6 @@ pub(crate) struct Command<'a> {
 }
 
 impl<'a> Command<'a> {
-    /// OSC の種類。
-    pub fn function(self) -> Function {
-        self.function
-    }
-
     /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
     pub fn number(self) -> u32 {
         match self.function {
@@ -234,7 +228,12 @@ pub enum ClipboardReadRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Output {
     /// 書き込みがそろった。
-    Write(Box<ClipboardWrite>),
+    Write {
+        /// そろった書き込み。
+        write: Box<ClipboardWrite>,
+        /// 分けて送られたデータを、最後の OSC でまとめて戻した仕事量（1 つの OSC で送る OSC 52 では 0）。
+        work: usize,
+    },
     /// 読み取りを頼まれた。
     Read {
         /// `id`（無ければ空）。答えに渡す。
@@ -360,14 +359,6 @@ impl Clipboard {
         self.osc5522.clear();
     }
 
-    /// クリップボードの OSC（52・5522）を 1 つ処理する。
-    fn command(&mut self, command: Command<'_>) -> Option<Output> {
-        match command.request()? {
-            Request::Selection(s) => self.osc52.command(s, command.terminator()),
-            Request::Packet(p) => self.osc5522.packet(&p),
-        }
-    }
-
     /// 呼ぶ側の答えを、PTY へ送る返事にする。送るものが無ければ `None`。
     pub(crate) fn answer<'a>(&mut self, answer: Answer<'a>) -> Option<Reply<'a>> {
         match answer {
@@ -428,19 +419,12 @@ impl Clipboard {
     }
 }
 
-/// OSC 52・5522 を 1 つ処理し、外へ知らせるものを返す。分けて送られた 5522 の書き込みは、最後のパケットで
-/// 全部をまとめて戻すので、その長さを仕事量に足す。
-pub(crate) fn apply(
-    clipboard: &mut Clipboard,
-    work: &mut WorkMeter,
-    command: Command<'_>,
-) -> Option<Output> {
-    let output = clipboard.command(command)?;
-    if let (Function::Kitty, Output::Write(w)) = (command.function(), &output) {
-        let bytes: usize = w.items.iter().map(|i| i.data.len()).sum();
-        work.charge(work::cells(bytes));
+/// OSC 52・5522 を 1 つ処理し、外へ知らせるものを返す。
+pub(crate) fn apply(clipboard: &mut Clipboard, command: Command<'_>) -> Option<Output> {
+    match command.request()? {
+        Request::Selection(s) => clipboard.osc52.command(s, command.terminator()),
+        Request::Packet(p) => clipboard.osc5522.packet(&p),
     }
-    Some(output)
 }
 
 #[cfg(test)]
@@ -454,13 +438,13 @@ mod tests {
     #[test]
     fn numbers() {
         let c = from_osc(b"52;c;?", Terminator::Bel).unwrap();
-        assert_eq!(c.function(), Function::Selection);
+        assert_eq!(c.function, Function::Selection);
         assert_eq!(c.number(), 52);
         assert_eq!(c.text(), b"c;?");
         assert_eq!(c.data(), b"52;c;?");
         assert_eq!(c.terminator(), Terminator::Bel);
         let c = from_osc(b"5522;type=read", Terminator::St).unwrap();
-        assert_eq!(c.function(), Function::Kitty);
+        assert_eq!(c.function, Function::Kitty);
         assert_eq!(c.number(), 5522);
         assert_eq!(c.terminator(), Terminator::St);
         for other in [

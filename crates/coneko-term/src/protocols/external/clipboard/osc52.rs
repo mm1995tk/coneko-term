@@ -142,14 +142,17 @@ impl Osc52 {
         }
         let data = base64::decode_unpadded(data)?;
         let id = self.next_id();
-        Some(Output::Write(Box::new(ClipboardWrite {
-            id,
-            location,
-            items: vec![ClipboardItem {
-                mime: TEXT_PLAIN.to_string(),
-                data,
-            }],
-        })))
+        Some(Output::Write {
+            write: Box::new(ClipboardWrite {
+                id,
+                location,
+                items: vec![ClipboardItem {
+                    mime: TEXT_PLAIN.to_string(),
+                    data,
+                }],
+            }),
+            work: 0,
+        })
     }
 
     /// 読み取り（`Pd` が `?`）。扱わない場所だけなら、その場で中身の無い返事にする。
@@ -258,7 +261,8 @@ mod tests {
     fn write_selection_and_padding() {
         let mut c = Osc52::default();
         let mut loc = |s: &str| match send(&mut c, s, Terminator::Bel) {
-            Some(Output::Write(w)) => {
+            Some(Output::Write { write: w, work }) => {
+                assert_eq!(work, 0);
                 assert_eq!(w.items.len(), 1);
                 assert_eq!(w.items[0].mime, "text/plain");
                 Some((w.location, w.items[0].data.clone()))
