@@ -22,7 +22,6 @@
 // 対応の問い合わせの返答に並べる項目（最初のパラメーターの値）。
 use terminal_control_functions::kitty::multi_cursor::Command as Capability;
 
-use crate::support::work::WorkMeter;
 use crate::terminal::screen::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, Screen};
 use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::{single_intermediate, write_csi_groups};
@@ -366,18 +365,13 @@ impl Reply<'_> {
     }
 }
 
-/// `CSI > ... SP q`。画面の追加のカーソルを書き、問い合わせには返答を返す。置いた・消したセルの分と、
-/// 一覧の問い合わせで読むカーソルの数を仕事量に足す。
-pub(crate) fn apply<'s>(
-    screen: &'s mut Screen,
-    work: &mut WorkMeter,
-    command: Command<'_>,
-) -> Option<Reply<'s>> {
+/// `CSI > ... SP q`。画面の追加のカーソルを書き、問い合わせには返答を返す。
+pub(crate) fn apply<'s>(screen: &'s mut Screen, command: Command<'_>) -> Option<Reply<'s>> {
     match command.function {
         Function::QuerySupport => return Some(Reply::Support),
         Function::Place(s) => {
             for target in command.targets() {
-                set_extra_cursors(screen, work, s, target);
+                set_extra_cursors(screen, s, target);
             }
         }
         Function::SetColour { target, colour } => {
@@ -388,8 +382,7 @@ pub(crate) fn apply<'s>(
             }
         }
         Function::QueryCursors => {
-            work.charge(screen.extra_cursors.len());
-            return Some(Reply::Cursors(&screen.extra_cursors));
+            return Some(Reply::Cursors(screen.list_extra_cursors()));
         }
         Function::QueryColours => {
             let c = &screen.extra_cursors;
@@ -402,13 +395,8 @@ pub(crate) fn apply<'s>(
     None
 }
 
-/// 座標 1 つに形を当てる。
-fn set_extra_cursors(
-    screen: &mut Screen,
-    work: &mut WorkMeter,
-    shape: Option<ExtraCursorShape>,
-    target: Target,
-) {
+/// 座標 1 つに形を当てる。命令の座標は 1 から数え、四角は端を含む（画面に収めるのは画面がする）。
+fn set_extra_cursors(screen: &mut Screen, shape: Option<ExtraCursorShape>, target: Target) {
     let (rows, cols) = (screen.rows(), screen.cols());
     match target {
         Target::MainCursor => {
@@ -426,55 +414,13 @@ fn set_extra_cursors(
             left,
             bottom,
             right,
-        } => set_rect(
-            screen,
-            work,
-            shape,
-            top as usize,
-            left as usize,
-            bottom as usize,
-            right as usize,
-        ),
-        Target::Screen => set_rect(screen, work, shape, 1, 1, rows, cols),
-    }
-}
-
-/// 1 始まりの四角（端を含む）のうち、画面と重なる範囲に形を当てる。
-fn set_rect(
-    screen: &mut Screen,
-    work: &mut WorkMeter,
-    shape: Option<ExtraCursorShape>,
-    top: usize,
-    left: usize,
-    bottom: usize,
-    right: usize,
-) {
-    let (rows, cols) = (screen.rows(), screen.cols());
-    let (top, left) = (top.max(1), left.max(1));
-    let (bottom, right) = (bottom.min(rows), right.min(cols));
-    if top > bottom || left > right {
-        return;
-    }
-    // 四角の中のセルを回るのは、カーソルの数が上限に達するまで。そのあと、置いてあるカーソルを全部見る。
-    let area = (bottom - top + 1).saturating_mul(right - left + 1);
-    let len = screen.extra_cursors.len();
-    let room = crate::terminal::screen::MAX_EXTRA_CURSORS.saturating_sub(len);
-    work.charge(2 * area.min(room + len + 1) + len);
-    let cursors = &mut screen.extra_cursors;
-    let Some(shape) = shape else {
-        cursors.remove_rect(top - 1, left - 1, bottom - 1, right - 1);
-        return;
-    };
-    // 上限に達したら、残りのセルを回らずに、置いてあるカーソルの形だけ変える。
-    'fill: for y in top..=bottom {
-        for x in left..=right {
-            if cursors.is_full() {
-                break 'fill;
-            }
-            cursors.set(x - 1, y - 1, Some(shape));
+        } => {
+            // 1 から数えて端を含む `a..=b` は、0 から数えて `a - 1..b`。0 は 1 と同じに扱う
+            let span = |a: u32, b: u32| (a as usize).saturating_sub(1)..b as usize;
+            screen.set_extra_cursors_in(span(top, bottom), span(left, right), shape);
         }
+        Target::Screen => screen.set_extra_cursors_in(0..rows, 0..cols, shape),
     }
-    cursors.reshape_rect(top - 1, left - 1, bottom - 1, right - 1, shape);
 }
 
 #[cfg(test)]

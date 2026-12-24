@@ -22,7 +22,7 @@ use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
     ClipboardWriteError, Output, Reply, MAX_WRITE_BYTES,
 };
-use crate::support::base64;
+use crate::support::{base64, work};
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// OSC 5522 の `type` の値（[`Packet::kind`]）。
@@ -192,7 +192,10 @@ impl Osc5522 {
                 return Some(error(&p.id, ClipboardWriteError::Einval));
             }
             return Some(match p.finish() {
-                Ok(w) => Output::Write(Box::new(w)),
+                Ok(write) => Output::Write {
+                    work: work::cells(write.items.iter().map(|i| i.data.len()).sum()),
+                    write: Box::new(write),
+                },
                 Err((id, e)) => error(&id, e),
             });
         };
@@ -539,7 +542,7 @@ mod tests {
         /// 出したものが、そろった書き込み 1 つだけであること。
         fn write(&mut self) -> ClipboardWrite {
             match self.take().as_slice() {
-                [Output::Write(w)] => (**w).clone(),
+                [Output::Write { write, .. }] => (**write).clone(),
                 other => panic!("expected one write, got {other:?}"),
             }
         }

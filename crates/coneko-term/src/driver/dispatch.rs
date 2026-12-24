@@ -184,9 +184,7 @@ impl Handler for State {
             }
             Command::MultiCursor(c) => {
                 self.charge(work::DISPATCH);
-                if let Some(reply) =
-                    multi_cursor::apply(&mut self.terminal.screen, &mut self.work, c)
-                {
+                if let Some(reply) = multi_cursor::apply(&mut self.terminal.screen, c) {
                     sink!(self).reply_with(|out| reply.write(out));
                 }
             }
@@ -393,10 +391,13 @@ fn decimal_len(mut n: u32) -> usize {
 // ---- PTY からの命令の、機能ごとの出口 ----
 
 /// OSC 52・5522。そろった書き込みと読み取りの頼みはイベントにし、ターミナル自身の返事は返答の残り枠を通す。
-/// 分けて送られた 5522 の書き込みをまとめて戻した長さは、機能が仕事量に足す。
+/// 分けて送られた 5522 の書き込みをまとめて戻した仕事量は、出力に入ってくるので計器に足す。
 fn clipboard_osc(state: &mut Clipboard, mut sink: Sink<'_>, command: clipboard::Command<'_>) {
-    match clipboard::apply(state, sink.work, command) {
-        Some(clipboard::Output::Write(w)) => sink.push_event(Event::ClipboardWrite(w)),
+    match clipboard::apply(state, command) {
+        Some(clipboard::Output::Write { write, work }) => {
+            sink.work.charge(work);
+            sink.push_event(Event::ClipboardWrite(write));
+        }
         Some(clipboard::Output::Read {
             id,
             location,
