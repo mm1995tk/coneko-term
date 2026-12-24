@@ -353,11 +353,19 @@ impl Images {
         true
     }
 
-    /// 画像 `id` の仮の配置を消す。`placement` が 0 なら、その画像のどれでも。
-    pub(crate) fn remove_virtuals(&mut self, id: u32, placement: u32) {
+    /// 画像 `id` の仮の配置を消す。`placement` が 0 なら、その画像のどれでも。1 つでも消したら `true`。
+    pub(crate) fn remove_virtuals(&mut self, id: u32, placement: u32) -> bool {
         self.charge(self.virtuals.len());
+        let before = self.virtuals.len();
         self.virtuals
             .retain(|v| !(v.image_id == id && (placement == 0 || v.placement_id == placement)));
+        self.virtuals.len() != before
+    }
+
+    /// 画像 `id` の仮の配置があるか。
+    pub(crate) fn has_virtual_of(&mut self, id: u32) -> bool {
+        self.charge(self.virtuals.len());
+        self.virtuals.iter().any(|v| v.image_id == id)
     }
 
     /// 画像 `id` のいまのコマの表示時間が過ぎたと知らされて、次のコマへ進める。進んだら `true`。

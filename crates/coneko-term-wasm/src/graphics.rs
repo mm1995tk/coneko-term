@@ -12,7 +12,7 @@ use crate::WasmTerminal;
 /// - 8, 9: 左上のセルの中でのずれ（横・縦、画素）。10, 11: 使うセルの列数・行数。
 /// - 12: 重ねる順（`z`）。13: 画素のまま置くなら 1、セルいっぱいに引き伸ばすなら 0。
 /// - 14, 15: 画素で決めた描く大きさ（幅・高さ）。0 なら 13 と `cols` x `rows` で決める
-///   （Unicode placeholder の配置が使う）。
+///   （Unicode placeholder の配置と、`c` か `r` の片方だけで置いた配置が使う）。
 pub const PLACEMENT_STRIDE: usize = 16;
 
 #[wasm_bindgen]

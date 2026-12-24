@@ -41,6 +41,7 @@ pub(crate) use cell::MAX_SCALE;
 pub(crate) use erase::Erase;
 pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, MAX_EXTRA_CURSORS};
 pub(crate) use motion::Motion;
+pub(crate) use placement::AutoSide;
 pub use placement::Placement;
 
 /// スクロールバックの既定の行数。

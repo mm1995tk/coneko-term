@@ -147,23 +147,28 @@ pub(super) fn is_legacy_text(event: &KeyEvent<'_>) -> bool {
     }
     match event.key {
         Key::Char(_) | Key::Unidentified => true,
-        Key::Keypad(key) => !matches!(
-            key,
-            KeypadKey::Enter
-                | KeypadKey::Left
-                | KeypadKey::Right
-                | KeypadKey::Up
-                | KeypadKey::Down
-                | KeypadKey::PageUp
-                | KeypadKey::PageDown
-                | KeypadKey::Home
-                | KeypadKey::End
-                | KeypadKey::Insert
-                | KeypadKey::Delete
-                | KeypadKey::Begin
-        ),
+        Key::Keypad(key) => types_text(key),
         _ => false,
     }
+}
+
+/// テンキーのキーが字を打つか（数字と記号）。移動のキー・Enter・真ん中のキーは打たない。
+pub(super) fn types_text(key: KeypadKey) -> bool {
+    !matches!(
+        key,
+        KeypadKey::Enter
+            | KeypadKey::Left
+            | KeypadKey::Right
+            | KeypadKey::Up
+            | KeypadKey::Down
+            | KeypadKey::PageUp
+            | KeypadKey::PageDown
+            | KeypadKey::Home
+            | KeypadKey::End
+            | KeypadKey::Insert
+            | KeypadKey::Delete
+            | KeypadKey::Begin
+    )
 }
 
 /// xterm の修飾キーの値の和（Shift 1・Alt 2・Control 4・meta 8）。0 なら修飾キーが無い。

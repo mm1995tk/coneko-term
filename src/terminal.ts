@@ -75,6 +75,9 @@ import {
   bindWheel,
   clampCell,
   clampedRightHalf,
+  domButton,
+  dragButton,
+  heldButtons,
   hoverOf,
   modifierBits,
   pixelOf,
@@ -136,6 +139,7 @@ import {
   wheelAxis,
   wheelSteps,
   WHEEL_IDLE,
+  type Scrollback,
   type Viewport,
   type Wheel,
 } from "./terminal/viewport.js";
@@ -688,6 +692,8 @@ export interface Terminal {
    *
    * 押してから離すまでは、押したときに決めた側が受け持つ。受け持った（ブラウザーの既定の動きを
    * 止めてよい）ときは `true`。`move` の `buttons` で押したボタンが離れていれば、そこで離したことにする。
+   * 報告している間に別のボタンも押したら、ボタンごとに押した・離したを報告し、全部離すまで受け持つ。
+   * 選択している間は、左ボタンを離すまで受け持ち、ほかのボタンは無視する。離したボタンは `up` の `button` で見分ける。
    */
   handleMouse(ev: MouseInput): boolean;
 
@@ -1080,7 +1086,7 @@ function createState(options: TerminalOptions): TerminalState {
     disposed: false,
     colors,
     focused: false,
-    viewport: { offset: 0, scrollback: 0 },
+    viewport: { offset: 0, pushed: 0 },
     wheel: WHEEL_IDLE,
     lastSelection: selectionMark(undefined, wasm.scrollback_trimmed()),
     urlUnderline,
@@ -1435,8 +1441,10 @@ function reset(s: TerminalState): void {
   // 初期状態に戻したことは、画面の大きさや種類からは分からないので、ここで消す
   s.selection.clear();
   syncSelection(s);
-  s.viewport = { offset: 0, scrollback: core(s).scrollback_len() };
+  s.viewport = { offset: 0, pushed: scrollbackOf(s).pushed };
   afterChange(s);
+  // 色が初めの値に戻ったことと、消えた分のイベントを、次の書き込みを待たずに伝える
+  flush(s);
 }
 
 function resize(s: TerminalState, cols: number, rows: number): void {
@@ -1445,7 +1453,7 @@ function resize(s: TerminalState, cols: number, rows: number): void {
   // `Selection::sync` は大きさが変わったときだけ消すので、ここは自分で消す）
   s.selection.clear();
   syncSelection(s);
-  s.viewport = resizedViewport(s.viewport, core(s).scrollback_len());
+  s.viewport = resizedViewport(s.viewport, scrollbackOf(s));
   s.renderer?.resize();
   afterChange(s);
 }
@@ -1737,9 +1745,14 @@ function setViewOffset(s: TerminalState, offset: number): void {
   emit(s, s.listeners.scroll, (l) => l(viewportY(s)));
 }
 
-/** 書き込みでスクロールバックが増えたとき、さかのぼって見ているなら同じ内容を見続ける。 */
+/** 書き込みでスクロールバックに行が入ったとき、さかのぼって見ているなら同じ内容を見続ける。 */
 function syncViewport(s: TerminalState): void {
-  s.viewport = followScrollback(s.viewport, core(s).scrollback_len());
+  s.viewport = followScrollback(s.viewport, scrollbackOf(s));
+}
+
+function scrollbackOf(s: TerminalState): Scrollback {
+  const length = core(s).scrollback_len();
+  return { length, pushed: length + core(s).scrollback_trimmed() };
 }
 
 /** 画面の更新のたびにレイアウトを確定させないよう、`textarea` の位置を見るのは描画のフレームに 1 回にする。 */
@@ -1959,12 +1972,18 @@ function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
   };
 
   if (ev.type === "down") {
-    if (s.press) return true;
-    const press = pressOf(ev, core(s).mouse_reporting());
+    const held = s.press;
+    // 選択している間のほかのボタンと、もう押しているボタンは数えない
+    if (held && (held.owner === "select" || held.held.includes(ev.button))) {
+      return true;
+    }
+    const press = held
+      ? { ...held, held: [...held.held, ev.button] }
+      : pressOf(ev, core(s).mouse_reporting());
     if (!press) return false;
     s.press = press;
     if (press.owner === "report") {
-      flushReport(report(press.button, WasmMouseAction.Press));
+      flushReport(report(domButton(ev.button), WasmMouseAction.Press));
       return true;
     }
     const url = (ev.clickCount ?? 1) > 1 ? undefined : urlAt(s, col, row);
@@ -1999,12 +2018,18 @@ function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
     const press = s.press;
     // 離したイベントが届かなかった（右クリックのメニューが取った、など）。ここで離したことにする。
     // URL を押していても、離した所はわからないので開かない
-    if (press && releasedWithoutUp(press, ev)) {
-      if (press.owner === "select") s.press = { owner: "select" };
-      return dispatchMouse(s, { ...ev, type: "up" });
+    const lost = press ? releasedWithoutUp(press, ev) : [];
+    if (lost.length > 0) {
+      if (press?.owner === "select") s.press = { owner: "select" };
+      for (const button of lost) {
+        // 報告を受けた聞き手が dispose したら、そこで終える
+        if (!s.disposed) dispatchMouse(s, { ...ev, type: "up", button });
+      }
+      return true;
     }
     if (press?.owner === "report") {
-      flushReport(report(press.button, WasmMouseAction.Move));
+      const button = domButton(dragButton(press.held));
+      flushReport(report(button, WasmMouseAction.Move));
       return true;
     }
     if (press?.owner === "select") {
@@ -2029,11 +2054,15 @@ function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
   // up
   const press = s.press;
   if (!press) return false;
-  s.press = undefined;
+  // 受け持っていないボタン（選択している間の右ボタンなど）を離しても、押しているボタンはそのまま
+  if (!heldButtons(press).includes(ev.button)) return true;
   if (press.owner === "report") {
-    flushReport(report(press.button, WasmMouseAction.Release));
+    const held = press.held.filter((b) => b !== ev.button);
+    s.press = held.length > 0 ? { ...press, held } : undefined;
+    flushReport(report(domButton(ev.button), WasmMouseAction.Release));
     return true;
   }
+  s.press = undefined;
   const down = press.url;
   if (
     down &&

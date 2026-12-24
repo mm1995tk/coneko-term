@@ -325,6 +325,29 @@ test("viewport: keeps looking at the same lines when new output comes", async ()
   t.dispose();
 });
 
+test("viewport: keeps looking at the same lines after the scrollback is full", async () => {
+  const t = createTerminal({ cols: 5, rows: 3, scrollback: 10 });
+  const topRow = () => {
+    const row = source(t).readViewportRow(0);
+    return String.fromCodePoint(...[0, 1, 2].map((x) => row.cells[x * CELL_STRIDE]));
+  };
+  await write(t, Array.from({ length: 30 }, (_, i) => `L${i}`).join("\r\n"));
+  assert.equal(t.scrollbackLength(), 10);
+  t.scrollLines(-5);
+  assert.equal(topRow(), "L22");
+  await write(t, "\r\nL30\r\nL31");
+  assert.equal(topRow(), "L22");
+  // 見ていた行を捨てたら、残っている一番古い行を見る
+  await write(t, "\r\nL32\r\nL33\r\nL34\r\nL35");
+  assert.equal(t.viewportY(), 0);
+  assert.equal(topRow(), "L23");
+  // 一番下を見ていれば、新しい行を追う
+  t.scrollToBottom();
+  await write(t, "\r\nL36");
+  assert.equal(t.isAtBottom(), true);
+  t.dispose();
+});
+
 test("viewport: scrollLines is clamped, and onScroll reports changes", async () => {
   const t = createTerminal({ cols: 5, rows: 3, scrollback: 100 });
   await write(t, Array.from({ length: 10 }, (_, i) => `${i}`).join("\r\n"));

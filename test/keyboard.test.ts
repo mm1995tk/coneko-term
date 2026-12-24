@@ -713,9 +713,14 @@ test("kitty flag 8: modifier keys alone and the keypad", async () => {
   assert.equal(ek(ev(107, { key: "+", code: "NumpadAdd" }), F8), `${ESC}[57413u`);
   // NumLock が切れたテンキーの矢印
   assert.equal(ek(ev(37, { key: "ArrowLeft", code: "Numpad4" }), F8), `${ESC}[57417u`);
-  // フラグ 8 が無ければ、修飾キーだけ・テンキーは今まで通り
+  // フラグ 8 が無ければ、修飾キーだけは送らない。テンキーの Enter と矢印は、フラグ 1 でも別のキーとして送る
   assert.equal(ek(SHIFT_L, F1), undefined);
-  assert.equal(ek(ev(13, { key: "Enter", code: "NumpadEnter" }), F1), "\r");
+  assert.equal(ek(ev(13, { key: "Enter", code: "NumpadEnter" }), F1), `${ESC}[57414u`);
+  assert.equal(ek(ev(37, { key: "ArrowLeft", code: "Numpad4" }), F1), `${ESC}[57417u`);
+  assert.equal(ek(ev(101, { key: "5", code: "Numpad5" }), F1), "5");
+  assert.equal(ek(ev(107, { key: "+", code: "NumpadAdd", ctrlKey: true }), F1), `${ESC}[57413;5u`);
+  assert.equal(ek(ev(124, { key: "F13", code: "F13" }), F1), `${ESC}[57376u`);
+  assert.equal(ek(ev(13, { key: "Enter", code: "NumpadEnter" }), F2), "\r");
 });
 
 test("kitty flag 8: flag 1 or 2 without 8 does not escape plain text", async () => {
@@ -843,6 +848,20 @@ test("KeyHandler: flag 2 release of a text key typed through input", async () =>
   });
   keyUp(h.handler, domEvent(69, { key: "é", code: "KeyE" }));
   assert.deepEqual(h.sent, ["é", `${ESC}[233;1:3u`]);
+});
+
+test("KeyHandler: with flag 8, the letter after a dead key is sent as an escape code", async () => {
+  for (const [flags, want] of [
+    [F8, `${ESC}[225u`],
+    [F8 | F16, `${ESC}[225;;225u`],
+  ] as const) {
+    const h = await makeHandler({ flags });
+    keyDown(h.handler, domEvent(69, { key: "Dead", code: "KeyE" }));
+    assert.deepEqual(h.sent, []);
+    // 送って、字が input からも入らないように止める
+    assert.equal(keyDown(h.handler, domEvent(65, { key: "á", code: "KeyA" })), false);
+    assert.deepEqual(h.sent, [want]);
+  }
 });
 
 test("KeyHandler: flag 2 without flag 8 releases Ctrl and Alt text keys like kitty", async () => {

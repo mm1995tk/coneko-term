@@ -207,6 +207,7 @@ fn finish(graphics: &Images, row: i64, run: &Run, out: &mut Vec<PlacedImage>) {
         z: 0,
         native_size: false,
         dest_size: Some((dest_w as u32, dest_h as u32)),
+        auto_side: None,
     };
     out.push(PlacedImage { row, placement });
 }

@@ -117,7 +117,6 @@
 \e[>8u	press	f:1	-	-	-	-	kitty	\e[P
 \e[>8u	press	f:5	-	-	-	-	kitty	\e[15~
 \e[>8u	press	f:13	-	-	-	-	kitty	\e[57376u
-\e[>1u	press	f:13	ctrl	-	-	-	none	-
 # 字のキー
 -	press	char:a	-	-	-	a	text	a
 -	press	char:a	shift	A	-	A	text	A
@@ -187,8 +186,16 @@
 -	press	keypad:enter	-	-	-	-	legacy	\r
 \e[?1h	press	keypad:left	-	-	-	-	legacy	\eOD
 -	press	keypad:begin	-	-	-	-	none	-
-\e[>1u	press	keypad:enter	-	-	-	-	legacy	\r
-\e[>1u	press	keypad:enter	ctrl	-	-	-	kitty	\e[13;5u
+# フラグ 1 では、字を打たないテンキーのキーと、修飾キーと一緒のテンキーを、本体側と別のキーとして送る
+\e[>1u	press	keypad:enter	-	-	-	-	kitty	\e[57414u
+\e[>1u	press	keypad:enter	ctrl	-	-	-	kitty	\e[57414;5u
+\e[>1u	press	keypad:up	-	-	-	-	kitty	\e[57419u
+\e[>1u	press	keypad:begin	-	-	-	-	kitty	\e[57427u
+\e[>1u	press	keypad:5	-	-	-	5	text	5
+\e[>1u	press	keypad:add	-	-	-	+	text	+
+\e[>1u	press	keypad:add	ctrl	-	-	+	kitty	\e[57413;5u
+\e[>3u	release	keypad:up	-	-	-	-	kitty	\e[57419;1:3u
+\e[>2u	press	keypad:up	-	-	-	-	legacy	\e[A
 \e[>2u	release	keypad:left	-	-	-	-	kitty	\e[1;1:3D
 \e[>2u	release	keypad:5	-	-	-	-	kitty	\e[57404;1:3u
 \e[>2u	release	keypad:begin	-	-	-	-	none	-
@@ -200,7 +207,15 @@
 \e[>8u	press	keypad:pageUp	shift	-	-	-	kitty	\e[57421;2u
 \e[>8u	press	keypad:begin	-	-	-	-	kitty	\e[57427u
 \e[>24u	press	keypad:5	-	-	-	5	kitty	\e[57404;;53u
-# 修飾キー単独・ロックのキーなど。フラグ 8 のときだけ
+# F13 以降・Print Screen・Pause・メニュー。従来の形式が無く、フラグ 1 か 8 のとき送る
+\e[>2u	press	f:13	-	-	-	-	none	-
+\e[>1u	press	f:13	-	-	-	-	kitty	\e[57376u
+\e[>1u	press	f:13	ctrl	-	-	-	kitty	\e[57376;5u
+\e[>3u	release	f:13	-	-	-	-	kitty	\e[57376;1:3u
+\e[>1u	press	printScreen	-	-	-	-	kitty	\e[57361u
+\e[>1u	press	pause	-	-	-	-	kitty	\e[57362u
+\e[>1u	press	menu	-	-	-	-	kitty	\e[57363u
+# 修飾キー単独・ロックのキー。フラグ 8 のときだけ
 -	press	modifier:leftShift	shift	-	-	-	none	-
 \e[>3u	press	modifier:leftShift	shift	-	-	-	none	-
 \e[>3u	release	modifier:leftShift	-	-	-	-	none	-

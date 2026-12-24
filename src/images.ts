@@ -29,7 +29,10 @@ export interface ImagePlacement {
   z: number;
   /** 画素のまま置くか（そうでなければ `cols` x `rows` のセルいっぱいに引き伸ばす）。 */
   native: boolean;
-  /** 画素で決めた描く大きさ（幅・高さ）。0 なら `native` と `cols` x `rows` で決める。 */
+  /**
+   * 画素で決めた描く大きさ（幅・高さ）。Unicode placeholder の配置と、`c` か `r` の片方だけで置いた配置
+   * （縦横比を保つ）が使う。0 なら `native` と `cols` x `rows` で決める。
+   */
   destW: number;
   destH: number;
 }

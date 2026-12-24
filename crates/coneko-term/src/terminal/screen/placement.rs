@@ -38,9 +38,22 @@ pub struct Placement {
     /// `c` も `r` も無く、元の部分を拡大も縮小もせず（画素のまま）置くか。そうでなければ、
     /// `cols` x `rows` のセルいっぱいに引き伸ばして描く。
     pub native_size: bool,
-    /// 画素で決めた描く大きさ（幅, 高さ）。Unicode placeholder の配置が使う。`None` は
-    /// `native_size` と `cols` x `rows` で決める。
+    /// 画素で決めた描く大きさ（幅, 高さ）。Unicode placeholder の配置と、`c` か `r` の片方だけで置いた配置
+    /// （縦横比を保つ）が使う。`None` は `native_size` と `cols` x `rows` で決める。
+    ///
+    /// セルの大きさが要るので、[`crate::Terminal::placements`] が決める。[`Screen::placements`] では `None` のまま。
     pub dest_size: Option<(u32, u32)>,
+    /// `c` と `r` のうち、書かれず、縦横比から決めた側。両方書いたときと、両方無いときは `None`。
+    pub(crate) auto_side: Option<AutoSide>,
+}
+
+/// 縦横比から決めた側（[`Placement`]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AutoSide {
+    /// 列の数（`r` だけを書いた）。
+    Cols,
+    /// 行の数（`c` だけを書いた）。
+    Rows,
 }
 
 impl Screen {

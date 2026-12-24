@@ -437,7 +437,8 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
   }
   if (k.unprocessedDeadKey) {
     k.unprocessedDeadKey = false;
-    return true;
+    // デッドキーと組み合わせた字は、input が送る。kitty の `CSI` の形で送るキーは input を通らないので、ここで送る
+    if (form !== "kitty") return true;
   }
   // xterm.js と同じく、Ctrl+C と Enter のあとは `textarea` に字をためない
   if (

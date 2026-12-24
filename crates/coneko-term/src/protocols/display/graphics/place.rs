@@ -6,7 +6,7 @@ use super::protocol::Exec;
 use super::protocol::{send, Fail, Target, EINVAL};
 use super::{placeholder, PlacedImage};
 use crate::terminal::images::{Image, Images, VirtualPlacement};
-use crate::terminal::screen::{Feed, Placement, Screen};
+use crate::terminal::screen::{AutoSide, Feed, Placement, Screen};
 use terminal_control_functions::kitty::graphics::{
     CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey, PlacementKind,
 };
@@ -188,7 +188,39 @@ pub(super) fn resolve(image: &Image, k: &PlaceKeys, cell: (u32, u32)) -> Result<
         z: k.z,
         native_size: k.cols == 0 && k.rows == 0,
         dest_size: None,
+        auto_side: match (k.cols, k.rows) {
+            (0, 1..) if known => Some(AutoSide::Cols),
+            (1.., 0) if known => Some(AutoSide::Rows),
+            _ => None,
+        },
     })
+}
+
+/// `c` か `r` の片方だけで置いた配置の描く大きさ（画素）。書かれた側はセルの境目まで、もう片方は元の部分の
+/// 縦横比から決める（kitty と同じ）。セルの大きさが変わったら決め直すので、配置を読むたびに計算する。
+fn aspect_size(p: &Placement, cell: (u32, u32)) -> Option<(u32, u32)> {
+    let side = |cells: u32, cell: u32, offset: u32| {
+        (u128::from(cells) * u128::from(cell))
+            .saturating_sub(offset.into())
+            .clamp(1, u32::MAX.into())
+    };
+    // 四捨五入する。
+    let scaled = |n: u128, to: u32, from: u32| {
+        let from = u128::from(from.max(1));
+        ((n * u128::from(to) * 2 + from) / (from * 2)).max(1)
+    };
+    let (w, h) = match p.auto_side? {
+        AutoSide::Rows => {
+            let w = side(p.cols, cell.0, p.offset_x);
+            (w, scaled(w, p.src_h, p.src_w))
+        }
+        AutoSide::Cols => {
+            let h = side(p.rows, cell.1, p.offset_y);
+            (scaled(h, p.src_w, p.src_h), h)
+        }
+    };
+    let clamp = |n: u128| u32::try_from(n).unwrap_or(u32::MAX);
+    Some((clamp(w), clamp(h)))
 }
 
 /// 決めた配置を、仮の配置（`U=1`）にする。仮の配置は画面に置かないので、列（`resolve` では常に 0）と、
@@ -209,6 +241,7 @@ pub(super) fn into_virtual(p: Placement) -> VirtualPlacement {
         z,
         native_size: _,
         dest_size: _,
+        auto_side: _,
     } = p;
     VirtualPlacement {
         image_id,
@@ -323,10 +356,6 @@ impl Exec<'_> {
             // アニメーションのフレーム（`f`）は持たないので、消すものが無い。ID の範囲（`r`）は扱わない。
             Delete::Frames | Delete::IdRange => return,
         };
-        // 仮の配置（U=1）は、ID か番号で消すときだけ消える（ほかの d= は触らない）。
-        if let DeleteTarget::Image { id, placement } = target {
-            self.images.remove_virtuals(id, placement);
-        }
         self.effects.push(Effect::Delete(DeleteSpec {
             target,
             free: delete.free,
@@ -374,7 +403,7 @@ pub(super) fn apply_effects(
     rest
 }
 
-/// `a=d`。画面の配置を消し、大文字なら配置の無くなった画像も捨てる。
+/// `a=d`。画面の配置を消し、大文字なら、配置（仮の配置も数える）の無くなった画像も捨てる。
 fn delete_placements(images: &mut Images, screen: &mut Screen, spec: DeleteSpec) {
     let rows = screen.rows() as i64;
     let c = screen.cursor();
@@ -408,15 +437,19 @@ fn delete_placements(images: &mut Images, screen: &mut Screen, spec: DeleteSpec)
         DeleteTarget::Z(z) => visible(row, p) && p.z == z,
     };
     let mut ids = screen.retain_placements(|row, p| !hit(row, p));
-    if let DeleteTarget::Image { id, .. } = spec.target {
-        ids.push(id);
+    // 仮の配置（U=1）は、ID か番号で消すときだけ消える（ほかの d= は触らない）。
+    if let DeleteTarget::Image { id, placement } = spec.target {
+        // 配置の番号が無ければ、配置の無い画像も捨てる対象にする。
+        if images.remove_virtuals(id, placement) || placement == 0 {
+            ids.push(id);
+        }
     }
     if spec.free {
         images.charge_freed(ids.len());
         ids.sort_unstable();
         ids.dedup();
         for id in ids {
-            if !screen.image_is_placed(id) {
+            if !screen.image_is_placed(id) && !images.has_virtual_of(id) {
                 images.remove(id);
             }
         }
@@ -454,7 +487,10 @@ pub(crate) fn placements(images: &Images, screen: &Screen) -> Vec<PlacedImage> {
         .into_iter()
         .map(|(row, p)| PlacedImage {
             row,
-            placement: p.clone(),
+            placement: Placement {
+                dest_size: aspect_size(p, images.cell_size()),
+                ..p.clone()
+            },
         })
         .collect();
     out.extend(placeholder::derive(images, screen.rows_with_index()));

@@ -99,6 +99,34 @@ fn native_size_is_only_without_c_and_r() {
 }
 
 #[test]
+fn one_of_c_and_r_keeps_the_aspect_ratio() {
+    let mut t = Terminal::new(10, 40);
+    t.set_cell_size(9, 16);
+    let data = "A".repeat(90 * 30 * 4);
+    apc(&mut t, &format!("a=t,f=24,s=90,v=30,i=1;{data}"));
+    let dest = |t: &mut Terminal, keys: &str| {
+        apc(t, "a=d");
+        apc(t, &format!("a=p,i=1,C=1,{keys}"));
+        t.placements()[0].placement.dest_size
+    };
+    // 10 列 = 90 画素。高さは 2 行（32 画素）いっぱいに伸ばさず、30 画素のまま。
+    assert_eq!(dest(&mut t, "c=10"), Some((90, 30)));
+    // 1 行 = 16 画素。幅は 48 画素。
+    assert_eq!(dest(&mut t, "r=1"), Some((48, 16)));
+    // ずらした分だけ、書いた側を縮める。
+    assert_eq!(dest(&mut t, "c=10,X=6"), Some((84, 28)));
+    // 元の画像の一部。
+    assert_eq!(dest(&mut t, "c=2,w=30,h=30"), Some((18, 18)));
+    // 両方か、どちらも無いときは、画素の大きさを決めない。
+    assert_eq!(dest(&mut t, "c=10,r=4"), None);
+    assert_eq!(dest(&mut t, "z=1"), None);
+    // セルの大きさが変わったら、決め直す。
+    dest(&mut t, "c=10");
+    t.set_cell_size(18, 32);
+    assert_eq!(t.placements()[0].placement.dest_size, Some((180, 60)));
+}
+
+#[test]
 fn place_by_number_and_errors() {
     let mut t = Terminal::new(5, 20);
     apc(&mut t, "a=p,i=9,q=0");

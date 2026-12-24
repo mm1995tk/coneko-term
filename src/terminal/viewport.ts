@@ -2,8 +2,16 @@
 export interface Viewport {
   /** さかのぼっている行数（0 なら一番下を見ている）。代替画面では使わない。 */
   offset: number;
-  /** 前に見たスクロールバックの行数。書き込みで増えた行数を知るのに使う。 */
-  scrollback: number;
+  /** 前に見た {@link Scrollback} の `pushed`。書き込みで増えた行数を知るのに使う。 */
+  pushed: number;
+}
+
+/** スクロールバックの行数。 */
+export interface Scrollback {
+  /** いまの行数。 */
+  length: number;
+  /** これまでに入った行数。上限を超えて捨てた行も数えるので、上限に着いたあとも、入った分だけ増える。 */
+  pushed: number;
 }
 
 /** 実際に使う、さかのぼっている行数。代替画面では常に 0。 */
@@ -20,16 +28,19 @@ export function scrollTo(
   return { ...v, offset: Math.max(0, Math.min(offset, scrollbackLength)) };
 }
 
-/** 書き込みでスクロールバックが増えたとき、さかのぼって見ているなら同じ内容を見続ける。 */
-export function followScrollback(v: Viewport, scrollback: number): Viewport {
-  const grown = scrollback - v.scrollback;
+/**
+ * 書き込みでスクロールバックに行が入ったとき、さかのぼって見ているなら同じ内容を見続ける。
+ * 見ていた行を捨てたら、残っている一番古い行を見る。
+ */
+export function followScrollback(v: Viewport, sb: Scrollback): Viewport {
+  const grown = sb.pushed - v.pushed;
   const offset = v.offset > 0 && grown > 0 ? v.offset + grown : v.offset;
-  return { offset: Math.min(offset, scrollback), scrollback };
+  return { offset: Math.min(offset, sb.length), pushed: sb.pushed };
 }
 
 /** 大きさを変えたあと。スクロールバックの行数を取り直し、さかのぼる行数をその中に収める。 */
-export function resizedViewport(v: Viewport, scrollback: number): Viewport {
-  return { offset: Math.min(v.offset, scrollback), scrollback };
+export function resizedViewport(v: Viewport, sb: Scrollback): Viewport {
+  return { offset: Math.min(v.offset, sb.length), pushed: sb.pushed };
 }
 
 /** ホイールのイベントがこれだけ（ミリ秒）空いたら、一続きの動きが終わったとみなす。 */

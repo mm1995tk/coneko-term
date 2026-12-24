@@ -43,8 +43,8 @@ pub(crate) struct Placement {
     pub source: [u32; 4],
     /// `X`・`Y`（最初のセルの中のずれ）。0 のものは書かない。
     pub offset: [u32; 2],
-    /// `c`・`r`。`None` なら書かない（書かれる側のセルの大きさで決め直す）。
-    pub cells: Option<(u32, u32)>,
+    /// `c`・`r`。0 のものは書かない（書かれる側のセルの大きさと縦横比で決め直す）。
+    pub cells: [u32; 2],
     /// `z`。0 なら書かない。
     pub z: i32,
     /// `U=1`（仮の配置）にするか。
@@ -101,12 +101,10 @@ pub(crate) fn write_placement(out: &mut Vec<u8>, p: &Placement) {
         (DisplayKey::SourceHeight, p.source[3]),
         (DisplayKey::CellOffsetX, p.offset[0]),
         (DisplayKey::CellOffsetY, p.offset[1]),
+        (DisplayKey::Columns, p.cells[0]),
+        (DisplayKey::Rows, p.cells[1]),
     ] {
         apc.nonzero(u8::from(key), v);
-    }
-    if let Some((cols, rows)) = p.cells {
-        apc.number(u8::from(DisplayKey::Columns), cols);
-        apc.number(u8::from(DisplayKey::Rows), rows);
     }
     if p.z != 0 {
         apc.key(u8::from(DisplayKey::ZIndex));
@@ -273,7 +271,7 @@ mod tests {
             placement_id: 1,
             source: [3, 4, 10, 12],
             offset: [2, 3],
-            cells: Some((2, 2)),
+            cells: [2, 2],
             z: -1,
             virtual_placement: false,
         };
@@ -295,7 +293,7 @@ mod tests {
             placement_id: 0,
             source: [0; 4],
             offset: [0; 2],
-            cells: None,
+            cells: [0, 0],
             z: 0,
             virtual_placement: false,
         };
@@ -304,7 +302,7 @@ mod tests {
             b"\x1b_Ga=p,i=5,C=1,q=2\x1b\\"
         );
         let virtual_placement = Placement {
-            cells: Some((2, 1)),
+            cells: [2, 1],
             z: 4,
             virtual_placement: true,
             ..bare
