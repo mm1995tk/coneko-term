@@ -252,7 +252,7 @@ console.log(term.cols(), term.cursor().x);
 
 ## v0.5 から次の版への移行
 
-次の版（まだ公開していません）で変わるのは、npm パッケージと、Rust の crate のメソッド 1 つです（下の [Rust の crate](#rust-の-crate) を見てください）。ターミナルの描画だけが読むメンバーを、ターミナルから外しました。描画はパッケージの中でそれを読むので、代わりのものはありません。
+次の版（まだ公開していません）で変わるのは、npm パッケージの読み出しの一部と、Rust の crate のメソッド 1 つと構造体 1 つ（下の [Rust の crate](#rust-の-crate)）、不具合を直したことによる動き（下の [動きの変わるもの](#動きの変わるもの)）です。ターミナルの描画だけが読むメンバーを、ターミナルから外しました。描画はパッケージの中でそれを読むので、代わりのものはありません。
 
 | `Terminal` から外したもの | 何に使っていたか |
 | --- | --- |
@@ -262,7 +262,7 @@ console.log(term.cols(), term.cursor().x);
 | `imageSerials()`・`imageInfo(id)`・`imageData(id)` | 描画が読み解く画像 |
 | `animationInfo(id)`・`animationStep(id)`・`frameOp(id, index)`・`frameOpData(id, index)` | 描画が作るアニメーションのコマ |
 
-描かずに画面を読むときは、`term.takeDirtyRows()`・`term.readRow(y)`・`term.readScrollbackRow(i)`・`term.getRowText(y)`・`term.readPlacements()` を使います（どれも変わっていません）。追加のカーソルは `term.extraCursors()`（主のカーソルに従う形は、いまの主の形にしてあります）、選択と URL は `term.getSelectionRange()` と `term.getVisibleUrls()` で読めます。下の `SizedInfo` のほかの公開のものと、PTY とやり取りするバイト列は変わりません。
+描かずに画面を読むときは、`term.takeDirtyRows()`・`term.readRow(y)`・`term.readScrollbackRow(i)`・`term.getRowText(y)`・`term.readPlacements()` を使います（どれも今までどおり使えます）。追加のカーソルは `term.extraCursors()`（主のカーソルに従う形は、いまの主の形にしてあります）、選択と URL は `term.getSelectionRange()` と `term.getVisibleUrls()` で読めます。
 
 `SizedInfo`（OSC 66 で大きさを決めた字について `row.sized(i)` が返すもの）は、寄せ方を数でなく語で返します。
 
@@ -282,3 +282,23 @@ kisui-terminal は、外したもののどれも使っておらず、`SizedInfo`
 | `term.screen_mut().backspace()` | ターミナルと同じに動かすなら `term.write(b"\x08")`、1 列だけ左へ動かして左端で止めるなら、カーソルの `x`・`y` で `screen.set_cursor(x.saturating_sub(1), y)` |
 
 kisui-terminal は `backspace()` を使っていません。
+
+`screen::Placement` に非公開のフィールドを足しました。フィールドを読むコードはそのままで構いません。`Placement { … }` と全部のフィールドを並べて値を作るコードと、`..` を付けずに全部のフィールドを取り出すコードは、コンパイルできなくなります。配置は `Terminal::placements()` から受け取ってください。
+
+### 動きの変わるもの
+
+直すことがあるのは、次の 3 つのどれかに当たるときだけです。
+
+- **`term.handleMouse()` を自分で呼んでいる**: `up` のイベントに、離したボタンを `button` で渡してください（DOM の `MouseEvent.button` のまま）。前は `up` の `button` を読まず、どのボタンを離しても、押していたボタンを離したことにしていました。いまは、押したボタンごとに押した・離したを PTY へ報告し、押していないボタンの `up` は無視します。選択のドラッグの途中で右ボタンを押して離しても、選択は続きます。`open()` で置いたターミナルは、何もしなくて構いません。
+- **`term.input()`・`term.paste()`・`term.reset()` などの呼び出しを `try` で囲んで、`onData` などの聞き手の例外を捕まえている**: 聞き手の例外は、呼んだ所へは届かず、後から捕まえられていない例外として報告されます（ブラウザーでは `window` の `error` イベント）。1 つの聞き手が例外を投げても、残りの聞き手とイベントと返事は届きます。例外は聞き手の中で捕まえてください。
+- **画像を自分で描いている**: `c`（列の数）か `r`（行の数）の片方だけを書いて置いた画像の配置に、縦横比を保った大きさが画素で付くようになりました（Rust は `placement.dest_size`、npm は `term.readPlacements()` の 1 件 16 個の数のうち、0 から数えて 14・15 番目）。前は `None`（npm は 0）で、`cols` x `rows` のセルいっぱいに引き伸ばすと、縦横比が崩れました。セルの大きさを変えると、この大きさも変わります。npm の描画は、この大きさで描きます。
+
+次のものは、プログラムから見た動きを kitty・xterm に合わせた変更です。アプリのコードを直す必要はありません。
+
+- kitty keyboard protocol のフラグ 1（disambiguate）だけのときも、テンキーの Enter・矢印・Home・End・Page Up・Page Down・Insert・Delete・真ん中のキーと、Ctrl・Alt などを押したときのテンキーの数字と記号を、本体側とは別のキーとして送ります（テンキーの Enter は `\r` ではなく `CSI 57414 u`）。F13 以降・Print Screen・Pause・メニューのキーも送ります。前は、フラグ 8 があるときだけでした。kitty と同じです。
+- フラグ 8 のとき、デッドキー（アクセント記号のキー）と組み合わせた字を送ります（`á` は `CSI 225 u`）。前は、何も送りませんでした。
+- 画像を分割して送っている途中に来た削除（`a=d`）は、途中の送信を捨てて、削除をします。配置（`a=p`）とアニメーションの命令は、送信を続けたまま実行します。前は、どちらも画像のデータの続きとして読んでいました。断られた分割送信の後に来た新しい画像も、受け取ります。
+- 大文字の削除（`d=A` など）は、仮の配置（`U=1`）が残っている画像を捨てません。配置の番号を指した `d=I`・`d=N` は、その番号の配置が無ければ、画像を捨てません。
+- DECSC（`ESC 7`）で保存する文字集合は、主画面と代替画面で別々です。
+- スクロールバックが上限まで埋まった後も、さかのぼって見ている間は、新しい出力が来ても同じ行を見続けます。
+- `term.reset()` は、プログラムが変えた色をテーマの色にすぐ戻します。前は、次の書き込みまで残りました。聞き手の中で `reset()` を呼んだとき、書いている途中だったデータの `done` は呼びません。

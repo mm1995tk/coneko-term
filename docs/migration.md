@@ -252,7 +252,7 @@ console.log(term.cols(), term.cursor().x);
 
 ## Migrating from v0.5 to the next version
 
-The next version (not released yet) changes the npm package and one method of the Rust crate (see [The Rust crate](#the-rust-crate) below). The terminal no longer exposes the members that only its own renderer reads. The renderer now reads them inside the package, so nothing replaces them:
+The next version (not released yet) changes some of what the npm package lets you read, one method and one struct of the Rust crate (see [The Rust crate](#the-rust-crate) below), and some behavior through bug fixes (see [Behavior changes](#behavior-changes) below). The terminal no longer exposes the members that only its own renderer reads. The renderer now reads them inside the package, so nothing replaces them:
 
 | Removed from `Terminal` | What they were for |
 | --- | --- |
@@ -262,7 +262,7 @@ The next version (not released yet) changes the npm package and one method of th
 | `imageSerials()`, `imageInfo(id)`, `imageData(id)` | The images the renderer decodes |
 | `animationInfo(id)`, `animationStep(id)`, `frameOp(id, index)`, `frameOpData(id, index)` | The animation frames the renderer builds |
 
-To read the screen without drawing it, use `term.takeDirtyRows()`, `term.readRow(y)`, `term.readScrollbackRow(i)`, `term.getRowText(y)` and `term.readPlacements()` (all unchanged). `term.extraCursors()` gives the extra cursors, with the shape that follows the main cursor already resolved, and `term.getSelectionRange()` and `term.getVisibleUrls()` give the selection and the URLs. Apart from `SizedInfo` below, the other exports are unchanged, and so are the bytes exchanged with the PTY.
+To read the screen without drawing it, use `term.takeDirtyRows()`, `term.readRow(y)`, `term.readScrollbackRow(i)`, `term.getRowText(y)` and `term.readPlacements()` (all still there). `term.extraCursors()` gives the extra cursors, with the shape that follows the main cursor already resolved, and `term.getSelectionRange()` and `term.getVisibleUrls()` give the selection and the URLs.
 
 `SizedInfo` (what `row.sized(i)` returns for text sized with OSC 66) gives the alignment as words instead of numbers:
 
@@ -282,3 +282,23 @@ kisui-terminal uses none of the removed members and does not read `SizedInfo`.
 | `term.screen_mut().backspace()` | `term.write(b"\x08")` to move as the terminal does, or `screen.set_cursor(x.saturating_sub(1), y)` with the cursor's `x` and `y` to move one column left and stop at the left edge |
 
 kisui-terminal does not call `backspace()`.
+
+`screen::Placement` has a new private field. Code that reads its fields keeps working. Code that builds the value with `Placement { … }`, or takes every field apart without `..`, no longer compiles. Get placements from `Terminal::placements()`.
+
+### Behavior changes
+
+You only have something to change if one of these three applies:
+
+- **You call `term.handleMouse()` yourself**: pass the released button as `button` in `up` events (the DOM `MouseEvent.button` as it is). `button` used to be ignored in `up`: whichever button went up, the button that was pressed counted as released. Now each button's press and release is reported to the PTY on its own, and `up` for a button that is not held is ignored. Pressing and releasing the right button while dragging a selection no longer ends the selection. A terminal placed with `open()` needs nothing.
+- **You wrap calls such as `term.input()`, `term.paste()` or `term.reset()` in `try` to catch exceptions from `onData` and other listeners**: a listener's exception no longer reaches the caller. It is reported afterwards as an uncaught exception (the `error` event of `window` in browsers). When one listener throws, the other listeners, events and replies are still delivered. Catch exceptions inside the listener.
+- **You draw images yourself**: placements made with only `c` (columns) or only `r` (rows) now carry a size in pixels that keeps the aspect ratio (`placement.dest_size` in Rust; in npm, indices 14 and 15 of the 16 numbers per placement from `term.readPlacements()`). It used to be `None` (0 in npm), and stretching the image over `cols` x `rows` cells distorted it. The size follows changes of the cell size. The npm renderer draws with it.
+
+The rest changes what programs see, to match kitty and xterm. Your code needs no change:
+
+- With only flag 1 (disambiguate) of the kitty keyboard protocol, the keypad's Enter, arrows, Home, End, Page Up, Page Down, Insert, Delete and middle key are sent as keys of their own, and so are the keypad's digits and symbols with Ctrl, Alt and so on (keypad Enter is `CSI 57414 u`, not `\r`). F13 and up, Print Screen, Pause and Menu are sent too. These used to need flag 8. kitty does the same.
+- With flag 8, the letter combined with a dead key (an accent key) is sent (`á` is `CSI 225 u`). Nothing used to be sent.
+- A delete (`a=d`) that arrives in the middle of a chunked image transmission drops the transmission and does the delete. A placement (`a=p`) or an animation command runs, and the transmission goes on. Both used to be read as more image data. A new image sent after a rejected chunked transmission is accepted.
+- Uppercase deletes (`d=A` and so on) keep an image that still has a virtual placement (`U=1`). `d=I` and `d=N` with a placement ID keep the image if there is no such placement.
+- The character sets saved by DECSC (`ESC 7`) are kept separately for the main and the alternate screen.
+- When you are scrolled back, new output keeps the same lines in view even after the scrollback is full.
+- `term.reset()` puts the colors changed by the program back to the theme's right away. They used to stay until the next write. When `reset()` is called inside a listener, the `done` of the data being written is not called.

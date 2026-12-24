@@ -7,7 +7,7 @@ use crate::protocols::display::editing::cursor::{self, RestoreMotion};
 use crate::protocols::display::graphics::restore;
 use crate::protocols::display::graphics::{Image, ImageFormat};
 use crate::terminal::images::{Images, VirtualPlacement};
-use crate::terminal::screen::{Line, PerScreen, Placement, Screen};
+use crate::terminal::screen::{AutoSide, Line, PerScreen, Placement, Screen};
 use terminal_control_functions::kitty::graphics::Format;
 
 /// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの
@@ -94,8 +94,13 @@ impl Out {
 
     /// 画面の配置を、いまのカーソルの位置に置く（`a=p`。カーソルは動かさず、返事はさせない）。
     fn place(&mut self, p: &Placement) {
-        // 画素のままの配置は、書かれる側のセルの大きさでセルの数を決め直す。
-        let cells = (!p.native_size).then_some((p.cols, p.rows));
+        // 画素のままの配置と、縦横比から決めた側は、書かれる側のセルの大きさでセルの数を決め直す。
+        let cells = match p.auto_side {
+            _ if p.native_size => [0, 0],
+            Some(AutoSide::Cols) => [0, p.rows],
+            Some(AutoSide::Rows) => [p.cols, 0],
+            None => [p.cols, p.rows],
+        };
         restore::write_placement(
             &mut self.buf,
             &restore::Placement {
@@ -119,7 +124,7 @@ impl Out {
                 placement_id: v.placement_id,
                 source: [v.src_x, v.src_y, v.src_w, v.src_h],
                 offset: [v.offset_x, v.offset_y],
-                cells: Some((v.cols, v.rows)),
+                cells: [v.cols, v.rows],
                 z: v.z,
                 virtual_placement: true,
             },
@@ -236,6 +241,8 @@ mod tests {
             &mut t,
             "\x1b[3;5H\x1b_Ga=p,I=3,p=5,c=3,r=1,z=4,C=1,q=2\x1b\\",
         );
+        // 列の数だけを書いた配置は、書き戻しても縦横比を保つ。
+        w(&mut t, "\x1b[4;5H\x1b_Ga=p,I=3,p=7,c=3,z=4,C=1,q=2\x1b\\");
         // 置いていない画像は書き出さない。
         rgb(&mut t, "a=t,i=9", 2, 2, 3);
         w(&mut t, "\x1b[5;1Hprompt$ ");

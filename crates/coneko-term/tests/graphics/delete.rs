@@ -145,3 +145,47 @@ fn unknown_and_frame_deletes_do_nothing() {
     assert_eq!(t.placements().len(), 3);
     assert_eq!(reply(&mut t), "");
 }
+
+#[test]
+fn a_delete_drops_a_chunked_transmission_and_still_deletes() {
+    let mut t = Terminal::new(8, 20);
+    three(&mut t);
+    apc(&mut t, "a=t,f=24,s=1,v=2,i=9,m=1;AAAA");
+    apc(&mut t, "a=d,d=I,i=1");
+    assert_eq!(ids(&t), [2, 3]);
+    assert!(t.image(1).is_none());
+    // 途中だった画像は残らず、次の画像は新しい送信として読む。
+    apc(&mut t, "a=t,f=24,s=1,v=2,i=10;AAAAAAAA");
+    assert_eq!(reply(&mut t), ok("i=10"));
+    assert!(t.image(9).is_none());
+}
+
+#[test]
+fn an_image_with_a_virtual_placement_is_kept() {
+    let mut t = Terminal::new(8, 20);
+    send_big(&mut t, "a=t,i=1");
+    apc(&mut t, "a=p,U=1,i=1,p=7,c=1,r=1");
+    apc(&mut t, "a=p,i=1,p=8,C=1");
+    // 見えている配置だけが消え、仮の配置が使う画像は残る。
+    apc(&mut t, "a=d,d=A");
+    assert!(t.placements().is_empty());
+    assert!(t.image(1).is_some());
+    // 仮の配置が残っている間は、別の配置を ID で消しても残る。
+    apc(&mut t, "a=p,i=1,p=8,C=1");
+    apc(&mut t, "a=d,d=I,i=1,p=8");
+    assert!(t.image(1).is_some());
+    // 仮の配置を消せば、画像も捨てる。
+    apc(&mut t, "a=d,d=I,i=1,p=7");
+    assert!(t.image(1).is_none());
+}
+
+#[test]
+fn a_delete_of_a_placement_that_does_not_exist_keeps_the_image() {
+    let mut t = Terminal::new(8, 20);
+    send_big(&mut t, "a=t,i=1");
+    apc(&mut t, "a=d,d=I,i=1,p=5");
+    assert!(t.image(1).is_some());
+    // 配置の番号が無ければ、配置の無い画像も捨てる。
+    apc(&mut t, "a=d,d=I,i=1");
+    assert!(t.image(1).is_none());
+}

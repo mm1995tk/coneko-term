@@ -26,7 +26,7 @@ use crate::terminal::screen::{Feed, Screen};
 use terminal_control_functions::kitty::graphics::{
     Action, AnimationKey, CompositionKey, Compression, DeleteKey, DisplayKey, Format, FrameKey,
     GeneralKey, ImageKey, Medium, More, Quiet, TransmissionKey, APC_IDENTIFIER, CONTROL_DATA_END,
-    ERROR_SEPARATOR, OK,
+    ERROR_SEPARATOR, KEY_SEPARATOR, OK,
 };
 
 /// APC `G` の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
@@ -56,6 +56,17 @@ impl<'a> Command<'a> {
     /// ペイロード（`;` の後。base64 のまま）。`;` が無ければ `None`。
     pub fn payload(self) -> Option<&'a [u8]> {
         self.payload
+    }
+
+    /// 分割送信の続きの塊に書いてよいキー（`m`・`q`・`a=f`）と、宛先（`i`・`I`・`p`。続きの塊にも書くアプリがある）
+    /// しか無いか。新しい送信は、形式か大きさのキーも持つ。
+    fn is_continuation(self) -> bool {
+        self.control.split(|&b| b == KEY_SEPARATOR).all(|field| {
+            matches!(
+                field,
+                [] | [b'm' | b'q' | b'i' | b'I' | b'p', b'=', ..] | b"a=f"
+            )
+        })
     }
 
     /// APC の本体（`G` から ST の前まで）のバイト数。
@@ -414,7 +425,17 @@ impl Exec<'_> {
         let payload = apc.payload().unwrap_or_default();
         let more = apc.more();
         if let Some(p) = self.upload.pending.take() {
-            return self.continue_chunk(p, payload, more, out);
+            match apc.request() {
+                // 削除が来たら、途中の送信を捨てて（仕様の「Deleting images」）、削除をする。
+                Request::Delete(_) => {}
+                // 送信ではない命令は、送信を続けたまま実行する（kitty と同じ）。
+                Request::Put { .. } | Request::Animate(_) | Request::Compose(_) => {
+                    self.upload.pending = Some(p);
+                }
+                // 断った送信の続きを読み捨てている間に来た、新しい送信。
+                _ if p.cmd.is_none() && !apc.is_continuation() => {}
+                _ => return self.continue_chunk(p, payload, more, out),
+            }
         }
         let target = apc.target();
         match apc.request() {
@@ -470,7 +491,7 @@ impl Exec<'_> {
         }
     }
 
-    /// 続きの塊があれば、読み捨てる状態にする。
+    /// 続きの塊があれば、読み捨てる状態にする。新しい送信（[`Command::is_continuation`] でないもの）が来たら終わる。
     fn discard_rest(&mut self, more: bool) {
         if more {
             self.upload.pending = Some(Pending {

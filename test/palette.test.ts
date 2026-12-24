@@ -199,6 +199,20 @@ test("OSC 21 changes the colors the renderer uses, and OSC 4/10/11 read them", a
   assert.equal(seen.length, 2);
 });
 
+test("reset puts the theme's colors back without waiting for the next write", async () => {
+  const t = createTerminal({ theme: { background: "#102030" } });
+  await write(t, "\x1b]11;#ff0000\x07\x1b]4;1;#010203\x07");
+  assert.equal(stateOf(t).colors.theme.background, "#ff0000");
+  t.reset();
+  assert.equal(stateOf(t).colors.theme.background, "#102030");
+  assert.notEqual(drawnPalette(t)[1], "#010203");
+  // 聞き手の中で呼んでも同じ
+  t.onBell(() => t.reset());
+  await Promise.race([write(t, "\x1b]11;#ff0000\x07\x07"), new Promise((r) => setTimeout(r, 20))]);
+  assert.equal(stateOf(t).colors.theme.background, "#102030");
+  t.dispose();
+});
+
 test("Palette needs all 256 colors", () => {
   for (const n of [16, 255, 257, 0]) {
     assert.throws(

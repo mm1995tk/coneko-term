@@ -41,10 +41,11 @@
 //!
 //! 1. フラグ 1・2・8 のどれも無ければ、従来の形式。離したときは何も送らない。
 //! 2. フラグ 2 が無ければ、離したときは何も送らず、繰り返しは押したときと同じに扱う。
-//! 3. フラグ 8 が無ければ、テンキーの移動のキーと Enter は、本体側の同じキーとして扱う。
+//! 3. フラグ 1 も 8 も無ければ、テンキーの移動のキーと Enter は、本体側の同じキーとして扱う。
 //! 4. キーごとに、kitty の形式で送るかを決める。
-//!    - 修飾キー単独・ロックのキー・Print Screen・Pause・メニュー・F13 以降・テンキー: フラグ 8 のときだけ。
-//!      ただしテンキーの数字と記号を離したときは、フラグ 2 があれば kitty の形式。
+//!    - 修飾キー単独・ロックのキー: フラグ 8 のときだけ。
+//!    - Print Screen・Pause・メニュー・F13 以降・テンキーの移動のキーと Enter: フラグ 1 か 8。
+//!    - テンキーの数字と記号: 字のキーと同じ。
 //!    - Esc: フラグ 1 か 8。
 //!    - Enter・Tab・Backspace: フラグ 8、またはフラグ 1 で修飾キーがあるとき。離したときはフラグ 8 のときだけ
 //!      （プログラムがフラグを戻さずに終わっても、シェルで `reset` と打てるように）。
@@ -107,7 +108,7 @@ pub(crate) use legacy::{write_legacy, LegacyOptions};
 use crate::terminal::keyboard_flags::KeyboardFlagStack;
 use crate::terminal::modes::Modes;
 use kitty::{write_kitty, KittyFields};
-use legacy::is_legacy_text;
+use legacy::{is_legacy_text, types_text};
 use terminal_control_functions::kitty::keyboard::{
     DISAMBIGUATE_ESCAPE_CODES, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_EVENT_TYPES,
 };
@@ -176,7 +177,8 @@ pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEn
             KeyEventKind::Press => {}
         }
     }
-    if !all {
+    // フラグ 1 と 8 では、テンキーを本体側と別のキーとして送る。
+    if !disambiguate {
         event.key = main_key_of_keypad(event.key);
     }
     let press = event.kind == KeyEventKind::Press;
@@ -224,10 +226,21 @@ pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEn
         }
         Key::Char(_) => all || (disambiguate && command) || release,
         Key::Unidentified => all || (disambiguate && command),
-        Key::Keypad(key) => all || (release && key != KeypadKey::Begin),
-        // 修飾キー単独・ロックのキー・Print Screen・Pause・メニュー・F13 以降（と、これから足されるキー）。
-        _ => {
+        // 字を打つテンキーのキーは、字のキーと同じ。ほか（移動のキー・Enter・真ん中のキー）は、フラグ 1 でも送る。
+        Key::Keypad(key) => {
+            all || (disambiguate && (command || !types_text(key)))
+                || (release && key != KeypadKey::Begin)
+        }
+        // 修飾キー単独とロックのキーは、フラグ 8 のときだけ。
+        Key::Modifier(_) | Key::CapsLock | Key::ScrollLock | Key::NumLock => {
             if !all {
+                return KeyEncoding::None;
+            }
+            true
+        }
+        // Print Screen・Pause・メニュー・F13 以降（と、これから足されるキー）。従来の形式には無い。
+        _ => {
+            if !disambiguate {
                 return KeyEncoding::None;
             }
             true
@@ -360,10 +373,11 @@ mod tests {
                 assert_eq!(enc(super_up.with_kind(kind), flags), NONE);
             }
         }
-        // テンキーの Page Up は、フラグ 8 のときだけ別のキーとして送る。
+        // テンキーの Page Up は、フラグ 1 か 8 のとき別のキーとして送る。
         let keypad =
             KeyEvent::press(Key::Keypad(KeypadKey::PageUp)).with_modifiers(Modifiers::SHIFT);
-        assert_eq!(enc(keypad, 1), NONE);
+        assert_eq!(enc(keypad, 2), NONE);
+        assert_eq!(enc(keypad, 1), kitty("\x1b[57421;2u"));
         assert_eq!(enc(keypad, 8), kitty("\x1b[57421;2u"));
     }
 

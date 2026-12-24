@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import { createTerminal, init, type Terminal } from "../dist/index.js";
 import { renderSource, stateOf } from "../dist/terminal.js";
+import { bindPointer } from "../dist/terminal/mouse.js";
 
 /** 描画が読むもの（内部。`open` が描画に渡すのと同じ）。 */
 const source = (t: Terminal) => renderSource(stateOf(t));
@@ -82,6 +83,69 @@ test("mouse: a move with the button already up is reported as the release", asyn
   t.handleMouse(mouse("up", 3, 1, { button: 2 }));
   assert.deepEqual(box.out, ["\x1b[<2;3;2M", "\x1b[<34;4;2M", "\x1b[<2;4;2m"]);
   t.dispose();
+});
+
+test("mouse: a second button is reported on its own, and the first stays held", async () => {
+  const t = createTerminal({ cols: 20, rows: 5 });
+  const box = collect(t);
+  await write(t, "\x1b[?1002h\x1b[?1006h");
+  assert.equal(t.handleMouse(mouse("down", 2, 1)), true);
+  assert.equal(t.handleMouse(mouse("down", 2, 1, { button: 2 })), true);
+  // 2 つ押している間のドラッグは、左として報告する
+  t.handleMouse(mouse("move", 3, 1, { buttons: 3 }));
+  t.handleMouse(mouse("up", 3, 1, { button: 2 }));
+  t.handleMouse(mouse("move", 4, 1, { buttons: 1 }));
+  t.handleMouse(mouse("up", 4, 1));
+  assert.deepEqual(box.out, [
+    "\x1b[<0;3;2M",
+    "\x1b[<2;3;2M",
+    "\x1b[<32;4;2M",
+    "\x1b[<2;4;2m",
+    "\x1b[<32;5;2M",
+    "\x1b[<0;5;2m",
+  ]);
+  // 離したイベントが 2 つとも届かなければ、どちらも離したことにする
+  box.out.length = 0;
+  t.handleMouse(mouse("down", 2, 1));
+  t.handleMouse(mouse("down", 2, 1, { button: 2 }));
+  t.handleMouse(mouse("move", 3, 1, { buttons: 0 }));
+  t.handleMouse(mouse("move", 4, 1, { buttons: 0 }));
+  assert.deepEqual(box.out.slice(2), ["\x1b[<0;4;2m", "\x1b[<2;4;2m"]);
+  t.dispose();
+});
+
+test("mouse: the document listeners stay until every button is up", () => {
+  /** 聞き手を覚えて、呼ぶだけの要素。 */
+  const target = () => {
+    const on = new Map<string, (e: unknown) => void>();
+    return {
+      on,
+      addEventListener: (type: string, f: (e: unknown) => void) => on.set(type, f),
+      removeEventListener: (type: string) => on.delete(type),
+    };
+  };
+  const doc = target();
+  const canvas = { ...target(), ownerDocument: doc };
+  const held = new Set<number>();
+  const unbind = bindPointer(canvas as unknown as HTMLCanvasElement, {
+    input: (e, type) => ({ type, button: e.button, col: 0, row: 0, outside: 0 }),
+    handle: (i) => (i.type === "down" ? (held.add(i.button), true) : held.delete(i.button)),
+    pressing: () => held.size > 0,
+    selecting: () => false,
+    focus: () => {},
+    scrollLines: () => {},
+    setHoverModifiers: () => {},
+  });
+  const event = (button: number) => ({ button, preventDefault: () => {} });
+  canvas.on.get("mousedown")!(event(0));
+  canvas.on.get("mousedown")!(event(2));
+  doc.on.get("mouseup")!(event(2));
+  assert.equal(doc.on.has("mouseup"), true);
+  assert.equal(doc.on.has("mousemove"), true);
+  doc.on.get("mouseup")!(event(0));
+  assert.equal(doc.on.has("mouseup"), false);
+  assert.equal(doc.on.has("mousemove"), false);
+  unbind();
 });
 
 test("mouse: 1003 reports motion without a button", async () => {
@@ -460,6 +524,22 @@ test("selection: a move with the button already up ends the drag (the release wa
   t.handleMouse(mouse("move", 4, 0, { buttons: 1 }));
   assert.equal(t.getSelection(), "hello");
   t.handleMouse(mouse("up", 4, 0));
+  t.dispose();
+});
+
+test("selection: another button during the drag does not end it", async () => {
+  const t = createTerminal({ cols: 20, rows: 3 });
+  await write(t, "hello world");
+  t.handleMouse(mouse("down", 0, 0));
+  t.handleMouse(mouse("move", 2, 0));
+  t.handleMouse(mouse("down", 2, 0, { button: 2 }));
+  t.handleMouse(mouse("up", 2, 0, { button: 2 }));
+  t.handleMouse(mouse("move", 4, 0));
+  assert.equal(t.getSelection(), "hello");
+  t.handleMouse(mouse("up", 4, 0));
+  // 左を離したら終わり
+  t.handleMouse(mouse("move", 8, 0));
+  assert.equal(t.getSelection(), "hello");
   t.dispose();
 });
 

@@ -5,7 +5,7 @@ import type { UrlClick } from "./urls.js";
 export interface MouseInput {
   /** 押した、離した、動かした、窓から出た（`leave`。kitty の拡張）。 */
   type: "down" | "up" | "move" | "leave";
-  /** DOM の `MouseEvent.button` と同じ（0 左、1 真ん中、2 右、3 戻る、4 進む）。`down` だけが使う。 */
+  /** DOM の `MouseEvent.button` と同じ（0 左、1 真ん中、2 右、3 戻る、4 進む）。`down` と `up` が使う。 */
   button: number;
   /** 見えている画面の列（0 始まり）。範囲の外は端に寄せる。 */
   col: number;
@@ -74,8 +74,8 @@ export interface UrlPress {
 
 /** 押してから離すまで、押したボタンを受け持つ側。 */
 export type Press =
-  /** PTY へ報告する。`button` は WASM のボタン、`held` は DOM の `MouseEvent.button`。 */
-  | { owner: "report"; button: WasmMouseButton; held: number }
+  /** PTY へ報告する。`held` は押しているボタン（DOM の `MouseEvent.button`。1 つ以上）。 */
+  | { owner: "report"; held: readonly number[] }
   /** 選択する（左ボタン）。`url` は URL の上で押したとき。 */
   | { owner: "select"; url?: UrlPress };
 
@@ -85,18 +85,29 @@ export type Press =
  */
 export function pressOf(ev: MouseInput, reporting: boolean): Press | undefined {
   if (reporting && ev.shiftKey !== true) {
-    return { owner: "report", button: domButton(ev.button), held: ev.button };
+    return { owner: "report", held: [ev.button] };
   }
   return ev.button === 0 ? { owner: "select" } : undefined;
 }
 
+/** 受け持っているボタン（DOM の `MouseEvent.button`）。 */
+export function heldButtons(p: Press): readonly number[] {
+  return p.owner === "report" ? p.held : [0];
+}
+
+/** ドラッグとして報告するボタン。2 つ以上押していたら、左・真ん中・右の順に選ぶ（xterm.js と同じ）。 */
+export function dragButton(held: readonly number[]): number {
+  return Math.min(...held);
+}
+
 /**
- * `move` の `buttons` から、押したボタンがもう離れているか（離したイベントが届かなかった。
- * 右クリックのメニューが取った、など）。`buttons` が無ければ分からないので `false`。
+ * `move` の `buttons` から、受け持っているボタンのうち、もう離れているもの（離したイベントが届かなかった。
+ * 右クリックのメニューが取った、など）。`buttons` が無ければ分からないので、無いことにする。
  */
-export function releasedWithoutUp(p: Press, ev: MouseInput): boolean {
-  const held = p.owner === "report" ? p.held : 0;
-  return ev.buttons !== undefined && (ev.buttons & buttonBit(held)) === 0;
+export function releasedWithoutUp(p: Press, ev: MouseInput): number[] {
+  const { buttons } = ev;
+  if (buttons === undefined) return [];
+  return heldButtons(p).filter((b) => (buttons & buttonBit(b)) === 0);
 }
 
 /** URL の上で押したことを覚える。 */
@@ -196,7 +207,7 @@ const DOM_BUTTONS: readonly WasmMouseButton[] = [
 ];
 
 /** DOM の `MouseEvent.button` を、WASM のボタンにする。 */
-function domButton(b: number): WasmMouseButton {
+export function domButton(b: number): WasmMouseButton {
   return DOM_BUTTONS[b] ?? WasmMouseButton.NoButton;
 }
 
@@ -278,8 +289,9 @@ export function bindPointer(
     auto.move(e);
   };
   const onUp = (e: MouseEvent) => {
-    detach();
     host.handle(host.input(e, "up"));
+    // ほかのボタンを押している間は、動きと離したことを受け続ける
+    if (!host.pressing()) detach();
   };
   const onDown = (e: MouseEvent) => {
     if (host.handle(host.input(e, "down"))) {

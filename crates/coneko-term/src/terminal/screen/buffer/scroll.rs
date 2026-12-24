@@ -359,6 +359,7 @@ pub(super) mod tests {
             z: 0,
             native_size: false,
             dest_size: None,
+            auto_side: None,
         }
     }
 

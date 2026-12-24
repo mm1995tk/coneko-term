@@ -137,6 +137,41 @@ fn unsupported_transmission_media() {
 }
 
 #[test]
+fn a_new_image_after_a_rejected_chunked_one_is_kept() {
+    let mut t = Terminal::new(5, 20);
+    // 断られた送信を、アプリが最後の塊（m=0）を送らずにやめて、次の画像を送る。
+    apc(&mut t, "t=f,i=5,m=1;AAAA");
+    assert!(reply(&mut t).starts_with("\x1b_Gi=5;EBADF:"));
+    // 宛先を書いた続きの塊も、読み捨てる。
+    apc(&mut t, "i=5,q=1,m=1;AAAA");
+    assert_eq!(reply(&mut t), "");
+    apc(&mut t, &format!("a=t,f=24,s=1,v=2,i=6;{RGB_1X2}"));
+    assert_eq!(reply(&mut t), ok("i=6"));
+    // 分割した画像でも同じ。
+    apc(&mut t, "t=f,i=5,m=1;AAAA");
+    reply(&mut t);
+    apc(&mut t, "f=24,s=1,v=2,i=7,m=1;AAAA");
+    apc(&mut t, "m=0;AAAA");
+    assert_eq!(reply(&mut t), ok("i=7"));
+    assert_eq!(t.images().count(), 2);
+}
+
+#[test]
+fn placing_another_image_during_a_chunked_transmission_works() {
+    let mut t = Terminal::new(5, 20);
+    apc(&mut t, &format!("a=t,f=24,s=1,v=2,i=1;{RGB_1X2}"));
+    reply(&mut t);
+    apc(&mut t, "a=t,f=24,s=1,v=2,i=2,m=1;AAAA");
+    apc(&mut t, "a=p,i=1,p=3");
+    assert_eq!(reply(&mut t), ok("i=1,p=3"));
+    assert_eq!(spots(&t), [(0, 0, 1, 3)]);
+    // 送信は続いている。
+    apc(&mut t, "m=0;AAAA");
+    assert_eq!(reply(&mut t), ok("i=2"));
+    assert_eq!(t.image(2).unwrap().data, vec![0; 6]);
+}
+
+#[test]
 fn malformed_data() {
     let mut t = Terminal::new(5, 20);
     // base64 でない。
