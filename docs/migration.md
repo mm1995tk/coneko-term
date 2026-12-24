@@ -2,7 +2,7 @@
 
 [README](../README.md) · [日本語](migration.ja.md)
 
-Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) near the end of this page. Upgrading from v0.4? See [Migrating from v0.4 to v0.5](#migrating-from-v04-to-v05). Upgrading from v0.5? See [Migrating from v0.5 to the next version](#migrating-from-v05-to-the-next-version) at the end.
+Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) near the end of this page. Upgrading from v0.4? See [Migrating from v0.4 to v0.5](#migrating-from-v04-to-v05). Upgrading from v0.5? See [Migrating from v0.5 to v0.6](#migrating-from-v05-to-v06) at the end.
 
 Upgrading from v0.2.5? Read this page in order to the end. In the sections before “Migrating from v0.3 to v0.4”, “now” means v0.3, and the `new Terminal()` in their npm examples became `createTerminal()` in v0.5.
 
@@ -250,9 +250,9 @@ console.log(term.cols(), term.cursor().x);
 
 `term.options` stays a property. Every other member keeps its name and its parameters.
 
-## Migrating from v0.5 to the next version
+## Migrating from v0.5 to v0.6
 
-The next version (not released yet) changes some of what the npm package lets you read, one method and one struct of the Rust crate (see [The Rust crate](#the-rust-crate) below), and some behavior through bug fixes (see [Behavior changes](#behavior-changes) below). The terminal no longer exposes the members that only its own renderer reads. The renderer now reads them inside the package, so nothing replaces them:
+v0.6 changes some of what the npm package lets you read, one method and one struct of the Rust crate (see [The Rust crate](#the-rust-crate) below), and some behavior through bug fixes (see [Behavior changes](#behavior-changes) below). The terminal no longer exposes the members that only its own renderer reads. The renderer now reads them inside the package, so nothing replaces them:
 
 | Removed from `Terminal` | What they were for |
 | --- | --- |
@@ -277,7 +277,7 @@ kisui-terminal uses none of the removed members and does not read `SizedInfo`.
 
 `Screen::backspace()` is removed. Nothing in the crate called it: the terminal moves the cursor for BS (`\x08`) itself, and that move also follows reverse wraparound (mode 45), which `backspace()` did not.
 
-| v0.5 | Next version |
+| v0.5 | v0.6 |
 | --- | --- |
 | `term.screen_mut().backspace()` | `term.write(b"\x08")` to move as the terminal does, or `screen.set_cursor(x.saturating_sub(1), y)` with the cursor's `x` and `y` to move one column left and stop at the left edge |
 
