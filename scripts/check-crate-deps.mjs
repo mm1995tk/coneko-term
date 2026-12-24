@@ -65,7 +65,8 @@ const MODULE_RULES = [
     allowed: "support・vt・terminal・protocols だけ",
     tests: true,
   },
-  // 入出力の係: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ
+  // 入出力の係: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ。端末の状態の変え方は、下の
+  // DRIVER_MAY_CHANGE で見る
   { module: "driver", mayUse: "any" },
 ];
 
@@ -77,6 +78,24 @@ const TERMINAL_CHILD_RULE = {
   parent: "terminal",
   mayUse: ["support", "terminal"],
   allowed: "support と自分だけ",
+};
+
+// 入出力の係（driver）が、端末の状態（terminal::State の項目）に直に呼んでよい、状態を変える操作。
+// driver が端末の状態にしてよいことは、持つ・protocols に貸す・読むことと、アプリの操作で 1 つの状態だけを変えることだけ。
+// 2 つ以上の状態を組み合わせて変える処理と、命令の続き（次の書き込みに持ち越した残り）を進める処理は、protocols に置く。
+// 組み合わせているかどうかは読み取れないので、直に呼んでよい操作を並べ、ほかを違反にする。足すときは、上の決まりに合うかを確かめる。
+const DRIVER_MAY_CHANGE = {
+  // 今の画面の分を protocols に貸す
+  keyboard_flags: ["get_mut"],
+  pointer_shapes: ["get_mut"],
+  // 大きさの変更（アプリの操作）と、使った仕事量の回収
+  screen: ["resize", "take_work"],
+  // テーマの変更（アプリの操作）と、「色が変わった」印の取り出し
+  colours: ["set_theme", "take_changed"],
+  // セルの画素の大きさの変更と、アニメーションを進めること（アプリの操作）
+  images: ["set_cell_size", "step_animation"],
+  // プロセスの終わり・キー入力・新しいプロンプトで、記録を消すこと
+  program_status: ["drop_running", "drop_finished"],
 };
 
 // プロトコル（src/protocols/<組>/<名前>.rs と src/protocols/<組>/<名前>/ の下。組に入らないものは
@@ -340,6 +359,43 @@ function siblingUses(src, base, ownerOf) {
 }
 
 /**
+ * 入出力の係（driver）が、端末の状態を直に変えている所を集める。テストのコードは見ない。
+ * 見るのは、`terminal.<項目>` からたどって、状態を変える操作（terminal の下で `&mut self` を取る関数と同じ名前のもの）を
+ * 呼ぶ所と、項目に代入する所。`let t = &mut self.terminal;` や `let s = &mut self.terminal.screen;` で付けた名前からもたどる。
+ * 各要素は { file, code, index, child（項目の名前）, method（操作の名前。代入なら undefined）}。
+ * @param {string} src 本体の crate の src
+ */
+function driverChanges(src) {
+  const read = (file) => blankTestModules(stripCommentsAndStrings(fs.readFileSync(file, "utf8")));
+  const under = (name) => [path.join(src, `${name}.rs`), ...rustFiles(path.join(src, name))].filter((f) => fs.existsSync(f));
+  const changing = new Set(
+    under("terminal").flatMap((file) =>
+      [...read(file).matchAll(/\bfn\s+(\w+)\s*(?:<[^>]*>)?\s*\(\s*&(?:'\w+\s+)?mut\s+self\b/g)].map((m) => m[1]),
+    ),
+  );
+  const testOnly = testOnlyFiles(src);
+  const out = [];
+  for (const file of under("driver").filter((f) => !testOnly.has(f))) {
+    const code = read(file);
+    // 名前 → たどり始める項目（terminal そのものなら undefined）
+    const names = new Map([["terminal", undefined]]);
+    for (const m of code.matchAll(/\blet\s+(\w+)\s*=\s*&mut\s+(?:\w+\s*\.\s*)*terminal\s*(?:\.\s*(\w+)\s*)?;/g)) names.set(m[1], m[2]);
+    for (const [name, start] of names) {
+      const child = start === undefined ? "\\s*\\.\\s*(\\w+)" : "()";
+      const re = new RegExp(`\\b${name}\\b${child}((?:\\s*\\.\\s*\\w+)*)\\s*(\\(|[-+|&^]?=(?![=>]))`, "g");
+      for (const m of code.matchAll(re)) {
+        const call = m[3] === "(";
+        const method = call ? m[2].split(".").pop().trim() : undefined;
+        // `let screen = …`（名前を付ける所）と、項目をたどらない呼び出し（`terminal.full_reset()`）は数えない
+        if (m[2] === "" && (call || start !== undefined)) continue;
+        if (!call || changing.has(method)) out.push({ file, code, index: m.index, child: start ?? m[1], method });
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * 本体の crate のソースを MODULE_RULES と突き合わせ、結合テストが外部規格の定義を使っていないかも見て、違反を説明する文字列の配列を返す。
  * 違反が無ければ空の配列。規則に出てくるモジュールが無いときも、1 件の違反として返す。
  * src の直下のモジュールに規則が無いときも違反として返す。
@@ -431,6 +487,15 @@ export function checkModules(root) {
     } else if (target !== own) {
       errors.push(`${where(file, code, index)}: ${child.parent} のほかの子（${target}）を使っている（${child.parent} の子 ${own} は ${child.allowed}を使う。組み合わせは親か protocols がする）`);
     }
+  }
+
+  // 入出力の係が端末の状態を直に変えるのは、決めた操作だけ
+  for (const { file, code, index, child, method } of driverChanges(src)) {
+    if (method !== undefined && DRIVER_MAY_CHANGE[child]?.includes(method)) continue;
+    const what = method === undefined ? `terminal.${child} に代入している` : `terminal.${child} の ${method} を直に呼んでいる`;
+    errors.push(
+      `${where(file, code, index)}: ${what}（driver が端末の状態を変えてよいのは、アプリの操作で 1 つの状態だけを変えるとき。組み合わせと命令の続きは protocols に置く）`,
+    );
   }
 
   const tests = path.join(root, CORE, "tests");

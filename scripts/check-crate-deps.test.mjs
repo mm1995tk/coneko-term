@@ -617,6 +617,43 @@ test("規則に出てくるモジュール（protocols）が無ければ失敗�
   assertModuleFails(dir, `${CORE}/src/protocols:`, "無い");
 });
 
+// 入出力の係が端末の状態を直に変えるのは、決めた操作だけ
+for (const [name, body] of [
+  ["項目から呼ぶ", "self.terminal.screen.print('a');"],
+  ["項目の中の項目から呼ぶ", "self.terminal.drag_and_drop.drops.stop();"],
+  ["改行をはさんで呼ぶ", "self\n.terminal\n.last_char\n.forget();"],
+  ["terminal に付けた名前から呼ぶ", "let t = &mut self.terminal;\nt.last_char.forget();"],
+  ["項目に付けた名前から呼ぶ", "let s = &mut self.terminal.screen;\ns.print('a');"],
+  ["項目に代入する", "self.terminal.modes.origin = true;"],
+]) {
+  test(`driver → 端末の状態を直に変える（${name}）`, () => {
+    const dir = workspace();
+    writeCore(dir, "src/driver/extra.rs", `fn f() {\n${body}\n}\n`);
+    assertModuleFails(dir, `${CORE}/src/driver/extra.rs:`, "driver が端末の状態を変えてよいのは");
+  });
+}
+
+test("driver → 決めた操作・読むこと・貸すこと・テストの中は通る", () => {
+  const dir = workspace();
+  writeCore(
+    dir,
+    "src/driver/extra.rs",
+    [
+      "fn f() {",
+      "self.terminal.screen.resize(1, 2);",
+      "let same = self.terminal.modes.origin == true;",
+      "let t = &mut self.terminal;",
+      "print::put(&mut t.last_char, &t.shell_input, &mut t.screen, 'a');",
+      "}",
+      "#[cfg(test)]",
+      "mod tests {",
+      "fn g() { self.terminal.screen.print('a'); }",
+      "}",
+    ].join("\n"),
+  );
+  assertPasses(dir);
+});
+
 // 結合テストは規格定義を使わない
 test("結合テスト → 規格定義", () => {
   const dir = workspace();

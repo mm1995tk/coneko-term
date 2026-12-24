@@ -429,8 +429,23 @@ fn delete_placements(images: &mut Images, screen: &mut Screen, spec: DeleteSpec)
     }
 }
 
+/// 配置のあとの行送りの残りを 1 歩（カーソルを下げるか、範囲の高さまで送る）進め、まだ残りがあるかを返す。
+#[inline]
+pub(crate) fn feed_step(screen: &mut Screen, feed: &mut Feed) -> bool {
+    screen.feed_step(feed);
+    !feed.is_done()
+}
+
+/// 画像のバイト列の合計の上限を変える（呼ぶ側の操作）。超えた分の画像を古いものから捨て、その配置を画面から消す。
+/// 画像の側で使った仕事量を返す。
+pub(crate) fn set_quota(images: &mut Images, screen: &mut Screen, bytes: usize) -> u64 {
+    let work = images.set_quota(bytes);
+    drop_removed(images, screen);
+    work
+}
+
 /// 捨てた画像（送り直し・上限・`a=d` の大文字）の配置を、画面から消す。
-pub(crate) fn drop_removed(images: &mut Images, screen: &mut Screen) {
+fn drop_removed(images: &mut Images, screen: &mut Screen) {
     let removed = images.take_removed();
     if !removed.is_empty() {
         screen.drop_image_placements(&removed);

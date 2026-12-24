@@ -55,7 +55,7 @@ use crate::protocols::display::editing;
 use crate::protocols::display::graphics::{self, protocol as graphics_protocol};
 use crate::protocols::display::multi_cursor;
 use crate::protocols::display::prompt::{self, Command as Prompt, PromptMark};
-use crate::protocols::display::text::text_sizing::{self, Parsed};
+use crate::protocols::display::text::text_sizing;
 use crate::protocols::display::text::{charsets, print, rect, sgr};
 use crate::protocols::external::clipboard::{self, Clipboard};
 use crate::protocols::external::color::{self, stack::Syntax};
@@ -136,12 +136,7 @@ impl Handler for State {
             }
             Command::Repeat(c) => {
                 self.charge(work::DISPATCH);
-                if let Some(r) = print::repeat(&self.terminal.last_char, c) {
-                    self.pending = Some(Pending::Repeat {
-                        ch: r.ch,
-                        left: r.count,
-                    });
-                }
+                self.pending = print::repeat(&self.terminal.last_char, c).map(Pending::Repeat);
             }
             Command::Device(c) => {
                 self.charge(work::DISPATCH);
@@ -279,15 +274,8 @@ impl Handler for State {
             }
             Command::TextSizing(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    match text_sizing::apply(&mut self.terminal.last_char, c) {
-                        Some(Parsed::Plain(text)) => {
-                            self.pending = Some(Pending::Plain { text, at: 0 })
-                        }
-                        Some(Parsed::Blocks(blocks)) => {
-                            self.pending = Some(Pending::Blocks(blocks.into()))
-                        }
-                        None => {}
-                    }
+                    self.pending =
+                        text_sizing::apply(&mut self.terminal.last_char, c).map(Pending::SizedText);
                 }
             }
             Command::ProgramStatus(c) => {
@@ -633,9 +621,10 @@ impl Terminal {
             }
             Input::ImageQuota(bytes) => {
                 // 書き込みの外なので、画像の側の仕事量は、画面の分と同じく次の書き込みで数える
-                let work = state.terminal.images.set_quota(bytes);
-                state.work.carry(work);
-                graphics::drop_removed(&mut state.terminal.images, &mut state.terminal.screen);
+                let t = &mut state.terminal;
+                state
+                    .work
+                    .carry(graphics::set_quota(&mut t.images, &mut t.screen, bytes));
                 Outcome::Nothing
             }
             Input::CellSize { width, height } => {

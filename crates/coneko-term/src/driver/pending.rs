@@ -1,73 +1,42 @@
 //! 次の書き込みに持ち越す処理。分けて届いた入力を読む構文解析の状態は命令の読み取り（`Decoder`）が持ち、
-//! ここは命令を実行したあとに残った仕事だけを持つ。
+//! ここは命令を実行したあとに残った仕事だけを持つ。残りの型と、1 歩進める関数は、その命令のプロトコルが持つ。
 
 use super::State;
-use crate::protocols::display::text::print;
-use crate::terminal::screen::{Feed, SizedBlock};
-use std::collections::VecDeque;
+use crate::protocols::display::graphics;
+use crate::protocols::display::text::{print, text_sizing};
+use crate::terminal::screen::Feed;
 
 /// 1 つのシーケンスがする仕事のうち、まだしていない分。字をたくさん書くシーケンス（REP・OSC 66）と、
-/// 行をたくさん送る画像の配置は、その場ではせずにここへ置き、書き込みの繰り返しが 1 歩ずつ進める。字の分は、
-/// 文字（[`crate::protocols::display::text`]）が返した書く字（REP の字と回数・OSC 66 の置き方）から作る。
+/// 行をたくさん送る画像の配置は、その場ではせずに残りを返す。それをここへ置き、書き込みの繰り返しが 1 歩ずつ進める。
 /// 残りがある間は、新しいバイトを読まない（だから、どこで区切っても最後の画面は同じになる）。
 #[derive(Debug)]
 pub(super) enum Pending {
-    /// REP。`ch` をあと `left` 回書く。
-    Repeat { ch: char, left: usize },
-    /// OSC 66 のふつうの字。`text` の `at` バイト目から先を書く。
-    Plain { text: String, at: usize },
-    /// OSC 66 の大きさを変えた字。左から順に書く。
-    Blocks(VecDeque<SizedBlock>),
-    /// 画像の配置のあとの行送り。IND をあと何回するか。
+    /// REP の字。
+    Repeat(print::Repeat),
+    /// OSC 66 の字。
+    SizedText(text_sizing::Rest),
+    /// 画像の配置のあとの行送り。
     Feed(Feed),
 }
 
 impl State {
     /// 持ち越しがあれば 1 歩ぶん進めて真を返す（REP とふつうの字は 1 字、大きさを変えた字は四角 1 つ、
     /// 行送りはカーソルを下げるか範囲の高さまで送る）。無ければ偽。
-    ///
-    /// 真を返すのは「持ち越しを取り出したとき」で、字を書いたかは問わない。OSC 66 の字が空のとき
-    /// （`ESC ] 66 ; ; BEL`）は何も書かずに 1 歩と数える。ここで偽を返すと、同じ歩みで 1 バイト読んで
-    /// しまい、予算で区切れる位置が変わる。
     #[inline]
     pub(super) fn resume_step(&mut self) -> bool {
-        let Some(pending) = self.pending.take() else {
+        let Some(pending) = &mut self.pending else {
             return false;
         };
-        match pending {
-            Pending::Repeat { ch, left } => {
-                // REP の繰り返しの 1 字は、今までどおり、行に印を付けず、直前の字も変えない
-                self.terminal.screen.print(ch);
-                if left > 1 {
-                    self.pending = Some(Pending::Repeat { ch, left: left - 1 });
-                }
+        let t = &mut self.terminal;
+        let more = match pending {
+            Pending::Repeat(rest) => print::repeat_step(&mut t.screen, rest),
+            Pending::SizedText(rest) => {
+                text_sizing::step(&mut t.last_char, &t.shell_input, &mut t.screen, rest)
             }
-            Pending::Plain { text, at } => {
-                if let Some(c) = text[at..].chars().next() {
-                    let t = &mut self.terminal;
-                    print::put(&mut t.last_char, &t.shell_input, &mut t.screen, c);
-                    let at = at + c.len_utf8();
-                    if at < text.len() {
-                        self.pending = Some(Pending::Plain { text, at });
-                    }
-                }
-            }
-            Pending::Blocks(mut blocks) => {
-                if let Some(block) = blocks.pop_front() {
-                    self.terminal.screen.print_sized(block);
-                }
-                if blocks.is_empty() {
-                    self.terminal.last_char.forget();
-                } else {
-                    self.pending = Some(Pending::Blocks(blocks));
-                }
-            }
-            Pending::Feed(mut feed) => {
-                self.terminal.screen.feed_step(&mut feed);
-                if !feed.is_done() {
-                    self.pending = Some(Pending::Feed(feed));
-                }
-            }
+            Pending::Feed(rest) => graphics::feed_step(&mut t.screen, rest),
+        };
+        if !more {
+            self.pending = None;
         }
         true
     }
