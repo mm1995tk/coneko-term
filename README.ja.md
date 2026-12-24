@@ -73,6 +73,7 @@ npx http-server . -a 127.0.0.1 -p 8080 -c-1
 - [プロトコルの対応状況](https://github.com/mm1995tk/coneko-term/blob/main/docs/protocol-support.ja.md) では機能、上限、未対応の項目、アプリの責務を確認できます。
 - [v0.2.5 からの移行](https://github.com/mm1995tk/coneko-term/blob/main/docs/migration.ja.md) では、廃止した Rust と npm の API の代わり、初期化手順、移行の例を確認できます。
 - [v0.3 から v0.4 への移行](https://github.com/mm1995tk/coneko-term/blob/main/docs/migration.ja.md#v03-から-v04-への移行) では、v0.4 で置き場所が変わった Rust のパスと、その代わりを確認できます。npm パッケージは変わりません。
+- [v0.4 から v0.5 への移行](https://github.com/mm1995tk/coneko-term/blob/main/docs/migration.ja.md#v04-から-v05-への移行) では、npm の `new Terminal(options)` を `createTerminal(options)` に書き換える方法と、公開をやめた描画と入力の部品の代わりを確認できます。Rust のクレートは変わりません。
 
 ## 開発
 

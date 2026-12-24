@@ -77,7 +77,7 @@ fn main() {
 `examples/pty_input.rs` in the source tree goes on to the wheel and to
 answering requests from the program
 (`cargo run -p coneko-term --example pty_input`). If you are upgrading from
-v0.2.5 or v0.3, see the
+an earlier version, see the
 [migration guide](https://github.com/mm1995tk/coneko-term/blob/main/docs/migration.md).
 
 ## Where it fits
