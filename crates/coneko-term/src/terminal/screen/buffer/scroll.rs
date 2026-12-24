@@ -58,6 +58,11 @@ impl Buffer {
     fn scroll_up_impl(&mut self, top: usize, bottom: usize, n: usize, pen: &Attrs, history: bool) {
         let n = n.min(bottom - top + 1);
         let erase = Self::erase_attrs(pen);
+        if n == 0 {
+            return;
+        }
+        // 範囲の下端の行の下には空の行が入る。
+        self.line_mut(bottom).wrapped = false;
         if history && self.max_scrollback > 0 {
             // 範囲の下端のすぐ下に空の行を入れ、上限を超えた分を先頭から捨てる。
             let blanks = (0..n).map(|_| Line::blank(self.cols, erase));
@@ -79,6 +84,10 @@ impl Buffer {
             self.repair_sized_top();
         } else {
             // 範囲を `n` 行ぶん上へ回し、下の `n` 行を空の行にする。
+            self.unlink_above(top);
+            if history {
+                self.trimmed += n as u64;
+            }
             let (t, b) = (self.idx(top), self.idx(bottom));
             self.rotate_up(t, b, n);
             for line in self.lines.range_mut(b + 1 - n..=b) {
@@ -95,6 +104,9 @@ impl Buffer {
     /// 範囲 `top..=bottom` を `n` 行ぶん下へ送る。
     pub fn scroll_down(&mut self, top: usize, bottom: usize, n: usize, pen: &Attrs) {
         let n = n.min(bottom - top + 1);
+        if n == 0 {
+            return;
+        }
         let erase = Self::erase_attrs(pen);
         // 範囲を `n` 行ぶん下へ回し、上の `n` 行を空の行にする。
         let (t, b) = (self.idx(top), self.idx(bottom));
@@ -103,6 +115,8 @@ impl Buffer {
         for line in self.lines.range_mut(t..t + n) {
             *line = Line::blank(self.cols, erase);
         }
+        self.unlink_above(top);
+        self.line_mut(bottom).wrapped = false;
         self.charge_scroll(top, bottom, 2 * n, height);
         for y in top..=bottom {
             self.line_mut(y);
@@ -114,6 +128,9 @@ impl Buffer {
     /// （kitty の unscrolling）。スクロールバックが足りない分は空の行。
     pub fn unscroll(&mut self, top: usize, bottom: usize, n: usize, pen: &Attrs) {
         let n = n.min(bottom - top + 1);
+        if n == 0 {
+            return;
+        }
         let erase = Self::erase_attrs(pen);
         let back = n.min(self.scrollback_len());
         // 戻す行が空の行の並びの中なら、その分を本物の行にする。
@@ -137,6 +154,13 @@ impl Buffer {
         self.lines.append(&mut tail);
         self.lines.append(&mut region);
         self.lines.append(&mut rest);
+        self.line_mut(bottom).wrapped = false;
+        if top > 0 {
+            // スクロールバックと画面の間・範囲の上・戻した行と範囲の行の間は、続きの行ではない。
+            self.unlink_above(0);
+            self.unlink_above(top);
+            self.unlink_above(top + n);
+        }
         self.charge_scroll(top, bottom, 2 * n, moved);
         for y in top..=bottom {
             self.line_mut(y);
@@ -199,6 +223,7 @@ pub(super) mod tests {
         let n = n.min(bottom - top + 1);
         let erase = Buffer::erase_attrs(pen);
         for _ in 0..n {
+            b.line_mut(bottom).wrapped = false;
             if history && b.max_scrollback > 0 {
                 let at = b.idx(bottom) + 1;
                 b.lines.insert(at, Line::blank(b.cols, erase));
@@ -209,6 +234,10 @@ pub(super) mod tests {
                 b.repair_sized_top();
             } else {
                 let (t, bt) = (b.idx(top), b.idx(bottom));
+                if t > 0 {
+                    b.lines[t - 1].wrapped = false;
+                }
+                b.trimmed += u64::from(history);
                 b.lines.remove(t);
                 b.lines.insert(bt, Line::blank(b.cols, erase));
             }
@@ -226,6 +255,10 @@ pub(super) mod tests {
             let (t, bt) = (b.idx(top), b.idx(bottom));
             b.lines.remove(bt);
             b.lines.insert(t, Line::blank(b.cols, erase));
+            b.lines[bt].wrapped = false;
+            if t > 0 {
+                b.lines[t - 1].wrapped = false;
+            }
         }
         for y in top..=bottom {
             b.line_mut(y);
@@ -236,16 +269,27 @@ pub(super) mod tests {
     fn ref_unscroll(b: &mut Buffer, top: usize, bottom: usize, n: usize, pen: &Attrs) {
         let n = n.min(bottom - top + 1);
         let erase = Buffer::erase_attrs(pen);
-        for _ in 0..n {
+        for i in 0..n {
             let sb = b.scrollback_len();
             let (t, bt) = (b.idx(top), b.idx(bottom));
             b.lines.remove(bt);
             if sb > 0 {
                 let mut line = b.lines.remove(sb - 1).expect("scrollback line");
                 line.dirty = true;
+                // 範囲が画面の上端からでなければ、戻した最後の行の続きは、範囲の行ではない
+                line.wrapped &= top == 0 || i > 0;
                 b.lines.insert(sb - 1 + top, line);
             } else {
                 b.lines.insert(t, Line::blank(b.cols, erase));
+            }
+            b.line_mut(bottom).wrapped = false;
+        }
+        if n > 0 && top > 0 {
+            for y in [0, top] {
+                let i = b.idx(y);
+                if i > 0 {
+                    b.lines[i - 1].wrapped = false;
+                }
             }
         }
         for y in top..=bottom {

@@ -124,7 +124,7 @@ assert!(other.take_output().is_empty()); // the bytes contain no queries
 | --- | --- |
 | Screens | Visible content and the newest `max_scrollback` rows of the main screen, including characters, SGR and wrapped lines. If the alternate screen is active, both screens are saved. |
 | Cursor and layout | Position, pending wrap, shape, blinking, visibility, DECSC-saved cursor, scroll region and tab stops. |
-| Input and modes | Both kitty keyboard flag stacks, DEC modes including mouse reporting, bracketed paste, focus reports, DECCKM, DECOM and auto-wrap, plus IRM and LNM. Shell input marks use OSC 133. |
+| Input and modes | Both kitty keyboard flag stacks, DEC modes including mouse reporting, bracketed paste, focus reports, DECCKM, DECOM and auto-wrap, plus IRM and LNM. Shell input marks and the start of a prompt use OSC 133. |
 | Colors | Foreground, background, cursor and palette changes relative to `Theme`. Both terminals must use the same theme. |
 | Graphics | Images and placements on the saved screens and scrollback, including Unicode placeholders. Image IDs and numbers are preserved. |
 

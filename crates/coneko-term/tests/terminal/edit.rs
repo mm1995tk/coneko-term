@@ -139,3 +139,67 @@ fn decaln_fills_with_e() {
     assert_eq!(pos(&t), (0, 0));
     assert_eq!(t.screen().scroll_region(), (0, 1));
 }
+
+/// 続きの行を消したり、間に行が入ったりしたら、上の行の印は下りる（残すと、幅を広げたときとコピーで、
+/// 別の行がつながる）。`edit` は 4 行 4 列の画面に「abcdef」（1 行目から 2 行目へ折り返す）を書いたあとの操作。
+fn is_linked_after(edit: impl Fn(&mut Terminal)) -> bool {
+    let mut t = term(4, 4);
+    w(&mut t, "abcdef");
+    assert!(t.screen().row(0).is_wrapped());
+    edit(&mut t);
+    t.screen().row(0).is_wrapped()
+}
+
+#[test]
+fn erasing_the_continuation_unlinks_the_row_above() {
+    for edit in [
+        "\r\x1b[K",
+        "\x1b[2K",
+        "\r\x1b[J",
+        "\x1b[1;2H\x1b[J",
+        "\x1b[M",
+        "\r\x1b[L",
+    ] {
+        assert!(!is_linked_after(|t| w(t, edit)), "{edit:?}");
+    }
+    // 続きの行の一部だけを消しても、つながったまま
+    for edit in ["\x1b[K", "\x1b[1K", "\r\x1b[X", "\x1b[1;2H\x1b[K"] {
+        assert!(is_linked_after(|t| w(t, edit)), "{edit:?}");
+    }
+}
+
+#[test]
+fn scrolling_a_region_unlinks_the_rows_at_its_edges() {
+    // 範囲の上の行・下端の行・下端のすぐ下の行が、続きの行と離れる
+    for edit in [
+        "\x1b[2;4r\x1b[4;1H\n",
+        "\x1b[2;4r\x1b[2;1H\x1bM",
+        "\x1b[1;1r\x1b[1;1H\x1bM",
+    ] {
+        assert!(!is_linked_after(|t| w(t, edit)), "{edit:?}");
+    }
+    // 範囲の下端で折り返した行は、送ったあとも続きの行とつながる
+    let mut t = term(4, 4);
+    w(&mut t, "\x1b[2;3r\x1b[3;1Habcdef");
+    assert_eq!(text(&t, 1), "abcd");
+    assert!(t.screen().row(1).is_wrapped());
+    assert_eq!(text(&t, 2), "ef");
+    // 1 行だけの範囲で送った行は残らないので、上の行には印を付けない
+    let mut t = term(4, 4);
+    w(&mut t, "x\x1b[2;2r\x1b[2;1Habcdef");
+    assert!(!t.screen().row(0).is_wrapped());
+}
+
+/// bash が、折り返した長いコマンドを短いものに替えたときの書き方。
+#[test]
+fn a_shortened_command_is_not_joined_with_its_output() {
+    let mut t = term(6, 30);
+    w(&mut t, "$ echo this is a long command that wraps");
+    w(
+        &mut t,
+        "\x1b[A\r\x1b[C\x1b[C\x1b[K\r\n\r\x1b[K\x1b[A\x1b[C\x1b[Cecho hi\r\nhi\r\n$ ",
+    );
+    t.resize(6, 60);
+    assert_eq!(text(&t, 0), "$ echo hi");
+    assert_eq!(text(&t, 1), "hi");
+}

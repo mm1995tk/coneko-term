@@ -1191,7 +1191,8 @@ function write(
 ): void {
   if (s.disposed) return;
   // 非同期に処理するので、呼ぶ側がバッファーを使い回しても壊れないようにコピーする
-  const bytes = typeof data === "string" ? encoder.encode(data) : data.slice();
+  // （Node の `Buffer` の `slice` はコピーしないので、使わない）
+  const bytes = typeof data === "string" ? encoder.encode(data) : new Uint8Array(data);
   s.queue.push({ bytes, offset: 0, done });
   if (!s.pumping) {
     s.pumping = true;
@@ -1438,7 +1439,6 @@ function fontSize(s: TerminalState): number {
 function reset(s: TerminalState): void {
   s.queue.length = 0;
   core(s).reset();
-  // 初期状態に戻したことは、画面の大きさや種類からは分からないので、ここで消す
   s.selection.clear();
   syncSelection(s);
   s.viewport = { offset: 0, pushed: scrollbackOf(s).pushed };
@@ -1592,7 +1592,7 @@ export function renderSource(s: TerminalState): RenderSource {
     selectionSpan: (y) => selectionSpan(s, y),
     urlSpans: (y) => urlSpans(s, y),
     readViewportRow: (y) => readViewportRow(s, y),
-    readPlacements: () => core(s).placements(),
+    readPlacements: (offset) => core(s).visible_placements(offset),
     extraCursors: () => extraCursors(s),
     readExtraCursorColors: () => core(s).extra_cursor_colors(),
     imageSerials: () => core(s).image_serials(),

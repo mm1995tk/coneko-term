@@ -783,12 +783,12 @@ mod tests {
         );
     }
 
-    /// Decoder に指定した長さの上限が内部のパーサーにも伝わり、呼び出し側に届く OSC の長さを制限する。
+    /// Decoder に指定した長さの上限が内部のパーサーにも伝わり、超えた OSC は呼び出し側に届かない。
     #[test]
     fn string_length_is_capped() {
         let mut decoder = Decoder::with_max_string_len(4);
         let mut rec = Rec::default();
-        decoder.advance(&mut rec, b"\x1b]9;abcdefgh\x07");
+        decoder.advance(&mut rec, b"\x1b]9;abcdefgh\x07\x1b]9;ab\x07");
         assert_eq!(rec.0, [raw_osc(b"9;ab", Terminator::Bel)]);
     }
 

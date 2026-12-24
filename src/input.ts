@@ -170,6 +170,14 @@ function finalizeComposition(c: Composition, waitForPropagation: boolean): void 
   });
 }
 
+/**
+ * 送り終えて `textarea` に残っている字を消す。Cmd を押したキーの既定の動き（Cmd+← や Cmd+A）は、残った字の
+ * 中でカーソルや選択範囲を動かす。そのまま変換すると、確定した字が終わりに足されず、違う字を送ってしまう。
+ */
+function forgetCommitted(c: Composition): void {
+  if (!c.composing && !c.sending) c.textarea.value = "";
+}
+
 function handleAnyTextareaChanges(c: Composition): void {
   const oldValue = c.textarea.value;
   c.schedule(() => {
@@ -330,6 +338,8 @@ export interface KeyHandler {
   keyDownSeen: boolean;
   keyPressHandled: boolean;
   unprocessedDeadKey: boolean;
+  /** AltGr を押しているか。 */
+  altGraphDown: boolean;
   /**
    * 押したことを送ったキー。離したことを端末に渡すのは、これに入っているキーだけ。変換の確定の Enter のように、
    * 押したのを送っていないキーの離すだけを送ってしまわないため。値は、字を打つキーとして覚えたか
@@ -353,6 +363,7 @@ export function createKeyHandler(
     keyDownSeen: false,
     keyPressHandled: false,
     unprocessedDeadKey: false,
+    altGraphDown: false,
     pressed: new Map(),
     lastDown: null,
   };
@@ -379,6 +390,8 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
   k.keyDownSeen = true;
   k.lastDown = null;
   const h = k.host;
+  if (h.isMac && ev.metaKey) forgetCommitted(k.composition);
+  if (ev.key === "AltGraph") k.altGraphDown = true;
   const custom = h.customKeyHandler();
   if (custom && custom(ev as unknown as KeyboardEvent) === false) return false;
   // macOptionIsMeta のとき、Option の変換は使わない
@@ -392,9 +405,7 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
   if (h.isMac && ev.metaKey) return true;
   k.lastDown = keyId(ev);
 
-  if (!ignoreComposition && (ev.key === "Dead" || ev.key === "AltGraph")) {
-    k.unprocessedDeadKey = true;
-  }
+  if (!ignoreComposition && ev.key === "Dead") k.unprocessedDeadKey = true;
 
   const flags = h.keyboardFlags();
   const event = keyEventFromDom(ev, ev.repeat ? "repeat" : "press", h);
@@ -435,7 +446,8 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
     const c = ev.key.charCodeAt(0);
     if (c >= 65 && c <= 90) return true;
   }
-  if (k.unprocessedDeadKey) {
+  // AltGr を押している間の字も、keypress・input に任せる（矢印や Esc など、字を打たないキーは送る）
+  if (k.unprocessedDeadKey || (k.altGraphDown && ev.key.length === 1)) {
     k.unprocessedDeadKey = false;
     // デッドキーと組み合わせた字は、input が送る。kitty の `CSI` の形で送るキーは input を通らないので、ここで送る
     if (form !== "kitty") return true;
@@ -466,11 +478,13 @@ function rememberPress(k: KeyHandler, ev: KeyDownLike, flags: number): void {
 /** 押したままフォーカスを失うと keyup が来ないので、`textarea` の blur で呼ぶ。 */
 export function resetKeys(k: KeyHandler): void {
   k.pressed.clear();
+  k.altGraphDown = false;
 }
 
 /** `keyup`。 */
 export function keyUp(k: KeyHandler, ev: KeyDownLike): void {
   k.keyDownSeen = false;
+  if (ev.key === "AltGraph") k.altGraphDown = false;
   const h = k.host;
   const custom = h.customKeyHandler();
   if (custom && custom(ev as unknown as KeyboardEvent) === false) return;

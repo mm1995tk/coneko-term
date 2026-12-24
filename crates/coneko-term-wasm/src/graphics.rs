@@ -1,5 +1,6 @@
 //! 画像（kitty の graphics protocol）の配置・画像・アニメーションの読み出し。
 
+use coneko_term::graphics::PlacedImage;
 use wasm_bindgen::prelude::*;
 
 use crate::WasmTerminal;
@@ -15,6 +16,33 @@ use crate::WasmTerminal;
 ///   （Unicode placeholder の配置と、`c` か `r` の片方だけで置いた配置が使う）。
 pub const PLACEMENT_STRIDE: usize = 16;
 
+/// 配置を `PLACEMENT_STRIDE` 個ずつの数にする。
+fn flatten(placements: Vec<PlacedImage>) -> Vec<f64> {
+    let mut out = Vec::with_capacity(placements.len() * PLACEMENT_STRIDE);
+    for p in placements {
+        let q = &p.placement;
+        out.extend_from_slice(&[
+            p.row as f64,
+            q.image_id as f64,
+            q.placement_id as f64,
+            q.col as f64,
+            q.src_x as f64,
+            q.src_y as f64,
+            q.src_w as f64,
+            q.src_h as f64,
+            q.offset_x as f64,
+            q.offset_y as f64,
+            q.cols as f64,
+            q.rows as f64,
+            q.z as f64,
+            q.native_size as u8 as f64,
+            q.dest_size.map_or(0, |d| d.0) as f64,
+            q.dest_size.map_or(0, |d| d.1) as f64,
+        ]);
+    }
+    out
+}
+
 #[wasm_bindgen]
 impl WasmTerminal {
     /// セルの大きさ（画素）を教える。`c`・`r` が無い画像の配置の大きさを決めるのに使う。
@@ -25,29 +53,12 @@ impl WasmTerminal {
     /// 画像の配置を上の行から順に、`PLACEMENT_STRIDE` 個ずつの数で返す。
     /// 並びは `PLACEMENT_STRIDE` の説明を参照。
     pub fn placements(&self) -> Vec<f64> {
-        let mut out = Vec::new();
-        for p in self.term.placements() {
-            let q = &p.placement;
-            out.extend_from_slice(&[
-                p.row as f64,
-                q.image_id as f64,
-                q.placement_id as f64,
-                q.col as f64,
-                q.src_x as f64,
-                q.src_y as f64,
-                q.src_w as f64,
-                q.src_h as f64,
-                q.offset_x as f64,
-                q.offset_y as f64,
-                q.cols as f64,
-                q.rows as f64,
-                q.z as f64,
-                q.native_size as u8 as f64,
-                q.dest_size.map_or(0, |d| d.0) as f64,
-                q.dest_size.map_or(0, |d| d.1) as f64,
-            ]);
-        }
-        out
+        flatten(self.term.placements())
+    }
+
+    /// `placements` のうち、`offset` 行さかのぼった表示の範囲にかかるもの。並びは同じ。
+    pub fn visible_placements(&self, offset: usize) -> Vec<f64> {
+        flatten(self.term.visible_placements(offset))
     }
 
     /// 持っている画像の `[ID, 通し番号]` の並び。同じ ID で通し番号が変われば別の画像。

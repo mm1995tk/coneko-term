@@ -202,9 +202,9 @@ impl Osc5522 {
         let Some(mime) = decode_mime(mime) else {
             return Some(error(&p.id, ClipboardWriteError::Einval));
         };
-        // 大きさは、戻したあとの大きさを base64 の長さから見積もる。
-        p.total += packet.payload.len() / 4 * 3;
-        if p.total > MAX_WRITE_BYTES {
+        // 大きさは、戻したあとの大きさを、つなげた base64 の長さから見積もる。
+        p.total += packet.payload.len();
+        if p.total / 4 * 3 > MAX_WRITE_BYTES {
             return Some(error(&p.id, ClipboardWriteError::Efbig));
         }
         match p.items.iter_mut().find(|i| i.0 == mime) {
@@ -775,6 +775,18 @@ mod tests {
         // エラーのあとは読み捨てる。
         h.send("type=wdata");
         assert!(h.take().is_empty());
+    }
+
+    /// 大きさは、塊の分け方によらず、合計で数える。
+    #[test]
+    fn the_total_counts_every_chunk() {
+        let mut h = H::default();
+        h.send("type=write");
+        let m = b64("a/b");
+        for _ in 0..100 {
+            h.send(&format!("type=wdata:mime={m};AAA"));
+        }
+        assert_eq!(h.c.pending.as_ref().unwrap().total, 300);
     }
 
     #[test]

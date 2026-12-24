@@ -43,7 +43,8 @@ impl Buffer {
         let cell = &line.cells[tx];
         if cell.width == 1 && tx + 1 < cols && UnicodeWidthStr::width(cell.text().as_str()) == 2 {
             let attrs = cell.attrs;
-            line.clear_overlap(tx + 1);
+            self.prepare_overwrite(y, tx + 1);
+            let line = self.line_mut(y);
             line.cells[tx].width = 2;
             line.cells[tx + 1] = Cell::wide_tail(attrs);
             if !self.cursor.pending_wrap {
@@ -64,6 +65,23 @@ impl Buffer {
         };
         matches!(&self.line(self.cursor.y).cells[tx].content,
             Content::Cluster(s) if s.ends_with('\u{200D}'))
+    }
+
+    /// 行末に入りきらない全角の字のために、右端のセルを空けて次の行へ折り返す。
+    fn wrap_wide(&mut self, pen: &Attrs) {
+        // 次の行で、大きな字（OSC 66）の下の行を飛び越えた先にも入りきらなければ、また折り返す。
+        // 1 回ごとに下の行へ移るか送るので終わる。範囲より下の最後の行では動かないので、回数で止める。
+        for _ in 0..=self.rows {
+            let (x, y) = (self.cursor.x, self.cursor.y);
+            if x + 1 < self.cols {
+                return;
+            }
+            self.prepare_overwrite(y, x);
+            self.line_mut(y).cells[x] = Cell::default();
+            self.wrap_to_next_line(pen);
+            self.skip_block_tails(pen);
+        }
+        self.cursor.x = self.cursor.x.min(self.cols - 2);
     }
 
     /// 字を 1 つ書く。`width` は字の幅（0 は結合文字）。
@@ -91,10 +109,7 @@ impl Buffer {
                 return;
             }
             if wraparound {
-                let (x, y) = (self.cursor.x, self.cursor.y);
-                self.prepare_overwrite(y, x);
-                self.line_mut(y).cells[x] = Cell::default();
-                self.wrap_to_next_line(pen);
+                self.wrap_wide(pen);
             } else {
                 self.cursor.x = self.cols - 2;
             }

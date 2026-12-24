@@ -89,7 +89,7 @@ pub use crate::terminal::images::{
     Animation, FrameBase, FrameOp, Image, ImageFormat, PlayState, AUTO_ID_BASE, DEFAULT_CELL_SIZE,
     DEFAULT_GAP, DEFAULT_QUOTA, MAX_FRAMES, MAX_IMAGES, MAX_OPS, MAX_VIRTUALS,
 };
-pub(crate) use place::{feed_step, placements, set_quota};
+pub(crate) use place::{feed_step, placements, set_quota, visible_placements};
 pub use placeholder::PLACEHOLDER;
 pub(crate) use protocol::{apply, Output, Upload};
 

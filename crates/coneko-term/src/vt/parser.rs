@@ -50,7 +50,8 @@ pub const MAX_PARAMS: usize = 32;
 /// 中間バイトの数の上限。超えたシーケンスは捨てる。
 pub const MAX_INTERMEDIATES: usize = 2;
 
-/// OSC・DCS・APC の中身の長さの既定の上限 (バイト)。超えた分は捨てる。
+/// OSC・DCS・APC の中身の長さの既定の上限 (バイト)。DCS と APC は、超えた分を捨てる。
+/// OSC は、途中までの中身を命令として扱わないよう、超えたら全体を捨てる（xterm.js と同じ）。
 pub const DEFAULT_MAX_STRING_LEN: usize = 2 * 1024 * 1024;
 
 /// CSI・DCS のパラメーター。
@@ -244,6 +245,8 @@ pub struct Parser {
     dcs_action: u8,
     data: Vec<u8>,
     max_string_len: usize,
+    /// `data` に入りきらず、捨てた分があるか。
+    overflowed: bool,
     /// 直前に ESC で文字列を終えた。次の `\` (ST) は読み捨てる。
     st_pending: bool,
 }
@@ -275,6 +278,7 @@ impl Parser {
             dcs_action: 0,
             data: Vec::new(),
             max_string_len,
+            overflowed: false,
             st_pending: false,
         }
     }
@@ -552,6 +556,7 @@ impl Parser {
     fn enter_string(&mut self, state: State) {
         self.state = state;
         self.data.clear();
+        self.overflowed = false;
     }
 
     /// OSC・DCS・APC・SOS・PM の中。0x80〜0xFF も含めてバイトのまま扱う。
@@ -573,8 +578,12 @@ impl Parser {
                     State::ApcString | State::DcsPassthrough => true,
                     _ => false,
                 };
-                if keep && self.data.len() < self.max_string_len {
-                    self.data.push(b);
+                if keep {
+                    if self.data.len() < self.max_string_len {
+                        self.data.push(b);
+                    } else {
+                        self.overflowed = true;
+                    }
                 }
             }
         }
@@ -583,6 +592,7 @@ impl Parser {
     /// 文字列を終える。`terminator` は OSC の終わりの字（DCS と APC は ST でしか終わらないので見ない）。
     fn finish_string<P: Perform>(&mut self, p: &mut P, terminator: Terminator) {
         match self.state {
+            State::OscString if self.overflowed => {}
             State::OscString => p.osc_dispatch(&self.data, terminator),
             State::ApcString => p.apc_dispatch(&self.data),
             State::DcsPassthrough => p.dcs_dispatch(
@@ -1328,7 +1338,7 @@ mod tests {
         assert_eq!(
             rec.0,
             vec![
-                Ev::Osc(b"0;ab".to_vec(), Terminator::Bel),
+                // OSC は全体を捨てる。DCS と APC は、超えた分だけ
                 Ev::Apc(b"Gabc".to_vec()),
                 Ev::Dcs {
                     params: vec![],
@@ -1347,12 +1357,16 @@ mod tests {
     #[test]
     fn default_limit_is_2mib() {
         let mut input = b"\x1b]0;".to_vec();
-        input.extend(std::iter::repeat_n(b'a', DEFAULT_MAX_STRING_LEN + 100));
+        // 番号と `;` の 2 バイトを含めて、ちょうど上限
+        input.extend(std::iter::repeat_n(b'a', DEFAULT_MAX_STRING_LEN - 2));
+        let mut over = input.clone();
         input.push(0x07);
         match &parse(&input)[0] {
             Ev::Osc(d, Terminator::Bel) => assert_eq!(d.len(), DEFAULT_MAX_STRING_LEN),
             e => panic!("{:?}", std::mem::discriminant(e)),
         }
+        over.extend(b"a\x07z");
+        assert_eq!(parse(&over), vec![Ev::Print('z')]);
     }
 
     // ---- UTF-8 が書き込みの途中で切れる ----
@@ -1584,6 +1598,8 @@ mod tests {
             let mut parser = Parser::with_max_string_len(2);
             let mut rec = Rec::default();
             parser.advance(&mut rec, b"\x1b]0;abc\x07");
+            assert!(rec.out.is_empty());
+            parser.advance(&mut rec, b"\x1b]0;\x07");
             assert_eq!(rec.out, ["osc 0; true"]);
         }
 

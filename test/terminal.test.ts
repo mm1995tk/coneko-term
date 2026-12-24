@@ -41,6 +41,16 @@ test("write reaches the screen", async () => {
   t.dispose();
 });
 
+test("write copies the bytes, a Node Buffer too", async () => {
+  const t = createTerminal({ cols: 10, rows: 1 });
+  const b = Buffer.from("abc");
+  const done = write(t, b);
+  b.fill("x");
+  await done;
+  assert.equal(t.getRowText(0).trimEnd(), "abc");
+  t.dispose();
+});
+
 test("write accepts bytes, and a character split across writes", async () => {
   const t = createTerminal({ cols: 4, rows: 1 });
   const bytes = new TextEncoder().encode("あ");

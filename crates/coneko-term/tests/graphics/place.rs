@@ -438,6 +438,33 @@ fn placeholders_move_with_the_text() {
     assert_eq!(summary(&t)[0].0, -2);
 }
 
+/// 表示の範囲の配置は、全部の配置のうち、その範囲の行にかかるもの。
+#[test]
+fn visible_placements_are_the_ones_in_the_view() {
+    let mut t = Terminal::new(3, 20);
+    send(&mut t, 1, 10, 20);
+    apc(&mut t, "a=p,U=1,i=1,c=1,r=1,q=2");
+    send(&mut t, 2, 10, 20);
+    for i in 0..8 {
+        t.write(format!("\x1b[38;5;1m{P}{D0}{D0}\x1b[m").as_bytes());
+        if i % 3 == 0 {
+            apc(&mut t, "a=p,i=2,c=1,r=2,C=1,q=2");
+        }
+        t.write(b"\r\n");
+    }
+    let sb = t.screen().scrollback_len();
+    for offset in 0..=sb + 2 {
+        let top = -(offset.min(sb) as i64);
+        let want: Vec<_> = t
+            .placements()
+            .into_iter()
+            .filter(|p| p.row < top + 3 && p.row + i64::from(p.placement.rows) > top)
+            .collect();
+        assert!(!want.is_empty());
+        assert_eq!(t.visible_placements(offset), want, "offset {offset}");
+    }
+}
+
 #[test]
 fn unknown_combining_marks_are_ignored_and_the_cell_stays_text() {
     let mut t = Terminal::new(5, 20);

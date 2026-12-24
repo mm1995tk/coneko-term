@@ -569,21 +569,23 @@ impl Notifications {
 pub(crate) fn apply(notifications: &mut Notifications, command: Command<'_>) -> Option<Output> {
     let chunk = command.chunk()?;
     let part = match chunk.payload_type {
-        PayloadType::Title => Part::Title,
-        PayloadType::Body => Part::Body,
-        PayloadType::Buttons => Part::Buttons,
+        PayloadType::Title => Some(Part::Title),
+        PayloadType::Body => Some(Part::Body),
+        PayloadType::Buttons => Some(Part::Buttons),
         // `i` の無い `p=close` は何もしない（仕様）。
         PayloadType::Close => {
             return (!chunk.id.is_empty()).then(|| Output::Close(chunk.id.to_string()))
         }
         PayloadType::Query => return Some(Output::Query(chunk.id.to_string())),
         PayloadType::Alive => return Some(Output::Alive(chunk.id.to_string())),
-        // アイコンの画像は読まない。
-        PayloadType::Icon => return None,
+        // アイコンの画像は読まない。鍵と、最後の塊かどうかは、ほかの塊と同じに扱う。
+        PayloadType::Icon => None,
     };
     let idx = notifications.pending_for(chunk.id);
     let p = &mut notifications.pending[idx];
-    p.append(part, chunk.base64, chunk.payload);
+    if let Some(part) = part {
+        p.append(part, chunk.base64, chunk.payload);
+    }
     p.merge_meta(&chunk);
     if !chunk.done {
         return None;

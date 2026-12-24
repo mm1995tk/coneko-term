@@ -23,12 +23,10 @@
 //! # ホストが守る決まり
 //!
 //! - 端末に書き込んだあとと、大きさを変えたあとに、[`Selection::sync`] を呼ぶ。行の並びが
-//!   変わっていたら（主画面と代替画面の切り替え、列や行の数の変更）、選択を消す。消した
+//!   変わっていたら（主画面と代替画面の切り替え、列や行の数の変更、初期状態に戻した）、選択を消す。消した
 //!   選択は、大きさや画面を元に戻しても戻らない。
-//! - 端末を初期状態に戻したとき（`Terminal::reset`）は、[`Selection::clear`] を呼ぶ。
-//!   画面を見ただけでは、初期状態に戻したことは分からない。
 //!
-//! スクロールバックの上から行が捨てられたときは、何も呼ばなくてよい。位置を
+//! 画面かスクロールバックの上から行が捨てられたときは、何も呼ばなくてよい。位置を
 //! `Screen::scrollback_trimmed` を足した通し番号で覚えているので、範囲を読むときに今の行の
 //! 番号に直り、捨てられた行にかかった分は切り詰められる。
 use super::{Cell, Line, Screen};
@@ -94,6 +92,16 @@ enum Class {
     Separator,
 }
 
+/// 折り返した行 `row` の最後のセルが、次の行の頭の全角の字が入りきらなかった余りか。
+/// 大きさを変えたときの組み直しと同じく、字の無い所として扱う。
+fn is_leftover(screen: &Screen, row: usize) -> bool {
+    let l = line(screen, row);
+    l.is_wrapped()
+        && l.cells().last().is_some_and(Cell::is_empty)
+        && row + 1 < total_rows(screen)
+        && line(screen, row + 1).cells()[0].is_wide()
+}
+
 fn classify(cell: &Cell, separators: &str) -> Class {
     match cell.text().chars().next() {
         None | Some(' ') => Class::Space,
@@ -122,7 +130,11 @@ pub fn word_at(screen: &Screen, row: usize, col: usize, separators: &str) -> (Po
         i
     };
     let pos_of = |i: usize| Pos::new(first + i / cols, i % cols);
-    let class_at = |i: usize| classify(cell_at(head(i)), separators);
+    let class_at = |i: usize| {
+        // 入りきらなかった余りは、次の行の頭の字に合わせる
+        let leftover = i % cols == cols - 1 && is_leftover(screen, first + i / cols);
+        classify(cell_at(head(i + usize::from(leftover))), separators)
+    };
     let at = head((row - first) * cols + col.min(cols - 1));
     let class = class_at(at);
     let mut start = at;
@@ -171,7 +183,8 @@ pub fn char_span(screen: &Screen, row: usize, col: usize) -> (usize, usize) {
 /// 範囲 `[start, end)` の字。
 ///
 /// - 折り返しでつながった行は、改行を入れずにつなげる。それ以外は `\n` で区切る。
-/// - 行末の何も書かれていないセルは捨てる（折り返す行の末尾は、空白として残す）。
+/// - 行末の何も書かれていないセルは捨てる（折り返す行の末尾は、空白として残す。ただし、次の行の頭の
+///   全角の字が入りきらなかった余りは捨てる）。
 /// - 全角の字は 1 字。空のセルは、行の途中なら空白。
 pub fn text(screen: &Screen, start: Pos, end: Pos) -> String {
     let total = total_rows(screen);
@@ -206,6 +219,8 @@ pub fn text(screen: &Screen, start: Pos, end: Pos) -> String {
             while stop > c0 && cells[stop - 1].is_empty() {
                 stop -= 1;
             }
+        } else if stop == cols && stop > c0 && is_leftover(screen, row) {
+            stop -= 1;
         }
         for cell in &cells[c0.min(stop)..stop] {
             match cell.text() {
@@ -262,6 +277,7 @@ type Current = (i128, usize);
 /// 行の並びの素性。これが変わると、覚えている位置は別の行を指す。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Layout {
+    resets: u64,
     alt: bool,
     rows: usize,
     cols: usize,
@@ -270,6 +286,7 @@ struct Layout {
 impl Layout {
     fn of(screen: &Screen) -> Layout {
         Layout {
+            resets: screen.resets(),
             alt: screen.is_alt_screen(),
             rows: screen.rows(),
             cols: screen.cols(),
@@ -330,7 +347,7 @@ impl Selection {
     }
 
     /// 行の並びが、選び始めたときから変わっていたら（主画面と代替画面の切り替え、列や行の
-    /// 数の変更）、選択を消す。端末に書き込んだあとと、大きさを変えたあとに呼ぶ。
+    /// 数の変更、初期状態に戻した）、選択を消す。端末に書き込んだあとと、大きさを変えたあとに呼ぶ。
     ///
     /// 同じ大きさへの変更では消さない（行の並びが変わらない）。
     pub fn sync(&mut self, screen: &Screen) {

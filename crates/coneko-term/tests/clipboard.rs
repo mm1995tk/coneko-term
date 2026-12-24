@@ -319,3 +319,16 @@ fn osc52_reads_waiting_for_an_answer_are_capped_at_64() {
         "OSC 52 には書き込みの返事が無い"
     );
 }
+
+/// 端末が読む長さの上限（2 MiB）を超えた OSC 52 は、途中までを書き込みにせず、全部捨てる。`Pc` の長さで
+/// base64 の切れ目が変わっても同じ。次の命令は読める。端末の読み取りの上限を通すのでここに置く。
+#[test]
+fn an_osc52_write_over_the_length_limit_is_dropped_whole() {
+    let data = "QUJD".repeat(600 * 1024);
+    for pc in ["", "c", "pc", "spc"] {
+        let mut t = term();
+        assert!(events(&mut t, &format!("\x1b]52;{pc};{data}\x07")).is_empty());
+        let ev = events(&mut t, "\x1b]52;c;aGk=\x07");
+        assert!(matches!(&ev[..], [Event::ClipboardWrite(w)] if w.items == [text(b"hi")]));
+    }
+}

@@ -185,6 +185,14 @@ fn icon_payload_is_ignored() {
     assert!(events("\x1b]99;p=icon:i=1;AAAA\x1b\\").1.is_empty());
 }
 
+/// アイコンの塊が最後でも通知は出て、その塊の鍵も使う。
+#[test]
+fn an_icon_chunk_can_finish_the_notification() {
+    let n = one("\x1b]99;i=1:d=0;Title\x1b\\\x1b]99;i=1:g=cached:p=icon:e=1;AAAA\x1b\\");
+    assert_eq!(n.title, "Title");
+    assert_eq!(n.icon_cache_id.as_deref(), Some("cached"));
+}
+
 /// 種類とアイコンの名前が、数（64）か長さ（4096 バイト）の上限を超えた通知は捨てる。
 #[test]
 fn too_many_types_and_icon_names_are_dropped() {

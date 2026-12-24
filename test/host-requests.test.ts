@@ -355,11 +355,15 @@ test("drag and drop (OSC 72): accepting a drop and reading its data", async () =
     `\x1b]72;t=r:x=1:m=1;${b64("hi")}\x1b\\\x1b]72;t=r:x=1:m=0\x1b\\`,
   ]);
   out.length = 0;
+  // 答え終わった頼みには、もう答えない
+  t.replyDropError({ type: "data", index: 1 }, "EIO", "oops");
+  assert.deepEqual(out, []);
+  await write(t, osc72("t=r:x=1"));
   t.replyDropError({ type: "data", index: 1 }, "EIO", "oops");
   assert.deepEqual(out, ["\x1b]72;t=R:x=1;EIO:oops\x1b\\"]);
 
   await write(t, osc72("t=r:o=2"));
-  assert.deepEqual(events[3], { type: "dropFinished", operation: "move" });
+  assert.deepEqual(events[4], { type: "dropFinished", operation: "move" });
   await write(t, osc72("t=A"));
   assert.equal(t.dropAccepting(), false);
   t.dispose();

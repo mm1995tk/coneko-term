@@ -901,6 +901,37 @@ test("KeyHandler: flag 2 without flag 8 releases a Windows AltGr text key withou
   assert.deepEqual(h.sent, ["@", `${ESC}[64;1:3u`]);
 });
 
+test("KeyHandler: AltGr alone does not swallow the next key; its characters still come from keypress", async () => {
+  const altGr = domEvent(18, { key: "AltGraph", code: "AltRight", ctrlKey: true, altKey: true });
+  const h = await makeHandler({ isWindows: true });
+  keyDown(h.handler, altGr);
+  keyUp(h.handler, altGr);
+  keyDown(h.handler, domEvent(38, { key: "ArrowUp", code: "ArrowUp" }));
+  keyDown(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
+  assert.deepEqual(h.sent, [`${ESC}[A`, "a"]);
+  h.sent.length = 0;
+  // 押している間に続けて打つ字は、1 回ずつ
+  keyDown(h.handler, altGr);
+  for (const [code, key] of [["KeyQ", "@"], ["KeyE", "€"]]) {
+    const e = domEvent(81, { key, code, ctrlKey: true, altKey: true });
+    keyDown(h.handler, e);
+    keyPress(h.handler, { ...e, charCode: key.charCodeAt(0) });
+    keyUp(h.handler, e);
+  }
+  assert.deepEqual(h.sent, ["@", "€"]);
+  // Linux のように Ctrl・Alt が立たない AltGr でも同じ
+  const l = await makeHandler();
+  keyDown(l.handler, domEvent(225, { key: "AltGraph", code: "AltRight" }));
+  for (const key of ["@", "€"]) {
+    const e = domEvent(81, { key, code: "KeyQ" });
+    keyDown(l.handler, e);
+    keyPress(l.handler, { ...e, charCode: key.charCodeAt(0) });
+    keyUp(l.handler, e);
+  }
+  keyDown(l.handler, domEvent(27, { key: "Escape", code: "Escape" }));
+  assert.deepEqual(l.sent, ["@", "€", ESC]);
+});
+
 test("KeyHandler: flag 2 without flag 8 does not release keys whose press was not sent", async () => {
   // Enter・Tab・Backspace は、フラグ 8 が無ければ離すを送らない
   const h = await makeHandler({ flags: F2 });
@@ -1204,6 +1235,42 @@ test("nudge のあとの変換は、確定した字だけを送る（足した�
   compositionEnd(h.composition);
   h.run();
   assert.deepEqual(h.sent, ["日本"]);
+});
+
+// macOS の Cmd+← は、止めなければ textarea の中のカーソルを左端へ動かし、Cmd+A は全部を選ぶ。そこから変換すると、
+// 確定した字は終わりではなく、そこに入る
+test("Cmd を押したキーのあとの変換も、確定した字だけを送る", async () => {
+  for (const key of ["ArrowLeft", "a"]) {
+    const h = await makeHandler({ isMac: true });
+    let caret = 0;
+    const convert = (text: string) => {
+      compositionStart(h.composition);
+      const v = h.textarea.value;
+      h.textarea.value = v.slice(0, caret) + text + v.slice(key === "a" && caret === 0 ? v.length : caret);
+      caret += text.length;
+      compositionUpdate(h.composition, text);
+      h.run();
+      compositionEnd(h.composition);
+      h.run();
+    };
+    convert("日本語");
+    keyDown(h.handler, domEvent(91, { key: "Meta", code: "MetaLeft", metaKey: true }));
+    keyDown(h.handler, domEvent(key === "a" ? 65 : 37, { key, metaKey: true }));
+    caret = 0;
+    convert("あ");
+    convert("い");
+    assert.deepEqual(h.sent, ["日本語", "あ", "い"], key);
+  }
+});
+
+test("変換の途中で Cmd を押しても、変換中の字は消さない", async () => {
+  const h = await makeHandler({ isMac: true });
+  compositionStart(h.composition);
+  h.textarea.value = "かな";
+  compositionUpdate(h.composition, "かな");
+  h.run();
+  keyDown(h.handler, domEvent(91, { key: "Meta", code: "MetaLeft", metaKey: true }));
+  assert.deepEqual(h.sent, ["かな"]);
 });
 
 test("変換中の nudge は、textarea の値も選択範囲も触らない", async () => {
