@@ -344,10 +344,10 @@ test("drag and drop (OSC 72): accepting a drop and reading its data", async () =
   assert.deepEqual(events.slice(0, 3), [
     { type: "dropEnabled", mimes: ["text/plain"] },
     { type: "dropResponse", operation: "copy", mimes: ["text/plain"] },
-    { type: "dropRequest", request: { type: "data", index: 1 } },
+    { type: "dropRequest", request: { drop: 1, type: "data", index: 1 } },
   ]);
   t.replyDropData(
-    { type: "data", index: 1 },
+    { drop: 1, type: "data", index: 1 },
     { kind: "mime" },
     new TextEncoder().encode("hi"),
   );
@@ -356,14 +356,25 @@ test("drag and drop (OSC 72): accepting a drop and reading its data", async () =
   ]);
   out.length = 0;
   // 答え終わった頼みには、もう答えない
-  t.replyDropError({ type: "data", index: 1 }, "EIO", "oops");
+  t.replyDropError({ drop: 1, type: "data", index: 1 }, "EIO", "oops");
   assert.deepEqual(out, []);
   await write(t, osc72("t=r:x=1"));
-  t.replyDropError({ type: "data", index: 1 }, "EIO", "oops");
+  t.replyDropError({ drop: 1, type: "data", index: 1 }, "EIO", "oops");
   assert.deepEqual(out, ["\x1b]72;t=R:x=1;EIO:oops\x1b\\"]);
 
   await write(t, osc72("t=r:o=2"));
   assert.deepEqual(events[4], { type: "dropFinished", operation: "move" });
+
+  // 次のドロップが同じ番号のデータを頼んでいても、終わったドロップの頼みへの答えは送らない
+  t.dropDrop(loc, ["text/plain"]);
+  await write(t, osc72("t=r:x=1"));
+  const next = { drop: 2, type: "data", index: 1 } as const;
+  assert.deepEqual(events[5], { type: "dropRequest", request: next });
+  out.length = 0;
+  t.replyDropError({ ...next, drop: 1 }, "EIO", "late");
+  assert.deepEqual(out, []);
+  t.replyDropError(next, "EIO", "oops");
+  assert.deepEqual(out, ["\x1b]72;t=R:x=1;EIO:oops\x1b\\"]);
   await write(t, osc72("t=A"));
   assert.equal(t.dropAccepting(), false);
   t.dispose();

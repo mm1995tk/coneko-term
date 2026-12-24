@@ -34,7 +34,7 @@
 use super::Event;
 use crate::protocols::external::clipboard::{self, ClipboardReadError, ClipboardWriteError};
 use crate::protocols::external::color::Theme;
-use crate::protocols::external::dnd::{self, DndError, DndEvent, DropRequest};
+use crate::protocols::external::dnd::{self, DndError, DndEvent, DropRequest, DropRequestKind};
 use crate::protocols::external::file_transfer::{self, FileTransferEvent};
 use crate::protocols::external::notification;
 use crate::protocols::input::keyboard::KeyEvent;
@@ -146,7 +146,10 @@ impl Event {
             Event::ClipboardWrite(w) => UnhandledReply::ClipboardWrite { id: w.id.clone() },
             Event::ClipboardRead { id, .. } => UnhandledReply::ClipboardRead { id: id.clone() },
             Event::Dnd(e) => match e.as_ref() {
-                DndEvent::DropRequest(DropRequest::DirClose { .. }) => return None,
+                DndEvent::DropRequest(DropRequest {
+                    kind: DropRequestKind::DirClose { .. },
+                    ..
+                }) => return None,
                 DndEvent::DropRequest(r) => UnhandledReply::Drop(*r),
                 DndEvent::DragStart(_) => UnhandledReply::DragStart,
                 _ => return None,

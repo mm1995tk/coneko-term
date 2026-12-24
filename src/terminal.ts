@@ -462,7 +462,8 @@ export interface Terminal {
   ): boolean;
 
   /**
-   * `dropRequest` に、データで答える。データは全部を一度に渡す。4096 バイトのパケットに分け、
+   * `dropRequest` に、データで答える。`request` は、受け取ったものをそのまま渡す。終わったドロップの頼みと、
+   * 答え終わった頼みには、何も送らない。データは全部を一度に渡す。4096 バイトのパケットに分け、
    * 終わりの空のパケットまで送る。
    */
   replyDropData(
@@ -471,7 +472,7 @@ export interface Terminal {
     data: Uint8Array,
   ): void;
 
-  /** `dropRequest` に、エラーで答える。`error` は POSIX の記号名。 */
+  /** `dropRequest` に、エラーで答える。`request` は、受け取ったものをそのまま渡す。`error` は POSIX の記号名。 */
   replyDropError(
     request: DropRequest,
     error: DndErrorName,
@@ -953,14 +954,14 @@ export function createTerminal(options: TerminalOptions = {}): Terminal {
       ),
     replyDropData: (request, form, data) =>
       answer(s, (c) => {
-        const [kind, a, b] = dropRequestParts(request);
+        const [kind, a, b, drop] = dropRequestParts(request);
         const [code, handle, remote] = dropDataFormParts(form);
-        c.drop_data_reply(kind, a, b, code, handle, remote, data);
+        c.drop_data_reply(kind, a, b, drop, code, handle, remote, data);
       }),
     replyDropError: (request, error, description = "") =>
       answer(s, (c) => {
-        const [kind, a, b] = dropRequestParts(request);
-        c.drop_error_reply(kind, a, b, error, description);
+        const [kind, a, b, drop] = dropRequestParts(request);
+        c.drop_error_reply(kind, a, b, drop, error, description);
       }),
     dragOffersEnabled: () => core(s).drag_offers_enabled(),
     dragMachineId: () => core(s).drag_machine_id() ?? null,

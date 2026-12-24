@@ -305,9 +305,12 @@ kisui-terminal は `backspace()` を使っていません。
 
 ## v0.6 から次の版への移行
 
-次の版（まだ公開していません）は、不具合を直しただけです。なくなる API と、名前や型の変わる API はありません。直すことがあるのは、次のどれかに当たるときだけです。
+次の版（まだ公開していません）は、不具合を直しただけです。型が変わるのは、OSC 72 のドロップの頼み（`DropRequest`）だけです。直すことがあるのは、次のどれかに当たるときだけです。
 
 - **OSC 72 のドロップの頼みに答えている**（Rust の `Terminal::drop_data_reply()`・`drop_error_reply()`、npm の `replyDropData()`・`replyDropError()`）: 答えは、1 つの頼みに 1 度だけ送ります。終わったドロップの頼みへの答えと、答え終わった頼みへの 2 度目の答えは、送りません。
+  - `DropRequest` に、どのドロップの頼みかを表す番号 `drop` を足しました。遅れた答えを、次のドロップの同じ頼みへの答えと取り違えないためです。受け取った頼みをそのまま渡していれば、答えるところは変えなくて済みます。頼みを自分で組み立てているなら、受け取った `drop` を入れてください。
+  - npm では、項目が 1 つ増えるだけです。頼みの中身を読むコードは変わりません。
+  - Rust では、`DropRequest` が構造体になり、頼まれたものは `kind`（`DropRequestKind`）に入ります。`match request { DropRequest::Data { index } => … }` は、`match request.kind { DropRequestKind::Data { index } => … }` に直してください。
 - **画像を自分で描いている**（Rust）: 描くたびに `Terminal::placements()` を呼んでいるなら、足した `Terminal::visible_placements(offset)` に替えてください。いま見えている範囲の配置だけを返します。
 - **`Screen::scrollback_trimmed()` を読んでいる**: 代替画面と、スクロールバックを 0 行にした主画面では、画面の全体の行送りで上から出た行を数えます。前は、いつも 0 でした。スクロールバックのある主画面では変わりません。
 

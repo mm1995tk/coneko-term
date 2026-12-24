@@ -64,16 +64,27 @@ export type DndErrorName =
   | "ENOMEM"
   | "EFBIG";
 
-/** ドロップされたデータの頼み（`DropRequestEvent`）。鍵は仕様の `x`・`y`・`Y`。 */
-export type DropRequest =
+/**
+ * ドロップされたデータの頼み（`dropRequest` のイベント）。答え（`replyDropData`・`replyDropError`）には、受け取った
+ * 頼みをそのまま渡す。鍵は仕様の `x`・`y`・`Y`。
+ */
+export type DropRequest = {
+  /**
+   * どのドロップの頼みか。ドロップのたびに変わる番号で、終わったドロップへの遅れた答えを、次のドロップの
+   * 同じ頼みへの答えと取り違えないために使う。
+   */
+  drop: number;
+} &
   /** `t=r:x=idx`: 落とされた一覧の `index` 番目（1 始まり）の MIME の種類のデータ。 */
-  | { type: "data"; index: number }
-  /** `t=r:x=idx:y=subidx`: `text/uri-list`（`index` 番目の種類）の `subIndex` 番目の項目。遠くの機械からのドロップ。 */
-  | { type: "entry"; index: number; subIndex: number }
-  /** `t=r:Y=handle:x=num`: ディレクトリ（`handle`）の `index` 番目（1 始まり）の項目。 */
-  | { type: "dirEntry"; handle: number; index: number }
-  /** `t=r:Y=handle`: ディレクトリを読み終えた。`handle` を捨ててよい。答えは要らない。 */
-  | { type: "dirClose"; handle: number };
+  (
+    | { type: "data"; index: number }
+    /** `t=r:x=idx:y=subidx`: `text/uri-list`（`index` 番目の種類）の `subIndex` 番目の項目。遠くの機械からのドロップ。 */
+    | { type: "entry"; index: number; subIndex: number }
+    /** `t=r:Y=handle:x=num`: ディレクトリ（`handle`）の `index` 番目（1 始まり）の項目。 */
+    | { type: "dirEntry"; handle: number; index: number }
+    /** `t=r:Y=handle`: ディレクトリを読み終えた。`handle` を捨ててよい。答えは要らない。 */
+    | { type: "dirClose"; handle: number }
+  );
 
 /** ドロップのデータの答えの形（`X` 鍵）。 */
 export type DropDataForm =
@@ -168,37 +179,38 @@ export type DndEvent =
   | { type: "dragCanceled" }
   | { type: "dragAborted"; error: string; description: string };
 
-/** 頼みを、wasm に渡す `[種類, a, b]` にする（`dropRequestOf` の逆）。 */
+/** 頼みを、wasm に渡す `[種類, a, b, どのドロップか]` にする（`dropRequestOf` の逆）。 */
 export function dropRequestParts(
   r: DropRequest,
-): [WasmDropRequestKind, number, number] {
+): [WasmDropRequestKind, number, number, number] {
   switch (r.type) {
     case "data":
-      return [WasmDropRequestKind.Data, r.index, 0];
+      return [WasmDropRequestKind.Data, r.index, 0, r.drop];
     case "entry":
-      return [WasmDropRequestKind.Entry, r.index, r.subIndex];
+      return [WasmDropRequestKind.Entry, r.index, r.subIndex, r.drop];
     case "dirEntry":
-      return [WasmDropRequestKind.DirEntry, r.handle, r.index];
+      return [WasmDropRequestKind.DirEntry, r.handle, r.index, r.drop];
     case "dirClose":
-      return [WasmDropRequestKind.DirClose, r.handle, 0];
+      return [WasmDropRequestKind.DirClose, r.handle, 0, r.drop];
   }
 }
 
-// `dnd_ints` の `[種類, a, b]` を、頼みにする。
+// `dnd_ints` の `[種類, a, b, どのドロップか]` を、頼みにする。
 function dropRequestOf(
   kind: number,
   a: number,
   b: number,
+  drop: number,
 ): DropRequest | undefined {
   switch (kind) {
     case WasmDropRequestKind.Data:
-      return { type: "data", index: a };
+      return { drop, type: "data", index: a };
     case WasmDropRequestKind.Entry:
-      return { type: "entry", index: a, subIndex: b };
+      return { drop, type: "entry", index: a, subIndex: b };
     case WasmDropRequestKind.DirEntry:
-      return { type: "dirEntry", handle: a, index: b };
+      return { drop, type: "dirEntry", handle: a, index: b };
     case WasmDropRequestKind.DirClose:
-      return { type: "dirClose", handle: a };
+      return { drop, type: "dirClose", handle: a };
     default:
       return undefined;
   }
@@ -265,7 +277,7 @@ export function dndEventOf(ev: WasmEvent): DndEvent | undefined {
         mimes: ints[1] ? strings : null,
       };
     case WasmDndKind.DropRequest: {
-      const request = dropRequestOf(ints[0], ints[1], ints[2]);
+      const request = dropRequestOf(ints[0], ints[1], ints[2], ints[3]);
       return request && { type: "dropRequest", request };
     }
     case WasmDndKind.DropFinished:

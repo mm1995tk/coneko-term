@@ -3,7 +3,7 @@
 
 use coneko_term::dnd::{
     DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragImageFormat,
-    DropForm, DropRequest,
+    DropForm, DropRequest, DropRequestKind,
 };
 use coneko_term::Event;
 use wasm_bindgen::prelude::*;
@@ -25,8 +25,9 @@ pub enum WasmDndKind {
     DropDisabled = 1,
     /// ドラッグが窓の上にある間の答え。数は `[操作 (無ければ 0), MIME の一覧があるか]`、文字列は MIME の種類。
     DropResponse = 2,
-    /// ドロップされたデータの頼み。数は `[種類, a, b]` で、`Data` は `[Data, index, 0]`、`Entry` は
-    /// `[Entry, index, sub_index]`、`DirEntry` は `[DirEntry, handle, index]`、`DirClose` は `[DirClose, handle, 0]`。
+    /// ドロップされたデータの頼み。数は `[種類, a, b, どのドロップか]` で、`種類, a, b` は、`Data` なら
+    /// `Data, index, 0`、`Entry` なら `Entry, index, sub_index`、`DirEntry` なら `DirEntry, handle, index`、
+    /// `DirClose` なら `DirClose, handle, 0`。
     DropRequest = 3,
     /// プログラムがドロップを読み終えた。数は `[操作 (無ければ 0)]`。
     DropFinished = 4,
@@ -154,17 +155,17 @@ fn ints_of(ev: &DndEvent) -> Vec<i32> {
             vec![op_code(*operation), mimes.is_some() as i32]
         }
         DndEvent::DropRequest(r) => {
-            let (kind, a, b) = match *r {
-                DropRequest::Data { index } => (WasmDropRequestKind::Data, index, 0),
-                DropRequest::Entry { index, sub_index } => {
+            let (kind, a, b) = match r.kind {
+                DropRequestKind::Data { index } => (WasmDropRequestKind::Data, index, 0),
+                DropRequestKind::Entry { index, sub_index } => {
                     (WasmDropRequestKind::Entry, index, sub_index)
                 }
-                DropRequest::DirEntry { handle, index } => {
+                DropRequestKind::DirEntry { handle, index } => {
                     (WasmDropRequestKind::DirEntry, handle, index)
                 }
-                DropRequest::DirClose { handle } => (WasmDropRequestKind::DirClose, handle, 0),
+                DropRequestKind::DirClose { handle } => (WasmDropRequestKind::DirClose, handle, 0),
             };
-            vec![kind as i32, a as i32, b as i32]
+            vec![kind as i32, a as i32, b as i32, r.drop as i32]
         }
         DndEvent::DropFinished { operation } => vec![op_code(*operation)],
         DndEvent::DragEnabled { machine_id } => vec![machine_id.is_some() as i32],
@@ -299,19 +300,21 @@ fn dnd_ops(bits: u8) -> DndOperations {
     DndOperations::from_bits(bits).unwrap_or_default()
 }
 
-fn dnd_request(kind: WasmDropRequestKind, a: u32, b: u32) -> DropRequest {
-    match kind {
-        WasmDropRequestKind::Data => DropRequest::Data { index: a },
-        WasmDropRequestKind::Entry => DropRequest::Entry {
+/// 頼み（`dnd_ints` の並びの `[request_kind, a, b, drop]`）。
+fn dnd_request(kind: WasmDropRequestKind, a: u32, b: u32, drop: u32) -> DropRequest {
+    let kind = match kind {
+        WasmDropRequestKind::Data => DropRequestKind::Data { index: a },
+        WasmDropRequestKind::Entry => DropRequestKind::Entry {
             index: a,
             sub_index: b,
         },
-        WasmDropRequestKind::DirEntry => DropRequest::DirEntry {
+        WasmDropRequestKind::DirEntry => DropRequestKind::DirEntry {
             handle: a,
             index: b,
         },
-        WasmDropRequestKind::DirClose => DropRequest::DirClose { handle: a },
-    }
+        WasmDropRequestKind::DirClose => DropRequestKind::DirClose { handle: a },
+    };
+    DropRequest { drop, kind }
 }
 
 #[wasm_bindgen]
@@ -373,7 +376,7 @@ impl WasmTerminal {
         )
     }
 
-    /// ドロップのデータの頼み（`dnd_ints` の並びの `request_kind`・`a`・`b`）にデータで答える。
+    /// ドロップのデータの頼み（`dnd_ints` の並びの `request_kind`・`a`・`b`・`drop`）にデータで答える。
     /// `handle` は `form` が `Directory` のときのその handle、`remote` は `form` が `Mime` のとき遠くの機械か。
     #[allow(clippy::too_many_arguments)] // JS から引数を並べて呼ぶ wasm-bindgen の境目なので、構造体にまとめない
     pub fn drop_data_reply(
@@ -381,6 +384,7 @@ impl WasmTerminal {
         request_kind: WasmDropRequestKind,
         a: u32,
         b: u32,
+        drop: u32,
         form: WasmDropForm,
         handle: u32,
         remote: bool,
@@ -393,7 +397,7 @@ impl WasmTerminal {
             WasmDropForm::Directory => DropForm::Directory(handle),
         };
         self.term
-            .drop_data_reply(&dnd_request(request_kind, a, b), form, &data);
+            .drop_data_reply(&dnd_request(request_kind, a, b, drop), form, &data);
     }
 
     /// ドロップのデータの頼みにエラーで答える。`error` は POSIX の記号名（`ENOENT` など）。
@@ -402,11 +406,12 @@ impl WasmTerminal {
         request_kind: WasmDropRequestKind,
         a: u32,
         b: u32,
+        drop: u32,
         error: &str,
         description: &str,
     ) {
         self.term.drop_error_reply(
-            &dnd_request(request_kind, a, b),
+            &dnd_request(request_kind, a, b, drop),
             dnd_error(error),
             description,
         );
