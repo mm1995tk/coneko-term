@@ -1,9 +1,9 @@
 //! シェル連携のプロンプトの印（OSC 133）: 命令の読み取りと書き出し、その実行。
 //!
 //! 値の定義は `terminal-control-functions` の `finalterm` のものを使う。シェルの入力の状態（`ShellInput`）と、
-//! 印を受け取って状態を進め、画面の行に付ける印（`LineMark`）を決めることは、端末の状態（[`crate::terminal::shell_input`]）
+//! 印を受け取って状態を進め、プロンプトの始まりの印を付けるかを決めることは、端末の状態（[`crate::terminal::shell_input`]）
 //! が持つ。印を付けるのは [`crate::screen::Screen`] の行で、字を書くときは字の書き込み（`super::text::print` の
-//! `put`）が、OSC 133 では実行（`apply`）が [`mark_line`] で付ける。外へ知らせるものは無い。
+//! `put`）が、OSC 133 では実行（`apply`）が付ける。外へ知らせるものは無い。
 //!
 //! 呼ぶ側が OSC を拾うかどうかの登録と、新しいプロンプト（`A`）でプログラムの状態（OSC 7501）の古い記録を消すことは
 //! 入出力の係（`crate::driver`）がする。
@@ -11,7 +11,7 @@
 pub(crate) use terminal_control_functions::finalterm::PromptMark;
 
 use crate::terminal::screen::Screen;
-use crate::terminal::shell_input::{LineMark, ShellInput};
+use crate::terminal::shell_input::ShellInput;
 use crate::vt::osc::Terminator;
 use crate::vt::sequence::write_decimal;
 use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
@@ -78,21 +78,12 @@ pub(crate) fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
 
 // ---- 実行 ----
 
-/// 画面のカーソルのある行に印を付ける。
-#[inline]
-pub(crate) fn mark_line(screen: &mut Screen, mark: LineMark) {
-    match mark {
-        LineMark::Input => screen.mark_input(),
-        LineMark::PromptStart => screen.mark_prompt_start(),
-    }
-}
-
 /// OSC 133 の実行。印を見て、シェルが入力を受けている間かどうかを覚え、カーソルのある行に印を付ける。呼ぶ側が
 /// 133 を拾う（`register_osc`）ときも、これは呼ぶ。`A`・`B` で始まり、`C`・`D` で終わる。外へ知らせるものは無い。
 pub(crate) fn apply(shell: &mut ShellInput, screen: &mut Screen, command: Command<'_>) {
     if let Some(mark) = command.mark {
-        if let Some(line) = shell.mark(mark) {
-            mark_line(screen, line);
+        if shell.mark(mark) {
+            screen.mark_prompt_start();
         }
     }
 }

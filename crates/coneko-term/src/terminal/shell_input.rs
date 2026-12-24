@@ -1,17 +1,8 @@
 //! シェルの入力の状態（OSC 133）: シェルが入力を受けている間か、`C` を一度でも出したかと、印を受け取って状態を
-//! 進め、画面の行に付ける印（[`LineMark`]）を決めること。印を画面の行に付けるのはプロトコル
+//! 進め、プロンプトの始まりの印を付けるかを決めること。印を画面の行に付けるのはプロトコル
 //! （`crate::protocols::display::prompt`）と字の書き込み。
 
 use terminal_control_functions::finalterm::PromptMark;
-
-/// 画面の行に付ける印。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LineMark {
-    /// シェルが入力を受けている行（`Screen::mark_input`）。
-    Input,
-    /// プロンプトの始まりの行（`Screen::mark_prompt_start`）。幅が変わったときの組み直しに使う。
-    PromptStart,
-}
 
 /// シェルの入力の状態。既定値は、入力を受けておらず、`C` もまだ受け取っていない。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -24,15 +15,13 @@ pub(crate) struct ShellInput {
 }
 
 impl ShellInput {
-    /// OSC 133 の印を受け取って状態を進め、カーソルのある行に付ける印を返す。`A`・`B` で入力が
-    /// 始まり、`C`・`D` で終わる。
-    pub(crate) fn mark(&mut self, mark: PromptMark) -> Option<LineMark> {
+    /// OSC 133 の印を受け取って状態を進める。`A`・`B` で入力が始まり、`C`・`D` で終わる。カーソルのある行に
+    /// プロンプトの始まりの印（幅が変わったときの組み直しに使う）を付けるなら真を返す。
+    pub(crate) fn mark(&mut self, mark: PromptMark) -> bool {
         match mark {
             PromptMark::PromptStart => {
                 self.input = true;
-                if self.marks_output {
-                    return Some(LineMark::PromptStart);
-                }
+                return self.marks_output;
             }
             PromptMark::CommandStart => self.input = true,
             PromptMark::CommandExecuted => {
@@ -41,15 +30,10 @@ impl ShellInput {
             }
             PromptMark::CommandFinished => self.input = false,
         }
-        None
+        false
     }
 
-    /// 字を 1 つ書いたとき、その行に付ける印。
-    pub(crate) fn line_mark_for_text(&self) -> Option<LineMark> {
-        self.input.then_some(LineMark::Input)
-    }
-
-    /// シェルが入力を受けている間か（画面の書き出しが使う）。
+    /// シェルが入力を受けている間か。この間に字を書いた行には、入力の行の印を付ける。
     pub(crate) fn is_taking_input(&self) -> bool {
         self.input
     }
@@ -77,7 +61,6 @@ mod tests {
         let s = ShellInput::default();
         assert!(!s.is_taking_input());
         assert!(!s.marks_output());
-        assert_eq!(s.line_mark_for_text(), None);
     }
 
     #[test]
@@ -86,7 +69,6 @@ mod tests {
             let mut s = ShellInput::default();
             s.mark(mark);
             assert!(s.is_taking_input(), "{mark:?}");
-            assert_eq!(s.line_mark_for_text(), Some(LineMark::Input));
         }
     }
 
@@ -94,17 +76,16 @@ mod tests {
     fn command_executed_ends_input_and_is_remembered() {
         let mut s = ShellInput::default();
         s.mark(PromptMark::PromptStart);
-        assert_eq!(s.mark(PromptMark::CommandExecuted), None);
+        assert!(!s.mark(PromptMark::CommandExecuted));
         assert!(!s.is_taking_input());
         assert!(s.marks_output());
-        assert_eq!(s.line_mark_for_text(), None);
     }
 
     #[test]
     fn command_finished_ends_input_without_marking_output() {
         let mut s = ShellInput::default();
         s.mark(PromptMark::PromptStart);
-        assert_eq!(s.mark(PromptMark::CommandFinished), None);
+        assert!(!s.mark(PromptMark::CommandFinished));
         assert!(!s.is_taking_input());
         assert!(!s.marks_output());
     }
@@ -113,12 +94,12 @@ mod tests {
     fn prompt_start_marks_the_line_only_after_command_executed() {
         let mut s = ShellInput::default();
         // `C` を受け取る前の `A` は、行に印を付けない
-        assert_eq!(s.mark(PromptMark::PromptStart), None);
+        assert!(!s.mark(PromptMark::PromptStart));
         s.mark(PromptMark::CommandExecuted);
         s.mark(PromptMark::CommandFinished);
-        assert_eq!(s.mark(PromptMark::PromptStart), Some(LineMark::PromptStart));
+        assert!(s.mark(PromptMark::PromptStart));
         // `B` は、`C` の後でも行に印を付けない
-        assert_eq!(s.mark(PromptMark::CommandStart), None);
+        assert!(!s.mark(PromptMark::CommandStart));
     }
 
     #[test]

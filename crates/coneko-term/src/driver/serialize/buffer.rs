@@ -29,8 +29,7 @@ impl Out {
         self.set_pen(Attrs::default());
 
         // タブ位置が初めのままでなければ、置き直す。
-        let default_tabs: Vec<bool> = (0..cols).map(|x| x % 8 == 0 && x != 0).collect();
-        if buf.tabs != default_tabs {
+        if !buf.has_default_tabs() {
             tab::write_clear_all_tabs(&mut self.buf);
             for (x, _) in buf.tabs.iter().enumerate().filter(|(_, &t)| t) {
                 self.cha(x);

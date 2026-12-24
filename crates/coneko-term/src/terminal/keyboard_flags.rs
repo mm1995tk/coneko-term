@@ -7,6 +7,8 @@ use terminal_control_functions::kitty::keyboard::{
     REPORT_ASSOCIATED_TEXT, REPORT_EVENT_TYPES,
 };
 
+/// 対応しているフラグ（1・2・4・8・16）。ほかのビットは捨てる（アプリに、効いていないフラグを
+/// 効いていると思わせないため）。
 const SUPPORTED: u32 = DISAMBIGUATE_ESCAPE_CODES
     | REPORT_EVENT_TYPES
     | REPORT_ALTERNATE_KEYS
@@ -49,15 +51,14 @@ impl KeyboardFlagStack {
     }
 
     /// `CSI = flags ; mode u`。一番上を置き換える（1）・足す（2）・引く（3）。
-    /// ほかの `mode` は捨てる。空なら、0 を積んだものとして変える。
-    pub(crate) fn modify(&mut self, flags: u32, mode: u32) {
+    /// 空なら、0 を積んだものとして変える。
+    pub(crate) fn modify(&mut self, flags: u32, mode: SetMode) {
         let flags = flags & SUPPORTED;
         let cur = self.flags();
-        let new = match SetMode::try_from(mode) {
-            Ok(SetMode::Replace) => flags,
-            Ok(SetMode::Set) => cur | flags,
-            Ok(SetMode::Reset) => cur & !flags,
-            Err(_) => return,
+        let new = match mode {
+            SetMode::Replace => flags,
+            SetMode::Set => cur | flags,
+            SetMode::Reset => cur & !flags,
         };
         match self.stack.last_mut() {
             Some(top) => *top = new,

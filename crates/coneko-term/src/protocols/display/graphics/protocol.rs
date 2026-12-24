@@ -530,12 +530,7 @@ impl Exec<'_> {
                     let Some(image) = self.images.get(assigned) else {
                         return;
                     };
-                    match place::resolve(
-                        image,
-                        &place_keys,
-                        place_keys.placement_id(),
-                        self.images.cell_size(),
-                    ) {
+                    match place::resolve(image, &place_keys, self.images.cell_size()) {
                         Ok(placement) if place_keys.is_virtual() => {
                             self.images.add_virtual(place::into_virtual(placement))
                         }

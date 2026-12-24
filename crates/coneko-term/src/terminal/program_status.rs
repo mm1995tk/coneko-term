@@ -205,13 +205,13 @@ impl Records {
         gone
     }
 
-    /// 動いている・待っている状態の記録を消す（新しいシェルのプロンプト、呼ぶ側のキー入力）。消えた記録を返す。
+    /// 動いている・待っている状態の記録を消す（新しいシェルのプロンプト、プロセスの終了）。消えた記録を返す。
     pub(crate) fn drop_running(&mut self) -> Vec<ProgramStatusChange> {
         use ProgramState::*;
         self.remove_where(|_, s| matches!(s.state, Idle | Working | Blocked))
     }
 
-    /// 終わった状態の記録を消す。消えた記録を返す。
+    /// 終わった状態の記録を消す（フォーカスを得た、キーを押した）。消えた記録を返す。
     pub(crate) fn drop_finished(&mut self) -> Vec<ProgramStatusChange> {
         use ProgramState::*;
         self.remove_where(|_, s| matches!(s.state, Done | Error))

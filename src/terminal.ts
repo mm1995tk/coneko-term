@@ -1848,10 +1848,7 @@ function pointerShape(s: TerminalState): string | undefined {
 }
 
 function hoveringUrl(s: TerminalState): boolean {
-  const h = s.hoverAt;
-  if (!h || !h.meta || s.press) return false;
-  if (core(s).mouse_reporting() && !h.shift) return false;
-  return urlAt(s, h.col, h.row) !== undefined;
+  return s.hoverAt?.meta === true && hoveredUrl(s) !== undefined;
 }
 
 /** 波線を引く URL が変わったら、描き直す。 */
@@ -1895,7 +1892,7 @@ function urlAt(s: TerminalState, col: number, row: number): string | undefined {
 }
 
 /**
- * マウスを乗せている URL（波線を引く URL）。クリックが URL にならないとき
+ * マウスを乗せている URL（波線を引く URL。cmd を押していれば、クリックで開ける URL）。クリックが URL にならないとき
  * （マウスの報告が有効で Shift を押していない、ボタンを押して選択などをしている最中）は無い。
  */
 function hoveredUrl(s: TerminalState): VisibleUrl | undefined {
