@@ -17,16 +17,17 @@
 //!   でない、`file` に `fid` か `n` が無い、base64 や数が読めない、`ft`・`zip`・`tt`・`q` が知らない値）。
 //!   知らない鍵は仕様どおり無視する。捨てたものに返事は出さない。
 //! - `q`（quiet）は、`send`・`receive` で受けた値をセッションの `id` ごとに覚え（新しい 32 個まで）、
-//!   状態の返事（`FileTransfer::reply`）から省く。`q=1` は成功の知らせ（`OK`・`STARTED`・`PROGRESS`・`CANCELED`）を、
+//!   状態の返事（`reply`）から省く。`q=1` は成功の知らせ（`OK`・`STARTED`・`PROGRESS`・`CANCELED`）を、
 //!   `q=2` はエラーも省く。データとファイルの一覧は省かない。
 //!
 //! 1 つの OSC を読んで値にすること（`Command::request`）と、返事のバイト列を書くこと（`write_status`・
 //! `write_listing`・`write_data`）は、バイト列と命令の型だけを扱う関数にしてある。状態（`FileTransfer`）は、
 //! セッションごとの `q` を覚えて返事を省くかを決めることと、base64 を戻してイベントにすることだけをする。
 //! PTY からの命令には返事を出さない（返事は全部、呼ぶ側の公開のメソッドから出る）。命令は
-//! `apply` がイベントを値で返し、答えは `FileTransfer::reply` が、書き方を持つ値（`Reply`）
-//! を省かなければそのまま返す。どちらも出口には書かない。状態は端末が持ち、呼ぶ側の答え（[`crate::Terminal`]
-//! の `file_transfer_*`）は、端末が `Reply`（状態の返事は `Reply::ok` などで作る）にして渡す（`terminal/dispatch.rs`）。
+//! `apply` がイベントを値で返し、答えは `reply` が、書き方を持つ値（`Reply`）
+//! を省かなければそのまま返す。どちらも出口には書かない。状態は端末の状態の
+//! `crate::terminal::file_transfer` が持つ。呼ぶ側の答え（[`crate::Terminal`] の `file_transfer_*`）は、入出力の係が
+//! `Reply`（状態の返事は `Reply::ok` などで作る）にして渡す（`driver/dispatch.rs`）。
 //!
 //! # 数と語の読み方
 //!
@@ -534,7 +535,7 @@ pub(crate) struct StatusReply<'a> {
 }
 
 /// PTY へ送る答え 1 つ。書き方を持つ値で、端末が [`Reply::write`] で出口に書く。`q` で省くかは
-/// [`FileTransfer::reply`] が決める。
+/// [`reply`] が決める。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reply<'a> {
     /// 状態の返事（`ac=status`）。`q` に従って省くことがある。

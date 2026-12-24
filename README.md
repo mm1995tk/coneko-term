@@ -73,6 +73,7 @@ The Rust crates and guides below describe the `main` branch. Published versions 
 - [Protocol support](https://github.com/mm1995tk/coneko-term/blob/main/docs/protocol-support.md) lists features, limits, unsupported cases and host responsibilities.
 - [Migrating from v0.2.5](https://github.com/mm1995tk/coneko-term/blob/main/docs/migration.md) maps the removed Rust and npm API to its replacements, with the initialization steps and examples.
 - [Migrating from v0.3 to v0.4](https://github.com/mm1995tk/coneko-term/blob/main/docs/migration.md#migrating-from-v03-to-v04) maps the Rust paths that moved in v0.4 to their replacements. The npm package is unchanged.
+- [Migrating from v0.4 to v0.5](https://github.com/mm1995tk/coneko-term/blob/main/docs/migration.md#migrating-from-v04-to-v05) shows how to replace `new Terminal(options)` with `createTerminal(options)` in the npm package, and what to use instead of the rendering and input parts that are no longer public. The Rust crate is unchanged.
 
 ## Development
 

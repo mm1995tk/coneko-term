@@ -48,9 +48,9 @@
 //! - `osc5522`: OSC 5522 のパケットの読み取りと返事の書き出し、分けて送られる書き込みの組み立て・MIME の
 //!   種類・別名と、読み取りの頼み、その返事（`osc5522::Osc5522`）。
 //!
-//! 2 つの命令は互いの状態を読まない。状態は端末が持ち、返したものをイベントと PTY への返事にすることは端末
-//! （`terminal/dispatch.rs`）がする。呼ぶ側の答え（[`crate::Terminal`] の `clipboard_*`）は、端末が `Answer` に
-//! して `Clipboard::answer` に渡し、返った返事を出口に入れる。
+//! 2 つの命令は互いの状態を読まない。状態は入出力の係（`crate::driver`）が持ち、返したものをイベントと PTY への
+//! 返事にすることも入出力の係（`driver/dispatch.rs`）がする。呼ぶ側の答え（[`crate::Terminal`] の `clipboard_*`）は、
+//! 入出力の係が `Answer` にして `Clipboard::answer` に渡し、返った返事を出口に入れる。
 
 mod osc52;
 mod osc5522;

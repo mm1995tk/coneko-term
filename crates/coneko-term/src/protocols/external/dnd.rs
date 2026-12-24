@@ -63,8 +63,8 @@
 //!
 //! 2 つの側は互いの状態を読まない。両側に関わる処理（分けて送られるデータが上限を超えたときのドラッグの
 //! 失敗と、リセット）は、ここが呼ぶ順を決める。呼ぶ側の働きかけ（[`crate::Terminal`] の
-//! `drop_*`・`drag_*`）は、端末が `Answer` にして `Dnd::answer` に渡し、返ったパケットを出口に入れる
-//! （`terminal/dispatch.rs`）。
+//! `drop_*`・`drag_*`）は、入出力の係が `Answer` にして `Dnd::answer` に渡し、返ったパケットを出口に入れる
+//! （`driver/dispatch.rs`）。
 
 mod packet;
 mod send;
