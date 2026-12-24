@@ -6,7 +6,7 @@
 //! 値の定義は `terminal-control-functions` の `kitty::keyboard` と `kitty::ControlSequence` を使う。
 //!
 //! フラグは積み重ね（スタック）で持つ。いまのフラグは一番上の値で、空なら 0。主画面と
-//! 代替画面で別々のスタックを持つ（仕様どおり）。2 つのスタックは端末本体が持ち、いまの画面のものをここに渡す。
+//! 代替画面で別々のスタックを持つ（仕様どおり）。2 つのスタックは端末の状態が持ち、入出力の係がいまの画面のものをここに渡す。
 //! 対応しないビットは積むときに捨てる。キー入力をどの形で送るかは、[`super::encode`] がこのフラグを読んで決める。
 
 // 一番上のフラグの変え方（`CSI = flags ; mode u` の mode）。
@@ -116,7 +116,7 @@ pub(crate) fn write_keyboard_push(out: &mut Vec<u8>, flags: u32) {
 
 /// 対応しているフラグ（1・2・4・8・16）。ほかのビットは捨てる（アプリに、効いていないフラグを
 /// 効いていると思わせないため）。
-/// 問い合わせ（`CSI ? u`）への返答（`CSI ? flags u`）。端末が [`Reply::write`] で PTY へ書く。
+/// 問い合わせ（`CSI ? u`）への返答（`CSI ? flags u`）。入出力の係が [`Reply::write`] で PTY へ書く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Reply {
     /// 答えるフラグ（いまの画面の一番上の値）。

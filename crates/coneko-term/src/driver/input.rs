@@ -14,7 +14,7 @@
 //! [`Terminal::decline`](super::Terminal::decline)）。ホストが聞き手を持たないときなどに、明示して呼ぶ。
 //! イベントを取り出すだけでは何も返さない（ホストが自分で答える場合や、あとで答える場合に、二重に返さないため）。
 //!
-//! 既定の応答は、3 つの機能にまたがるので端末が持ち、各機能の答えの命令（`clipboard_*_reply`・`drop_error_reply`・
+//! 既定の応答は、3 つの機能にまたがるので入出力の係（ここ）が持ち、各機能の答えの命令（`clipboard_*_reply`・`drop_error_reply`・
 //! `drag_error`・`file_transfer_*` と同じもの）に変えて当てる（[`UnhandledReply::input`]）。そのため返事の形・
 //! 宛先（OSC 52 か 5522 か）・quiet の扱いはそれらと同じ。OS のクリップボードやドラッグ、ファイルには触れない。
 //!

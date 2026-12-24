@@ -2,8 +2,8 @@
 //!
 //! 値の定義は `terminal-control-functions` の `finalterm` のものを使う。シェルの入力の状態（`ShellInput`）と、
 //! 印を受け取って状態を進め、画面の行に付ける印（`LineMark`）を決めることは、端末の状態（[`crate::terminal::shell_input`]）
-//! が持つ。印を付けるのは [`crate::screen::Screen`] の行で、字を書くとき（端末の字の書き込み）と OSC 133 の実行
-//! （`apply`）が [`mark_line`] で付ける。外へ知らせるものは無い。
+//! が持つ。印を付けるのは [`crate::screen::Screen`] の行で、字を書くときは字の書き込み（`super::text::print` の
+//! `put`）が、OSC 133 では実行（`apply`）が [`mark_line`] で付ける。外へ知らせるものは無い。
 //!
 //! 呼ぶ側が OSC を拾うかどうかの登録と、新しいプロンプト（`A`）でプログラムの状態（OSC 7501）の古い記録を消すことは
 //! 入出力の係（`crate::driver`）がする。

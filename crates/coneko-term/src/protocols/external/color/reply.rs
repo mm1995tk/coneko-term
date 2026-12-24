@@ -31,7 +31,7 @@ fn write_osc_start(out: &mut Vec<u8>) {
     crate::vt::osc::write_start(out);
 }
 
-/// 色の問い合わせへの返答 1 つ。色の OSC の実行（[`super::apply`]）が出す順に返し、端末が
+/// 色の問い合わせへの返答 1 つ。色の OSC の実行（[`super::apply`]）が出す順に返し、入出力の係が
 /// [`Reply::write`] で PTY へ書く。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reply {

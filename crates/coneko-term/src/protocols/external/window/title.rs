@@ -1,7 +1,7 @@
 //! 窓の題名とアイコンの名前（xterm の OSC 0・1・2）: 命令の読み取りと、その実行。
 //!
 //! 番号の定義は `terminal-control-functions` の `xterm` のものを使う。題名は状態を持たない。実行（[`apply`]）は、
-//! 名前のバイト列を文字列にして（UTF-8 でない字は置き換える）、変わった名前を返すだけ。イベントにするのは端末、
+//! 名前のバイト列を文字列にして（UTF-8 でない字は置き換える）、変わった名前を返すだけ。イベントにするのは入出力の係、
 //! 窓の題名を変えることは呼ぶ側がする。
 
 use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;

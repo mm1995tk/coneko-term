@@ -683,7 +683,7 @@ impl Pending {
 
 // ---- PTY へ送る返事（呼ぶ側の答えから） ----
 
-/// 呼ぶ側の答えから作る、PTY へ送る返事 1 つ。端末が [`Reply::write`] で出口に書く。`id` に使えない字があれば、
+/// 呼ぶ側の答えから作る、PTY へ送る返事 1 つ。入出力の係が [`Reply::write`] で出口に書く。`id` に使えない字があれば、
 /// 何も書かない。
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Reply<'a> {

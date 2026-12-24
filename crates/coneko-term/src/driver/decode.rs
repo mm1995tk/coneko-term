@@ -21,9 +21,9 @@
 //! 3. このモジュールの型を割り当てる関数（`control`・`esc`・`csi`・`osc`・`dcs`・`apc`）の先頭に、
 //!    「`Some` ならその variant を返す」行を 1 つ足す。`None` なら下へ進み、最後は [`Command::Control`] か
 //!    [`Command::Raw`] になる。
-//! 4. 端末本体の [`Handler`] の `match` に腕を 1 つ足し、その命令を `Raw` の腕から外す。
+//! 4. 振り分け（`super::dispatch`）の [`Handler`] の `match` に腕を 1 つ足し、その命令を `Raw` の腕から外す。
 //!
-//! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、端末本体の `match` の
+//! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、振り分けの `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
 use crate::protocols::device;
@@ -162,7 +162,7 @@ impl<'a> Raw<'a> {
     /// [`Raw::Osc`] の番号（最初の `;` の前）と、その後ろ（`;` が無ければ空）。ほかの variant と、番号が
     /// 読めないもの（空・数字以外を含む・`u32` に収まらない）は `None`。
     ///
-    /// 端末が、型の無い OSC を呼ぶ側の登録した番号へ渡すとき（coneko-term の `Terminal::register_osc`）の
+    /// 振り分けが、型の無い OSC を呼ぶ側の登録した番号へ渡すとき（coneko-term の `Terminal::register_osc`）の
     /// 読み方。型を割り当てる OSC の読み方とは違い、先頭の `0` を許す（`07` は 7）。
     pub fn osc_ident(self) -> Option<(u32, &'a [u8])> {
         let Raw::Osc { data, .. } = self else {

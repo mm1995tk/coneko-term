@@ -534,7 +534,7 @@ pub(crate) struct StatusReply<'a> {
     pub name: Option<&'a str>,
 }
 
-/// PTY へ送る答え 1 つ。書き方を持つ値で、端末が [`Reply::write`] で出口に書く。`q` で省くかは
+/// PTY へ送る答え 1 つ。書き方を持つ値で、入出力の係が [`Reply::write`] で出口に書く。`q` で省くかは
 /// [`reply`] が決める。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reply<'a> {
@@ -833,7 +833,7 @@ pub(crate) fn reply<'a>(transfer: &FileTransfer, reply: Reply<'a>) -> Option<Rep
     }
 }
 
-/// 命令を読んで、呼ぶ側に知らせるもの（端末が [`crate::Event::FileTransfer`] にする）にする。読めないもの・
+/// 命令を読んで、呼ぶ側に知らせるもの（入出力の係が [`crate::Event::FileTransfer`] にする）にする。読めないもの・
 /// base64 が戻せないものは `None`（返事は出さない。PTY からの命令には返事を出さない）。
 pub(crate) fn apply(
     transfer: &mut FileTransfer,

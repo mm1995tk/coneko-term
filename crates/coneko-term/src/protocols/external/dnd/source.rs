@@ -1,6 +1,6 @@
 //! ドラッグを始める側（Starting drags）の、やり取りの途中の状態と遷移。
 //!
-//! 始められるか・機械の ID・`i` は、取り消すまで続く状態なので、端末が持つ
+//! 始められるか・機械の ID・`i` は、取り消すまで続く状態なので、端末の状態が持つ
 //! （`crate::terminal::drag_and_drop::DragOffering`）。ここは、それを受け取って読み書きし、身振りと溜めている
 //! 申し出・始まったドラッグ（[`DragSource`]）と組み合わせる。
 //!
@@ -178,7 +178,7 @@ struct ActiveDrag {
     buffered: usize,
 }
 
-/// ドラッグを始める側の、やり取りの途中の状態。始められるか・機械の ID・`i` は、続く状態として端末が持つ
+/// ドラッグを始める側の、やり取りの途中の状態。始められるか・機械の ID・`i` は、続く状態として端末の状態が持つ
 /// （[`DragOffering`]）。
 #[derive(Debug, Default)]
 pub(crate) struct DragSource {
@@ -189,7 +189,7 @@ pub(crate) struct DragSource {
 
 impl DragSource {
     /// 全部捨てる（リセット）。申し出ていた（`offering`）なら、それを知らせるイベントを返す。申し出の状態は読むだけ
-    /// （RIS で端末が初期に戻す）。
+    /// （RIS で初期に戻すのは端末の状態）。
     pub(super) fn reset(&mut self, offering: &DragOffering) -> Option<DndEvent> {
         *self = DragSource::default();
         offering.enabled().then_some(DndEvent::DragDisabled)

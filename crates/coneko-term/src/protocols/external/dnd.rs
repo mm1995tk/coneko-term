@@ -41,9 +41,9 @@
 //! にしてある。それ以外の、パケットをまたぐ状態・上限・どの誤りを返すかの判断・イベントは、ここと 2 つの側が持つ。
 //!
 //! どこも出口には書かず、起きたことを値で返す。PTY へ送るものは、書き方を持つ値（`Outgoing`）にする。
-//! PTY からの入力は `apply` が、返事（問い合わせの返事・断り）とイベントを `Output` で返し、端末が返事を
+//! PTY からの入力は `apply` が、返事（問い合わせの返事・断り）とイベントを `Output` で返し、入出力の係が返事を
 //! 返答の残り枠を通して出し、イベントを [`crate::Event::Dnd`] にする。呼ぶ側の公開のメソッドへの答えは、
-//! 両側のメソッドが `Outgoing` で返し（何もしないときは `None`）、端末が枠を通さずに出す。答えでイベントは
+//! 両側のメソッドが `Outgoing` で返し（何もしないときは `None`）、入出力の係が枠を通さずに出す。答えでイベントは
 //! 出ない。リセット（`Dnd::reset`）は、知らせるイベントを返す。
 //!
 //! # 作り
@@ -513,10 +513,10 @@ struct Chain {
 /// OSC 72 を 1 つ処理して起きたこと（[`apply`]）。
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Output {
-    /// プログラムへの返事（問い合わせの返事・断り）。1 つの命令で出る返事は多くて 1 つ。端末が返答の残り枠を
+    /// プログラムへの返事（問い合わせの返事・断り）。1 つの命令で出る返事は多くて 1 つ。入出力の係が返答の残り枠を
     /// 通して出す。
     pub(crate) reply: Option<Outgoing<'static>>,
-    /// 呼ぶ側へ知らせること（起きた順）。端末が [`crate::Event::Dnd`] にする。
+    /// 呼ぶ側へ知らせること（起きた順）。入出力の係が [`crate::Event::Dnd`] にする。
     pub(crate) events: Vec<DndEvent>,
 }
 
@@ -600,7 +600,7 @@ fn chain_cap(meta: &Meta) -> usize {
 impl Dnd {
     /// やり取りの途中を全部捨てる（リセット）。受け付けていた・申し出ていた（`lasting`）なら、それを知らせる
     /// イベントを返す。イベントの順は、ドロップの途中なら `DropFinished`、受け付けていたら `DropDisabled`、
-    /// 申し出ていたら `DragDisabled`。続く状態は読むだけ（RIS で端末が初期に戻す。この後に戻すこと）。
+    /// 申し出ていたら `DragDisabled`。続く状態は読むだけ（RIS で初期に戻すのは端末の状態。この後に戻すこと）。
     pub(crate) fn reset(&mut self, lasting: &DragAndDrop) -> Vec<DndEvent> {
         self.chain = None;
         let mut events: Vec<DndEvent> = self.target.reset(&lasting.drops).collect();

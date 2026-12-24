@@ -280,7 +280,7 @@ impl Parser {
     }
 
     /// バイト列を読み、結果を `performer` に渡す。
-    /// 途中で切れた字やシーケンスは、次の呼び出しに続く。端末は 1 バイトずつ読む別の入口を使うので、
+    /// 途中で切れた字やシーケンスは、次の呼び出しに続く。命令の読み取り（`driver/decode.rs`）は 1 バイトずつ読む別の入口を使うので、
     /// これを使うのはテストだけ。
     #[cfg(test)]
     pub fn advance<P: Perform>(&mut self, performer: &mut P, bytes: &[u8]) {

@@ -1,6 +1,6 @@
 //! ドロップを受ける側（Accepting drops）の、やり取りの途中の状態と遷移。
 //!
-//! 受け付けているか・MIME の種類・機械の ID・`i` は、取り消すまで続く状態なので、端末が持つ
+//! 受け付けているか・MIME の種類・機械の ID・`i` は、取り消すまで続く状態なので、端末の状態が持つ
 //! （`crate::terminal::drag_and_drop::DropAcceptance`）。ここは、それを受け取って読み書きし、窓の上のドラッグと
 //! ドロップの途中（[`DropTarget`]）と組み合わせる。
 //!
@@ -37,7 +37,7 @@ enum Phase {
 }
 
 /// ドロップを受ける側の、やり取りの途中の状態: 窓の上にある 1 つのドラッグと、そのドロップ。受け付けているか・
-/// MIME の種類・機械の ID・`i` は、続く状態として端末が持つ（[`DropAcceptance`]）。
+/// MIME の種類・機械の ID・`i` は、続く状態として端末の状態が持つ（[`DropAcceptance`]）。
 #[derive(Debug, Default)]
 pub(crate) struct DropTarget {
     phase: Phase,
@@ -109,7 +109,7 @@ fn reject_request(acceptance: &DropAcceptance, rejected: RejectedRequest) -> Out
 
 impl DropTarget {
     /// 全部捨てる（リセット）。ドロップの途中なら取り消しを、受け付けていた（`acceptance`）ならそれを知らせる
-    /// イベントを返す（この順）。受け付けの状態は読むだけ（RIS で端末が初期に戻す）。
+    /// イベントを返す（この順）。受け付けの状態は読むだけ（RIS で初期に戻すのは端末の状態）。
     pub(super) fn reset(&mut self, acceptance: &DropAcceptance) -> impl Iterator<Item = DndEvent> {
         let dropped = self.phase == Phase::Dropped;
         let accepting = acceptance.accepting();

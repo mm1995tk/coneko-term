@@ -6,7 +6,7 @@
 //! 書かれたまま読み分ける。実行（[`apply`]）は、範囲を画面の型（[`crate::screen::Area`]。位置は 0 から数える）に
 //! 読み替え、DECRARA でどの属性を反転するかを決めて、画面に渡す。範囲を原点モード・スクロール範囲・画面の大きさに
 //! 当ててセルにするのは、画面（`Screen::change_attrs_in`）がする。DECSACE で選んだ範囲の形（[`crate::screen::Extent`]）は
-//! この機能の状態で、端末が持ち、RIS で行の流れに戻す。原点モード（DECOM）は値で受け取る。
+//! この機能の状態で、端末の状態（`crate::terminal`）が持ち、RIS で行の流れに戻す。原点モード（DECOM）は値で受け取る。
 
 use super::sgr::{self, Attribute, Attributes, ColourRule};
 use crate::terminal::screen::{self, Extent, Screen};

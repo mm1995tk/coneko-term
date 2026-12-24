@@ -45,7 +45,7 @@ pub enum Request<'a> {
     },
     /// 256 色すべてを既定に戻す（OSC 104 の中身が空のとき）。
     ResetPalette,
-    /// 動的な色にする（OSC 21 の空の値）。動的にできない色かどうかは、端末本体が決める。
+    /// 動的な色にする（OSC 21 の空の値）。動的にできない色かどうかは、端末の状態の色（`crate::terminal::colors`）が決める。
     Dynamic {
         /// 動的にする色。
         target: Target,

@@ -76,7 +76,7 @@ impl Theme {
 
 /// 書き換える・読む色。
 ///
-/// 端末本体が網羅して `match` できるよう、`#[non_exhaustive]` を付けない。
+/// 使う側が網羅して `match` できるよう、`#[non_exhaustive]` を付けない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
     /// 色の番号（0〜255）。

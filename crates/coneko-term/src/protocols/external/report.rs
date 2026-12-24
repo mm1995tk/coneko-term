@@ -6,7 +6,7 @@
 //! [`crate::protocols::external::color::stack`] が受け持つ。
 //!
 //! モード（`crate::protocols::modes`）は使わない。カーソルの位置に要る原点モード（DECOM）は値で受け取る。
-//! DECRQM は、問い合わせたモード（[`ModeQuery`]）を [`Output::ModeAsked`] で返し、端末がモードの状態
+//! DECRQM は、問い合わせたモード（[`ModeQuery`]）を [`Output::ModeAsked`] で返し、入出力の係がモードの状態
 //! （`terminal-control-functions` の `dec::ModeStatus`）を調べて [`ModeQuery::reply`] で返答にする。
 
 pub use terminal_control_functions::dec::ModeStatus;
@@ -151,7 +151,7 @@ pub(crate) fn from_csi<'a>(
     Some(Command { query, params })
 }
 
-/// 問い合わせへの返答。値は端末本体が決めて入れる。
+/// 問い合わせへの返答。値は実行（`apply`）が決めて入れる（DECRQM のモードの状態だけは入出力の係が調べる）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reply<'a> {
     /// Primary DA の返答（`CSI ? Ps;… c`）。名乗る属性を並べる。
@@ -240,7 +240,7 @@ const SECONDARY_DEVICE_ATTRIBUTES: Reply<'static> = Reply::SecondaryDeviceAttrib
 pub(crate) enum Output {
     /// そのまま書ける返答。
     Reply(Reply<'static>),
-    /// DECRQM でモードを問い合わせた。返答に入れるモードの状態は端末が調べ、[`ModeQuery::reply`] で返答にする。
+    /// DECRQM でモードを問い合わせた。返答に入れるモードの状態は入出力の係が調べ、[`ModeQuery::reply`] で返答にする。
     ModeAsked(ModeQuery),
 }
 
@@ -355,7 +355,7 @@ mod tests {
         }
     }
 
-    /// 問い合わせはモードを使わない。DECRQM は問い合わせたモードを返し、状態を入れた返答は端末が作る。
+    /// 問い合わせはモードを使わない。DECRQM は問い合わせたモードを返し、状態を入れた返答は入出力の係が作る。
     /// カーソルの位置は、渡された原点モードの値でスクロール範囲の上端から数える。
     #[test]
     fn apply_returns_mode_queries_and_uses_the_origin_flag() {

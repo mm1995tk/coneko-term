@@ -394,7 +394,7 @@ impl Encoded {
 }
 
 /// 端末に渡したマウスの報告の記録。同じ位置の動きを続けて報告しないため、最後に報告した動きの印を覚える。
-/// 端末本体が 1 つ持つ。
+/// 入出力の係の [`crate::Terminal`] が 1 つ持つ。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Reporter {
     last_move: Option<MoveKey>,
@@ -554,7 +554,7 @@ pub(crate) enum Wheel {
     /// マウスの報告（[`WheelAction::Report`]）。報告 1 つ（今のモードと書き方で表せなければ `None`）を、
     /// 数（`.1`。0 でもよい）だけ続けて送る。
     Report(Option<Encoded>, usize),
-    /// 代替画面の矢印キー（[`WheelAction::CursorKeys`]）。キーのバイト列にするのは端末がする。
+    /// 代替画面の矢印キー（[`WheelAction::CursorKeys`]）。キーのバイト列にするのは入出力の係がする。
     AltScroll(AltScroll),
     /// 何も送らない。扱い（[`WheelAction::Scrollback`]・[`WheelAction::None`]、`count` が 0 の矢印キーは
     /// [`WheelAction::None`]）を返す。
@@ -589,7 +589,7 @@ mod tests {
     use MouseEncoding as E;
     use MouseProtocol as P;
 
-    /// 代替画面のホイールは、矢印キーの向きと数だけを返す（キーの書き方は端末が決める）。0 回なら何も送らない。
+    /// 代替画面のホイールは、矢印キーの向きと数だけを返す（キーの書き方は入出力の係が決める）。0 回なら何も送らない。
     #[test]
     fn alt_scroll_returns_the_direction_and_count() {
         assert_eq!(alt_scroll(WheelUp, 0), None);

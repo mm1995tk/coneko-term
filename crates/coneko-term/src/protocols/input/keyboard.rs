@@ -93,7 +93,7 @@
 //! assert_eq!(upper_a.key, Key::Char('a'));
 //! ```
 
-// kitty keyboard protocol のフラグの命令（読み取り・実行・書き出し）は、端末本体の読み取りと振り分けが使う
+// kitty keyboard protocol のフラグの命令（読み取り・実行・書き出し）は、入出力の係（driver）の読み取りと振り分けが使う
 pub(crate) mod flags;
 mod key;
 mod kitty;
