@@ -657,7 +657,7 @@ impl ParsedTransmission {
     }
 }
 
-fn too_big() -> Fail {
+pub(super) fn too_big() -> Fail {
     ("EFBIG", "image is larger than the storage quota")
 }
 
