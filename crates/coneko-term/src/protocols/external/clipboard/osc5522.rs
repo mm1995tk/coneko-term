@@ -254,7 +254,7 @@ impl Pending {
             };
             items.push(ClipboardItem { mime, data });
         }
-        let mut total = self.total;
+        let mut total = self.total / 4 * 3;
         for (target, names) in &self.aliases {
             let Some(data) = items
                 .iter()
@@ -786,7 +786,15 @@ mod tests {
         for _ in 0..100 {
             h.send(&format!("type=wdata:mime={m};AAA"));
         }
-        assert_eq!(h.c.pending.as_ref().unwrap().total, 300);
+        let p = h.c.pending.as_mut().unwrap();
+        assert_eq!(p.total, 300);
+        // 数えているのは base64 の長さ。別名を足すときも、戻したあとの大きさにして上限と比べる
+        p.total = MAX_WRITE_BYTES;
+        h.send(&format!("type=walias:mime={m};{}", b64("c/d")));
+        h.send("type=wdata");
+        assert!(
+            matches!(h.take().as_slice(), [Output::Write { write, .. }] if write.items.len() == 2)
+        );
     }
 
     #[test]

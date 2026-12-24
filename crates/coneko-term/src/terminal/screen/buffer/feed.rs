@@ -95,7 +95,7 @@ impl Buffer {
             bottom - top + 1
         };
         if feed.left > 0 && feed.real >= limit {
-            if top == 0 {
+            if history || (top == 0 && bottom + 1 == self.rows) {
                 self.trimmed += feed.left as u64;
             }
             feed.left = 0;

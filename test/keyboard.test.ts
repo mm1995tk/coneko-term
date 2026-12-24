@@ -930,6 +930,11 @@ test("KeyHandler: AltGr alone does not swallow the next key; its characters stil
   }
   keyDown(l.handler, domEvent(27, { key: "Escape", code: "Escape" }));
   assert.deepEqual(l.sent, ["@", "€", ESC]);
+  // 離したことが届かなくても、Ctrl・Alt を押したキーは送る
+  l.sent.length = 0;
+  keyDown(l.handler, domEvent(67, { key: "c", code: "KeyC", ctrlKey: true }));
+  keyDown(l.handler, domEvent(66, { key: "b", code: "KeyB", altKey: true }));
+  assert.deepEqual(l.sent, ["\x03", `${ESC}b`]);
 });
 
 test("KeyHandler: flag 2 without flag 8 does not release keys whose press was not sent", async () => {
@@ -1271,6 +1276,16 @@ test("変換の途中で Cmd を押しても、変換中の字は消さない", 
   h.run();
   keyDown(h.handler, domEvent(91, { key: "Meta", code: "MetaLeft", metaKey: true }));
   assert.deepEqual(h.sent, ["かな"]);
+});
+
+test("IME が有効なまま打った数字を読む前に Cmd を押しても、その字を送る", async () => {
+  const h = await makeHandler({ isMac: true });
+  h.textarea.value = "日本";
+  keyDown(h.handler, domEvent(229, { key: "1", code: "Digit1" }));
+  h.textarea.value = "日本1";
+  keyDown(h.handler, domEvent(91, { key: "Meta", code: "MetaLeft", metaKey: true }));
+  h.run();
+  assert.deepEqual(h.sent, ["1"]);
 });
 
 test("変換中の nudge は、textarea の値も選択範囲も触らない", async () => {

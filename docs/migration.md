@@ -309,14 +309,14 @@ The next version (not released yet) only fixes bugs. No API is removed, and none
 
 - **You answer drop requests of OSC 72** (`Terminal::drop_data_reply()` and `drop_error_reply()` in Rust, `replyDropData()` and `replyDropError()` in npm): each request is answered once. Answers to requests of a drop that has ended, and a second answer to the same request, are not sent.
 - **You draw images yourself** (Rust): if you call `Terminal::placements()` for every frame, use the new `Terminal::visible_placements(offset)` instead. It returns only the placements in view.
-- **You read `Screen::scrollback_trimmed()`**: on the alternate screen, and on a main screen with a scrollback of 0 rows, it now counts the rows that scrolled off the top of the screen. It used to be always 0 there. On a main screen with a scrollback, nothing changes.
+- **You read `Screen::scrollback_trimmed()`**: on the alternate screen, and on a main screen with a scrollback of 0 rows, it now counts the rows that go off the top when the whole screen scrolls. It used to be always 0 there. On a main screen with a scrollback, nothing changes.
 
 The rest are fixes. Your code needs no change:
 
 - Erasing the continuation of a wrapped line, or moving a row in between, cuts the link between the rows. When you replace a long command with a shorter one in the shell and run it, the command and its output are no longer joined into one line in copied text or after widening the screen.
 - Copying a line that wrapped because a full-width character did not fit no longer adds a space, and a double-click selects the word across it.
 - The selection is cleared when a program resets the terminal (RIS). The same goes for Rust apps that call `Selection::sync()`.
-- On the alternate screen, and on a main screen with a scrollback of 0 rows, the selection follows the text as it scrolls, and is cleared when the text leaves the screen.
+- On the alternate screen, and on a main screen with a scrollback of 0 rows, the selection follows the text as the whole screen scrolls, and is cleared when the text leaves the screen.
 - Changing the width after restoring a saved screen (`Terminal::serialize()`) no longer leaves the prompt twice.
 - An OSC longer than 2 MiB is dropped whole instead of being read up to the limit. A long OSC 52 copy no longer reaches the clipboard cut short.
 - On macOS, text committed from an IME is sent correctly after a key pressed with Cmd.

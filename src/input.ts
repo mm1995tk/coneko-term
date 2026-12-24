@@ -71,6 +71,8 @@ export interface Composition {
   readonly position: { start: number; end: number };
   /** 変換中に keydown で先に送った字（確定のときに二重に送らない）。 */
   dataAlreadySent: string;
+  /** 変換の字ではない字を、`textarea` の変化から読むのを待っている数。 */
+  unread: number;
 }
 
 /** 変換の状態を作る。 */
@@ -93,6 +95,7 @@ export function createComposition(
     sending: false,
     position: { start: 0, end: 0 },
     dataAlreadySent: "",
+    unread: 0,
   };
 }
 
@@ -175,12 +178,14 @@ function finalizeComposition(c: Composition, waitForPropagation: boolean): void 
  * 中でカーソルや選択範囲を動かす。そのまま変換すると、確定した字が終わりに足されず、違う字を送ってしまう。
  */
 function forgetCommitted(c: Composition): void {
-  if (!c.composing && !c.sending) c.textarea.value = "";
+  if (!c.composing && !c.sending && c.unread === 0) c.textarea.value = "";
 }
 
 function handleAnyTextareaChanges(c: Composition): void {
   const oldValue = c.textarea.value;
+  c.unread++;
   c.schedule(() => {
+    c.unread--;
     if (c.composing) return;
     const newValue = c.textarea.value;
     const diff = newValue.replace(oldValue, "");
@@ -446,8 +451,9 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
     const c = ev.key.charCodeAt(0);
     if (c >= 65 && c <= 90) return true;
   }
-  // AltGr を押している間の字も、keypress・input に任せる（矢印や Esc など、字を打たないキーは送る）
-  if (k.unprocessedDeadKey || (k.altGraphDown && ev.key.length === 1)) {
+  // AltGr を押している間の字も、keypress・input に任せる（矢印や Esc など、字を打たないキーと、
+  // Ctrl・Alt を押したキーは送る）
+  if (k.unprocessedDeadKey || (k.altGraphDown && ev.key.length === 1 && !ev.ctrlKey && !ev.altKey)) {
     k.unprocessedDeadKey = false;
     // デッドキーと組み合わせた字は、input が送る。kitty の `CSI` の形で送るキーは input を通らないので、ここで送る
     if (form !== "kitty") return true;

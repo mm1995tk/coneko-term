@@ -501,6 +501,11 @@ fn the_selection_follows_the_text_without_scrollback() {
         assert_eq!(sel.range(t.screen()).unwrap().start, p(0, 0));
         t.write(b"\r\nfive");
         assert_eq!(sel.range(t.screen()), None);
+        // スクロール範囲の下にある行は動かないので、その行の選択も動かない
+        let mut t = term(3, 10, scrollback, &format!("{alt}one\r\ntwo\r\nstatus"));
+        drag(&mut sel, t.screen(), p(2, 0), p(2, 5));
+        t.write(b"\x1b[1;2r\x1b[2;1H\n\n\n\n\n");
+        assert_eq!(sel.text(t.screen()), "status");
     }
 }
 

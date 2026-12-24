@@ -85,7 +85,8 @@ impl Buffer {
         } else {
             // 範囲を `n` 行ぶん上へ回し、下の `n` 行を空の行にする。
             self.unlink_above(top);
-            if history {
+            // 範囲の下に動かない行があるときは、画面の全部の行が動いたことにはならないので、数えない。
+            if history && bottom + 1 == self.rows {
                 self.trimmed += n as u64;
             }
             let (t, b) = (self.idx(top), self.idx(bottom));
@@ -237,7 +238,7 @@ pub(super) mod tests {
                 if t > 0 {
                     b.lines[t - 1].wrapped = false;
                 }
-                b.trimmed += u64::from(history);
+                b.trimmed += u64::from(history && bottom + 1 == b.rows);
                 b.lines.remove(t);
                 b.lines.insert(bt, Line::blank(b.cols, erase));
             }
