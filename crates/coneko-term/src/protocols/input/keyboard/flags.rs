@@ -114,8 +114,6 @@ pub(crate) fn write_keyboard_push(out: &mut Vec<u8>, flags: u32) {
     );
 }
 
-/// 対応しているフラグ（1・2・4・8・16）。ほかのビットは捨てる（アプリに、効いていないフラグを
-/// 効いていると思わせないため）。
 /// 問い合わせ（`CSI ? u`）への返答（`CSI ? flags u`）。入出力の係が [`Reply::write`] で PTY へ書く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Reply {
@@ -136,7 +134,7 @@ pub(crate) fn apply(stack: &mut KeyboardFlagStack, command: Command<'_>) -> Opti
     match command.function {
         Function::Push { flags } => stack.push(flags),
         Function::Pop { count } => stack.pop(count as usize),
-        Function::Set { flags, mode } => stack.modify(flags, u32::from(mode)),
+        Function::Set { flags, mode } => stack.modify(flags, mode),
         Function::Query => {
             return Some(Reply {
                 flags: stack.flags(),

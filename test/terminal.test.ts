@@ -421,8 +421,10 @@ test("write after dispose is ignored", async () => {
   assert.equal(called, false);
 });
 
-test("an exception in done does not stop later writes", async () => {
-  const t = createTerminal({ cols: 4, rows: 1 });
+/**
+ * 聞き手や `done` の例外は、microtask の中で投げ直して報告される。それを集める（`restore` で元に戻す）。
+ */
+function captureReportedErrors(): { errors: unknown[]; restore: () => void } {
   const errors: unknown[] = [];
   const orig = globalThis.queueMicrotask;
   globalThis.queueMicrotask = (f) =>
@@ -433,14 +435,100 @@ test("an exception in done does not stop later writes", async () => {
         errors.push(e);
       }
     });
+  return { errors, restore: () => void (globalThis.queueMicrotask = orig) };
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 5));
+
+test("an exception in done does not stop later writes", async () => {
+  const t = createTerminal({ cols: 4, rows: 1 });
+  const { errors, restore } = captureReportedErrors();
   t.write("a", () => {
     throw new Error("boom");
   });
   await write(t, "b");
-  await new Promise((r) => setTimeout(r, 5));
+  await settle();
+  restore();
   assert.equal(t.getRowText(0), "ab  ");
   assert.equal(errors.length, 1);
-  globalThis.queueMicrotask = orig;
+  t.dispose();
+});
+
+test("an exception in a listener does not hold back other listeners, later events or replies", async () => {
+  const t = createTerminal({ cols: 10, rows: 2 });
+  const { errors, restore } = captureReportedErrors();
+  const got: string[] = [];
+  t.onBell(() => {
+    throw new Error("bell");
+  });
+  t.onBell(() => got.push("bell"));
+  t.onTitleChange((s) => got.push(s));
+  t.onData(() => {
+    throw new Error("data");
+  });
+  t.onData((d) => got.push(dec.decode(d)));
+  await write(t, "\x07\x1b]2;title\x07\x1b[6n");
+  assert.deepEqual(got, ["bell", "title", "\x1b[1;1R"]);
+  // `input` も同じ。例外は呼ぶ側に投げず、報告する
+  t.input("x");
+  await settle();
+  restore();
+  assert.deepEqual(got.slice(3), ["x"]);
+  assert.deepEqual(
+    errors.map((e) => (e as Error).message),
+    ["bell", "data", "data"],
+  );
+  t.dispose();
+});
+
+test("a listener may dispose the terminal while events and replies are handed out", async () => {
+  const { errors, restore } = captureReportedErrors();
+  const got: string[] = [];
+  const a = createTerminal({ cols: 10, rows: 2 });
+  a.onBell(() => a.dispose());
+  a.onBell(() => got.push("bell after dispose"));
+  a.onTitleChange((s) => got.push(s));
+  a.onData(() => got.push("reply after dispose"));
+  a.write("\x07\x1b]2;title\x07\x1b[6n", () => got.push("done"));
+  await settle();
+  const b = createTerminal();
+  b.onData(() => b.dispose());
+  b.input("x");
+  await settle();
+  restore();
+  assert.deepEqual(got, []);
+  assert.deepEqual(errors, []);
+});
+
+test("reset inside a listener drops the waiting data, but not what is written after it", async () => {
+  const t = createTerminal({ cols: 10, rows: 2 });
+  const done: string[] = [];
+  let finished = () => {};
+  const last = new Promise<void>((r) => (finished = r));
+  t.onBell(() => {
+    t.reset();
+    t.write("new", () => {
+      done.push("new");
+      finished();
+    });
+  });
+  t.write("old\x07", () => done.push("old"));
+  t.write("waiting", () => done.push("waiting"));
+  await Promise.race([last, settle()]);
+  assert.equal(t.getRowText(0).trimEnd(), "new");
+  assert.deepEqual(done, ["new"]);
+  t.dispose();
+});
+
+test("reset inside a listener drops the data being written, so its done is not called", async () => {
+  const t = createTerminal({ cols: 10, rows: 2 });
+  let called = false;
+  t.onBell(() => t.reset());
+  t.write("old\x07", () => (called = true));
+  await settle();
+  assert.equal(called, false);
+  await write(t, "next");
+  assert.equal(t.getRowText(0).trimEnd(), "next");
   t.dispose();
 });
 

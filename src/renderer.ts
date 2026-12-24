@@ -637,17 +637,19 @@ export function createCanvasRenderer(
     ctx.globalAlpha = 1;
     drawImages(layers.above, y, offset);
 
-    if (cursorOn && blinkVisible) drawCursorShape(cursor, row.cells, top);
+    if (cursorOn && blinkVisible) {
+      drawCursorShape(cursor, palette.cursor, row.cells, top);
+    }
     if (extras) {
       for (const e of extras) {
         if (e.x >= cols || solidExtra.has(e.x)) continue;
-        drawExtraCursorShape(e, row.cells, colors, top);
+        drawExtraCursor(e, row.cells, colors, top);
       }
     }
   };
 
   /** 追加のカーソルのうち、ブロックで塗らないもの（中抜き・下線・縦棒）を描く。 */
-  const drawExtraCursorShape = (
+  const drawExtraCursor = (
     e: ExtraCursor,
     cells: Uint32Array,
     colors: { fg: string }[],
@@ -662,22 +664,7 @@ export function createCanvasRenderer(
         : kind === WasmColorKind.Special
           ? (colors[e.x]?.fg ?? palette.cursor)
           : resolveColor(palette, word, true);
-    const width = Math.max(1, cells[e.x * CELL_STRIDE + 1] || 1);
-    const left = e.x * cellW;
-    const w = width * cellW;
-    const t = lineThickness();
-    const shape = e.shape;
-    ctx.fillStyle = color;
-    ctx.strokeStyle = color;
-    if (!source.isFocused()) {
-      // 中抜きのブロック
-      ctx.lineWidth = t;
-      ctx.strokeRect(left + t / 2, top + t / 2, w - t, cellH - t);
-    } else if (shape === "underline") {
-      ctx.fillRect(left, top + cellH - t, w, t);
-    } else if (shape === "bar") {
-      ctx.fillRect(left, top, t, cellH);
-    }
+    drawCursorShape(e, color, cells, top);
   };
 
   /** 背景を塗る。同じ色が続くところは 1 回で塗る。 */
@@ -752,7 +739,7 @@ export function createCanvasRenderer(
       // 複数のセルにまたがる字は、この行にかかる四角の一番左のセルで、四角ごと描く
       if ((mark & 0xffff) !== 0 && ((mark >>> 16) & 0xff) === 0) {
         ctx.globalAlpha = flags & 2 ? 0.5 : 1;
-        drawSized(row.sized((mark & 0xffff) - 1), mark >>> 24, x, top, fg);
+        drawSized(row.sized((mark & 0xffff) - 1), mark >>> 24, x, top, fg, flags);
       }
       const cp = cells[o];
       let ul = (flags >>> 8) & 7;
@@ -814,7 +801,8 @@ export function createCanvasRenderer(
   /**
    * 複数のセルにまたがる字（OSC 66）を描く。`dy` は、いまの行が四角の上から何行目か。
    * 描くのは四角のうち、いまの行にかかる横長の帯だけ（行ごとに描き直すため）。
-   * 分数の大きさのときだけ、`v`・`h` の寄せ方で四角の中に置く。
+   * 分数の大きさのときだけ、`v`・`h` の寄せ方で四角の中に置く。太字と斜体（`flags`）は、ふつうの字と
+   * 同じくフォントに反映する（kitty と同じ）。
    */
   const drawSized = (
     info: SizedInfo,
@@ -822,6 +810,7 @@ export function createCanvasRenderer(
     x: number,
     top: number,
     fill: string,
+    flags: number,
   ): void => {
     const frac =
       info.denominator > info.numerator ? info.numerator / info.denominator : 1;
@@ -835,7 +824,7 @@ export function createCanvasRenderer(
     ctx.beginPath();
     ctx.rect(left, top, blockW, cellH);
     ctx.clip();
-    ctx.font = font(false, false, k);
+    ctx.font = font((flags & 1) !== 0, (flags & 4) !== 0, k);
     ctx.fillStyle = fill;
     const align = (
       a: SizedInfo["vertical"] | SizedInfo["horizontal"],
@@ -909,28 +898,28 @@ export function createCanvasRenderer(
     }
   };
 
-  /** ブロックで塗る場合は字ごと `drawRow` が塗るので、ここは中抜きと下線・縦棒。 */
+  /**
+   * カーソル（主と追加のどちらも）の、中抜き・下線・縦棒を描く。ブロックで塗る場合は字ごと `drawRow` が塗る。
+   */
   const drawCursorShape = (
-    cursor: RenderCursor,
+    { x, shape }: Pick<RenderCursor, "x" | "shape">,
+    color: string,
     cells: Uint32Array,
     top: number,
   ): void => {
-    const focused = source.isFocused();
-    const color = options.palette.cursor;
-    const x = cursor.x;
     const width = Math.max(1, cells[x * CELL_STRIDE + 1] || 1);
     const left = x * cellW;
     const w = width * cellW;
     const t = lineThickness();
     ctx.fillStyle = color;
     ctx.strokeStyle = color;
-    if (!focused) {
+    if (!source.isFocused()) {
       // 中抜きのブロック
       ctx.lineWidth = t;
       ctx.strokeRect(left + t / 2, top + t / 2, w - t, cellH - t);
-    } else if (cursor.shape === "underline") {
+    } else if (shape === "underline") {
       ctx.fillRect(left, top + cellH - t, w, t);
-    } else if (cursor.shape === "bar") {
+    } else if (shape === "bar") {
       ctx.fillRect(left, top, t, cellH);
     }
     // フォーカスがあるブロックは drawRow で塗り済み

@@ -224,6 +224,11 @@ impl Buffer {
         }
     }
 
+    /// タブ位置が初めのまま（8 列ごと）か（画面の書き出しが使う）。
+    pub fn has_default_tabs(&self) -> bool {
+        self.tabs == default_tabs(self.cols)
+    }
+
     pub fn scrollback_len(&self) -> usize {
         self.lines.len() + self.blank_lines - self.rows
     }

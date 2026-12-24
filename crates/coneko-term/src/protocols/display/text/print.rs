@@ -10,7 +10,7 @@
 use crate::terminal::charsets::Charsets;
 use crate::terminal::last_char::LastChar;
 use crate::terminal::screen::Screen;
-use crate::terminal::shell_input::{LineMark, ShellInput};
+use crate::terminal::shell_input::ShellInput;
 use crate::vt::parser::Params;
 use crate::vt::sequence::count;
 use terminal_control_functions::ecma48::{ControlSequence, CsiKey};
@@ -69,7 +69,7 @@ pub(crate) fn print(
 pub(crate) fn put(last: &mut LastChar, shell: &ShellInput, screen: &mut Screen, c: char) {
     screen.print(c);
     last.remember(c);
-    if let Some(LineMark::Input) = shell.line_mark_for_text() {
+    if shell.is_taking_input() {
         screen.mark_input();
     }
 }

@@ -126,12 +126,7 @@ fn div_ceil(a: u64, b: u64) -> u64 {
 }
 
 /// 画像と置き方のキーから、配置（`col` は 0。あとで画面が決める）を作る。
-pub(super) fn resolve(
-    image: &Image,
-    k: &PlaceKeys,
-    placement_id: u32,
-    cell: (u32, u32),
-) -> Result<Placement, Fail> {
+pub(super) fn resolve(image: &Image, k: &PlaceKeys, cell: (u32, u32)) -> Result<Placement, Fail> {
     let (iw, ih) = (image.width, image.height);
     let known = iw > 0 && ih > 0;
     if known && (k.x >= iw || k.y >= ih) {
@@ -180,7 +175,7 @@ pub(super) fn resolve(
     let clamp = |n: u64| n.clamp(1, MAX_CELLS.into()) as u32;
     Ok(Placement {
         image_id: image.id,
-        placement_id,
+        placement_id: k.placement_id,
         col: 0,
         src_x: k.x,
         src_y: k.y,
@@ -273,8 +268,7 @@ impl Exec<'_> {
             return Err((0, ("ENOENT", "image not found")));
         };
         let k = parse_keys(keys, display).map_err(|f| (id, f))?;
-        let placement =
-            resolve(image, &k, k.placement_id, self.images.cell_size()).map_err(|f| (id, f))?;
+        let placement = resolve(image, &k, self.images.cell_size()).map_err(|f| (id, f))?;
         if k.is_virtual() {
             self.images.add_virtual(into_virtual(placement));
             return Ok((id, None));
