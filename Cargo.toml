@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/mm1995tk/coneko-term"
@@ -21,5 +21,5 @@ missing_docs = "warn"
 # 公開する crate は path の依存にも版の指定が要る。全部の crate を同じ版で出すので、[workspace.package] の版に完全一致で固定する。
 # 版は scripts/set-version.sh が [workspace.package] の version と一緒に書き換える（path = を持つ行だけ）。
 [workspace.dependencies]
-terminal-control-functions = { path = "crates/terminal-control-functions", version = "=0.7.0" }
-coneko-term = { path = "crates/coneko-term", version = "=0.7.0" }
+terminal-control-functions = { path = "crates/terminal-control-functions", version = "=0.7.1" }
+coneko-term = { path = "crates/coneko-term", version = "=0.7.1" }
