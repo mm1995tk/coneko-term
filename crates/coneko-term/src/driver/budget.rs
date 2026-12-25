@@ -181,7 +181,7 @@ fn screen_cases(d: Dims) -> Vec<Case> {
     let clear_after_blank_lines = {
         let mut unit = image(1);
         unit.extend_from_slice(&full);
-        unit.extend_from_slice(b"\x1b_Ga=p,i=1,c=1,r=10000,q=2\x1b\\x1b[3J");
+        unit.extend_from_slice(b"\x1b_Ga=p,i=1,c=1,r=10000,q=2\x1b\\\x1b[3J");
         unit
     };
     vec![
