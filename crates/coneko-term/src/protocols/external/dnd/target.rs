@@ -43,7 +43,7 @@ pub(crate) struct DropTarget {
     /// いまか、最後のドロップの番号（[`DropRequest::drop`]）。途中を捨てても、続きから数える。
     drop: u32,
     phase: Phase,
-    /// 最後に送った MIME の一覧。
+    /// いまの受け付けに最後に送った MIME の一覧。同じ一覧は送り直さない。
     announced: Vec<String>,
     /// ドロップされた MIME の一覧。プログラムに伝えた順で、呼ぶ側の一覧の中の番号（1 始まり）を付ける。
     dropped: Vec<(u32, String)>,
@@ -65,23 +65,6 @@ fn announced(mimes: &[String]) -> impl Iterator<Item = (u32, String)> + '_ {
         .filter(|(_, m)| valid_mime(m))
         .take(MAX_MIMES)
         .map(|(i, m)| (i, m.clone()))
-}
-
-/// `t=a`: 受け付けを始める（機械の ID だけを渡すパケットなら、それを覚えるだけ）。やり取りの途中には触らない。
-fn accept(acceptance: &mut DropAcceptance, meta: &Meta, payload: &[u8]) -> Output {
-    if meta.is_machine_id() {
-        // 機械の ID だけを渡すパケット。
-        acceptance.note_id(meta.id);
-        if let Some(id) = parse_machine_id(payload) {
-            acceptance.set_machine_id(id);
-        }
-        return Output::default();
-    }
-    let Ok(mimes) = parse_mimes(payload) else {
-        return Output::default();
-    };
-    acceptance.accept(mimes.clone(), meta.id);
-    Output::event(DndEvent::DropEnabled { mimes })
 }
 
 /// 受ける側の `t=R`。
@@ -125,12 +108,31 @@ impl DropTarget {
         payload: &[u8],
     ) -> Output {
         match meta.event_type() {
-            Some(EventType::AcceptDrops) => accept(acceptance, meta, payload),
+            Some(EventType::AcceptDrops) => self.accept(acceptance, meta, payload),
             Some(EventType::StopAcceptingDrops) => self.stop_accepting(acceptance),
             Some(EventType::DropMove) => self.drop_response(acceptance, meta, payload),
             Some(EventType::RequestData) => self.drop_request(acceptance, meta),
             _ => Output::default(),
         }
+    }
+
+    /// `t=a`: 受け付けを始める（機械の ID だけを渡すパケットなら、それを覚えるだけ）。ドラッグが窓の上にあれば、
+    /// 次の `t=m` で MIME の一覧を送り直す（前の受け付けに送った一覧を、受け付け直したプログラムは知らない）。
+    fn accept(&mut self, acceptance: &mut DropAcceptance, meta: &Meta, payload: &[u8]) -> Output {
+        if meta.is_machine_id() {
+            // 機械の ID だけを渡すパケット。
+            acceptance.note_id(meta.id);
+            if let Some(id) = parse_machine_id(payload) {
+                acceptance.set_machine_id(id);
+            }
+            return Output::default();
+        }
+        let Ok(mimes) = parse_mimes(payload) else {
+            return Output::default();
+        };
+        self.announced.clear();
+        acceptance.accept(mimes.clone(), meta.id);
+        Output::event(DndEvent::DropEnabled { mimes })
     }
 
     fn stop_accepting(&mut self, acceptance: &mut DropAcceptance) -> Output {

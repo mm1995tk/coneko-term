@@ -168,6 +168,30 @@ fn move_events_send_the_mime_list_only_when_it_changes() {
     );
 }
 
+/// ドラッグが窓の上にあるまま受け付け直したら（`t=a`）、次の移動で一覧を送り直す。機械の ID だけのパケットでは
+/// 送り直さない。
+#[test]
+fn accepting_again_sends_the_list_again() {
+    let mut a = H::default();
+    let mimes = s(&["text/plain"]);
+    a.send("t=a", "text/plain");
+    a.drop_move(loc(1, 1), &mimes, BOTH);
+    a.out();
+    for (meta, payload, list) in [
+        ("t=a:x=1", "1:machine", ""),
+        ("t=a", "text/uri-list", ";text/plain"),
+        ("t=a:m=1", "text/", ""),
+    ] {
+        a.send(meta, payload);
+        a.drop_move(loc(1, 1), &mimes, BOTH);
+        assert_eq!(
+            a.out(),
+            format!("\x1b]72;t=m:x=1:y=1:X=13:Y=25:o=3{list}\x1b\\"),
+            "{meta}"
+        );
+    }
+}
+
 #[test]
 fn leaving_sends_minus_one_and_the_list_is_sent_again_next_time() {
     let mut t = H::default();

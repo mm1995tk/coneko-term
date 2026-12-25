@@ -12,7 +12,8 @@
 //!   [`DndEvent::DropDisabled`] になる。受け付けている間だけ、`drop_*` のメソッドは働く。
 //! - GUI は OS のドラッグの動きを `Terminal::drop_move`・`Terminal::drop_leave`・
 //!   `Terminal::drop_drop` で渡す（位置、MIME の種類、許す操作）。`t=m` / `t=M` の
-//!   バイト列はここで仕様の形に組む。MIME の種類の一覧は、最初の移動と変わったときだけ付ける。空白（一覧の
+//!   バイト列はここで仕様の形に組む。MIME の種類の一覧は、最初の移動と、変わったときと、`t=a` で受け付け直した
+//!   あとだけ付ける。空白（一覧の
 //!   区切り）・制御文字を含む種類、長すぎる種類、数の上限を超えた分は、一覧に入れない。
 //! - プログラムの答え（`t=m:o=O`）は [`DndEvent::DropResponse`]、データの頼み（`t=r`）は
 //!   [`DndEvent::DropRequest`]（番号は、GUI が `Terminal::drop_drop` に渡した一覧の中のもの）、終わり（`t=r:o=O`）は [`DndEvent::DropFinished`] になる。
