@@ -22,7 +22,9 @@ use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
     ClipboardWriteError, Output, Reply, MAX_WRITE_BYTES,
 };
-use crate::support::{base64, work};
+use crate::support::base64::{self, Base64Decoder, Padding};
+use crate::support::blocks::{Blocks, Joining};
+use crate::support::work;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// OSC 5522 の `type` の値（[`Packet::kind`]）。
@@ -141,10 +143,30 @@ pub(super) struct Osc5522 {
 struct Pending {
     id: String,
     location: ClipboardLocation,
-    /// MIME の種類ごとの、戻す前の base64（パケットをつなげたもの）。
-    items: Vec<(String, Vec<u8>)>,
+    /// MIME の種類ごとの、届くたびに戻したデータ（足した順）。
+    items: Vec<(String, Base64Decoder<Blocks>)>,
+    /// `items` の番号を、MIME の種類の順に並べたもの（二分探索で探す）。
+    order: Vec<usize>,
     aliases: Vec<(String, Vec<String>)>,
     total: usize,
+}
+
+/// 並べた番号 `order` の中で、MIME の種類 `mime` を探す。比べるのは `order` の数の対数の回数まで。
+/// 見つかれば `Ok(何番目の項目か)`、無ければ `Err(order の中で入れる位置)`。
+fn find<'a>(
+    order: &[usize],
+    mime_of: impl Fn(usize) -> &'a str,
+    mime: &str,
+) -> Result<usize, usize> {
+    order
+        .binary_search_by(|&i| mime_of(i).cmp(mime))
+        .map(|k| order[k])
+}
+
+/// 名前 1 つを探す仕事量。比べる回数（項目の数の対数）× 名前の長さと、並べた番号を動かす数。
+fn find_work(name: &str, items: usize) -> usize {
+    let compares = (usize::BITS - items.leading_zeros()) as usize + 1;
+    work::cells(name.len().saturating_mul(compares)) + work::cells(items)
 }
 
 impl Osc5522 {
@@ -174,6 +196,7 @@ impl Osc5522 {
             id,
             location,
             items: Vec::new(),
+            order: Vec::new(),
             aliases: Vec::new(),
             total: 0,
         });
@@ -191,13 +214,7 @@ impl Osc5522 {
             if !packet.payload.is_empty() {
                 return Some(error(&p.id, ClipboardWriteError::Einval));
             }
-            return Some(match p.finish() {
-                Ok(write) => Output::Write {
-                    work: work::cells(write.items.iter().map(|i| i.data.len()).sum()),
-                    write: Box::new(write),
-                },
-                Err((id, e)) => error(&id, e),
-            });
+            return Some(p.finish());
         };
         let Some(mime) = decode_mime(mime) else {
             return Some(error(&p.id, ClipboardWriteError::Einval));
@@ -207,15 +224,22 @@ impl Osc5522 {
         if p.total / 4 * 3 > MAX_WRITE_BYTES {
             return Some(error(&p.id, ClipboardWriteError::Efbig));
         }
-        match p.items.iter_mut().find(|i| i.0 == mime) {
-            Some(item) => item.1.extend_from_slice(packet.payload),
-            None => {
+        let items = &p.items;
+        let at = find(&p.order, |i| items[i].0.as_str(), &mime);
+        let i = match at {
+            Ok(i) => i,
+            Err(pos) => {
                 if p.items.len() >= MAX_ITEMS {
                     return Some(error(&p.id, ClipboardWriteError::Efbig));
                 }
-                p.items.push((mime, packet.payload.to_vec()));
+                p.order.insert(pos, p.items.len());
+                p.items
+                    .push((mime, Base64Decoder::with_padding(Padding::Required)));
+                p.items.len() - 1
             }
-        }
+        };
+        // 分けて送られたパケットは、つなげてから戻したのと同じになる（個々の長さは 4 の倍数でなくてよい）。
+        p.items[i].1.push(packet.payload);
         self.pending = Some(p);
         None
     }
@@ -244,44 +268,171 @@ impl Osc5522 {
 }
 
 impl Pending {
-    /// 別名を広げて書き込みにする。大きすぎれば `EFBIG`。
-    fn finish(mut self) -> Result<ClipboardWrite, (String, ClipboardWriteError)> {
-        // 分けて送られたパケットは、つなげてから戻す（個々の長さは 4 の倍数でなくてよい）。
-        let mut items = Vec::new();
-        for (mime, b64) in std::mem::take(&mut self.items) {
-            let Some(data) = base64::decode(&b64) else {
-                return Err((self.id, ClipboardWriteError::Einval));
+    /// 終わりのパケット。base64 が読めなければ `EINVAL`。そうでなければ、組み立ての残り（データを 1 つにまとめる・
+    /// 別名を広げる）を [`Finishing`] にする。残りが無ければ、その場で書き込みにする。
+    fn finish(self) -> Output {
+        let mut items = Vec::with_capacity(self.items.len());
+        let mut joins = Vec::new();
+        for (i, (mime, data)) in self.items.into_iter().enumerate() {
+            let Some(blocks) = data.finish() else {
+                return error(&self.id, ClipboardWriteError::Einval);
             };
-            items.push(ClipboardItem { mime, data });
-        }
-        let mut total = self.total / 4 * 3;
-        for (target, names) in &self.aliases {
-            let Some(data) = items
-                .iter()
-                .find(|i| &i.mime == target)
-                .map(|i| i.data.clone())
-            else {
-                continue;
-            };
-            for name in names {
-                if items.iter().any(|i| &i.mime == name) {
-                    continue;
-                }
-                total += data.len();
-                if total > MAX_WRITE_BYTES || items.len() >= MAX_ITEMS {
-                    return Err((self.id, ClipboardWriteError::Efbig));
-                }
+            let joining = blocks.join();
+            if joining.is_done() {
                 items.push(ClipboardItem {
-                    mime: name.clone(),
-                    data: data.clone(),
+                    mime,
+                    data: joining.finish(),
                 });
+            } else {
+                items.push(ClipboardItem {
+                    mime,
+                    data: Vec::new(),
+                });
+                joins.push((i, joining));
             }
         }
-        Ok(ClipboardWrite {
-            id: self.id,
-            location: self.location,
-            items,
-        })
+        let mut f = Finishing {
+            write: ClipboardWrite {
+                id: self.id,
+                location: self.location,
+                items,
+            },
+            order: self.order,
+            joins,
+            aliases: self.aliases,
+            alias: 0,
+            name: None,
+            copy: None,
+            total: self.total / 4 * 3,
+        };
+        if f.joins.is_empty() && f.aliases.is_empty() {
+            return f.done();
+        }
+        f.joins.reverse();
+        Output::Finishing(Box::new(f))
+    }
+}
+
+/// 終わりのパケットのあとの、組み立ての残り。[`Finishing::step`] で 1 歩ずつ進める。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Finishing {
+    /// 組み立て中の書き込み。項目は足した順。
+    write: ClipboardWrite,
+    /// 項目の番号を、MIME の種類の順に並べたもの。
+    order: Vec<usize>,
+    /// 1 つにまとめている途中のデータ（後ろから進める）と、その項目の番号。
+    joins: Vec<(usize, Joining)>,
+    aliases: Vec<(String, Vec<String>)>,
+    /// 今の別名の番号。
+    alias: usize,
+    /// 今の別名の、別名の先の項目の番号と、次に調べる名前の番号。まだ先を探していなければ `None`。
+    name: Option<(usize, usize)>,
+    /// 写している途中の、写し元の項目の番号（写し先は最後の項目）。
+    copy: Option<usize>,
+    /// 戻したあとの大きさの合計（別名の写しを足していく）。
+    total: usize,
+}
+
+/// 別名の写しの 1 歩で写すバイト数。
+const COPY_STEP: usize = 4096;
+
+impl Finishing {
+    fn done(self) -> Output {
+        Output::Write {
+            write: Box::new(self.write),
+        }
+    }
+
+    /// 終わった組み立てを出力にする（[`Finishing::step`] が `Some` を返したあと）。
+    pub(crate) fn into_output(self, result: Result<(), ClipboardWriteError>) -> Output {
+        match result {
+            Ok(()) => self.done(),
+            Err(e) => error(&self.write.id, e),
+        }
+    }
+
+    /// 組み立ての残りを 1 歩進める: 1 つにまとめる塊 1 つ、写す [`COPY_STEP`] バイト、別名の先を探す、名前 1 つを
+    /// 調べる、のどれか 1 つ。使った仕事量と、終わったら結果（[`Finishing::into_output`] に渡す）を返す。
+    pub(crate) fn step(&mut self) -> (usize, Option<Result<(), ClipboardWriteError>>) {
+        if let Some(work) = self.join_step() {
+            return (work, None);
+        }
+        if let Some(work) = self.copy_step() {
+            return (work, None);
+        }
+        self.alias_step()
+    }
+
+    /// 分けて溜めたデータを 1 つにまとめる（塊 1 つ）。まとめるものが無ければ `None`。
+    fn join_step(&mut self) -> Option<usize> {
+        let (_, joining) = self.joins.last_mut()?;
+        let n = joining.step();
+        if joining.is_done() {
+            let (i, joining) = self.joins.pop().expect("join");
+            self.write.items[i].data = joining.finish();
+        }
+        Some(work::cells(n))
+    }
+
+    /// 別名の先のデータを、新しい名前の項目（いつも最後の項目）へ写す（[`COPY_STEP`] バイトまで）。写すものが
+    /// 無ければ `None`。
+    fn copy_step(&mut self) -> Option<usize> {
+        let src = self.copy?;
+        let last = self.write.items.len() - 1;
+        let (before, last) = self.write.items.split_at_mut(last);
+        let (from, to) = (&before[src].data, &mut last[0].data);
+        let end = (to.len() + COPY_STEP).min(from.len());
+        let n = end - to.len();
+        to.extend_from_slice(&from[to.len()..end]);
+        if end == from.len() {
+            self.copy = None;
+        }
+        Some(work::cells(n))
+    }
+
+    /// 別名を、名前 1 つずつ広げる（別名の順、名前の順）。別名が尽きたら、結果を返す。
+    fn alias_step(&mut self) -> (usize, Option<Result<(), ClipboardWriteError>>) {
+        let Some((target, names)) = self.aliases.get(self.alias) else {
+            return (1, Some(Ok(())));
+        };
+        let items = &self.write.items;
+        let count = items.len();
+        let Some((src, next)) = self.name else {
+            let w = find_work(target, count);
+            match find(&self.order, |i| items[i].mime.as_str(), target) {
+                Ok(src) => self.name = Some((src, 0)),
+                // 別名の先が無ければ、その別名ごと飛ばす
+                Err(_) => self.alias += 1,
+            }
+            return (w, None);
+        };
+        let Some(name) = names.get(next) else {
+            self.alias += 1;
+            self.name = None;
+            return (1, None);
+        };
+        let w = find_work(name, count);
+        let found = find(&self.order, |i| items[i].mime.as_str(), name);
+        self.name = Some((src, next + 1));
+        let Err(pos) = found else {
+            return (w, None);
+        };
+        let len = self.write.items[src].data.len();
+        self.total += len;
+        if self.total > MAX_WRITE_BYTES || count >= MAX_ITEMS {
+            return (w, Some(Err(ClipboardWriteError::Efbig)));
+        }
+        let mime = name.clone();
+        self.order.insert(pos, count);
+        // 写し先の容量は、写し元の長さで先に取る
+        self.write.items.push(ClipboardItem {
+            mime,
+            data: Vec::with_capacity(len),
+        });
+        if len > 0 {
+            self.copy = Some(src);
+        }
+        (w, None)
     }
 }
 
@@ -528,7 +679,15 @@ mod tests {
             else {
                 panic!("OSC 5522 のパケットとして読めない: {body:?}");
             };
-            self.out.extend(self.c.packet(&p));
+            // 組み立ての残りは、終わるまで進める
+            self.out.extend(self.c.packet(&p).map(|o| match o {
+                Output::Finishing(mut f) => loop {
+                    if let (_, Some(result)) = f.step() {
+                        break f.into_output(result);
+                    }
+                },
+                o => o,
+            }));
         }
 
         fn send(&mut self, body: &str) {

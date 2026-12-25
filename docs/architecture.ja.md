@@ -31,7 +31,7 @@ flowchart TB
       states["charsets・modes・colors・images など<br/>それぞれ 1 つの状態とその操作"]
     end
     vt["vt<br/>VT の構文"]
-    support["support<br/>base64・仕事量"]
+    support["support<br/>base64・塊・UTF-8・仕事量"]
   end
   tcf["terminal-control-functions<br/>規格の値"]
 
@@ -47,7 +47,7 @@ flowchart TB
   core -.->|どの層も使う| tcf
 ```
 
-- `support`: 端末に限らず使える道具（`base64` と、予算つきの書き込みの仕事量を数える `work`）。テストの中でも自分だけを使います。
+- `support`: 端末に限らず使える道具（`base64`、バイト列を 64 KiB の塊で溜める `blocks`、分けて届く UTF-8 を確かめる `utf8`、予算つきの書き込みの仕事量を数える `work`）。テストの中でも自分だけを使います。
 - `vt`: 端末の線の上の形（VT の構文）。`vt::parser` がバイト列を文字と制御シーケンスに分け、`vt::osc` と `vt::sequence` が OSC と CSI の共通部品です。テストの中でも `support` と自分だけを使います。
 - `terminal`: 端末の状態。純粋な計算だけのパッケージです。子のモジュールは、それぞれ 1 つの状態と、その状態への純粋な操作を持ちます。画面 `terminal::screen`（セル・カーソル・スクロールバック・代替画面、`screen::selection`・`screen::urls`。`coneko_term::screen` として公開）、`charsets`・`last_char`・`shell_input`・`modes`・`keyboard_flags`・`colors`・`images`・`pointer_shapes`・`file_transfer`・`program_status`・`drag_and_drop` です。子は `support` と自分だけを使い、ほかの子も親も使いません（テストの中でも。画面のテストは `Screen` の公開メソッドで字を書きます）。例外はありません（`images` は kitty graphics の `U=1` の仮の配置を、画面の配置の型 `screen::Placement` ではなく、自分の型 `images::VirtualPlacement` で持ちます）。親の `terminal.rs` は、子を同じ並びに持つ `State` と、その RIS を持ちます。`terminal` は `support` と自分だけを使い、`vt`・`protocols`・`driver` は使いません。`vt` と `terminal` は互いに使いません。
 - `protocols`: プロトコルごとのモジュール。何をするかで 3 つの組に分けます。`input` は呼ぶ側の入力を PTY へ送るバイト列にします（`keyboard`・`mouse`・`paste`）。`display` は画面を書き換えます（`text`・`editing`・`graphics`・`multi_cursor`・`prompt`）。`external` は画面を書き換えず外とやり取りします（`clipboard`・`notification`・`file_transfer`・`window`・`dnd`・`color`・`report`・`program_status`）。`modes` と `device`（BEL・RIS、端末そのものへの命令）は組に入れず `protocols` の直下に置きます。組はフォルダーだけで、同じ組のプロトコルどうしも使いません。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・`apply` を持ちます。`apply` は命令を `terminal` のモジュールに当て、1 つの命令がいくつかに触れるときは組み合わせます（文字集合・直前の字・シェルの入力・画面で字を書く、カーソルの保存で文字集合も保存する、モードの切り替えと保存・復元）。プロトコルは `support`・`vt`・`terminal` と自分を使い、`driver` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。通知（OSC 99）・クリップボード（OSC 52・5522）・drag and drop（OSC 72）・画像の分割送信の途中は、プロトコルの型のまま `driver` が持ちます。どれも、いくつかのシーケンスに分けて送られる命令の続きか答え待ちで、プロトコルの読み書きと切り離せないためです（drag and drop のうち、取り消すまで続くドロップの受け付けとドラッグの申し出は `terminal::drag_and_drop` に置き、`dnd` はそれと途中の状態を組み合わせます）。プロトコルのテストは、自分の `from_*`・`write_*`・`apply` を直接呼びます。
@@ -107,7 +107,7 @@ while !rest.is_empty() || term.write_pending() {
 
 1 回の呼び出しは、`budget` が 0 でも 1 歩（1 バイト、または字 1 つ）は進みます。仕事量が `budget` を超える分は 1 歩ぶんまでで、1 歩の重さは画面の大きさとスクロールバックの行数で決まります（溜めた文字列を終えるバイトは、その文字列の長さに比例します）。
 
-REP と OSC 66 は、シーケンスを読み終えたあとに字を 1 つずつ書きます。カーソルを下げる kitty graphics の配置も、行送りを画面 1 つぶんずつします。書く字か送る行が残っている間は `write_pending()` が `true` で、次のバイトを読みません（空のバイト列を渡しても続きをします）。この残りは、`write` が先に済ませ、`reset` と RIS が捨て、`resize` は残します（送る行の残りは、大きさを変えた画面で、その回数の改行として送ります）。`serialize` には入りません。区切り方を変えても、`write` で 1 度に書いたのと同じ画面になります。
+REP と OSC 66 は、シーケンスを読み終えたあとに字を 1 つずつ書きます。カーソルを下げる kitty graphics の配置も、行送りを画面 1 つぶんずつします。書く字か送る行が残っている間は `write_pending()` が `true` で、次のバイトを読みません（空のバイト列を渡しても続きをします）。この残りは、`write` が先に済ませ、`reset` と RIS が捨て、`resize` は残します（送る行の残りは、大きさを変えた画面で、その回数の改行として送ります）。scrollback の消去（ED 3、`CSI 3 J`）と RIS も、捨てる古い行を画面のセルの数ほどずつ片付けます。kitty のクリップボードの書き込み（OSC 5522）の終わりも、受けたデータを 1 つにまとめることと別名へ写すことを、塊ずつ進めます。この残りがある間も `write_pending()` は `true` で、`reset` が捨てます（途中の書き込みは知らせません）。`serialize` には入りません。区切り方を変えても、`write` で 1 度に書いたのと同じ画面になります。
 
 ## 画面の状態の書き出し（Rust の crate）
 

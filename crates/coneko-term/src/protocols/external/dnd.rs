@@ -77,12 +77,14 @@ use terminal_control_functions::kitty::dnd::{
 };
 
 pub(crate) use packet::{from_osc, Command};
-use packet::{Meta, Packet};
+use packet::{Decoded, Meta, Packet, Payload};
 pub(crate) use send::Outgoing;
 pub use source::{DragImage, DragOffer};
 // `t` の値（`Meta::event_type`）と、`t=o` の `x` の値（`Meta::offer_switch`）。
 use terminal_control_functions::kitty::dnd::{EventType, OfferSwitch};
 
+use crate::support::base64::Base64Decoder;
+use crate::support::utf8::Utf8Check;
 use crate::terminal::drag_and_drop::DragAndDrop;
 use source::DragSource;
 use source::MAX_PRESENT_BYTES;
@@ -514,11 +516,50 @@ pub enum DndEvent {
     },
 }
 
-/// 分けて送られている途中のパケット。
+/// 分けて送られている途中のパケット。データの種類（`t=p`・`t=e`・`t=k`）は届くたびに base64 を戻して溜め、
+/// ほかの種類は文字のまま溜める。
 #[derive(Debug)]
 struct Chain {
     meta: Meta,
-    payload: Vec<u8>,
+    body: ChainBody,
+}
+
+#[derive(Debug)]
+enum ChainBody {
+    /// 文字（MIME の一覧など）。
+    Text(Vec<u8>),
+    /// 戻しながら溜めるデータ（字のドラッグ画像なら、UTF-8 の確かめも進める）。
+    Data(Base64Decoder<Decoded>),
+}
+
+impl Chain {
+    /// `text`: 字のドラッグ画像なら、その画像の UTF-8 の確かめの続き。
+    fn new(meta: Meta, payload: &[u8], text: Option<Utf8Check>) -> Chain {
+        let mut body = if meta.carries_data() {
+            ChainBody::Data(packet::decoder(text))
+        } else {
+            ChainBody::Text(Vec::new())
+        };
+        body.push(payload);
+        Chain { meta, body }
+    }
+}
+
+impl ChainBody {
+    /// 溜めた長さ（データは base64 の長さ）。
+    fn len(&self) -> usize {
+        match self {
+            ChainBody::Text(t) => t.len(),
+            ChainBody::Data(d) => d.len(),
+        }
+    }
+
+    fn push(&mut self, payload: &[u8]) {
+        match self {
+            ChainBody::Text(t) => t.extend_from_slice(payload),
+            ChainBody::Data(d) => d.push(payload),
+        }
+    }
 }
 
 /// OSC 72 を 1 つ処理して起きたこと（[`apply`]）。
@@ -628,7 +669,7 @@ impl Dnd {
         }
         if let Some(chain) = &mut self.chain {
             if !meta.kind_given || meta.kind == chain.meta.kind {
-                if chain.payload.len() + payload.len() > chain_cap(&chain.meta) {
+                if chain.body.len() + payload.len() > chain_cap(&chain.meta) {
                     let carries_data = chain.meta.carries_data();
                     self.chain = None;
                     if carries_data {
@@ -637,13 +678,21 @@ impl Dnd {
                     }
                     return Output::default();
                 }
-                chain.payload.extend_from_slice(payload);
+                chain.body.push(payload);
                 if meta.more {
                     return Output::default();
                 }
-                let chain = self.chain.take().expect("chain");
+                let Chain { meta, body } = self.chain.take().expect("chain");
                 // 最後のパケットが空なら、データの終わりの印。
-                return self.process(lasting, &chain.meta, &chain.payload, payload.is_empty());
+                let ended = payload.is_empty();
+                return match body {
+                    ChainBody::Text(text) => {
+                        self.process(lasting, &meta, Payload::Raw(&text), ended)
+                    }
+                    ChainBody::Data(data) => {
+                        self.process(lasting, &meta, Payload::Decoded(data.finish()), ended)
+                    }
+                };
             }
             // 分けて送っている途中に別のパケットが来た: 仕様の違反。途中のものを捨てる。
             self.chain = None;
@@ -655,13 +704,11 @@ impl Dnd {
                 }
                 return Output::default();
             }
-            self.chain = Some(Chain {
-                meta,
-                payload: payload.to_vec(),
-            });
+            let text = self.source.image_text_check(&meta);
+            self.chain = Some(Chain::new(meta, payload, text));
             return Output::default();
         }
-        self.process(lasting, &meta, payload, payload.is_empty())
+        self.process(lasting, &meta, Payload::Raw(payload), payload.is_empty())
     }
 
     /// そろったパケットを、`t` の種類で受ける側か始める側の 1 つだけに渡す。
@@ -670,7 +717,7 @@ impl Dnd {
         &mut self,
         lasting: &mut DragAndDrop,
         meta: &Meta,
-        payload: &[u8],
+        payload: Payload<'_>,
         ended: bool,
     ) -> Output {
         match meta.event_type() {
@@ -679,7 +726,9 @@ impl Dnd {
                 | EventType::StopAcceptingDrops
                 | EventType::DropMove
                 | EventType::RequestData,
-            ) => self.target.process(&mut lasting.drops, meta, payload),
+            ) => self
+                .target
+                .process(&mut lasting.drops, meta, payload.text()),
             Some(
                 EventType::Offer
                 | EventType::PresentData

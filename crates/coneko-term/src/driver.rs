@@ -71,7 +71,7 @@
 //!     1 つの項目に持ち、その横に入出力の項目と、プロトコルのやり取りの途中を持つ（マウスの報告の記録だけは
 //!     [`Terminal`] が持つ）。端末そのものへの命令（BEL・RIS）の型と読み取りは `crate::protocols::device` にある。
 //!   - `outbox.rs`: PTY への返事とイベントの出口、返事の予算、出口と仕事量をいっしょに借りる `Sink`、機能の出力を
-//!     イベントにして出口に入れること。`pending.rs`: 書きかけ（REP・OSC 66 の字、行送り）の持ち越し。
+//!     イベントにして出口に入れること。`pending.rs`: 書きかけ（REP・OSC 66 の字、行送り、捨てる scrollback の片付け、OSC 5522 の書き込みの組み立て）の持ち越し。
 //! - 入出力の係の中だけの機能:
 //!   - `serialize.rs`（子は `attrs`・`lines`・`buffer`・`images`）: 画面の書き出し（[`Terminal::serialize`]）。
 //! - テストのときだけ: `budget.rs`（子は `before_after`・`bench`）: 予算つきの書き込みの検査（1 回の仕事量の上限・
@@ -233,7 +233,8 @@ impl Terminal {
     /// 返った数が `bytes.len()` より小さければ、残りを次の呼び出しに渡す。字をたくさん書く
     /// シーケンス（REP・OSC 66）と、行をたくさん送る画像の配置は、シーケンスの途中でも戻る。そのときは、
     /// シーケンスの最後のバイトまでを処理済みと数え、まだ書いていない字と送っていない行はターミナルが
-    /// 持つ（[`Terminal::write_pending`] が真）。次の `write_budgeted`（空のバイト列でもよい）か `write` が、新しいバイトを読む前に
+    /// 持つ（[`Terminal::write_pending`] が真）。scrollback の消去（ED 3）と RIS で捨てる古い行の片付けと、
+    /// OSC 5522 の書き込みの終わりの組み立て（溜めたデータを 1 つにまとめる・別名へ写す）も、同じように残りとして持つ。次の `write_budgeted`（空のバイト列でもよい）か `write` が、新しいバイトを読む前に
     /// 続きを書く。「返った数が `bytes.len()` で、`write_pending` が偽」が、渡した分の終わり。
     ///
     /// どう区切っても、結果は [`Terminal::write`] で 1 回で書いたときと同じ。
@@ -242,7 +243,8 @@ impl Terminal {
     }
 
     /// [`Terminal::write_budgeted`] が、シーケンスの途中で戻って、書きかけの字か送りかけの行を
-    /// 残しているか。書きかけは [`Terminal::reset`] で捨てる。[`Terminal::resize`] では残り、続きは
+    /// 残しているか（scrollback の片付けと、OSC 5522 の書き込みの組み立ての残りも含む）。書きかけは [`Terminal::reset`] で捨てる
+    /// （組み立ての途中の書き込みは知らせない）。[`Terminal::resize`] では残り、続きは
     /// 新しい大きさの画面に書く（送りかけの行は、新しい大きさの画面で IND を残りの回数する）。[`Terminal::serialize`] には入らない。
     pub fn write_pending(&self) -> bool {
         self.state.pending.is_some()

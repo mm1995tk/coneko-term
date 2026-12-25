@@ -416,3 +416,98 @@ fn reset_during_a_drag_reports_disabled() {
     t.reset();
     assert!(t.dnd().is_empty());
 }
+
+/// 字の画像（`y=0`）を始めるところまで進めた端末。
+fn building() -> H {
+    let mut t = H::default();
+    enable_offers(&mut t);
+    t.drag_gesture(loc(0, 0));
+    t.out();
+    t.send("t=o:o=1", "text/plain");
+    t
+}
+
+/// 字の画像の UTF-8 は、パケットに分けて届いても、全部をつなげたもので確かめる。字の途中で切れたままの画像と、
+/// UTF-8 でないバイトを含む画像は `EINVAL`。字でない形式は確かめない。
+#[test]
+fn text_images_split_across_packets_are_checked_as_a_whole() {
+    let first = "t=p:x=-1:y=0:X=1:Y=1";
+    // 「あ」は e3 81 82
+    // パケット（メタデータ、ペイロード）の並び
+    type Packets<'a> = &'a [(&'a str, &'a [u8])];
+    let cases: [(&str, Packets, bool); 8] = [
+        (
+            "the rest of a character in the next packet",
+            &[
+                (first, b"\xe3\x81"),
+                ("t=p:x=-1", b"\x82"),
+                ("t=P:x=-1", b""),
+            ],
+            true,
+        ),
+        (
+            "cut, then the end mark",
+            &[(first, b"\xe3\x81"), ("t=p:x=-1", b""), ("t=P:x=-1", b"")],
+            false,
+        ),
+        (
+            "cut, then the next image",
+            &[(first, b"\xe3\x81"), ("t=p:x=-2:y=100:X=1:Y=1", b"\x89PNG")],
+            false,
+        ),
+        (
+            "cut, then the start",
+            &[(first, b"\xe3\x81"), ("t=P:x=-1", b"")],
+            false,
+        ),
+        (
+            "a broken byte in the first packet",
+            &[(first, b"\xff"), ("t=p:x=-1", b"a"), ("t=P:x=-1", b"")],
+            false,
+        ),
+        (
+            "a broken byte in a later packet",
+            &[
+                (first, b"a"),
+                ("t=p:x=-1", b"\xff"),
+                ("t=p:x=-1", b"b"),
+                ("t=P:x=-1", b""),
+            ],
+            false,
+        ),
+        (
+            "the second image is cut",
+            &[
+                (first, b"a"),
+                ("t=p:x=-2:y=0:X=1:Y=1", b"\xe3"),
+                ("t=P:x=-1", b""),
+            ],
+            false,
+        ),
+        (
+            "a PNG image is not checked",
+            &[("t=p:x=-1:y=100:X=1:Y=1", b"\xff\xfe"), ("t=P:x=-1", b"")],
+            true,
+        ),
+    ];
+    for (name, packets, valid) in cases {
+        let mut t = building();
+        let mut out = String::new();
+        for (meta, payload) in packets {
+            t.send(meta, &b64(payload));
+            out.push_str(&t.out());
+        }
+        let started = t.dnd().iter().any(|e| matches!(e, DndEvent::DragStart(_)));
+        if valid {
+            assert_eq!(out, "", "{name}");
+            assert!(started, "{name}");
+        } else {
+            // 失敗のあとのパケットは、捨てたドラッグへのものなので断る
+            assert!(
+                out.starts_with("\x1b]72;t=E;EINVAL\x1b\\"),
+                "{name}: {out:?}"
+            );
+            assert!(!started, "{name}");
+        }
+    }
+}

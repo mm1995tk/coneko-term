@@ -5,7 +5,7 @@
 //! （[`crate::screen::Erase`]）に読み替えて画面に渡す。定義に無い値は何も消さない。消す範囲と操作の順序、
 //! 消す仕事量は、画面（`Screen::erase`）が決める。
 
-use crate::terminal::screen::{Erase, Screen};
+use crate::terminal::screen::{Erase, Released, Screen};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{count, write_csi};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey};
@@ -123,8 +123,8 @@ pub(crate) fn write_erase_characters(out: &mut Vec<u8>, n: u32) {
     write_csi(out, ControlSequence::Ech.key(), [u64::from(n)]);
 }
 
-/// ED・EL・ECH。定義に無い値は何もしない。
-pub(super) fn erase(screen: &mut Screen, command: Command<'_>) {
+/// ED・EL・ECH。定義に無い値は何もしない。スクロールバックを消す（ED 3）ときは、外した行を返す。
+pub(super) fn erase(screen: &mut Screen, command: Command<'_>) -> Option<Released> {
     let erase = match command.function {
         Function::InPage(range) => match range {
             InPage::ToEnd => Erase::Below,
@@ -132,17 +132,17 @@ pub(super) fn erase(screen: &mut Screen, command: Command<'_>) {
             InPage::All => Erase::Page,
             InPage::ScrollbackThenAll => Erase::PageToScrollback,
             InPage::SavedLines => Erase::Scrollback,
-            InPage::Other(_) => return,
+            InPage::Other(_) => return None,
         },
         Function::InLine(range) => match range {
             InLine::ToEnd => Erase::LineRight,
             InLine::FromStart => Erase::LineLeft,
             InLine::All => Erase::Line,
-            InLine::Other(_) => return,
+            InLine::Other(_) => return None,
         },
         Function::Characters(n) => Erase::Chars(n as usize),
     };
-    screen.erase(erase);
+    screen.erase(erase)
 }
 
 #[cfg(test)]

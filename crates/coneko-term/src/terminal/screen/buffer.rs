@@ -26,6 +26,7 @@ mod scroll;
 mod sized;
 
 pub(crate) use feed::Feed;
+pub(crate) use scroll::Released;
 
 /// 行。
 #[derive(Clone, Debug)]

@@ -6,7 +6,7 @@
 //!
 //! 命令の書き方（ED・EL・ECH の値、省略値、定義に無い値）は知らない。定義に無い値は、呼ぶ側が何も消さない。
 
-use super::Screen;
+use super::{Released, Screen};
 use crate::support::work;
 
 /// 何を消すか。
@@ -137,19 +137,20 @@ fn plan(erase: Erase, at: Cursor, size: Size) -> Plan {
 
 impl Screen {
     /// 消す。背景色は `pen` のものを使う。追加のカーソルを消すときは、消す数を仕事量に数える。
-    pub(crate) fn erase(&mut self, erase: Erase) {
+    /// スクロールバックを消す（ED 3）ときは、外した行を返す（解放は [`Screen::release_step`] で少しずつ）。
+    pub(crate) fn erase(&mut self, erase: Erase) -> Option<Released> {
         let c = self.cursor();
         let at = Cursor { x: c.x, y: c.y };
         let size = Size {
             rows: self.rows(),
             cols: self.cols(),
         };
-        self.run(&plan(erase, at, size));
+        self.run(&plan(erase, at, size))
     }
 
     /// 計画の通りに消す。`to_scrollback` を先に、`clear_placements` はその後に行う（画像もスクロールバックへ
     /// 移るため）。
-    fn run(&mut self, plan: &Plan) {
+    fn run(&mut self, plan: &Plan) -> Option<Released> {
         if plan.clear_extra_cursors {
             self.charge(work::cells(self.extra_cursors.len()));
             self.extra_cursors.clear();
@@ -160,9 +161,11 @@ impl Screen {
         if plan.clear_placements {
             self.clear_visible_placements();
         }
-        if plan.clear_scrollback {
-            self.clear_scrollback();
-        }
+        let released = if plan.clear_scrollback {
+            self.take_scrollback()
+        } else {
+            None
+        };
         for y in 0..plan.rows_before {
             self.erase_cells(y, 0, plan.cols);
         }
@@ -172,6 +175,7 @@ impl Screen {
         for y in plan.rows_after..plan.rows {
             self.erase_cells(y, 0, plan.cols);
         }
+        released
     }
 }
 

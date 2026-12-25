@@ -42,7 +42,7 @@ use last_char::LastChar;
 use modes::{Modes, SavedModes};
 use pointer_shapes::PointerShapeStack;
 use program_status::{ProgramStatusChange, Records};
-use screen::{Extent, PerScreen, Screen};
+use screen::{Extent, PerScreen, Released, Screen};
 use shell_input::ShellInput;
 
 /// 端末の状態。画面と各プロトコルの状態を、同じ並びに持つ。
@@ -103,11 +103,12 @@ impl State {
         }
     }
 
-    /// RIS と [`crate::Terminal::reset`]。初期状態へ戻し、消えたプログラムの状態の記録を返す。テーマは残す。
+    /// RIS と [`crate::Terminal::reset`]。初期状態へ戻し、消えたプログラムの状態の記録と、画面から外した前の行を返す。
+    /// テーマは残す。前の行の解放は、呼ぶ側が後に回す（[`Screen::release_step`]）。
     ///
     /// 項目を分解してから書くので、`State` に項目を足したときに、ここで扱うかを決め忘れるとコンパイルが通らない。
     #[must_use]
-    pub(crate) fn full_reset(&mut self) -> Vec<ProgramStatusChange> {
+    pub(crate) fn full_reset(&mut self) -> (Vec<ProgramStatusChange>, Released) {
         let State {
             screen,
             charsets,
@@ -125,7 +126,7 @@ impl State {
             program_status,
             drag_and_drop,
         } = self;
-        screen.reset();
+        let released = screen.reset_released();
         *charsets = Charsets::default();
         *saved_charsets = Default::default();
         shell_input.reset();
@@ -140,6 +141,6 @@ impl State {
         drag_and_drop.reset();
         let gone = program_status.clear(None);
         colours.reset();
-        gone
+        (gone, released)
     }
 }
