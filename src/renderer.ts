@@ -620,6 +620,12 @@ export function createCanvasRenderer(
       }
     }
 
+    // 行ごとに描き直すので、行の高さからはみ出す字（絵文字や、結合文字を重ねた字）は、行の中だけに描く。隣の行に
+    // はみ出したところは、この行を消しても残る
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, top, cols * cellW, cellH);
+    ctx.clip();
     ctx.globalAlpha = 1;
     ctx.fillStyle = palette.background;
     ctx.fillRect(0, top, cols * cellW, cellH);
@@ -652,6 +658,7 @@ export function createCanvasRenderer(
         drawExtraCursor(e, row.cells, colors, top);
       }
     }
+    ctx.restore();
   };
 
   /** 追加のカーソルのうち、ブロックで塗らないもの（中抜き・下線・縦棒）を描く。 */
