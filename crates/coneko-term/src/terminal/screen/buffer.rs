@@ -35,7 +35,7 @@ pub struct Line {
     pub(crate) cells: Vec<Cell>,
     pub(crate) wrapped: bool,
     /// 折り返しているとき、最後の列が、次の行の頭の全角の字が入りきらずに空いた余りか（字の列ではない）。
-    /// 折り返したときに決まる。読むのは [`Line::ends_with_leftover`] で。
+    /// 折り返したときに立て、最後の列に字を書くと下ろす。読むのは [`Line::ends_with_leftover`] で。
     leftover: bool,
     /// シェルが入力を受けている行（OSC 133 の `A`・`B` から `C`・`D` まで、つまりプロンプトと打っている途中のコマンド）。
     pub(crate) input: bool,
@@ -79,9 +79,11 @@ impl Line {
     }
 
     /// 最後のセルが、次の行の頭の全角の字が入りきらずに空いた余りか。余りは、行をつなげて読むときには無いものと
-    /// する。同じ空のセルでも、プログラムが空けた所（タブなど）は余りではない。
+    /// する。同じ空のセルでも、プログラムが空けた所（タブや、書いた字を消した所など）は余りではない。
     pub(crate) fn ends_with_leftover(&self) -> bool {
-        self.wrapped && self.leftover && self.cells.last().is_some_and(Cell::is_empty)
+        let leftover = self.wrapped && self.leftover;
+        debug_assert!(!leftover || self.cells.last().is_some_and(Cell::is_empty));
+        leftover
     }
 
     /// シェルが入力を受けている行（プロンプトと、打っている途中のコマンド）か。

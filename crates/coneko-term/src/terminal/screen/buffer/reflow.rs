@@ -254,6 +254,10 @@ impl Buffer {
             && self.lines[self.lines.len() - 1].is_blank()
         {
             self.lines.pop_back();
+            // 続きの行が無くなったので、折り返しの印を下ろす
+            if let Some(last) = self.lines.back_mut() {
+                last.wrapped = false;
+            }
         }
         // カーソルより前の並びの行の数。並びはどれもカーソルより前にある
         let blanks = self.total_lines() - self.lines.len();

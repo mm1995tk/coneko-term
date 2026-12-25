@@ -164,6 +164,25 @@ fn the_cell_left_before_a_wrapped_wide_char_is_not_text() {
     assert_eq!(text(&s, from, to), "ab日本語");
 }
 
+/// 全角の字が入りきらずに空いた余りは読まないが、そこへ字を書いてから消したら、空白として読む。幅を変えても同じ。
+#[test]
+fn a_leftover_that_was_written_and_erased_is_a_blank() {
+    for (then, want) in [
+        ("", "abc漢"),
+        ("\x1b[1;4H\x1b[X", "abc漢"),
+        ("\x1b[1;4HX\x1b[X", "abc 漢"),
+        ("\x1b[1;3Hあ\x1b[1;4H\x1b[X", "ab  漢"),
+        ("\x1b[1;4H\x1b]66;w=1;X\x07\x1b[1;4H\x1b[X", "abc 漢"),
+    ] {
+        let mut t = term(3, 4, 100, &format!("abc漢{then}"));
+        for cols in [4, 10] {
+            t.resize(3, cols);
+            let all = text(t.screen(), p(0, 0), p(total_rows(t.screen()), 0));
+            assert_eq!(all.trim_end(), want, "{then:?} at {cols} columns");
+        }
+    }
+}
+
 /// タブなどで空けたセルは、すぐ右の全角の字が次の行へ行っても、入りきらずに空いた余りと取り違えず、空白のまま残す。
 #[test]
 fn a_blank_cell_before_a_wide_char_on_the_next_line_is_kept() {

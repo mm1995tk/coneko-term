@@ -51,6 +51,7 @@ impl Buffer {
             let line = self.line_mut(y);
             line.cells[tx].width = 2;
             line.cells[tx + 1] = Cell::wide_tail(attrs);
+            line.leftover &= tx + 2 < cols;
             if !self.cursor.pending_wrap {
                 if tx + 2 >= self.cols {
                     self.cursor.x = self.cols - 1;
@@ -139,6 +140,8 @@ impl Buffer {
             line.cells[x + 1] = Cell::wide_tail(*pen);
         }
         if x + width >= self.cols {
+            // 右端に字を書いたので、折り返しの余りではなくなる
+            self.line_mut(y).leftover = false;
             self.cursor.x = self.cols - 1;
             self.cursor.pending_wrap = true;
         } else {

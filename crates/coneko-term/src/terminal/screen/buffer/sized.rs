@@ -146,6 +146,7 @@ impl Buffer {
             }
             let line = self.line_mut(y0 + r);
             line.sized = true;
+            line.leftover &= x0 + cols < line.cells.len();
             for c in 0..cols {
                 line.cells[x0 + c] = Cell {
                     content: Content::Sized {

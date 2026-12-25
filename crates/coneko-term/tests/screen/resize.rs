@@ -37,6 +37,17 @@ fn resize_releases_pending_wraps_on_alt_screen() {
     }
 }
 
+/// 全角の字は 1 列に入らず空になる。カーソルより下の空になった行を捨てたら、最後の行に、続きのつながりは残らない。
+#[test]
+fn dropping_blank_rows_after_a_reflow_cuts_the_link_to_them() {
+    let mut s = Screen::new(4, 4);
+    s.print_str("ああああ");
+    s.set_cursor(0, 0);
+    s.resize(3, 1);
+    assert!(s.row(1).is_wrapped());
+    assert!(!s.row(2).is_wrapped());
+}
+
 /// 行の数だけを変えても、折り返し待ちは残る。行の続きを捨てたら、つながりは切れる。
 #[test]
 fn resizing_rows_keeps_the_pending_wrap_and_cuts_the_dropped_continuation() {
