@@ -33,7 +33,8 @@
 //! - 対応の問い合わせ（`t=q`）には、その場で `t=q` を返す。
 //! - `i` は、`t=a` と `t=o` で渡されたものを、そのあとの送信にそのまま入れる（多重化装置のため）。
 //! - 分けて送られたペイロード（`m=1`）は、そろってから 1 つとして扱う。最初のパケットの
-//!   鍵だけを使う。別の `t` のパケットが割り込んだら、途中のものを捨てる。
+//!   鍵だけを使う。別の `t` のパケットが割り込む・読めないパケットが来る・上限を超えると、途中のものを捨てて、
+//!   残りの続き（`t` の無いパケット）を終わりまで読み飛ばす。`t` を省いた `t=a` として読まないため。
 //! - 知らない `t`・不正な鍵・不正な数は捨てる。
 //!
 //! キー・値・区切り・決まった値の定義は `terminal-control-functions` の `kitty::dnd` のものを使う。パケット 1 つの
@@ -77,7 +78,7 @@ use terminal_control_functions::kitty::dnd::{
 };
 
 pub(crate) use packet::{from_osc, Command};
-use packet::{Decoded, Meta, Packet, Payload};
+use packet::{Decoded, Meta, Packet, Payload, Unreadable};
 pub(crate) use send::Outgoing;
 pub use source::{DragImage, DragOffer};
 // `t` の値（`Meta::event_type`）と、`t=o` の `x` の値（`Meta::offer_switch`）。
@@ -516,14 +517,20 @@ pub enum DndEvent {
     },
 }
 
-/// 分けて送られている途中のパケット。データの種類（`t=p`・`t=e`・`t=k`）は届くたびに base64 を戻して溜め、
-/// ほかの種類は文字のまま溜める。
-#[derive(Debug)]
-struct Chain {
-    meta: Meta,
-    body: ChainBody,
+/// 分けて送られるパケット（`m=1`）の、つなぎの途中。
+#[derive(Debug, Default)]
+enum Chain {
+    /// 分けて送られている途中ではない。
+    #[default]
+    None,
+    /// つないでいる途中。鍵は最初のパケットのもの。
+    Joining { meta: Meta, body: ChainBody },
+    /// 途中のものを捨てた。続きを終わりまで読み飛ばす。
+    Skipping,
 }
 
+/// つないでいる途中の中身。データの種類（`t=p`・`t=e`・`t=k`）は届くたびに base64 を戻して溜め、
+/// ほかの種類は文字のまま溜める。
 #[derive(Debug)]
 enum ChainBody {
     /// 文字（MIME の一覧など）。
@@ -532,20 +539,18 @@ enum ChainBody {
     Data(Base64Decoder<Decoded>),
 }
 
-impl Chain {
-    /// `text`: 字のドラッグ画像なら、その画像の UTF-8 の確かめの続き。
-    fn new(meta: Meta, payload: &[u8], text: Option<Utf8Check>) -> Chain {
+impl ChainBody {
+    /// `meta` で始まるパケットの中身。`text`: 字のドラッグ画像なら、その画像の UTF-8 の確かめの続き。
+    fn new(meta: &Meta, payload: &[u8], text: Option<Utf8Check>) -> ChainBody {
         let mut body = if meta.carries_data() {
             ChainBody::Data(packet::decoder(text))
         } else {
             ChainBody::Text(Vec::new())
         };
         body.push(payload);
-        Chain { meta, body }
+        body
     }
-}
 
-impl ChainBody {
     /// 溜めた長さ（データは base64 の長さ）。
     fn len(&self) -> usize {
         match self {
@@ -602,7 +607,7 @@ impl Output {
 /// `Terminal::drag_offers_enabled` など）は、端末の状態を直に読む。
 #[derive(Debug, Default)]
 pub(crate) struct Dnd {
-    chain: Option<Chain>,
+    chain: Chain,
     /// ドロップを受ける側（窓の上のドラッグとドロップの途中）。
     target: DropTarget,
     /// ドラッグを始める側（身振り・溜めている申し出・始まったドラッグ）。
@@ -649,12 +654,23 @@ fn chain_cap(meta: &Meta) -> usize {
     }
 }
 
+impl Chain {
+    /// 途中のものを捨てたあとの状態。`more` が真なら、続きが来るので読み飛ばす。
+    fn skip(more: bool) -> Chain {
+        if more {
+            Chain::Skipping
+        } else {
+            Chain::None
+        }
+    }
+}
+
 impl Dnd {
     /// やり取りの途中を全部捨てる（リセット）。受け付けていた・申し出ていた（`lasting`）なら、それを知らせる
     /// イベントを返す。イベントの順は、ドロップの途中なら `DropFinished`、受け付けていたら `DropDisabled`、
     /// 申し出ていたら `DragDisabled`。続く状態は読むだけ（RIS で初期に戻すのは端末の状態。この後に戻すこと）。
     pub(crate) fn reset(&mut self, lasting: &DragAndDrop) -> Vec<DndEvent> {
-        self.chain = None;
+        self.chain = Chain::None;
         let mut events: Vec<DndEvent> = self.target.reset(&lasting.drops).collect();
         events.extend(self.source.reset(&lasting.drags));
         events
@@ -667,48 +683,65 @@ impl Dnd {
             // 問い合わせは、分けて送られている途中でもよい。
             return Output::reply(send::query_reply(meta.id));
         }
-        if let Some(chain) = &mut self.chain {
-            if !meta.kind_given || meta.kind == chain.meta.kind {
-                if chain.body.len() + payload.len() > chain_cap(&chain.meta) {
-                    let carries_data = chain.meta.carries_data();
-                    self.chain = None;
-                    if carries_data {
-                        // データを運ぶ種類（`t=p`・`t=e`・`t=k`）はすべてドラッグ側。
-                        return self.source.fail(lasting.drags.id(), DndError::Efbig);
-                    }
-                    return Output::default();
+        match std::mem::take(&mut self.chain) {
+            Chain::Joining {
+                meta: first,
+                mut body,
+            } if !meta.kind_given || meta.kind == first.kind => {
+                if body.len() + payload.len() > chain_cap(&first) {
+                    return self.too_long(lasting, &first, meta.more);
                 }
-                chain.body.push(payload);
+                body.push(payload);
                 if meta.more {
+                    self.chain = Chain::Joining { meta: first, body };
                     return Output::default();
                 }
-                let Chain { meta, body } = self.chain.take().expect("chain");
                 // 最後のパケットが空なら、データの終わりの印。
                 let ended = payload.is_empty();
                 return match body {
                     ChainBody::Text(text) => {
-                        self.process(lasting, &meta, Payload::Raw(&text), ended)
+                        self.process(lasting, &first, Payload::Raw(&text), ended)
                     }
                     ChainBody::Data(data) => {
-                        self.process(lasting, &meta, Payload::Decoded(data.finish()), ended)
+                        self.process(lasting, &first, Payload::Decoded(data.finish()), ended)
                     }
                 };
             }
+            Chain::Skipping if !meta.kind_given => {
+                self.chain = Chain::skip(meta.more);
+                return Output::default();
+            }
+            Chain::None => {}
             // 分けて送っている途中に別のパケットが来た: 仕様の違反。途中のものを捨てる。
-            self.chain = None;
+            Chain::Joining { .. } | Chain::Skipping => self.chain = Chain::Skipping,
         }
         if meta.more {
             if payload.len() > chain_cap(&meta) {
-                if meta.carries_data() {
-                    return self.source.fail(lasting.drags.id(), DndError::Efbig);
-                }
-                return Output::default();
+                return self.too_long(lasting, &meta, true);
             }
             let text = self.source.image_text_check(&meta);
-            self.chain = Some(Chain::new(meta, payload, text));
+            let body = ChainBody::new(&meta, payload, text);
+            self.chain = Chain::Joining { meta, body };
             return Output::default();
         }
         self.process(lasting, &meta, Payload::Raw(payload), payload.is_empty())
+    }
+
+    /// 上限を超えたものを捨てる。`meta` は最初のパケットの鍵、`more` は続きが来るか。
+    fn too_long(&mut self, lasting: &DragAndDrop, meta: &Meta, more: bool) -> Output {
+        self.chain = Chain::skip(more);
+        if meta.carries_data() {
+            // データを運ぶ種類（`t=p`・`t=e`・`t=k`）はすべてドラッグ側。
+            return self.source.fail(lasting.drags.id(), DndError::Efbig);
+        }
+        Output::default()
+    }
+
+    /// 読めないパケットが来た。途中のものは欠けるので捨てる。
+    fn unreadable(&mut self, packet: Unreadable) {
+        // 途中に割り込んだもの（`t` がある）なら、捨てたものの続きがまだ来る。
+        let interrupted = packet.kind_given && !matches!(self.chain, Chain::None);
+        self.chain = Chain::skip(packet.more || interrupted);
     }
 
     /// そろったパケットを、`t` の種類で受ける側か始める側の 1 つだけに渡す。
@@ -868,7 +901,12 @@ impl Dnd {
 pub(crate) fn apply(dnd: &mut Dnd, lasting: &mut DragAndDrop, command: Command<'_>) -> Output {
     match command.packet() {
         Some(packet) => dnd.packet(lasting, packet),
-        None => Output::default(),
+        None => {
+            if let Some(packet) = command.unreadable() {
+                dnd.unreadable(packet);
+            }
+            Output::default()
+        }
     }
 }
 

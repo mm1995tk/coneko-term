@@ -116,17 +116,43 @@ fn query_is_answered_in_the_middle_of_a_chunked_transfer() {
     );
 }
 
-// 分けて送られる途中に別の種類が来たら途中のものを捨てることは、共通側の組み立てが受け持つ。
+// 途中のものを捨てたら、残りの続きを終わりまで読み飛ばすことは、共通側の組み立てが受け持つ。`t` を省いた
+// `t=a` としては読まない。読み飛ばした後の `t` の無いパケットは、また `t=a` として読む。
 #[test]
-fn another_kind_interrupting_a_chunked_transfer_drops_it() {
+fn the_rest_of_a_dropped_chunked_transfer_is_ignored() {
+    let too_long = "a/b ".repeat(300 * 1024);
+    for start in [
+        // 別の種類の割り込み
+        &[("t=a:m=1", "text/pl"), ("t=A", "")][..],
+        // 読めないパケット: 最初・途中・割り込み・メタデータの外の字
+        &[("t=p:x=99999999999:m=1", "QUJD")],
+        &[("t=a:m=1", "text/pl"), ("x=99999999999:m=1", "ai")],
+        &[("t=a:m=1", "text/pl"), ("t=r:x=abc", "")],
+        &[("m=1:t=ab", "x")],
+        // 上限を超えた
+        &[("t=a:m=1", "a/b"), ("m=1", &too_long)],
+        &[("t=a:m=1", &too_long)],
+    ] {
+        let mut t = term();
+        for (meta, payload) in start {
+            send(&mut t, meta, payload);
+        }
+        send(&mut t, "m=1", "a/b ");
+        send(&mut t, "t=q", "");
+        send(&mut t, "m=0", "c/d");
+        assert!(dnd(&mut t).is_empty(), "{start:.60?}");
+        assert!(!t.drop_accepting());
+        send(&mut t, "", "text/plain");
+        assert_eq!(t.drop_accepted_mimes(), ["text/plain"], "{start:.60?}");
+    }
+    // 読めない最後のパケットで、並びは終わる
     let mut t = term();
     send(&mut t, "t=a:m=1", "text/pl");
-    send(&mut t, "t=A", "");
-    send(&mut t, "m=0", "ain");
-    // `t` の無いパケットは `t=a` の既定ではなく、続きでもないので、`t=a` として読まれる。
-    assert!(dnd(&mut t)
-        .iter()
-        .all(|e| !format!("{e:?}").contains("text/plain")));
+    send(&mut t, "m=0:x=99999999999", "ain");
+    assert!(dnd(&mut t).is_empty());
+    send(&mut t, "m=1", "a/");
+    send(&mut t, "m=0", "b");
+    assert_eq!(t.drop_accepted_mimes(), ["a/b"]);
 }
 
 // 知らない `t`・読めないパケットを捨てることは、パケットの読み取りと共通側の振り分けが受け持つ。
