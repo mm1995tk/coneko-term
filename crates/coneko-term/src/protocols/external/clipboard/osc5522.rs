@@ -33,6 +33,8 @@ pub use terminal_control_functions::kitty::clipboard::Type;
 
 /// 1 つの書き込みの MIME の種類の数の上限（別名を広げたあとの数）。
 pub(super) const MAX_ITEMS: usize = 256;
+/// 組み立て中の書き込みが持つ大きさの上限（バイト）。データの上限に、`id` と MIME の種類・別名の名前の分を足したもの。
+const MAX_PENDING_BYTES: usize = MAX_WRITE_BYTES + 1024 * 1024;
 /// 1 つの読み取りの頼みに書ける MIME の種類の数の上限。超えた頼みは捨てる。
 pub(super) const MAX_READ_MIMES: usize = 256;
 
@@ -159,7 +161,10 @@ struct Pending {
     /// `items` の番号を、MIME の種類の順に並べたもの（二分探索で探す）。
     order: Vec<usize>,
     aliases: Vec<(String, Vec<String>)>,
+    /// 溜めている base64 の長さの合計。
     total: usize,
+    /// 溜めている名前（MIME の種類と別名）の長さの合計。
+    names: usize,
 }
 
 /// 並べた番号 `order` の中で、MIME の種類 `mime` を探す。比べるのは `order` の数の対数の回数まで。
@@ -220,6 +225,7 @@ impl Osc5522 {
             order: Vec::new(),
             aliases: Vec::new(),
             total: 0,
+            names: 0,
         });
         None
     }
@@ -240,19 +246,18 @@ impl Osc5522 {
         let Some(mime) = decode_mime(mime) else {
             return Some(error(&p.id, ClipboardWriteError::Einval));
         };
-        // 大きさは、戻したあとの大きさを、つなげた base64 の長さから見積もる。
-        p.total += packet.payload.len();
-        if p.total / 4 * 3 > MAX_WRITE_BYTES {
-            return Some(error(&p.id, ClipboardWriteError::Efbig));
-        }
         let items = &p.items;
         let at = find(&p.order, |i| items[i].0.as_str(), &mime);
+        p.total += packet.payload.len();
+        if at.is_err() {
+            p.names += mime.len();
+        }
+        if p.too_big() || (at.is_err() && p.items.len() >= MAX_ITEMS) {
+            return Some(error(&p.id, ClipboardWriteError::Efbig));
+        }
         let i = match at {
             Ok(i) => i,
             Err(pos) => {
-                if p.items.len() >= MAX_ITEMS {
-                    return Some(error(&p.id, ClipboardWriteError::Efbig));
-                }
                 p.order.insert(pos, p.items.len());
                 p.items
                     .push((mime, Base64Decoder::with_padding(Padding::Required)));
@@ -279,7 +284,8 @@ impl Osc5522 {
         let (Some(target), Some(names)) = (packet.mime.and_then(decode_mime), names) else {
             return Some(error(&p.id, ClipboardWriteError::Einval));
         };
-        if p.aliases.len() >= MAX_ITEMS || names.len() > MAX_ITEMS {
+        p.names += target.len() + names.iter().map(String::len).sum::<usize>();
+        if p.too_big() || p.aliases.len() >= MAX_ITEMS || names.len() > MAX_ITEMS {
             return Some(error(&p.id, ClipboardWriteError::Efbig));
         }
         p.aliases.push((target, names));
@@ -340,9 +346,21 @@ impl Osc5522 {
 }
 
 impl Pending {
+    /// 溜めているデータの、戻したあとの大きさ。つなげた base64 の長さから見積もる。
+    fn data_bytes(&self) -> usize {
+        self.total / 4 * 3
+    }
+
+    /// データだけの大きさか、`id` と名前も入れた合計が、上限を超えたか。
+    fn too_big(&self) -> bool {
+        let data = self.data_bytes();
+        data > MAX_WRITE_BYTES || data + self.names + self.id.len() > MAX_PENDING_BYTES
+    }
+
     /// 終わりのパケット。base64 が読めなければ `EINVAL`。そうでなければ、組み立ての残り（データを 1 つにまとめる・
     /// 別名を広げる）を [`Finishing`] にする。残りが無ければ、その場で書き込みにする。
     fn finish(self) -> Output {
+        let total = self.data_bytes();
         let mut items = Vec::with_capacity(self.items.len());
         let mut joins = Vec::new();
         for (i, (mime, data)) in self.items.into_iter().enumerate() {
@@ -375,7 +393,7 @@ impl Pending {
             alias: 0,
             name: None,
             copy: None,
-            total: self.total / 4 * 3,
+            total,
         };
         if f.joins.is_empty() && f.aliases.is_empty() {
             return f.done();
@@ -1006,6 +1024,23 @@ mod tests {
         assert!(
             matches!(h.take().as_slice(), [Output::Write { write, .. }] if write.items.len() == 2)
         );
+    }
+
+    /// 大きさの合計には、MIME の種類と別名の名前も入る。データが上限ちょうどでも、ふつうの長さの名前は足せる。
+    #[test]
+    fn the_total_counts_names() {
+        for packet in [
+            |name: &str| format!("type=wdata:mime={};", b64(name)),
+            |name: &str| format!("type=walias:mime={};{}", b64("a/b"), b64(name)),
+        ] {
+            let mut h = H::default();
+            h.send("type=write");
+            h.c.pending.as_mut().unwrap().total = MAX_WRITE_BYTES.div_ceil(3) * 4 - 4;
+            h.send(&packet("c/d"));
+            assert!(h.take().is_empty());
+            h.send(&packet(&"x".repeat(1 << 20)));
+            assert_eq!(h.reply(), b"\x1b]5522;type=write:status=EFBIG\x1b\\");
+        }
     }
 
     #[test]
