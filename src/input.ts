@@ -150,10 +150,7 @@ export function compositionEnd(c: Composition): void {
  * キーが押されたとき、変換のためのキーなら `false`（呼ぶ側は何もしない）、
  * 普通のキーなら `true`。変換の途中で普通のキーが来たら、先に変換を確定する。
  */
-function compositionKeyDown(
-  c: Composition,
-  ev: Pick<KeyEventLike, "keyCode">,
-): boolean {
+function compositionKeyDown(c: Composition, ev: KeyDownLike): boolean {
   if (c.composing || c.sending) {
     // 20 は CapsLock、229 は変換中のキー
     if (ev.keyCode === 20 || ev.keyCode === 229) return false;
@@ -161,6 +158,14 @@ function compositionKeyDown(
     if (ev.keyCode === 16 || ev.keyCode === 17 || ev.keyCode === 18) {
       return false;
     }
+  }
+  if (c.composing) {
+    // Cmd（Windows キー）だけなら変換を続ける。Cmd+Tab で離れて戻ると、変換の続きができるブラウザーがある（WebKit）。
+    // ここで確定した字を送ると、戻って確定したときに同じ字をもう一度送ってしまう
+    if (ev.key === "Meta") return false;
+    // 変換中の字のキーを、本物の keyCode で知らせるブラウザーがある（macOS の Firefox で、dead key のあとの字）。
+    // 打った字は、変換の字として来る
+    if (ev.isComposing && isTextKey(ev)) return false;
   }
   // Enter などで、コマンドが走る前に、ここまでに打った字と変換の字を送る
   readNow(c);
@@ -171,6 +176,12 @@ function compositionKeyDown(
     return false;
   }
   return true;
+}
+
+/** 字を打つキーか（dead key も含む）。`key` の名前は、英字の大文字で始まる 2 字以上（`Enter`、`F1` など）。 */
+function isTextKey(ev: KeyEventLike): boolean {
+  if (ev.ctrlKey || ev.metaKey) return false;
+  return ev.key === "Dead" || !/^[A-Z][A-Za-z0-9]+$/.test(ev.key);
 }
 
 function finalizeComposition(c: Composition, waitForPropagation: boolean): void {
@@ -371,6 +382,8 @@ interface AfterDeadKey {
 /** イベントのうち、ここで触る部分。 */
 type KeyDownLike = KeyEventLike & {
   readonly type?: string;
+  readonly isComposing?: boolean;
+  readonly timeStamp?: number;
   preventDefault(): void;
   stopPropagation(): void;
   getModifierState?(key: string): boolean;
@@ -400,6 +413,11 @@ export interface KeyHandler {
   readonly pressed: Map<string, boolean>;
   /** dead key のすぐ後に押した、字を打たないキー。次の keydown まで残す。 */
   afterDeadKey: AfterDeadKey | undefined;
+  /**
+   * 変換の途中の keydown で送ったキー。macOS の Firefox は、変換を確定するキー（dead key のあとの Enter など）の
+   * keydown を、確定の前と後に 1 回ずつ、同じ `timeStamp` で出す。2 回目を送らないように、次の keydown まで残す。
+   */
+  sentInComposition: Pick<KeyDownLike, "key" | "timeStamp"> | undefined;
   /** 直近の keydown のキー（keypress・input の字を、どのキーが打ったか結びつける）。変換のキーと、macOS の Cmd を押したキーでは null */
   lastDown: string | null;
 }
@@ -419,6 +437,7 @@ export function createKeyHandler(
     altGraphDown: false,
     pressed: new Map(),
     afterDeadKey: undefined,
+    sentInComposition: undefined,
     lastDown: null,
   };
 }
@@ -441,6 +460,12 @@ function isThirdLevelShift(h: KeyHandlerHost, ev: KeyDownLike): boolean {
 
 /** `keydown`。 */
 export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
+  const sent = k.sentInComposition;
+  k.sentInComposition = undefined;
+  if (sent && !ev.isComposing && sent.key === ev.key && sent.timeStamp === ev.timeStamp) {
+    cancel(ev);
+    return false;
+  }
   sendAfterDeadKey(k);
   k.afterDeadKey = undefined;
   k.keyDownSeen = true;
@@ -514,6 +539,7 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
   }
   send();
   cancel(ev);
+  if (ev.isComposing) k.sentInComposition = { key: ev.key, timeStamp: ev.timeStamp };
   return false;
 }
 
@@ -674,6 +700,8 @@ export function keyPress(
     return false;
   }
   cancel(ev);
+  // 変換の字をまだ読んでいなければ、先に送る
+  if (!k.composition.composing) readNow(k.composition);
   k.host.send(text);
   if (after) sendAfterDeadKey(k);
   else if (k.lastDown) k.pressed.set(k.lastDown, true);
