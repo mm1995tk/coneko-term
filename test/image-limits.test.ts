@@ -939,10 +939,8 @@ test("image limits: an animation whose operations handle more pixels than the li
     ...rgba(1, 2, 2),
     anim: { info: [2, 1, 2, 40, 3], ops: [op(2), op(2), op(2)] },
   });
-  getImage(cache, 1);
-  await settle();
-  getImage(cache, 1);
-  await settle();
+  // コマをやめたあとに頼むと、根を読み解き始める
+  await until(() => getImage(cache, 1) !== undefined && usedImageBytes(cache) === 16);
   const image = getImage(cache, 1);
   assert.ok(image);
   // コマを捨てたので、根だけ（16 バイト）を持つ
