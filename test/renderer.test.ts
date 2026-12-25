@@ -714,9 +714,36 @@ test("sized text: each row draws its own slice of the block, scaled by s", async
   const fonts = fake.calls.filter((c) => c[0] === "set font").map((c) => c[1]);
   assert.ok(fonts.some((f) => String(f).startsWith("32px ")));
   // 切り抜きは行ごとの帯（幅 2 セル、高さ 1 セル）
-  const rects = fake.calls.filter((c) => c[0] === "rect");
+  const rects = fake.calls.filter((c) => c[0] === "rect" && c[3] === 18);
   assert.deepEqual(rects[0], ["rect", 0, 0, 18, 16]);
   assert.deepEqual(rects[1], ["rect", 0, 16, 18, 16]);
+  t.dispose();
+});
+
+test("each row is drawn inside its own band, so erasing it leaves nothing in the next rows", async () => {
+  const t = createTerminal({ cols: 10, rows: 3 });
+  const { fake, flush } = setup(t);
+  await write(t, "Z\u0301\u0302\u0303\r\n\u{1F600}\r\n\x1b]66;w=2;ab\x07x");
+  flush();
+  // 描くところは全部、行の帯で切り抜いた中にある
+  const bands: Call[] = [];
+  let drawn = 0;
+  let path: Call | undefined;
+  for (const c of fake.calls) {
+    if (c[0] === "save") bands.push(["none"]);
+    else if (c[0] === "restore") bands.pop();
+    else if (c[0] === "rect") path = c;
+    else if (c[0] === "clip") bands[bands.length - 1] = path!;
+    else if (c[0] === "fillText" || c[0] === "fillRect") {
+      const [, left, top, width, height] = bands[0]!;
+      assert.deepEqual([left, width, height], [0, 90, 16]);
+      const y = Number(c[0] === "fillText" ? c[3] : c[2]);
+      assert.ok(y >= Number(top) && y < Number(top) + 16);
+      if (c[0] === "fillText") drawn++;
+    }
+  }
+  assert.equal(bands.length, 0);
+  assert.equal(drawn, 4);
   t.dispose();
 });
 

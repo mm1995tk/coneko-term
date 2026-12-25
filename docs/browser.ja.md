@@ -2,6 +2,10 @@
 
 [README](../README.ja.md) · [English](browser.md)
 
+## 対応するブラウザー
+
+主に確かめているのは、[kisui-terminal](https://github.com/mm1995tk/kisui-terminal) が使う WebKit の WebView（macOS の WKWebView と、Linux の WebKitGTK）です。Chrome と Firefox は、見つかった不具合を直します。ほかのブラウザーは対象にしていません。
+
 ## 入出力をつなぐ
 
 [最初の使用例](../README.ja.md)で `await init()` を実行して作った端末を使います。次の `pty` はアプリが用意する通信経路です。`write` と `onData` は実際の通信 API に置き換えてください。
@@ -35,7 +39,7 @@ term.onCellSizeChange(() => term.fit()); // フォントを読み終えた、dev
 
 スクロールバーの幅は既定で 14 CSS ピクセルです。`createTerminal({ ... })` に `scrollbarWidth` を渡すと変えられます（例: `scrollbarWidth: 8`）。`fit()` はその幅を引きます。`scrollbarWidth: 0` ならスクロールバーを出さず、何も引きません。負の数や数でない値は 14 に戻ります。
 
-描画は Canvas 2D で、字はブラウザーのフォントで描きます（日本語は fallback で描けます）。`devicePixelRatio` が高くてもにじまず、`requestAnimationFrame` でまとめて、変わった行だけを描き直します。`viewportY()`、`scrollLines(n)`、`scrollToTop()`、`scrollToBottom()`、`scrollToLine(n)`、`onScroll` でスクロールバックを見る位置を動かせます。一番下を見ているときは新しい出力に付いていきます。`npm run build && node demo/serve.mjs` のあと `/demo/` を開くと試せます。
+描画は Canvas 2D で、字はブラウザーのフォントで描きます（日本語は fallback で描けます）。`devicePixelRatio` が高くてもにじまず、`requestAnimationFrame` でまとめて、変わった行だけを描き直します。行の高さからはみ出す字（結合文字を重ねた字など）は、行の中だけに描きます。`viewportY()`、`scrollLines(n)`、`scrollToTop()`、`scrollToBottom()`、`scrollToLine(n)`、`onScroll` でスクロールバックを見る位置を動かせます。一番下を見ているときは新しい出力に付いていきます。`npm run build && node demo/serve.mjs` のあと `/demo/` を開くと試せます。
 
 256 色の表（テーマの 16 色、6x6x6 の立方体、24 段階の灰色）は、`theme` の設定から Rust の本体が計算します。`Terminal` はプログラムが表を変えたとき（OSC 4・OSC 104 など）だけ読み直します。
 
@@ -69,7 +73,7 @@ Shift を押していれば、報告せずに選択します。報告が無効�
 
 ## キーボード・IME・貼り付け
 
-`open(host)` は、要素の中に見えない `textarea` を置きます。`focus()` はこれにフォーカスします。キー・IME の字・貼り付けは、問い合わせへの返事と同じ出口（`onData`）から出ます。キーのバイト列は、端末の本体（Rust）がいまのモードから決めるので、ネイティブのアプリでも同じバイト列になります。`keyEventFromDom(event, kind, platform)` が DOM のキーボードイベントをキー入力（`KeyEvent`）に直し、`term.encodeKey(keyEvent)` が、DECCKM と、いまの画面の kitty keyboard protocol のフラグに応じたバイト列を返します（crate の `Terminal::encode_key` と `Terminal::report_key`）。US 配列では、バイト列は xterm.js 6.0.0 と同じです。
+`open(host)` は、要素の中に見えない `textarea` を置きます。`focus()` はこれにフォーカスします（カーソルが表示範囲の外にあっても、ページはスクロールしません）。キー・IME の字・貼り付けは、問い合わせへの返事と同じ出口（`onData`）から出ます。キーのバイト列は、端末の本体（Rust）がいまのモードから決めるので、ネイティブのアプリでも同じバイト列になります。`keyEventFromDom(event, kind, platform)` が DOM のキーボードイベントをキー入力（`KeyEvent`）に直し、`term.encodeKey(keyEvent)` が、DECCKM と、いまの画面の kitty keyboard protocol のフラグに応じたバイト列を返します（crate の `Terminal::encode_key` と `Terminal::report_key`）。US 配列では、バイト列は xterm.js 6.0.0 と同じです。
 
 - Enter、Backspace、Tab、Shift+Tab、Esc、矢印（DECCKM で `CSI` と `SS3` を切り替える）、Home、End、PageUp、PageDown、Insert、Delete、F1〜F12、修飾キー付き（`CSI 1;m X`）、Ctrl+字、Alt を ESC の前置きにする。Shift+PageUp・Shift+PageDown は表示位置を動かします。
 - Ctrl・Alt を付けた字のキーは、`keyCode` ではなく、いまの配列でそのキーが打つ字で決めます。ドイツ語配列の Alt+# は `ESC #`、Alt+ü は `ESC ü`、Ctrl+ü は何も送りません。ラテン文字でない配列のキーは、US 配列で同じ位置にあるキーの字で決めます（ロシア語配列の Ctrl+с は `^C`）。Caps Lock・Num Lock は修飾キーとして報告しません。

@@ -123,7 +123,7 @@ import {
   type SelectionMark,
   type SelectionRange,
 } from "./terminal/selection.js";
-import { addInputElements, bindTextarea } from "./terminal/textarea.js";
+import { addInputElements, bindTextarea, focusTextarea } from "./terminal/textarea.js";
 import {
   changedColors,
   paletteOf,
@@ -631,7 +631,7 @@ export interface Terminal {
   /** `open` で作った要素。`open` の前は `undefined`。 */
   hostElement(): HTMLElement | undefined;
 
-  /** 見えない `textarea` にフォーカスを当てる。`open` の前は何もしない。 */
+  /** 見えない `textarea` にフォーカスを当てる（ページはスクロールしない）。`open` の前は何もしない。 */
   focus(): void;
 
   /** フォーカスを外す。`open` の前は何もしない。 */
@@ -1035,7 +1035,7 @@ export function createTerminal(options: TerminalOptions = {}): Terminal {
     pointerShape: () => pointerShape(s),
     hoveringUrl: () => hoveringUrl(s),
     hostElement: () => s.element,
-    focus: () => s.textarea?.focus(),
+    focus: () => focusTextarea(s.textarea),
     blur: () => s.textarea?.blur(),
     readPlacements: () => core(s).placements(),
     takeDirtyRows: () => takeDirtyRows(s),
@@ -1592,7 +1592,7 @@ function open(s: TerminalState, host: HTMLElement): void {
       handle: (i) => handleMouse(s, i),
       pressing: () => s.press !== undefined,
       selecting: () => s.press?.owner === "select",
-      focus: () => s.textarea?.focus(),
+      focus: () => focusTextarea(s.textarea),
       scrollLines: (n) => scrollLines(s, n),
       setHoverModifiers: (meta, shift) => setHoverModifiers(s, meta, shift),
     }),

@@ -2,6 +2,10 @@
 
 [README](../README.md) · [日本語](browser.ja.md)
 
+## Supported browsers
+
+Testing focuses on the WebKit web views that [kisui-terminal](https://github.com/mm1995tk/kisui-terminal) uses (WKWebView on macOS and WebKitGTK on Linux). On Chrome and Firefox, bugs are fixed as they are found. Other browsers are not supported.
+
 ## Connect input and output
 
 After `await init()`, use the terminal from the [quick start](../README.md). Here `pty` stands for a transport supplied by your app. Adapt `write` and `onData` to your transport’s API.
@@ -35,7 +39,7 @@ term.onCellSizeChange(() => term.fit()); // fonts loaded, devicePixelRatio chang
 
 The scrollbar is 14 CSS pixels wide by default. Pass `scrollbarWidth` to `createTerminal({ ... })` to change it (for example `scrollbarWidth: 8`); `fit()` subtracts that width. `scrollbarWidth: 0` shows no scrollbar and subtracts nothing. A negative or non-numeric value falls back to 14.
 
-Drawing uses Canvas 2D with the browser's fonts (fallback fonts work for CJK), is crisp at any `devicePixelRatio`, and is batched with `requestAnimationFrame`: only changed rows are redrawn. `viewportY()`, `scrollLines(n)`, `scrollToTop()`, `scrollToBottom()`, `scrollToLine(n)` and `onScroll` move the viewport into the scrollback; at the bottom it follows new output. Try it with `npm run build && node demo/serve.mjs` (open `/demo/`).
+Drawing uses Canvas 2D with the browser's fonts (fallback fonts work for CJK), is crisp at any `devicePixelRatio`, and is batched with `requestAnimationFrame`: only changed rows are redrawn. Characters taller than their row (such as stacked combining marks) are drawn only inside the row. `viewportY()`, `scrollLines(n)`, `scrollToTop()`, `scrollToBottom()`, `scrollToLine(n)` and `onScroll` move the viewport into the scrollback; at the bottom it follows new output. Try it with `npm run build && node demo/serve.mjs` (open `/demo/`).
 
 The 256-color palette (the 16 theme colors, the 6x6x6 cube and the 24 grays) is computed by the Rust core from the `theme` option, and `Terminal` reads it only when a program changes it (OSC 4, OSC 104 and so on).
 
@@ -69,7 +73,7 @@ The ends of a dragged range fall between characters, by which half of a characte
 
 ## Keyboard, IME and paste
 
-`open(host)` puts a hidden `textarea` in the element; `focus()` focuses it. Keys, IME text and pastes go out through `onData`, the same outlet as the replies. The terminal core (Rust) chooses the bytes for a key from its current modes, so a native application sends the same bytes: `keyEventFromDom(event, kind, platform)` turns a DOM keyboard event into a `KeyEvent`, and `term.encodeKey(keyEvent)` returns the bytes for DECCKM and the kitty keyboard flags of the current screen (`Terminal::encode_key` and `Terminal::report_key` in the crate). On a US layout the bytes are the same as xterm.js 6.0.0:
+`open(host)` puts a hidden `textarea` in the element; `focus()` focuses it, without scrolling the page even when the cursor is out of view. Keys, IME text and pastes go out through `onData`, the same outlet as the replies. The terminal core (Rust) chooses the bytes for a key from its current modes, so a native application sends the same bytes: `keyEventFromDom(event, kind, platform)` turns a DOM keyboard event into a `KeyEvent`, and `term.encodeKey(keyEvent)` returns the bytes for DECCKM and the kitty keyboard flags of the current screen (`Terminal::encode_key` and `Terminal::report_key` in the crate). On a US layout the bytes are the same as xterm.js 6.0.0:
 
 - Enter, Backspace, Tab, Shift+Tab, Esc, arrows (`CSI` or `SS3` by DECCKM), Home, End, PageUp, PageDown, Insert, Delete, F1 to F12, modifiers (`CSI 1;m X`), Ctrl+letter, Alt as an ESC prefix. Shift+PageUp and Shift+PageDown scroll the viewport.
 - Ctrl and Alt with a character key follow the character the key types on the current layout, not `keyCode`: Alt+# on a German layout is `ESC #`, Alt+ü is `ESC ü`, and Ctrl+ü sends nothing. Keys of non-Latin layouts use the US-layout key at the same position (Ctrl+с on a Russian layout is `^C`). Caps Lock and Num Lock are not reported as modifiers.

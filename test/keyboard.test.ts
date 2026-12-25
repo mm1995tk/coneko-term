@@ -23,6 +23,7 @@ import {
   keyUp,
   nudgeTextarea,
   placeCompositionElements,
+  leaveComposition,
   resetKeys,
   type CompositionAnchor,
 } from "../dist/input.js";
@@ -1455,14 +1456,95 @@ test("Cmd を押したキーのあとの変換も、確定した字だけを送�
   }
 });
 
-test("変換の途中で Cmd を押しても、変換中の字は消さない", async () => {
+// Cmd+Tab で離れて戻ると、変換の続きができるブラウザーがある（WebKit）。離れるときに確定するブラウザーもある
+test("変換の途中で Cmd を押しても、変換を続け、確定した字を 1 回だけ送る", async () => {
+  for (const [keyCode, blurEnds] of [[91, false], [224, true]] as const) {
+    const h = await makeHandler({ isMac: true });
+    const log: string[] = [];
+    compositionStart(h.composition);
+    h.textarea.value = "ねこ";
+    compositionUpdate(h.composition, "ねこ");
+    h.run();
+    keyDown(h.handler, domEvent(keyCode, { key: "Meta", code: "MetaLeft", metaKey: true }));
+    assert.deepEqual(h.sent, []);
+    assert.equal(h.textarea.value, "ねこ");
+    if (blurEnds) compositionEnd(h.composition);
+    resetKeys(h.handler);
+    leaveComposition(h.composition, () => log.push(h.sent.join()));
+    h.run();
+    assert.deepEqual(log, [blurEnds ? "ねこ" : ""]);
+    if (!blurEnds) {
+      h.textarea.value = "ねこと犬";
+      compositionUpdate(h.composition, "ねこと犬");
+      compositionEnd(h.composition);
+      keyDown(h.handler, domEvent(229, { key: "Enter", code: "Enter" }));
+      h.run();
+    }
+    keyDown(h.handler, domEvent(13, ENTER));
+    assert.deepEqual(h.sent, [blurEnds ? "ねこ" : "ねこと犬", "\r"]);
+  }
+});
+
+test("KeyHandler: a key that ends a dead key composition is sent once in Firefox on macOS", async () => {
+  // 確定するキーの keydown が、確定の前（isComposing）と後に、同じ timeStamp で来る
+  const key = (e: KeyEventLike, isComposing: boolean, timeStamp: number) => ({
+    ...domEvent(e.keyCode, e),
+    isComposing,
+    timeStamp,
+  });
+  const start = async () => {
+    const h = await makeHandler({ isMac: true });
+    keyDown(h.handler, domEvent(69, { key: "Dead", code: "KeyE", altKey: true }));
+    compositionStart(h.composition);
+    h.textarea.value = "´";
+    compositionUpdate(h.composition, "´");
+    h.run();
+    return h;
+  };
+  for (const [e, want] of [[ENTER, "\r"], [ESCAPE, ESC], [BACKSPACE, "\x7f"]] as const) {
+    const h = await start();
+    keyDown(h.handler, key(e, true, 100));
+    compositionEnd(h.composition);
+    const again = key(e, false, 100);
+    keyDown(h.handler, again);
+    assert.equal(again.prevented, true);
+    h.run();
+    keyUp(h.handler, domEvent(e.keyCode, e));
+    assert.deepEqual(h.sent, ["´", want]);
+    // 続けて押した同じキーは送る
+    keyDown(h.handler, key(e, false, 200));
+    assert.deepEqual(h.sent, ["´", want, want]);
+  }
+  // Ctrl+C の keydown は、確定の前の 1 回だけ
+  const c = await start();
+  keyDown(c.handler, key(letter("c", { ctrlKey: true }), true, 100));
+  compositionEnd(c.composition);
+  c.run();
+  assert.deepEqual(c.sent, ["´", "\x03"]);
+  // 組み合わせた字は、変換の字として来る
+  for (const [name, text] of [["é", "é"], ["´x", "´x"], ["x", "´x"]] as const) {
+    const h = await start();
+    const e = key(domEvent(69, { key: name, code: "KeyE" }), true, 100);
+    keyDown(h.handler, e);
+    assert.equal(e.prevented, false);
+    h.textarea.value = text;
+    compositionUpdate(h.composition, text);
+    compositionEnd(h.composition);
+    keyDown(h.handler, domEvent(13, ENTER));
+    h.run();
+    assert.deepEqual(h.sent, [text, "\r"]);
+  }
+});
+
+test("KeyHandler.keyPress sends the text confirmed just before it first", async () => {
   const h = await makeHandler({ isMac: true });
   compositionStart(h.composition);
-  h.textarea.value = "かな";
-  compositionUpdate(h.composition, "かな");
+  h.textarea.value = "´";
+  compositionUpdate(h.composition, "´");
+  compositionEnd(h.composition);
+  keyPress(h.handler, { ...domEvent(120, { key: "x", code: "KeyX" }), charCode: 120 });
   h.run();
-  keyDown(h.handler, domEvent(91, { key: "Meta", code: "MetaLeft", metaKey: true }));
-  assert.deepEqual(h.sent, ["かな"]);
+  assert.deepEqual(h.sent, ["´", "x"]);
 });
 
 test("IME が有効なまま打った数字を読む前に Cmd を押しても、その字を送る", async () => {
