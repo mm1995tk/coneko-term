@@ -349,3 +349,4 @@ The rest are fixes. Your code needs no change:
 - A tab after the last column is written does nothing, and the next character goes to the next row, as in xterm.
 - Changing the number of columns on the alternate screen releases the pending wrap of the cursor and of the saved cursor (DECSC).
 - A saved screen (`Terminal::serialize()`) also restores the background color of wrapped rows, the link between the scrollback and the screen in a wrapped line, the pending wrap after OSC 66 text, the keyboard flags of the alternate screen, and characters that end in ZWJ.
+- After text that ends exactly at the right edge, the commands that erase to the right (EL and DECSEL 0, ED and DECSED 0) no longer erase the last character, as in xterm.js and kitty. The last character of a line is no longer missing in the output of `grep --color`. ED and DECSED 0 still erase the rows below.

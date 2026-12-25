@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn cursor_waiting_to_wrap_on_an_erased_cell() {
         let mut t = term();
-        w(&mut t, &format!("{}\x1b[K", "a".repeat(COLS)));
+        w(&mut t, &format!("{}\x1b[X", "a".repeat(COLS)));
         assert!(t.screen().cursor().pending_wrap);
         let mut b = replay(&t, 5000);
         let mut a = t;

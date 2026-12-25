@@ -54,6 +54,38 @@ fn el_modes() {
     assert_eq!(text(&t, 0), "AAAAA");
 }
 
+/// 行末まで書いて折り返しを待っているとき、右を消す EL・ED・DECSEL・DECSED の 0 は、書いたばかりの字を消さず、
+/// 折り返し待ちのままにする。ED・DECSED は下の行を消す。ほかの範囲と ECH は、右端の桁を含む。
+#[test]
+fn erasing_to_the_right_at_the_pending_wrap_keeps_the_row() {
+    let after = |cols: usize, first: &str, seq: &str| {
+        let mut t = term(3, cols);
+        w(&mut t, &format!("\x1b[3;1Hz\x1b[1;1H{first}\x1b[44m{seq}"));
+        assert!(t.screen().cursor().pending_wrap, "{seq:?}");
+        w(&mut t, "\x1b[mX");
+        assert!(t.screen().row(0).is_wrapped(), "{seq:?}");
+        lines(&t)
+    };
+    for seq in ["\x1b[K", "\x1b[?K"] {
+        assert_eq!(after(5, "abcde", seq), ["abcde", "X", "z"]);
+        assert_eq!(after(5, "abc\u{3042}", seq), ["abc\u{3042}", "X", "z"]);
+        assert_eq!(after(1, "a", seq), ["a", "X", "z"]);
+    }
+    for seq in ["\x1b[J", "\x1b[?J"] {
+        assert_eq!(after(5, "abcde", seq), ["abcde", "X", ""]);
+        assert_eq!(after(1, "a", seq), ["a", "X", ""]);
+    }
+    assert_eq!(after(5, "abcde", "\x1b[X"), ["abcd", "X", "z"]);
+    assert_eq!(after(5, "abcde", "\x1b[1K"), ["", "X", "z"]);
+    assert_eq!(after(5, "abcde", "\x1b[2K"), ["", "X", "z"]);
+    assert_eq!(after(5, "abcde", "\x1b[1J"), ["", "X", "z"]);
+    // 上の行から続いた行で待っていても、つながりは切れない
+    let mut t = term(3, 5);
+    w(&mut t, "abcdefghij\x1b[J");
+    assert_eq!(lines(&t), ["abcde", "fghij", ""]);
+    assert!(t.screen().row(0).is_wrapped());
+}
+
 /// 定義に無い値（ED・DECSED の 4、EL の 3・22、DECSED の 22）は、画面もスクロールバックも変えない。
 #[test]
 fn erase_with_unknown_values_changes_nothing() {

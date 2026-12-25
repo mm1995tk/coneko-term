@@ -1,6 +1,6 @@
 //! 行と画面の消去（[`Screen::erase`]）: 何を消すか（[`Erase`]）から、消す範囲と操作の順序を決めて、その通りに消す。
 //!
-//! 何を消すかを決める計算（[`plan`]）は、カーソルの位置と画面の大きさだけを見る純粋な関数で、画面を借りない。
+//! 何を消すかを決める計算（[`plan`]）は、カーソルの位置（と折り返し待ちか）と画面の大きさだけを見る純粋な関数で、画面を借りない。
 //! 決まった計画（[`Plan`]）の通りに画面を変える所（`Screen::run`）は、範囲を決めない。
 //! 消す仕事量（カーソル・背景色・画像配置・追加カーソル）は、計画の中身から決まる。
 //!
@@ -12,13 +12,13 @@ use crate::support::work;
 /// 何を消すか。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Erase {
-    /// カーソルの位置から行の終わりまで（カーソルの位置を含む）。
+    /// カーソルの位置から行の終わりまで（カーソルの位置を含む。折り返し待ちなら、行に消すものは無い）。
     LineRight,
     /// 行の始めからカーソルの位置まで（カーソルの位置を含む）。
     LineLeft,
     /// カーソルの行全体。
     Line,
-    /// カーソルの位置から画面の終わりまで。
+    /// カーソルの位置から画面の終わりまで（カーソルの行は [`Erase::LineRight`] と同じ）。
     Below,
     /// 画面の始めからカーソルの位置まで（カーソルの位置を含む）。
     Above,
@@ -68,6 +68,20 @@ struct Plan {
 struct Cursor {
     x: usize,
     y: usize,
+    /// 行末まで書いて、次の字で折り返す状態。
+    pending_wrap: bool,
+}
+
+impl Cursor {
+    /// 次の字を書く桁。ここから右を消す。折り返し待ちなら最後の桁の右なので、行に消すものは無く、
+    /// 書いたばかりの字が残る（xterm.js・kitty と同じ）。
+    fn right_from(self, size: Size) -> usize {
+        if self.pending_wrap {
+            size.cols
+        } else {
+            self.x
+        }
+    }
 }
 
 /// 画面の大きさ。
@@ -98,14 +112,14 @@ fn in_line(at: Cursor, x0: usize, x1: usize, size: Size) -> Plan {
 fn plan(erase: Erase, at: Cursor, size: Size) -> Plan {
     let base = nothing(size);
     match erase {
-        Erase::LineRight => in_line(at, at.x, size.cols, size),
+        Erase::LineRight => in_line(at, at.right_from(size), size.cols, size),
         Erase::LineLeft => in_line(at, 0, at.x + 1, size),
         Erase::Line => in_line(at, 0, size.cols, size),
         Erase::Chars(n) => in_line(at, at.x, at.x.saturating_add(n), size),
         Erase::Below => Plan {
             span: Some(Span {
                 y: at.y,
-                x0: at.x,
+                x0: at.right_from(size),
                 x1: size.cols,
             }),
             rows_after: at.y + 1,
@@ -141,7 +155,11 @@ impl Screen {
     /// `selective` なら、消去から守る印（[`super::AttrFlags::PROTECTED`]）の付いた字を残す。
     pub(crate) fn erase(&mut self, erase: Erase, selective: bool) -> Option<Released> {
         let c = self.cursor();
-        let at = Cursor { x: c.x, y: c.y };
+        let at = Cursor {
+            x: c.x,
+            y: c.y,
+            pending_wrap: c.pending_wrap,
+        };
         let size = Size {
             rows: self.rows(),
             cols: self.cols(),
@@ -208,7 +226,11 @@ mod tests {
     use super::*;
 
     const SIZE: Size = Size { rows: 5, cols: 10 };
-    const AT: Cursor = Cursor { x: 3, y: 2 };
+    const AT: Cursor = Cursor {
+        x: 3,
+        y: 2,
+        pending_wrap: false,
+    };
 
     fn span(y: usize, x0: usize, x1: usize) -> Option<Span> {
         Some(Span { y, x0, x1 })
@@ -261,8 +283,24 @@ mod tests {
 
     #[test]
     fn page_to_end_on_the_last_row_has_no_rows_after() {
-        let p = plan(Erase::Below, Cursor { x: 0, y: 4 }, SIZE);
-        assert_eq!(p.rows_after, 5);
+        let at = Cursor { x: 0, y: 4, ..AT };
+        assert_eq!(plan(Erase::Below, at, SIZE).rows_after, 5);
+    }
+
+    /// 折り返し待ちなら、右を消す範囲は最後の桁の右から（空）。ほかの範囲は、最後の桁にあるときと同じ。
+    #[test]
+    fn the_pending_wrap_moves_only_the_start_of_the_ranges_to_the_right() {
+        let last = Cursor { x: 9, ..AT };
+        let pending = Cursor {
+            pending_wrap: true,
+            ..last
+        };
+        assert_eq!(plan(Erase::LineRight, pending, SIZE).span, span(2, 10, 10));
+        let below = plan(Erase::Below, pending, SIZE);
+        assert_eq!((below.span, below.rows_after), (span(2, 10, 10), 3));
+        for erase in [Erase::LineLeft, Erase::Line, Erase::Above, Erase::Chars(1)] {
+            assert_eq!(plan(erase, pending, SIZE), plan(erase, last, SIZE));
+        }
     }
 
     #[test]
