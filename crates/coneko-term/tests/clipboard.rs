@@ -66,6 +66,47 @@ fn osc5522_write_is_answered_with_its_id() {
     );
 }
 
+/// 分けて届いた大きいデータは、組み立ての残りを持ち越してからイベントになる。予算つきの書き込みはそのイベントで
+/// 戻るので、答えは続く問い合わせ（DA1）の返事より先に、1 度だけ出る。組み立ての途中でリセットしたら、答えは出ない。
+#[test]
+fn a_large_osc5522_write_is_answered_before_the_next_query() {
+    let data = vec![b'x'; 150 * 1024];
+    let mut write = "\x1b]5522;type=write:id=w\x1b\\".to_string();
+    for part in BASE64.encode(&data).as_bytes().chunks(30_001) {
+        let (mime, part) = (b64("text/plain"), std::str::from_utf8(part).unwrap());
+        write += &format!("\x1b]5522;type=wdata:mime={mime};{part}\x1b\\");
+    }
+    write += "\x1b]5522;type=wdata\x07";
+    let input = format!("{write}\x1b[c");
+
+    let mut t = term();
+    assert_eq!(t.write_budgeted(input.as_bytes(), u64::MAX), write.len());
+    let ev = t.take_events();
+    let [Event::ClipboardWrite(w)] = ev.as_slice() else {
+        panic!("expected one write, got {} events", ev.len());
+    };
+    assert!(w.items == [text(&data)]);
+    assert!(!t.write_pending());
+    t.clipboard_write_reply("w", Ok(()));
+    t.write(b"\x1b[c");
+    t.clipboard_write_reply("w", Ok(()));
+    assert_eq!(
+        t.take_output(),
+        b"\x1b]5522;type=write:status=DONE:id=w\x1b\\\x1b[?1;2c"
+    );
+
+    let mut read = 0;
+    while !t.write_pending() {
+        read += t.write_budgeted(&input.as_bytes()[read..], 0);
+    }
+    assert_eq!(read, write.len());
+    t.reset();
+    t.clipboard_write_reply("w", Ok(()));
+    t.write(b"\x1b[c");
+    assert!(t.take_events().is_empty());
+    assert_eq!(t.take_output(), b"\x1b[?1;2c");
+}
+
 /// 不正な書き込みへの端末自身の返事が、イベントを出さずに PTY への出力に届くこと（返事の出口を通す）。
 #[test]
 fn invalid_osc5522_write_is_answered_by_the_terminal() {
