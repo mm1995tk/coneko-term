@@ -1,27 +1,21 @@
-//! 行と折り返し・複数のセルにまたがる字: 行のセルを書き、折り返しでつながる行を行の頭へ行かずに続けて書く。
+//! 行と折り返し: 行を上から順に書き、折り返しでつながる行は、行の頭へ行かずに続けて書く。
+//!
+//! 折り返しは、行の右端から次の行へ字を書いて作る。次の行の最初の字がそのまま折り返すとき
+//! （[`first_character_wraps`]）のほかは、折り返すためだけの字（[`Filler`]）を書いて消す。
 
-use super::Out;
+use super::cells::{
+    background, block, ends_with_joiner, is_block_below, is_plain_blank, prints_as_one_cell,
+    starts_wide, widens,
+};
+use super::{Out, Target};
 use crate::protocols::display::editing::{erase, lines};
-use crate::protocols::display::text::text_sizing::{
-    self, HorizontalAlignment, SizedText, VerticalAlignment,
-};
-use crate::terminal::screen::{
-    Align, Attrs, Buffer, Cell, Color, Content, Line, SizedBlock, MAX_CLUSTER_CHARS,
-};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use crate::terminal::screen::{Attrs, Cell, Color, Content, Line};
 
 impl Out {
-    /// 行を上から順に書く。`absolute` が真なら各行の頭へ CUP で行く（見えている画面）。
-    /// 偽なら CR LF でつなぐ（最初の行は、カーソルがいるところから。画面は `rows` 行）。
-    /// 行に付いた画像の配置も置く。`below` は、続きをあとで書くときの、最後の行の次の行。最後の行がそこへ折り返して
-    /// いれば、空のままの行へ折り返しておき、真を返す。
-    pub(super) fn rows(
-        &mut self,
-        lines: &[&Line],
-        below: Option<&Line>,
-        rows: usize,
-        absolute: bool,
-    ) -> bool {
+    /// 行を上から順に書く。[`Target::Scrollback`] の最初の行は、カーソルがいるところから書く。行に付いた画像の配置も
+    /// 置く。`below` は、続きをあとで書くときの、最後の行の次の行。最後の行がそこへ折り返していれば、空のままの行へ
+    /// 折り返しておき、真を返す。
+    pub(super) fn rows(&mut self, lines: &[&Line], below: Option<&Line>, target: Target) -> bool {
         // 前の行から折り返して書く行か。
         let mut linked = false;
         // 前の行を書き終えて、折り返しを待っているか。
@@ -30,138 +24,84 @@ impl Out {
         let mut start = 0;
         for (i, line) in lines.iter().enumerate() {
             if linked {
-                self.input_state(line.is_input());
-                self.wrap_into(lines[i - 1], line, waiting, absolute, rows);
+                self.continue_line(lines[i - 1], line, waiting, target);
             } else {
                 start = i;
-                if absolute {
-                    self.cup(0, i);
-                } else if i > 0 {
-                    self.set_pen(Attrs::default());
-                    lines::write_line_break(&mut self.buf);
-                }
-                // 行の頭から始まるプロンプトの印は、入力の状態も決める
-                let unmarked = needs_input_mark(line);
-                if line.prompt != Some(0) || unmarked {
-                    self.input_state(line.is_input());
-                }
-                if let Some(x) = landing(line, absolute).filter(|_| unmarked) {
-                    self.write_and_erase(' ', line, x);
-                }
+                self.start_line(i, line, target);
             }
-            waiting = self.row(line, absolute);
-            linked = line.is_wrapped()
-                && lines
-                    .get(i + 1)
-                    .copied()
-                    .or(below)
-                    .and_then(|next| landing(next, absolute))
-                    // 全角の字は、そこから 2 列なければ、さらに次の行へ折り返す
-                    .is_some_and(|x| !line.ends_with_leftover() || x + 1 < line.cells().len());
+            waiting = self.row(line, target);
+            let next = lines.get(i + 1).copied().or(below);
+            linked = next.is_some_and(|next| can_wrap(line, next, target));
             if !(linked && joins_wrapped(line)) && self.joiners(line) {
                 waiting = false;
             }
             if !linked || i + 1 == lines.len() {
                 // カーソルが動き、折り返し待ちが消えるので、つながりを書き終えてから置く。
-                self.line_placements(lines, start, i, absolute, rows);
+                self.line_placements(lines, start, i, target);
                 waiting = false;
             }
         }
         if let (true, Some(above), Some(below)) = (linked, lines.last(), below) {
-            self.wrap_out_of(above, below, waiting, absolute, rows);
+            self.wrap_with_filler(above, below, waiting, target);
         }
         linked
     }
 
-    /// 書き終えた行 `line` の、末尾が ZWJ の字を書き直す。行の字を書き終えてからなので、次の字はつながらない。右から順に
-    /// 書くので、書き直す字が左の字につながることもない。カーソルは行にいること。書き直したものがあったかを返す。
-    fn joiners(&mut self, line: &Line) -> bool {
-        let cells = line.cells();
-        let mut any = false;
-        for x in (0..cells.len()).rev() {
-            if ends_with_joiner(&cells[x], x + 1 == cells.len()) {
-                self.cha(x);
-                self.joiner_text(&cells[x]);
-                any = true;
-            }
+    /// 前の行から続かない行 `line`（`i` 行目）の頭へ行き、行に付く入力の行の印を付ける。
+    fn start_line(&mut self, i: usize, line: &Line, target: Target) {
+        if target == Target::Screen {
+            self.cup(0, i);
+        } else if i > 0 {
+            self.set_pen(Attrs::default());
+            lines::write_line_break(&mut self.buf);
         }
-        any
+        // 行の頭から始まるプロンプトの印は、入力の状態も決める
+        let unmarked = needs_input_mark(line);
+        if line.prompt != Some(0) || unmarked {
+            self.input_state(line.is_input());
+        }
+        if let Some(x) = landing(line, target).filter(|_| unmarked) {
+            self.write_and_erase(' ', line, x);
+        }
     }
 
     /// 書き終えた行 `above` の右端から折り返して、行 `line` の頭へ行く。`waiting` は、右端で折り返しを待っているか。
-    /// 行の最初の字がそのまま折り返すなら、何も書かない。
-    fn wrap_into(&mut self, above: &Line, line: &Line, waiting: bool, absolute: bool, rows: usize) {
-        let leftover = above.ends_with_leftover();
-        if leftover {
+    /// 行の最初の字がそのまま折り返すなら、折り返すためだけの字は書かない。
+    fn continue_line(&mut self, above: &Line, line: &Line, waiting: bool, target: Target) {
+        self.input_state(line.is_input());
+        if above.ends_with_leftover() {
             // 右端に入りきらない全角の字は、右端へ書くと折り返す
             self.cha(above.cells().len() - 1);
         }
-        let first = &line.cells()[0];
-        let wraps = match &first.content {
-            Content::Char(_) | Content::Cluster(_) if leftover => {
-                first.is_wide() && starts_wide(first) && prints_as_one_cell(first, false)
-            }
-            Content::Char(_) | Content::Cluster(_) => waiting && !widens(first),
-            Content::Sized { block, dy: 0, .. } => waiting && (block.scale == 1 || absolute),
-            _ => false,
-        };
-        // 画面の外へ送りながら書くときは、折り返した先の行が、そのときの背景色で作られる
-        let colourless = absolute || first.attrs.bg == Color::Default;
-        if !wraps
-            || !colourless
-            || line.prompt == Some(0)
-            || needs_input_mark(line)
-            || needs_finish(above)
-        {
-            self.wrap_out_of(above, line, waiting, absolute, rows);
+        if !first_character_wraps(above, line, waiting, target) {
+            self.wrap_with_filler(above, line, waiting, target);
         }
     }
 
     /// 書き終えた行 `above` の右端から折り返して、行 `line` の頭へ行く。折り返すためだけの字を書いて消すので、
     /// `line` の字は書かない。`line` が入力の行なら、その印は付ける。
-    fn wrap_out_of(
-        &mut self,
-        above: &Line,
-        line: &Line,
-        waiting: bool,
-        absolute: bool,
-        rows: usize,
-    ) {
-        let cells = line.cells();
-        let edge = cells.len() - 1;
-        let x = landing(line, absolute).unwrap_or(0);
+    fn wrap_with_filler(&mut self, above: &Line, line: &Line, waiting: bool, target: Target) {
+        let edge = line.cells().len() - 1;
         self.input_state(line.is_input());
         self.set_pen(Attrs::default());
-        if above.ends_with_leftover() {
+        let filler = filler(above, line, target);
+        if filler != Filler::OneColumn {
             self.cha(edge);
-            self.char(WIDE_BLANK);
-        } else if is_block_below(&above.cells()[edge], absolute) {
-            // 大きな字の下の行の右端へ書いた字は、そこを飛び越えて折り返す
-            self.cha(edge);
-            self.sized(&block(" ", 1, 1));
-        } else if x < edge && !is_block_below(&cells[x + 1], absolute) {
-            // 2 列の字は、右端の字を変えずに、右端から折り返す
-            self.cha(edge);
-            self.sized(&block(" ", 2, 1));
-        } else {
-            // 折り返した先に 1 列しか無い。OSC 66 の字は、右端の字の末尾の ZWJ とつながらない
-            if !waiting {
-                self.rewrite_edge(above, ' ', Out::cha);
-                self.input_state(line.is_input());
-                self.set_pen(Attrs::default());
-            }
-            self.sized(&block(" ", 1, 1));
+        } else if !waiting {
+            self.rewrite_edge(above, ' ', Out::cha);
+            self.input_state(line.is_input());
+            self.set_pen(Attrs::default());
         }
+        match filler {
+            Filler::WideBlank => self.char('\u{3000}'),
+            Filler::TwoColumns => self.sized(&block(" ", 2, 1)),
+            Filler::PastBlock | Filler::OneColumn => self.sized(&block(" ", 1, 1)),
+        }
+        let x = landing(line, target).unwrap_or(0);
         self.cha(x);
         self.erase(1, line);
         if needs_finish(above) {
-            self.input_state(above.is_input());
-            self.on_row(0, 1, false, rows, |out| {
-                out.joiners(above);
-                out.cha(edge);
-                out.set_pen(background(&above.cells()[edge]));
-                out.erase(1, above);
-            });
+            self.finish_wrapped(above, target);
             self.input_state(line.is_input());
         }
         if needs_input_mark(line) {
@@ -172,6 +112,18 @@ impl Out {
         }
     }
 
+    /// 折り返したあとで、1 行上の行 `above` の、折り返す前には書けなかったもの（[`needs_finish`]）を書く。
+    fn finish_wrapped(&mut self, above: &Line, target: Target) {
+        let edge = above.cells().len() - 1;
+        self.input_state(above.is_input());
+        self.on_row_above(1, target, |out| {
+            out.joiners(above);
+            out.cha(edge);
+            out.set_pen(background(&above.cells()[edge]));
+            out.erase(1, above);
+        });
+    }
+
     /// 字を 1 つ書いて消し、行 `line` の頭へ行く。行に付く入力の行の印だけが残る。`x` は、字が入る列。
     fn write_and_erase(&mut self, c: char, line: &Line, x: usize) {
         self.set_pen(Attrs::default());
@@ -180,16 +132,6 @@ impl Out {
         self.erase(1, line);
         if x > 0 {
             self.cha(0);
-        }
-    }
-
-    /// カーソルの位置から `n` 個のセルを、いまの背景色で空にする。行 `line` の全部を ECH で消すと、折り返しと入力の行の
-    /// 印も消えるので、そのときは DCH で消す。
-    fn erase(&mut self, n: usize, line: &Line) {
-        if n == line.cells().len() {
-            lines::write_delete_characters(&mut self.buf, super::num(n));
-        } else {
-            erase::write_erase_characters(&mut self.buf, super::num(n));
         }
     }
 
@@ -237,239 +179,68 @@ impl Out {
             }
         }
     }
+}
 
-    /// 1 行のセルと、プロンプトの始まりの印を書く。書き終えたとき、右端で折り返しを待っているかを返す。
-    fn row(&mut self, line: &Line, allow_tall: bool) -> bool {
-        let cells = line.cells();
-        let cols = cells.len();
-        let mut prompt = line.prompt;
-        let mut cx = 0usize;
-        let mut x = 0usize;
-        let end = cells
-            .iter()
-            .rposition(|c| !is_plain_blank(c))
-            .map_or(0, |last| last + 1);
-        while x < end {
-            if let Some(p) = prompt.take_if(|p| *p <= x) {
-                self.prompt_start_at(line, p, &mut cx);
-            }
-            let cell = &cells[x];
-            match &cell.content {
-                Content::Empty => {
-                    let bg = cell.attrs.bg;
-                    let mut e = x;
-                    while e + 1 < end
-                        && cells[e + 1].content == Content::Empty
-                        && cells[e + 1].attrs.bg == bg
-                    {
-                        e += 1;
-                    }
-                    if bg != Color::Default {
-                        if cx != x {
-                            self.cha(x);
-                            cx = x;
-                        }
-                        self.set_pen(background(cell));
-                        self.erase(e - x + 1, line);
-                    }
-                    x = e + 1;
-                    continue;
-                }
-                Content::WideTail => {}
-                Content::Sized {
-                    block,
-                    dx: 0,
-                    dy: 0,
-                } => {
-                    if block.scale == 1 || allow_tall {
-                        if cx != x {
-                            self.cha(x);
-                        }
-                        self.set_pen(cell.attrs);
-                        self.sized(block);
-                        cx = x + usize::from(block.cols);
-                    }
-                }
-                Content::Sized { .. } => {}
-                Content::Char(_) | Content::Cluster(_)
-                    if x + 1 < cols
-                        && widens(cell)
-                        && !cells[x..].iter().any(|c| is_block_below(c, allow_tall)) =>
-                {
-                    // 右端では広がらないので、右端に書いてから、空のままの列を DCH で詰めて、ここへ動かす
-                    self.cha(cols - 1);
-                    self.text(cell, true);
-                    self.cha(x);
-                    self.set_pen(Attrs::default());
-                    lines::write_delete_characters(&mut self.buf, super::num(cols - 1 - x));
-                    cx = x;
-                }
-                Content::Char(_) | Content::Cluster(_) => {
-                    if cx != x {
-                        self.cha(x);
-                    }
-                    self.text(cell, x + 1 == cols);
-                    cx = (x + usize::from(cell.width.max(1))).min(cols);
-                }
-            }
-            x += 1;
-        }
-        if let Some(p) = prompt {
-            if p == cols && cx < cols && cells[cols - 1].is_empty() {
-                // 右端が空でも、折り返し待ちにしてから印を付ける
-                self.cha(cols - 1);
-                self.set_pen(background(&cells[cols - 1]));
-                self.char(' ');
-                cx = cols;
-                self.prompt_start_at(line, p, &mut cx);
-                self.erase(1, line);
-                cx = 0;
-            } else {
-                self.prompt_start_at(line, p, &mut cx);
-            }
-        }
-        cx == cols
-    }
+/// 折り返すためだけに、行の右端で書く字。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filler {
+    /// 全角の空白。右端に入りきらずに折り返し、右端は余りになる。
+    WideBlank,
+    /// 1 列の OSC 66 の空白。右端が大きな字の下の行なので、そこを飛び越えて折り返す。
+    PastBlock,
+    /// 2 列の OSC 66 の空白。右端の字を変えずに、右端から折り返す。
+    TwoColumns,
+    /// 折り返し待ちから書く、1 列の OSC 66 の空白（折り返した先に 1 列しか無いとき）。右端の字の末尾の ZWJ とは
+    /// つながらない。
+    OneColumn,
+}
 
-    /// 列 `x`（行の幅と同じなら、折り返し待ちのまま）に、プロンプトの始まりの印を付ける。`cx` は今のカーソルの列。
-    fn prompt_start_at(&mut self, line: &Line, x: usize, cx: &mut usize) {
-        if *cx != x {
-            self.cha(x);
-            *cx = x;
-        }
-        self.prompt_start();
-        self.input_state(line.is_input());
-    }
-
-    pub(super) fn char(&mut self, c: char) {
-        self.last_char.remember(c);
-        self.buf
-            .extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
-    }
-
-    /// 字のセルを、その属性で書く。ふつうに書くと 1 つのセルに戻らない字（OSC 66 の字を、列の数を変えたときに
-    /// ふつうのセルへ入れたもの）は、幅を決めて OSC 66 で書く。末尾の ZWJ は、次に書く字をつなげてしまうので、
-    /// ここでは書かない（[`Out::joiner_text`] で書く）。`at_edge` は、セルが行の右端か。
-    fn text(&mut self, cell: &Cell, at_edge: bool) {
-        self.set_pen(cell.attrs);
-        if prints_as_one_cell(cell, at_edge) {
-            for c in cell.text().trim_end_matches(ZWJ).chars() {
-                self.char(c);
-            }
-        } else {
-            self.sized(&block(&cell.text(), cell.width, 1));
-        }
-    }
-
-    /// 末尾が ZWJ の字のセルを、ZWJ まで書く。
-    fn joiner_text(&mut self, cell: &Cell) {
-        self.set_pen(cell.attrs);
-        for c in cell.text().chars() {
-            self.char(c);
-        }
-    }
-
-    /// REP で繰り返す字を `want` にする。主画面を見せているときは、代替画面に書いて捨てる。代替画面（`alt`）を
-    /// 見せているときは、書いても画面が変わらない所（同じ字のセルか、書いてから消せる空のセル）に書く。そういう所が
-    /// 無ければ、何もしない（[`Out::forget_other_than`] が、違う字を繰り返さないようにする）。
-    pub(super) fn restore_last_char(&mut self, alt: Option<&Buffer>, want: Option<char>) {
-        let Some(c) = want.filter(|_| self.last_char.repeatable() != want) else {
-            return;
-        };
-        let Some(alt) = alt else {
-            self.on_alt_screen(|out| out.char(c));
-            return;
-        };
-        let width = c.width().unwrap_or(0);
-        let fits = |line: &Line, x: usize| {
-            let cells = line.cells();
-            let same = cells[x].content == Content::Char(c) && usize::from(cells[x].width) == width;
-            let blank = |cell: &Cell| cell.is_empty() && cell.attrs.bg == cells[x].attrs.bg;
-            let left = cells[..x].iter().rfind(|c| !c.is_wide_tail());
-            (same || x + width < cells.len() && cells[x..x + width].iter().all(blank))
-                && !left.is_some_and(|c| c.text().ends_with(ZWJ))
-        };
-        let place = (0..alt.rows)
-            .flat_map(|y| (0..alt.cols).map(move |x| (x, y)))
-            .find(|&(x, y)| fits(alt.line(y), x));
-        if let Some((x, y)) = place {
-            let line = alt.line(y);
-            self.input_state(line.is_input());
-            self.cup(x, y);
-            self.set_pen(line.cells()[x].attrs);
-            self.char(c);
-            if line.cells()[x].is_empty() {
-                self.cup(x, y);
-                self.erase(width, line);
-            }
-        }
-    }
-
-    /// REP で繰り返す字を `want` にできていなければ、無くす。幅の無い字だけの OSC 66 は、何も書かずに、直前の字を
-    /// 忘れさせる。
-    pub(super) fn forget_other_than(&mut self, want: Option<char>) {
-        if self.last_char.repeatable().is_some_and(|c| Some(c) != want) {
-            self.sized(&block("\u{200D}", 0, 2));
-        }
-    }
-
-    /// OSC 66。書いたあとは、REP で繰り返す字が無い。
-    fn sized(&mut self, b: &SizedBlock) {
-        self.last_char.forget();
-        let text = SizedText {
-            scale: b.scale,
-            width: b.cols / b.scale.max(1),
-            numerator: b.numerator,
-            denominator: b.denominator,
-            vertical: match b.vertical {
-                Align::Start => VerticalAlignment::Top,
-                Align::End => VerticalAlignment::Bottom,
-                Align::Center => VerticalAlignment::Centre,
-            },
-            horizontal: match b.horizontal {
-                Align::Start => HorizontalAlignment::Left,
-                Align::End => HorizontalAlignment::Right,
-                Align::Center => HorizontalAlignment::Centre,
-            },
-            text: &b.text,
-        };
-        text_sizing::write_sized_text(&mut self.buf, &text);
+/// 行 `above` の右端から行 `line` へ折り返すために書く字。
+fn filler(above: &Line, line: &Line, target: Target) -> Filler {
+    let cells = line.cells();
+    let edge = cells.len() - 1;
+    let x = landing(line, target).unwrap_or(0);
+    if above.ends_with_leftover() {
+        Filler::WideBlank
+    } else if is_block_below(&above.cells()[edge], target) {
+        Filler::PastBlock
+    } else if x < edge && !is_block_below(&cells[x + 1], target) {
+        Filler::TwoColumns
+    } else {
+        Filler::OneColumn
     }
 }
 
-/// `cols` 列 `scale` 行に、字 `text` をそのままの大きさで書く OSC 66 の四角。
-fn block(text: &str, cols: u8, scale: u8) -> SizedBlock {
-    SizedBlock {
-        text: text.into(),
-        cols,
-        scale,
-        numerator: 0,
-        denominator: 0,
-        vertical: Align::Start,
-        horizontal: Align::Start,
-    }
+/// 書き終えた行 `above` の右端で、行 `line` の最初の字を書くと、そのまま折り返して元の行になるか。`waiting` は、
+/// 右端で折り返しを待っているか。
+fn first_character_wraps(above: &Line, line: &Line, waiting: bool, target: Target) -> bool {
+    let first = &line.cells()[0];
+    let wraps = match &first.content {
+        Content::Char(_) | Content::Cluster(_) if above.ends_with_leftover() => {
+            first.is_wide() && starts_wide(first) && prints_as_one_cell(first, false)
+        }
+        Content::Char(_) | Content::Cluster(_) => waiting && !widens(first),
+        Content::Sized { block, dy: 0, .. } => {
+            waiting && (block.scale == 1 || target == Target::Screen)
+        }
+        _ => false,
+    };
+    // 画面の外へ送りながら書くときは、折り返した先の行が、そのときの背景色で作られる
+    let colourless = target == Target::Screen || first.attrs.bg == Color::Default;
+    wraps && colourless && line.prompt != Some(0) && !needs_input_mark(line) && !needs_finish(above)
 }
 
-const ZWJ: char = '\u{200D}';
-
-/// 全角の空白。
-const WIDE_BLANK: char = '\u{3000}';
-
-/// 何も書かれておらず、背景色も既定のセル。
-fn is_plain_blank(c: &Cell) -> bool {
-    c.content == Content::Empty && c.attrs.bg == Color::Default
-}
-
-/// 書いた大きな字の、2 行目より下のセルか（`absolute` が偽なら、大きな字は書かない）。字はここを飛び越える。
-fn is_block_below(c: &Cell, absolute: bool) -> bool {
-    absolute && matches!(c.content, Content::Sized { dy, .. } if dy > 0)
+/// 行 `line` が、次の行 `next` へ折り返しているか（`next` に、折り返した字が入る所があること）。
+fn can_wrap(line: &Line, next: &Line, target: Target) -> bool {
+    line.is_wrapped()
+        && landing(next, target)
+            // 全角の字は、そこから 2 列なければ、さらに次の行へ折り返す
+            .is_some_and(|x| !line.ends_with_leftover() || x + 1 < line.cells().len())
 }
 
 /// 行 `line` へ折り返した字が入る列。大きな字の下のセルは飛び越える。入る所が無ければ `None`。
-fn landing(line: &Line, absolute: bool) -> Option<usize> {
-    line.cells()
-        .iter()
-        .position(|c| !is_block_below(c, absolute))
+fn landing(line: &Line, target: Target) -> Option<usize> {
+    line.cells().iter().position(|c| !is_block_below(c, target))
 }
 
 /// 入力の行の印が、行のセルを書くだけでは付かないか。印は、ふつうの字を書いた行に付く（OSC 66 の字では付かない）。
@@ -502,60 +273,9 @@ fn joins_wrapped(line: &Line) -> bool {
         .find(|c| !c.is_wide_tail());
     line.ends_with_leftover() && left.is_some_and(|c| ends_with_joiner(c, false))
 }
-
-/// 空のセル `cell` の背景色だけの属性。
-fn background(cell: &Cell) -> Attrs {
-    Attrs {
-        bg: cell.attrs.bg,
-        ..Attrs::default()
-    }
-}
-
-/// 最初の字が全角か。
-fn starts_wide(c: &Cell) -> bool {
-    c.text().chars().next().and_then(char::width) == Some(2)
-}
-
-/// セルの字を 1 字ずつ書くと、同じ幅の 1 つのセルに戻るか。`at_edge` は、セルが行の右端か（右端の字は、あとから
-/// 右へ広がらない）。
-fn prints_as_one_cell(cell: &Cell, at_edge: bool) -> bool {
-    let cluster = match &cell.content {
-        Content::Char(c) => return c.width() == Some(usize::from(cell.width)),
-        Content::Cluster(s) => s,
-        _ => return false,
-    };
-    let mut width = 0;
-    for (i, (at, c)) in cluster.char_indices().enumerate() {
-        let joins = c.width() == Some(0) || cluster[..at].ends_with(ZWJ);
-        if i >= MAX_CLUSTER_CHARS || c.is_control() || (i == 0) == joins {
-            return false;
-        }
-        if i == 0 {
-            width = c.width().unwrap_or(0);
-        } else if !at_edge && cluster[..at + c.len_utf8()].width() == 2 {
-            width = 2;
-        }
-    }
-    width == usize::from(cell.width)
-}
-
-/// ふつうの字として書くと、行の右端でなければ 2 列に広がる字か（右端に書いた字を、列の数を変えて右端でない所へ
-/// 動かしたもの）。
-fn widens(cell: &Cell) -> bool {
-    !prints_as_one_cell(cell, false)
-        && prints_as_one_cell(cell, true)
-        && !cell.text().ends_with(ZWJ)
-}
-
-/// ふつうの字として書くセルで、末尾が ZWJ か。
-fn ends_with_joiner(cell: &Cell, at_edge: bool) -> bool {
-    matches!(&cell.content, Content::Cluster(s) if s.ends_with(ZWJ))
-        && prints_as_one_cell(cell, at_edge)
-}
-
 #[cfg(test)]
 mod tests {
-    //! 行のセル・折り返しのつながり・複数のセルにまたがる字の書き出し。
+    //! 折り返しのつながりと、行に付く印の書き出し。
     //!
     //! 書き戻しの検査の道具（`replay` など）は、親（`serialize.rs`）のテストに置く。
 
@@ -679,73 +399,6 @@ mod tests {
             assert!(t.screen().scrollback_len() > 0);
             replay(&t, 5000);
         }
-    }
-
-    /// 幅を変えて右端でなくなった ZWJ の字も、1 行の画面でも、セルの数を変えずに戻る。
-    #[test]
-    fn joined_cells_moved_by_a_resize_come_back_as_they_were() {
-        for (from, to) in [((2, 4), (2, 5)), ((4, 5), (1, 4))] {
-            let mut t = Terminal::new(from.0, from.1);
-            w(&mut t, &format!("v\u{200D}\x1b[{}G\u{200D}", from.1));
-            w(&mut t, "x\u{200D}motvjz");
-            t.resize(to.0, to.1);
-            replay(&t, 5000);
-        }
-    }
-
-    /// 末尾が ZWJ のセルは、右の字とも、次の行の頭の字ともつながらない。
-    #[test]
-    fn a_cell_ending_in_a_joiner_stays_apart_from_the_next_cell() {
-        for at in [
-            "\x1b[1;4H",
-            "\x1b[1;3H\u{200D}\x1b[1;4H",
-            "\x1b[1;20H\x1b[C",
-        ] {
-            let mut t = term();
-            w(&mut t, &format!("{}xyz", "a".repeat(COLS)));
-            w(&mut t, at);
-            w(&mut t, "\u{200D}");
-            replay(&t, 5000);
-        }
-        // 右端の字と、その ZWJ のあとの折り返し待ち
-        let mut t = term();
-        w(&mut t, &"a".repeat(COLS));
-        w(&mut t, "\u{200D}");
-        replay(&t, 5000);
-    }
-
-    /// 列の数を変えて、ふつうのセルに入った OSC 66 の字は、書き戻しても同じ数の列を使い、右の字がずれない。
-    #[test]
-    fn text_sizing_degraded_by_a_resize_keeps_its_columns() {
-        for sized in ["n=1:d=2:w=1;ab", "w=1;\u{3042}", "w=2;abc", "w=3;x"] {
-            let mut t = term();
-            w(&mut t, &format!("\x1b]66;{sized}\x07cdef"));
-            t.resize(ROWS, COLS + 2);
-            let mut b = Terminal::new(ROWS, COLS + 2);
-            b.write(&t.serialize(5000));
-            let columns = |t: &Terminal| {
-                let cells = t.screen().row(0).cells();
-                (0..cells.len())
-                    .filter(|&x| !cells[x].text().is_empty())
-                    .map(|x| (x, cells[x].text()))
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(columns(&t), columns(&b), "{sized:?}");
-            assert_eq!(t.screen().cursor(), b.screen().cursor());
-        }
-    }
-
-    #[test]
-    fn text_sizing() {
-        let mut t = term();
-        w(
-            &mut t,
-            "\x1b[2;3H\x1b]66;s=2;ab\x07 \x1b]66;n=1:d=3:v=1:h=2;x\x07end",
-        );
-        for y in 0..3 {
-            w(&mut t, &format!("\x1b[{};1Hmark", y + 5));
-        }
-        replay(&t, 5000);
     }
 
     #[test]

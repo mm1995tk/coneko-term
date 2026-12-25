@@ -1,7 +1,7 @@
 //! 1 枚の画面: scrollback と見えている行、タブ位置、スクロール範囲、保存したカーソル、カーソルの位置
 //! （折り返し待ちを含む）を書く。
 
-use super::{num, Out};
+use super::{num, Out, Target};
 use crate::protocols::display::editing::{cursor, erase, lines, tab};
 use crate::terminal::screen::{Attrs, Buffer, Content, CursorPos, Line};
 
@@ -31,7 +31,7 @@ impl Out {
             if n > 0 {
                 let lines: Vec<&Line> = buf.all_lines().skip(total - n).take(n).collect();
                 // 最後の行が画面の一番上の行へ折り返しているときは、空の行へ折り返しておく（中身はあとで書く）。
-                let joined = self.rows(&lines, Some(buf.line(0)), rows, false);
+                let joined = self.rows(&lines, Some(buf.line(0)), Target::Scrollback { rows });
                 // 書いた行を、画面の外（scrollback）へ押し出す。
                 self.set_pen(Attrs::default());
                 self.cup(0, rows - 1);
@@ -41,7 +41,7 @@ impl Out {
             }
         }
         let lines: Vec<&Line> = (0..rows).map(|y| buf.line(y)).collect();
-        self.rows(&lines, None, rows, true);
+        self.rows(&lines, None, Target::Screen);
         self.set_pen(Attrs::default());
 
         // タブ位置が初めのままでなければ、置き直す。

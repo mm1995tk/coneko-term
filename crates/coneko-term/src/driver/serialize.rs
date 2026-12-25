@@ -70,13 +70,17 @@
 //!
 //! - [`buffer`] は、1 枚の画面（scrollback・見えている行・タブ位置・スクロール範囲・保存したカーソル・カーソル）の書き方。
 //! - [`images`] は、書き出す画像の選び方（容量の上限）と、画像のデータ・配置の書き方。
-//! - [`lines`] は、行のセルと折り返しのつながり・複数のセルにまたがる字の書き方。
+//! - [`lines`] は、行の並びと、折り返しのつながりの書き方。
+//! - [`cells`] は、行のセル（ふつうの字・複数のセルにまたがる字・背景色だけのセル）の書き方。
+//! - [`repeat`] は、REP で繰り返す直前の字の戻し方。
 //! - [`attrs`] は、字の属性（SGR）の差分と、テーマから変わった色の書き方。
 
 mod attrs;
 mod buffer;
+mod cells;
 mod images;
 mod lines;
+mod repeat;
 
 use std::collections::HashSet;
 
@@ -87,7 +91,7 @@ use crate::protocols::display::prompt::{self, PromptMark};
 use crate::protocols::input::keyboard::flags::write_keyboard_push;
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
 use crate::terminal::last_char::LastChar;
-use crate::terminal::screen::{Attrs, PerScreen};
+use crate::terminal::screen::{Attrs, PerScreen, Screen};
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
 use unicode_width::UnicodeWidthChar;
 
@@ -178,30 +182,7 @@ impl Terminal {
             out.mode(PrivateMode::CursorVisible, false);
         }
 
-        let active = if alt_active { alt } else { primary };
-        let last_char = st.last_char.repeatable().filter(|c| c.width().is_some());
-        if !active.cursor.pending_wrap || buffer::can_recall(active) && !m.origin {
-            out.restore_last_char(alt_active.then_some(alt), last_char);
-        }
-        // 折り返し待ちにするとき、右端が空なら、REP で繰り返す字を書いて消す
-        let filler = last_char.filter(|c| c.width() == Some(1)).unwrap_or(' ');
-        // 原点モードは、立てるとカーソルが左上へ行く。立ててから、動いている画面のカーソルを置く。
-        if m.origin {
-            out.mode(PrivateMode::Origin, true);
-        }
-        let y = active.cursor.y;
-        let region = active.scroll_top..=active.scroll_bottom;
-        out.place_cursor(active, active.cursor, filler, m.origin, |out, x| {
-            if !m.origin {
-                out.cup(x, y);
-            } else if region.contains(&y) || alt_active {
-                out.cup(x, y.saturating_sub(active.scroll_top));
-            } else {
-                // 範囲の外へは動けないが、画面を切り替えると、カーソルの位置は引き継がれる
-                out.on_alt_screen(|out| out.cup(x, y));
-            }
-        });
-        out.forget_other_than(last_char);
+        out.active_cursor(screen, m.origin, st.last_char);
         out.input_state(st.shell_input.is_taking_input());
 
         if screen.insert_mode {
@@ -233,6 +214,15 @@ struct Out {
     images: HashSet<u32>,
 }
 
+/// 行を書く先。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    /// 見えている画面。つながっていない行の頭へは、位置を指して行く。
+    Screen,
+    /// 画面の外（scrollback）。改行でつないで画面の外へ送りながら書くので、`rows` 行の画面から出た行へは戻れない。
+    Scrollback { rows: usize },
+}
+
 /// 画面の数（行・列・数）を、命令に書く数にする。`u32` に収まらなければ `u32::MAX`。
 fn num(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
@@ -257,6 +247,37 @@ impl Out {
         prompt::write_prompt_mark(&mut self.buf, PromptMark::PromptStart);
     }
 
+    /// 動いている画面のカーソルを置き、原点モードを立てる。REP で繰り返す字も `last_char` と同じにする（折り返し待ちの
+    /// カーソルは字を書いて置くので、一緒に決める）。
+    fn active_cursor(&mut self, screen: &Screen, origin: bool, last_char: LastChar) {
+        let on_alt = screen.is_alt_screen();
+        let PerScreen { main, alt } = screen.buffers();
+        let active = if on_alt { alt } else { main };
+        let last_char = last_char.repeatable().filter(|c| c.width().is_some());
+        if !active.cursor.pending_wrap || buffer::can_recall(active) && !origin {
+            self.restore_last_char(on_alt.then_some(alt), last_char);
+        }
+        // 折り返し待ちにするとき、右端が空なら、REP で繰り返す字を書いて消す
+        let filler = last_char.filter(|c| c.width() == Some(1)).unwrap_or(' ');
+        // 原点モードは、立てるとカーソルが左上へ行く。立ててから、動いている画面のカーソルを置く。
+        if origin {
+            self.mode(PrivateMode::Origin, true);
+        }
+        let y = active.cursor.y;
+        let region = active.scroll_top..=active.scroll_bottom;
+        self.place_cursor(active, active.cursor, filler, origin, |out, x| {
+            if !origin {
+                out.cup(x, y);
+            } else if region.contains(&y) || on_alt {
+                out.cup(x, y.saturating_sub(active.scroll_top));
+            } else {
+                // 範囲の外へは動けないが、画面を切り替えると、カーソルの位置は引き継がれる
+                out.on_alt_screen(|out| out.cup(x, y));
+            }
+        });
+        self.forget_other_than(last_char);
+    }
+
     fn mode(&mut self, mode: PrivateMode, on: bool) {
         modes::write_mode(&mut self.buf, Mode::Private(mode), on);
     }
@@ -275,19 +296,9 @@ impl Out {
         cursor::write_motion(&mut self.buf, RestoreMotion::Column(num(x + 1)));
     }
 
-    /// 書き終えた行 `j` で `f` をする。`absolute` なら行 `j` は画面の `j` 行目で、`f` が自分でそこへ行く。
-    /// そうでなければ、カーソルは最後の行（`last`）にいて、行 `j` はその `last - j` 行上にある。上へ行って `f` をし、
-    /// 戻る。画面の行数 `rows` より上の行には届かないので、何もしない。
-    fn on_row(
-        &mut self,
-        j: usize,
-        last: usize,
-        absolute: bool,
-        rows: usize,
-        f: impl FnOnce(&mut Out),
-    ) {
-        let up = if absolute { 0 } else { last - j };
-        if up >= rows {
+    /// 書き終えた、`up` 行上の行へ行って `f` をし、戻る。画面の上端より上の行には届かないので、何もしない。
+    fn on_row_above(&mut self, up: usize, target: Target, f: impl FnOnce(&mut Out)) {
+        if matches!(target, Target::Scrollback { rows } if up >= rows) {
             return;
         }
         if up > 0 {
