@@ -317,7 +317,7 @@ kisui-terminal は `backspace()` を使っていません。
   - Rust では、`drag_started()` から `drag_entry_request()` までの 8 つのメソッドの最初の引数に、`DragOffer` の `drag` を渡してください（`drag_finished(drag, false)` など）。いまのドラッグの番号は、足した `Terminal::current_drag()` でも読めます。`UnhandledReply::DragStart` は、`UnhandledReply::DragStart { drag }` になります。
 - **OSC 72 のドロップを、空白か制御文字を含む MIME の種類で渡している**（Rust の `Terminal::drop_move()`・`drop_drop()`、npm の `dropMove()`・`dropDrop()`）: 空白を含む種類も、制御文字を含む種類と同じく、プログラムに伝えません（`text/plain; charset=utf-8` は、空白を取って渡してください）。頼みの `index` は、いつも、渡した一覧の中の番号になりました。前は、伝えなかった種類を除いて数えていました。
 - **OSC 5522 のクリップボードの頼みに答えている**（Rust の `Terminal::clipboard_write_reply()`・`clipboard_read_reply_types()`・`clipboard_read_reply_data()`・`clipboard_read_reply_error()`、npm の `replyClipboardWrite()`・`replyClipboardReadTypes()`・`replyClipboardReadData()`・`replyClipboardReadError()`）: 答えは、OSC 52 の読み取りと同じく、1 つの頼みに 1 度だけ送ります。頼まれていない `id`、答え終わった頼み、リセット（RIS）の前の頼みへの答えは、送りません。答えていない読み取りが 64 個あるときに来た読み取りは、イベントにせず、`EBUSY` を返します。読ませないときも、必ず答えてください。
-- **画像を自分で描いている**（Rust）: 描くたびに `Terminal::placements()` を呼んでいるなら、足した `Terminal::visible_placements(offset)` に替えてください。いま見えている範囲の配置だけを返します。
+- **画像を自分で描いている**（Rust）: 描くたびに `Terminal::placements()` を呼んでいるなら、足した `Terminal::visible_placements(offset)` に替えてください。いま見えている範囲の配置だけを返します。同じ ID で送り直された画像を読み解く間も前の画像を見せたいときは、`Image` に足した `first_serial` を見てください。送り直しても変わらず、消してから送ると変わります。`Image` を自分で組み立てているなら、この項目を足してください。
 - **`Screen::scrollback_trimmed()` を読んでいる**: 代替画面と、スクロールバックを 0 行にした主画面では、画面の全体の行送りで上から出た行を数えます。前は、いつも 0 でした。スクロールバックのある主画面では変わりません。
 - **`Terminal::write_budgeted()` を使っている**（Rust）: アプリが答える要求（クリップボードの読み取りや、通知の `p=?` など）が来たら、`budget` が残っていても、そこで戻ります。返った数だけ進めて呼び直していれば、変えるところはありません。呼び出しのたびに `take_events()` で取り出して答えると、答えが、続く DA1 などへの返事より先に並びます。`write()` は、前と同じく全部を処理してから戻ります。
 
@@ -335,4 +335,5 @@ kisui-terminal は `backspace()` を使っていません。
 - 字の幅が後から広がったときと、全角の字が折り返したときに、OSC 66 の大きな字が一部だけ残ったり、消えたりしません。
 - OSC 99 の通知は、最後の塊がアイコンでも出します。
 - `term.write()` は、Node の `Buffer` もコピーします。
+- 同じ ID で送り直された画像は、新しい画像を読み解き終えるまで、前の画像を見せます。画像を続けて送り直しても、間で消えてちらつきません。
 - 聞き手の中で答えたものと、聞き手がいないときの既定の答えは、同じ `term.write()` の中で後ろにある DA1 などへの返事より先に `onData` に出ます。OSC 99 に対応しているかを、DA1 と組み合わせて確かめるプログラムが、正しく判断できます。

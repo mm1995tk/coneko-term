@@ -426,6 +426,77 @@ test("image limits: a PNG being decoded counts by the size in its header", async
   await settle();
 });
 
+test("image limits: an image sent again and again faster than it is decoded is decoded one at a time, and the newest wins", async () => {
+  const { images, source } = fakeSource();
+  const { decoder, bitmaps } = fakeDecoder();
+  const waiting: (() => void)[] = [];
+  const slow: ImageDecoder = {
+    ...decoder,
+    async fromRgba(pixels, width, height) {
+      await new Promise<void>((resolve) => waiting.push(resolve));
+      return decoder.fromRgba(pixels, width, height);
+    },
+  };
+  const cache = createImageCache(source, slow, () => {}, { maxBytes: 100 });
+  const draw = () => {
+    syncImageCache(cache);
+    return getImage(cache, 1);
+  };
+  const decodeOne = async () => {
+    waiting.shift()!();
+    await settle();
+  };
+  // 大きさで見分ける。1 つ目は 1x1、2 つ目は 1x2、…
+  const send = (n: number) => images.set(1, rgba(n, 1, n));
+  send(1);
+  assert.equal(draw(), undefined);
+  await decodeOne();
+  for (const n of [2, 3, 4]) {
+    send(n);
+    assert.equal(draw()?.height, 1, "the last decoded picture is still drawn");
+  }
+  assert.equal(waiting.length, 1);
+  // 読み解けた途中の画像を見せながら、次は、いちばん新しい画像を読み解く
+  await decodeOne();
+  assert.equal(draw()?.height, 2);
+  await decodeOne();
+  assert.equal(draw()?.height, 4);
+  assert.equal(waiting.length, 0);
+  assert.equal(usedImageBytes(cache), 16);
+  assert.deepEqual(bitmaps.map((b) => b.closed), [true, true, false]);
+  // 読み解く間に消えたら、残さない
+  send(5);
+  draw();
+  images.clear();
+  assert.equal(draw(), undefined);
+  await decodeOne();
+  assert.equal(usedImageBytes(cache), 0);
+  assert.ok(bitmaps.every((b) => b.closed));
+});
+
+test("image limits: the picture kept for an image sent again is dropped when the new one cannot be drawn or needs its room", async () => {
+  const { images, source } = fakeSource();
+  const { decoder, bitmaps } = fakeDecoder();
+  const cache = createImageCache(source, decoder, () => {}, { maxBytes: 16 });
+  const draw = () => {
+    syncImageCache(cache);
+    return getImage(cache, 1);
+  };
+  images.set(1, rgba(1, 2, 2));
+  draw();
+  await settle();
+  // 2 つは入らないので、前の絵を捨てて読み解く
+  images.set(1, rgba(2, 2, 2));
+  assert.equal(draw(), undefined);
+  await settle();
+  assert.equal(draw(), bitmaps[1]);
+  // 描けない画像（大きすぎる）
+  images.set(1, rgba(3, 9, 9));
+  assert.equal(draw(), undefined);
+  assert.equal(usedImageBytes(cache), 0);
+  assert.ok(bitmaps.every((b) => b.closed));
+});
+
 /** 2x2 の RGBA の根に、1 色のコマを `frames - 1` 個足したアニメーション。 */
 function animated(serial: number, frames: number): FakeImage {
   // 操作: [種類 0, 作るコマ, 下地の種類 2（1 色）, 色, x, y, 幅, 高さ, 置き換え, 形式, 圧縮]
@@ -905,4 +976,33 @@ test("image limits: an animation with many operations lets timers run while they
     clearInterval(timer);
   }
   assert.ok(ticks > 0);
+});
+
+test("image limits: an animation sent again as a plain image keeps its last picture until the new image is decoded", async () => {
+  const { images, source } = fakeSource();
+  const { decoder, bitmaps } = fakeDecoder();
+  const cache = createImageCache(source, decoder, () => {});
+  const draw = () => {
+    syncImageCache(cache);
+    return getImage(cache, 1);
+  };
+  images.set(1, animated(1, 3));
+  await until(() => draw() !== undefined);
+  const last = draw();
+  images.set(1, rgba(2, 2, 2));
+  assert.equal(draw(), last);
+  await until(() => draw() !== last);
+  const image = draw();
+  assert.ok(image);
+  assert.deepEqual(bitmaps.filter((b) => !b.closed), [image]);
+  assert.equal(usedImageBytes(cache), 16);
+  // 逆に、コマのある画像で送り直しても同じ。前の絵は、コマの絵ができたら閉じる
+  images.set(1, animated(3, 3));
+  assert.equal(draw(), image);
+  await until(() => draw() !== image);
+  assert.ok(draw());
+  assert.equal((image as Bitmap).closed, true);
+  disposeImageCache(cache);
+  assert.equal(usedImageBytes(cache), 0);
+  assert.ok(bitmaps.every((b) => b.closed));
 });
