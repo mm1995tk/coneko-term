@@ -850,6 +850,22 @@ test("KeyHandler: flag 2 release of a text key typed through input", async () =>
   assert.deepEqual(h.sent, ["é", `${ESC}[233;1:3u`]);
 });
 
+test("KeyHandler: a dead key finished through composition does not hold the next key", async () => {
+  for (const isMac of [true, false]) {
+    const h = await makeHandler({ isMac });
+    // keydown（keyCode は本物）のあとに、変換のイベントが来るブラウザー（Firefox）
+    keyDown(h.handler, domEvent(192, { key: "Dead", code: "Backquote", altKey: isMac }));
+    compositionStart(h.composition);
+    keyDown(h.handler, domEvent(229, { key: "Process", code: "KeyA" }));
+    h.textarea.value = "à";
+    compositionUpdate(h.composition, "à");
+    compositionEnd(h.composition);
+    h.run();
+    keyDown(h.handler, domEvent(13, { key: "Enter", code: "Enter" }));
+    assert.deepEqual(h.sent, ["à", "\r"]);
+  }
+});
+
 test("KeyHandler: with flag 8, the letter after a dead key is sent as an escape code", async () => {
   for (const [flags, want] of [
     [F8, `${ESC}[225u`],
@@ -1081,6 +1097,27 @@ test("KeyHandler does not send a stale release after reset (blur)", async () => 
   resetKeys(h.handler);
   keyUp(h.handler, domEvent(65, { key: "a", code: "KeyA" }));
   assert.deepEqual(h.sent, [`${ESC}[97u`]);
+});
+
+test("KeyHandler: keys left half done at blur do not hold what is typed after coming back", async () => {
+  const h = await makeHandler();
+  keyDown(h.handler, domEvent(222, { key: "Dead", code: "Quote" }));
+  resetKeys(h.handler);
+  keyDown(h.handler, domEvent(27, { key: "Escape", code: "Escape" }));
+  assert.deepEqual(h.sent, [ESC]);
+  // 押したまま離れたキーの後に、キーを通らずに入る字（絵文字の一覧など）
+  h.sent.length = 0;
+  keyDown(h.handler, domEvent(65, { key: "A", code: "KeyA", shiftKey: true }));
+  keyPress(h.handler, { ...domEvent(65, { key: "A", code: "KeyA" }), charCode: 65 });
+  resetKeys(h.handler);
+  keyInput(h.handler, {
+    data: "😀",
+    inputType: "insertText",
+    composed: true,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.deepEqual(h.sent, ["A", "😀"]);
 });
 
 test("kitty flag 8: a dead key is not a key event", async () => {
