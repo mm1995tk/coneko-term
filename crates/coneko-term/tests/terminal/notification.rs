@@ -112,13 +112,13 @@ fn keys_are_read() {
     assert_eq!(n.icon_names, ["foo"]);
 }
 
-/// `e=1` の中身は base64 として戻す。分けて送ると、そろってから戻す。
+/// `e=1` の中身は base64 として戻す。`e` の無い塊は、前の塊と同じに読む。
 #[test]
 fn base64_payload() {
     // "Hello, 世界" in base64.
     let n = one("\x1b]99;e=1;SGVsbG8sIOS4lueVjA==\x1b\\");
     assert_eq!(n.title, "Hello, 世界");
-    // 分けて送り、後の塊に e=1 が無くても、そろってから戻す。
+    // 分けて送り、後の塊に e が無くても、つなげて戻す。
     let n = one("\x1b]99;i=q:e=1:d=0;SGVsbG8s\x1b\\\x1b]99;i=q;IOS4lueVjA==\x1b\\");
     assert_eq!(n.title, "Hello, 世界");
 }
@@ -133,6 +133,33 @@ fn padded_chunks_are_decoded() {
         "\x1b]99;i=p:e=1:d=0;SGVsbG8=\x1b\\\x1b]99;i=p:e=1:d=0;IHdvcmxk\x1b\\\x1b]99;i=p;\x1b\\",
     );
     assert_eq!(n.title, "Hello world");
+}
+
+/// `e` は塊ごとに読む。base64 の塊と、そのままの字の塊を混ぜてよい。続いた base64 の塊は、4 の倍数でない所や
+/// UTF-8 の字の途中で分けてもよい。
+#[test]
+fn each_chunk_is_read_by_its_own_encoding() {
+    let osc = |body: &str| format!("\x1b]99;{body}\x1b\\");
+    let title = |chunks: &[&str]| one(&chunks.iter().copied().map(osc).collect::<String>()).title;
+    assert_eq!(title(&["i=m:d=0;Build ", "i=m:e=1;5a6M5LqG"]), "Build 完了");
+    assert_eq!(
+        title(&["i=m:d=0:e=1;5a6M5LqG", "i=m:e=0; done"]),
+        "完了 done"
+    );
+    // 「完了」の base64 を 1・3・4 字に分け、間に本文の塊を挟み、そのままの字を続ける
+    let n = one(&[
+        "i=m:d=0:e=1;5",
+        "i=m:d=0:p=body;b",
+        "i=m:d=0:e=1;a6M",
+        "i=m:d=0:e=1;5LqG",
+        "i=m:e=0;!",
+    ]
+    .map(osc)
+    .concat());
+    assert_eq!((n.title.as_str(), n.body.as_str()), ("完了!", "b"));
+    // 途中で終わった base64 は戻せないので、通知ごと捨てる
+    let cut = ["i=m:d=0:e=1;5a6M5", "i=m:d=0:e=0;x", "i=m:e=0;y"].map(osc);
+    assert!(events(&cut.concat()).1.is_empty());
 }
 
 /// `i=` の無い `p=close` は何もしない。

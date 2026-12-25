@@ -99,7 +99,7 @@ The operations that make an animation's frames handle at most 256 Mi pixels in a
 
 ### Notifications · OSC 99
 
-Desktop notifications (kitty OSC 99) are read and become events (`onNotification`, with chunked `d=0` notifications joined into one); the replies (clicked, closed, answers to `p=?` and `p=alive`) are written back by methods on `Terminal`.
+Desktop notifications (kitty OSC 99) are read and become events (`onNotification`, with chunked `d=0` notifications joined into one, each chunk plain or Base64); the replies (clicked, closed, answers to `p=?` and `p=alive`) are written back by methods on `Terminal`.
 
 Showing the notification on the OS is up to the application; icon images are not read.
 
