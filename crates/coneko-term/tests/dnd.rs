@@ -381,6 +381,87 @@ fn remote_drag_entries() {
     );
 }
 
+// 字の画像を `m=1` で分けて送ったときの UTF-8 の確かめを、共通側の組み立てを通して確かめる。分けて送る塊の
+// 境目と、字の境目と、前のパケットの終わりは、どれも揃っていなくてよい。
+#[test]
+fn text_images_in_chunks_are_checked_as_a_whole() {
+    // 「あ」は e3 81 82。base64 の 4 文字（3 バイト）ごとに切ると、字の途中で切れる
+    let whole = b64(b"ab\xe3\x81\x82c");
+    let (head, tail) = whole.split_at(4);
+    let broken = b64(b"ab\xe3\xffbc");
+    let (broken_head, broken_tail) = broken.split_at(4);
+    let cut = b64(b"ab\xe3");
+    let first = "t=p:x=-1:y=0:X=1:Y=1";
+    let chunked = "t=p:x=-1:y=0:X=1:Y=1:m=1";
+    let cases: [(&str, Vec<(&str, String)>, bool); 5] = [
+        (
+            "one image in two chunks",
+            vec![(chunked, head.to_string()), ("m=0", tail.to_string())],
+            true,
+        ),
+        (
+            "a chunked packet continues a packet cut in a character",
+            vec![
+                (first, b64(b"\xe3")),
+                ("t=p:x=-1:m=1", b64(b"\x81\x82a")),
+                ("m=0", b64(b"bcd")),
+            ],
+            true,
+        ),
+        (
+            "a broken byte in a later chunk",
+            vec![
+                (chunked, broken_head.to_string()),
+                ("m=0", broken_tail.to_string()),
+            ],
+            false,
+        ),
+        (
+            "chunks that end in a character",
+            vec![
+                (chunked, cut[..4].to_string()),
+                ("m=0", cut[4..].to_string()),
+            ],
+            false,
+        ),
+        (
+            "a chunked second image",
+            vec![
+                (first, b64(b"a")),
+                ("t=p:x=-2:y=0:X=1:Y=1:m=1", head.to_string()),
+                ("m=0", tail.to_string()),
+            ],
+            true,
+        ),
+    ];
+    for (name, packets, valid) in cases {
+        let mut t = term();
+        enable_offers(&mut t);
+        t.drag_gesture(loc(0, 0));
+        out(&mut t);
+        send(&mut t, "t=o:o=1", "text/plain");
+        for (meta, payload) in &packets {
+            send(&mut t, meta, payload);
+        }
+        send(&mut t, "t=P:x=-1", "");
+        let started = dnd(&mut t)
+            .iter()
+            .any(|e| matches!(e, DndEvent::DragStart(_)));
+        let got = out(&mut t);
+        if valid {
+            assert_eq!(got, "", "{name}");
+            assert!(started, "{name}");
+        } else {
+            // 失敗のあとのパケットは、捨てたドラッグへのものなので断る
+            assert!(
+                got.starts_with("\x1b]72;t=E;EINVAL\x1b\\"),
+                "{name}: {got:?}"
+            );
+            assert!(!started, "{name}");
+        }
+    }
+}
+
 // 終わりの印がまだ来ていない `t=k` の項目は 64 個まで。65 個目の新しい項目でドラッグを `EMFILE` で失敗にする。
 // もうある項目の続きと終わりの印は、64 個ちょうどでも受ける。
 #[test]

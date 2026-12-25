@@ -77,13 +77,14 @@ use terminal_control_functions::kitty::dnd::{
 };
 
 pub(crate) use packet::{from_osc, Command};
-use packet::{Meta, Packet, Payload};
+use packet::{Decoded, Meta, Packet, Payload};
 pub(crate) use send::Outgoing;
 pub use source::{DragImage, DragOffer};
 // `t` の値（`Meta::event_type`）と、`t=o` の `x` の値（`Meta::offer_switch`）。
 use terminal_control_functions::kitty::dnd::{EventType, OfferSwitch};
 
 use crate::support::base64::Base64Decoder;
+use crate::support::utf8::Utf8Check;
 use crate::terminal::drag_and_drop::DragAndDrop;
 use source::DragSource;
 use source::MAX_PRESENT_BYTES;
@@ -527,14 +528,15 @@ struct Chain {
 enum ChainBody {
     /// 文字（MIME の一覧など）。
     Text(Vec<u8>),
-    /// 戻しながら溜めるデータ。
-    Data(Base64Decoder),
+    /// 戻しながら溜めるデータ（字のドラッグ画像なら、UTF-8 の確かめも進める）。
+    Data(Base64Decoder<Decoded>),
 }
 
 impl Chain {
-    fn new(meta: Meta, payload: &[u8]) -> Chain {
+    /// `text`: 字のドラッグ画像なら、その画像の UTF-8 の確かめの続き。
+    fn new(meta: Meta, payload: &[u8], text: Option<Utf8Check>) -> Chain {
         let mut body = if meta.carries_data() {
-            ChainBody::Data(packet::decoder())
+            ChainBody::Data(packet::decoder(text))
         } else {
             ChainBody::Text(Vec::new())
         };
@@ -702,7 +704,8 @@ impl Dnd {
                 }
                 return Output::default();
             }
-            self.chain = Some(Chain::new(meta, payload));
+            let text = self.source.image_text_check(&meta);
+            self.chain = Some(Chain::new(meta, payload, text));
             return Output::default();
         }
         self.process(lasting, &meta, Payload::Raw(payload), payload.is_empty())

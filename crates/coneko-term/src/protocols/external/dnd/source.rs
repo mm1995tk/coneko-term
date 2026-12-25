@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use terminal_control_functions::kitty::dnd::MIN_PRESENT_CAPACITY;
 
-use super::packet::{self, Meta, Payload};
+use super::packet::{self, Decoded, Meta, Payload};
 use super::send;
 use super::{
     clean_text, opacity, parse_machine_id, parse_mimes, DndError, DndEvent, DndLocation,
@@ -114,9 +114,13 @@ impl Builder {
         &mut self,
         n: usize,
         meta: &Meta,
-        bytes: Vec<u8>,
+        decoded: Decoded,
         ended: bool,
     ) -> Result<(), DndError> {
+        let Decoded {
+            bytes,
+            text: checked,
+        } = decoded;
         self.image_total += bytes.len();
         if self.image_total > MAX_IMAGE_BYTES {
             return Err(DndError::Efbig);
@@ -125,7 +129,11 @@ impl Builder {
             let img = &mut self.images[n - 1];
             let text = &mut self.text[n - 1];
             if img.format == DragImageFormat::Text {
-                text.push(&bytes);
+                match checked {
+                    // 分けて届いたデータは、届くたびに続きから確かめてある
+                    Some(c) => *text = c,
+                    None => text.push(&bytes),
+                }
             }
             if img.data.is_empty() {
                 img.data = bytes;
@@ -156,10 +164,16 @@ impl Builder {
         };
         let format = DragImageFormat::from_code(meta.y).ok_or(DndError::Einval)?;
         let opacity = opacity(meta.operation).ok_or(DndError::Einval)?;
-        let mut text = Utf8Check::default();
-        if format == DragImageFormat::Text {
-            text.push(&bytes);
-        }
+        let text = match checked {
+            Some(c) if format == DragImageFormat::Text => c,
+            _ => {
+                let mut c = Utf8Check::default();
+                if format == DragImageFormat::Text {
+                    c.push(&bytes);
+                }
+                c
+            }
+        };
         let img = DragImage {
             format,
             width,
@@ -312,20 +326,39 @@ impl DragSource {
         }
     }
 
+    /// 分けて送られ始めたパケット `meta` が字のドラッグ画像（`t=p` の `x < 0`）なら、その画像の UTF-8 の確かめの
+    /// 続き（新しい画像なら初め）。分けて届くデータを戻すたびに進め、終わりのパケットで [`Decoded`] として返ってくる。
+    pub(super) fn image_text_check(&self, meta: &Meta) -> Option<Utf8Check> {
+        let Drag::Building(b) = &self.drag else {
+            return None;
+        };
+        if meta.event_type() != Some(EventType::PresentData) {
+            return None;
+        }
+        let n = usize::try_from(meta.x?.checked_neg()?).ok()?;
+        if n != 0 && n == b.images.len() {
+            return (b.images[n - 1].format == DragImageFormat::Text)
+                .then(|| b.text[n - 1].clone());
+        }
+        (n == b.images.len() + 1
+            && DragImageFormat::from_code(meta.y) == Some(DragImageFormat::Text))
+        .then(Utf8Check::default)
+    }
+
     /// `t=p`: 先に送るデータと画像。データは何度かに分けて来てよく、空のパケットが終わりの印
     /// （kitty の dnd kitten は、データのあとに空のパケットを別に送る）。送られた順につなげる。
     fn present(&mut self, id: u32, meta: &Meta, payload: Payload<'_>, ended: bool) -> Output {
         let Drag::Building(b) = &mut self.drag else {
             return drag_error_packet(id, None, DndError::Eperm);
         };
-        let Some(bytes) = payload.decode() else {
+        let Some(decoded) = payload.decode_checked() else {
             return self.fail(id, DndError::Einval);
         };
         let idx = meta.x.unwrap_or(0);
         let result = if idx >= 0 {
-            b.present_data(idx as usize, bytes)
+            b.present_data(idx as usize, decoded.bytes)
         } else {
-            b.present_image(idx.unsigned_abs() as usize, meta, bytes, ended)
+            b.present_image(idx.unsigned_abs() as usize, meta, decoded, ended)
         };
         match result {
             Ok(()) => Output::default(),

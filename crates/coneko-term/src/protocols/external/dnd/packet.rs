@@ -23,7 +23,8 @@ use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 use super::{
     DndOperation, DndOperations, DropRequestKind, EventType, OfferSwitch, RejectedRequest,
 };
-use crate::support::base64::{self, Base64Decoder, Padding};
+use crate::support::base64::{self, Base64Decoder, ByteSink, Padding};
+use crate::support::utf8::Utf8Check;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 
@@ -282,8 +283,36 @@ pub(super) fn decode(payload: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// 分けて届くデータ（`t=p`・`t=e`・`t=k`）を、届くたびに戻すもの。結果は、全部をつなげて [`decode`] で戻したのと同じ。
-pub(super) fn decoder() -> Base64Decoder {
-    Base64Decoder::with_padding(Padding::Trailing)
+/// `text` があれば（字のドラッグ画像）、戻したバイト列が UTF-8 かも、その続きから届くたびに確かめる。
+pub(super) fn decoder(text: Option<Utf8Check>) -> Base64Decoder<Decoded> {
+    Base64Decoder::with_sink(
+        Padding::Trailing,
+        Decoded {
+            bytes: Vec::new(),
+            text,
+        },
+    )
+}
+
+/// 分けて届いたデータを戻したもの。
+#[derive(Debug, Default)]
+pub(super) struct Decoded {
+    pub(super) bytes: Vec<u8>,
+    /// 字のドラッグ画像なら、`bytes` を足すたびに進めた UTF-8 の確かめ。
+    pub(super) text: Option<Utf8Check>,
+}
+
+impl ByteSink for Decoded {
+    fn reserve(&mut self, n: usize) {
+        self.bytes.reserve(n);
+    }
+
+    fn extend_from_slice(&mut self, src: &[u8]) {
+        self.bytes.extend_from_slice(src);
+        if let Some(t) = &mut self.text {
+            t.push(src);
+        }
+    }
 }
 
 /// そろったパケットのペイロード。1 つのパケットならそのまま、分けて届いたデータは届くたびに戻したもの。
@@ -292,7 +321,7 @@ pub(super) enum Payload<'a> {
     /// パケットのペイロードそのもの（base64 のまま、または文字）。
     Raw(&'a [u8]),
     /// 分けて届いたデータを戻したもの。base64 が読めなければ `None`。
-    Decoded(Option<Vec<u8>>),
+    Decoded(Option<Decoded>),
 }
 
 impl Payload<'_> {
@@ -306,8 +335,13 @@ impl Payload<'_> {
 
     /// base64 を戻したデータ。読めなければ `None`。
     pub(super) fn decode(self) -> Option<Vec<u8>> {
+        self.decode_checked().map(|d| d.bytes)
+    }
+
+    /// base64 を戻したデータと、分けて届いたなら、届くたびに進めた UTF-8 の確かめ。読めなければ `None`。
+    pub(super) fn decode_checked(self) -> Option<Decoded> {
         match self {
-            Payload::Raw(p) => decode(p),
+            Payload::Raw(p) => decode(p).map(|bytes| Decoded { bytes, text: None }),
             Payload::Decoded(d) => d,
         }
     }

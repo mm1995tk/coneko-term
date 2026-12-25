@@ -201,6 +201,15 @@ impl<O: ByteSink> Base64Decoder<O> {
         }
     }
 
+    /// 詰め物を `padding` の決まりで読み、戻したバイト列を `out` の後ろに足す。
+    pub fn with_sink(padding: Padding, out: O) -> Self {
+        Base64Decoder {
+            out,
+            padding,
+            ..Default::default()
+        }
+    }
+
     /// 塊を足す。
     pub fn push(&mut self, src: &[u8]) {
         self.len += src.len();
