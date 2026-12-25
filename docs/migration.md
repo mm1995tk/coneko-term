@@ -319,6 +319,7 @@ The next version (not released yet) only fixes bugs. The only types that change 
 - **You answer clipboard requests of OSC 5522** (`Terminal::clipboard_write_reply()`, `clipboard_read_reply_types()`, `clipboard_read_reply_data()` and `clipboard_read_reply_error()` in Rust, `replyClipboardWrite()`, `replyClipboardReadTypes()`, `replyClipboardReadData()` and `replyClipboardReadError()` in npm): each request is answered once, as OSC 52 reads already are. Answers to an `id` that was not requested, to a request that has been answered, and to a request made before a reset (RIS) are not sent. A read that arrives while 64 reads wait for an answer does not become an event and gets `EBUSY`. Always answer a read, also when you refuse it.
 - **You draw images yourself** (Rust): if you call `Terminal::placements()` for every frame, use the new `Terminal::visible_placements(offset)` instead. It returns only the placements in view.
 - **You read `Screen::scrollback_trimmed()`**: on the alternate screen, and on a main screen with a scrollback of 0 rows, it now counts the rows that go off the top when the whole screen scrolls. It used to be always 0 there. On a main screen with a scrollback, nothing changes.
+- **You use `Terminal::write_budgeted()`** (Rust): it returns, even with `budget` left, at a request the application answers (a clipboard read, `p=?` of a notification, and so on). If you advance by the number it returns and call it again, nothing changes. Take the events with `take_events()` after each call and answer them, and the answers come before the replies to what follows, such as DA1. `write()` still processes everything before it returns.
 
 The rest are fixes. Your code needs no change:
 
@@ -334,3 +335,4 @@ The rest are fixes. Your code needs no change:
 - Large text of OSC 66 is no longer left in pieces, or erased, when a character widens afterwards or a full-width character wraps.
 - An OSC 99 notification is shown when its last chunk is the icon.
 - `term.write()` copies a Node `Buffer` too.
+- Answers given inside a listener, and the default answers when there is no listener, reach `onData` before the replies to what follows in the same `term.write()`, such as DA1. Programs that pair a query with DA1 to detect OSC 99 now get it right.

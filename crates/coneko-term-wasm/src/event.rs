@@ -97,6 +97,11 @@ impl WasmEvent {
 
 #[wasm_bindgen]
 impl WasmTerminal {
+    /// まだ取り出していないイベントがあるか。
+    pub fn has_event(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     /// 次のイベントを取り出す。無ければ `undefined`。
     pub fn next_event(&mut self) -> Option<WasmEvent> {
         self.events.pop_front().map(|event| WasmEvent { event })

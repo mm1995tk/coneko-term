@@ -101,9 +101,15 @@ let mut rest: &[u8] = &bytes;
 while !rest.is_empty() || term.write_pending() {
     let read = term.write_budgeted(rest, 16 * 1024);
     rest = &rest[read..];
+    for event in term.take_events() {
+        term.decline(&event); // answer the ones you handle here
+    }
+    pty.write_all(&term.take_output())?;
     // do other work here
 }
 ```
+
+The call also returns, even with `budget` left, at a request the application answers (clipboard reads and writes, `p=?` and `p=alive` of notifications, requests for dropped data, a request to start a drag, file transfer commands, and an OSC taken with `register_osc`). Answer it before writing the rest, and the answer comes before the automatic replies to what follows, such as DA1. `write` does not return in the middle, so answers come after the automatic replies. `term.write()` in npm works this way: answers given inside a listener, and the default answers when there is no listener, reach `onData` in the order of the requests.
 
 One call takes at least one step (one byte, or one character) even when `budget` is 0. The work goes over `budget` by at most one step, and the size of a step is set by the size of the screen and the number of scrollback rows (the byte that ends a collected string costs in proportion to the length of that string).
 

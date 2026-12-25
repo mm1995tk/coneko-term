@@ -114,6 +114,11 @@ impl Outbox {
         self.events.push(event);
     }
 
+    /// 溜まっているイベントのうち、古いほうの `n` 個より後ろ。
+    pub(super) fn events_after(&self, n: usize) -> &[Event] {
+        &self.events[n..]
+    }
+
     /// PTY へ送るバイト列を取り出す。出口は空になる。
     pub(super) fn take_output(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.output)

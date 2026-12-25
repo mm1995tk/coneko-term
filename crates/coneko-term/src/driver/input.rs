@@ -143,6 +143,30 @@ pub enum UnhandledReply {
 }
 
 impl Event {
+    /// 呼ぶ側が PTY へ答えを返しうる要求か。登録した OSC は、中身を呼ぶ側しか読めないので、要求とみなす。
+    pub(super) fn awaits_answer(&self) -> bool {
+        match self {
+            Event::NotificationQuery { .. }
+            | Event::NotificationAlive { .. }
+            | Event::ClipboardWrite(_)
+            | Event::ClipboardRead { .. }
+            | Event::Osc { .. } => true,
+            Event::Dnd(e) => {
+                matches!(
+                    e.as_ref(),
+                    DndEvent::DropRequest(_) | DndEvent::DragStart(_)
+                )
+            }
+            Event::FileTransfer(e) => !matches!(e.as_ref(), FileTransferEvent::Finish { .. }),
+            Event::Bell
+            | Event::Title(_)
+            | Event::IconName(_)
+            | Event::Notification(_)
+            | Event::NotificationClose { .. }
+            | Event::ProgramStatus(_) => false,
+        }
+    }
+
     /// ホストがこのイベントを処理しないときの既定の応答。答えを待たないイベントは `None`。
     pub fn unhandled_reply(&self) -> Option<UnhandledReply> {
         Some(match self {

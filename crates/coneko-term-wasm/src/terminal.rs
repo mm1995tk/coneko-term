@@ -50,7 +50,8 @@ impl WasmTerminal {
     }
 
     /// バイト列を、仕事量の予算 `budget` を使い切るまで書く。処理したバイト数を返す
-    /// （`Terminal::write_budgeted`）。残りは、続きから渡して呼び直す。
+    /// （`Terminal::write_budgeted`）。残りは、続きから渡して呼び直す。ホストが答える要求が来たら、予算が
+    /// 残っていても戻るので、続きを書く前にイベントを渡し切る（`has_event`）。
     pub fn write_budgeted(&mut self, bytes: &[u8], budget: u32) -> usize {
         let read = self.term.write_budgeted(bytes, u64::from(budget));
         self.events.extend(self.term.take_events());

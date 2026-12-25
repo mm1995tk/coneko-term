@@ -101,9 +101,15 @@ let mut rest: &[u8] = &bytes;
 while !rest.is_empty() || term.write_pending() {
     let read = term.write_budgeted(rest, 16 * 1024);
     rest = &rest[read..];
+    for event in term.take_events() {
+        term.decline(&event); // 扱うものには、ここで答える
+    }
+    pty.write_all(&term.take_output())?;
     // ここでほかの仕事をする
 }
 ```
+
+アプリが答える要求（クリップボードの読み書き、通知の `p=?` と `p=alive`、ドロップのデータの頼み、ドラッグを始める求め、ファイル転送の命令、`register_osc` で拾った OSC）が来たときも、`budget` が残っていても、そこで戻ります。続きを書く前に答えれば、答えは、その後ろにある DA1 などへの自動の返事より先に並びます。`write` は途中で戻らないので、答えは自動の返事の後ろに並びます。npm の `term.write()` は、この形で書きます。聞き手の中で答えたものと、聞き手がいないときの既定の答えは、要求の順に `onData` に出ます。
 
 1 回の呼び出しは、`budget` が 0 でも 1 歩（1 バイト、または字 1 つ）は進みます。仕事量が `budget` を超える分は 1 歩ぶんまでで、1 歩の重さは画面の大きさとスクロールバックの行数で決まります（溜めた文字列を終えるバイトは、その文字列の長さに比例します）。
 

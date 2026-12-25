@@ -893,6 +893,8 @@ fn mixed_inputs() -> Vec<Vec<u8>> {
     lines.extend(b"more\r\n".repeat(40));
     lines.extend_from_slice(b"\x1bcd\x1b[5n\x1b[?1049he\x1b[3J\x1b[?1049l");
     v.push(lines);
+    // 呼ぶ側が答える要求（そこで戻る）と、そのすぐ後ろの字・残りを書くシーケンス・返事
+    v.push(b"a\x1b[9b\x1b]52;c;?\x07b\x1b[7b\x1b]99;i=1:p=?;\x1b\\\x1b[c\x1b]52;p;?\x07".to_vec());
     // 途中で切れたシーケンス（次の書き込みに続く）で終わる入力
     v.push(b"a\x1b[12b\x1b]66;s=2;xy".to_vec());
     v

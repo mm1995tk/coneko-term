@@ -598,6 +598,46 @@ test("with a listener, requests are not answered until the host answers", async 
   t.dispose();
 });
 
+test("answers come out in the order of the requests, before replies to what follows in the same write", async () => {
+  const t = createTerminal();
+  const out: string[] = [];
+  t.onData((d) => out.push(dec.decode(d)));
+  t.onNotificationAlive((id) => t.replyNotificationAlive(id, ["7"]));
+  t.onClipboardRead((r) => t.replyClipboardReadError(r.id, "EPERM"));
+  t.registerOscHandler(777, (data) => t.input(`<${data}>`));
+  const da1 = "\x1b[?1;2c";
+  await write(
+    t,
+    // 聞き手がその場で答える頼み（通知・クリップボード・登録した OSC）と、聞き手がいない頼み（ファイル転送）
+    "\x1b]99;i=1:p=alive;\x1b\\\x1b[c\x1b]52;c;?\x07\x1b[c\x1b]777;q\x07\x1b[c" +
+      osc5113("ac=cancel;id=c") +
+      "\x1b[c",
+  );
+  assert.equal(
+    out.join(""),
+    `\x1b]99;i=1:p=alive;7\x1b\\${da1}\x1b]52;c;\x07${da1}<q>${da1}` +
+      osc5113(`ac=status;id=c;st=${b64("CANCELED")}`) +
+      da1,
+  );
+  t.dispose();
+});
+
+test("many requests in one write are all answered, and other tasks run in between", async () => {
+  const t = createTerminal();
+  let asked = 0;
+  t.onNotificationQuery((id) => {
+    asked++;
+    t.replyNotificationQuery(id);
+  });
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 0);
+  await write(t, "\x1b]99;i=1:p=?;\x1b\\".repeat(50_000));
+  clearInterval(timer);
+  assert.equal(asked, 50_000);
+  assert.ok(ticks > 0);
+  t.dispose();
+});
+
 test("file transfer (OSC 5113): without a listener, replies follow quiet", async () => {
   const t = createTerminal();
   const out: string[] = [];

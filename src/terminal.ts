@@ -1228,7 +1228,8 @@ async function pump(s: TerminalState): Promise<void> {
       const job = s.queue[0];
       // コアを、仕事量の予算ごとに区切って呼ぶ。データを書き終えるか、時間を使い切るまで続ける。
       // 読み終えたシーケンスが書く字が残っている間（`write_pending`）は、データを渡し終えていても
-      // 書き終えていない
+      // 書き終えていない。イベントが出たら、続きを書く前に聞き手に渡す（要求への答えが、続くデータへの自動の
+      // 返事より先に並ぶ）
       let finished: boolean;
       do {
         const end = Math.min(job.offset + WORK_BUDGET, job.bytes.length);
@@ -1237,7 +1238,11 @@ async function pump(s: TerminalState): Promise<void> {
           WORK_BUDGET,
         );
         finished = job.offset >= job.bytes.length && !core(s).write_pending();
-      } while (!finished && performance.now() - sliceStart < SLICE_MS);
+      } while (
+        !finished &&
+        !core(s).has_event() &&
+        performance.now() - sliceStart < SLICE_MS
+      );
       syncViewport(s);
       syncSelection(s);
       afterChange(s);

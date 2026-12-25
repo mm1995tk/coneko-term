@@ -218,6 +218,10 @@ impl Terminal {
     ///
     /// 渡した分を全部処理してから戻る。[`Terminal::write_budgeted`] が残した書きかけ
     /// （[`Terminal::write_pending`]）があれば、先にそれを書き切る。
+    ///
+    /// 呼ぶ側が答える要求（通知の問い合わせ・クリップボードの読み取りなど）のあとに来た問い合わせ（DA1 など）にも、
+    /// 戻る前に自動の返事をするので、呼ぶ側の答えはその後ろに並ぶ。要求の順に答えるには
+    /// [`Terminal::write_budgeted`] を使う。
     pub fn write(&mut self, bytes: &[u8]) {
         self.run(bytes, None);
     }
@@ -237,6 +241,11 @@ impl Terminal {
     /// OSC 5522 の書き込みの終わりの組み立て（溜めたデータを 1 つにまとめる・別名へ写す）も、同じように残りとして持つ。次の `write_budgeted`（空のバイト列でもよい）か `write` が、新しいバイトを読む前に
     /// 続きを書く。「返った数が `bytes.len()` で、`write_pending` が偽」が、渡した分の終わり。
     ///
+    /// 呼ぶ側が答える要求のイベント（クリップボードの読み書き、通知の `p=?`・`p=alive`、ドロップのデータの頼み、
+    /// ドラッグを始める求め、ファイル転送の命令、[`Terminal::register_osc`] で拾った OSC）が溜まったときは、`budget` が
+    /// 残っていても、そのシーケンスまでで戻る。呼び出しのたびに [`Terminal::take_events`] で取り出して、その場で
+    /// 答えれば（または [`Terminal::decline`] すれば）、答えは、続く入力への自動の返事より先に並ぶ。
+    ///
     /// どう区切っても、結果は [`Terminal::write`] で 1 回で書いたときと同じ。
     pub fn write_budgeted(&mut self, bytes: &[u8], budget: u64) -> usize {
         self.run(bytes, Some(budget))
@@ -254,10 +263,12 @@ impl Terminal {
     /// `budget` が `None` なら、全部を処理し終えるまで戻らない。
     ///
     /// 1 歩は「持ち越し（[`pending::Pending`]）を 1 歩進める」か、持ち越しが無ければ「入力を 1 バイト
-    /// 読む」。予算は 1 歩のあとに見るので、`budget` が 0 でも 1 歩は進む。
+    /// 読む」。予算は 1 歩のあとに見るので、`budget` が 0 でも 1 歩は進む。`budget` があるときは、呼ぶ側が答える
+    /// 要求をその 1 歩が出したかも見る（出したら、続きを読む前に答えられるように戻る）。
     fn run(&mut self, bytes: &[u8], budget: Option<u64>) -> usize {
         self.state.work.start();
         let mut read = 0;
+        let mut events = self.state.outbox.events_after(0).len();
         loop {
             if !self.state.resume_step() {
                 let Some(&b) = bytes.get(read) else {
@@ -270,6 +281,11 @@ impl Terminal {
             if self.state.work.reached(budget) {
                 break;
             }
+            let queued = self.state.outbox.events_after(events);
+            if budget.is_some() && queued.iter().any(Event::awaits_answer) {
+                break;
+            }
+            events += queued.len();
         }
         read
     }
