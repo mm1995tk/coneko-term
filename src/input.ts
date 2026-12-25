@@ -388,6 +388,12 @@ export interface KeyHandler {
    * （押したことを字のまま keydown・keypress・input で送ったキー。kitty は、この場合も離すを `CSI` の形で送る）
    */
   readonly pressed: Map<string, boolean>;
+  /**
+   * dead key のすぐ後に押した、字を打たないキー（Enter・Ctrl+C など）。dead key だけの字は、このキーの keypress で
+   * 来る。`send` は、その字を待っている間だけあり、字のあとにキーを送る。送ったあとも、キー自身の字の keypress を
+   * 送らないように、次の keydown まで残す。
+   */
+  afterDeadKey: { readonly key: string; send?: () => void } | undefined;
   /** 直近の keydown のキー（keypress・input の字を、どのキーが打ったか結びつける）。変換のキーと、macOS の Cmd を押したキーでは null */
   lastDown: string | null;
 }
@@ -406,6 +412,7 @@ export function createKeyHandler(
     keyPressHandled: false,
     altGraphDown: false,
     pressed: new Map(),
+    afterDeadKey: undefined,
     lastDown: null,
   };
 }
@@ -428,6 +435,8 @@ function isThirdLevelShift(h: KeyHandlerHost, ev: KeyDownLike): boolean {
 
 /** `keydown`。 */
 export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
+  sendAfterDeadKey(k);
+  k.afterDeadKey = undefined;
   k.keyDownSeen = true;
   k.lastDown = null;
   const h = k.host;
@@ -460,20 +469,24 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
     return false;
   }
   if (isThirdLevelShift(h, ev)) return true;
+  // dead key のあとの、字を打たないキー。既定の動きを止めると、dead key だけの字の keypress が来ない
+  const deadKey = k.composition.unprocessedDeadKey;
+  const waitsDeadKey = deadKey && form !== "none" && canWaitDeadKey(ev);
   // 送らないときも既定の動きを止めるキー: kitty の形式で送るキー、従来の形式の Tab（Shift なし）・Enter・Esc、
   // macOS 以外の Alt+dead key（US 配列の Alt+N・E・U などが変換の途中の字になるのを止める。
   // https://github.com/xtermjs/xterm.js/issues/3725 ）
   if (
-    form === "kitty" ||
-    (form === "legacy" &&
-      (ev.keyCode === 13 || ev.keyCode === 27 || (ev.keyCode === 9 && !ev.shiftKey))) ||
-    isAltDeadKey(ev, h.isMac)
+    !waitsDeadKey &&
+    (form === "kitty" ||
+      (form === "legacy" &&
+        (ev.keyCode === 13 || ev.keyCode === 27 || (ev.keyCode === 9 && !ev.shiftKey))) ||
+      isAltDeadKey(ev, h.isMac))
   ) {
     cancel(ev);
   }
   // macOS 以外で Alt を押した dead key は、Alt つきのキーとして扱い（送るものは無い）、変換の途中の印を下ろす。
-  // 下ろさないと、既定の動きを止めて変換が始まらなかったとき、keypress・input が来ずに印が残り、
-  // 次の Enter・Esc・矢印などが送られない（xterm.js と同じ扱い）
+  // 下ろさないと、既定の動きを止めて変換が始まらなかったとき、来ない字を次のキーで待ってしまう
+  // （xterm.js と同じ扱い）
   if (form === "none" && !h.isMac && ev.altKey && !ev.metaKey && ev.key === "Dead") {
     k.composition.unprocessedDeadKey = false;
   }
@@ -487,26 +500,63 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
     const c = ev.key.charCodeAt(0);
     if (c >= 65 && c <= 90) return true;
   }
-  // AltGr を押している間の字も、keypress・input に任せる（矢印や Esc など、字を打たないキーと、
-  // Ctrl・Alt を押したキーは送る）
-  if (k.composition.unprocessedDeadKey || (k.altGraphDown && ev.key.length === 1 && !ev.ctrlKey && !ev.altKey)) {
-    k.composition.unprocessedDeadKey = false;
-    // デッドキーと組み合わせた字は、input が送る。kitty の `CSI` の形で送るキーは input を通らないので、ここで送る
-    if (form !== "kitty") return true;
-  }
-  // xterm.js と同じく、Ctrl+C と Enter のあとは `textarea` に字をためない
+  // dead key と組み合わせた字と、AltGr を押している間の字も、keypress・input に任せる（矢印や Esc など、
+  // 字を打たないキーと、Ctrl・Alt を押したキーは送る）。kitty の `CSI` の形で送るキーは、ここで送る
   if (
-    (data.length === 1 && (data[0] === 0x03 || data[0] === 0x0d)) ||
-    ev.keyCode === 13 ||
-    (ev.ctrlKey && ev.keyCode === 67)
+    form !== "kitty" &&
+    ((deadKey && form === "text") ||
+      (k.altGraphDown && ev.key.length === 1 && !ev.ctrlKey && !ev.altKey))
   ) {
-    k.textarea.value = "";
+    k.composition.unprocessedDeadKey = false;
+    return true;
   }
-
-  rememberPress(k, ev, flags);
-  h.send(data);
+  const send = () => {
+    // xterm.js と同じく、Ctrl+C と Enter のあとは `textarea` に字をためない
+    if (
+      (data.length === 1 && (data[0] === 0x03 || data[0] === 0x0d)) ||
+      ev.keyCode === 13 ||
+      (ev.ctrlKey && ev.keyCode === 67)
+    ) {
+      k.textarea.value = "";
+    }
+    rememberPress(k, ev, flags);
+    h.send(data);
+  };
+  // 矢印のように字の keypress が無いキーのあとは、dead key が次の字を待ち続けるので、印を残す
+  if (deadKey && (ev.key.length === 1 || [8, 9, 13, 27].includes(ev.keyCode))) {
+    k.composition.unprocessedDeadKey = false;
+    k.afterDeadKey = { key: ev.key };
+    if (waitsDeadKey) {
+      k.afterDeadKey.send = send;
+      // 字の keypress が来ないブラウザーでも、キーは送る
+      k.composition.schedule(() => {
+        if (k.afterDeadKey?.send === send) sendAfterDeadKey(k);
+      });
+      return true;
+    }
+  }
+  send();
   cancel(ev);
   return false;
+}
+
+/**
+ * dead key だけの字の keypress を、既定の動きを止めずに待てるキーか（Enter・Backspace・Esc・Ctrl+C）。
+ * Tab のフォーカスの移動や、Ctrl+R の再読み込みのように、既定の動きがターミナルの外に及ぶキーは止める。
+ */
+function canWaitDeadKey(ev: KeyEventLike): boolean {
+  return (
+    [8, 13, 27].includes(ev.keyCode) ||
+    (ev.keyCode === 67 && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey)
+  );
+}
+
+/** dead key だけの字を待っていたキーを送る。 */
+function sendAfterDeadKey(k: KeyHandler): void {
+  const send = k.afterDeadKey?.send;
+  if (!k.afterDeadKey || !send) return;
+  k.afterDeadKey.send = undefined;
+  send();
 }
 
 /** keydown で押したことを送ったキーを覚える（離したことを送るため）。 */
@@ -519,9 +569,11 @@ function rememberPress(k: KeyHandler, ev: KeyDownLike, flags: number): void {
 
 /**
  * 押したままフォーカスを失うと keyup が来ないので、`textarea` の blur で呼ぶ。キーの途中の印を全部下ろす
- * （残すと、戻ったあとの最初のキーや、キーを通らずに入った字が送られない）。
+ * （残すと、戻ったあとの最初のキーが来ない字を待ったり、キーを通らずに入った字が送られなかったりする）。
  */
 export function resetKeys(k: KeyHandler): void {
+  sendAfterDeadKey(k);
+  k.afterDeadKey = undefined;
   k.pressed.clear();
   k.altGraphDown = false;
   k.keyDownSeen = false;
@@ -532,6 +584,7 @@ export function resetKeys(k: KeyHandler): void {
 
 /** `keyup`。 */
 export function keyUp(k: KeyHandler, ev: KeyDownLike): void {
+  sendAfterDeadKey(k);
   k.keyDownSeen = false;
   if (ev.key === "AltGraph") k.altGraphDown = false;
   const h = k.host;
@@ -587,12 +640,24 @@ export function keyPress(
   else if (ev.which === null || ev.which === undefined) key = ev.keyCode;
   else if (ev.which !== 0 && ev.charCode !== 0) key = ev.which;
   else return false;
-  if (!key || ((ev.altKey || ev.ctrlKey || ev.metaKey) && !isThirdLevelShift(k.host, ev))) {
+  const text = String.fromCharCode(key);
+  const after = k.afterDeadKey;
+  if (after && (key < 0x20 || key === 0x7f || text === after.key)) {
+    // キー自身の字。キーは keydown の形で送る
+    cancel(ev);
+    sendAfterDeadKey(k);
+    return true;
+  }
+  if (
+    !key ||
+    (!after && (ev.altKey || ev.ctrlKey || ev.metaKey) && !isThirdLevelShift(k.host, ev))
+  ) {
     return false;
   }
   cancel(ev);
-  k.host.send(String.fromCharCode(key));
-  if (k.lastDown) k.pressed.set(k.lastDown, true);
+  k.host.send(text);
+  if (after) sendAfterDeadKey(k);
+  else if (k.lastDown) k.pressed.set(k.lastDown, true);
   k.keyPressHandled = true;
   k.composition.unprocessedDeadKey = false;
   return true;

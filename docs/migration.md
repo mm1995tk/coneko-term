@@ -355,3 +355,4 @@ The rest are fixes. Your code needs no change:
 - Each chunk of an OSC 99 notification is read by its own `e` (whether it is Base64). A notification that mixes plain and Base64 chunks is no longer lost or shown as raw Base64.
 - When a program accepts drops again (`t=a` of OSC 72) while a drag is over the window, the next move carries the list of MIME types again.
 - Text you are converting with an IME is no longer lost when you move to another window or element: what the browser confirms is sent, and the report of the lost focus (`CSI O`) follows it. Calling `term.paste()` during a conversion, or right after it is confirmed, does not lose the text either.
+- Pressing Enter, Esc, Backspace or Ctrl+C right after a dead key sends the character of the dead key and then the key (for example with the US-International layout on Windows). Keys such as Tab and the arrows are sent too.

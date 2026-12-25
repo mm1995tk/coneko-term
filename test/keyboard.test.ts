@@ -943,6 +943,79 @@ test("KeyHandler: a dead key finished through composition does not hold the next
   }
 });
 
+test("KeyHandler: a dead key that does not combine is sent before the key that ends it, each once", async () => {
+  const chars = (h: Awaited<ReturnType<typeof makeHandler>>, key: KeyEventLike, codes: number[]) => {
+    for (const charCode of codes) {
+      const e = { ...domEvent(charCode, key), charCode };
+      keyPress(h.handler, e);
+      assert.equal(e.prevented, true);
+    }
+  };
+  // Windows の Chrome: dead key の keydown は 222 で、変換のイベントは来ない
+  const dead = domEvent(222, { key: "Dead", code: "Quote", shiftKey: true });
+  const ctrlC = { ...letter("c", { ctrlKey: true }) };
+  for (const [flags, key, control, want] of [
+    [0, ENTER, 13, "\r"],
+    [0, ESCAPE, 27, ESC],
+    [0, BACKSPACE, 8, "\x7f"],
+    [0, ctrlC, 3, "\x03"],
+    [F8, ENTER, 13, `${ESC}[13u`],
+    [F1, ctrlC, 3, `${ESC}[99;5u`],
+  ] as const) {
+    // キーの後の keypress: 両方、dead key の字だけ、キーの字だけ、無し
+    for (const [codes, sent] of [
+      [[34, control], ['"', want]],
+      [[34], ['"', want]],
+      [[control], [want]],
+      [[], [want]],
+    ] as const) {
+      const h = await makeHandler({ isWindows: true, flags });
+      keyDown(h.handler, dead);
+      keyUp(h.handler, dead);
+      const down = domEvent(key.keyCode, key);
+      keyDown(h.handler, down);
+      assert.equal(down.prevented, false);
+      chars(h, key, [...codes]);
+      h.run();
+      assert.deepEqual(h.sent, sent);
+      // 押し続けた分は、いつもどおり
+      const repeat = domEvent(key.keyCode, { ...key, repeat: true });
+      keyDown(h.handler, repeat);
+      assert.equal(repeat.prevented, true);
+      assert.deepEqual(h.sent, [...sent, want]);
+    }
+  }
+  // 次のキーやフォーカスの移動が先に来たら、そこで送る
+  for (const next of ["key", "blur"]) {
+    const h = await makeHandler();
+    keyDown(h.handler, dead);
+    keyDown(h.handler, domEvent(13, ENTER));
+    if (next === "key") keyDown(h.handler, domEvent(65, letter("a")));
+    else resetKeys(h.handler);
+    h.run();
+    assert.deepEqual(h.sent, next === "key" ? ["\r", "a"] : ["\r"]);
+  }
+});
+
+test("KeyHandler: a key whose default action leaves the terminal is sent at once after a dead key", async () => {
+  const h = await makeHandler({ isWindows: true });
+  const dead = domEvent(222, { key: "Dead", code: "Quote" });
+  keyDown(h.handler, dead);
+  const tab = domEvent(9, TAB);
+  keyDown(h.handler, tab);
+  assert.equal(tab.prevented, true);
+  // 止めても来た Tab 自身の keypress は送らない
+  keyPress(h.handler, { ...domEvent(9, TAB), charCode: 9 });
+  assert.deepEqual(h.sent, ["\t"]);
+  // 矢印のあとも dead key は次の字を待っているので、字は keypress に任せる
+  h.sent.length = 0;
+  keyDown(h.handler, dead);
+  keyDown(h.handler, domEvent(38, UP));
+  keyDown(h.handler, domEvent(65, letter("a")));
+  keyPress(h.handler, { ...domEvent(225, letter("a")), charCode: 225 });
+  assert.deepEqual(h.sent, [`${ESC}[A`, "á"]);
+});
+
 test("KeyHandler: with flag 8, the letter after a dead key is sent as an escape code", async () => {
   for (const [flags, want] of [
     [F8, `${ESC}[225u`],
