@@ -51,6 +51,8 @@ test("the cursorBlink option is what the cursor returns to", async () => {
     assert.equal(blinking(), !cursorBlink);
     await write(t, "\x1b[0 q");
     assert.equal(blinking(), cursorBlink);
+    await write(t, other + "\x1b[!p");
+    assert.equal(blinking(), cursorBlink);
     await write(t, other + "\x1bc");
     assert.equal(blinking(), cursorBlink);
     await write(t, other);

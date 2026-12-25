@@ -63,6 +63,18 @@ kitty の color control（OSC 21）に対応しています。仕様のキー（
 
 色の積み重ねにも対応しています。`CSI # P`（XTPUSHCOLORS）・`CSI # Q`（XTPOPCOLORS）・`CSI # R`（XTREPORTCOLORS。`CSI Pi ; Pn # Q` で答える）で 10 段、OSC 30001 と OSC 30101 もあります。RIS で色をテーマに戻し、積み重ねを空にします。
 
+### 消去から守る文字 · DECSCA
+
+DECSCA（`CSI 1 " q`）のあとに書いた文字は、DECSED（`CSI ? Ps J`）と DECSEL（`CSI ? Ps K`）では消えません。`CSI 0 " q`・`CSI 2 " q` で戻ります。ED・EL・ECH は、守った文字も消します。守る印は SGR の属性ではないので、`CSI 0 m` では外れません（xterm と DEC の決まりのとおり。xterm.js 6.0.0 は外します）。DECSC で保存され、DECSTR と RIS で外れます。
+
+DECSED の `Ps` は ED の 0 から 3 と同じで、画像の配置と追加のカーソルも ED と同じに消えます。kitty が ED に足した 22 は使えません。
+
+### 端末の設定を戻す · DECSTR
+
+DECSTR（`CSI ! p`）は、次のものを初期に戻します。文字の属性（DECSCA を含む）、カーソルの形・点滅・表示、文字集合、今の画面のスクロール範囲と DECSC で保存したカーソル、IRM、DECCKM、DECOM、DECAWM（折り返す）、逆方向の折り返し、キーパッド、フォーカスの報告、bracketed paste とクリップボードの貼り付けイベント、同期した出力。
+
+画面とスクロールバックの中身、カーソルの位置、代替画面、タブ位置、マウスの報告、LNM、色、kitty keyboard protocol のフラグ、追加のカーソル、ポインターの形は変えません。プログラムの状態の記録（OSC 7501）も残ります。戻すものは xterm.js 6.0.0 に合わせています（クリップボードの貼り付けイベントは xterm.js に無く、bracketed paste と同じに扱います）。
+
 ## 画像とアニメーション
 
 ### 転送と描画

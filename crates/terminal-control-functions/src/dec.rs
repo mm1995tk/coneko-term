@@ -89,6 +89,20 @@ pub enum ControlSequence {
     PrivateDsr,
     /// DECXCPR（`CSI ? Pl;Pc R`）。`CSI ? 6 n` への返答で、カーソルの位置を報告する。
     Decxcpr,
+    /// DECSTR（`CSI ! p`）。画面の内容とカーソルの位置を残して、端末の設定を初期に戻す。
+    Decstr,
+    /// DECSED（`CSI ? Ps J`）。ED と同じ範囲のうち、DECSCA で守られていない字を消す。パラメーターは
+    /// [`crate::ecma48::EraseInPage`]。
+    Decsed,
+    /// DECSEL（`CSI ? Ps K`）。EL と同じ範囲のうち、DECSCA で守られていない字を消す。パラメーターは
+    /// [`crate::ecma48::EraseInLine`]。
+    Decsel,
+    /// DECSCA（`CSI Ps " q`）。続けて書く字を、DECSED・DECSEL から守るか。パラメーターは [`CharacterProtection`]。
+    Decsca,
+    /// DECIC（`CSI Pn ' }`）。スクロール範囲のすべての行で、カーソルの列に空の列を挿入する。
+    Decic,
+    /// DECDC（`CSI Pn ' ~`）。スクロール範囲のすべての行で、カーソルの列から列を削除する。
+    Decdc,
 }
 
 impl ControlSequence {
@@ -110,6 +124,12 @@ impl ControlSequence {
             Self::PrimaryDaReport => (Some(b'?'), None, b'c'),
             Self::PrivateDsr => (Some(b'?'), None, b'n'),
             Self::Decxcpr => (Some(b'?'), None, b'R'),
+            Self::Decstr => (None, Some(b'!'), b'p'),
+            Self::Decsed => (Some(b'?'), None, b'J'),
+            Self::Decsel => (Some(b'?'), None, b'K'),
+            Self::Decsca => (None, Some(b'"'), b'q'),
+            Self::Decic => (None, Some(b'\''), b'}'),
+            Self::Decdc => (None, Some(b'\''), b'~'),
         };
         CsiKey::new(marker, intermediate, final_byte)
     }
@@ -132,6 +152,12 @@ impl ControlSequence {
             (Some(b'?'), None, b'c') => Some(Self::PrimaryDaReport),
             (Some(b'?'), None, b'n') => Some(Self::PrivateDsr),
             (Some(b'?'), None, b'R') => Some(Self::Decxcpr),
+            (None, Some(b'!'), b'p') => Some(Self::Decstr),
+            (Some(b'?'), None, b'J') => Some(Self::Decsed),
+            (Some(b'?'), None, b'K') => Some(Self::Decsel),
+            (None, Some(b'"'), b'q') => Some(Self::Decsca),
+            (None, Some(b'\''), b'}') => Some(Self::Decic),
+            (None, Some(b'\''), b'~') => Some(Self::Decdc),
             _ => None,
         }
     }
@@ -206,6 +232,18 @@ number_enum! {
         BlinkingUnderline = 3,
         /// 4。点滅しない下線。
         SteadyUnderline = 4,
+    }
+}
+
+number_enum! {
+    /// DECSCA のパラメーター。続けて書く字を、DECSED・DECSEL で消せるか。
+    pub enum CharacterProtection {
+        /// 0。消せる（既定。2 と同じ）。
+        Default = 0,
+        /// 1。消せない。
+        Protected = 1,
+        /// 2。消せる。
+        Erasable = 2,
     }
 }
 
@@ -341,6 +379,12 @@ mod tests {
                 ControlSequence::Decxcpr,
                 CsiKey::new(Some(b'?'), None, b'R'),
             ),
+            (ControlSequence::Decstr, CsiKey::new(None, Some(b'!'), b'p')),
+            (ControlSequence::Decsed, CsiKey::new(Some(b'?'), None, b'J')),
+            (ControlSequence::Decsel, CsiKey::new(Some(b'?'), None, b'K')),
+            (ControlSequence::Decsca, CsiKey::new(None, Some(b'"'), b'q')),
+            (ControlSequence::Decic, CsiKey::new(None, Some(b'\''), b'}')),
+            (ControlSequence::Decdc, CsiKey::new(None, Some(b'\''), b'~')),
         ];
         for (sequence, key) in cases {
             assert_eq!(sequence.key(), key);
@@ -359,6 +403,7 @@ mod tests {
         check_numbers::<PrivateDeviceStatus>(&[6]);
         check_numbers::<ModeStatus>(&[0, 1, 2, 3, 4]);
         check_numbers::<CursorStyle>(&[0, 1, 2, 3, 4]);
+        check_numbers::<CharacterProtection>(&[0, 1, 2]);
         check_numbers::<AttributeChangeExtent>(&[0, 1, 2]);
         assert_eq!(Mode::try_from(20), Ok(Mode::Lnm));
     }
@@ -397,6 +442,13 @@ mod tests {
             CursorStyle::SteadyUnderline,
         ] {
             assert_eq!(CursorStyle::try_from(u32::from(x)), Ok(x));
+        }
+        for x in [
+            CharacterProtection::Default,
+            CharacterProtection::Protected,
+            CharacterProtection::Erasable,
+        ] {
+            assert_eq!(CharacterProtection::try_from(u32::from(x)), Ok(x));
         }
         for x in [
             AttributeChangeExtent::Default,

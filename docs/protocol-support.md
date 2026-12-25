@@ -63,6 +63,18 @@ The renderer draws the changed foreground, background, cursor, cursor text, sele
 
 The color stack is in place: `CSI # P` (XTPUSHCOLORS), `CSI # Q` (XTPOPCOLORS) and `CSI # R` (XTREPORTCOLORS, answered with `CSI Pi ; Pn # Q`), with 10 slots, plus OSC 30001 and OSC 30101. RIS puts the colors back to the theme and empties the stack.
 
+### Protected characters · DECSCA
+
+Characters written after DECSCA (`CSI 1 " q`) are not erased by DECSED (`CSI ? Ps J`) and DECSEL (`CSI ? Ps K`). `CSI 0 " q` and `CSI 2 " q` end it. ED, EL and ECH erase protected characters too. The protection is not an SGR attribute, so `CSI 0 m` does not end it (as DEC defines and xterm does; xterm.js 6.0.0 ends it). DECSC saves it, and DECSTR and RIS end it.
+
+`Ps` of DECSED is the same as 0 to 3 of ED, and image placements and extra cursors are removed as ED does. The 22 that kitty adds to ED is not available.
+
+### Soft reset · DECSTR
+
+DECSTR (`CSI ! p`) resets the character attributes (with DECSCA), the cursor's shape, blinking and visibility, the character sets, the scroll region and the DECSC-saved cursor of the current screen, IRM, DECCKM, DECOM, DECAWM (wrapping on), reverse wraparound, the keypad, focus reports, bracketed paste and clipboard paste events, and synchronized output.
+
+It keeps the contents of the screen and the scrollback, the cursor position, the alternate screen, the tab stops, mouse reporting, LNM, the colors, the kitty keyboard flags, the extra cursors and the pointer shapes. The program status records (OSC 7501) stay too. What it resets follows xterm.js 6.0.0 (clipboard paste events, which xterm.js does not have, go with bracketed paste).
+
 ## Images and animation
 
 ### Transmission and drawing

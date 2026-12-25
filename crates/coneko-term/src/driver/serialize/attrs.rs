@@ -1,14 +1,25 @@
 //! 色と字の属性: ペン（SGR）の差分と、テーマから変わった色だけを書く。
 
 use super::Out;
+use crate::protocols::display::editing::erase;
 use crate::protocols::display::text::sgr::{self, Attribute};
 use crate::protocols::external::color::{self, Dynamic, XtermTarget};
 use crate::protocols::external::color::{Colors, Theme};
 use crate::terminal::screen::{AttrFlags, Attrs, Color, UnderlineStyle};
 
 impl Out {
-    /// 属性を `a` にする。いまと同じなら何も書かない。既定に戻してから、既定でない属性を並べる。
+    /// 属性を `a` にする。いまと同じなら何も書かない。消去から守る印は DECSCA で、見た目の属性は SGR で、既定に戻して
+    /// から、既定でないものを並べる。
     pub(super) fn set_pen(&mut self, a: Attrs) {
+        let protect = a.flags.contains(AttrFlags::PROTECTED);
+        if protect != self.pen.flags.contains(AttrFlags::PROTECTED) {
+            erase::write_protection(&mut self.buf, protect);
+            if protect {
+                self.pen.flags.insert(AttrFlags::PROTECTED);
+            } else {
+                self.pen.flags.remove(AttrFlags::PROTECTED);
+            }
+        }
         if a == self.pen {
             return;
         }
@@ -80,6 +91,20 @@ mod tests {
             "\r\n\u{3042}\u{3044}e\u{301} \u{1F468}\u{200D}\u{1F469}",
         );
         assert!(t.screen().scrollback_len() > 20);
+        replay(&t, 5000);
+    }
+
+    /// 消去から守る印は、セルにも、ペンにも、保存したカーソルにも戻る。
+    #[test]
+    fn protected_cells_and_pen() {
+        let mut t = term();
+        w(&mut t, "a\x1b[1\"qb\x1b[31mc\x1b[2\"qd\x1b[0m\u{3042}\r\n");
+        w(&mut t, "\x1b[1\"q\x1b]66;s=2;X\x07\x1b7\x1b[\"q ");
+        let mut b = replay(&t, 5000);
+        w(&mut b, "\x1b8\x1b[1mpen\x1b[?2J");
+        w(&mut t, "\x1b8\x1b[1mpen\x1b[?2J");
+        assert_eq!(b.screen().row(0).cells(), t.screen().row(0).cells());
+        assert_eq!(b.screen().row(0).cells()[1].text(), "b");
         replay(&t, 5000);
     }
 

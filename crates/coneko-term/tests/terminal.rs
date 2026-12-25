@@ -6,14 +6,14 @@
 //! - `c0`: 制御文字（BEL・BS・HT・LF・VT・FF・CR）
 //! - `charsets`: 文字集合の指定と呼び出し（SCS・SO・SI・LS2・LS3）
 //! - `cursor`: カーソルの移動（引数の境目・スクロール範囲・原点モード・折り返し待ち）・保存と復元・形、タブストップ
-//! - `erase`: 画面と行の消去（ED・EL・ECH）
-//! - `edit`: 字と行の挿入・削除、スクロールとスクロール範囲、REP、DECALN
+//! - `erase`: 画面と行の消去（ED・EL・ECH・DECSED・DECSEL）と、消去から守る字（DECSCA）
+//! - `edit`: 字・行・列の挿入・削除、スクロールとスクロール範囲、REP、DECALN
 //! - `sgr`: 文字装飾（SGR）と、その境目の入力（省略・大きい値・コロン区切り・未対応の値など）
 //! - `osc`: OSC によるタイトルと、登録した OSC のイベント
 //! - `notification`: kitty の desktop notifications（OSC 99）の組み立て・イベント・上限・呼ぶ側の答え
 //! - `pointer_shape`: kitty の mouse pointer shapes（OSC 22）の積み重ねと問い合わせ
 //! - `invalid_input`: 未知のシーケンス・壊れた入力・極端な大きさ
-//! - `state`: 入力の分割・更新した行・RIS と `reset`・キーパッドのモード
+//! - `state`: 入力の分割・更新した行・DECSTR・RIS と `reset`・キーパッドのモード
 //! - `erase_to_scrollback`: kitty の `CSI 22 J`（画面の内容をスクロールバックへ移してから消す）
 //! - `multi_cursor`: kitty の multiple cursors protocol
 //! - `rect`: DECCARA・DECRARA・DECSACE

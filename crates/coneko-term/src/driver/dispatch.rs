@@ -144,6 +144,10 @@ impl Handler for State {
                     device::Command::Bell => self.outbox.push_event(Event::Bell),
                     // RIS は全部の項目を初期化するので、`State` 全体を渡す
                     device::Command::FullReset => self.full_reset(),
+                    device::Command::SoftReset { .. } => {
+                        let t = &mut self.terminal;
+                        device::soft_reset(&mut t.modes, &mut t.screen, &mut t.charsets);
+                    }
                 }
             }
             Command::Report(c) => {

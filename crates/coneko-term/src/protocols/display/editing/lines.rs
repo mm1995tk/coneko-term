@@ -1,5 +1,5 @@
-//! 行送り（IND・NEL・RI と LF・VT・FF）・挿入と削除（ICH・DCH・IL・DL）・スクロール（SU・SD・DECSTBM と
-//! kitty の unscroll）・DECALN の命令の読み取りと書き出し、その実行。
+//! 行送り（IND・NEL・RI と LF・VT・FF）・挿入と削除（ICH・DCH・IL・DL・DECIC・DECDC）・スクロール（SU・SD・SL・SR・
+//! DECSTBM と kitty の unscroll）・DECALN の命令の読み取りと書き出し、その実行。
 //!
 //! 読み取りは、構文だけで決まること（機能・数と範囲の省略値）を読む。値の定義は `terminal-control-functions` の
 //! ECMA-48・DEC・kitty のものを使う。行送りの命令は、モードを参照せずに読む。
@@ -99,10 +99,14 @@ pub enum EditFunction {
     InsertLines(u32),
     /// DL（DELETE LINE、`CSI Pn M`）。今の行から行を削除し、下の行を上へ詰める。
     DeleteLines(u32),
+    /// DECIC（`CSI Pn ' }`）。スクロール範囲の全部の行で、今の列に空の列を挿入し、右の列を右へ送る。
+    InsertColumns(u32),
+    /// DECDC（`CSI Pn ' ~`）。スクロール範囲の全部の行で、今の列から列を削除し、右の列を左へ詰める。
+    DeleteColumns(u32),
 }
 
 impl EditFunction {
-    /// この操作のキー（終端バイト）。
+    /// この操作のキー（中間バイト・終端バイト）。
     #[cfg(test)]
     pub(crate) const fn key(self) -> CsiKey {
         match self {
@@ -110,13 +114,15 @@ impl EditFunction {
             EditFunction::DeleteCharacters(_) => ControlSequence::Dch.key(),
             EditFunction::InsertLines(_) => ControlSequence::Il.key(),
             EditFunction::DeleteLines(_) => ControlSequence::Dl.key(),
+            EditFunction::InsertColumns(_) => dec::ControlSequence::Decic.key(),
+            EditFunction::DeleteColumns(_) => dec::ControlSequence::Decdc.key(),
         }
     }
 }
 
 /// CSI を挿入・削除の命令にする。そうでなければ `None`。
 ///
-/// 私用の印も中間バイトも無いものだけを受ける。数は最初のパラメーターの最初の値で、無いか 0 なら 1。
+/// 私用の印の無いものだけを受ける。数は最初のパラメーターの最初の値で、無いか 0 なら 1。
 /// サブパラメーターの 2 つ目以降と、2 つ目以降のパラメーターは読み捨てる。
 #[inline]
 pub(crate) fn edit_from_csi<'a>(
@@ -125,15 +131,21 @@ pub(crate) fn edit_from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<EditCommand<'a>> {
-    if marker.is_some() || !intermediates.is_empty() {
-        return None;
-    }
-    let function = match ControlSequence::from_key(CsiKey::new(None, None, action))? {
-        ControlSequence::Ich => EditFunction::InsertCharacters(count(params)),
-        ControlSequence::Dch => EditFunction::DeleteCharacters(count(params)),
-        ControlSequence::Il => EditFunction::InsertLines(count(params)),
-        ControlSequence::Dl => EditFunction::DeleteLines(count(params)),
-        _ => return None,
+    let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    let function = if let Some(f) = ControlSequence::from_key(key) {
+        match f {
+            ControlSequence::Ich => EditFunction::InsertCharacters(count(params)),
+            ControlSequence::Dch => EditFunction::DeleteCharacters(count(params)),
+            ControlSequence::Il => EditFunction::InsertLines(count(params)),
+            ControlSequence::Dl => EditFunction::DeleteLines(count(params)),
+            _ => return None,
+        }
+    } else {
+        match dec::ControlSequence::from_key(key)? {
+            dec::ControlSequence::Decic => EditFunction::InsertColumns(count(params)),
+            dec::ControlSequence::Decdc => EditFunction::DeleteColumns(count(params)),
+            _ => return None,
+        }
     };
     Some(EditCommand { function, params })
 }
@@ -154,6 +166,10 @@ pub enum ScrollFunction {
     Up(u32),
     /// SD（SCROLL DOWN、`CSI Pn T`）。Pn 行だけ下へスクロールする。数は省略か 0 なら 1。
     Down(u32),
+    /// SL（SCROLL LEFT、`CSI Pn SP @`）。Pn 列だけ左へスクロールする。数は省略か 0 なら 1。
+    Left(u32),
+    /// SR（SCROLL RIGHT、`CSI Pn SP A`）。Pn 列だけ右へスクロールする。数は省略か 0 なら 1。
+    Right(u32),
     /// DECSTBM（`CSI Pt;Pb r`）。スクロールの範囲を決める。
     SetRegion(Region),
     /// unscroll（`CSI Pn + T`）。Pn 行だけ下へスクロールし、空いた行にスクロールバックの行を戻す。
@@ -179,6 +195,8 @@ impl ScrollFunction {
         match self {
             ScrollFunction::Up(_) => ecma48::ControlSequence::Su.key(),
             ScrollFunction::Down(_) => ecma48::ControlSequence::Sd.key(),
+            ScrollFunction::Left(_) => ecma48::ControlSequence::Sl.key(),
+            ScrollFunction::Right(_) => ecma48::ControlSequence::Sr.key(),
             ScrollFunction::SetRegion(_) => dec::ControlSequence::Decstbm.key(),
             ScrollFunction::Unscroll(_) => kitty::ControlSequence::Unscroll.key(),
         }
@@ -188,7 +206,7 @@ impl ScrollFunction {
 /// CSI をスクロールの命令にする。そうでなければ `None`。
 ///
 /// パラメーターが 2 つ以上の SU・SD・unscroll（`CSI 1;2 S`・`CSI 1;2 + T`）は `None`（端末は何もしない）。
-/// DECSTBM は、最初の 2 つのパラメーターの最初の値を上と下にして、ほかは読み捨てる。
+/// SL・SR は最初のパラメーターを数にし、DECSTBM は最初の 2 つのパラメーターの最初の値を上と下にして、ほかは読み捨てる。
 #[inline]
 pub(crate) fn scroll_from_csi<'a>(
     params: &'a Params,
@@ -201,6 +219,8 @@ pub(crate) fn scroll_from_csi<'a>(
         match f {
             ecma48::ControlSequence::Su if params.len() <= 1 => ScrollFunction::Up(count(params)),
             ecma48::ControlSequence::Sd if params.len() <= 1 => ScrollFunction::Down(count(params)),
+            ecma48::ControlSequence::Sl => ScrollFunction::Left(count(params)),
+            ecma48::ControlSequence::Sr => ScrollFunction::Right(count(params)),
             _ => return None,
         }
     } else if dec::ControlSequence::from_key(key) == Some(dec::ControlSequence::Decstbm) {
@@ -246,22 +266,26 @@ pub(super) fn index(screen: &mut Screen, linefeed_newline: bool, command: IndexC
     }
 }
 
-/// ICH・DCH・IL・DL。
+/// ICH・DCH・IL・DL・DECIC・DECDC。
 pub(super) fn edit(screen: &mut Screen, command: EditCommand<'_>) {
     match command.function {
         EditFunction::InsertCharacters(n) => screen.insert_cells(n as usize),
         EditFunction::DeleteCharacters(n) => screen.delete_cells(n as usize),
         EditFunction::InsertLines(n) => screen.insert_lines(n as usize),
         EditFunction::DeleteLines(n) => screen.delete_lines(n as usize),
+        EditFunction::InsertColumns(n) => screen.insert_columns(n as usize),
+        EditFunction::DeleteColumns(n) => screen.delete_columns(n as usize),
     }
 }
 
-/// SU・SD・DECSTBM と kitty の unscroll。スクロールの範囲は、ここで画面の大きさに合わせて決める。`origin` は
+/// SU・SD・SL・SR・DECSTBM と kitty の unscroll。スクロールの範囲は、ここで画面の大きさに合わせて決める。`origin` は
 /// 原点モード（DECOM）が立っているか（範囲を決めた後のカーソルの左上）。
 pub(super) fn scroll(screen: &mut Screen, origin: bool, command: ScrollCommand<'_>) {
     match command.function {
         ScrollFunction::Up(n) => screen.scroll_up_discard(n as usize),
         ScrollFunction::Down(n) => screen.scroll_down(n as usize),
+        ScrollFunction::Left(n) => screen.scroll_left(n as usize),
+        ScrollFunction::Right(n) => screen.scroll_right(n as usize),
         ScrollFunction::SetRegion(region) => set_scroll_region(screen, origin, region),
         ScrollFunction::Unscroll(n) => screen.unscroll(n as usize),
     }
@@ -328,12 +352,14 @@ mod tests {
     fn count_commands_route_by_final_byte() {
         use EditFunction as E;
         assert_eq!(
-            edits(b"\x1b[@\x1b[0P\x1b[;L\x1b[0;9M"),
+            edits(b"\x1b[@\x1b[0P\x1b[;L\x1b[0;9M\x1b['}\x1b[3;9'~"),
             [
                 Some((E::InsertCharacters(1), vec![])),
                 Some((E::DeleteCharacters(1), vec![vec![0]])),
                 Some((E::InsertLines(1), vec![vec![0], vec![0]])),
                 Some((E::DeleteLines(1), vec![vec![0], vec![9]])),
+                Some((E::InsertColumns(1), vec![])),
+                Some((E::DeleteColumns(3), vec![vec![3], vec![9]])),
             ]
         );
     }
@@ -437,16 +463,18 @@ mod tests {
         );
     }
 
-    /// 回数の書き方を変えながら SU・SD を続けて送る。
+    /// 回数の書き方を変えながら SU・SD・SL・SR を続けて送る。
     /// 先頭の値を回数として扱い、元の引数は命令ごとにそのまま残す。
     #[test]
     fn scroll_counts_route_by_final_byte() {
         use ScrollFunction as S;
         assert_eq!(
-            scrolls(b"\x1b[5:7S\x1b[3T"),
+            scrolls(b"\x1b[5:7S\x1b[3T\x1b[ @\x1b[2;9 A"),
             [
                 Some((S::Up(5), vec![vec![5, 7]])),
                 Some((S::Down(3), vec![vec![3]])),
+                Some((S::Left(1), vec![])),
+                Some((S::Right(2), vec![vec![2], vec![9]])),
             ]
         );
     }

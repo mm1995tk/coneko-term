@@ -417,7 +417,7 @@ pub(crate) fn rendition(screen: &mut Screen, command: Command<'_>) {
 #[inline]
 pub(crate) fn apply(pen: &mut Attrs, a: Attribute) {
     match a {
-        Attribute::Reset => *pen = Attrs::default(),
+        Attribute::Reset => pen.reset_rendition(),
         Attribute::Bold => pen.flags.insert(AttrFlags::BOLD),
         Attribute::Faint => pen.flags.insert(AttrFlags::DIM),
         Attribute::Italic => pen.flags.insert(AttrFlags::ITALIC),

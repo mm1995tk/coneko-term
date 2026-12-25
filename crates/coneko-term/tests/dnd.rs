@@ -525,7 +525,7 @@ fn text_images_in_chunks_are_checked_as_a_whole() {
 fn remote_drag_entries_waiting_for_their_end_are_limited() {
     let mut t = term();
     start_drag(&mut t);
-    t.drag_started();
+    t.drag_started(1);
     out(&mut t);
     for i in 1..=64 {
         send(&mut t, &format!("t=k:x={i}:m=0"), &b64(b"a"));

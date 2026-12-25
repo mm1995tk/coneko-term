@@ -167,7 +167,7 @@ export interface TerminalOptions {
   /** 行の高さ。字の高さに掛ける倍率（xterm.js と同じ）。既定は 1。 */
   lineHeight?: number;
   /**
-   * カーソルを点滅させるか。既定は false。プログラムは `CSI Ps SP q` で変えられ、`CSI 0 SP q`・RIS と
+   * カーソルを点滅させるか。既定は false。プログラムは `CSI Ps SP q` で変えられ、`CSI 0 SP q`・DECSTR・RIS と
    * `reset()` でこの値に戻る。
    */
   cursorBlink?: boolean;

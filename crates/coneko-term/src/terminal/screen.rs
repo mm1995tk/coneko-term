@@ -165,7 +165,7 @@ impl Screen {
         }
     }
 
-    /// カーソルが点滅するかの既定を決め、今のカーソルにも当てる。[`Screen::reset`]（RIS）と、既定の形を選ぶ
+    /// カーソルが点滅するかの既定を決め、今のカーソルにも当てる。[`Screen::reset`]（RIS）と DECSTR と、既定の形を選ぶ
     /// DECSCUSR（`CSI 0 SP q`）は、この既定に戻す。決めなければ点滅しない。
     pub fn set_default_cursor_blinking(&mut self, blinking: bool) {
         self.default_cursor_blinking = blinking;
@@ -514,6 +514,28 @@ impl Screen {
         self.buf_mut().scroll_up_discard(t, b, n, &pen);
     }
 
+    /// スクロール範囲を `n` 列ぶん左へ送る（SL）。カーソルがスクロール範囲の外なら何もしない（xterm.js と同じ）。
+    pub fn scroll_left(&mut self, n: usize) {
+        let pen = self.pen;
+        if self.cursor_in_region() {
+            self.buf_mut().delete_columns(0, n, &pen);
+        }
+    }
+
+    /// スクロール範囲を `n` 列ぶん右へ送る（SR）。カーソルがスクロール範囲の外なら何もしない（xterm.js と同じ）。
+    pub fn scroll_right(&mut self, n: usize) {
+        let pen = self.pen;
+        if self.cursor_in_region() {
+            self.buf_mut().insert_columns(0, n, &pen);
+        }
+    }
+
+    /// カーソルの行がスクロール範囲の中か。
+    fn cursor_in_region(&self) -> bool {
+        let (top, bottom) = self.scroll_region();
+        (top..=bottom).contains(&self.buf().cursor.y)
+    }
+
     /// カーソルの行に空の行を `n` 行入れる（IL）。カーソルがスクロール範囲の外なら何もしない。
     /// 成功したらカーソルは左端へ。
     pub fn insert_lines(&mut self, n: usize) {
@@ -554,6 +576,27 @@ impl Screen {
     pub fn delete_cells(&mut self, n: usize) {
         let pen = self.pen;
         self.buf_mut().delete_cells(n, &pen);
+    }
+
+    /// カーソルの列に空の列を `n` 個入れる（DECIC）。スクロール範囲の全部の行で、右の列は押し出される。
+    /// カーソルがスクロール範囲の外なら何もしない。カーソルは動かない。
+    pub fn insert_columns(&mut self, n: usize) {
+        let pen = self.pen;
+        if self.cursor_in_region() {
+            let b = self.buf_mut();
+            b.insert_columns(b.cursor.x, n, &pen);
+            b.cursor.pending_wrap = false;
+        }
+    }
+
+    /// カーソルの列から `n` 列を消して詰める（DECDC）。範囲とカーソルは [`Screen::insert_columns`] と同じ。
+    pub fn delete_columns(&mut self, n: usize) {
+        let pen = self.pen;
+        if self.cursor_in_region() {
+            let b = self.buf_mut();
+            b.delete_columns(b.cursor.x, n, &pen);
+            b.cursor.pending_wrap = false;
+        }
     }
 
     /// 全部のセルを `c` で埋め、スクロール範囲を戻してカーソルを左上へ置く（DECALN）。
@@ -646,6 +689,18 @@ impl Screen {
         released.take_all(main);
         released.take_all(alt);
         released
+    }
+
+    /// 端末の設定のうち、画面が持つものを初期に戻す（DECSTR）: ペン・自動折り返し・挿入モード・カーソルの形と点滅と
+    /// 表示・今の画面のスクロール範囲と保存したカーソル。字・カーソルの位置・タブ位置は変えない。
+    pub(crate) fn soft_reset(&mut self) {
+        self.pen = Attrs::default();
+        self.wraparound = true;
+        self.insert_mode = false;
+        self.reset_cursor_style();
+        self.cursor_visible = true;
+        self.reset_scroll_region();
+        self.buf_mut().saved = None;
     }
 
     // ---- タブ ----

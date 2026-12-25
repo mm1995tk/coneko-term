@@ -36,6 +36,16 @@ pub struct Modes {
 }
 
 impl Modes {
+    /// DECSTR で戻すモードを初期に戻す。xterm.js 6.0.0 と同じく、マウスの報告と LNM は残す。
+    pub(crate) fn soft_reset(&mut self) {
+        *self = Modes {
+            linefeed_newline: self.linefeed_newline,
+            mouse_protocol: self.mouse_protocol,
+            mouse_encoding: self.mouse_encoding,
+            ..Modes::default()
+        };
+    }
+
     /// マウスの報告の種類を立てる（`on`）・下ろす（報告しない）。
     pub(crate) fn set_mouse_protocol(&mut self, p: MouseProtocol, on: bool) {
         self.mouse_protocol = if on { p } else { MouseProtocol::None };

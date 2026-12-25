@@ -306,6 +306,7 @@ kisui-terminal は `backspace()` を使っていません。
 ## v0.6 から次の版への移行
 
 次の版（まだ公開していません）は、不具合を直しただけです。型が変わるのは、OSC 72 のドロップの頼み（`DropRequest`）と、ドラッグを始める側（`drag_*`、`DragOffer`、`UnhandledReply::DragStart`）だけです。直すことがあるのは、次のどれかに当たるときだけです。
+次の版（まだ公開していません）は、不具合を直しただけです。型が変わるのは、OSC 72 のドロップの頼み（`DropRequest`）と、`terminal-control-functions` の `ControlSequence` だけです。直すことがあるのは、次のどれかに当たるときだけです。
 
 - **OSC 72 のドロップの頼みに答えている**（Rust の `Terminal::drop_data_reply()`・`drop_error_reply()`、npm の `replyDropData()`・`replyDropError()`）: 答えは、1 つの頼みに 1 度だけ送ります。終わったドロップの頼みへの答えと、答え終わった頼みへの 2 度目の答えは、送りません。
   - `DropRequest` に、どのドロップの頼みかを表す番号 `drop` を足しました。遅れた答えを、次のドロップの同じ頼みへの答えと取り違えないためです。受け取った頼みをそのまま渡していれば、答えるところは変えなくて済みます。頼みを自分で組み立てているなら、受け取った `drop` を入れてください。
@@ -321,6 +322,8 @@ kisui-terminal は `backspace()` を使っていません。
 - **`Screen::scrollback_trimmed()` を読んでいる**: 代替画面と、スクロールバックを 0 行にした主画面では、画面の全体の行送りで上から出た行を数えます。前は、いつも 0 でした。スクロールバックのある主画面では変わりません。
 - **`Terminal::write_budgeted()` を使っている**（Rust）: アプリが答える要求（クリップボードの読み取りや、通知の `p=?` など）が来たら、`budget` が残っていても、そこで戻ります。返った数だけ進めて呼び直していれば、変えるところはありません。呼び出しのたびに `take_events()` で取り出して答えると、答えが、続く DA1 などへの返事より先に並びます。`write()` は、前と同じく全部を処理してから戻ります。
 - **カーソルの点滅の設定を `Terminal::screen_mut()` の `cursor_blinking` に書いている**（Rust）: `Screen::set_default_cursor_blinking(blinking)` に替えてください。`cursor_blinking` は今の点滅を変えるだけで、プログラムがカーソルを既定に戻す（`CSI 0 SP q`・RIS）と消えます。
+- **カーソルの点滅の設定を `Terminal::screen_mut()` の `cursor_blinking` に書いている**（Rust）: `Screen::set_default_cursor_blinking(blinking)` に替えてください。`cursor_blinking` は今の点滅を変えるだけで、プログラムがカーソルを既定に戻す（`CSI 0 SP q`・DECSTR・RIS）と消えます。
+- **crate `terminal-control-functions` の `ecma48::ControlSequence`・`dec::ControlSequence` を、全部の variant を並べて `match` している**: 下の 8 つのシーケンスの variant を足したので、その腕を足してください。
 
 次のものは、直した動きです。アプリのコードを直す必要はありません。
 
@@ -341,3 +344,5 @@ kisui-terminal は `backspace()` を使っていません。
 - Firefox で dead key を使って字を打ったあとと、dead key や修飾キーを押したままほかの窓へ移って戻ったあとの、最初のキーを送ります。戻ったあとに絵文字の一覧などから入れた字も送ります。
 - 聞き手の中で答えたものと、聞き手がいないときの既定の答えは、同じ `term.write()` の中で後ろにある DA1 などへの返事より先に `onData` に出ます。OSC 99 に対応しているかを、DA1 と組み合わせて確かめるプログラムが、正しく判断できます。
 - `CSI 0 SP q`（と `CSI SP q`）・RIS・`reset()` は、カーソルの点滅を、アプリの決めた既定（npm は `cursorBlink`、Rust は `Screen::set_default_cursor_blinking`）に戻します。決めていなければ点滅しません。前は、`CSI 0 SP q` はいつも点滅させ、RIS と `reset()` はいつも点滅をやめていました。
+- xterm.js 6.0.0 が対応していて読み捨てていた 8 つのシーケンスに対応しました: DECSTR（`CSI ! p`）、DECSCA（`CSI Ps " q`）と DECSED（`CSI ? Ps J`）・DECSEL（`CSI ? Ps K`）、SL（`CSI Ps SP @`）・SR（`CSI Ps SP A`）、DECIC（`CSI Ps ' }`）・DECDC（`CSI Ps ' ~`）。DECSTR が何を戻すかは[プロトコルの対応状況](protocol-support.ja.md)にあります。Rust では、DECSCA で守った文字の `Attrs::flags` に `AttrFlags::PROTECTED` が立ちます（見た目は変わりません）。
+- `CSI 0 SP q`（と `CSI SP q`）・DECSTR・RIS・`reset()` は、カーソルの点滅を、アプリの決めた既定（npm は `cursorBlink`、Rust は `Screen::set_default_cursor_blinking`）に戻します。決めていなければ点滅しません。前は、`CSI 0 SP q` はいつも点滅させ、RIS と `reset()` はいつも点滅をやめていました。

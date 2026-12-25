@@ -58,17 +58,17 @@ pub enum Command<'a> {
     Index(lines::IndexCommand),
     /// タブ位置（HTS・TBC）。
     Tab(tab::Command<'a>),
-    /// 文字と行の挿入・削除（ICH・DCH・IL・DL）。
+    /// 文字・行・列の挿入・削除（ICH・DCH・IL・DL・DECIC・DECDC）。
     Edit(lines::EditCommand<'a>),
     /// 直前の字の繰り返し（REP）。
     Repeat(print::Command<'a>),
-    /// 端末そのもの（BEL・RIS）。
-    Device(device::Command),
+    /// 端末そのもの（BEL・RIS・DECSTR）。
+    Device(device::Command<'a>),
     /// シェル連携のプロンプトの印（OSC 133）。
     Prompt(prompt::Command<'a>),
     /// 色の設定・問い合わせ・既定に戻す命令（OSC 4・10〜12・104・110〜112・21）。
     Colour(color::Command<'a>),
-    /// 行・画面・文字の消去（ED・EL・ECH）。
+    /// 行・画面・文字の消去（ED・EL・ECH・DECSED・DECSEL）と、消去から守る字の指定（DECSCA）。
     Erase(erase::Command<'a>),
     /// 画面を `E` で埋める（DECALN）。
     AlignmentTest(lines::AlignmentTest),
@@ -84,7 +84,7 @@ pub enum Command<'a> {
     Mode(modes::Command<'a>),
     /// kitty の追加のカーソル（`CSI > Ps ; … SP q`）。
     MultiCursor(multi_cursor::Command<'a>),
-    /// 画面のスクロール（SU・SD・DECSTBM と kitty の unscroll）。
+    /// 画面のスクロール（SU・SD・SL・SR・DECSTBM と kitty の unscroll）。
     Scroll(lines::ScrollCommand<'a>),
     /// kitty のキーボードのフラグ（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）。
     Keyboard(keyboard::flags::Command<'a>),
@@ -392,6 +392,9 @@ fn csi<'a>(
     if let Some(c) = keyboard::flags::from_csi(params, intermediates, marker, action) {
         return Command::Keyboard(c);
     }
+    if let Some(c) = device::from_csi(params, intermediates, marker, action) {
+        return Command::Device(c);
+    }
     Command::Raw(Raw::Csi {
         params,
         intermediates,
@@ -475,7 +478,6 @@ mod tests {
     //! - どの機能のものでもない制御と、型の無いシーケンス（[`Raw`]）の扱い。
 
     use super::*;
-    use crate::protocols::display::editing::erase::Function;
     use crate::protocols::display::text::charsets::{Designation, GraphicSet, LockingShift};
     use crate::protocols::modes::{Keypad, Kind, Selection};
     use terminal_control_functions::dec::{self, EscFinal};
@@ -636,6 +638,8 @@ mod tests {
         b"\x1b[@\x1b[0P\x1b[;L\x1b[0;9M\x1bD\x1bE\x1bM\x0a\x0b\x0c",
         b"\x1b[+T\x1b[0+T\x1b[5:1+T\x1b[1;2+T\x1b[1$T\x1b[?1+T\x1b[2;9S\x1b[1;2T\x1b[;S\x1b[5;T\x1b[5:7S\x1b[3T\x1b[;4r",
         b"\x1b[3g\x1bH\x1b[4294967295b\x1b[;5b",
+        b"\x1b[!p\x1b[1!p\x1b[?!p\x1b[?J\x1b[?2;1J\x1b[?22J\x1b[?K\x1b[?3K\x1b[\"q\x1b[1\"q\x1b[2;1\"q\x1b[3\"q\x1b[?1\"q",
+        b"\x1b[ @\x1b[2;9 @\x1b[3 A\x1b['}\x1b[2'}\x1b[0'~\x1b[4294967295'~\x1b[}\x1b[~\x1b[?2'}\x1b[2 !@",
         b"\x1b[1;2;3;4;7;38;9;1$r\x1b[0;0;0;0$t\x1b[1;1;1;1;38;9;1$t\x1b[*x\x1b[2*x\x1b[3*x\x1b[?1$r\x1b[1!$t\x1b[$x",
         b"\x1b[38:2::1:2:3;3m\x1b[>4m\x1b[1$m\x1b[1!$m",
         b"\x1b[?1;25:1;9999h\x1b[4;20;25l\x1b[?s\x1b[?1000;1049r\x1b=\x1b>\x1b[>1h\x1b[?1!h\x1b[?1$h\x1b[s\x1b[r\x1b[>s\x1b#=",
@@ -947,7 +951,20 @@ mod tests {
         }
         params.push(Params::default());
         for marker in [None, Some(b'?'), Some(b'>'), Some(b'<'), Some(b'=')] {
-            for intermediates in [&b""[..], b"$", b"#", b" ", b"*", b"+", b"!$", b"$$", b"!#"] {
+            for intermediates in [
+                &b""[..],
+                b"$",
+                b"#",
+                b" ",
+                b"*",
+                b"+",
+                b"!",
+                b"\"",
+                b"'",
+                b"!$",
+                b"$$",
+                b"!#",
+            ] {
                 for action in 0x40..=0x7E {
                     for p in &params {
                         let claims = [
@@ -964,6 +981,7 @@ mod tests {
                             tab::from_csi(p, intermediates, marker, action).is_some(),
                             print::from_csi(p, intermediates, marker, action).is_some(),
                             keyboard::flags::from_csi(p, intermediates, marker, action).is_some(),
+                            device::from_csi(p, intermediates, marker, action).is_some(),
                         ];
                         assert!(
                             claims.iter().filter(|&&c| c).count() <= 1,
@@ -1170,6 +1188,9 @@ mod tests {
             Command::Device(device::Command::FullReset) => {
                 Syntax::Esc(vec![], u8::from(IndependentControl::Ris))
             }
+            Command::Device(device::Command::SoftReset { params }) => {
+                csi_syntax(dec::ControlSequence::Decstr.key(), params)
+            }
             Command::AlignmentTest(lines::AlignmentTest) => Syntax::Esc(
                 vec![dec::HashFinal::INTERMEDIATE],
                 u8::from(dec::HashFinal::Decaln),
@@ -1184,16 +1205,7 @@ mod tests {
             Command::ProgramStatus(c) => osc_syntax(c.data(), c.terminator()),
             Command::DragAndDrop(c) => osc_syntax(c.data(), c.terminator()),
             Command::FileTransfer(c) => osc_syntax(c.data(), c.terminator()),
-            Command::Erase(c) => Syntax::Csi {
-                params: c.params.to_groups(),
-                inter: vec![],
-                marker: None,
-                action: match c.function {
-                    Function::InPage(_) => ControlSequence::Ed.key().final_byte,
-                    Function::InLine(_) => ControlSequence::El.key().final_byte,
-                    Function::Characters(_) => ControlSequence::Ech.key().final_byte,
-                },
-            },
+            Command::Erase(c) => csi_syntax(c.function.key(), c.params),
             Command::Report(c) => csi_syntax(c.query.key(), c.params),
             Command::ColourStack(c) => match c.syntax {
                 color::stack::Syntax::Csi(params) => csi_syntax(c.function.csi_key(), params),

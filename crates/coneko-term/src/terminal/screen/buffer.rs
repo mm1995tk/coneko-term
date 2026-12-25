@@ -101,6 +101,23 @@ impl Line {
         }
     }
 
+    /// `x` に `blank` を `n` 個入れ、右のセルを押し出す。全角の字の半分は残さない。
+    fn insert_blanks(&mut self, x: usize, n: usize, blank: Cell) {
+        self.split_wide_at(x);
+        self.cells[x..].rotate_right(n);
+        self.cells[x..x + n].fill(blank);
+        self.fix_wide();
+    }
+
+    /// `x` から `n` 個のセルを消し、右のセルを詰め、空いた右端に `blank` を入れる。全角の字の半分は残さない。
+    fn delete_cells(&mut self, x: usize, n: usize, blank: Cell) {
+        self.split_wide_at(x);
+        self.cells[x..].rotate_left(n);
+        let end = self.cells.len() - n;
+        self.cells[end..].fill(blank);
+        self.fix_wide();
+    }
+
     /// 相方のいない全角の字の半分を消す。
     fn fix_wide(&mut self) {
         let n = self.cells.len();
@@ -431,15 +448,8 @@ impl Buffer {
         let erase = Self::erase_attrs(pen);
         self.cursor.pending_wrap = false;
         self.clear_sized_from(y, x);
-        // 入れる 1 つごとに右のセルをずらす。終わりに行の全部を調べる（`fix_wide`）
-        self.charge_cells(n.saturating_mul(cols - x).saturating_add(cols));
-        let line = self.line_mut(y);
-        line.split_wide_at(x);
-        line.cells.truncate(cols - n);
-        for _ in 0..n {
-            line.cells.insert(x, Cell::blank(erase));
-        }
-        line.fix_wide();
+        self.charge_cells(2 * cols);
+        self.line_mut(y).insert_blanks(x, n, Cell::blank(erase));
         self.repair_line_sized(y);
     }
 
@@ -451,12 +461,43 @@ impl Buffer {
         self.cursor.pending_wrap = false;
         self.clear_sized_from(y, x);
         self.charge_cells(2 * cols);
-        let line = self.line_mut(y);
-        line.split_wide_at(x);
-        line.cells.drain(x..x + n);
-        line.cells.resize(cols, Cell::blank(erase));
-        line.fix_wide();
+        self.line_mut(y).delete_cells(x, n, Cell::blank(erase));
         self.repair_line_sized(y);
+    }
+
+    /// スクロール範囲の全部の行で、`x` 列に空の列を `n` 個入れ、右の列を押し出す（SR・DECIC）。
+    pub fn insert_columns(&mut self, x: usize, n: usize, pen: &Attrs) {
+        self.shift_columns(x, n, pen, Line::insert_blanks);
+    }
+
+    /// スクロール範囲の全部の行で、`x` 列から `n` 列を消し、右の列を詰める（SL・DECDC）。
+    pub fn delete_columns(&mut self, x: usize, n: usize, pen: &Attrs) {
+        self.shift_columns(x, n, pen, Line::delete_cells);
+    }
+
+    /// スクロール範囲の全部の行に `shift` をする。どの行も右端の字が動くので、続きの行とのつながりを切る。
+    /// 複数の行にまたがる字は、行がそろって動くので、範囲の端か `x` で切れなければ残る。
+    fn shift_columns(
+        &mut self,
+        x: usize,
+        n: usize,
+        pen: &Attrs,
+        shift: fn(&mut Line, usize, usize, Cell),
+    ) {
+        let n = n.min(self.cols - x);
+        if n == 0 {
+            return;
+        }
+        let blank = Cell::blank(Self::erase_attrs(pen));
+        let (top, bottom) = (self.scroll_top, self.scroll_bottom);
+        self.charge_cells((bottom - top + 1).saturating_mul(2 * self.cols));
+        for y in top..=bottom {
+            let line = self.line_mut(y);
+            shift(line, x, n, blank.clone());
+            line.wrapped = false;
+        }
+        self.unlink_above(top);
+        self.repair_sized(top, bottom);
     }
 
     /// 全部のセルを `c` で埋める（DECALN）。
