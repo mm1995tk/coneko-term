@@ -31,6 +31,23 @@ fn scrollback_is_limited() {
     assert_eq!(scrollback_text(&s, 2), "8");
 }
 
+/// 行数の上限が無いとき（`usize::MAX`）も、1 行ずつの行送り・まとめた行送り・高さの変更で、行を捨てない。
+#[test]
+fn scrollback_without_a_limit_keeps_every_line() {
+    let mut s = Screen::with_scrollback(3, 5, usize::MAX);
+    for i in 0..5 {
+        s.print_str(&i.to_string());
+        s.index();
+        s.carriage_return();
+    }
+    s.index_n(20);
+    assert_eq!(s.scrollback_len(), 23);
+    s.resize(2, 5);
+    assert_eq!(s.scrollback_len(), 24);
+    assert_eq!(scrollback_text(&s, 0), "0");
+    assert_eq!(scrollback_text(&s, 4), "4");
+}
+
 #[test]
 fn default_scrollback_is_5000() {
     let mut s = Screen::new(2, 3);

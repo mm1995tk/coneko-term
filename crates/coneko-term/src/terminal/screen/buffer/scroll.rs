@@ -162,9 +162,7 @@ impl Buffer {
                 self.lines.extend(blanks);
                 self.lines.append(&mut below);
             }
-            let excess = self
-                .total_lines()
-                .saturating_sub(self.rows + self.max_scrollback);
+            let excess = self.total_lines().saturating_sub(self.max_lines());
             let (_, real, parts) = self.drop_front(excess, usize::MAX);
             self.charge(parts);
             self.charge_scroll(top, bottom, n + real, moved);

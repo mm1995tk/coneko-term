@@ -14,6 +14,19 @@ export interface Scrollback {
   pushed: number;
 }
 
+/** 本体に渡せる行数の上限（WASM の `usize`）。 */
+const MAX_SCROLLBACK = 0xffff_ffff;
+
+/**
+ * 設定から、スクロールバックの行数の上限を決める。未指定・負の数・数でない値は既定（1000）、
+ * `Infinity` などの大きな値は {@link MAX_SCROLLBACK}。
+ */
+export function resolveScrollback(scrollback: unknown): number {
+  return typeof scrollback === "number" && scrollback >= 0
+    ? Math.min(Math.trunc(scrollback), MAX_SCROLLBACK)
+    : 1000;
+}
+
 /** 実際に使う、さかのぼっている行数。代替画面では常に 0。 */
 export function visibleOffset(v: Viewport, altScreen: boolean): number {
   return altScreen ? 0 : v.offset;

@@ -358,3 +358,4 @@ kisui-terminal は `backspace()` を使っていません。
 - dead key のすぐあとに Enter・Esc・Backspace・Ctrl+C を押すと、dead key だけの字と、そのキーを、この順に送ります（Windows の US-International 配列など）。Tab・矢印などのキーも送ります。
 - ピクセル単位のマウスの報告（1016）は、列と行と同じく、右と下も画面の最後のピクセルに寄せます。`term.handleMouse()`・`term.handleWheel()` に渡した `x`・`y` も、`term.open()` をしていれば同じです。
 - OSC 66 の長い字がある行でも、画面が途中まで描かれたままになりません。
+- npm の `scrollback` に `Infinity` や大きな数を渡すと、メモリの許すかぎり残します。負の数や `NaN` は、既定の 1000 行にします（`scrollbarWidth` と同じ）。前は、どれもスクロールバックが 0 行になりました。0 行にするには、`0` を渡してください。Rust でも、`Screen::with_scrollback()` に `usize::MAX` を渡せます。

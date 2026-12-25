@@ -135,6 +135,7 @@ import { readUrls, type UrlClick, type VisibleUrl } from "./terminal/urls.js";
 import {
   followScrollback,
   resizedViewport,
+  resolveScrollback,
   scrollTo,
   visibleOffset,
   wheelAxis,
@@ -172,7 +173,10 @@ export interface TerminalOptions {
    * `reset()` でこの値に戻る。
    */
   cursorBlink?: boolean;
-  /** スクロールバックの行数。既定は 1000。 */
+  /**
+   * スクロールバックの行数の上限。既定は 1000。0 なら残さない。`Infinity` などの大きな値なら、メモリの許すかぎり
+   * 残す。負の数や数でない値は既定に戻す。
+   */
   scrollback?: number;
   /**
    * スクロールバーの幅（CSS ピクセル）。既定は `SCROLLBAR_WIDTH`（14）。
@@ -1074,7 +1078,7 @@ function createState(options: TerminalOptions): TerminalState {
   const urlUnderline = options.underlineUrls ?? true;
   const cols = Math.max(1, options.cols ?? 80);
   const rows = Math.max(1, options.rows ?? 24);
-  const wasm = new WasmTerminal(rows, cols, options.scrollback ?? 1000);
+  const wasm = new WasmTerminal(rows, cols, resolveScrollback(options.scrollback));
   wasm.set_cursor_blink(options.cursorBlink ?? false);
   const colors = themeColors(wasm, options.theme ?? {});
   const selection = new WasmSelection();

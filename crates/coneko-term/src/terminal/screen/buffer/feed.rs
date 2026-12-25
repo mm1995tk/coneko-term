@@ -90,7 +90,7 @@ impl Buffer {
         // 送り切った行は全部空の行になり、そこから先の行送りは、スクロールバックの上から捨てる行が
         // 増えるだけ。その分は数として足して終える。
         let limit = if history {
-            self.rows + self.max_scrollback
+            self.max_lines()
         } else {
             bottom - top + 1
         };
@@ -124,7 +124,7 @@ impl Buffer {
     /// 収まる回数まで）したのと同じにする。空の行は作らず、スクロールバックの末尾の並びとして数える。
     /// した回数を返す。
     fn feed_blank(&mut self, left: usize, bottom: usize, pen: &Attrs) -> usize {
-        let room = (self.rows + self.max_scrollback).saturating_sub(self.total_lines());
+        let room = self.max_lines().saturating_sub(self.total_lines());
         let need = left.saturating_sub(room);
         let (dropped, real, parts) = self.drop_front(need, self.rows);
         self.charge(parts);

@@ -252,6 +252,11 @@ impl Buffer {
         }
     }
 
+    /// 持てる行の数の上限（画面 + スクロールバック）。
+    fn max_lines(&self) -> usize {
+        self.rows.saturating_add(self.max_scrollback)
+    }
+
     /// 代替画面のバッファ。スクロールバックを持たず、組み直しもしない。
     pub fn new_alt(rows: usize, cols: usize) -> Buffer {
         Buffer {
@@ -615,9 +620,7 @@ impl Buffer {
                 s.y = s.y.saturating_sub(shifted);
             }
             self.rows = rows;
-            let excess = self
-                .total_lines()
-                .saturating_sub(self.rows + self.max_scrollback);
+            let excess = self.total_lines().saturating_sub(self.max_lines());
             self.drop_front(excess, usize::MAX);
         } else if rows > self.rows {
             let add = rows - self.rows;

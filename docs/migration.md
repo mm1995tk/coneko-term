@@ -358,3 +358,4 @@ The rest are fixes. Your code needs no change:
 - Pressing Enter, Esc, Backspace or Ctrl+C right after a dead key sends the character of the dead key and then the key (for example with the US-International layout on Windows). Keys such as Tab and the arrows are sent too.
 - Mouse reports in pixels (1016) are clamped to the last pixel of the screen on the right and at the bottom, as columns and rows are. The same goes for the `x` and `y` you pass to `term.handleMouse()` and `term.handleWheel()`, once the terminal is opened with `term.open()`.
 - A row with a long OSC 66 text no longer leaves the screen half drawn.
+- In the npm package, `Infinity` or a huge number as `scrollback` keeps as many lines as memory allows. A negative number or `NaN` becomes the default of 1000 lines (as with `scrollbarWidth`). All of these used to give a scrollback of 0 lines. Pass `0` for no scrollback. In Rust, `Screen::with_scrollback()` takes `usize::MAX` too.
