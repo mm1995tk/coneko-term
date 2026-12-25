@@ -64,6 +64,7 @@ impl Buffer {
         true
     }
 
+    #[inline(always)]
     fn previous_ends_with_zwj(&self) -> bool {
         let Some(tx) = self.combine_target() else {
             return false;
