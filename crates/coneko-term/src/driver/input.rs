@@ -126,7 +126,10 @@ pub enum UnhandledReply {
     /// ドロップのデータの頼みを `EPERM` で断る。`dirClose` は含まない（答えが要らない）。
     Drop(DropRequest),
     /// ドラッグを始める求めを `EPERM` で断る。
-    DragStart,
+    DragStart {
+        /// どのドラッグか（[`DragOffer::drag`](dnd::DragOffer::drag)）。
+        drag: u32,
+    },
     /// ファイル転送のセッションの始まり（`send`・`receive`）を `EPERM` で断る。
     FileTransferRefuse {
         /// セッションの `id`。
@@ -151,7 +154,7 @@ impl Event {
                     ..
                 }) => return None,
                 DndEvent::DropRequest(r) => UnhandledReply::Drop(*r),
-                DndEvent::DragStart(_) => UnhandledReply::DragStart,
+                DndEvent::DragStart(o) => UnhandledReply::DragStart { drag: o.drag },
                 _ => return None,
             },
             Event::FileTransfer(e) => match e.as_ref() {
@@ -187,9 +190,12 @@ impl UnhandledReply {
                 error: DndError::Eperm,
                 description: "",
             }),
-            UnhandledReply::DragStart => Input::Dnd(dnd::Answer::DragError {
-                error: DndError::Eperm,
-                description: "",
+            UnhandledReply::DragStart { drag } => Input::Dnd(dnd::Answer::Drag {
+                drag: *drag,
+                report: dnd::DragReport::Error {
+                    error: DndError::Eperm,
+                    description: "",
+                },
             }),
             UnhandledReply::FileTransferRefuse { id } => {
                 Input::FileTransfer(file_transfer::Reply::refuse(id))

@@ -419,6 +419,7 @@ test("drag and drop (OSC 72): starting a drag", async () => {
   out.length = 0;
   const start = events.at(-1);
   assert.equal(start.type, "dragStart");
+  assert.equal(start.drag, 1);
   assert.deepEqual(start.operations, { copy: true, move: true });
   assert.deepEqual(start.mimes, ["text/plain", "text/uri-list"]);
   assert.deepEqual(start.data, [new TextEncoder().encode("hello"), null]);
@@ -428,11 +429,20 @@ test("drag and drop (OSC 72): starting a drag", async () => {
   assert.equal(start.image, 0);
   assert.equal(start.machineId, "1:abc");
 
+  // ほかのドラッグの知らせは受けない。番号を省くと、いまのドラッグの知らせになる
+  assert.equal(t.dragStarted(0), false);
+  assert.equal(t.dragError("EIO", "late", 2), false);
   assert.equal(t.dragStarted(), true);
-  t.dragAccepted(0);
-  t.dragAction("move");
-  t.dragDropped();
+  t.dragAccepted(0, start.drag);
+  t.dragAction("move", start.drag);
+  t.dragDropped(start.drag);
   t.requestDragData(1);
+  assert.equal(t.dragAccepted(0, 2), false);
+  assert.equal(t.dragAction(null, 2), false);
+  assert.equal(t.dragDropped(2), false);
+  assert.equal(t.requestDragData(1, 2), false);
+  assert.equal(t.requestDragEntry(1, 2), false);
+  assert.equal(t.dragFinished(true, 2), false);
   assert.deepEqual(out, [
     "\x1b]72;t=E;OK\x1b\\",
     "\x1b]72;t=e:x=1:y=0\x1b\\",

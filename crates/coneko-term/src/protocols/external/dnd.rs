@@ -25,7 +25,8 @@
 //!   GUI がドラッグの身振りを見つけたら `Terminal::drag_gesture` で `t=o` をプログラムへ送る。
 //! - プログラムの申し出（`t=o:o=flags`）、先に送るデータ（`t=p`）、画像、`t=P:x=-1` を溜め、
 //!   そろったところで [`DndEvent::DragStart`] にする。GUI は OS のドラッグを始め、
-//!   `Terminal::drag_started` か `Terminal::drag_error` で答える。
+//!   `Terminal::drag_started` か `Terminal::drag_error` で答える。答えと進み具合の知らせには、どのドラッグのものか
+//!   （[`DragOffer::drag`]）を付け、いまのドラッグのものだけを受ける。
 //! - 始まったあとの `t=e`（データ）・`t=E`（エラー・取り消し）・`t=k`（遠くの機械へのドラッグ）は
 //!   それぞれイベントになる。OS 側の進み具合は `Terminal::drag_accepted` などで `t=e` にする。
 //!
@@ -832,30 +833,47 @@ pub(crate) enum Answer<'a> {
     },
     /// ドラッグの身振りを見つけた（`t=o`）。
     DragGesture(DndLocation),
+    /// いまのドラッグ（[`DragOffer`]）の知らせ。
+    Drag {
+        /// どのドラッグの知らせか（[`DragOffer::drag`]）。いまのドラッグでなければ何もしない。
+        drag: u32,
+        /// 知らせること。
+        report: DragReport<'a>,
+    },
+}
+
+/// 始めたドラッグの、答えと進み具合の知らせ（[`Answer::Drag`]）。
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DragReport<'a> {
     /// OS のドラッグが始まった（`t=E ; OK`）。
-    DragStarted,
+    Started,
     /// ドラッグを始められなかった、または止める（`t=E`）。
-    DragError {
+    Error {
         /// エラー。
         error: DndError,
         /// 説明。
         description: &'a str,
     },
     /// ドラッグが受け入れられた（`t=e:x=1`）。MIME の種類の番号（0 始まり）。
-    DragAccepted(u32),
+    Accepted(u32),
     /// 相手が行いそうな操作が変わった（`t=e:x=2`）。
-    DragAction(Option<DndOperation>),
+    Action(Option<DndOperation>),
     /// ドラッグが相手に落とされた（`t=e:x=3`）。
-    DragDropped,
+    Dropped,
     /// ドラッグが終わった（`t=e:x=4`）。真ならユーザーが取り消した。
-    DragFinished(bool),
+    Finished(bool),
     /// MIME の種類の番号（0 始まり）のデータを頼む（`t=e:x=5`）。
-    DragDataRequest(u32),
+    DataRequest(u32),
     /// `text/uri-list` の項目の番号（1 始まり）を頼む（`t=k`）。
-    DragEntryRequest(u32),
+    EntryRequest(u32),
 }
 
 impl Dnd {
+    /// いまのドラッグの番号（[`DragOffer::drag`]）。ドラッグの途中でなければ `None`。
+    pub(crate) fn current_drag(&self) -> Option<u32> {
+        self.source.current()
+    }
+
     /// 呼ぶ側の働きかけを、ドロップを受ける側かドラッグを始める側に渡し、PTY へ送るパケットを返す。送らないとき
     /// （受け付けていない・申し出ていないなど）は `None`。答えでイベントは出ない。
     pub(crate) fn answer<'a>(
@@ -889,16 +907,20 @@ impl Dnd {
                 description,
             } => target.drop_error_reply(drops, request, error, description),
             Answer::DragGesture(location) => source.drag_gesture(drags, location),
-            Answer::DragStarted => source.drag_started(drags),
-            Answer::DragError { error, description } => {
-                source.drag_error(drags, error, description)
-            }
-            Answer::DragAccepted(index) => source.drag_accepted(drags, index),
-            Answer::DragAction(operation) => source.drag_action(drags, operation),
-            Answer::DragDropped => source.drag_dropped(drags),
-            Answer::DragFinished(canceled) => source.drag_finished(drags, canceled),
-            Answer::DragDataRequest(index) => source.drag_data_request(drags, index),
-            Answer::DragEntryRequest(index) => source.drag_entry_request(drags, index),
+            // 終わったドラッグの知らせは、次のドラッグに当てない
+            Answer::Drag { drag, .. } if source.current() != Some(drag) => None,
+            Answer::Drag { report, .. } => match report {
+                DragReport::Started => source.drag_started(drags),
+                DragReport::Error { error, description } => {
+                    source.drag_error(drags, error, description)
+                }
+                DragReport::Accepted(index) => source.drag_accepted(drags, index),
+                DragReport::Action(operation) => source.drag_action(drags, operation),
+                DragReport::Dropped => source.drag_dropped(drags),
+                DragReport::Finished(canceled) => source.drag_finished(drags, canceled),
+                DragReport::DataRequest(index) => source.drag_data_request(drags, index),
+                DragReport::EntryRequest(index) => source.drag_entry_request(drags, index),
+            },
         }
     }
 }

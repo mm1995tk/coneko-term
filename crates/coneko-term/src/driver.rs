@@ -651,53 +651,62 @@ impl Terminal {
             .sent()
     }
 
+    /// いまのドラッグの番号（[`DragOffer::drag`](dnd::DragOffer::drag)）。身振りのあとの申し出を受けてから、ドラッグが終わるまで。
+    /// ほかのときは `None`。
+    ///
+    /// 答えと進み具合の知らせ（`drag_started` から `drag_entry_request` まで）は、どれも、どのドラッグのものかを
+    /// `drag` に受け取る。[`DndEvent::DragStart`] で受け取った番号を渡すこと。いまのドラッグの番号でなければ、
+    /// 何もせず、偽を返す（終わったドラッグへの遅れた知らせを、次のドラッグに当てないため）。
+    pub fn current_drag(&self) -> Option<u32> {
+        self.state.dnd.current_drag()
+    }
+
     /// [`DndEvent::DragStart`] に答える: OS のドラッグが始まった（`t=E ; OK`）。
-    pub fn drag_started(&mut self) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragStarted)).sent()
+    pub fn drag_started(&mut self, drag: u32) -> bool {
+        self.drag_report(drag, dnd::DragReport::Started)
     }
 
     /// [`DndEvent::DragStart`] に失敗で答える、またはドラッグを止める（`t=E`）。すでにユーザーが
     /// 取り消していたら `Eperm`、画像が大きすぎれば `Efbig`。ドラッグの状態は捨てる。
-    pub fn drag_error(&mut self, error: DndError, description: &str) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragError { error, description }))
-            .sent()
+    pub fn drag_error(&mut self, drag: u32, error: DndError, description: &str) -> bool {
+        self.drag_report(drag, dnd::DragReport::Error { error, description })
     }
 
     /// ドラッグが受け入れられた（`t=e:x=1`）。`index` は、相手が欲しがりそうな MIME の種類（0 始まり）。
-    pub fn drag_accepted(&mut self, index: u32) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragAccepted(index)))
-            .sent()
+    pub fn drag_accepted(&mut self, drag: u32, index: u32) -> bool {
+        self.drag_report(drag, dnd::DragReport::Accepted(index))
     }
 
     /// 相手が行いそうな操作が変わった（`t=e:x=2`）。`None` は受け付けない。
-    pub fn drag_action(&mut self, operation: Option<DndOperation>) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragAction(operation)))
-            .sent()
+    pub fn drag_action(&mut self, drag: u32, operation: Option<DndOperation>) -> bool {
+        self.drag_report(drag, dnd::DragReport::Action(operation))
     }
 
     /// ドラッグが相手に落とされた（`t=e:x=3`）。このあと [`DndEvent::DragData`] の頼みが来る。
-    pub fn drag_dropped(&mut self) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragDropped)).sent()
+    pub fn drag_dropped(&mut self, drag: u32) -> bool {
+        self.drag_report(drag, dnd::DragReport::Dropped)
     }
 
     /// ドラッグが終わった（`t=e:x=4`）。`canceled` が真ならユーザーが取り消した。
     /// ドラッグの状態は捨てる。
-    pub fn drag_finished(&mut self, canceled: bool) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragFinished(canceled)))
-            .sent()
+    pub fn drag_finished(&mut self, drag: u32, canceled: bool) -> bool {
+        self.drag_report(drag, dnd::DragReport::Finished(canceled))
     }
 
     /// MIME の種類 `index`（0 始まり）のデータをプログラムに頼む（`t=e:x=5`）。答えは
     /// [`DndEvent::DragData`] か [`DndEvent::DragDataError`]。
-    pub fn drag_data_request(&mut self, index: u32) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragDataRequest(index)))
-            .sent()
+    pub fn drag_data_request(&mut self, drag: u32, index: u32) -> bool {
+        self.drag_report(drag, dnd::DragReport::DataRequest(index))
     }
 
     /// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目をプログラムに
     /// 頼む（`t=k`）。答えは [`DndEvent::DragEntry`]。
-    pub fn drag_entry_request(&mut self, index: u32) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragEntryRequest(index)))
+    pub fn drag_entry_request(&mut self, drag: u32, index: u32) -> bool {
+        self.drag_report(drag, dnd::DragReport::EntryRequest(index))
+    }
+
+    fn drag_report(&mut self, drag: u32, report: dnd::DragReport<'_>) -> bool {
+        self.input(Input::Dnd(dnd::Answer::Drag { drag, report }))
             .sent()
     }
 }

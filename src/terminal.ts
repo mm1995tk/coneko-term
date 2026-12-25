@@ -498,32 +498,42 @@ export interface Terminal {
    */
   dragGesture(location: DndLocation): boolean;
 
-  /** `dragStart` に答える: OS のドラッグが始まった。 */
-  dragStarted(): boolean;
+  /**
+   * `dragStart` に答える: OS のドラッグが始まった。
+   *
+   * `drag` は、どのドラッグの知らせか（`dragStart` の `drag`）。ここから `requestDragEntry` までの、どの知らせにも
+   * 付けられる。終わったドラッグのものなら何もせず、false を返す。省くと、いまのドラッグの知らせになり、
+   * 遅れた知らせを次のドラッグのものと取り違えることがある。
+   */
+  dragStarted(drag?: number): boolean;
 
   /**
    * `dragStart` に失敗で答える、またはドラッグを止める。すでにユーザーが取り消していたら
    * `EPERM`、画像が大きすぎれば `EFBIG`。ドラッグの状態は捨てる。
    */
-  dragError(error: DndErrorName, description?: string): boolean;
+  dragError(
+    error: DndErrorName,
+    description?: string,
+    drag?: number,
+  ): boolean;
 
   /** ドラッグが受け入れられた。`index` は、相手が欲しがりそうな MIME の種類（0 始まり）。 */
-  dragAccepted(index: number): boolean;
+  dragAccepted(index: number, drag?: number): boolean;
 
   /** 相手が行いそうな操作が変わった。null は受け付けない。 */
-  dragAction(operation: DndOperation | null): boolean;
+  dragAction(operation: DndOperation | null, drag?: number): boolean;
 
   /** ドラッグが相手に落とされた。このあと `requestDragData` で、データを頼む。 */
-  dragDropped(): boolean;
+  dragDropped(drag?: number): boolean;
 
   /** ドラッグが終わった。`canceled` が真ならユーザーが取り消した。ドラッグの状態は捨てる。 */
-  dragFinished(canceled?: boolean): boolean;
+  dragFinished(canceled?: boolean, drag?: number): boolean;
 
   /** MIME の種類 `index`（0 始まり）のデータをプログラムに頼む。答えは `dragData` か `dragDataError`。 */
-  requestDragData(index: number): boolean;
+  requestDragData(index: number, drag?: number): boolean;
 
   /** 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目を頼む。答えは `dragEntry`。 */
-  requestDragEntry(index: number): boolean;
+  requestDragEntry(index: number, drag?: number): boolean;
 
   /**
    * OSC の番号 `ident` のハンドラーを登録する（xterm.js の `parser.registerOscHandler` に当たる）。
@@ -981,17 +991,20 @@ export function createTerminal(options: TerminalOptions = {}): Terminal {
           location.pixelY,
         ),
       ),
-    dragStarted: () => ask(s, (c) => c.drag_started()),
-    dragError: (error, description = "") =>
-      ask(s, (c) => c.drag_error(error, description)),
-    dragAccepted: (index) => ask(s, (c) => c.drag_accepted(index)),
-    dragAction: (operation) =>
-      ask(s, (c) => c.drag_action(operationCode(operation))),
-    dragDropped: () => ask(s, (c) => c.drag_dropped()),
-    dragFinished: (canceled = false) =>
-      ask(s, (c) => c.drag_finished(canceled)),
-    requestDragData: (index) => ask(s, (c) => c.drag_data_request(index)),
-    requestDragEntry: (index) => ask(s, (c) => c.drag_entry_request(index)),
+    dragStarted: (drag) => ask(s, (c) => c.drag_started(drag)),
+    dragError: (error, description = "", drag) =>
+      ask(s, (c) => c.drag_error(error, description, drag)),
+    dragAccepted: (index, drag) =>
+      ask(s, (c) => c.drag_accepted(index, drag)),
+    dragAction: (operation, drag) =>
+      ask(s, (c) => c.drag_action(operationCode(operation), drag)),
+    dragDropped: (drag) => ask(s, (c) => c.drag_dropped(drag)),
+    dragFinished: (canceled = false, drag) =>
+      ask(s, (c) => c.drag_finished(canceled, drag)),
+    requestDragData: (index, drag) =>
+      ask(s, (c) => c.drag_data_request(index, drag)),
+    requestDragEntry: (index, drag) =>
+      ask(s, (c) => c.drag_entry_request(index, drag)),
     registerOscHandler: (ident, handler) =>
       registerOscHandler(s, ident, handler),
     reset: () => reset(s),

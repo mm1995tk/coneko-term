@@ -154,8 +154,18 @@ fn drag_start_gets_eperm_and_the_drag_is_dropped() {
         .iter()
         .any(|e| matches!(e, Event::Dnd(d) if matches!(**d, DndEvent::DragStart(_)))));
     assert_eq!(reply, "\x1b]72;t=E;EPERM\x1b\\");
+    // 終わったドラッグの求めを断っても、次のドラッグは断らない。
+    assert!(t.drag_gesture(loc()));
+    t.write(b"\x1b]72;t=o:o=1;text/plain\x1b\\\x1b]72;t=P:x=-1\x1b\\");
+    out(&mut t);
+    for e in &events {
+        t.decline(e);
+    }
+    assert_eq!(out(&mut t), "");
+    assert!(t.drag_started(2));
+    out(&mut t);
     // ドラッグの状態は捨ててあるので、続きの答えは何も出さない。
-    assert!(!t.drag_started());
+    assert!(!t.drag_started(1));
     assert_eq!(out(&mut t), "");
 }
 

@@ -213,7 +213,7 @@ fn multiplexer_id_is_echoed_on_the_drag_side() {
     send(&mut t, "t=o:o=1", "text/plain");
     assert_eq!(out(&mut t), "");
     send(&mut t, "t=P:x=-1", "");
-    t.drag_started();
+    t.drag_started(1);
     assert_eq!(out(&mut t), "\x1b]72;t=E:i=9;OK\x1b\\");
     for start in ["t=o:x=1", "t=o:x=2:i=9"] {
         send(&mut t, "t=o:x=1:i=9", "");
@@ -263,6 +263,7 @@ fn full_drag_flow() {
     assert_eq!(
         *o,
         DragOffer {
+            drag: 1,
             operations: BOTH,
             mimes: s(&["text/plain", "text/uri-list"]),
             data: vec![Some(b"hello".to_vec()), None],
@@ -272,14 +273,14 @@ fn full_drag_flow() {
         }
     );
     assert_eq!(out(&mut t), "");
-    assert!(t.drag_started());
+    assert!(t.drag_started(1));
     assert_eq!(out(&mut t), "\x1b]72;t=E;OK\x1b\\");
     // 進み具合。
-    assert!(t.drag_accepted(1));
-    assert!(t.drag_action(Some(DndOperation::Move)));
-    assert!(t.drag_dropped());
-    assert!(t.drag_data_request(1));
-    assert!(!t.drag_data_request(2));
+    assert!(t.drag_accepted(1, 1));
+    assert!(t.drag_action(1, Some(DndOperation::Move)));
+    assert!(t.drag_dropped(1));
+    assert!(t.drag_data_request(1, 1));
+    assert!(!t.drag_data_request(1, 2));
     assert_eq!(
         out(&mut t),
         "\x1b]72;t=e:x=1:y=1\x1b\\\x1b]72;t=e:x=2:o=2\x1b\\\x1b]72;t=e:x=3\x1b\\\x1b]72;t=e:x=5:y=1\x1b\\"
@@ -302,10 +303,10 @@ fn full_drag_flow() {
             }
         ]
     );
-    assert!(t.drag_finished(false));
+    assert!(t.drag_finished(1, false));
     assert_eq!(out(&mut t), "\x1b]72;t=e:x=4:y=0\x1b\\");
     // 終わったあとは何も出ない。
-    assert!(!t.drag_dropped());
+    assert!(!t.drag_dropped(1));
 }
 
 // `t=p` を `m=1` で分けて送ったデータを、共通側の組み立てを通して確かめる。
@@ -360,7 +361,7 @@ fn kitten_style_end_of_data_is_an_empty_packet() {
     assert_eq!(o.data, vec![Some(b"hello".to_vec()), Some(b"ab".to_vec())]);
     assert_eq!(o.images.len(), 1);
     assert_eq!(o.images[0].data, vec![1, 2, 3, 4]);
-    t.drag_started();
+    t.drag_started(1);
     out(&mut t);
     // `y` が無ければ 0。分けて来たデータは、空のパケットでそろう。
     send(&mut t, "t=e:m=1", &b64(b"abc"));
@@ -390,10 +391,10 @@ fn kitten_style_end_of_data_is_an_empty_packet() {
 fn remote_drag_entries() {
     let mut t = term();
     start_drag(&mut t);
-    t.drag_started();
+    t.drag_started(1);
     out(&mut t);
-    assert!(t.drag_entry_request(1));
-    assert!(!t.drag_entry_request(0));
+    assert!(t.drag_entry_request(1, 1));
+    assert!(!t.drag_entry_request(1, 0));
     assert_eq!(out(&mut t), "\x1b]72;t=k:x=1\x1b\\");
     send(&mut t, "t=k:x=1:m=1", &b64(b"ab"));
     send(&mut t, "t=k:x=1:m=0", "");
@@ -653,11 +654,11 @@ fn both_sides_at_once() {
     let mut t = term();
     send(&mut t, "t=a", "");
     start_drag(&mut t);
-    assert!(t.drag_started());
+    assert!(t.drag_started(1));
     out(&mut t);
     assert!(t.drop_move(loc(0, 0), &s(&["text/plain"]), BOTH));
     assert!(t.drop_drop(loc(0, 0), &s(&["text/plain"]), BOTH, true));
-    assert!(t.drag_dropped());
+    assert!(t.drag_dropped(1));
     out(&mut t);
     send(&mut t, "t=r:x=1", "");
     send(&mut t, "t=e:y=0", &b64(b"abc"));
@@ -685,7 +686,7 @@ fn both_sides_at_once() {
         ]
     );
     assert!(t.drag_offers_enabled());
-    assert!(t.drag_finished(false));
+    assert!(t.drag_finished(1, false));
     assert_eq!(out(&mut t), "\x1b]72;t=e:x=4:y=0\x1b\\");
     assert!(dnd(&mut t).is_empty());
 }

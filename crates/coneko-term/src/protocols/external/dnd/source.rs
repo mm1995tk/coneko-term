@@ -53,6 +53,9 @@ pub struct DragImage {
 /// プログラムが申し出たドラッグ（`t=P:x=-1` でそろったもの）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DragOffer {
+    /// どのドラッグか。ドラッグのたびに変わる番号で、答えと進み具合の知らせ（`Terminal::drag_started` など）に渡す。
+    /// 終わったドラッグへの遅れた知らせを、次のドラッグのものと取り違えないために使う。プログラムには送らない。
+    pub drag: u32,
     /// プログラムが許す操作。
     pub operations: DndOperations,
     /// 申し出た MIME の種類（順番が番号になる）。
@@ -219,16 +222,31 @@ struct ActiveDrag {
 /// （[`DragOffering`]）。
 #[derive(Debug, Default)]
 pub(crate) struct DragSource {
+    /// いまか、最後のドラッグの番号（[`DragOffer::drag`]）。途中を捨てても、続きから数える。
+    number: u32,
     /// 身振りを知らせたか（続く申し出を 1 回だけ受ける）。
     gesture: bool,
     drag: Drag,
 }
 
 impl DragSource {
-    /// 全部捨てる（リセット）。申し出ていた（`offering`）なら、それを知らせるイベントを返す。申し出の状態は読むだけ
+    /// 身振りと、ドラッグの途中を捨てる。
+    fn clear(&mut self) {
+        *self = DragSource {
+            number: self.number,
+            ..DragSource::default()
+        };
+    }
+
+    /// いまのドラッグの番号。申し出を受けてから、終わるまで。
+    pub(crate) fn current(&self) -> Option<u32> {
+        (!matches!(self.drag, Drag::Idle)).then_some(self.number)
+    }
+
+    /// 途中を全部捨てる（リセット）。申し出ていた（`offering`）なら、それを知らせるイベントを返す。申し出の状態は読むだけ
     /// （RIS で初期に戻すのは端末の状態）。
     pub(super) fn reset(&mut self, offering: &DragOffering) -> Option<DndEvent> {
-        *self = DragSource::default();
+        self.clear();
         offering.enabled().then_some(DndEvent::DragDisabled)
     }
 
@@ -279,13 +297,13 @@ impl DragSource {
     ) -> Output {
         match meta.offer_switch() {
             Some(OfferSwitch::Enable) => {
-                *self = DragSource::default();
+                self.clear();
                 let machine_id = parse_machine_id(payload);
                 offering.enable(machine_id.clone(), meta.id);
                 return Output::event(DndEvent::DragEnabled { machine_id });
             }
             Some(OfferSwitch::Disable) => {
-                *self = DragSource::default();
+                self.clear();
                 let disabled = offering.disable();
                 return Output::default().with_events(disabled.then_some(DndEvent::DragDisabled));
             }
@@ -309,6 +327,7 @@ impl DragSource {
         if mimes.is_empty() {
             return drag_error_packet(id, None, DndError::Einval);
         }
+        self.number = self.number.wrapping_add(1);
         self.drag = Drag::Building(Builder {
             operations,
             data: vec![None; mimes.len()],
@@ -385,6 +404,7 @@ impl DragSource {
                 }
                 let image = b.image.or(if b.images.is_empty() { None } else { Some(0) });
                 let offer = DragOffer {
+                    drag: self.number,
                     operations: b.operations,
                     mimes: std::mem::take(&mut b.mimes),
                     data: std::mem::take(&mut b.data),
@@ -674,11 +694,11 @@ mod tests {
     #[test]
     fn data_dropped_on_a_decode_error_is_not_counted() {
         let mut s = DragSource {
-            gesture: false,
             drag: Drag::Active(ActiveDrag {
                 mimes: 1,
                 ..ActiveDrag::default()
             }),
+            ..DragSource::default()
         };
         let meta = Meta {
             kind: 'e',

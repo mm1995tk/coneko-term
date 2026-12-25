@@ -305,13 +305,16 @@ kisui-terminal は `backspace()` を使っていません。
 
 ## v0.6 から次の版への移行
 
-次の版（まだ公開していません）は、不具合を直しただけです。型が変わるのは、OSC 72 のドロップの頼み（`DropRequest`）だけです。直すことがあるのは、次のどれかに当たるときだけです。
+次の版（まだ公開していません）は、不具合を直しただけです。型が変わるのは、OSC 72 のドロップの頼み（`DropRequest`）と、ドラッグを始める側（`drag_*`、`DragOffer`、`UnhandledReply::DragStart`）だけです。直すことがあるのは、次のどれかに当たるときだけです。
 
 - **OSC 72 のドロップの頼みに答えている**（Rust の `Terminal::drop_data_reply()`・`drop_error_reply()`、npm の `replyDropData()`・`replyDropError()`）: 答えは、1 つの頼みに 1 度だけ送ります。終わったドロップの頼みへの答えと、答え終わった頼みへの 2 度目の答えは、送りません。
   - `DropRequest` に、どのドロップの頼みかを表す番号 `drop` を足しました。遅れた答えを、次のドロップの同じ頼みへの答えと取り違えないためです。受け取った頼みをそのまま渡していれば、答えるところは変えなくて済みます。頼みを自分で組み立てているなら、受け取った `drop` を入れてください。
   - npm では、項目が 1 つ増えるだけです。頼みの中身を読むコードは変わりません。
   - Rust では、`DropRequest` が構造体になり、頼まれたものは `kind`（`DropRequestKind`）に入ります。`match request { DropRequest::Data { index } => … }` は、`match request.kind { DropRequestKind::Data { index } => … }` に直してください。
   - ディレクトリの handle は、2 から 2147483647 までの数にしてください。大きすぎる handle はプログラムが頼みに書けないので、0 や 1 と同じく、`EIO` で答えます。
+- **OSC 72 のドラッグを始めている**（`dragStart` のイベントに答えている）: ドラッグに番号 `drag` を付けました。終わったドラッグへの遅れた知らせを、次のドラッグのものと取り違えないためです。番号がいまのドラッグのものでなければ、何も送らず、偽を返します。
+  - npm では、`dragStart` のイベントに `drag` が増え、`dragStarted()`・`dragError()`・`dragAccepted()`・`dragAction()`・`dragDropped()`・`dragFinished()`・`requestDragData()`・`requestDragEntry()` の最後の引数に渡せます（`dragFinished(false, drag)` など）。省くと、今までどおり、いまのドラッグの知らせになります。
+  - Rust では、`drag_started()` から `drag_entry_request()` までの 8 つのメソッドの最初の引数に、`DragOffer` の `drag` を渡してください（`drag_finished(drag, false)` など）。いまのドラッグの番号は、足した `Terminal::current_drag()` でも読めます。`UnhandledReply::DragStart` は、`UnhandledReply::DragStart { drag }` になります。
 - **OSC 72 のドロップを、空白か制御文字を含む MIME の種類で渡している**（Rust の `Terminal::drop_move()`・`drop_drop()`、npm の `dropMove()`・`dropDrop()`）: 空白を含む種類も、制御文字を含む種類と同じく、プログラムに伝えません（`text/plain; charset=utf-8` は、空白を取って渡してください）。頼みの `index` は、いつも、渡した一覧の中の番号になりました。前は、伝えなかった種類を除いて数えていました。
 - **OSC 5522 のクリップボードの頼みに答えている**（Rust の `Terminal::clipboard_write_reply()`・`clipboard_read_reply_types()`・`clipboard_read_reply_data()`・`clipboard_read_reply_error()`、npm の `replyClipboardWrite()`・`replyClipboardReadTypes()`・`replyClipboardReadData()`・`replyClipboardReadError()`）: 答えは、OSC 52 の読み取りと同じく、1 つの頼みに 1 度だけ送ります。頼まれていない `id`、答え終わった頼み、リセット（RIS）の前の頼みへの答えは、送りません。答えていない読み取りが 64 個あるときに来た読み取りは、イベントにせず、`EBUSY` を返します。読ませないときも、必ず答えてください。
 - **画像を自分で描いている**（Rust）: 描くたびに `Terminal::placements()` を呼んでいるなら、足した `Terminal::visible_placements(offset)` に替えてください。いま見えている範囲の配置だけを返します。
