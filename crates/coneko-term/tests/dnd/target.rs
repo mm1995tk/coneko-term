@@ -168,6 +168,30 @@ fn move_events_send_the_mime_list_only_when_it_changes() {
     );
 }
 
+/// ドラッグが窓の上にあるまま受け付け直したら（`t=a`）、次の移動で一覧を送り直す。機械の ID だけのパケットでは
+/// 送り直さない。
+#[test]
+fn accepting_again_sends_the_list_again() {
+    let mut a = H::default();
+    let mimes = s(&["text/plain"]);
+    a.send("t=a", "text/plain");
+    a.drop_move(loc(1, 1), &mimes, BOTH);
+    a.out();
+    for (meta, payload, list) in [
+        ("t=a:x=1", "1:machine", ""),
+        ("t=a", "text/uri-list", ";text/plain"),
+        ("t=a:m=1", "text/", ""),
+    ] {
+        a.send(meta, payload);
+        a.drop_move(loc(1, 1), &mimes, BOTH);
+        assert_eq!(
+            a.out(),
+            format!("\x1b]72;t=m:x=1:y=1:X=13:Y=25:o=3{list}\x1b\\"),
+            "{meta}"
+        );
+    }
+}
+
 #[test]
 fn leaving_sends_minus_one_and_the_list_is_sent_again_next_time() {
     let mut t = H::default();
@@ -246,6 +270,45 @@ fn drop_sends_the_full_list_and_requests_become_events() {
             DropRequestKind::Data { index: 1 }
         ]
     );
+}
+
+/// 空白か制御文字を含む種類は、プログラムに伝えない。頼みの番号は、呼ぶ側には `drop_drop` に渡した一覧の中の
+/// もの、プログラムには伝えた一覧の中のものになる。
+#[test]
+fn requests_point_into_the_list_of_the_host() {
+    let mut t = H::default();
+    t.send("t=a", "");
+    t.dnd();
+    let list = ["a b/c", "x/y", "a\x07/b", "d/\u{3000}e", "text/uri-list"];
+    assert!(t.drop_move(loc(0, 0), &s(&list), BOTH));
+    assert!(t.out().ends_with(";x/y text/uri-list\x1b\\"));
+    assert!(!t.drop_drop(loc(0, 0), &s(&["a b/c"]), BOTH, false));
+    assert!(t.drop_drop(loc(0, 0), &s(&list), BOTH, false));
+    assert!(t.out().ends_with(";x/y text/uri-list\x1b\\"));
+    t.send("t=r:x=1", "");
+    t.send("t=r:x=2", "");
+    t.send("t=r:x=2:y=1", "");
+    let reqs: Vec<_> = t.requests().collect();
+    assert_eq!(
+        reqs.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        [
+            DropRequestKind::Data { index: 2 },
+            DropRequestKind::Data { index: 5 },
+            DropRequestKind::Entry {
+                index: 5,
+                sub_index: 1
+            }
+        ]
+    );
+    t.drop_data_reply(&reqs[0], DropForm::Mime { remote: false }, b"");
+    t.drop_error_reply(&reqs[1], DndError::Eio, "");
+    t.drop_data_reply(&reqs[2], DropForm::File, b"");
+    assert_eq!(
+        t.out(),
+        "\x1b]72;t=r:x=1:m=0\x1b\\\x1b]72;t=R:x=2;EIO\x1b\\\x1b]72;t=r:x=2:y=1:m=0\x1b\\"
+    );
+    t.send("t=r:x=3", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=3;ENOENT\x1b\\");
 }
 
 #[test]
@@ -465,6 +528,25 @@ fn remote_drop_of_files_and_directories() {
     assert_eq!(t.out(), "\x1b]72;t=R:Y=5:x=1;EINVAL\x1b\\");
     t.send("t=r:Y=9", "");
     assert_eq!(t.out(), "\x1b]72;t=R:Y=9;EINVAL\x1b\\");
+}
+
+/// 送ったディレクトリの handle は、プログラムが必ず頼みに書ける。書けない大きさの handle は、エラーで答える。
+#[test]
+fn directory_handles_fit_in_a_request() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/uri-list"], false);
+    for (handle, accepted) in [(0x7fff_ffff, true), (0x8000_0000, false), (1, false)] {
+        t.send("t=r:x=1", "");
+        let req = t.requests().last().unwrap();
+        t.drop_data_reply(&req, DropForm::Directory(handle), b"a\0");
+        let o = t.out();
+        assert_eq!(o.contains(&format!(":X={handle}:")), accepted, "{o:?}");
+        assert_eq!(o.contains(";EIO:"), !accepted, "{o:?}");
+        t.send(&format!("t=r:Y={handle}:x=1"), "");
+        let kind = DropRequestKind::DirEntry { handle, index: 1 };
+        assert_eq!(t.requests().any(|r| r.kind == kind), accepted);
+        t.out();
+    }
 }
 
 #[test]

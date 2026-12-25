@@ -9,12 +9,15 @@ use coneko_term::{Event, Terminal};
 /// 端末と、始める側の操作。
 struct H {
     t: Terminal,
+    /// 最後の `DragStart` の番号。答えと進み具合の知らせに付ける。
+    drag: u32,
 }
 
 impl Default for H {
     fn default() -> Self {
         H {
             t: Terminal::new(10, 40),
+            drag: 0,
         }
     }
 }
@@ -33,14 +36,21 @@ impl H {
 
     /// 端末が出した drag and drop のイベント。
     fn dnd(&mut self) -> Vec<DndEvent> {
-        self.t
+        let events: Vec<_> = self
+            .t
             .take_events()
             .into_iter()
             .filter_map(|e| match e {
                 Event::Dnd(d) => Some(*d),
                 _ => None,
             })
-            .collect()
+            .collect();
+        for e in &events {
+            if let DndEvent::DragStart(o) = e {
+                self.drag = o.drag;
+            }
+        }
+        events
     }
 
     fn enabled(&self) -> bool {
@@ -56,19 +66,19 @@ impl H {
     }
 
     fn drag_started(&mut self) -> bool {
-        self.t.drag_started()
+        self.t.drag_started(self.drag)
     }
 
     fn drag_error(&mut self, e: DndError, description: &str) -> bool {
-        self.t.drag_error(e, description)
+        self.t.drag_error(self.drag, e, description)
     }
 
     fn drag_dropped(&mut self) -> bool {
-        self.t.drag_dropped()
+        self.t.drag_dropped(self.drag)
     }
 
     fn drag_finished(&mut self, canceled: bool) -> bool {
-        self.t.drag_finished(canceled)
+        self.t.drag_finished(self.drag, canceled)
     }
 
     fn reset(&mut self) {
@@ -322,6 +332,55 @@ fn client_can_cancel_or_abort() {
             description: "read failed".to_string()
         }]
     );
+}
+
+/// 終わったドラッグへの遅れた答えと知らせは、次のドラッグに当てない。
+#[test]
+fn late_reports_of_an_ended_drag_are_ignored() {
+    let reports: [fn(&mut Terminal, u32) -> bool; 8] = [
+        |t, d| t.drag_started(d),
+        |t, d| t.drag_error(d, DndError::Eio, "late"),
+        |t, d| t.drag_accepted(d, 0),
+        |t, d| t.drag_action(d, None),
+        |t, d| t.drag_dropped(d),
+        |t, d| t.drag_data_request(d, 0),
+        |t, d| t.drag_entry_request(d, 1),
+        |t, d| t.drag_finished(d, false),
+    ];
+    // ドラッグの終わり方: 取り消し、エラー、始めないようにした、初期状態に戻した
+    for end in [
+        "\x1b]72;t=E:y=-1\x1b\\",
+        "\x1b]72;t=E;EIO\x1b\\",
+        "\x1b]72;t=o:x=2\x1b\\",
+        "\x1bc",
+    ] {
+        for started in [false, true] {
+            let mut t = H::default();
+            let old = start_drag(&mut t).drag;
+            assert_eq!(t.t.current_drag(), Some(old));
+            if started {
+                t.drag_started();
+            }
+            t.t.write(end.as_bytes());
+            assert_eq!(t.t.current_drag(), None, "{end:?}");
+            t.dnd();
+            t.out();
+            let new = start_drag(&mut t).drag;
+            // 始まる前も、始まった後も
+            for _ in 0..2 {
+                for report in reports {
+                    assert!(!report(&mut t.t, old), "{end:?}");
+                }
+                assert_eq!(t.out(), "", "{end:?}");
+                t.t.drag_started(new);
+                t.out();
+            }
+            for report in &reports[2..] {
+                assert!(report(&mut t.t, new));
+            }
+            assert!(!t.drag_finished(false));
+        }
+    }
 }
 
 #[test]

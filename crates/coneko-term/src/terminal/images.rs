@@ -81,6 +81,10 @@ pub struct Image {
     /// 持った順に増える通し番号。同じ ID で送り直すと変わる。描く側が、読み解いた画像を
     /// 使い回してよいか（同じ ID で別の画像になっていないか）を確かめるのに使う。
     pub serial: u64,
+    /// 同じ ID で送り直された画像なら、その初めの画像の通し番号（送り直していなければ `serial` と同じ）。
+    /// 送り直す前に画像を消していれば、引き継がない。描く側が、送り直された画像を読み解き終えるまで、前の画像を
+    /// 見せ続けてよいか（消された画像を見せないか）を確かめるのに使う。
+    pub first_serial: u64,
     /// アニメーション（コマの操作と再生の状態）。コマを足していなければ空で、止まっている。
     pub animation: Animation,
 }
@@ -302,6 +306,11 @@ impl Images {
         if image.stored_bytes() > self.quota {
             return false;
         }
+        image.serial = self.next_serial;
+        self.next_serial += 1;
+        image.first_serial = self
+            .get(image.id)
+            .map_or(image.serial, |old| old.first_serial);
         self.remove(image.id);
         self.evict_to(self.quota - image.stored_bytes());
         while self.order.len() >= MAX_IMAGES && self.forget_oldest() {}
@@ -311,8 +320,6 @@ impl Images {
         if image.id >= AUTO_ID_BASE && image.id >= self.next_auto_id {
             self.next_auto_id = image.id.checked_add(1).unwrap_or(AUTO_ID_BASE);
         }
-        image.serial = self.next_serial;
-        self.next_serial += 1;
         self.order.push_back(image.id);
         self.images.insert(image.id, image);
         true

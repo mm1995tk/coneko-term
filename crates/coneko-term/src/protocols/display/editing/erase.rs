@@ -1,17 +1,20 @@
-//! 行・画面・文字の消去の命令（ED・EL・ECH）の読み取りと書き出し、その実行。
+//! 行・画面・文字の消去の命令（ED・EL・ECH と、守られた字を残す DECSED・DECSEL）と、続けて書く字を DECSED・DECSEL から
+//! 守る命令（DECSCA）の読み取りと書き出し、その実行。
 //!
-//! 値の定義は `terminal-control-functions` のもの（ECMA-48 の ED・EL と、xterm・kitty が足した ED の値）を使う。
+//! 値の定義は `terminal-control-functions` のもの（ECMA-48 の ED・EL、xterm・kitty が足した ED の値、DEC の DECSCA）を使う。
 //! 省略の値・定義に無い値の扱いは読み取り（[`from_csi`]）で決める。実行は値を読み直さず、何を消すかを画面の型
 //! （[`crate::screen::Erase`]）に読み替えて画面に渡す。定義に無い値は何も消さない。消す範囲と操作の順序、
-//! 消す仕事量は、画面（`Screen::erase`）が決める。
+//! 消す仕事量は、画面（`Screen::erase`）が決める。守る印は、字を書く属性（ペン）の印
+//! （[`AttrFlags::PROTECTED`]）としてセルに付く。SGR の属性ではないので、SGR では付きも消えもしない。
 
-use crate::terminal::screen::{Erase, Released, Screen};
+use crate::terminal::screen::{AttrFlags, Erase, Released, Screen};
 use crate::vt::parser::Params;
-use crate::vt::sequence::{count, write_csi};
+use crate::vt::sequence::{count, first_param, single_intermediate, write_csi};
+use terminal_control_functions::dec::{self, CharacterProtection};
 use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey};
 use terminal_control_functions::{kitty, xterm};
 
-/// 消去の命令 1 つ。
+/// 消去の命令（と DECSCA）1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Command<'a> {
     /// 何を消すか。値の解釈はここで済んでいる。
@@ -22,7 +25,7 @@ pub struct Command<'a> {
     pub params: &'a Params,
 }
 
-/// ED・EL・ECH のどれか。
+/// 消去の操作と、消去から守る字の指定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Function {
     /// ED（ERASE IN PAGE、`CSI Ps J`）。
@@ -32,6 +35,27 @@ pub enum Function {
     /// ECH（ERASE CHARACTER、`CSI Pn X`）。今の位置から Pn 個の字を消す（位置も右の字も動かさない）。
     /// 数は省略か 0 なら 1。
     Characters(u32),
+    /// DECSED（`CSI ? Ps J`）。ED と同じ範囲の、守られていない字を消す。kitty が ED に足した 22 は、定義に無い値。
+    SelectiveInPage(InPage),
+    /// DECSEL（`CSI ? Ps K`）。EL と同じ範囲の、守られていない字を消す。
+    SelectiveInLine(InLine),
+    /// DECSCA（`CSI Ps " q`）。続けて書く字を、DECSED・DECSEL から守る（真。1）か、守らない（偽。省略・0・2）か。
+    Protect(bool),
+}
+
+impl Function {
+    /// この操作のキー（印・中間バイト・終端バイト）。
+    #[cfg(test)]
+    pub(crate) const fn key(self) -> CsiKey {
+        match self {
+            Function::InPage(_) => ControlSequence::Ed.key(),
+            Function::InLine(_) => ControlSequence::El.key(),
+            Function::Characters(_) => ControlSequence::Ech.key(),
+            Function::SelectiveInPage(_) => dec::ControlSequence::Decsed.key(),
+            Function::SelectiveInLine(_) => dec::ControlSequence::Decsel.key(),
+            Function::Protect(_) => dec::ControlSequence::Decsca.key(),
+        }
+    }
 }
 
 /// ED で消す範囲。
@@ -94,10 +118,9 @@ impl InLine {
     }
 }
 
-/// CSI を消去の命令にする。ED・EL・ECH でなければ `None`。
+/// CSI を消去の命令（と DECSCA）にする。そうでなければ `None`。DECSCA の値が定義に無いときも `None`（端末は何もしない）。
 ///
-/// 私用の印も中間バイトも無いものだけを受ける（`CSI ? Ps J` の DECSED などは `None`）。値は最初の
-/// パラメーターの最初の値で、パラメーターが無ければ 0（ECH の数は、無いか 0 なら 1）。2 つ目以降のパラメーターとサブパラメーターは使わない。
+/// 値は最初のパラメーターの最初の値で、パラメーターが無ければ 0（ECH の数は、無いか 0 なら 1）。2 つ目以降のパラメーターとサブパラメーターは使わない。
 #[inline]
 pub(crate) fn from_csi<'a>(
     params: &'a Params,
@@ -105,15 +128,32 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    if marker.is_some() || !intermediates.is_empty() {
-        return None;
-    }
-    let n = || params.get(0).and_then(|p| p.first().copied()).unwrap_or(0);
-    let function = match ControlSequence::from_key(CsiKey::new(None, None, action))? {
-        ControlSequence::Ed => Function::InPage(InPage::from_number(n())),
-        ControlSequence::El => Function::InLine(InLine::from_number(n())),
-        ControlSequence::Ech => Function::Characters(count(params)),
-        _ => return None,
+    let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    let n = || first_param(params);
+    let function = if let Some(f) = ControlSequence::from_key(key) {
+        match f {
+            ControlSequence::Ed => Function::InPage(InPage::from_number(n())),
+            ControlSequence::El => Function::InLine(InLine::from_number(n())),
+            ControlSequence::Ech => Function::Characters(count(params)),
+            _ => return None,
+        }
+    } else {
+        match dec::ControlSequence::from_key(key)? {
+            dec::ControlSequence::Decsed => {
+                Function::SelectiveInPage(match InPage::from_number(n()) {
+                    InPage::ScrollbackThenAll => InPage::Other(n()),
+                    range => range,
+                })
+            }
+            dec::ControlSequence::Decsel => Function::SelectiveInLine(InLine::from_number(n())),
+            dec::ControlSequence::Decsca => {
+                Function::Protect(match CharacterProtection::try_from(n()).ok()? {
+                    CharacterProtection::Protected => true,
+                    CharacterProtection::Default | CharacterProtection::Erasable => false,
+                })
+            }
+            _ => return None,
+        }
     };
     Some(Command { function, params })
 }
@@ -123,26 +163,56 @@ pub(crate) fn write_erase_characters(out: &mut Vec<u8>, n: u32) {
     write_csi(out, ControlSequence::Ech.key(), [u64::from(n)]);
 }
 
-/// ED・EL・ECH。定義に無い値は何もしない。スクロールバックを消す（ED 3）ときは、外した行を返す。
+/// DECSCA（`CSI Ps " q`、1 か 0）。
+pub(crate) fn write_protection(out: &mut Vec<u8>, protect: bool) {
+    let n = u32::from(if protect {
+        CharacterProtection::Protected
+    } else {
+        CharacterProtection::Default
+    });
+    write_csi(out, dec::ControlSequence::Decsca.key(), [u64::from(n)]);
+}
+
+/// 消去と DECSCA。定義に無い値は何もしない。スクロールバックを消す（ED 3）ときは、外した行を返す。
 pub(super) fn erase(screen: &mut Screen, command: Command<'_>) -> Option<Released> {
-    let erase = match command.function {
-        Function::InPage(range) => match range {
-            InPage::ToEnd => Erase::Below,
-            InPage::FromStart => Erase::Above,
-            InPage::All => Erase::Page,
-            InPage::ScrollbackThenAll => Erase::PageToScrollback,
-            InPage::SavedLines => Erase::Scrollback,
-            InPage::Other(_) => return None,
-        },
-        Function::InLine(range) => match range {
-            InLine::ToEnd => Erase::LineRight,
-            InLine::FromStart => Erase::LineLeft,
-            InLine::All => Erase::Line,
-            InLine::Other(_) => return None,
-        },
-        Function::Characters(n) => Erase::Chars(n as usize),
+    let (range, selective) = match command.function {
+        Function::InPage(range) => (in_page(range), false),
+        Function::InLine(range) => (in_line(range), false),
+        Function::Characters(n) => (Some(Erase::Chars(n as usize)), false),
+        Function::SelectiveInPage(range) => (in_page(range), true),
+        Function::SelectiveInLine(range) => (in_line(range), true),
+        Function::Protect(true) => {
+            screen.pen.flags.insert(AttrFlags::PROTECTED);
+            return None;
+        }
+        Function::Protect(false) => {
+            screen.pen.flags.remove(AttrFlags::PROTECTED);
+            return None;
+        }
     };
-    screen.erase(erase)
+    screen.erase(range?, selective)
+}
+
+/// ED・DECSED の範囲を画面の型にする。定義に無い値なら `None`。
+fn in_page(range: InPage) -> Option<Erase> {
+    match range {
+        InPage::ToEnd => Some(Erase::Below),
+        InPage::FromStart => Some(Erase::Above),
+        InPage::All => Some(Erase::Page),
+        InPage::ScrollbackThenAll => Some(Erase::PageToScrollback),
+        InPage::SavedLines => Some(Erase::Scrollback),
+        InPage::Other(_) => None,
+    }
+}
+
+/// EL・DECSEL の範囲を画面の型にする。定義に無い値なら `None`。
+fn in_line(range: InLine) -> Option<Erase> {
+    match range {
+        InLine::ToEnd => Some(Erase::LineRight),
+        InLine::FromStart => Some(Erase::LineLeft),
+        InLine::All => Some(Erase::Line),
+        InLine::Other(_) => None,
+    }
 }
 
 #[cfg(test)]
@@ -226,13 +296,45 @@ mod tests {
         );
     }
 
-    /// 私用の印や中間バイトを含む消去命令を、通常の行・画面消去に誤分類しない。
+    /// `?` の付いた消去は、守られた字を残す消去として届く。ED に足された値のうち、3 は同じに読み、22 は読まない。
+    /// ほかの印や中間バイトの付いたものは、消去の命令にしない。
     #[test]
-    fn erase_with_marker_or_intermediate_stays_raw() {
+    fn marked_erasure_is_selective() {
+        use Function::{SelectiveInLine as Line, SelectiveInPage as Page};
+        let got = read(b"\x1b[?J\x1b[?2;1J\x1b[?3J\x1b[?22J\x1b[?1K\x1b[?3K");
+        let functions: Vec<_> = got.into_iter().map(|c| c.expect("消去の命令").0).collect();
         assert_eq!(
-            read(b"\x1b[?2J\x1b[?2K\x1b[2$J\x1b[>K"),
+            functions,
+            [
+                Page(InPage::ToEnd),
+                Page(InPage::All),
+                Page(InPage::SavedLines),
+                Page(InPage::Other(22)),
+                Line(InLine::FromStart),
+                Line(InLine::Other(3)),
+            ]
+        );
+        assert_eq!(
+            read(b"\x1b[2$J\x1b[>K\x1b[?2X\x1b[?2$K"),
             [None, None, None, None]
         );
+    }
+
+    /// DECSCA の 1 だけが守り、0（省略）と 2 は守らない。定義に無い値は命令にしない。書き出しは読み戻せる。
+    #[test]
+    fn protection_values() {
+        let got =
+            |bytes: &[u8]| -> Vec<_> { read(bytes).into_iter().map(|c| c.map(|c| c.0)).collect() };
+        let (on, off) = (
+            Some(Function::Protect(true)),
+            Some(Function::Protect(false)),
+        );
+        assert_eq!(
+            got(b"\x1b[1\"q\x1b[\"q\x1b[0\"q\x1b[2;1\"q\x1b[3\"q\x1b[?1\"q"),
+            [on, off, off, off, None, None]
+        );
+        assert_eq!(got(&bytes(|o| erase::write_protection(o, true))), [on]);
+        assert_eq!(got(&bytes(|o| erase::write_protection(o, false))), [off]);
     }
 
     /// ECH の回数には先頭の値を使い、元の引数はそのまま残す。

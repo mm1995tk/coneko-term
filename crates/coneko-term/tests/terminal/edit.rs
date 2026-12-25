@@ -1,6 +1,7 @@
-//! 字と行の挿入・削除、スクロールとスクロール範囲、REP、DECALN の検査。
+//! 字・行・列の挿入・削除、スクロールとスクロール範囲、REP、DECALN の検査。
 
 use super::*;
+use coneko_term::screen::Color;
 
 /// ICH は空白を差し込んで右へ押し出し、DCH は字を消して左へ詰める。行末を越える数は行末までにする。
 #[test]
@@ -74,6 +75,90 @@ fn su_and_sd() {
     assert_eq!(t.screen().scrollback_len(), 0);
     w(&mut t, "\x1b[2T");
     assert_eq!(lines(&t), vec!["", "", "b"]);
+}
+
+/// SL・SR はスクロール範囲の全部の行を左右へ送り、DECIC・DECDC はカーソルの列から右だけを動かす。空いた所はペンの
+/// 背景色になり、カーソルは動かない。大きい数は行の幅までにする。カーソルがスクロール範囲の外なら何もしない。
+#[test]
+fn columns_are_shifted_in_the_scroll_region() {
+    let shifted = |seq: &str| {
+        let mut t = term(4, 5);
+        w(
+            &mut t,
+            "abcde\r\nfghij\r\nklmno\r\npqrst\x1b[2;3r\x1b[3;3H\x1b[41m",
+        );
+        w(&mut t, seq);
+        assert_eq!(pos(&t), (2, 2), "{seq:?}");
+        assert_eq!((text(&t, 0), text(&t, 3)), ("abcde".into(), "pqrst".into()));
+        t
+    };
+    for (seq, rows, blank) in [
+        ("\x1b[2 @", ["hij", "mno"], 3..5),
+        ("\x1b[ A", [" fghi", " klmn"], 0..1),
+        ("\x1b['}", ["fg hi", "kl mn"], 2..3),
+        ("\x1b[2'~", ["fgj", "klo"], 3..5),
+        ("\x1b[4294967295 @", ["", ""], 0..5),
+        ("\x1b[4294967295'~", ["fg", "kl"], 2..5),
+    ] {
+        let t = shifted(seq);
+        assert_eq!([text(&t, 1), text(&t, 2)], rows, "{seq:?}");
+        for (x, cell) in t.screen().row(2).cells().iter().enumerate() {
+            let filled = cell.attrs.bg == Color::Palette(1);
+            assert_eq!(filled, blank.contains(&x), "{seq:?} x={x}");
+        }
+    }
+    for seq in ["\x1b[ @", "\x1b[ A", "\x1b['}", "\x1b['~"] {
+        let mut t = term(3, 3);
+        w(&mut t, "abc\r\ndef\r\nghi\x1b[1;2r\x1b[3;1H");
+        w(&mut t, seq);
+        assert_eq!(lines(&t), ["abc", "def", "ghi"], "{seq:?}");
+    }
+}
+
+/// 列を動かしても、全角の字と OSC 66 の大きな字は一部だけ残らない。切れなかった大きな字は、行がそろって動くので残る。
+#[test]
+fn shifting_columns_does_not_leave_parts_of_chars() {
+    let shifted = |seq: &str| {
+        let mut t = term(3, 6);
+        w(
+            &mut t,
+            "a\u{3042}\x1b[1;4H\x1b]66;s=2;X\x07\x1b[2;2Hz\x1b[1;3H",
+        );
+        w(&mut t, seq);
+        t
+    };
+    let sized = |t: &Terminal, y: usize| {
+        let cells = t.screen().row(y).cells();
+        cells.iter().filter(|c| c.is_sized()).count()
+    };
+    // 「あ」の右半分と、大きな字の右半分で切れる
+    let t = shifted("\x1b[2'}");
+    assert_eq!((text(&t, 0), text(&t, 1)), ("a".into(), " z".into()));
+    assert_eq!((sized(&t, 0), sized(&t, 1)), (0, 0));
+    // 「あ」だけが切れる
+    let t = shifted("\x1b[2 @");
+    assert_eq!(text(&t, 0), " X");
+    assert_eq!((sized(&t, 0), sized(&t, 1)), (2, 2));
+    // 範囲の端で切れた大きな字は、範囲の外の行からも消える
+    let t = shifted("\x1b[2;3r\x1b[2;1H\x1b[ @");
+    assert_eq!((text(&t, 0), text(&t, 1)), ("a\u{3042}".into(), "z".into()));
+    assert_eq!((sized(&t, 0), sized(&t, 1)), (0, 0));
+}
+
+/// DECIC・DECDC は、ICH・DCH と同じく折り返し待ちを解く。SL・SR は、SU・SD と同じく解かない。
+#[test]
+fn shifting_columns_and_the_pending_wrap() {
+    for (seq, pending) in [
+        ("\x1b['}", false),
+        ("\x1b['~", false),
+        ("\x1b[ @", true),
+        ("\x1b[ A", true),
+    ] {
+        let mut t = term(2, 3);
+        w(&mut t, "abc");
+        w(&mut t, seq);
+        assert_eq!(t.screen().cursor().pending_wrap, pending, "{seq:?}");
+    }
 }
 
 /// DECSTBM はスクロール範囲を決めてカーソルを原点へ戻し、LF のスクロールは範囲の中だけで起きる。
@@ -159,11 +244,20 @@ fn erasing_the_continuation_unlinks_the_row_above() {
         "\x1b[1;2H\x1b[J",
         "\x1b[M",
         "\r\x1b[L",
+        "\x1b[ @",
+        "\x1b[2;3r\x1b[2;1H\x1b['}",
+        "\x1b[?2K",
     ] {
         assert!(!is_linked_after(|t| w(t, edit)), "{edit:?}");
     }
     // 続きの行の一部だけを消しても、つながったまま
-    for edit in ["\x1b[K", "\x1b[1K", "\r\x1b[X", "\x1b[1;2H\x1b[K"] {
+    for edit in [
+        "\x1b[K",
+        "\x1b[1K",
+        "\r\x1b[X",
+        "\x1b[1;2H\x1b[K",
+        "\x1b[1\"qg\x1b[?2K",
+    ] {
         assert!(is_linked_after(|t| w(t, edit)), "{edit:?}");
     }
 }

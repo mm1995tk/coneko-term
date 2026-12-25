@@ -626,6 +626,7 @@ impl Exec<'_> {
             height,
             data,
             serial: 0,
+            first_serial: 0,
             animation: Default::default(),
         }))
     }

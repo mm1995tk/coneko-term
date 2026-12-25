@@ -164,6 +164,38 @@ fn the_cell_left_before_a_wrapped_wide_char_is_not_text() {
     assert_eq!(text(&s, from, to), "ab日本語");
 }
 
+/// 全角の字が入りきらずに空いた余りは読まないが、そこへ字を書いてから消したら、空白として読む。幅を変えても同じ。
+#[test]
+fn a_leftover_that_was_written_and_erased_is_a_blank() {
+    for (then, want) in [
+        ("", "abc漢"),
+        ("\x1b[1;4H\x1b[X", "abc漢"),
+        ("\x1b[1;4HX\x1b[X", "abc 漢"),
+        ("\x1b[1;3Hあ\x1b[1;4H\x1b[X", "ab  漢"),
+        ("\x1b[1;4H\x1b]66;w=1;X\x07\x1b[1;4H\x1b[X", "abc 漢"),
+    ] {
+        let mut t = term(3, 4, 100, &format!("abc漢{then}"));
+        for cols in [4, 10] {
+            t.resize(3, cols);
+            let all = text(t.screen(), p(0, 0), p(total_rows(t.screen()), 0));
+            assert_eq!(all.trim_end(), want, "{then:?} at {cols} columns");
+        }
+    }
+}
+
+/// タブなどで空けたセルは、すぐ右の全角の字が次の行へ行っても、入りきらずに空いた余りと取り違えず、空白のまま残す。
+#[test]
+fn a_blank_cell_before_a_wide_char_on_the_next_line_is_kept() {
+    let mut t = term(6, 20, 100, "ab\t日本語\r\nabc\t漢字");
+    let want = "ab      日本語\nabc     漢字";
+    for cols in [8, 9, 5, 3, 20] {
+        t.resize(6, cols);
+        let s = t.screen();
+        let all = text(s, p(0, 0), p(total_rows(s), 0));
+        assert_eq!(all.trim_end(), want, "{cols} columns");
+    }
+}
+
 #[test]
 fn word_follows_wrapped_lines() {
     let s = screen(3, 5, "abc defghijk lm");
@@ -507,6 +539,61 @@ fn the_selection_follows_the_text_without_scrollback() {
         t.write(b"\x1b[1;2r\x1b[2;1H\n\n\n\n\n");
         assert_eq!(sel.text(t.screen()), "status");
     }
+}
+
+/// スクロール範囲の下に動かない行があるとき、その行の上の端はその行に、動いた字の上の端は字に付いたままになる。
+/// 書き込みの間に範囲が変わっても、呼ぶのが遅れても同じ。
+#[test]
+fn ends_on_fixed_rows_stay_while_ends_on_scrolled_text_follow_it() {
+    for (scrollback, alt) in [(100, ""), (1, ""), (0, ""), (100, "\x1b[?1049h\x1b[H")] {
+        for sync in [true, false] {
+            let mut t = term(
+                4,
+                10,
+                scrollback,
+                &format!("{alt}one\r\ntwo\r\nthree\r\nSTATUS"),
+            );
+            let (mut across, mut fixed) = (Selection::new(), Selection::new());
+            drag(&mut across, t.screen(), p(2, 0), p(3, 5));
+            drag(&mut fixed, t.screen(), p(3, 0), p(3, 5));
+            for (output, text, rows) in [
+                ("\x1b[1;3r\x1b[3;1H\r\nfour", "three\nfour\nSTATUS", 3),
+                (
+                    "\x1b[1;2r\x1b[2;1H\r\nx\x1b[1;3r\x1b[3;1H\r\nfive",
+                    "x\nfour\nfive\nSTATUS",
+                    4,
+                ),
+            ] {
+                t.write(output.as_bytes());
+                let s = t.screen();
+                if sync {
+                    across.sync(s);
+                    fixed.sync(s);
+                }
+                let top = s.scrollback_len();
+                assert_eq!(fixed.text(s), "STATUS");
+                assert_eq!(range(&fixed, s), Some((p(top + 3, 0), p(top + 3, 6))));
+                if rows == 3 {
+                    assert_eq!(across.text(s), text);
+                }
+                // 画面から出た行は、残った先頭まで切り詰める
+                let highlighted = (0..4)
+                    .filter(|&y| across.columns_in_row(s, top + y).is_some())
+                    .count();
+                assert_eq!(highlighted, rows);
+            }
+        }
+    }
+}
+
+/// スクロールバックの行を、動かない行の上に戻したら（kitty の unscrolling）、行の順が入れ替わるので、選択は消える。
+#[test]
+fn unscrolling_above_fixed_rows_clears_the_selection() {
+    let mut t = term(3, 10, 100, "a\r\nb\r\nc\r\nd\r\ne");
+    let mut sel = Selection::new();
+    drag(&mut sel, t.screen(), p(4, 0), p(4, 1));
+    t.write(b"\x1b[1;2r\x1b[1+T");
+    assert_eq!(sel.range(t.screen()), None);
 }
 
 /// プログラムが初期状態に戻したら（RIS）、選択は消える。

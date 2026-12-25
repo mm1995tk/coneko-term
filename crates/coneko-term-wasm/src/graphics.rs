@@ -69,7 +69,8 @@ impl WasmTerminal {
             .collect()
     }
 
-    /// 画像の情報 `[通し番号, 形式（0 RGB、1 RGBA、2 PNG）, 圧縮されているか, 幅, 高さ]`。
+    /// 画像の情報 `[通し番号, 形式（0 RGB、1 RGBA、2 PNG）, 圧縮されているか, 幅, 高さ, 初めの通し番号]`。
+    /// 初めの通し番号は、同じ ID で送り直された画像なら、その初めの画像のもの（`Image::first_serial`）。
     /// 幅と高さが 0 なら分からない。画像が無ければ空。
     pub fn image_info(&self, id: u32) -> Vec<f64> {
         use coneko_term::graphics::ImageFormat;
@@ -85,6 +86,7 @@ impl WasmTerminal {
                 i.compressed as u8 as f64,
                 i.width as f64,
                 i.height as f64,
+                i.first_serial as f64,
             ],
         }
     }
@@ -227,7 +229,11 @@ mod tests {
         let serials = t.image_serials();
         assert_eq!(serials.len(), 2);
         assert_eq!(serials[0], 7.0);
-        assert_eq!(t.image_info(7), vec![serials[1], 0.0, 0.0, 1.0, 2.0]);
+        // 送り直していないので、初めの通し番号は同じ
+        assert_eq!(
+            t.image_info(7),
+            vec![serials[1], 0.0, 0.0, 1.0, 2.0, serials[1]]
+        );
         assert_eq!(t.image_data(7), vec![0; 6]);
         assert!(t.image_info(8).is_empty());
         assert!(t.image_data(8).is_empty());

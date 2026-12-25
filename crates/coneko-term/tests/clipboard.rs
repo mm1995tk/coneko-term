@@ -33,20 +33,19 @@ fn text(data: &[u8]) -> ClipboardItem {
     }
 }
 
-/// OSC 5522 の書き込みを、イベントから呼ぶ側の答えまで通す。`id` が答えの返事に戻ることを確かめる。
+/// OSC 5522 の書き込みを、イベントから呼ぶ側の答えまで通す。`id` が答えの返事に戻ることと、答えが 1 つの
+/// 書き込みに 1 度だけであることを確かめる。
 #[test]
 fn osc5522_write_is_answered_with_its_id() {
     let mut t = term();
-    let ev = events(
-        &mut t,
-        &format!(
-            "\x1b]5522;type=write:id=w1\x1b\\\
-             \x1b]5522;type=wdata:mime={};{}\x1b\\\
-             \x1b]5522;type=wdata\x1b\\",
-            b64("text/plain"),
-            b64("hi")
-        ),
+    let write = format!(
+        "\x1b]5522;type=write:id=w1\x1b\\\
+         \x1b]5522;type=wdata:mime={};{}\x1b\\\
+         \x1b]5522;type=wdata\x1b\\",
+        b64("text/plain"),
+        b64("hi")
     );
+    let ev = events(&mut t, &write);
     let [Event::ClipboardWrite(w)] = ev.as_slice() else {
         panic!("expected one write, got {ev:?}");
     };
@@ -57,9 +56,55 @@ fn osc5522_write_is_answered_with_its_id() {
     t.clipboard_write_reply(&id, Err(ClipboardWriteError::Eperm));
     assert_eq!(
         t.take_output(),
-        b"\x1b]5522;type=write:status=DONE:id=w1\x1b\\\
-          \x1b]5522;type=write:status=EPERM:id=w1\x1b\\"
+        b"\x1b]5522;type=write:status=DONE:id=w1\x1b\\"
     );
+    events(&mut t, &write);
+    t.clipboard_write_reply(&id, Err(ClipboardWriteError::Eperm));
+    assert_eq!(
+        t.take_output(),
+        b"\x1b]5522;type=write:status=EPERM:id=w1\x1b\\"
+    );
+}
+
+/// 分けて届いた大きいデータは、組み立ての残りを持ち越してからイベントになる。予算つきの書き込みはそのイベントで
+/// 戻るので、答えは続く問い合わせ（DA1）の返事より先に、1 度だけ出る。組み立ての途中でリセットしたら、答えは出ない。
+#[test]
+fn a_large_osc5522_write_is_answered_before_the_next_query() {
+    let data = vec![b'x'; 150 * 1024];
+    let mut write = "\x1b]5522;type=write:id=w\x1b\\".to_string();
+    for part in BASE64.encode(&data).as_bytes().chunks(30_001) {
+        let (mime, part) = (b64("text/plain"), std::str::from_utf8(part).unwrap());
+        write += &format!("\x1b]5522;type=wdata:mime={mime};{part}\x1b\\");
+    }
+    write += "\x1b]5522;type=wdata\x07";
+    let input = format!("{write}\x1b[c");
+
+    let mut t = term();
+    assert_eq!(t.write_budgeted(input.as_bytes(), u64::MAX), write.len());
+    let ev = t.take_events();
+    let [Event::ClipboardWrite(w)] = ev.as_slice() else {
+        panic!("expected one write, got {} events", ev.len());
+    };
+    assert!(w.items == [text(&data)]);
+    assert!(!t.write_pending());
+    t.clipboard_write_reply("w", Ok(()));
+    t.write(b"\x1b[c");
+    t.clipboard_write_reply("w", Ok(()));
+    assert_eq!(
+        t.take_output(),
+        b"\x1b]5522;type=write:status=DONE:id=w\x1b\\\x1b[?1;2c"
+    );
+
+    let mut read = 0;
+    while !t.write_pending() {
+        read += t.write_budgeted(&input.as_bytes()[read..], 0);
+    }
+    assert_eq!(read, write.len());
+    t.reset();
+    t.clipboard_write_reply("w", Ok(()));
+    t.write(b"\x1b[c");
+    assert!(t.take_events().is_empty());
+    assert_eq!(t.take_output(), b"\x1b[?1;2c");
 }
 
 /// 不正な書き込みへの端末自身の返事が、イベントを出さずに PTY への出力に届くこと（返事の出口を通す）。
@@ -82,14 +127,15 @@ fn invalid_osc5522_write_is_answered_by_the_terminal() {
     );
 }
 
-/// OSC 5522 の読み取りの頼みに、3 つの答えのメソッドがそれぞれ OSC 5522 の形で返すこと。
+/// OSC 5522 の読み取りの頼みに、3 つの答えのメソッドがそれぞれ OSC 5522 の形で、頼みの数だけ返すこと。
 #[test]
 fn osc5522_reads_are_answered_in_the_osc5522_form() {
     let mut t = term();
-    let ev = events(
-        &mut t,
-        &format!("\x1b]5522;type=read:id=r;{}\x1b\\", b64("text/plain")),
-    );
+    let read = format!("\x1b]5522;type=read:id=r;{}\x1b\\", b64("text/plain"));
+    // 頼んでいない `id` には答えない
+    t.clipboard_read_reply_data("r", &[text(b"hi")]);
+    assert_eq!(t.take_output(), b"");
+    let ev = events(&mut t, &read);
     assert_eq!(
         ev,
         vec![Event::ClipboardRead {
@@ -109,6 +155,8 @@ fn osc5522_reads_are_answered_in_the_osc5522_form() {
         )
         .into_bytes()
     );
+    // 同じ `id` の頼みが 2 つ待っていれば、答えも 2 つ
+    events(&mut t, &read.repeat(2));
     t.clipboard_read_reply_types("r", &["text/plain".into()]);
     assert_eq!(
         t.take_output(),
@@ -125,6 +173,8 @@ fn osc5522_reads_are_answered_in_the_osc5522_form() {
         t.take_output(),
         b"\x1b]5522;type=read:status=EPERM:id=r\x1b\\"
     );
+    t.clipboard_read_reply_error("r", ClipboardReadError::Eperm);
+    assert_eq!(t.take_output(), b"");
 }
 
 /// OSC 52 の書き込みは `text/plain` のイベントになり、呼ぶ側が答えても何も出さないこと（`id` で
@@ -219,7 +269,7 @@ fn osc52_refused_or_empty_reads_get_an_empty_reply() {
 #[test]
 fn osc5522_replies_are_unchanged_while_an_osc52_read_waits() {
     let mut t = term();
-    t.write(b"\x1b]52;c;?\x07");
+    t.write(b"\x1b]52;c;?\x07\x1b]5522;type=read:id=r;Lg==\x1b\\");
     t.take_events();
     t.clipboard_read_reply_error("r", ClipboardReadError::Eperm);
     assert_eq!(
@@ -228,12 +278,16 @@ fn osc5522_replies_are_unchanged_while_an_osc52_read_waits() {
     );
 }
 
-/// 端末のリセット（RIS）で、組み立て中の書き込みと答えを待つ読み取りを捨てること。
+/// 端末のリセット（RIS）で、組み立て中の書き込みと、答えを待つ読み取り・書き込みを捨てること。
 #[test]
 fn reset_drops_pending_writes_and_reads() {
     let mut t = term();
-    let ev = events(&mut t, "\x1b]52;c;?\x07\x1b]5522;type=write\x1b\\");
-    let [Event::ClipboardRead { id, .. }] = ev.as_slice() else {
+    let ev = events(
+        &mut t,
+        "\x1b]52;c;?\x07\x1b]5522;type=read:id=r;Lg==\x1b\\\
+         \x1b]5522;type=write:id=w\x1b\\\x1b]5522;type=wdata\x1b\\\x1b]5522;type=write\x1b\\",
+    );
+    let [Event::ClipboardRead { id, .. }, _, _] = ev.as_slice() else {
         panic!("{ev:?}");
     };
     let id = id.clone();
@@ -242,6 +296,8 @@ fn reset_drops_pending_writes_and_reads() {
     t.write(b"\x1b]5522;type=wdata\x1b\\");
     assert!(t.take_events().is_empty());
     t.clipboard_read_reply_data(&id, &[text(b"x")]);
+    t.clipboard_read_reply_types("r", &[]);
+    t.clipboard_write_reply("w", Ok(()));
     assert_eq!(t.take_output(), b"");
 }
 
@@ -318,6 +374,24 @@ fn osc52_reads_waiting_for_an_answer_are_capped_at_64() {
         t.take_output().is_empty(),
         "OSC 52 には書き込みの返事が無い"
     );
+}
+
+/// OSC 5522 の読み取りも、答えを待つものは 64 件まで。超えた頼みはイベントにせず、その場で `EBUSY` を返す。
+/// 1 つ答えれば、また受ける。書き込みは、答えない呼ぶ側にも届くように、64 件を超えてもイベントにする。
+#[test]
+fn osc5522_reads_over_the_waiting_limit_get_ebusy() {
+    let mut t = term();
+    let read = "\x1b]5522;type=read:id=r;Lg==\x1b\\";
+    assert_eq!(events(&mut t, &read.repeat(64)).len(), 64);
+    assert!(events(&mut t, read).is_empty());
+    assert_eq!(
+        t.take_output(),
+        b"\x1b]5522;type=read:status=EBUSY:id=r\x1b\\"
+    );
+    t.clipboard_read_reply_error("r", ClipboardReadError::Eperm);
+    assert_eq!(events(&mut t, read).len(), 1);
+    let write = "\x1b]5522;type=write\x1b\\\x1b]5522;type=wdata\x1b\\";
+    assert_eq!(events(&mut t, &write.repeat(65)).len(), 65);
 }
 
 /// 端末が読む長さの上限（2 MiB）を超えた OSC 52 は、途中までを書き込みにせず、全部捨てる。`Pc` の長さで

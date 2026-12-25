@@ -18,6 +18,7 @@ import {
   widestAsciiAdvance,
   type CanvasRenderer,
 } from "../dist/renderer.js";
+import { getMemory } from "../dist/memory.js";
 import { createPalette } from "../dist/palette.js";
 import { SCROLLBAR_WIDTH } from "../dist/terminal/scrollbar.js";
 import { pixelSnapOffset } from "../dist/terminal/canvas.js";
@@ -677,6 +678,25 @@ test("sized text: the cells carry the block, and the row text has the characters
   assert.equal(mark11 >>> 16, 1 | (1 << 8));
   assert.equal(t.getRowText(0), "Hix     ");
   assert.equal(t.getRowText(1).trim(), "");
+  t.dispose();
+});
+
+test("sized text: reading the texts of a row never takes its cells away", async () => {
+  const text = "a".repeat(4000);
+  const t = createTerminal({ cols: 20, rows: 3, scrollback: 100_000 });
+  await write(t, `\x1b]66;w=1;${text}\x07z\r\n\r\n\r\n`);
+  // 行を足して、WASM のメモリがぎりぎりまで使われるところと、広がるところを何度か通る
+  let buffer = getMemory().buffer;
+  for (let grown = 0; grown < 5; ) {
+    await write(t, "filler\r\n".repeat(5));
+    const row = t.readScrollbackRow(0);
+    if (getMemory().buffer !== buffer) grown++;
+    buffer = getMemory().buffer;
+    const { cells } = row;
+    assert.equal(row.sized((cells[6] & 0xffff) - 1).text, text);
+    t.cursor();
+    assert.equal(cells[CELL_STRIDE], "z".codePointAt(0));
+  }
   t.dispose();
 });
 

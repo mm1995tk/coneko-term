@@ -306,7 +306,10 @@ export const browserImageDecoder: ImageDecoder = {
 export interface ImageSource {
   /** 持っている画像の `[ID, 通し番号]` の並び。 */
   imageSerials(): ArrayLike<number>;
-  /** 画像の `[通し番号, 形式（0 RGB、1 RGBA、2 PNG）, 圧縮, 幅, 高さ]`。無ければ空。 */
+  /**
+   * 画像の `[通し番号, 形式（0 RGB、1 RGBA、2 PNG）, 圧縮, 幅, 高さ, 初めの通し番号]`。無ければ空。
+   * 初めの通し番号は、同じ ID で送り直しても変わらず、消してから送ると変わる。
+   */
   imageInfo(id: number): ArrayLike<number>;
   /** 画像のバイト列（圧縮も PNG もそのまま）。 */
   imageData(id: number): Uint8Array;
@@ -358,9 +361,14 @@ interface AnimState {
 
 interface Entry {
   serial: number;
+  /** 同じ ID で送り直された画像の、初めの通し番号（`ImageSource.imageInfo`）。 */
+  firstSerial: number;
+  /** 根の絵。送り直された画像を読み解き終えるまでは、前の画像の絵（`stale`）。 */
   image?: DrawableImage;
-  /** 根を通常の画像として読み解き始めたか。 */
+  /** いまの `serial` の根を、通常の画像として読み解き始めたか。 */
   started?: boolean;
+  /** 根を読み解いている最中か（送り直される前の画像のこともある）。重ねて始めない。 */
+  decoding?: boolean;
   anim?: AnimState;
   /**
    * 読み解いた画素に使っているバイト数（`recount`）と、アニメーションに予約したバイト数
@@ -374,6 +382,16 @@ interface Entry {
    * なるまで、読み解き直さない（読み解くたびにほかを捨てて、描くたびに読み解き直すのを防ぐ）。
    */
   evicted?: number;
+}
+
+/** `imageInfo` の画像の、まだ何も読み解いていない `Entry`。 */
+function newEntry(c: ImageCache, info: ArrayLike<number>): Entry {
+  return { serial: info[0], firstSerial: info[5], bytes: 0, usedIn: c.generation };
+}
+
+/** 見せている絵が、送り直される前の画像のものか。 */
+function stale(e: Entry): boolean {
+  return e.image !== undefined && (!e.started || e.decoding === true);
 }
 
 /** 画素の数から、読み解いた画素のバイト数。 */
@@ -407,8 +425,8 @@ interface Timer {
 }
 
 /**
- * 読み解いた画像を ID ごとに覚えておく入れ物（`createImageCache` で作る）。画像が消えたり、同じ ID で別の
- * 画像に変わったら捨てる（`syncImageCache`）。読み解けない画像は描かない（エラーにしない）。読み解きは
+ * 読み解いた画像を ID ごとに覚えておく入れ物（`createImageCache` で作る）。画像が消えたら捨て、同じ ID で
+ * 送り直されたら、新しい画像を読み解き終えるまで前の絵を返す（`syncImageCache`）。読み解けない画像は描かない（エラーにしない）。読み解きは
  * 非同期なので、終わったら `onReady` を呼ぶ。
  *
  * コマを足した画像（アニメーション）は、コマを作る操作を順に当てて画素を作り、いまのコマの
@@ -475,6 +493,8 @@ export function usedImageBytes(c: ImageCache): number {
  *   （`evictable`）。見えている画像どうしは捨て合わない（捨て合うと、描くたびに読み解き直し続ける）。
  * - 空けられなければ、読み解きを始めない（次の描画で試す）。育って上限を超えた画像は、自分を捨てる。
  * - 捨てた画像は、場所を空けられるようになるまで読み解き直さない（`getImage`）。
+ * - 送り直された画像の場所を空けられないのが、見せ続けている前の絵のせいなら、その絵を捨てる
+ *   （`makeRoomFor`）。
  */
 
 /** 画像 `id` のために場所を空けるとき、捨ててよい画像か。 */
@@ -502,6 +522,26 @@ function makeRoom(c: ImageCache, id: number, bytes: number): boolean {
   }
   for (const [other, e] of victims) evict(c, other, e);
   return true;
+}
+
+/** `entry` のために `makeRoom` で場所を空ける。空かなければ、見せ続けている前の絵を捨てて、もう一度試す。 */
+function makeRoomFor(c: ImageCache, id: number, entry: Entry, bytes: number): boolean {
+  if (makeRoom(c, id, bytes)) return true;
+  if (!stale(entry)) return false;
+  setPicture(c, id, entry, undefined);
+  return makeRoom(c, id, bytes);
+}
+
+/** 根の絵を `image` に替え、前の絵を閉じて、使うバイト数を数え直す。 */
+function setPicture(
+  c: ImageCache,
+  id: number,
+  entry: Entry,
+  image: DrawableImage | undefined,
+): void {
+  entry.image?.close?.();
+  entry.image = image;
+  recount(c, id, entry);
 }
 
 /**
@@ -549,7 +589,8 @@ function recount(c: ImageCache, id: number, entry: Entry): void {
  */
 function evict(c: ImageCache, id: number, entry: Entry, needs = entry.bytes): void {
   dropEntry(c, id, entry);
-  c.entries.set(id, { serial: entry.serial, bytes: 0, evicted: needs, usedIn: entry.usedIn });
+  const { serial, firstSerial, usedIn } = entry;
+  c.entries.set(id, { serial, firstSerial, bytes: 0, evicted: needs, usedIn });
 }
 
 /**
@@ -565,20 +606,6 @@ function estimate(c: ImageCache, format: number, compressed: boolean, width: num
   return pixels * 4;
 }
 
-/** 読み解きを始める前に、見込みのバイト数を `inflight` に数える。場所が空けられなければ `false`。 */
-function reserveBytes(c: ImageCache, id: number, bytes: number): boolean {
-  if (!makeRoom(c, id, bytes)) return false;
-  c.inflight += bytes;
-  return true;
-}
-
-/** 読み解きが終わったので、`reserve` した分を返す。場所が空いたので、描き直しを頼む。 */
-function releaseReserved(c: ImageCache, bytes: number): void {
-  if (bytes === 0) return;
-  c.inflight -= bytes;
-  c.onReady();
-}
-
 /** 使った画像を、使った順の最後へ動かす。 */
 function touchEntry(c: ImageCache, id: number, entry: Entry): void {
   c.entries.delete(id);
@@ -586,7 +613,10 @@ function touchEntry(c: ImageCache, id: number, entry: Entry): void {
   entry.usedIn = c.generation;
 }
 
-/** 持っている画像に合わせて、いらなくなったものを捨てる。描画ごとに 1 回呼ぶ。 */
+/**
+ * 持っている画像に合わせて、いらなくなったものを捨てる。描画ごとに 1 回呼ぶ。同じ ID で送り直された画像は、
+ * 新しい画像を読み解き終えるまで見せる絵だけを残す（消してから送られた画像の絵は、残さない）。
+ */
 export function syncImageCache(c: ImageCache): void {
   c.generation++;
   if (c.entries.size === 0) return;
@@ -594,11 +624,26 @@ export function syncImageCache(c: ImageCache): void {
   const flat = c.source.imageSerials();
   for (let i = 0; i + 1 < flat.length; i += 2) alive.set(flat[i], flat[i + 1]);
   for (const [id, entry] of c.entries) {
-    if (alive.get(id) !== entry.serial) dropEntry(c, id, entry);
+    const serial = alive.get(id);
+    if (serial === entry.serial) continue;
+    const resent =
+      serial !== undefined && c.source.imageInfo(id)[5] === entry.firstSerial;
+    if (resent && entry.evicted === undefined) renewEntry(c, id, entry, serial);
+    else dropEntry(c, id, entry);
   }
   for (const id of c.timers.keys()) {
     if (!alive.has(id)) c.timers.delete(id);
   }
+}
+
+/** 同じ ID で送り直された画像に合わせる。見せていた絵だけを残し、ほかは初めから読み解き直す。 */
+function renewEntry(c: ImageCache, id: number, entry: Entry, serial: number): void {
+  const shown = entry.anim?.shown;
+  dropAnimation(c, entry, shown);
+  entry.serial = serial;
+  entry.started = false;
+  if (shown) setPicture(c, id, entry, shown);
+  else recount(c, id, entry);
 }
 
 /** 画像 `id` の、コマを足してあれば、その状態。 */
@@ -649,39 +694,34 @@ export function getImage(c: ImageCache, id: number): DrawableImage | undefined {
     c.entries.delete(id);
     entry = undefined;
   }
-  if (entry) touchEntry(c, id, entry);
-  const anim = entry?.anim?.dead ? undefined : animationOf(c, id);
-  if (anim) {
-    if (!entry) {
-      const info = c.source.imageInfo(id);
-      if (info.length < 5) return undefined;
-      entry = { serial: info[0], bytes: 0, usedIn: c.generation };
-      c.entries.set(id, entry);
-    }
-    return getAnimated(c, id, entry, anim);
+  if (!entry) {
+    const info = c.source.imageInfo(id);
+    if (info.length < 5) return undefined;
+    entry = newEntry(c, info);
   }
-  if (entry) {
-    // コマを使えない画像は、根だけを通常の画像として描く
-    if (entry.anim?.dead && !entry.started) startDecode(c, id, entry);
-    return entry.image;
-  }
-  const info = c.source.imageInfo(id);
-  if (info.length < 5) return undefined;
-  const fresh: Entry = { serial: info[0], bytes: 0, usedIn: c.generation };
-  c.entries.set(id, fresh);
-  if (!startDecode(c, id, fresh)) c.entries.delete(id); // 次に頼まれたときに試す
-  return undefined;
+  touchEntry(c, id, entry);
+  // コマを使えない画像は、根だけを通常の画像として描く
+  const anim = entry.anim?.dead ? undefined : animationOf(c, id);
+  if (anim) return getAnimated(c, id, entry, anim);
+  startDecode(c, id, entry);
+  // 始められず、覚えておくものも無ければ、次に頼まれたときに初めから試す
+  if (!entry.started && !entry.decoding && !entry.anim) c.entries.delete(id);
+  return entry.image;
 }
 
 /**
- * 画像そのもの（根）を読み解き始める。場所を空けられなければ、始めずに `false`（次に頼まれたときに
- * 試す）。
+ * 画像そのもの（根）を、まだなら読み解き始める。送り直される前の画像を読み解いている最中か、場所を
+ * 空けられないときは、始めない（次に頼まれたときに試す）。描けない画像なら、見せている前の絵を捨てる。
  */
-function startDecode(c: ImageCache, id: number, fresh: Entry): boolean {
+function startDecode(c: ImageCache, id: number, entry: Entry): void {
+  if (entry.started || entry.decoding) return;
   const info = c.source.imageInfo(id);
-  if (info.length < 5) return false;
+  if (info.length < 5) return;
   const [, format, compressed, width, height] = Array.from(info);
-  fresh.started = true;
+  const undrawable = () => {
+    entry.started = true;
+    setPicture(c, id, entry, undefined);
+  };
   // 読み解く前に大きさが分かって上限を超える画像は、描けないので、場所を予約せずに断る
   // （描けない画像のために、ほかの画像を捨てない）。圧縮していない PNG は IHDR の幅と高さで
   // 確かめて見込む（`imageInfo` の幅と高さは 0 のことがある）。バイト列はそのときだけ先に読む
@@ -690,52 +730,57 @@ function startDecode(c: ImageCache, id: number, fresh: Entry): boolean {
   if (format === 2 && compressed === 0) {
     data = c.source.imageData(id);
     const header = pngSize(data);
-    if (!header) return true;
+    if (!header) return undrawable();
     size = header;
   }
   const knownSize = format !== 2 || compressed === 0;
-  if (knownSize && !fits(size.width, size.height, c.limits.maxPixels)) return true;
+  if (knownSize && !fits(size.width, size.height, c.limits.maxPixels)) return undrawable();
   const reserved = estimate(c, format, compressed !== 0, size.width, size.height);
-  if (!reserveBytes(c, id, reserved)) {
-    fresh.started = false;
-    return false;
-  }
+  if (!makeRoomFor(c, id, entry, reserved)) return;
   data ??= c.source.imageData(id);
-  const alive = () => c.entries.get(id) === fresh;
-  void decodeImage(c, info, data).then(
-    (image) => {
-      // 見込みを返してから、実際の大きさで数える
-      c.inflight -= reserved;
-      if (alive()) {
-        fresh.image = image; // 読み解けなければ undefined（描かない）
-        recount(c, id, fresh);
-      } else {
-        image?.close?.();
-      }
-      c.onReady();
-    },
-    () => releaseReserved(c, reserved), // 読み解けない画像は描かない
-  );
-  return true;
+  entry.started = entry.decoding = true;
+  c.inflight += reserved;
+  const done = (image: DrawableImage | undefined) => {
+    // 見込みを返してから、実際の大きさで数える
+    c.inflight -= reserved;
+    entry.decoding = false;
+    if (c.entries.get(id) !== entry) {
+      image?.close?.();
+    } else if (image || entry.started) {
+      // 読み解けない画像は描かない。読み解く間に送り直されていたら（`started` が偽）、読み解けた絵は、その次の
+      // 画像を読み解き終えるまで見せ、読み解けなければ、前の絵を見せ続ける
+      setPicture(c, id, entry, image);
+    }
+    c.onReady();
+  };
+  void decodeImage(c, info, data).then(done, () => done(undefined));
 }
 
 function dropEntry(c: ImageCache, id: number, entry: Entry): void {
   c.entries.delete(id);
   entry.image?.close?.();
   entry.image = undefined;
-  if (entry.anim) {
-    const a = entry.anim;
-    dropFrames(a);
-    // 読み解きや絵づくりが途中なら、予約は終わるまで inflight に残す（releaseHeld）
-    if (a.busy || a.pending.size > 0) {
-      a.held += a.reserved;
-      c.inflight += a.reserved;
-    }
-    // 予約は entry.bytes と一緒にここで返す（後で読み解きが終わっても、もう返さない）
-    a.reserved = 0;
-  }
+  dropAnimation(c, entry);
   c.used -= entry.bytes;
   entry.bytes = 0;
+}
+
+/**
+ * コマの画素と絵を、`keep` のほかは捨てて、アニメーションをやめる。予約の分の `entry.bytes` は、呼ぶ側が
+ * 数え直す。
+ */
+function dropAnimation(c: ImageCache, entry: Entry, keep?: DrawableImage): void {
+  const a = entry.anim;
+  if (!a) return;
+  entry.anim = undefined;
+  dropFrames(a, keep);
+  // 読み解きや絵づくりが途中なら、予約は終わるまで inflight に残す（releaseHeld）
+  if (a.busy || a.pending.size > 0) {
+    a.held += a.reserved;
+    c.inflight += a.reserved;
+  }
+  // 途中の処理が後で終わっても、もう返さない
+  a.reserved = 0;
 }
 
 /** 捨てたアニメーションの途中の処理が全部終わったら、残しておいた予約を返す。 */
@@ -748,10 +793,10 @@ function releaseHeld(c: ImageCache, a: AnimState): void {
   }
 }
 
-/** アニメーションのコマの画素と絵を捨てる。 */
-function dropFrames(a: AnimState): void {
+/** アニメーションのコマの画素と絵を捨てる。`keep` の絵は閉じない。 */
+function dropFrames(a: AnimState, keep?: DrawableImage): void {
   const all = new Set([...a.bitmaps.values(), a.shown]);
-  for (const b of all) b?.close?.();
+  for (const b of all) if (b !== keep) b?.close?.();
   a.bitmaps.clear();
   a.shown = undefined;
   a.frames = [];
@@ -880,7 +925,7 @@ function startAnimation(c: ImageCache, id: number, entry: Entry): AnimState | un
     failed: new WeakMap(),
   };
   if (!a.dead && share) {
-    if (!makeRoom(c, id, share.total)) return undefined;
+    if (!makeRoomFor(c, id, entry, share.total)) return undefined;
     a.reserved = share.total;
     entry.bytes += share.total;
     c.used += share.total;
@@ -907,12 +952,12 @@ function getAnimated(
   const a = entry.anim ?? startAnimation(c, id, entry);
   if (!a) {
     // 場所を空けられなかった。根だけの画像を読み解いていなければ、次に頼まれたときに初めから試す
-    if (!entry.image && !entry.started) c.entries.delete(id);
+    if (!entry.image && !entry.started && !entry.decoding) c.entries.delete(id);
     return entry.image;
   }
   if (a.dead) {
     // コマを使えない。根だけを通常の画像として描く
-    if (!entry.started) startDecode(c, id, entry);
+    startDecode(c, id, entry);
     return entry.image;
   }
   if (a.applied < info[4] && !a.busy && !a.dead) void pump(c, id, entry, a);
@@ -926,6 +971,7 @@ function getAnimated(
       // 前に見せていた絵が、もうどのコマの絵でもなければ（操作で作り直された）、閉じる
       if (old && ![...a.bitmaps.values()].includes(old)) old.close?.();
     }
+    if (stale(entry)) setPicture(c, id, entry, undefined);
     return bitmap;
   }
   const pixels = a.frames[frame - 1];
@@ -935,7 +981,7 @@ function getAnimated(
     void c.decoder.fromRgba(pixels.rgba.slice(), pixels.width, pixels.height).then(
       (image) => {
         a.pending.delete(frame);
-        if (c.entries.get(id) !== entry || a.frames[frame - 1] !== pixels) {
+        if (entry.anim !== a || a.frames[frame - 1] !== pixels) {
           // 捨てられたか、操作でこのコマが変わった（古い絵なので使わない）
           image.close?.();
         } else {
@@ -949,6 +995,7 @@ function getAnimated(
         // 作れない絵は描かない（同じ画素では作り直さない）。待っていたほかのコマの絵を作れるよう、描き直しを頼む
         a.pending.delete(frame);
         a.failed.set(pixels, (a.failed.get(pixels) ?? new Set()).add(frame));
+        if (entry.anim === a && stale(entry)) setPicture(c, id, entry, undefined);
         releaseHeld(c, a);
         c.onReady();
       },
@@ -970,7 +1017,7 @@ function trim(a: AnimState): void {
 /** 届いている操作を、まだ当てていないぶん順に当てる。 */
 async function pump(c: ImageCache, id: number, entry: Entry, a: AnimState): Promise<void> {
   a.busy = true;
-  const alive = () => c.entries.get(id) === entry;
+  const alive = () => entry.anim === a;
   try {
     if (a.frames.length === 0) {
       const info = c.source.imageInfo(id);

@@ -276,14 +276,15 @@ test("images: deleting the placement stops drawing it; deleting the image too fr
   t.dispose();
 });
 
-test("images: sending the same id again draws the new image", async () => {
+test("images: sending the same id again draws the new image, and the old one until the new one is decoded", async () => {
   const t = createTerminal({ cols: 10, rows: 4 });
   const { decoder, log, bitmaps } = fakeDecoder();
-  const { settle } = setup(t, decoder);
+  const { flush, settle } = setup(t, decoder);
   await write(t, apc("a=T,f=32,s=1,v=1,i=1,C=1", [1, 2, 3, 4]));
   await settle();
   await write(t, apc("a=T,f=32,s=1,v=1,i=1,C=1", [5, 6, 7, 8]));
-  assert.equal(draws(await settle()).length, 1);
+  assert.deepEqual(draws(flush()).map((c) => c[1]), [bitmaps[0]]);
+  assert.deepEqual(draws(await settle()).map((c) => c[1]), [bitmaps[1]]);
   assert.deepEqual(
     log.map((l) => l.bytes),
     [
@@ -292,6 +293,14 @@ test("images: sending the same id again draws the new image", async () => {
     ],
   );
   assert.equal(bitmaps[0].closed, true);
+  // 消してから同じ ID で送った画像は、別の画像。読み解き終えるまで何も描かない
+  await write(
+    t,
+    apc("a=d,d=I,i=1") + apc("a=T,f=32,s=1,v=1,i=1,C=1", [9, 9, 9, 9]),
+  );
+  assert.equal(draws(flush()).length, 0);
+  assert.equal(bitmaps[1].closed, true);
+  assert.deepEqual(draws(await settle()).map((c) => c[1]), [bitmaps[2]]);
   t.dispose();
 });
 

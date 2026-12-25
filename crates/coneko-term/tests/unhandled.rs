@@ -7,6 +7,7 @@
 //!
 //! - 要求ごとに、`EPERM`・中身の無い返事・`CANCELED`・返事無し、のどれになるか。
 //! - イベントを取り出すだけでは何も返さないこと（ホストが自分で答える・あとで答える場合に二重にしない）。
+//! - 予算つきの書き込みは要求ごとに戻るので、その場で答えれば、続く入力への自動の返事より先に並ぶこと。
 //! - 応答の順序（呼んだ順）、宛先（OSC 52 の場所と終わりの字）、quiet の指定に従うこと。
 
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -98,6 +99,40 @@ fn clipboard_reads_get_eperm_or_an_empty_reply_in_order() {
 }
 
 #[test]
+fn a_budgeted_write_returns_at_each_request_so_answers_keep_their_order() {
+    let input = b"\x1b[c\x1b]52;c;?\x07\x1b[5n\x1b]5113;ac=cancel;id=c\x07\x07\x1b]2;t\x07\x1b[c";
+    let canceled = format!("\x1b]5113;ac=status;id=c;st={}\x1b\\", st("CANCELED"));
+
+    let mut t = term();
+    let (mut rest, mut reads) = (&input[..], Vec::new());
+    while !rest.is_empty() {
+        let n = t.write_budgeted(rest, u64::MAX);
+        reads.push(n);
+        rest = &rest[n..];
+        for e in t.take_events() {
+            t.decline(&e);
+        }
+    }
+    // 要求（クリップボードの読み取りと、ファイル転送の取り消し）の終わりで戻る。BEL と題名では戻らない。
+    assert_eq!(reads, [12, 26, 10]);
+    assert_eq!(
+        out(&mut t),
+        format!("\x1b[?1;2c\x1b]52;c;\x07\x1b[0n{canceled}\x1b[?1;2c")
+    );
+
+    // `write` は全部を処理してから戻るので、答えは自動の返事の後ろに並ぶ。
+    let mut t = term();
+    t.write(input);
+    for e in t.take_events() {
+        t.decline(&e);
+    }
+    assert_eq!(
+        out(&mut t),
+        format!("\x1b[?1;2c\x1b[0n\x1b[?1;2c\x1b]52;c;\x07{canceled}")
+    );
+}
+
+#[test]
 fn drop_requests_get_eperm_and_dir_close_gets_nothing() {
     let mut t = term();
     dropped(&mut t);
@@ -154,8 +189,18 @@ fn drag_start_gets_eperm_and_the_drag_is_dropped() {
         .iter()
         .any(|e| matches!(e, Event::Dnd(d) if matches!(**d, DndEvent::DragStart(_)))));
     assert_eq!(reply, "\x1b]72;t=E;EPERM\x1b\\");
+    // 終わったドラッグの求めを断っても、次のドラッグは断らない。
+    assert!(t.drag_gesture(loc()));
+    t.write(b"\x1b]72;t=o:o=1;text/plain\x1b\\\x1b]72;t=P:x=-1\x1b\\");
+    out(&mut t);
+    for e in &events {
+        t.decline(e);
+    }
+    assert_eq!(out(&mut t), "");
+    assert!(t.drag_started(2));
+    out(&mut t);
     // ドラッグの状態は捨ててあるので、続きの答えは何も出さない。
-    assert!(!t.drag_started());
+    assert!(!t.drag_started(1));
     assert_eq!(out(&mut t), "");
 }
 

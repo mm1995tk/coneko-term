@@ -55,7 +55,7 @@ URL detection (reading the cells, trimming the tail, leaving out input lines) ru
 
 ## Mouse and selection
 
-`open()` binds the mouse for you. When the app asks for mouse reporting (modes 9, 1000, 1002, 1003 with the default, SGR 1006 or SGR-pixels 1016 encoding), presses, releases, motion and the wheel go out through `onData` (the wheel sends one report per line scrolled; a move of less than a line sends none and carries over to the next), the same way as xterm.js 6.0.0 (the default encoding drops positions beyond column or row 223; 1005 and 1015 are treated as the default encoding, as xterm.js does not support them).
+`open()` binds the mouse for you. When the app asks for mouse reporting (modes 9, 1000, 1002, 1003 with the default, SGR 1006 or SGR-pixels 1016 encoding), presses, releases, motion and the wheel go out through `onData` (the wheel sends one report per line scrolled; a move of less than a line sends none and carries over to the next), the same way as xterm.js 6.0.0 (positions outside the screen are clamped to its edge, in cells and in pixels; the default encoding drops positions beyond column or row 223; 1005 and 1015 are treated as the default encoding, as xterm.js does not support them).
 
 Unlike xterm.js, the trackpad's sideways motion goes out as the horizontal wheel (SGR 66 and 67, one report per cell width), and during one continuous motion the axis chosen by the first event is kept and the other axis is dropped until the events stop for 150ms (unless the other axis is clearly larger, more than twice the current one, in 3 events in a row: then the axis switches).
 
@@ -74,9 +74,9 @@ The ends of a dragged range fall between characters, by which half of a characte
 - Enter, Backspace, Tab, Shift+Tab, Esc, arrows (`CSI` or `SS3` by DECCKM), Home, End, PageUp, PageDown, Insert, Delete, F1 to F12, modifiers (`CSI 1;m X`), Ctrl+letter, Alt as an ESC prefix. Shift+PageUp and Shift+PageDown scroll the viewport.
 - Ctrl and Alt with a character key follow the character the key types on the current layout, not `keyCode`: Alt+# on a German layout is `ESC #`, Alt+ü is `ESC ü`, and Ctrl+ü sends nothing. Keys of non-Latin layouts use the US-layout key at the same position (Ctrl+с on a Russian layout is `^C`). Caps Lock and Num Lock are not reported as modifiers.
 - On macOS, Option types a character (`macOptionIsMeta: false`, as xterm.js); set `macOptionIsMeta: true` to send ESC-prefixed keys. Keys with Cmd are not sent (left to the app's shortcuts).
-- IME: nothing is sent while converting; the confirmed text is sent. The text being converted is shown at the cursor.
+- IME: nothing is sent while converting; the confirmed text is sent. The text being converted is shown at the cursor. When the focus leaves during a conversion, the text the browser confirms is sent.
 - `paste` events are handled; `term.paste(text)` does the same. Newlines become `\r`; with bracketed paste (2004) the text is wrapped in `ESC [200~` and `ESC [201~`, and those markers (also in the 8-bit form starting with U+009B) are removed from the text. The conversion runs in Rust (`Terminal::paste` of the crate), so a native application gets the same bytes. `term.input(data)` sends its data as is.
-- With focus reporting (1004), `CSI I` and `CSI O` are sent when the `textarea` gains and loses focus.
+- With focus reporting (1004), `CSI I` and `CSI O` are sent when the `textarea` gains and loses focus (`CSI O` after any text confirmed by losing it).
 - With the kitty keyboard protocol on (flags set by the app), keys go out as `CSI ... u` as the spec says. The element made by `open` also listens to `keyup` for flag 2: a release is sent only for a key whose press it sent, so the Enter that ends an IME conversion does not produce a stray release. While converting, nothing changes: no escape codes, and the confirmed text is sent as plain text. Where the key is on the layout (flag 4) comes from `KeyboardEvent.code`, assuming a US PC-101 base layout.
 - `attachCustomKeyEventHandler(fn)` sees key events first; return `false` to skip a key. `scrollOnUserInput` (default true) returns to the bottom when you type.
 

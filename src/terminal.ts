@@ -17,6 +17,7 @@ import {
   createKeyHandler,
   detectMacDesktop,
   detectPlatform,
+  forgetCommitted,
   nudgeTextarea,
   placeCompositionElements,
   type Composition,
@@ -134,6 +135,7 @@ import { readUrls, type UrlClick, type VisibleUrl } from "./terminal/urls.js";
 import {
   followScrollback,
   resizedViewport,
+  resolveScrollback,
   scrollTo,
   visibleOffset,
   wheelAxis,
@@ -166,9 +168,15 @@ export interface TerminalOptions {
   fontSize?: number;
   /** 行の高さ。字の高さに掛ける倍率（xterm.js と同じ）。既定は 1。 */
   lineHeight?: number;
-  /** カーソルを点滅させるか。`CSI Ps SP q` で変わる。既定は false。 */
+  /**
+   * カーソルを点滅させるか。既定は false。プログラムは `CSI Ps SP q` で変えられ、`CSI 0 SP q`・DECSTR・RIS と
+   * `reset()` でこの値に戻る。
+   */
   cursorBlink?: boolean;
-  /** スクロールバックの行数。既定は 1000。 */
+  /**
+   * スクロールバックの行数の上限。既定は 1000。0 なら残さない。`Infinity` などの大きな値なら、メモリの許すかぎり
+   * 残す。負の数や数でない値は既定に戻す。
+   */
   scrollback?: number;
   /**
    * スクロールバーの幅（CSS ピクセル）。既定は `SCROLLBAR_WIDTH`（14）。
@@ -352,7 +360,12 @@ export interface Terminal {
    */
   onClipboardRead(listener: (r: ClipboardReadRequest) => void): Disposable;
 
-  /** 書き込み（`onClipboardWrite`）に答える。`status` の既定は成功（`DONE`）。 */
+  /**
+   * 書き込み（`onClipboardWrite`）に答える。`status` の既定は成功（`DONE`）。
+   *
+   * クリップボードの頼みへの答えは、どれも 1 つの頼みに 1 度だけ送る。リセットの前の頼みと、答え終わった頼みには、
+   * 何も送らない。
+   */
   replyClipboardWrite(id: string, status?: ClipboardWriteStatus): void;
 
   /** 種類の一覧の頼み（`list` が真）に答える。`mimes` が空なら、データの無い OK と DONE だけを返す。 */
@@ -439,7 +452,8 @@ export interface Terminal {
 
   /**
    * ドラッグが窓の上を動いた。`mimes` はドラッグされているものの MIME の種類。MIME の一覧は、
-   * 最初の移動と変わったときだけ PTY へ付ける。受け付けていないとき・位置が負のときは何もせず、false を返す。
+   * 最初の移動と変わったときだけ PTY へ付ける。空白か制御文字を含む種類・255 字を超える種類・256 個を超えた分は、
+   * プログラムに伝えない。受け付けていないとき・位置が負のときは何もせず、false を返す。
    */
   dropMove(
     location: DndLocation,
@@ -451,7 +465,8 @@ export interface Terminal {
   dropLeave(): boolean;
 
   /**
-   * ドロップされた。`mimes` は落とされたものの MIME の種類で、空ではいけない。`fromThisWindow` は、
+   * ドロップされた。`mimes` は落とされたものの MIME の種類で、伝えない種類は `dropMove` と同じ。伝えるものが
+   * 1 つも無ければ何もせず、false を返す。データの頼みの番号は、この `mimes` の中のものになる。`fromThisWindow` は、
    * ドラッグがこの窓から始まったか（真なら、遠くの機械向けのファイルの読み取りを `EPERM` で断る）。
    */
   dropDrop(
@@ -491,32 +506,42 @@ export interface Terminal {
    */
   dragGesture(location: DndLocation): boolean;
 
-  /** `dragStart` に答える: OS のドラッグが始まった。 */
-  dragStarted(): boolean;
+  /**
+   * `dragStart` に答える: OS のドラッグが始まった。
+   *
+   * `drag` は、どのドラッグの知らせか（`dragStart` の `drag`）。ここから `requestDragEntry` までの、どの知らせにも
+   * 付けられる。終わったドラッグのものなら何もせず、false を返す。省くと、いまのドラッグの知らせになり、
+   * 遅れた知らせを次のドラッグのものと取り違えることがある。
+   */
+  dragStarted(drag?: number): boolean;
 
   /**
    * `dragStart` に失敗で答える、またはドラッグを止める。すでにユーザーが取り消していたら
    * `EPERM`、画像が大きすぎれば `EFBIG`。ドラッグの状態は捨てる。
    */
-  dragError(error: DndErrorName, description?: string): boolean;
+  dragError(
+    error: DndErrorName,
+    description?: string,
+    drag?: number,
+  ): boolean;
 
   /** ドラッグが受け入れられた。`index` は、相手が欲しがりそうな MIME の種類（0 始まり）。 */
-  dragAccepted(index: number): boolean;
+  dragAccepted(index: number, drag?: number): boolean;
 
   /** 相手が行いそうな操作が変わった。null は受け付けない。 */
-  dragAction(operation: DndOperation | null): boolean;
+  dragAction(operation: DndOperation | null, drag?: number): boolean;
 
   /** ドラッグが相手に落とされた。このあと `requestDragData` で、データを頼む。 */
-  dragDropped(): boolean;
+  dragDropped(drag?: number): boolean;
 
   /** ドラッグが終わった。`canceled` が真ならユーザーが取り消した。ドラッグの状態は捨てる。 */
-  dragFinished(canceled?: boolean): boolean;
+  dragFinished(canceled?: boolean, drag?: number): boolean;
 
   /** MIME の種類 `index`（0 始まり）のデータをプログラムに頼む。答えは `dragData` か `dragDataError`。 */
-  requestDragData(index: number): boolean;
+  requestDragData(index: number, drag?: number): boolean;
 
   /** 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目を頼む。答えは `dragEntry`。 */
-  requestDragEntry(index: number): boolean;
+  requestDragEntry(index: number, drag?: number): boolean;
 
   /**
    * OSC の番号 `ident` のハンドラーを登録する（xterm.js の `parser.registerOscHandler` に当たる）。
@@ -974,17 +999,20 @@ export function createTerminal(options: TerminalOptions = {}): Terminal {
           location.pixelY,
         ),
       ),
-    dragStarted: () => ask(s, (c) => c.drag_started()),
-    dragError: (error, description = "") =>
-      ask(s, (c) => c.drag_error(error, description)),
-    dragAccepted: (index) => ask(s, (c) => c.drag_accepted(index)),
-    dragAction: (operation) =>
-      ask(s, (c) => c.drag_action(operationCode(operation))),
-    dragDropped: () => ask(s, (c) => c.drag_dropped()),
-    dragFinished: (canceled = false) =>
-      ask(s, (c) => c.drag_finished(canceled)),
-    requestDragData: (index) => ask(s, (c) => c.drag_data_request(index)),
-    requestDragEntry: (index) => ask(s, (c) => c.drag_entry_request(index)),
+    dragStarted: (drag) => ask(s, (c) => c.drag_started(drag)),
+    dragError: (error, description = "", drag) =>
+      ask(s, (c) => c.drag_error(error, description, drag)),
+    dragAccepted: (index, drag) =>
+      ask(s, (c) => c.drag_accepted(index, drag)),
+    dragAction: (operation, drag) =>
+      ask(s, (c) => c.drag_action(operationCode(operation), drag)),
+    dragDropped: (drag) => ask(s, (c) => c.drag_dropped(drag)),
+    dragFinished: (canceled = false, drag) =>
+      ask(s, (c) => c.drag_finished(canceled, drag)),
+    requestDragData: (index, drag) =>
+      ask(s, (c) => c.drag_data_request(index, drag)),
+    requestDragEntry: (index, drag) =>
+      ask(s, (c) => c.drag_entry_request(index, drag)),
     registerOscHandler: (ident, handler) =>
       registerOscHandler(s, ident, handler),
     reset: () => reset(s),
@@ -1050,7 +1078,7 @@ function createState(options: TerminalOptions): TerminalState {
   const urlUnderline = options.underlineUrls ?? true;
   const cols = Math.max(1, options.cols ?? 80);
   const rows = Math.max(1, options.rows ?? 24);
-  const wasm = new WasmTerminal(rows, cols, options.scrollback ?? 1000);
+  const wasm = new WasmTerminal(rows, cols, resolveScrollback(options.scrollback));
   wasm.set_cursor_blink(options.cursorBlink ?? false);
   const colors = themeColors(wasm, options.theme ?? {});
   const selection = new WasmSelection();
@@ -1208,7 +1236,8 @@ async function pump(s: TerminalState): Promise<void> {
       const job = s.queue[0];
       // コアを、仕事量の予算ごとに区切って呼ぶ。データを書き終えるか、時間を使い切るまで続ける。
       // 読み終えたシーケンスが書く字が残っている間（`write_pending`）は、データを渡し終えていても
-      // 書き終えていない
+      // 書き終えていない。イベントが出たら、続きを書く前に聞き手に渡す（要求への答えが、続くデータへの自動の
+      // 返事より先に並ぶ）
       let finished: boolean;
       do {
         const end = Math.min(job.offset + WORK_BUDGET, job.bytes.length);
@@ -1217,7 +1246,11 @@ async function pump(s: TerminalState): Promise<void> {
           WORK_BUDGET,
         );
         finished = job.offset >= job.bytes.length && !core(s).write_pending();
-      } while (!finished && performance.now() - sliceStart < SLICE_MS);
+      } while (
+        !finished &&
+        !core(s).has_event() &&
+        performance.now() - sliceStart < SLICE_MS
+      );
       syncViewport(s);
       syncSelection(s);
       afterChange(s);
@@ -1374,7 +1407,7 @@ function paste(s: TerminalState, text: string): void {
     if (s.disposed) return;
     flush(s);
   }
-  if (s.textarea) s.textarea.value = "";
+  if (s.composition) forgetCommitted(s.composition);
 }
 
 function programStatus(s: TerminalState): ProgramStatus[] {
@@ -1648,7 +1681,9 @@ function setupInput(s: TerminalState, doc: Document, el: HTMLElement): void {
         flush(s);
       },
       paste: (text) => paste(s, text),
-      setFocused: (focused) => setFocused(s, focused),
+      setFocused: (focused) => {
+        if (!s.disposed) setFocused(s, focused);
+      },
     }),
   );
 }
@@ -1953,6 +1988,18 @@ function handleMouse(s: TerminalState, ev: MouseInput): boolean {
   }
 }
 
+/** 報告に使う `[x, y]`（CSS ピクセル）。まだ描いていなければ、画面の大きさは分からない。 */
+function pixelsOf(
+  s: TerminalState,
+  ev: { x?: number; y?: number },
+): [number, number] {
+  const cell = s.renderer?.cellSize();
+  return [
+    pixelOf(ev.x, cell ? cols(s) * cell.width : Infinity),
+    pixelOf(ev.y, cell ? rows(s) * cell.height : Infinity),
+  ];
+}
+
 function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
   const col = clampCell(ev.col, cols(s));
   const row = clampCell(ev.row, rows(s));
@@ -1964,8 +2011,7 @@ function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
       action,
       col,
       row,
-      pixelOf(ev.x),
-      pixelOf(ev.y),
+      ...pixelsOf(s, ev),
       modifierBits(shift, ev),
     );
   const flushReport = (sent: boolean) => {
@@ -2116,8 +2162,7 @@ function handleWheel(s: TerminalState, ev: WheelInput): boolean {
     n,
     col,
     row,
-    pixelOf(ev.x),
-    pixelOf(ev.y),
+    ...pixelsOf(s, ev),
     mods,
   );
   flush(s);

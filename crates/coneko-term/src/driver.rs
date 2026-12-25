@@ -69,7 +69,7 @@
 //!     仕事量を足し、OSC なら呼ぶ側への転送を確かめ、自動の返事は返答の残り枠を通す。
 //!   - `state.rs`: 入出力の係の状態（`State`）の定義・初期化・リセット（RIS）。端末の状態（`crate::terminal::State`）を
 //!     1 つの項目に持ち、その横に入出力の項目と、プロトコルのやり取りの途中を持つ（マウスの報告の記録だけは
-//!     [`Terminal`] が持つ）。端末そのものへの命令（BEL・RIS）の型と読み取りは `crate::protocols::device` にある。
+//!     [`Terminal`] が持つ）。端末そのものへの命令（BEL・RIS・DECSTR）の型と読み取りは `crate::protocols::device` にある。
 //!   - `outbox.rs`: PTY への返事とイベントの出口、返事の予算、出口と仕事量をいっしょに借りる `Sink`、機能の出力を
 //!     イベントにして出口に入れること。`pending.rs`: 書きかけ（REP・OSC 66 の字、行送り、捨てる scrollback の片付け、OSC 5522 の書き込みの組み立て）の持ち越し。
 //! - 入出力の係の中だけの機能:
@@ -218,6 +218,10 @@ impl Terminal {
     ///
     /// 渡した分を全部処理してから戻る。[`Terminal::write_budgeted`] が残した書きかけ
     /// （[`Terminal::write_pending`]）があれば、先にそれを書き切る。
+    ///
+    /// 呼ぶ側が答える要求（通知の問い合わせ・クリップボードの読み取りなど）のあとに来た問い合わせ（DA1 など）にも、
+    /// 戻る前に自動の返事をするので、呼ぶ側の答えはその後ろに並ぶ。要求の順に答えるには
+    /// [`Terminal::write_budgeted`] を使う。
     pub fn write(&mut self, bytes: &[u8]) {
         self.run(bytes, None);
     }
@@ -237,6 +241,11 @@ impl Terminal {
     /// OSC 5522 の書き込みの終わりの組み立て（溜めたデータを 1 つにまとめる・別名へ写す）も、同じように残りとして持つ。次の `write_budgeted`（空のバイト列でもよい）か `write` が、新しいバイトを読む前に
     /// 続きを書く。「返った数が `bytes.len()` で、`write_pending` が偽」が、渡した分の終わり。
     ///
+    /// 呼ぶ側が答える要求のイベント（クリップボードの読み書き、通知の `p=?`・`p=alive`、ドロップのデータの頼み、
+    /// ドラッグを始める求め、ファイル転送の命令、[`Terminal::register_osc`] で拾った OSC）が溜まったときは、`budget` が
+    /// 残っていても、そのシーケンスまでで戻る。呼び出しのたびに [`Terminal::take_events`] で取り出して、その場で
+    /// 答えれば（または [`Terminal::decline`] すれば）、答えは、続く入力への自動の返事より先に並ぶ。
+    ///
     /// どう区切っても、結果は [`Terminal::write`] で 1 回で書いたときと同じ。
     pub fn write_budgeted(&mut self, bytes: &[u8], budget: u64) -> usize {
         self.run(bytes, Some(budget))
@@ -254,10 +263,12 @@ impl Terminal {
     /// `budget` が `None` なら、全部を処理し終えるまで戻らない。
     ///
     /// 1 歩は「持ち越し（[`pending::Pending`]）を 1 歩進める」か、持ち越しが無ければ「入力を 1 バイト
-    /// 読む」。予算は 1 歩のあとに見るので、`budget` が 0 でも 1 歩は進む。
+    /// 読む」。予算は 1 歩のあとに見るので、`budget` が 0 でも 1 歩は進む。`budget` があるときは、呼ぶ側が答える
+    /// 要求をその 1 歩が出したかも見る（出したら、続きを読む前に答えられるように戻る）。
     fn run(&mut self, bytes: &[u8], budget: Option<u64>) -> usize {
         self.state.work.start();
         let mut read = 0;
+        let mut events = self.state.outbox.events_after(0).len();
         loop {
             if !self.state.resume_step() {
                 let Some(&b) = bytes.get(read) else {
@@ -270,6 +281,11 @@ impl Terminal {
             if self.state.work.reached(budget) {
                 break;
             }
+            let queued = self.state.outbox.events_after(events);
+            if budget.is_some() && queued.iter().any(Event::awaits_answer) {
+                break;
+            }
+            events += queued.len();
         }
         read
     }
@@ -519,6 +535,10 @@ impl Terminal {
     /// クリップボードへの書き込み（[`Event::ClipboardWrite`]）に答える。成功なら `Ok(())`
     /// （`status=DONE`）、書き込みを許さない・できないときはそのエラー。OSC 52 の書き込み（`id` が
     /// `osc52:` で始まるもの）には返事が無いので、何も送らない。
+    ///
+    /// クリップボードの頼みへの答えは、どれも 1 つの頼みに 1 度だけ送る。リセット（RIS を含む）の前の頼みと、
+    /// 答え終わった頼みには、何も送らない。答えは 64 個まで待ち、超えたら、書き込みは古いものの答えを送らず、
+    /// 読み取りはイベントにせずに `EBUSY` を返す（OSC 52 の読み取りは、古いものの答えを送らない）。
     pub fn clipboard_write_reply(&mut self, id: &str, result: Result<(), ClipboardWriteError>) {
         self.input(Input::Clipboard(clipboard::Answer::Write { id, result }));
     }
@@ -565,8 +585,10 @@ impl Terminal {
     }
 
     /// ドラッグが窓の上を動いた。`mimes` はドラッグされているものの MIME の種類、`allowed` は
-    /// 許す操作。MIME の一覧は、最初の移動と変わったときだけ PTY へ付ける。受け付けていないとき・
-    /// 位置が負のときは何もせず、偽を返す。
+    /// 許す操作。MIME の一覧は、最初の移動と、変わったときと、プログラムが受け付け直した
+    /// あとだけ PTY へ付ける。空白か制御文字を含む種類・
+    /// 255 字を超える種類・256 個を超えた分は、プログラムに伝えない。受け付けていないとき・位置が負のときは
+    /// 何もせず、偽を返す。
     pub fn drop_move(
         &mut self,
         location: DndLocation,
@@ -587,7 +609,8 @@ impl Terminal {
         self.input(Input::Dnd(dnd::Answer::DropLeave)).sent()
     }
 
-    /// ドロップされた（`t=M`）。`mimes` は落とされたものの MIME の種類で、空ではいけない。
+    /// ドロップされた（`t=M`）。`mimes` は落とされたものの MIME の種類で、伝えない種類は [`Terminal::drop_move`] と
+    /// 同じ。伝えるものが 1 つも無ければ何もせず、偽を返す。データの頼みの番号は、この `mimes` の中のものになる。
     /// `from_this_window` は、ドラッグがこの窓から始まったか（真なら、遠くの機械向けの
     /// ファイルの読み取りを `EPERM` で断る。仕様）。
     pub fn drop_drop(
@@ -608,7 +631,8 @@ impl Terminal {
 
     /// [`DndEvent::DropRequest`] に、データで答える。`request` は、受け取ったものをそのまま渡す。
     /// 終わったドロップの頼みと、答え終わった頼みには、何も送らない。データは全部を一度に渡す
-    /// （4096 バイトのパケットに分けて、終わりの空のパケットまで出す）。
+    /// （4096 バイトのパケットに分けて、終わりの空のパケットまで出す）。ディレクトリの handle に使えない値
+    /// （[`DropForm::is_reserved_handle`]）なら、`EIO` で答える。
     pub fn drop_data_reply(&mut self, request: &DropRequest, form: DropForm, data: &[u8]) {
         self.input(Input::Dnd(dnd::Answer::DropData {
             request,
@@ -644,53 +668,62 @@ impl Terminal {
             .sent()
     }
 
+    /// いまのドラッグの番号（[`DragOffer::drag`](dnd::DragOffer::drag)）。身振りのあとの申し出を受けてから、ドラッグが終わるまで。
+    /// ほかのときは `None`。
+    ///
+    /// 答えと進み具合の知らせ（`drag_started` から `drag_entry_request` まで）は、どれも、どのドラッグのものかを
+    /// `drag` に受け取る。[`DndEvent::DragStart`] で受け取った番号を渡すこと。いまのドラッグの番号でなければ、
+    /// 何もせず、偽を返す（終わったドラッグへの遅れた知らせを、次のドラッグに当てないため）。
+    pub fn current_drag(&self) -> Option<u32> {
+        self.state.dnd.current_drag()
+    }
+
     /// [`DndEvent::DragStart`] に答える: OS のドラッグが始まった（`t=E ; OK`）。
-    pub fn drag_started(&mut self) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragStarted)).sent()
+    pub fn drag_started(&mut self, drag: u32) -> bool {
+        self.drag_report(drag, dnd::DragReport::Started)
     }
 
     /// [`DndEvent::DragStart`] に失敗で答える、またはドラッグを止める（`t=E`）。すでにユーザーが
     /// 取り消していたら `Eperm`、画像が大きすぎれば `Efbig`。ドラッグの状態は捨てる。
-    pub fn drag_error(&mut self, error: DndError, description: &str) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragError { error, description }))
-            .sent()
+    pub fn drag_error(&mut self, drag: u32, error: DndError, description: &str) -> bool {
+        self.drag_report(drag, dnd::DragReport::Error { error, description })
     }
 
     /// ドラッグが受け入れられた（`t=e:x=1`）。`index` は、相手が欲しがりそうな MIME の種類（0 始まり）。
-    pub fn drag_accepted(&mut self, index: u32) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragAccepted(index)))
-            .sent()
+    pub fn drag_accepted(&mut self, drag: u32, index: u32) -> bool {
+        self.drag_report(drag, dnd::DragReport::Accepted(index))
     }
 
     /// 相手が行いそうな操作が変わった（`t=e:x=2`）。`None` は受け付けない。
-    pub fn drag_action(&mut self, operation: Option<DndOperation>) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragAction(operation)))
-            .sent()
+    pub fn drag_action(&mut self, drag: u32, operation: Option<DndOperation>) -> bool {
+        self.drag_report(drag, dnd::DragReport::Action(operation))
     }
 
     /// ドラッグが相手に落とされた（`t=e:x=3`）。このあと [`DndEvent::DragData`] の頼みが来る。
-    pub fn drag_dropped(&mut self) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragDropped)).sent()
+    pub fn drag_dropped(&mut self, drag: u32) -> bool {
+        self.drag_report(drag, dnd::DragReport::Dropped)
     }
 
     /// ドラッグが終わった（`t=e:x=4`）。`canceled` が真ならユーザーが取り消した。
     /// ドラッグの状態は捨てる。
-    pub fn drag_finished(&mut self, canceled: bool) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragFinished(canceled)))
-            .sent()
+    pub fn drag_finished(&mut self, drag: u32, canceled: bool) -> bool {
+        self.drag_report(drag, dnd::DragReport::Finished(canceled))
     }
 
     /// MIME の種類 `index`（0 始まり）のデータをプログラムに頼む（`t=e:x=5`）。答えは
     /// [`DndEvent::DragData`] か [`DndEvent::DragDataError`]。
-    pub fn drag_data_request(&mut self, index: u32) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragDataRequest(index)))
-            .sent()
+    pub fn drag_data_request(&mut self, drag: u32, index: u32) -> bool {
+        self.drag_report(drag, dnd::DragReport::DataRequest(index))
     }
 
     /// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目をプログラムに
     /// 頼む（`t=k`）。答えは [`DndEvent::DragEntry`]。
-    pub fn drag_entry_request(&mut self, index: u32) -> bool {
-        self.input(Input::Dnd(dnd::Answer::DragEntryRequest(index)))
+    pub fn drag_entry_request(&mut self, drag: u32, index: u32) -> bool {
+        self.drag_report(drag, dnd::DragReport::EntryRequest(index))
+    }
+
+    fn drag_report(&mut self, drag: u32, report: dnd::DragReport<'_>) -> bool {
+        self.input(Input::Dnd(dnd::Answer::Drag { drag, report }))
             .sent()
     }
 }
@@ -702,6 +735,9 @@ impl Terminal {
     /// 許す（`status=OK`）。`file_id` が `Some` なら、そのファイル（ディレクトリ）の受け付け。
     /// `size` は書き終えたバイト数（`end_data` のあと）、`name` は受け取りの一覧の終わりに付ける
     /// ホームディレクトリ。`q` に従って、省くことがある。
+    ///
+    /// `file_transfer_*` のどれも、開いていないセッション（始まっていない・RIS か [`Terminal::reset`] の前の・
+    /// 取り消しに答え終わった `id`）には何も送らない。`finish` のあとの答えは送る。
     pub fn file_transfer_ok(
         &mut self,
         id: &str,
@@ -779,7 +815,7 @@ impl Terminal {
 impl Terminal {
     /// ホストが処理しないと決めたイベントに、既定の応答を返す（[`Event::unhandled_reply`]）。
     /// 答えを待たないイベントには何もしない。ホストが自分で答えたイベントには呼ばないこと
-    /// （呼ぶと二重に答える）。
+    /// （二重に答えるか、同じ `id` の別の頼みに答えることになる）。
     pub fn decline(&mut self, event: &Event) {
         self.input(Input::Decline(event));
     }

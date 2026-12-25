@@ -54,12 +54,22 @@ pub struct Move<'a> {
 /// DECSCUSR 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Style<'a> {
-    /// 解釈した形。定義に無い値（7 以上など）なら `None`（端末は何もしない）。
-    pub appearance: Option<Appearance>,
+    /// 選ぶもの。定義に無い値（7 以上など）なら `None`（端末は何もしない）。
+    pub choice: Option<StyleChoice>,
     /// 元のパラメーター。省略と明示の `0`、余分なパラメーターなどの書き方の違いを、構文に戻せるように残す。
     ///
-    /// 値の解釈は [`Style::appearance`] で済んでいるので、端末は読み直さない。
+    /// 値の解釈は [`Style::choice`] で済んでいるので、端末は読み直さない。
     pub params: &'a Params,
+}
+
+/// DECSCUSR が選ぶもの。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StyleChoice {
+    /// 0（と省略）。端末の既定の形と点滅。どう点滅するかは、呼ぶ側が決めた既定に従う
+    /// （[`Screen::set_default_cursor_blinking`]）。
+    Default,
+    /// 1〜6。名指しした形と点滅。
+    Named(Appearance),
 }
 
 /// カーソルの形と点滅。
@@ -170,7 +180,7 @@ pub(crate) fn from_csi<'a>(
 fn other_csi<'a>(params: &'a Params, key: CsiKey) -> Option<Command<'a>> {
     if dec::ControlSequence::from_key(key) == Some(dec::ControlSequence::Decscusr) {
         return Some(Command::Style(Style {
-            appearance: appearance(first_param(params)),
+            choice: style_choice(first_param(params)),
             params,
         }));
     }
@@ -181,13 +191,12 @@ fn other_csi<'a>(params: &'a Params, key: CsiKey) -> Option<Command<'a>> {
     }
 }
 
-/// DECSCUSR のパラメーターに当たる形。定義に無い値なら `None`。
-fn appearance(n: u32) -> Option<Appearance> {
+/// DECSCUSR のパラメーターが選ぶもの。定義に無い値なら `None`。
+fn style_choice(n: u32) -> Option<StyleChoice> {
     let (shape, blinking) = if let Ok(style) = dec::CursorStyle::try_from(n) {
         match style {
-            dec::CursorStyle::Default | dec::CursorStyle::BlinkingBlock => {
-                (CursorShape::Block, true)
-            }
+            dec::CursorStyle::Default => return Some(StyleChoice::Default),
+            dec::CursorStyle::BlinkingBlock => (CursorShape::Block, true),
             dec::CursorStyle::SteadyBlock => (CursorShape::Block, false),
             dec::CursorStyle::BlinkingUnderline => (CursorShape::Underline, true),
             dec::CursorStyle::SteadyUnderline => (CursorShape::Underline, false),
@@ -198,7 +207,7 @@ fn appearance(n: u32) -> Option<Appearance> {
             xterm::CursorStyle::SteadyBar => (CursorShape::Bar, false),
         }
     };
-    Some(Appearance { shape, blinking })
+    Some(StyleChoice::Named(Appearance { shape, blinking }))
 }
 
 /// C0 の制御をカーソルの命令にする（BS・HT・CR）。ほかの制御なら `None`。
@@ -250,6 +259,11 @@ pub(crate) fn write_save_cursor(out: &mut Vec<u8>) {
     out.extend_from_slice(&[u8::from(C0::Esc), u8::from(EscFinal::Decsc)]);
 }
 
+/// DECRC（`ESC 8`）。
+pub(crate) fn write_restore_cursor(out: &mut Vec<u8>) {
+    out.extend_from_slice(&[u8::from(C0::Esc), u8::from(EscFinal::Decrc)]);
+}
+
 /// DECSCUSR（`CSI n SP q`、1〜6）。
 pub(crate) fn write_cursor_style(out: &mut Vec<u8>, appearance: Appearance) {
     let n = match (appearance.shape, appearance.blinking) {
@@ -278,7 +292,7 @@ pub(super) fn apply(screen: &mut Screen, modes: Modes, command: Command<'_>) -> 
             return Some(Output::CursorRestored);
         }
         Command::Move(m) => screen.move_cursor(screen_motion(m.motion), modes.origin),
-        Command::Style(style) => set_cursor_style(screen, style.appearance),
+        Command::Style(style) => set_cursor_style(screen, style.choice),
         Command::Backspace => screen.step_back(modes.reverse_wraparound),
         Command::Tab => screen.tab(),
         Command::CarriageReturn => screen.carriage_return(),
@@ -314,12 +328,15 @@ fn screen_motion(motion: Motion) -> screen::Motion {
     }
 }
 
-fn set_cursor_style(screen: &mut Screen, appearance: Option<Appearance>) {
-    let Some(appearance) = appearance else {
-        return;
-    };
-    screen.cursor_shape = appearance.shape;
-    screen.cursor_blinking = appearance.blinking;
+fn set_cursor_style(screen: &mut Screen, choice: Option<StyleChoice>) {
+    match choice {
+        None => {}
+        Some(StyleChoice::Default) => screen.reset_cursor_style(),
+        Some(StyleChoice::Named(Appearance { shape, blinking })) => {
+            screen.cursor_shape = shape;
+            screen.cursor_blinking = blinking;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -535,20 +552,18 @@ mod tests {
     #[test]
     fn cursor_style_values() {
         use CursorShape::{Bar, Block, Underline};
-        let check = |groups: &[&[u32]], expected: Option<(CursorShape, bool)>| {
+        let named = |shape, blinking| Some(StyleChoice::Named(Appearance { shape, blinking }));
+        let check = |groups: &[&[u32]], expected: Option<StyleChoice>| {
             let params = Params::from_groups(groups);
             let Some(Command::Style(style)) = from_csi(&params, b" ", None, b'q') else {
                 panic!("{groups:?}")
             };
-            assert_eq!(
-                style.appearance,
-                expected.map(|(shape, blinking)| Appearance { shape, blinking })
-            );
+            assert_eq!(style.choice, expected);
             assert_eq!(style.params, &params);
         };
-        check(&[], Some((Block, true)));
+        check(&[], Some(StyleChoice::Default));
+        check(&[&[0]], Some(StyleChoice::Default));
         for (n, shape, blink) in [
-            (0, Block, true),
             (1, Block, true),
             (2, Block, false),
             (3, Underline, true),
@@ -556,14 +571,14 @@ mod tests {
             (5, Bar, true),
             (6, Bar, false),
         ] {
-            check(&[&[n]], Some((shape, blink)));
+            check(&[&[n]], named(shape, blink));
         }
         for n in [7, 99, u32::MAX] {
             check(&[&[n]], None);
         }
-        check(&[&[2], &[9]], Some((Block, false)));
-        check(&[&[3, 1]], Some((Underline, true)));
-        check(&[&[0], &[2]], Some((Block, true)));
+        check(&[&[2], &[9]], named(Block, false));
+        check(&[&[3, 1]], named(Underline, true));
+        check(&[&[0], &[2]], Some(StyleChoice::Default));
     }
 
     /// CSI と ESC のカーソル保存・復元を区別する。
@@ -595,14 +610,14 @@ mod tests {
     #[test]
     fn style_keeps_its_parameters() {
         let got = read_csi(b"\x1b[3 q", |p, i, m, a| match from_csi(p, i, m, a) {
-            Some(Command::Style(s)) => (s.appearance, s.params.to_groups()),
+            Some(Command::Style(s)) => (s.choice, s.params.to_groups()),
             other => panic!("{other:?}"),
         });
         let underline = Appearance {
             shape: CursorShape::Underline,
             blinking: true,
         };
-        assert_eq!(got, [(Some(underline), vec![vec![3]])]);
+        assert_eq!(got, [(Some(StyleChoice::Named(underline)), vec![vec![3]])]);
     }
 
     /// カーソル保存の書き出しを読み戻す。
@@ -650,10 +665,10 @@ mod tests {
             let b = bytes(|o| write_cursor_style(o, appearance));
             assert_eq!(b, want);
             let read = read_csi(&b, |p, i, m, a| match from_csi(p, i, m, a) {
-                Some(Command::Style(style)) => style.appearance,
+                Some(Command::Style(style)) => style.choice,
                 other => panic!("想定外の命令: {other:?}"),
             });
-            assert_eq!(read, [Some(appearance)]);
+            assert_eq!(read, [Some(StyleChoice::Named(appearance))]);
         }
     }
 }

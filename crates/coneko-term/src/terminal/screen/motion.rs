@@ -4,7 +4,8 @@
 //! 移動先を決める計算（[`destination`]・[`backspace_destination`]・[`restrict_to_region`]）は、画面の大きさ・
 //! スクロール範囲・原点モード・今のカーソルの位置だけを見る純粋な関数で、画面を借りない。メソッドは、決まった
 //! 移動先を画面に書くだけ。タブ位置への移動は、タブ位置を持つ画面がする。
-//! 折り返し待ちは、移動先へ動かすと必ず解ける（[`Screen::set_cursor`]・[`Screen::carriage_return`]）。
+//! 折り返し待ちは、移動先へ動かすと解ける（[`Screen::set_cursor`]・[`Screen::carriage_return`]）。解けないのは、
+//! 右端からは動かない、次のタブ位置への移動だけ（[`Screen::tab`]）。
 //!
 //! 命令の書き方（パラメーターの省略値・1 から数える位置）は知らない。数は 1 以上、位置は 0 から数えて受け取る。
 //! CR・BS・カーソルの移動は熱い経路なので、どれも呼ぶ所に展開させる。
@@ -174,7 +175,7 @@ fn restrict_to_region(y: usize, limits: Limits) -> usize {
 
 impl Screen {
     /// カーソルを動かす。`origin` は原点モード（行の位置をスクロール範囲の上端から数え、範囲の中に収める）。
-    /// 折り返し待ちは解ける。
+    /// 折り返し待ちは解ける（次のタブ位置への移動だけは、解かない）。
     #[inline]
     pub(crate) fn move_cursor(&mut self, motion: Motion, origin: bool) {
         let c = self.cursor();

@@ -6,6 +6,7 @@
 //!
 //! 書き込みは、`type=write` で始まり、MIME の種類ごとの `type=wdata` と別名の `type=walias` を溜め、
 //! 終わりの `type=wdata` で 1 つの [`ClipboardWrite`] にする。組み立て中の書き込みは同時に 1 つ。
+//! イベントにした書き込みと読み取りは、呼ぶ側が答えるまで `id` を覚えておく。
 //! 不正・大きすぎる書き込みへの返事と、次の `type=write` までの読み捨ては、共通側（[`super`]）の
 //! 説明を参照。
 
@@ -20,7 +21,7 @@ use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 
 use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
-    ClipboardWriteError, Output, Reply, MAX_WRITE_BYTES,
+    ClipboardWriteError, Output, Reply, MAX_WAITING, MAX_WRITE_BYTES,
 };
 use crate::support::base64::{self, Base64Decoder, Padding};
 use crate::support::blocks::{Blocks, Joining};
@@ -32,6 +33,8 @@ pub use terminal_control_functions::kitty::clipboard::Type;
 
 /// 1 つの書き込みの MIME の種類の数の上限（別名を広げたあとの数）。
 pub(super) const MAX_ITEMS: usize = 256;
+/// 組み立て中の書き込みが持つ大きさの上限（バイト）。データの上限に、`id` と MIME の種類・別名の名前の分を足したもの。
+const MAX_PENDING_BYTES: usize = MAX_WRITE_BYTES + 1024 * 1024;
 /// 1 つの読み取りの頼みに書ける MIME の種類の数の上限。超えた頼みは捨てる。
 pub(super) const MAX_READ_MIMES: usize = 256;
 
@@ -131,11 +134,21 @@ impl<'a> MimeTypes<'a> {
     }
 }
 
-/// OSC 5522 の状態: 組み立て中の書き込み（同時に 1 つ）。エラーのあとは空にして、次の `type=write`
-/// まで書き込みのパケットを読み捨てる。
+/// OSC 5522 の状態: 組み立て中の書き込み（同時に 1 つ）と、呼ぶ側の答えを待つもの。エラーのあとは
+/// 組み立て中の書き込みを空にして、次の `type=write` まで書き込みのパケットを読み捨てる。
 #[derive(Debug, Default)]
 pub(super) struct Osc5522 {
     pending: Option<Pending>,
+    /// 答えを待つ書き込みの `id`（古い順）。
+    writes: Vec<String>,
+    /// 答えを待つ読み取りの `id`（古い順）。種類の一覧の頼みも、データの頼みも入る。
+    reads: Vec<String>,
+}
+
+/// 答えを待つ `id` を 1 つ外す。無ければ偽。
+fn take(waiting: &mut Vec<String>, id: &str) -> bool {
+    let found = waiting.iter().position(|w| w == id);
+    found.map(|i| waiting.remove(i)).is_some()
 }
 
 /// 組み立て中の書き込み。
@@ -148,7 +161,10 @@ struct Pending {
     /// `items` の番号を、MIME の種類の順に並べたもの（二分探索で探す）。
     order: Vec<usize>,
     aliases: Vec<(String, Vec<String>)>,
+    /// 溜めている base64 の長さの合計。
     total: usize,
+    /// 溜めている名前（MIME の種類と別名）の長さの合計。
+    names: usize,
 }
 
 /// 並べた番号 `order` の中で、MIME の種類 `mime` を探す。比べるのは `order` の数の対数の回数まで。
@@ -170,9 +186,19 @@ fn find_work(name: &str, items: usize) -> usize {
 }
 
 impl Osc5522 {
-    /// 組み立て中の書き込みを捨てる。
+    /// 組み立て中の書き込みと、答えを待つものを捨てる。
     pub(super) fn clear(&mut self) {
-        self.pending = None;
+        *self = Osc5522::default();
+    }
+
+    /// `id` の書き込みが答えを待っていれば、待つのをやめて真を返す。
+    pub(super) fn take_write(&mut self, id: &str) -> bool {
+        take(&mut self.writes, id)
+    }
+
+    /// `id` の読み取りが答えを待っていれば、待つのをやめて真を返す。
+    pub(super) fn take_read(&mut self, id: &str) -> bool {
+        take(&mut self.reads, id)
     }
 
     /// パケットを 1 つ処理する。
@@ -181,7 +207,7 @@ impl Osc5522 {
             Type::Write => self.start_write(p),
             Type::WriteData => self.wdata(p),
             Type::WriteAlias => self.walias(p),
-            Type::Read => read(p),
+            Type::Read => self.read(p),
         }
     }
 
@@ -199,6 +225,7 @@ impl Osc5522 {
             order: Vec::new(),
             aliases: Vec::new(),
             total: 0,
+            names: 0,
         });
         None
     }
@@ -214,24 +241,23 @@ impl Osc5522 {
             if !packet.payload.is_empty() {
                 return Some(error(&p.id, ClipboardWriteError::Einval));
             }
-            return Some(p.finish());
+            return Some(self.wait_for_answer(p.finish()));
         };
         let Some(mime) = decode_mime(mime) else {
             return Some(error(&p.id, ClipboardWriteError::Einval));
         };
-        // 大きさは、戻したあとの大きさを、つなげた base64 の長さから見積もる。
-        p.total += packet.payload.len();
-        if p.total / 4 * 3 > MAX_WRITE_BYTES {
-            return Some(error(&p.id, ClipboardWriteError::Efbig));
-        }
         let items = &p.items;
         let at = find(&p.order, |i| items[i].0.as_str(), &mime);
+        p.total += packet.payload.len();
+        if at.is_err() {
+            p.names += mime.len();
+        }
+        if p.too_big() || (at.is_err() && p.items.len() >= MAX_ITEMS) {
+            return Some(error(&p.id, ClipboardWriteError::Efbig));
+        }
         let i = match at {
             Ok(i) => i,
             Err(pos) => {
-                if p.items.len() >= MAX_ITEMS {
-                    return Some(error(&p.id, ClipboardWriteError::Efbig));
-                }
                 p.order.insert(pos, p.items.len());
                 p.items
                     .push((mime, Base64Decoder::with_padding(Padding::Required)));
@@ -258,19 +284,83 @@ impl Osc5522 {
         let (Some(target), Some(names)) = (packet.mime.and_then(decode_mime), names) else {
             return Some(error(&p.id, ClipboardWriteError::Einval));
         };
-        if p.aliases.len() >= MAX_ITEMS || names.len() > MAX_ITEMS {
+        p.names += target.len() + names.iter().map(String::len).sum::<usize>();
+        if p.too_big() || p.aliases.len() >= MAX_ITEMS || names.len() > MAX_ITEMS {
             return Some(error(&p.id, ClipboardWriteError::Efbig));
         }
         p.aliases.push((target, names));
         self.pending = Some(p);
         None
     }
+
+    /// 組み立ての残り（`rest`）が `result` で終わったときの出力。
+    pub(super) fn finished(
+        &mut self,
+        rest: Finishing,
+        result: Result<(), ClipboardWriteError>,
+    ) -> Output {
+        self.wait_for_answer(rest.into_output(result))
+    }
+
+    /// `output` が書き込みなら、その `id` を、答えを待つものに入れる。多すぎれば、古いものを忘れる（その答えは
+    /// 出さない）。書き込みは、答えない呼ぶ側にも届ける。
+    fn wait_for_answer(&mut self, output: Output) -> Output {
+        if let Output::Write { write } = &output {
+            if self.writes.len() >= MAX_WAITING {
+                self.writes.remove(0);
+            }
+            self.writes.push(write.id.clone());
+        }
+        output
+    }
+
+    /// 読み取りの頼み。答えを待つものが多すぎれば、イベントにせずその場で `EBUSY` を返す（頼んだプログラムが
+    /// 答えを待ち続けないように）。
+    fn read(&mut self, p: &Packet<'_>) -> Option<Output> {
+        let location = p.location?;
+        let decoded = base64::decode(p.payload)?;
+        let types = mime_types(&decoded)?;
+        let mimes: Vec<String> = types.iter().map(str::to_string).collect();
+        if mimes.is_empty() || mimes.len() > MAX_READ_MIMES {
+            return None;
+        }
+        let request = if types.is_list_request() {
+            ClipboardReadRequest::Types
+        } else {
+            ClipboardReadRequest::Mimes(mimes)
+        };
+        let id = clean_id(p.id);
+        if self.reads.len() >= MAX_WAITING {
+            return Some(Output::Reply(Reply::ReadError {
+                id: Cow::Owned(id),
+                error: ClipboardReadError::Ebusy,
+            }));
+        }
+        self.reads.push(id.clone());
+        Some(Output::Read {
+            id,
+            location,
+            request,
+        })
+    }
 }
 
 impl Pending {
+    /// 溜めているデータの、戻したあとの大きさ。つなげた base64 の長さから見積もる。
+    fn data_bytes(&self) -> usize {
+        self.total / 4 * 3
+    }
+
+    /// データだけの大きさか、`id` と名前も入れた合計が、上限を超えたか。
+    fn too_big(&self) -> bool {
+        let data = self.data_bytes();
+        data > MAX_WRITE_BYTES || data + self.names + self.id.len() > MAX_PENDING_BYTES
+    }
+
     /// 終わりのパケット。base64 が読めなければ `EINVAL`。そうでなければ、組み立ての残り（データを 1 つにまとめる・
     /// 別名を広げる）を [`Finishing`] にする。残りが無ければ、その場で書き込みにする。
     fn finish(self) -> Output {
+        let total = self.data_bytes();
         let mut items = Vec::with_capacity(self.items.len());
         let mut joins = Vec::new();
         for (i, (mime, data)) in self.items.into_iter().enumerate() {
@@ -303,7 +393,7 @@ impl Pending {
             alias: 0,
             name: None,
             copy: None,
-            total: self.total / 4 * 3,
+            total,
         };
         if f.joins.is_empty() && f.aliases.is_empty() {
             return f.done();
@@ -343,8 +433,8 @@ impl Finishing {
         }
     }
 
-    /// 終わった組み立てを出力にする（[`Finishing::step`] が `Some` を返したあと）。
-    pub(crate) fn into_output(self, result: Result<(), ClipboardWriteError>) -> Output {
+    /// 終わった組み立てを出力にする。
+    fn into_output(self, result: Result<(), ClipboardWriteError>) -> Output {
         match result {
             Ok(()) => self.done(),
             Err(e) => error(&self.write.id, e),
@@ -352,7 +442,7 @@ impl Finishing {
     }
 
     /// 組み立ての残りを 1 歩進める: 1 つにまとめる塊 1 つ、写す [`COPY_STEP`] バイト、別名の先を探す、名前 1 つを
-    /// 調べる、のどれか 1 つ。使った仕事量と、終わったら結果（[`Finishing::into_output`] に渡す）を返す。
+    /// 調べる、のどれか 1 つ。使った仕事量と、終わったら結果（[`super::finish`] に渡す）を返す。
     pub(crate) fn step(&mut self) -> (usize, Option<Result<(), ClipboardWriteError>>) {
         if let Some(work) = self.join_step() {
             return (work, None);
@@ -434,26 +524,6 @@ impl Finishing {
         }
         (w, None)
     }
-}
-
-fn read(p: &Packet<'_>) -> Option<Output> {
-    let location = p.location?;
-    let decoded = base64::decode(p.payload)?;
-    let types = mime_types(&decoded)?;
-    let mimes: Vec<String> = types.iter().map(str::to_string).collect();
-    if mimes.is_empty() || mimes.len() > MAX_READ_MIMES {
-        return None;
-    }
-    let request = if types.is_list_request() {
-        ClipboardReadRequest::Types
-    } else {
-        ClipboardReadRequest::Mimes(mimes)
-    };
-    Some(Output::Read {
-        id: clean_id(p.id),
-        location,
-        request,
-    })
 }
 
 /// `mime` の値（base64）を戻して、MIME の種類として読む。
@@ -954,6 +1024,23 @@ mod tests {
         assert!(
             matches!(h.take().as_slice(), [Output::Write { write, .. }] if write.items.len() == 2)
         );
+    }
+
+    /// 大きさの合計には、MIME の種類と別名の名前も入る。データが上限ちょうどでも、ふつうの長さの名前は足せる。
+    #[test]
+    fn the_total_counts_names() {
+        for packet in [
+            |name: &str| format!("type=wdata:mime={};", b64(name)),
+            |name: &str| format!("type=walias:mime={};{}", b64("a/b"), b64(name)),
+        ] {
+            let mut h = H::default();
+            h.send("type=write");
+            h.c.pending.as_mut().unwrap().total = MAX_WRITE_BYTES.div_ceil(3) * 4 - 4;
+            h.send(&packet("c/d"));
+            assert!(h.take().is_empty());
+            h.send(&packet(&"x".repeat(1 << 20)));
+            assert_eq!(h.reply(), b"\x1b]5522;type=write:status=EFBIG\x1b\\");
+        }
     }
 
     #[test]

@@ -271,6 +271,12 @@ fn resending_gives_the_image_a_new_serial() {
     apc(&mut t, "f=24,s=1,v=1,i=1;/wAA");
     t.take_output();
     assert!(t.image(1).unwrap().serial > b);
+    // 初めの通し番号は、送り直しても引き継ぎ、消してから送ると新しくなる。
+    assert_eq!(t.image(1).unwrap().first_serial, a);
+    apc(&mut t, "a=d,d=I,i=1");
+    apc(&mut t, "f=24,s=1,v=1,i=1;AAAA");
+    let again = t.image(1).unwrap();
+    assert_eq!(again.first_serial, again.serial);
 }
 
 #[test]

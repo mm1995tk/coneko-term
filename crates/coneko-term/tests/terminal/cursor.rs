@@ -226,18 +226,35 @@ fn cursor_back_clears_pending_wrap() {
     assert!(!t.screen().cursor().pending_wrap);
 }
 
-/// 右端での折り返し待ちは、どの移動でも解ける。
+/// 右端での折り返し待ちは、移動すると解ける（次のタブ位置への移動は別。下のテスト）。
 #[test]
 fn every_move_clears_pending_wrap() {
     for input in [
         "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[E", "\x1b[F", "\x1b[G", "\x1b[d", "\x1b[H",
-        "\x1b[e", "\x1b[a", "\x1b[`", "\x1b[f", "\x1b[I", "\x1b[Z", "\x08", "\t", "\r",
+        "\x1b[e", "\x1b[a", "\x1b[`", "\x1b[f", "\x1b[Z", "\x08", "\r",
     ] {
         let mut t = term(3, 5);
         w(&mut t, "\x1b[2;1Habcde");
         assert!(t.screen().cursor().pending_wrap);
         w(&mut t, input);
         assert!(!t.screen().cursor().pending_wrap, "{input:?}");
+    }
+}
+
+/// 右端で折り返しを待っているとき、次のタブ位置への移動（HT・CHT）は何もせず、次の字は折り返す（xterm と同じ）。
+#[test]
+fn tabs_at_the_right_edge_keep_waiting_to_wrap() {
+    for tab in ["\t", "\x1b[I", "\x1b[3I"] {
+        let mut t = term(3, 5);
+        w(&mut t, "abcde");
+        w(&mut t, tab);
+        assert!(t.screen().cursor().pending_wrap, "{tab:?}");
+        w(&mut t, "f");
+        assert_eq!(lines(&t)[..2], ["abcde", "f"]);
+        // 右端まで動いただけなら、折り返しは待たない
+        w(&mut t, "\r");
+        w(&mut t, tab);
+        assert!(!t.screen().cursor().pending_wrap, "{tab:?}");
     }
 }
 
@@ -265,7 +282,7 @@ fn backward_moves_at_the_left_edge() {
 fn decscusr() {
     let mut t = term(2, 5);
     let cases = [
-        (0, CursorShape::Block, true),
+        (0, CursorShape::Block, false),
         (1, CursorShape::Block, true),
         (2, CursorShape::Block, false),
         (3, CursorShape::Underline, true),
@@ -282,6 +299,32 @@ fn decscusr() {
     assert_eq!(t.screen().cursor().shape, CursorShape::Block);
     w(&mut t, "\x1b[4 q\x1b[9 q");
     assert_eq!(t.screen().cursor().shape, CursorShape::Underline);
+}
+
+/// 呼ぶ側が決めた点滅の既定には、値 0（と省略）の DECSCUSR・RIS・[`Terminal::reset`] で戻る。書き出した画面は、
+/// 書かれる側の既定が違っても同じ見た目になる。
+#[test]
+fn cursor_returns_to_the_blinking_chosen_by_the_host() {
+    for blinking in [true, false] {
+        let mut t = term(2, 5);
+        t.screen_mut().set_default_cursor_blinking(blinking);
+        assert_eq!(t.screen().cursor().blinking, blinking);
+        let style = |t: &Terminal| (t.screen().cursor().shape, t.screen().cursor().blinking);
+        let other = if blinking { "\x1b[6 q" } else { "\x1b[5 q" };
+        for back in ["\x1b[0 q", "\x1b[ q", "\x1bc"] {
+            w(&mut t, other);
+            assert_eq!(style(&t), (CursorShape::Bar, !blinking));
+            w(&mut t, back);
+            assert_eq!(style(&t), (CursorShape::Block, blinking), "{back:?}");
+        }
+        let mut restored = term(2, 5);
+        restored.screen_mut().set_default_cursor_blinking(!blinking);
+        restored.write(&t.serialize(0));
+        assert_eq!(style(&restored), style(&t));
+        w(&mut t, other);
+        t.reset();
+        assert_eq!(style(&t), (CursorShape::Block, blinking));
+    }
 }
 
 // ---- タブストップ ----

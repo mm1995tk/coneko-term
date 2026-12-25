@@ -94,7 +94,7 @@ impl Buffer {
             } else {
                 self.cursor.x = self.cols - 1;
                 self.cursor.pending_wrap = true;
-                self.wrap_to_next_line(pen);
+                self.wrap_to_next_line(pen, false);
             }
         }
     }
@@ -109,7 +109,7 @@ impl Buffer {
         }
         if self.cursor.pending_wrap {
             if wraparound {
-                self.wrap_to_next_line(pen);
+                self.wrap_to_next_line(pen, false);
             } else {
                 self.cursor.pending_wrap = false;
             }
@@ -117,7 +117,7 @@ impl Buffer {
         self.skip_block_tails(pen);
         if self.cursor.x + cols > self.cols {
             if wraparound {
-                self.wrap_to_next_line(pen);
+                self.wrap_to_next_line(pen, false);
                 self.skip_block_tails(pen);
             }
             self.cursor.x = self.cursor.x.min(self.cols - cols);
@@ -146,6 +146,7 @@ impl Buffer {
             }
             let line = self.line_mut(y0 + r);
             line.sized = true;
+            line.leftover &= x0 + cols < line.cells.len();
             for c in 0..cols {
                 line.cells[x0 + c] = Cell {
                     content: Content::Sized {
@@ -264,7 +265,7 @@ impl Buffer {
                 };
                 let attrs = line.cells[x].attrs;
                 if dx != 0 || dy != 0 {
-                    line.cells[x] = Cell::blank(attrs);
+                    line.cells[x] = Cell::blank(Self::erase_attrs(&attrs));
                     continue;
                 }
                 let width = UnicodeWidthStr::width(&*block.text)
@@ -341,7 +342,7 @@ mod tests {
             ("print on the top row", |b, pen| {
                 b.cursor.x = 3;
                 b.cursor.y = 1;
-                b.print('x', 1, pen, true);
+                b.print('x', 1, pen, true, false);
             }),
             ("erase one cell of the lower row", |b, pen| {
                 b.erase_cells(2, 3, 4, pen)
@@ -349,7 +350,7 @@ mod tests {
             ("wide char over the left edge", |b, pen| {
                 b.cursor.x = 1;
                 b.cursor.y = 1;
-                b.print('あ', 2, pen, true);
+                b.print('あ', 2, pen, true, false);
             }),
             ("insert cells on the lower row", |b, pen| {
                 b.cursor.x = 0;

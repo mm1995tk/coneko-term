@@ -183,11 +183,9 @@ test("clipboard (OSC 5522): a write becomes one event, the answer goes to onData
   ]);
   assert.deepEqual(out, []);
   t.replyClipboardWrite("w1");
+  // 答えは、1 つの書き込みに 1 度だけ
   t.replyClipboardWrite("w1", "EPERM");
-  assert.deepEqual(out, [
-    "\x1b]5522;type=write:status=DONE:id=w1\x1b\\",
-    "\x1b]5522;type=write:status=EPERM:id=w1\x1b\\",
-  ]);
+  assert.deepEqual(out, ["\x1b]5522;type=write:status=DONE:id=w1\x1b\\"]);
   t.dispose();
 });
 
@@ -216,9 +214,11 @@ test("clipboard (OSC 5522): read requests and answers", async () => {
   await write(
     t,
     `\x1b]5522;type=read:id=r1;${b64("text/plain image/png")}\x1b\\` +
-      `\x1b]5522;type=read:loc=primary;${b64(".")}\x1b\\`,
+      `\x1b]5522;type=read:loc=primary;${b64(".")}\x1b\\` +
+      `\x1b]5522;type=read:id=r2;${b64("a/b")}\x1b\\` +
+      `\x1b]5522;type=read:id=r3;${b64("a/b")}\x1b\\`,
   );
-  assert.deepEqual(reads, [
+  assert.deepEqual(reads.slice(0, 2), [
     { id: "r1", location: "clipboard", list: false, mimes: ["text/plain", "image/png"] },
     { id: "", location: "primary", list: true, mimes: [] },
   ]);
@@ -228,6 +228,9 @@ test("clipboard (OSC 5522): read requests and answers", async () => {
   t.replyClipboardReadTypes("", ["text/plain", "image/png"]);
   t.replyClipboardReadError("r2", "EPERM");
   t.replyClipboardReadData("r3", []);
+  // 答え終わった頼みと、頼まれていない `id` には答えない
+  t.replyClipboardReadData("r1", []);
+  t.replyClipboardReadError("r4", "EPERM");
   assert.deepEqual(out, [
     `\x1b]5522;type=read:status=OK:id=r1\x1b\\` +
       `\x1b]5522;type=read:status=DATA:mime=${b64("text/plain")}:id=r1;aGk=\x1b\\` +
@@ -416,6 +419,7 @@ test("drag and drop (OSC 72): starting a drag", async () => {
   out.length = 0;
   const start = events.at(-1);
   assert.equal(start.type, "dragStart");
+  assert.equal(start.drag, 1);
   assert.deepEqual(start.operations, { copy: true, move: true });
   assert.deepEqual(start.mimes, ["text/plain", "text/uri-list"]);
   assert.deepEqual(start.data, [new TextEncoder().encode("hello"), null]);
@@ -425,11 +429,20 @@ test("drag and drop (OSC 72): starting a drag", async () => {
   assert.equal(start.image, 0);
   assert.equal(start.machineId, "1:abc");
 
+  // ほかのドラッグの知らせは受けない。番号を省くと、いまのドラッグの知らせになる
+  assert.equal(t.dragStarted(0), false);
+  assert.equal(t.dragError("EIO", "late", 2), false);
   assert.equal(t.dragStarted(), true);
-  t.dragAccepted(0);
-  t.dragAction("move");
-  t.dragDropped();
+  t.dragAccepted(0, start.drag);
+  t.dragAction("move", start.drag);
+  t.dragDropped(start.drag);
   t.requestDragData(1);
+  assert.equal(t.dragAccepted(0, 2), false);
+  assert.equal(t.dragAction(null, 2), false);
+  assert.equal(t.dragDropped(2), false);
+  assert.equal(t.requestDragData(1, 2), false);
+  assert.equal(t.requestDragEntry(1, 2), false);
+  assert.equal(t.dragFinished(true, 2), false);
   assert.deepEqual(out, [
     "\x1b]72;t=E;OK\x1b\\",
     "\x1b]72;t=e:x=1:y=0\x1b\\",
@@ -582,6 +595,46 @@ test("with a listener, requests are not answered until the host answers", async 
     "\x1b]5522;type=read:status=EPERM:id=r\x1b\\" +
       osc5113(`ac=status;id=a;st=${b64("EPERM:User refused the transfer")}`),
   );
+  t.dispose();
+});
+
+test("answers come out in the order of the requests, before replies to what follows in the same write", async () => {
+  const t = createTerminal();
+  const out: string[] = [];
+  t.onData((d) => out.push(dec.decode(d)));
+  t.onNotificationAlive((id) => t.replyNotificationAlive(id, ["7"]));
+  t.onClipboardRead((r) => t.replyClipboardReadError(r.id, "EPERM"));
+  t.registerOscHandler(777, (data) => t.input(`<${data}>`));
+  const da1 = "\x1b[?1;2c";
+  await write(
+    t,
+    // 聞き手がその場で答える頼み（通知・クリップボード・登録した OSC）と、聞き手がいない頼み（ファイル転送）
+    "\x1b]99;i=1:p=alive;\x1b\\\x1b[c\x1b]52;c;?\x07\x1b[c\x1b]777;q\x07\x1b[c" +
+      osc5113("ac=cancel;id=c") +
+      "\x1b[c",
+  );
+  assert.equal(
+    out.join(""),
+    `\x1b]99;i=1:p=alive;7\x1b\\${da1}\x1b]52;c;\x07${da1}<q>${da1}` +
+      osc5113(`ac=status;id=c;st=${b64("CANCELED")}`) +
+      da1,
+  );
+  t.dispose();
+});
+
+test("many requests in one write are all answered, and other tasks run in between", async () => {
+  const t = createTerminal();
+  let asked = 0;
+  t.onNotificationQuery((id) => {
+    asked++;
+    t.replyNotificationQuery(id);
+  });
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 0);
+  await write(t, "\x1b]99;i=1:p=?;\x1b\\".repeat(50_000));
+  clearInterval(timer);
+  assert.equal(asked, 50_000);
+  assert.ok(ticks > 0);
   t.dispose();
 });
 

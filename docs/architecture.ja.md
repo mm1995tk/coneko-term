@@ -50,7 +50,7 @@ flowchart TB
 - `support`: 端末に限らず使える道具（`base64`、バイト列を 64 KiB の塊で溜める `blocks`、分けて届く UTF-8 を確かめる `utf8`、予算つきの書き込みの仕事量を数える `work`）。テストの中でも自分だけを使います。
 - `vt`: 端末の線の上の形（VT の構文）。`vt::parser` がバイト列を文字と制御シーケンスに分け、`vt::osc` と `vt::sequence` が OSC と CSI の共通部品です。テストの中でも `support` と自分だけを使います。
 - `terminal`: 端末の状態。純粋な計算だけのパッケージです。子のモジュールは、それぞれ 1 つの状態と、その状態への純粋な操作を持ちます。画面 `terminal::screen`（セル・カーソル・スクロールバック・代替画面、`screen::selection`・`screen::urls`。`coneko_term::screen` として公開）、`charsets`・`last_char`・`shell_input`・`modes`・`keyboard_flags`・`colors`・`images`・`pointer_shapes`・`file_transfer`・`program_status`・`drag_and_drop` です。子は `support` と自分だけを使い、ほかの子も親も使いません（テストの中でも。画面のテストは `Screen` の公開メソッドで字を書きます）。例外はありません（`images` は kitty graphics の `U=1` の仮の配置を、画面の配置の型 `screen::Placement` ではなく、自分の型 `images::VirtualPlacement` で持ちます）。親の `terminal.rs` は、子を同じ並びに持つ `State` と、その RIS を持ちます。`terminal` は `support` と自分だけを使い、`vt`・`protocols`・`driver` は使いません。`vt` と `terminal` は互いに使いません。
-- `protocols`: プロトコルごとのモジュール。何をするかで 3 つの組に分けます。`input` は呼ぶ側の入力を PTY へ送るバイト列にします（`keyboard`・`mouse`・`paste`）。`display` は画面を書き換えます（`text`・`editing`・`graphics`・`multi_cursor`・`prompt`）。`external` は画面を書き換えず外とやり取りします（`clipboard`・`notification`・`file_transfer`・`window`・`dnd`・`color`・`report`・`program_status`）。`modes` と `device`（BEL・RIS、端末そのものへの命令）は組に入れず `protocols` の直下に置きます。組はフォルダーだけで、同じ組のプロトコルどうしも使いません。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・`apply` を持ちます。`apply` は命令を `terminal` のモジュールに当て、1 つの命令がいくつかに触れるときは組み合わせます（文字集合・直前の字・シェルの入力・画面で字を書く、カーソルの保存で文字集合も保存する、モードの切り替えと保存・復元）。プロトコルは `support`・`vt`・`terminal` と自分を使い、`driver` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。通知（OSC 99）・クリップボード（OSC 52・5522）・drag and drop（OSC 72）・画像の分割送信の途中は、プロトコルの型のまま `driver` が持ちます。どれも、いくつかのシーケンスに分けて送られる命令の続きか答え待ちで、プロトコルの読み書きと切り離せないためです（drag and drop のうち、取り消すまで続くドロップの受け付けとドラッグの申し出は `terminal::drag_and_drop` に置き、`dnd` はそれと途中の状態を組み合わせます）。プロトコルのテストは、自分の `from_*`・`write_*`・`apply` を直接呼びます。
+- `protocols`: プロトコルごとのモジュール。何をするかで 3 つの組に分けます。`input` は呼ぶ側の入力を PTY へ送るバイト列にします（`keyboard`・`mouse`・`paste`）。`display` は画面を書き換えます（`text`・`editing`・`graphics`・`multi_cursor`・`prompt`）。`external` は画面を書き換えず外とやり取りします（`clipboard`・`notification`・`file_transfer`・`window`・`dnd`・`color`・`report`・`program_status`）。`modes` と `device`（BEL・RIS・DECSTR、端末そのものへの命令）は組に入れず `protocols` の直下に置きます。組はフォルダーだけで、同じ組のプロトコルどうしも使いません。それぞれ命令の型・読み取り（`from_*`）・書き出し（`write_*`）・`apply` を持ちます。`apply` は命令を `terminal` のモジュールに当て、1 つの命令がいくつかに触れるときは組み合わせます（文字集合・直前の字・シェルの入力・画面で字を書く、カーソルの保存で文字集合も保存する、モードの切り替えと保存・復元）。プロトコルは `support`・`vt`・`terminal` と自分を使い、`driver` もほかのプロトコルも使いません（2 つのプロトコルが共有する値、たとえばマウスの報告のモード `MouseProtocol`・`MouseEncoding` は `terminal-control-functions` に置きます）。通知（OSC 99）・クリップボード（OSC 52・5522）・drag and drop（OSC 72）・画像の分割送信の途中は、プロトコルの型のまま `driver` が持ちます。どれも、いくつかのシーケンスに分けて送られる命令の続きか答え待ちで、プロトコルの読み書きと切り離せないためです（drag and drop のうち、取り消すまで続くドロップの受け付けとドラッグの申し出は `terminal::drag_and_drop` に置き、`dnd` はそれと途中の状態を組み合わせます）。プロトコルのテストは、自分の `from_*`・`write_*`・`apply` を直接呼びます。
 - `driver`: 入出力の係（殻）。何を使ってもかまいません。PTY からのバイト列とアプリの入力を受け取って命令にし、プロトコルに当て、返事を出口に書き、出力を `Event` にし、プロトコルどうしの変換をします（プロトコルは互いに使わないため）。公開の `Terminal` はここにあります。端末の状態（`terminal::State`）にしてよいことは 3 つに絞ります。
   1. 状態を持つ・プロトコルに貸す・読む: よい。
   2. アプリの操作（大きさやテーマの変更など）で、1 つの状態だけを変える: よい。
@@ -101,9 +101,15 @@ let mut rest: &[u8] = &bytes;
 while !rest.is_empty() || term.write_pending() {
     let read = term.write_budgeted(rest, 16 * 1024);
     rest = &rest[read..];
+    for event in term.take_events() {
+        term.decline(&event); // 扱うものには、ここで答える
+    }
+    pty.write_all(&term.take_output())?;
     // ここでほかの仕事をする
 }
 ```
+
+アプリが答える要求（クリップボードの読み書き、通知の `p=?` と `p=alive`、ドロップのデータの頼み、ドラッグを始める求め、ファイル転送の命令、`register_osc` で拾った OSC）が来たときも、`budget` が残っていても、そこで戻ります。続きを書く前に答えれば、答えは、その後ろにある DA1 などへの自動の返事より先に並びます。`write` は途中で戻らないので、答えは自動の返事の後ろに並びます。npm の `term.write()` は、この形で書きます。聞き手の中で答えたものと、聞き手がいないときの既定の答えは、要求の順に `onData` に出ます。
 
 1 回の呼び出しは、`budget` が 0 でも 1 歩（1 バイト、または字 1 つ）は進みます。仕事量が `budget` を超える分は 1 歩ぶんまでで、1 歩の重さは画面の大きさとスクロールバックの行数で決まります（溜めた文字列を終えるバイトは、その文字列の長さに比例します）。
 
@@ -122,15 +128,15 @@ assert!(other.take_output().is_empty()); // 問い合わせは入っていない
 
 | 復元するもの | 内容 |
 | --- | --- |
-| 画面 | 見えている画面と主画面の最新 `max_scrollback` 行。文字、SGR 属性、折り返した行のつながりを含みます。代替画面を表示中は主画面も保存します。 |
-| カーソルと配置 | 位置、折り返し待ち、形、点滅、表示、DECSC で保存したカーソル、スクロール範囲、タブ位置。 |
+| 画面 | 見えている画面と主画面の最新 `max_scrollback` 行。文字、SGR 属性と DECSCA の印、折り返した行のつながり（scrollback の最後の行と画面の一番上の行の間も）を含みます。代替画面を表示中は主画面も保存します。 |
+| カーソルと配置 | 位置、折り返し待ち、形、点滅、表示、DECSC で保存したカーソル、スクロール範囲、タブ位置、REP で繰り返す直前の字。 |
 | 入力とモード | 両画面の kitty keyboard フラグのスタック、マウス報告・bracketed paste・フォーカス報告・DECCKM・DECOM・自動折り返しなどの DEC モード、IRM、LNM。シェル入力の印とプロンプトの始まりには OSC 133 を使います。 |
 | 色 | `Theme` から変わった文字・背景・カーソルの色とパレット。両端末で同じテーマを使ってください。 |
 | 画像 | 保存する画面やスクロールバックにある画像と配置。Unicode placeholder の配置も含み、画像の ID と番号を保持します。 |
 
 送る画像は、書き出す配置が使っているものだけで、データの合計は base64 にしたあとの大きさで 32 MiB まで（代替画面と主画面の見えている画面の配置から、次に Unicode placeholder の配置、次に scrollback の新しい行から選びます）。アニメーションは 1 コマ目の止まった画像になります。
 
-含まないもの: 文字集合（G0〜G3）、`CSI ? s` で保存したモード、追加のカーソル、色の積み重ね、OSC 21 だけで変わる色、題名、通知・クリップボード・drag and drop・file transfer の途中の状態。scrollback の最後の行の「折り返している」印は残らず、scrollback の中では 1 行より高い OSC 66 の文字は書きません。npm 版にはまだ出していません。
+含まないもの: 文字集合（G0〜G3）、`CSI ? s` で保存したモード、追加のカーソル、色の積み重ね、OSC 21 だけで変わる色、題名、通知・クリップボード・drag and drop・file transfer の途中の状態。scrollback の中では 1 行より高い OSC 66 の文字は書きません。カーソルが折り返し待ちで、直前の字がカーソルの所に無いときと、代替画面に空いた所も同じ字も無いときは、直前の字も戻らず、REP は何もしません。折り返し待ちのカーソルのすぐ左の字が ZWJ で終わるときは、その ZWJ を書きません。npm 版にはまだ出していません。
 
 ## 互換性の目標
 

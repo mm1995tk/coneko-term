@@ -10,7 +10,88 @@ use super::gaps::Gap;
 use super::{Attrs, Buffer, Line};
 use crate::support::work;
 
+/// [`Pushes`] が持つ記録の数の上限。
+const MAX_PUSHES: usize = 256;
+
+/// 下に動かない行を残して、行を画面の上端から押し出した行送りの記録（`apt` の進み具合の行のように、スクロール
+/// 範囲の下に行があるとき）。上の行の通し番号（位置 + [`Buffer::trimmed`]）は変わらないが、動かない行の
+/// 通し番号は、押し出した行の数だけ増える。前に覚えた通し番号（選択の端）を、今の番号に直すのに使う。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Pushes {
+    /// 古いほうから順に。同じ境目での行送りが続く間は、1 つにまとめる。
+    list: VecDeque<Push>,
+    /// 押し出した行の数の合計。
+    total: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Push {
+    /// この記録より前に押し出した行の数の合計。
+    before: u64,
+    /// 押し出す前の、動かない行のうち一番上の行の通し番号。
+    fixed: u64,
+    /// 押し出した行の数。
+    count: u64,
+}
+
+impl Pushes {
+    /// 押し出した行の数の合計。通し番号と一緒に覚えておき、[`Pushes::follow`] に渡す。
+    pub(crate) fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// 合計が `seen` だったときの通し番号 `serial` の、今の通し番号。もう分からなければ `None`。
+    pub(crate) fn follow(&self, seen: u64, serial: u64) -> Option<u64> {
+        if seen == self.total {
+            return Some(serial);
+        }
+        let first = self.list.partition_point(|p| p.before + p.count <= seen);
+        if self.list.get(first).is_none_or(|p| p.before > seen) {
+            return None;
+        }
+        Some(self.list.range(first..).fold(serial, |serial, p| {
+            let done = seen.saturating_sub(p.before);
+            if serial >= p.fixed + done {
+                serial + p.count - done
+            } else {
+                serial
+            }
+        }))
+    }
+
+    fn add(&mut self, fixed: u64, count: u64) {
+        match self.list.back_mut() {
+            Some(last) if last.fixed + last.count == fixed => last.count += count,
+            _ => {
+                if self.list.len() == MAX_PUSHES {
+                    self.list.pop_front();
+                }
+                self.list.push_back(Push {
+                    before: self.total,
+                    fixed,
+                    count,
+                });
+            }
+        }
+        self.total += count;
+    }
+
+    /// 行の順が変わり、前に覚えた通し番号を直せなくなった。
+    fn forget(&mut self) {
+        self.list.clear();
+        self.total += 1;
+    }
+}
+
 impl Buffer {
+    /// 範囲 `0..=bottom` の行を `n` 行、画面の上端から押し出す前に呼び、下に動かない行があれば記録する。
+    pub(super) fn record_push(&mut self, bottom: usize, n: usize) {
+        if bottom + 1 < self.rows {
+            let fixed = self.trimmed + (self.scrollback_len() + bottom + 1) as u64;
+            self.pushes.add(fixed, n as u64);
+        }
+    }
+
     /// `lines` の `t..=b` を `k` 行ぶん上へ回す（`t + k` 番目の行が `t` 番目に来る）。ほかの行は動かさない。
     fn rotate_up(&mut self, t: usize, b: usize, k: usize) {
         match k % (b - t + 1) {
@@ -64,6 +145,9 @@ impl Buffer {
         if n == 0 {
             return;
         }
+        if history {
+            self.record_push(bottom, n);
+        }
         // 範囲の下端の行の下には空の行が入る。
         self.line_mut(bottom).wrapped = false;
         if history && self.max_scrollback > 0 {
@@ -78,9 +162,7 @@ impl Buffer {
                 self.lines.extend(blanks);
                 self.lines.append(&mut below);
             }
-            let excess = self
-                .total_lines()
-                .saturating_sub(self.rows + self.max_scrollback);
+            let excess = self.total_lines().saturating_sub(self.max_lines());
             let (_, real, parts) = self.drop_front(excess, usize::MAX);
             self.charge(parts);
             self.charge_scroll(top, bottom, n + real, moved);
@@ -88,8 +170,7 @@ impl Buffer {
         } else {
             // 範囲を `n` 行ぶん上へ回し、下の `n` 行を空の行にする。
             self.unlink_above(top);
-            // 範囲の下に動かない行があるときは、画面の全部の行が動いたことにはならないので、数えない。
-            if history && bottom + 1 == self.rows {
+            if history {
                 self.trimmed += n as u64;
             }
             let (t, b) = (self.idx(top), self.idx(bottom));
@@ -137,6 +218,10 @@ impl Buffer {
         }
         let erase = Self::erase_attrs(pen);
         let back = n.min(self.scrollback_len());
+        if back > 0 && (top > 0 || bottom + 1 < self.rows) {
+            // 戻した行と、範囲の上や下の動かない行とで、通し番号の順が入れ替わる
+            self.pushes.forget();
+        }
         // 戻す行が空の行の並びの中なら、その分を本物の行にする。
         let made = self.materialize_last(self.rows + back);
         self.charge(made.saturating_mul(work::cells(self.cols)));
@@ -306,6 +391,9 @@ pub(super) mod tests {
         let n = n.min(bottom - top + 1);
         let erase = Buffer::erase_attrs(pen);
         for _ in 0..n {
+            if history {
+                b.record_push(bottom, 1);
+            }
             b.line_mut(bottom).wrapped = false;
             if history && b.max_scrollback > 0 {
                 let at = b.idx(bottom) + 1;
@@ -320,7 +408,7 @@ pub(super) mod tests {
                 if t > 0 {
                     b.lines[t - 1].wrapped = false;
                 }
-                b.trimmed += u64::from(history && bottom + 1 == b.rows);
+                b.trimmed += u64::from(history);
                 b.lines.remove(t);
                 b.lines.insert(bt, Line::blank(b.cols, erase));
             }
@@ -352,6 +440,9 @@ pub(super) mod tests {
     fn ref_unscroll(b: &mut Buffer, top: usize, bottom: usize, n: usize, pen: &Attrs) {
         let n = n.min(bottom - top + 1);
         let erase = Buffer::erase_attrs(pen);
+        if n > 0 && b.scrollback_len() > 0 && (top > 0 || bottom + 1 < b.rows) {
+            b.pushes.forget();
+        }
         for i in 0..n {
             let sb = b.scrollback_len();
             let (t, bt) = (b.idx(top), b.idx(bottom));
@@ -394,19 +485,28 @@ pub(super) mod tests {
 
     // ---- 比べるもの ----
 
-    pub(in crate::terminal::screen::buffer) type LineState =
-        (Vec<Cell>, bool, bool, bool, bool, Vec<Placement>, bool);
+    pub(in crate::terminal::screen::buffer) type LineState = (
+        Vec<Cell>,
+        bool,
+        bool,
+        bool,
+        Option<usize>,
+        bool,
+        Vec<Placement>,
+        bool,
+    );
 
-    /// 全部の行（スクロールバックを含む）と、捨てた行の数と、カーソル。
+    /// 全部の行（スクロールバックを含む）と、捨てた行の数と、動かない行を残した行送りの記録と、カーソル。
     pub(in crate::terminal::screen::buffer) fn state(
         b: &Buffer,
-    ) -> (Vec<LineState>, u64, usize, usize, bool) {
+    ) -> (Vec<LineState>, u64, Pushes, usize, usize, bool) {
         let lines = b
             .all_lines()
             .map(|l| {
                 (
                     l.cells.clone(),
                     l.wrapped,
+                    l.ends_with_leftover(),
                     l.input,
                     l.prompt,
                     l.dirty,
@@ -418,6 +518,7 @@ pub(super) mod tests {
         (
             lines,
             b.trimmed,
+            b.pushes.clone(),
             b.cursor.x,
             b.cursor.y,
             b.cursor.pending_wrap,

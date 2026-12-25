@@ -75,7 +75,7 @@ export type DropRequest = {
    */
   drop: number;
 } &
-  /** `t=r:x=idx`: 落とされた一覧の `index` 番目（1 始まり）の MIME の種類のデータ。 */
+  /** `t=r:x=idx`: `dropDrop` に渡した一覧の `index` 番目（1 始まり）の MIME の種類のデータ。 */
   (
     | { type: "data"; index: number }
     /** `t=r:x=idx:y=subidx`: `text/uri-list`（`index` 番目の種類）の `subIndex` 番目の項目。遠くの機械からのドロップ。 */
@@ -94,7 +94,7 @@ export type DropDataForm =
   | { kind: "file" }
   /** シンボリックリンク。データはリンク先。 */
   | { kind: "symlink" }
-  /** ディレクトリ。データは、中の項目を NUL で区切った一覧。`handle` は 0 と 1 以外。 */
+  /** ディレクトリ。データは、中の項目を NUL で区切った一覧。`handle` は 2 から 2147483647 まで。ほかの値なら `EIO` で答える。 */
   | { kind: "directory"; handle: number };
 
 /** ドラッグの画像（サムネイル）。 */
@@ -122,7 +122,7 @@ export interface DragImage {
  *
  * ドラッグを始める側:
  * - `dragEnabled` / `dragDisabled`: プログラムがドラッグを始められると言った・やめた。
- * - `dragStart`: ドラッグを始める求め。OS のドラッグを始め、`dragStarted` か `dragError` で答える。
+ * - `dragStart`: ドラッグを始める求め。OS のドラッグを始め、`dragStarted` か `dragError` で答える。`drag` は、ドラッグのたびに変わる番号。
  * - `dragImage`: ドラッグの画像を変える。`index` が null なら外す（範囲外の番号も null にそろえてある）。
  * - `dragData` / `dragDataError`: `requestDragData` で頼んだ MIME の種類（0 始まり）のデータ・エラー。分けて届いたデータは、終わり（空のパケット）でそろえて 1 回だけ来る。
  * - `dragEntry`: 遠くの機械へのドラッグで、`requestDragEntry` で頼んだ項目のデータ。
@@ -143,6 +143,8 @@ export type DndEvent =
   | { type: "dragDisabled" }
   | {
       type: "dragStart";
+      /** どのドラッグか。答えと進み具合の知らせ（`dragStarted` など）の最後の引数に渡す。 */
+      drag: number;
       /** プログラムが許す操作。 */
       operations: { copy: boolean; move: boolean };
       /** 申し出た MIME の種類（順番が番号になる）。 */
@@ -195,7 +197,7 @@ export function dropRequestParts(
   }
 }
 
-// `dnd_ints` の `[種類, a, b, どのドロップか]` を、頼みにする。
+// `dnd_ints` の `[種類, a, b, どのドロップか]` を、頼みにする。番号は符号の無い 32 ビット。
 function dropRequestOf(
   kind: number,
   a: number,
@@ -277,7 +279,7 @@ export function dndEventOf(ev: WasmEvent): DndEvent | undefined {
         mimes: ints[1] ? strings : null,
       };
     case WasmDndKind.DropRequest: {
-      const request = dropRequestOf(ints[0], ints[1], ints[2], ints[3]);
+      const request = dropRequestOf(ints[0], ints[1], ints[2], ints[3] >>> 0);
       return request && { type: "dropRequest", request };
     }
     case WasmDndKind.DropFinished:
@@ -291,7 +293,7 @@ export function dndEventOf(ev: WasmEvent): DndEvent | undefined {
       return { type: "dragDisabled" };
     case WasmDndKind.DragStart: {
       const [ops, image, nMimes, nImages] = ints;
-      const hasMachine = ints[4 + nMimes + nImages * 4] !== 0;
+      const [hasMachine, drag] = ints.slice(4 + nMimes + nImages * 4);
       const data: (Uint8Array | null)[] = [];
       for (let i = 0; i < nMimes; i++) {
         data.push(ints[4 + i] ? ev.dnd_blob(i) : null);
@@ -309,6 +311,7 @@ export function dndEventOf(ev: WasmEvent): DndEvent | undefined {
       }
       return {
         type: "dragStart",
+        drag: drag >>> 0,
         operations: {
           copy: (ops & WasmDndOperation.Copy) !== 0,
           move: (ops & WasmDndOperation.Move) !== 0,

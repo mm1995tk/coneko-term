@@ -63,6 +63,18 @@ kitty の color control（OSC 21）に対応しています。仕様のキー（
 
 色の積み重ねにも対応しています。`CSI # P`（XTPUSHCOLORS）・`CSI # Q`（XTPOPCOLORS）・`CSI # R`（XTREPORTCOLORS。`CSI Pi ; Pn # Q` で答える）で 10 段、OSC 30001 と OSC 30101 もあります。RIS で色をテーマに戻し、積み重ねを空にします。
 
+### 消去から守る文字 · DECSCA
+
+DECSCA（`CSI 1 " q`）のあとに書いた文字は、DECSED（`CSI ? Ps J`）と DECSEL（`CSI ? Ps K`）では消えません。`CSI 0 " q`・`CSI 2 " q` で戻ります。ED・EL・ECH は、守った文字も消します。守る印は SGR の属性ではないので、`CSI 0 m` では外れません（xterm と DEC の決まりのとおり。xterm.js 6.0.0 は外します）。DECSC で保存され、DECSTR と RIS で外れます。
+
+DECSED の `Ps` は ED の 0 から 3 と同じで、画像の配置と追加のカーソルも ED と同じに消えます。kitty が ED に足した 22 は使えません。
+
+### 端末の設定を戻す · DECSTR
+
+DECSTR（`CSI ! p`）は、次のものを初期に戻します。文字の属性（DECSCA を含む）、カーソルの形・点滅・表示、文字集合、今の画面のスクロール範囲と DECSC で保存したカーソル、IRM、DECCKM、DECOM、DECAWM（折り返す）、逆方向の折り返し、キーパッド、フォーカスの報告、bracketed paste とクリップボードの貼り付けイベント、同期した出力。
+
+画面とスクロールバックの中身、カーソルの位置、代替画面、タブ位置、マウスの報告、LNM、色、kitty keyboard protocol のフラグ、追加のカーソル、ポインターの形は変えません。プログラムの状態の記録（OSC 7501）も残ります。戻すものは xterm.js 6.0.0 に合わせています（クリップボードの貼り付けイベントは xterm.js に無く、bracketed paste と同じに扱います）。
+
 ## 画像とアニメーション
 
 ### 転送と描画
@@ -87,7 +99,7 @@ kitty の color control（OSC 21）に対応しています。仕様のキー（
 
 ### 通知 · OSC 99
 
-デスクトップ通知（kitty の OSC 99）を読んでイベントにします（`onNotification`。`d=0` で分けて送られた通知は 1 つにそろえます）。返事（押された・閉じられた、`p=?` と `p=alive` への答え）は `Terminal` のメソッドで PTY へ書き戻します。
+デスクトップ通知（kitty の OSC 99）を読んでイベントにします（`onNotification`。`d=0` で分けて送られた通知は 1 つにそろえます。塊ごとに、base64 とそのままの字を混ぜてもかまいません）。返事（押された・閉じられた、`p=?` と `p=alive` への答え）は `Terminal` のメソッドで PTY へ書き戻します。
 
 OS に通知を出すのは使う側の仕事で、アイコンの画像は読みません。
 
@@ -113,7 +125,7 @@ OS のドロップは `dropMove`・`dropDrop`・`dropLeave` で渡し、デー�
 
 kitty の file transfer protocol（OSC 5113）を読んでイベントにします（`onFileTransfer`）。セッションの始まり（`send`・`receive`）、ファイルの情報とパスの頼み、分割されたデータ、圧縮の印（`zip=zlib`）、終わり、取り消しが来ます。
 
-許すかどうかは使う側が決め、`replyFileTransferOk`・`replyFileTransferStarted`・`replyFileTransferProgress`・`replyFileTransferError`・`refuseFileTransfer`・`replyFileTransferCanceled` で答え、受け取りの一覧とデータは `replyFileTransferListing` と `replyFileTransferData` で送ります。答えのエスケープシーケンス（4096 バイトごとの分割、`q` による省略）は coneko-term が作ります。
+許すかどうかは使う側が決め、`replyFileTransferOk`・`replyFileTransferStarted`・`replyFileTransferProgress`・`replyFileTransferError`・`refuseFileTransfer`・`replyFileTransferCanceled` で答え、受け取りの一覧とデータは `replyFileTransferListing` と `replyFileTransferData` で送ります。答えのエスケープシーケンス（4096 バイトごとの分割、`q` による省略）は coneko-term が作ります。始まっていないセッション、リセットの前のセッション、取り消しに答え終わったセッションの答えは送りません。
 
 聞き手がいないときは、`send` と `receive` を「許されない」（`EPERM`）で断り、取り消しには `CANCELED` で答えます。Rust からは、処理しないイベントを `Terminal::decline` に渡すと同じ答えを返します。イベントを取り出すだけでは答えません。ファイルを読む・書くこと、パスの検査、圧縮と rsync の署名・差分を作る・読み解くこと、`pw` の照らし合わせは使う側の仕事です。
 
@@ -133,7 +145,7 @@ Program Status Protocol（OSC 7501、改訂 0.4）を読んでイベント（`on
 
 列の数が変わったとき、カーソルがプロンプトか入力の行（`RowView.input`）にあれば、プロンプトの始まり（OSC 133 の `A`）の行から下は組み直さず、行の数を変えずに新しい幅へ切り詰めるか空白で延ばして前の中身を残し（シェルが描き直すまで見え続ける）、カーソルはプロンプトの始まりから数えて同じ段に置く（シェルは SIGWINCH でプロンプトを描き直し、上へ戻る段数は組み直す前に決まっているため）。
 
-それより上の行は今まで通り組み直す。OSC 133 を送らないシェルと、`A` を送っても `C` を送らないシェル（出力と入力の行を区別できない）は今まで通り組み直す。シェルが最初の `C` を送るまでの最初のプロンプトも組み直す。
+それより上の行は今まで通り組み直す。改行の無い出力のすぐ右にプロンプトが出ているときは、そこで行を分け、出力だけを組み直す。OSC 133 を送らないシェルと、`A` を送っても `C` を送らないシェル（出力と入力の行を区別できない）は今まで通り組み直す。シェルが最初の `C` を送るまでの最初のプロンプトも組み直す。
 
 ## その他の kitty 拡張
 

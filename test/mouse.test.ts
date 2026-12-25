@@ -3,7 +3,9 @@ import { readFile } from "node:fs/promises";
 import { before, test } from "node:test";
 import { createTerminal, init, type Terminal } from "../dist/index.js";
 import { renderSource, stateOf } from "../dist/terminal.js";
+import type { CanvasRenderer } from "../dist/renderer.js";
 import { bindPointer } from "../dist/terminal/mouse.js";
+import { bindCopy } from "../dist/terminal/selection.js";
 
 /** 描画が読むもの（内部。`open` が描画に渡すのと同じ）。 */
 const source = (t: Terminal) => renderSource(stateOf(t));
@@ -193,6 +195,26 @@ test("mouse: positions outside the screen are clamped to its edge", async () => 
   await write(t, "\x1b[?1000h\x1b[?1006h");
   t.handleMouse(mouse("down", 99, -5));
   assert.deepEqual(box.out, ["\x1b[<0;10;1M"]);
+  t.dispose();
+});
+
+test("mouse: SGR pixels outside the screen are clamped to its last pixel, for the wheel too", async () => {
+  const t = createTerminal({ cols: 10, rows: 5 });
+  const box = collect(t);
+  await write(t, "\x1b[?1003h\x1b[?1016h");
+  // セルが 8.5x16 CSS ピクセルなので、画面は 85x80
+  stateOf(t).renderer = { cellSize: () => ({ width: 8.5, height: 16 }) } as CanvasRenderer;
+  t.handleMouse(mouse("down", 9, 4, { x: 84.9, y: 79.9 }));
+  t.handleMouse(mouse("move", 40, 30, { x: 400.5, y: 900, buttons: 1 }));
+  t.handleMouse(mouse("move", -1, -1, { x: -3, y: -0.5, buttons: 1 }));
+  t.handleWheel({ deltaY: 1, deltaMode: 1, col: 10, row: 5, x: 85, y: 80 });
+  stateOf(t).renderer = undefined;
+  assert.deepEqual(box.out, [
+    "\x1b[<0;84;79M",
+    "\x1b[<32;84;79M",
+    "\x1b[<32;0;0M",
+    "\x1b[<65;84;79M",
+  ]);
   t.dispose();
 });
 
@@ -750,6 +772,33 @@ test("selection: copySelection puts the text in the clipboard data", async () =>
   assert.equal(t.copySelection(data), true);
   assert.deepEqual(got, [["text/plain", "copy"]]);
   t.dispose();
+});
+
+test("selection: the copy event is taken only while the focus is inside the terminal, in a shadow root too", () => {
+  let onCopy = (_: object) => {};
+  // Shadow DOM の中では、文書の activeElement は外側の要素になる
+  const doc = {
+    activeElement: {},
+    addEventListener: (_: string, f: typeof onCopy) => (onCopy = f),
+  };
+  const textarea = {};
+  const root = { activeElement: textarea as object | null };
+  const el = {
+    ownerDocument: doc,
+    getRootNode: () => root,
+    contains: (n: unknown) => n === textarea,
+  };
+  let copies = 0;
+  bindCopy(el as unknown as HTMLElement, () => ++copies > 0);
+  let prevented = 0;
+  const event = { clipboardData: {}, preventDefault: () => prevented++ };
+  onCopy(event);
+  assert.deepEqual([copies, prevented], [1, 1]);
+  for (const other of [{}, null]) {
+    root.activeElement = other;
+    onCopy(event);
+  }
+  assert.deepEqual([copies, prevented], [1, 1]);
 });
 
 test("selection: selectionSpan gives the columns to paint on each visible row", async () => {

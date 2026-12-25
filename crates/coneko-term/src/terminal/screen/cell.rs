@@ -66,6 +66,8 @@ impl AttrFlags {
     pub const INVISIBLE: AttrFlags = AttrFlags(1 << 5);
     /// 取り消し線。
     pub const STRIKETHROUGH: AttrFlags = AttrFlags(1 << 6);
+    /// DECSED・DECSEL で消えない字（DECSCA で付ける）。見た目は変えない。
+    pub const PROTECTED: AttrFlags = AttrFlags(1 << 7);
 
     /// `other` のビットがすべて立っているか。
     pub fn contains(self, other: AttrFlags) -> bool {
@@ -92,6 +94,17 @@ pub struct Attrs {
     pub flags: AttrFlags,
     /// 下線。
     pub underline: Underline,
+}
+
+impl Attrs {
+    /// 見た目の属性を既定に戻す（SGR 0）。消去から守る印（[`AttrFlags::PROTECTED`]）は見た目ではないので残す。
+    pub(crate) fn reset_rendition(&mut self) {
+        let protected = self.flags.contains(AttrFlags::PROTECTED);
+        *self = Attrs::default();
+        if protected {
+            self.flags.insert(AttrFlags::PROTECTED);
+        }
+    }
 }
 
 /// 複数のセルにまたがる字の大きさ `s` の最大（四角の最大の高さ）。OSC 66 で受ける `s`（全体の倍率）の最大と
@@ -195,6 +208,11 @@ impl Cell {
     /// 何も書かれていないか。
     pub fn is_empty(&self) -> bool {
         self.content == Content::Empty
+    }
+
+    /// DECSED・DECSEL で消えない字のセルか。字の無いセルは守らない。
+    pub(crate) fn is_protected(&self) -> bool {
+        self.attrs.flags.contains(AttrFlags::PROTECTED) && !self.is_empty()
     }
 
     /// 全角の字の右半分か。

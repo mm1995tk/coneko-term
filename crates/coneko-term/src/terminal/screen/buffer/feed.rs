@@ -90,12 +90,13 @@ impl Buffer {
         // 送り切った行は全部空の行になり、そこから先の行送りは、スクロールバックの上から捨てる行が
         // 増えるだけ。その分は数として足して終える。
         let limit = if history {
-            self.rows + self.max_scrollback
+            self.max_lines()
         } else {
             bottom - top + 1
         };
         if feed.left > 0 && feed.real >= limit {
-            if history || (top == 0 && bottom + 1 == self.rows) {
+            if top == 0 {
+                self.record_push(bottom, feed.left);
                 self.trimmed += feed.left as u64;
             }
             feed.left = 0;
@@ -111,7 +112,7 @@ impl Buffer {
         let blank_line = |l: &Line| {
             !l.wrapped
                 && !l.input
-                && !l.prompt
+                && l.prompt.is_none()
                 && !l.sized
                 && l.placements.is_empty()
                 && l.cells.iter().all(|c| *c == blank)
@@ -123,7 +124,7 @@ impl Buffer {
     /// 収まる回数まで）したのと同じにする。空の行は作らず、スクロールバックの末尾の並びとして数える。
     /// した回数を返す。
     fn feed_blank(&mut self, left: usize, bottom: usize, pen: &Attrs) -> usize {
-        let room = (self.rows + self.max_scrollback).saturating_sub(self.total_lines());
+        let room = self.max_lines().saturating_sub(self.total_lines());
         let need = left.saturating_sub(room);
         let (dropped, real, parts) = self.drop_front(need, self.rows);
         self.charge(parts);
@@ -132,6 +133,7 @@ impl Buffer {
             self.repair_sized_top();
         }
         let k = (room + dropped).min(left);
+        self.record_push(bottom, k);
         self.push_blank_run(k, Self::erase_attrs(pen));
         self.charge_cells(bottom + 1);
         for y in 0..=bottom {

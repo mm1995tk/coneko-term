@@ -144,6 +144,10 @@ impl Handler for State {
                     device::Command::Bell => self.outbox.push_event(Event::Bell),
                     // RIS は全部の項目を初期化するので、`State` 全体を渡す
                     device::Command::FullReset => self.full_reset(),
+                    device::Command::SoftReset { .. } => {
+                        let t = &mut self.terminal;
+                        device::soft_reset(&mut t.modes, &mut t.screen, &mut t.charsets);
+                    }
                 }
             }
             Command::Report(c) => {
@@ -661,8 +665,8 @@ impl Terminal {
                 Outcome::Sent(send(&mut state.outbox, packet, |p, out| p.write(out)))
             }
             Input::FileTransfer(reply) => {
-                // quiet に従って省くかは、機能の状態が決める
-                let reply = file_transfer::reply(&state.terminal.file_transfer, reply);
+                // セッションの段階と quiet に従って省くかは、機能の状態が決める
+                let reply = file_transfer::reply(&mut state.terminal.file_transfer, reply);
                 send(&mut state.outbox, reply, |r, out| r.write(out));
                 Outcome::Nothing
             }

@@ -63,6 +63,18 @@ The renderer draws the changed foreground, background, cursor, cursor text, sele
 
 The color stack is in place: `CSI # P` (XTPUSHCOLORS), `CSI # Q` (XTPOPCOLORS) and `CSI # R` (XTREPORTCOLORS, answered with `CSI Pi ; Pn # Q`), with 10 slots, plus OSC 30001 and OSC 30101. RIS puts the colors back to the theme and empties the stack.
 
+### Protected characters · DECSCA
+
+Characters written after DECSCA (`CSI 1 " q`) are not erased by DECSED (`CSI ? Ps J`) and DECSEL (`CSI ? Ps K`). `CSI 0 " q` and `CSI 2 " q` end it. ED, EL and ECH erase protected characters too. The protection is not an SGR attribute, so `CSI 0 m` does not end it (as DEC defines and xterm does; xterm.js 6.0.0 ends it). DECSC saves it, and DECSTR and RIS end it.
+
+`Ps` of DECSED is the same as 0 to 3 of ED, and image placements and extra cursors are removed as ED does. The 22 that kitty adds to ED is not available.
+
+### Soft reset · DECSTR
+
+DECSTR (`CSI ! p`) resets the character attributes (with DECSCA), the cursor's shape, blinking and visibility, the character sets, the scroll region and the DECSC-saved cursor of the current screen, IRM, DECCKM, DECOM, DECAWM (wrapping on), reverse wraparound, the keypad, focus reports, bracketed paste and clipboard paste events, and synchronized output.
+
+It keeps the contents of the screen and the scrollback, the cursor position, the alternate screen, the tab stops, mouse reporting, LNM, the colors, the kitty keyboard flags, the extra cursors and the pointer shapes. The program status records (OSC 7501) stay too. What it resets follows xterm.js 6.0.0 (clipboard paste events, which xterm.js does not have, go with bracketed paste).
+
 ## Images and animation
 
 ### Transmission and drawing
@@ -87,7 +99,7 @@ The operations that make an animation's frames handle at most 256 Mi pixels in a
 
 ### Notifications · OSC 99
 
-Desktop notifications (kitty OSC 99) are read and become events (`onNotification`, with chunked `d=0` notifications joined into one); the replies (clicked, closed, answers to `p=?` and `p=alive`) are written back by methods on `Terminal`.
+Desktop notifications (kitty OSC 99) are read and become events (`onNotification`, with chunked `d=0` notifications joined into one, each chunk plain or Base64); the replies (clicked, closed, answers to `p=?` and `p=alive`) are written back by methods on `Terminal`.
 
 Showing the notification on the OS is up to the application; icon images are not read.
 
@@ -113,7 +125,7 @@ With no listener, coneko-term answers "not permitted" (`EPERM`). From Rust, pass
 
 The kitty file transfer protocol (OSC 5113) is read and becomes events (`onFileTransfer`): the start of a session (`send` and `receive`), file metadata and path requests, chunked data, the compression mark (`zip=zlib`), the end, and cancel.
 
-The application decides whether to allow it and answers with `replyFileTransferOk`, `replyFileTransferStarted`, `replyFileTransferProgress`, `replyFileTransferError`, `refuseFileTransfer` or `replyFileTransferCanceled`, and sends the listing and the data of a receive session with `replyFileTransferListing` and `replyFileTransferData`; coneko-term builds the escape codes (4096-byte chunks, leaving replies out for `q`).
+The application decides whether to allow it and answers with `replyFileTransferOk`, `replyFileTransferStarted`, `replyFileTransferProgress`, `replyFileTransferError`, `refuseFileTransfer` or `replyFileTransferCanceled`, and sends the listing and the data of a receive session with `replyFileTransferListing` and `replyFileTransferData`; coneko-term builds the escape codes (4096-byte chunks, leaving replies out for `q`). Answers for a session that never started, that is from before a reset, or whose cancel has been answered are not sent.
 
 With no listener, coneko-term refuses `send` and `receive` ("not permitted", `EPERM`) and answers a cancel with `CANCELED`. From Rust, pass an event the application does not handle to `Terminal::decline` for the same answer; taking events out never answers by itself. Reading and writing files, checking paths, compressing and decompressing data, making and reading rsync signatures and deltas, and checking `pw` are up to the application.
 
@@ -133,7 +145,7 @@ A malformed `id` makes the whole report ignored, so that it cannot overwrite the
 
 When the number of columns changes while the cursor is on a prompt or input line (see `RowView.input`), the rows from the start of the prompt (OSC 133 `A`) down are not reflowed but kept as they are (each row is cut or padded to the new width, and the number of rows does not change, so the old contents stay visible until the shell repaints), and the cursor keeps its row counted from the start of the prompt, so that the shell redraws the prompt (shells repaint it on SIGWINCH, moving up by a row count that was decided before the reflow).
 
-Rows above it are reflowed as before. A shell that sends no OSC 133, or sends `A` but never `C` (so the output cannot be told from the prompt), is reflowed as before; the first prompt, before the shell has sent a `C`, is also reflowed.
+Rows above it are reflowed as before. When the prompt follows output that did not end with a newline on the same row, the row is split there and only the output is reflowed. A shell that sends no OSC 133, or sends `A` but never `C` (so the output cannot be told from the prompt), is reflowed as before; the first prompt, before the shell has sent a `C`, is also reflowed.
 
 ## Other kitty extensions
 

@@ -2,8 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::{num, Out};
-use crate::protocols::display::editing::cursor::{self, RestoreMotion};
+use super::Out;
 use crate::protocols::display::graphics::restore;
 use crate::protocols::display::graphics::{Image, ImageFormat};
 use crate::terminal::images::{Images, VirtualPlacement};
@@ -131,8 +130,7 @@ impl Out {
         );
     }
 
-    /// 行 `lines` に付いた配置を置く。`absolute` なら行 `j` は画面の `j` 行目。そうでなければ、
-    /// カーソルは最後の行（`last`）にいて、行 `j` はその `last - j` 行上（`rows` 行より上は届かない）。
+    /// 行 `lines` に付いた配置を置く。`absolute` と `rows` は [`Out::on_row`] と同じ。
     pub(super) fn line_placements(
         &mut self,
         lines: &[&Line],
@@ -150,24 +148,16 @@ impl Out {
             if ps.is_empty() {
                 continue;
             }
-            let up = last - j;
-            if !absolute && up >= rows {
-                continue;
-            }
-            if !absolute && up > 0 {
-                cursor::write_motion(&mut self.buf, RestoreMotion::Up(num(up)));
-            }
-            for p in ps {
-                if absolute {
-                    self.cup(p.col, j);
-                } else {
-                    self.cha(p.col);
+            self.on_row(j, last, absolute, rows, |out| {
+                for p in ps {
+                    if absolute {
+                        out.cup(p.col, j);
+                    } else {
+                        out.cha(p.col);
+                    }
+                    out.place(p);
                 }
-                self.place(p);
-            }
-            if !absolute && up > 0 {
-                cursor::write_motion(&mut self.buf, RestoreMotion::Down(num(up)));
-            }
+            });
         }
     }
 }

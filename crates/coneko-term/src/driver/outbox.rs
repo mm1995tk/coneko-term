@@ -114,6 +114,11 @@ impl Outbox {
         self.events.push(event);
     }
 
+    /// 溜まっているイベントのうち、古いほうの `n` 個より後ろ。
+    pub(super) fn events_after(&self, n: usize) -> &[Event] {
+        &self.events[n..]
+    }
+
     /// PTY へ送るバイト列を取り出す。出口は空になる。
     pub(super) fn take_output(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.output)
@@ -626,8 +631,10 @@ mod tests {
     #[test]
     fn output_outside_the_budget_is_never_dropped() {
         let mut t = Terminal::new(10, 40);
-        // 報告と受け付けを有効にする
+        // 報告と受け付けを有効にし、クリップボードへの書き込みとファイル転送の取り消しを答え待ちにする
         t.write(b"\x1b[?1004h\x1b[?1003h\x1b[?1016h\x1b]72;t=a\x1b\\");
+        t.write(b"\x1b]5522;type=write:id=w\x1b\\\x1b]5522;type=wdata\x1b\\");
+        t.write(b"\x1b]5113;ac=cancel;id=f\x1b\\");
         t.take_output();
         t.take_events();
         t.exhaust_reply_budget();

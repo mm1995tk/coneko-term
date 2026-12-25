@@ -12,9 +12,11 @@
 //!   [`DndEvent::DropDisabled`] になる。受け付けている間だけ、`drop_*` のメソッドは働く。
 //! - GUI は OS のドラッグの動きを `Terminal::drop_move`・`Terminal::drop_leave`・
 //!   `Terminal::drop_drop` で渡す（位置、MIME の種類、許す操作）。`t=m` / `t=M` の
-//!   バイト列はここで仕様の形に組む。MIME の種類の一覧は、最初の移動と変わったときだけ付ける。
+//!   バイト列はここで仕様の形に組む。MIME の種類の一覧は、最初の移動と、変わったときと、`t=a` で受け付け直した
+//!   あとだけ付ける。空白（一覧の
+//!   区切り）・制御文字を含む種類、長すぎる種類、数の上限を超えた分は、一覧に入れない。
 //! - プログラムの答え（`t=m:o=O`）は [`DndEvent::DropResponse`]、データの頼み（`t=r`）は
-//!   [`DndEvent::DropRequest`]、終わり（`t=r:o=O`）は [`DndEvent::DropFinished`] になる。
+//!   [`DndEvent::DropRequest`]（番号は、GUI が `Terminal::drop_drop` に渡した一覧の中のもの）、終わり（`t=r:o=O`）は [`DndEvent::DropFinished`] になる。
 //!   データの頼みのうち、ドロップの前・範囲外・`text/uri-list` を先に頼んでいない・頼みが多すぎる、
 //!   はここですぐ `t=R` で断る。答えは `Terminal::drop_data_reply` と `Terminal::drop_error_reply`。
 //!
@@ -24,16 +26,20 @@
 //!   GUI がドラッグの身振りを見つけたら `Terminal::drag_gesture` で `t=o` をプログラムへ送る。
 //! - プログラムの申し出（`t=o:o=flags`）、先に送るデータ（`t=p`）、画像、`t=P:x=-1` を溜め、
 //!   そろったところで [`DndEvent::DragStart`] にする。GUI は OS のドラッグを始め、
-//!   `Terminal::drag_started` か `Terminal::drag_error` で答える。
+//!   `Terminal::drag_started` か `Terminal::drag_error` で答える。答えと進み具合の知らせには、どのドラッグのものか
+//!   （[`DragOffer::drag`]）を付け、いまのドラッグのものだけを受ける。
 //! - 始まったあとの `t=e`（データ）・`t=E`（エラー・取り消し）・`t=k`（遠くの機械へのドラッグ）は
 //!   それぞれイベントになる。OS 側の進み具合は `Terminal::drag_accepted` などで `t=e` にする。
 //!
 //! # そのほか
 //!
 //! - 対応の問い合わせ（`t=q`）には、その場で `t=q` を返す。
-//! - `i` は、`t=a` と `t=o` で渡されたものを、そのあとの送信にそのまま入れる（多重化装置のため）。
+//! - `i` は、`t=a` と `t=o` で渡されたものを、そのあとの送信にそのまま入れる（多重化装置のため）。受け付けと
+//!   有効化（`t=o:x=1`）は、`i` が無ければ 0（付けない）にし、やめる（`t=A`・`t=o:x=2`）と忘れる。パケットへの
+//!   返事には、そのパケットに `i` があれば、それを入れる。
 //! - 分けて送られたペイロード（`m=1`）は、そろってから 1 つとして扱う。最初のパケットの
-//!   鍵だけを使う。別の `t` のパケットが割り込んだら、途中のものを捨てる。
+//!   鍵だけを使う。別の `t` のパケットが割り込む・読めないパケットが来る・上限を超えると、途中のものを捨てて、
+//!   残りの続き（`t` の無いパケット）を終わりまで読み飛ばす。`t` を省いた `t=a` として読まないため。
 //! - 知らない `t`・不正な鍵・不正な数は捨てる。
 //!
 //! キー・値・区切り・決まった値の定義は `terminal-control-functions` の `kitty::dnd` のものを使う。パケット 1 つの
@@ -77,7 +83,7 @@ use terminal_control_functions::kitty::dnd::{
 };
 
 pub(crate) use packet::{from_osc, Command};
-use packet::{Decoded, Meta, Packet, Payload};
+use packet::{Decoded, Meta, Packet, Payload, Unreadable};
 pub(crate) use send::Outgoing;
 pub use source::{DragImage, DragOffer};
 // `t` の値（`Meta::event_type`）と、`t=o` の `x` の値（`Meta::offer_switch`）。
@@ -262,18 +268,19 @@ pub struct DropRequest {
     pub kind: DropRequestKind,
 }
 
-/// ドロップの頼みの種類。鍵は仕様の `x`・`y`・`Y`。
+/// ドロップの頼みの種類。鍵は仕様の `x`・`y`・`Y`。MIME の種類の番号は、`Terminal::drop_drop` に渡した一覧の中の
+/// もの（プログラムに伝えなかった種類も数える）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropRequestKind {
     /// `t=r:x=idx`: 落とされた一覧の `index` 番目（1 始まり）の MIME の種類のデータ。
     Data {
-        /// 1 始まりの番号。
+        /// MIME の種類の番号（1 始まり）。
         index: u32,
     },
     /// `t=r:x=idx:y=subidx`: `text/uri-list`（`index` 番目の種類）の `sub_index` 番目の項目
     /// （遠くの機械からのドロップ）。
     Entry {
-        /// `text/uri-list` の、MIME の種類の中の番号（1 始まり）。
+        /// `text/uri-list` の、MIME の種類の番号（1 始まり）。
         index: u32,
         /// 一覧の中の項目の番号（1 始まり）。
         sub_index: u32,
@@ -316,16 +323,16 @@ pub enum DropForm {
     File,
     /// シンボリックリンク。データはリンク先。
     Symlink,
-    /// ディレクトリ。データは、中の項目を NUL で区切った一覧。`u32` は handle（0 と 1 以外）。
+    /// ディレクトリ。データは、中の項目を NUL で区切った一覧。`u32` は handle（2 から `i32::MAX` まで。
+    /// [`DropForm::is_reserved_handle`]）。
     Directory(u32),
 }
 
 impl DropForm {
-    /// ディレクトリの handle に使えない値（ふつうのファイルとシンボリックリンクを表す値）か。
+    /// ディレクトリの handle に使えない値か。ふつうのファイルとシンボリックリンクを表す値と、`i32` に収まらない値
+    /// （パケットの数は 32 ビットの整数なので、プログラムが頼みに書けない）。
     pub fn is_reserved_handle(handle: u32) -> bool {
-        [ENTRY_FILE, ENTRY_SYMLINK]
-            .into_iter()
-            .any(|v| u32::try_from(v) == Ok(handle))
+        i32::try_from(handle).map_or(true, |h| h == ENTRY_FILE || h == ENTRY_SYMLINK)
     }
 }
 
@@ -516,14 +523,20 @@ pub enum DndEvent {
     },
 }
 
-/// 分けて送られている途中のパケット。データの種類（`t=p`・`t=e`・`t=k`）は届くたびに base64 を戻して溜め、
-/// ほかの種類は文字のまま溜める。
-#[derive(Debug)]
-struct Chain {
-    meta: Meta,
-    body: ChainBody,
+/// 分けて送られるパケット（`m=1`）の、つなぎの途中。
+#[derive(Debug, Default)]
+enum Chain {
+    /// 分けて送られている途中ではない。
+    #[default]
+    None,
+    /// つないでいる途中。鍵は最初のパケットのもの。
+    Joining { meta: Meta, body: ChainBody },
+    /// 途中のものを捨てた。続きを終わりまで読み飛ばす。
+    Skipping,
 }
 
+/// つないでいる途中の中身。データの種類（`t=p`・`t=e`・`t=k`）は届くたびに base64 を戻して溜め、
+/// ほかの種類は文字のまま溜める。
 #[derive(Debug)]
 enum ChainBody {
     /// 文字（MIME の一覧など）。
@@ -532,20 +545,18 @@ enum ChainBody {
     Data(Base64Decoder<Decoded>),
 }
 
-impl Chain {
-    /// `text`: 字のドラッグ画像なら、その画像の UTF-8 の確かめの続き。
-    fn new(meta: Meta, payload: &[u8], text: Option<Utf8Check>) -> Chain {
+impl ChainBody {
+    /// `meta` で始まるパケットの中身。`text`: 字のドラッグ画像なら、その画像の UTF-8 の確かめの続き。
+    fn new(meta: &Meta, payload: &[u8], text: Option<Utf8Check>) -> ChainBody {
         let mut body = if meta.carries_data() {
             ChainBody::Data(packet::decoder(text))
         } else {
             ChainBody::Text(Vec::new())
         };
         body.push(payload);
-        Chain { meta, body }
+        body
     }
-}
 
-impl ChainBody {
     /// 溜めた長さ（データは base64 の長さ）。
     fn len(&self) -> usize {
         match self {
@@ -602,7 +613,7 @@ impl Output {
 /// `Terminal::drag_offers_enabled` など）は、端末の状態を直に読む。
 #[derive(Debug, Default)]
 pub(crate) struct Dnd {
-    chain: Option<Chain>,
+    chain: Chain,
     /// ドロップを受ける側（窓の上のドラッグとドロップの途中）。
     target: DropTarget,
     /// ドラッグを始める側（身振り・溜めている申し出・始まったドラッグ）。
@@ -616,7 +627,9 @@ fn clean_text(s: &str, max: usize) -> String {
 }
 
 fn valid_mime(m: &str) -> bool {
-    !m.is_empty() && m.chars().count() <= MAX_MIME_LEN && !m.chars().any(|c| c.is_control())
+    !m.is_empty()
+        && m.chars().count() <= MAX_MIME_LEN
+        && !m.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 /// 空白で区切った MIME の一覧。多すぎれば `Efbig`、UTF-8 でない・不正な種類があれば `Einval`。
@@ -649,12 +662,23 @@ fn chain_cap(meta: &Meta) -> usize {
     }
 }
 
+impl Chain {
+    /// 途中のものを捨てたあとの状態。`more` が真なら、続きが来るので読み飛ばす。
+    fn skip(more: bool) -> Chain {
+        if more {
+            Chain::Skipping
+        } else {
+            Chain::None
+        }
+    }
+}
+
 impl Dnd {
     /// やり取りの途中を全部捨てる（リセット）。受け付けていた・申し出ていた（`lasting`）なら、それを知らせる
     /// イベントを返す。イベントの順は、ドロップの途中なら `DropFinished`、受け付けていたら `DropDisabled`、
     /// 申し出ていたら `DragDisabled`。続く状態は読むだけ（RIS で初期に戻すのは端末の状態。この後に戻すこと）。
     pub(crate) fn reset(&mut self, lasting: &DragAndDrop) -> Vec<DndEvent> {
-        self.chain = None;
+        self.chain = Chain::None;
         let mut events: Vec<DndEvent> = self.target.reset(&lasting.drops).collect();
         events.extend(self.source.reset(&lasting.drags));
         events
@@ -667,48 +691,66 @@ impl Dnd {
             // 問い合わせは、分けて送られている途中でもよい。
             return Output::reply(send::query_reply(meta.id));
         }
-        if let Some(chain) = &mut self.chain {
-            if !meta.kind_given || meta.kind == chain.meta.kind {
-                if chain.body.len() + payload.len() > chain_cap(&chain.meta) {
-                    let carries_data = chain.meta.carries_data();
-                    self.chain = None;
-                    if carries_data {
-                        // データを運ぶ種類（`t=p`・`t=e`・`t=k`）はすべてドラッグ側。
-                        return self.source.fail(lasting.drags.id(), DndError::Efbig);
-                    }
-                    return Output::default();
+        match std::mem::take(&mut self.chain) {
+            Chain::Joining {
+                meta: first,
+                mut body,
+            } if !meta.kind_given || meta.kind == first.kind => {
+                if body.len() + payload.len() > chain_cap(&first) {
+                    return self.too_long(lasting, &first, meta.more);
                 }
-                chain.body.push(payload);
+                body.push(payload);
                 if meta.more {
+                    self.chain = Chain::Joining { meta: first, body };
                     return Output::default();
                 }
-                let Chain { meta, body } = self.chain.take().expect("chain");
                 // 最後のパケットが空なら、データの終わりの印。
                 let ended = payload.is_empty();
                 return match body {
                     ChainBody::Text(text) => {
-                        self.process(lasting, &meta, Payload::Raw(&text), ended)
+                        self.process(lasting, &first, Payload::Raw(&text), ended)
                     }
                     ChainBody::Data(data) => {
-                        self.process(lasting, &meta, Payload::Decoded(data.finish()), ended)
+                        self.process(lasting, &first, Payload::Decoded(data.finish()), ended)
                     }
                 };
             }
+            Chain::Skipping if !meta.kind_given => {
+                self.chain = Chain::skip(meta.more);
+                return Output::default();
+            }
+            Chain::None => {}
             // 分けて送っている途中に別のパケットが来た: 仕様の違反。途中のものを捨てる。
-            self.chain = None;
+            Chain::Joining { .. } | Chain::Skipping => self.chain = Chain::Skipping,
         }
         if meta.more {
             if payload.len() > chain_cap(&meta) {
-                if meta.carries_data() {
-                    return self.source.fail(lasting.drags.id(), DndError::Efbig);
-                }
-                return Output::default();
+                return self.too_long(lasting, &meta, true);
             }
             let text = self.source.image_text_check(&meta);
-            self.chain = Some(Chain::new(meta, payload, text));
+            let body = ChainBody::new(&meta, payload, text);
+            self.chain = Chain::Joining { meta, body };
             return Output::default();
         }
         self.process(lasting, &meta, Payload::Raw(payload), payload.is_empty())
+    }
+
+    /// 上限を超えたものを捨てる。`meta` は最初のパケットの鍵、`more` は続きが来るか。
+    fn too_long(&mut self, lasting: &DragAndDrop, meta: &Meta, more: bool) -> Output {
+        self.chain = Chain::skip(more);
+        if meta.carries_data() {
+            // データを運ぶ種類（`t=p`・`t=e`・`t=k`）はすべてドラッグ側。
+            let id = meta.reply_id(lasting.drags.id());
+            return self.source.fail(id, DndError::Efbig);
+        }
+        Output::default()
+    }
+
+    /// 読めないパケットが来た。途中のものは欠けるので捨てる。
+    fn unreadable(&mut self, packet: Unreadable) {
+        // 途中に割り込んだもの（`t` がある）なら、捨てたものの続きがまだ来る。
+        let interrupted = packet.kind_given && !matches!(self.chain, Chain::None);
+        self.chain = Chain::skip(packet.more || interrupted);
     }
 
     /// そろったパケットを、`t` の種類で受ける側か始める側の 1 つだけに渡す。
@@ -792,30 +834,47 @@ pub(crate) enum Answer<'a> {
     },
     /// ドラッグの身振りを見つけた（`t=o`）。
     DragGesture(DndLocation),
+    /// いまのドラッグ（[`DragOffer`]）の知らせ。
+    Drag {
+        /// どのドラッグの知らせか（[`DragOffer::drag`]）。いまのドラッグでなければ何もしない。
+        drag: u32,
+        /// 知らせること。
+        report: DragReport<'a>,
+    },
+}
+
+/// 始めたドラッグの、答えと進み具合の知らせ（[`Answer::Drag`]）。
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DragReport<'a> {
     /// OS のドラッグが始まった（`t=E ; OK`）。
-    DragStarted,
+    Started,
     /// ドラッグを始められなかった、または止める（`t=E`）。
-    DragError {
+    Error {
         /// エラー。
         error: DndError,
         /// 説明。
         description: &'a str,
     },
     /// ドラッグが受け入れられた（`t=e:x=1`）。MIME の種類の番号（0 始まり）。
-    DragAccepted(u32),
+    Accepted(u32),
     /// 相手が行いそうな操作が変わった（`t=e:x=2`）。
-    DragAction(Option<DndOperation>),
+    Action(Option<DndOperation>),
     /// ドラッグが相手に落とされた（`t=e:x=3`）。
-    DragDropped,
+    Dropped,
     /// ドラッグが終わった（`t=e:x=4`）。真ならユーザーが取り消した。
-    DragFinished(bool),
+    Finished(bool),
     /// MIME の種類の番号（0 始まり）のデータを頼む（`t=e:x=5`）。
-    DragDataRequest(u32),
+    DataRequest(u32),
     /// `text/uri-list` の項目の番号（1 始まり）を頼む（`t=k`）。
-    DragEntryRequest(u32),
+    EntryRequest(u32),
 }
 
 impl Dnd {
+    /// いまのドラッグの番号（[`DragOffer::drag`]）。ドラッグの途中でなければ `None`。
+    pub(crate) fn current_drag(&self) -> Option<u32> {
+        self.source.current()
+    }
+
     /// 呼ぶ側の働きかけを、ドロップを受ける側かドラッグを始める側に渡し、PTY へ送るパケットを返す。送らないとき
     /// （受け付けていない・申し出ていないなど）は `None`。答えでイベントは出ない。
     pub(crate) fn answer<'a>(
@@ -849,16 +908,20 @@ impl Dnd {
                 description,
             } => target.drop_error_reply(drops, request, error, description),
             Answer::DragGesture(location) => source.drag_gesture(drags, location),
-            Answer::DragStarted => source.drag_started(drags),
-            Answer::DragError { error, description } => {
-                source.drag_error(drags, error, description)
-            }
-            Answer::DragAccepted(index) => source.drag_accepted(drags, index),
-            Answer::DragAction(operation) => source.drag_action(drags, operation),
-            Answer::DragDropped => source.drag_dropped(drags),
-            Answer::DragFinished(canceled) => source.drag_finished(drags, canceled),
-            Answer::DragDataRequest(index) => source.drag_data_request(drags, index),
-            Answer::DragEntryRequest(index) => source.drag_entry_request(drags, index),
+            // 終わったドラッグの知らせは、次のドラッグに当てない
+            Answer::Drag { drag, .. } if source.current() != Some(drag) => None,
+            Answer::Drag { report, .. } => match report {
+                DragReport::Started => source.drag_started(drags),
+                DragReport::Error { error, description } => {
+                    source.drag_error(drags, error, description)
+                }
+                DragReport::Accepted(index) => source.drag_accepted(drags, index),
+                DragReport::Action(operation) => source.drag_action(drags, operation),
+                DragReport::Dropped => source.drag_dropped(drags),
+                DragReport::Finished(canceled) => source.drag_finished(drags, canceled),
+                DragReport::DataRequest(index) => source.drag_data_request(drags, index),
+                DragReport::EntryRequest(index) => source.drag_entry_request(drags, index),
+            },
         }
     }
 }
@@ -868,7 +931,12 @@ impl Dnd {
 pub(crate) fn apply(dnd: &mut Dnd, lasting: &mut DragAndDrop, command: Command<'_>) -> Output {
     match command.packet() {
         Some(packet) => dnd.packet(lasting, packet),
-        None => Output::default(),
+        None => {
+            if let Some(packet) = command.unreadable() {
+                dnd.unreadable(packet);
+            }
+            Output::default()
+        }
     }
 }
 
@@ -918,6 +986,8 @@ mod tests {
         assert!(DropForm::is_reserved_handle(0));
         assert!(DropForm::is_reserved_handle(1));
         assert!(!DropForm::is_reserved_handle(2));
+        assert!(!DropForm::is_reserved_handle(0x7fff_ffff));
+        assert!(DropForm::is_reserved_handle(0x8000_0000));
     }
 
     #[test]

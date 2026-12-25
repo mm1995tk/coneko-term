@@ -1,4 +1,4 @@
-//! kitty の file transfer protocol（OSC 5113）: 命令の読み取りと返事の書き出し、セッションごとの quiet。
+//! kitty の file transfer protocol（OSC 5113）: 命令の読み取りと返事の書き出し、セッションごとの返事の省き方。
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/file-transfer-protocol/>
 //!
@@ -16,13 +16,17 @@
 //! - 鍵や値が知らないもの・読めないものは捨てる（`ac` が無い・知らない、`id` が空か `safe_string`
 //!   でない、`file` に `fid` か `n` が無い、base64 や数が読めない、`ft`・`zip`・`tt`・`q` が知らない値）。
 //!   知らない鍵は仕様どおり無視する。捨てたものに返事は出さない。
-//! - `q`（quiet）は、`send`・`receive` で受けた値をセッションの `id` ごとに覚え（新しい 32 個まで）、
-//!   状態の返事（`reply`）から省く。`q=1` は成功の知らせ（`OK`・`STARTED`・`PROGRESS`・`CANCELED`）を、
+//! - 答え（`reply`）は、`send`・`receive` で開いたセッションのものだけを出す。開いていない `id`、RIS の前の `id`、
+//!   取り消しに答え終わった `id` の答えは出さない。`finish` のあとと、エラーで終えたあとの答え（書き込みのエラー
+//!   など）は出す。開いていない `id` の `cancel` にも、1 度は答えられる。
+//! - セッションは 32 個まで覚える。超えたら、終わったものから忘れる。開いているものを忘れたあとは、覚えていない
+//!   `id` の答えも、省かずに出す。
+//! - `q`（quiet）は、`send`・`receive` で受けた値をセッションの `id` ごとに覚え、状態の返事から省く。`q=1` は成功の知らせ（`OK`・`STARTED`・`PROGRESS`・`CANCELED`）を、
 //!   `q=2` はエラーも省く。データとファイルの一覧は省かない。
 //!
 //! 1 つの OSC を読んで値にすること（`Command::request`）と、返事のバイト列を書くこと（`write_status`・
 //! `write_listing`・`write_data`）は、バイト列と命令の型だけを扱う関数にしてある。状態（`FileTransfer`）は、
-//! セッションごとの `q` を覚えて返事を省くかを決めることと、base64 を戻してイベントにすることだけをする。
+//! セッションの段階と `q` を覚えて、返事を出すかを決めることだけをする。
 //! PTY からの命令には返事を出さない（返事は全部、呼ぶ側の公開のメソッドから出る）。命令は
 //! `apply` がイベントを値で返し、答えは `reply` が、書き方を持つ値（`Reply`）
 //! を省かなければそのまま返す。どちらも出口には書かない。状態は端末の状態の
@@ -642,6 +646,15 @@ impl<'a> Reply<'a> {
         })
     }
 
+    /// 答えるセッションの `id`。
+    fn id(&self) -> &'a str {
+        match *self {
+            Reply::Status(StatusReply { id, .. })
+            | Reply::Listing { id, .. }
+            | Reply::Data { id, .. } => id,
+        }
+    }
+
     /// 出口（`out`）の末尾に書く。
     pub(crate) fn write(&self, out: &mut Vec<u8>) {
         match *self {
@@ -819,14 +832,20 @@ pub enum FileTransferEvent {
     },
 }
 
-/// 呼ぶ側の答えを、送るなら返す。状態の返事は、セッションの quiet（`transfer`）に従って省くとき `None`。
-/// 一覧とデータは省かない。
-pub(crate) fn reply<'a>(transfer: &FileTransfer, reply: Reply<'a>) -> Option<Reply<'a>> {
+/// 呼ぶ側の答えを、送るなら返す。答えを送ってよいセッションが無いとき（`transfer`）と、状態の返事を quiet に
+/// 従って省くとき `None`。一覧とデータは、quiet では省かない。
+pub(crate) fn reply<'a>(transfer: &mut FileTransfer, reply: Reply<'a>) -> Option<Reply<'a>> {
+    let quiet = transfer.quiet_of(reply.id())?;
     let Reply::Status(status) = &reply else {
         return Some(reply);
     };
     let is_error = matches!(status.status, ReplyStatus::Error(..));
-    match transfer.quiet_of(status.id) {
+    match status.status {
+        ReplyStatus::Error(..) if status.file_id.is_none() => transfer.end(status.id),
+        ReplyStatus::Success(Status::Canceled) => transfer.close(status.id),
+        _ => {}
+    }
+    match quiet {
         Quiet::Silent => None,
         Quiet::Errors if !is_error => None,
         Quiet::Verbose | Quiet::Errors => Some(reply),
@@ -840,9 +859,14 @@ pub(crate) fn apply(
     command: Command<'_>,
 ) -> Option<FileTransferEvent> {
     let ev = event(command.request()?)?;
-    if let FileTransferEvent::Send(s) | FileTransferEvent::Receive(s) = &ev {
-        let quiet = Quiet::try_from(u32::from(s.quiet)).unwrap_or(Quiet::Verbose);
-        transfer.remember(&s.id, quiet);
+    match &ev {
+        FileTransferEvent::Send(s) | FileTransferEvent::Receive(s) => {
+            let quiet = Quiet::try_from(u32::from(s.quiet)).unwrap_or(Quiet::Verbose);
+            transfer.open(&s.id, quiet);
+        }
+        FileTransferEvent::Finish { id } => transfer.end(id),
+        FileTransferEvent::Cancel { id } => transfer.cancel(id),
+        FileTransferEvent::File(_) | FileTransferEvent::Data(_) => {}
     }
     Some(ev)
 }
@@ -1190,7 +1214,7 @@ mod tests {
         );
     }
 
-    /// 覚えるセッションは新しい `MAX_SESSIONS` 個まで。古いものの quiet は忘れ、既定（省かない）に戻る。
+    /// 開いているセッションは新しい `MAX_SESSIONS` 個まで覚える。古いものの quiet は忘れ、既定（省かない）に戻る。
     #[test]
     fn old_sessions_are_forgotten_past_the_cap() {
         let mut ft = FileTransfer::default();
@@ -1198,7 +1222,7 @@ mod tests {
             let data = format!("5113;ac=send;id=s{i};q=2");
             apply(&mut ft, from_osc(data.as_bytes(), Terminator::St).unwrap()).expect("send");
         }
-        let ok = |ft: &FileTransfer, id: &str| {
+        let ok = |ft: &mut FileTransfer, id: &str| {
             reply(
                 ft,
                 Reply::Status(StatusReply {
@@ -1212,8 +1236,8 @@ mod tests {
             )
             .is_some()
         };
-        assert!(ok(&ft, "s0"));
-        assert!(!ok(&ft, "s1"));
+        assert!(ok(&mut ft, "s0"));
+        assert!(!ok(&mut ft, "s1"));
     }
 
     #[test]

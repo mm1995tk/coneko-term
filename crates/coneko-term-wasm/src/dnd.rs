@@ -5,7 +5,7 @@ use coneko_term::dnd::{
     DndError, DndEvent, DndLocation, DndOperation, DndOperations, DragEntryForm, DragImageFormat,
     DropForm, DropRequest, DropRequestKind,
 };
-use coneko_term::Event;
+use coneko_term::{Event, Terminal};
 use wasm_bindgen::prelude::*;
 
 use crate::{WasmEvent, WasmTerminal};
@@ -36,7 +36,7 @@ pub enum WasmDndKind {
     /// プログラムがドラッグを始められなくなった。
     DragDisabled = 6,
     /// ドラッグを始める求め。数は `[許す操作 (WasmDndOperation のビットの和), 始める画像の番号 (無ければ -1),
-    /// MIME の数 n, 画像の数 m, 先に送ったデータがあるか × n, (形式, 幅, 高さ, 不透明度) × m, 機械の ID があるか]`、
+    /// MIME の数 n, 画像の数 m, 先に送ったデータがあるか × n, (形式, 幅, 高さ, 不透明度) × m, 機械の ID があるか, どのドラッグか]`、
     /// 文字列は `MIME の種類 × n, [機械の ID]`、バイト列は `データ × n, 画像のデータ × m`。
     DragStart = 7,
     /// ドラッグの画像を変える。数は `[番号 (外すなら -1)]`。
@@ -193,6 +193,7 @@ fn ints_of(ev: &DndEvent) -> Vec<i32> {
                 ints.push(img.opacity as i32);
             }
             ints.push(o.machine_id.is_some() as i32);
+            ints.push(o.drag as i32);
             ints
         }
         DndEvent::DragImage { index } => vec![index.map_or(-1, |i| i as i32)],
@@ -433,45 +434,63 @@ impl WasmTerminal {
     }
 
     /// OS のドラッグが始まった。
-    pub fn drag_started(&mut self) -> bool {
-        self.term.drag_started()
+    ///
+    /// ここから下の `drag` は、どのドラッグの知らせか（`DragStart` の数の並びの最後）。省けば、いまのドラッグ。
+    /// 終わったドラッグなら何もせず、偽を返す。
+    pub fn drag_started(&mut self, drag: Option<u32>) -> bool {
+        self.for_drag(drag, |t, drag| t.drag_started(drag))
     }
 
     /// ドラッグを始められなかった・止める。`error` は POSIX の記号名。
-    pub fn drag_error(&mut self, error: &str, description: &str) -> bool {
-        self.term.drag_error(dnd_error(error), description)
+    pub fn drag_error(&mut self, error: &str, description: &str, drag: Option<u32>) -> bool {
+        self.for_drag(drag, |t, drag| {
+            t.drag_error(drag, dnd_error(error), description)
+        })
     }
 
     /// ドラッグが受け入れられた。
-    pub fn drag_accepted(&mut self, index: u32) -> bool {
-        self.term.drag_accepted(index)
+    pub fn drag_accepted(&mut self, index: u32, drag: Option<u32>) -> bool {
+        self.for_drag(drag, |t, drag| t.drag_accepted(drag, index))
     }
 
     /// 相手が行いそうな操作が変わった。`operation` が無ければ受け付けない。
-    pub fn drag_action(&mut self, operation: Option<WasmDndOperation>) -> bool {
-        self.term.drag_action(operation.map(|op| match op {
+    pub fn drag_action(&mut self, operation: Option<WasmDndOperation>, drag: Option<u32>) -> bool {
+        let operation = operation.map(|op| match op {
             WasmDndOperation::Copy => DndOperation::Copy,
             WasmDndOperation::Move => DndOperation::Move,
-        }))
+        });
+        self.for_drag(drag, |t, drag| t.drag_action(drag, operation))
     }
 
     /// ドラッグが相手に落とされた。
-    pub fn drag_dropped(&mut self) -> bool {
-        self.term.drag_dropped()
+    pub fn drag_dropped(&mut self, drag: Option<u32>) -> bool {
+        self.for_drag(drag, |t, drag| t.drag_dropped(drag))
     }
 
     /// ドラッグが終わった。
-    pub fn drag_finished(&mut self, canceled: bool) -> bool {
-        self.term.drag_finished(canceled)
+    pub fn drag_finished(&mut self, canceled: bool, drag: Option<u32>) -> bool {
+        self.for_drag(drag, |t, drag| t.drag_finished(drag, canceled))
     }
 
     /// MIME の種類のデータをプログラムに頼む。
-    pub fn drag_data_request(&mut self, index: u32) -> bool {
-        self.term.drag_data_request(index)
+    pub fn drag_data_request(&mut self, index: u32, drag: Option<u32>) -> bool {
+        self.for_drag(drag, |t, drag| t.drag_data_request(drag, index))
     }
 
     /// 遠くの機械へのドラッグで、`text/uri-list` の項目をプログラムに頼む。
-    pub fn drag_entry_request(&mut self, index: u32) -> bool {
-        self.term.drag_entry_request(index)
+    pub fn drag_entry_request(&mut self, index: u32, drag: Option<u32>) -> bool {
+        self.for_drag(drag, |t, drag| t.drag_entry_request(drag, index))
+    }
+}
+
+impl WasmTerminal {
+    /// ドラッグ `drag`（省けば、いまのドラッグ）の知らせをする。ドラッグの途中でなければ偽。
+    fn for_drag(
+        &mut self,
+        drag: Option<u32>,
+        report: impl FnOnce(&mut Terminal, u32) -> bool,
+    ) -> bool {
+        drag.or(self.term.current_drag())
+            .is_some_and(|drag| report(&mut self.term, drag))
     }
 }

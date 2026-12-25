@@ -216,3 +216,72 @@ fn alt_screen_does_not_change_the_primary_prompt_rule() {
     assert_eq!(logical_lines(&t)[..5], ls_lines()[..]);
     assert_eq!(text(&t, 15), prompt1()[..60]);
 }
+
+/// `A` をプロンプトの外（bash の `PROMPT_COMMAND` など）で出すシェルは、描き直すときに `A` を送り直さない。
+/// 行を消して描き直しても、組み直さないのは今のプロンプトだけで、前のプロンプトからの出力は組み直す。
+#[test]
+fn a_prompt_redrawn_without_its_mark_is_still_the_current_prompt() {
+    for (output, want) in [
+        (
+            "0123456789 the output of make\r\n",
+            &["$ make", "0123456789 the output of make", "$ l"][..],
+        ),
+        ("", &["$ make", "$ l"]),
+    ] {
+        let mut t = term(12, 40);
+        w(
+            &mut t,
+            "\x1b]133;C\x07\x1b]133;A\x07$ make\r\n\x1b]133;C\x07",
+        );
+        w(&mut t, output);
+        w(&mut t, "\x1b]133;A\x07$ l");
+        for cols in [30, 20, 5, 40] {
+            t.resize(12, cols);
+            w(&mut t, "\r\x1b[K\r$ l");
+            if cols > 5 {
+                assert_eq!(logical_lines(&t), want, "{cols} columns");
+            }
+        }
+        assert_eq!(logical_lines(&t), want);
+    }
+}
+
+/// 改行の無い出力のすぐ右にプロンプトが出ていても、出力は組み直す。プロンプトは行を分けるので、シェルがその行を
+/// 消して描き直しても、出力は残る。
+#[test]
+fn output_without_a_newline_before_the_prompt_is_reflowed() {
+    let redraw = "\r\x1b[K\r\x1b]133;A\x07$ \x1b]133;B\x07ls";
+    for len in [10, 39, 40, 70, 80] {
+        for redraws in [true, false] {
+            let output = "x".repeat(len);
+            let mut t = term(12, 40);
+            w(&mut t, "\x1b]133;A\x07$ cat\r\n\x1b]133;C\x07");
+            w(&mut t, &output);
+            w(&mut t, "\x1b]133;A\x07$ \x1b]133;B\x07ls");
+            for cols in [30, 50, 9, 40] {
+                t.resize(12, cols);
+                if redraws {
+                    w(&mut t, redraw);
+                }
+                let c = t.screen().cursor();
+                assert_eq!((text(&t, c.y).as_str(), c.x), ("$ ls", 4));
+                assert_eq!(
+                    logical_lines(&t),
+                    ["$ cat", &output, "$ ls"],
+                    "{len} letters, {cols} columns"
+                );
+            }
+        }
+    }
+}
+
+/// カーソルより下に残っている出力も組み直す（画面の途中でプロンプトを出したとき）。
+#[test]
+fn output_below_the_prompt_is_reflowed() {
+    let mut t = term(8, 20);
+    w(&mut t, "\x1b]133;C\x07\r\n\r\nabcdefghijklmnop\x1b[H");
+    w(&mut t, "\x1b]133;A\x07$ \x1b]133;B\x07");
+    t.resize(8, 10);
+    assert_eq!(logical_lines(&t), ["$", "", "abcdefghijklmnop"]);
+    assert_eq!((t.screen().cursor().x, t.screen().cursor().y), (2, 0));
+}

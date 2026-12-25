@@ -12,7 +12,7 @@ use terminal_control_functions::xterm::{self, OperatingSystemCommand as XtermOsc
 
 use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadRequest, ClipboardWrite, Output, Reply,
-    MAX_WRITE_BYTES,
+    MAX_WAITING, MAX_WRITE_BYTES,
 };
 use crate::support::base64;
 use crate::vt::osc;
@@ -96,8 +96,6 @@ pub(super) fn write_selection_reply(
 
 /// OSC 52 のイベントの `id` の頭。OSC 5522 の `id` には `:` が入らない（[`super::osc5522::clean_id`]）。
 const OSC52_ID: &str = "osc52:";
-/// 答えを待つ読み取りの数の上限。超えたら古いものを忘れる（その答えは出さない）。
-pub(super) const MAX_READS: usize = 64;
 const TEXT_PLAIN: &str = "text/plain";
 
 /// `id` が OSC 52 のイベントに付けたものか。
@@ -165,7 +163,8 @@ impl Osc52 {
             });
         };
         let id = self.next_id();
-        if self.reads.len() >= MAX_READS {
+        // 多すぎれば、古いものを忘れる（その答えは出さない）
+        if self.reads.len() >= MAX_WAITING {
             self.reads.remove(0);
         }
         self.reads.push(Read {
@@ -224,7 +223,7 @@ mod tests {
     //! 読み取りと答えの対応付けを見る。`Terminal` の入力から呼ぶ側の答えまでの流れは結合テスト
     //! （`tests/clipboard.rs`）に置く。
 
-    use super::super::osc52::{write_selection_reply, Osc52, Selection, SelectionData, MAX_READS};
+    use super::super::osc52::{write_selection_reply, Osc52, Selection, SelectionData};
 
     /// 答え（[`Osc52::answer`] など）が書く返事。答えが無ければ空。
     fn written(reply: Option<Reply<'_>>) -> Vec<u8> {
@@ -358,7 +357,7 @@ mod tests {
         let mut c = Osc52::default();
         let first = read(&mut c, "c;?", Terminator::Bel);
         let second = read(&mut c, "c;?", Terminator::Bel);
-        for _ in 1..MAX_READS {
+        for _ in 1..MAX_WAITING {
             read(&mut c, "c;?", Terminator::Bel);
         }
         assert_eq!(written(c.answer(&first, b"")), b"");

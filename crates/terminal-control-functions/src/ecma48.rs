@@ -204,7 +204,8 @@ impl CsiKey {
     }
 }
 
-/// ECMA-48 の制御シーケンスで表す制御機能。私用の印も中間バイトも無く、終端は 04/00〜06/15。
+/// ECMA-48 の制御シーケンスで表す制御機能。私用の印は無く、終端は 04/00〜06/15。中間バイトがあるのは SL・SR
+/// （SP、02/00）だけ。
 ///
 /// 端末が同じに扱う機能（CUD と VPR など）も、規格の上では別の機能なので別の variant にする。
 /// 端末が受けるか送るかは型に持たせない（DSR と CPR は両方向で使う、ECMA-48 8.3.14・8.3.35）。
@@ -274,18 +275,26 @@ pub enum ControlSequence {
     Sgr,
     /// DSR（DEVICE STATUS REPORT、`CSI Ps 06/14`、ECMA-48 8.3.35）。パラメーターは [`DeviceStatus`]。
     Dsr,
+    /// SL（SCROLL LEFT、`CSI Pn 02/00 04/00`、ECMA-48 8.3.121）。
+    Sl,
+    /// SR（SCROLL RIGHT、`CSI Pn 02/00 04/01`、ECMA-48 8.3.135）。
+    Sr,
 }
 
 impl ControlSequence {
     /// この機能のキー。
     pub const fn key(self) -> CsiKey {
-        CsiKey::new(None, None, self.final_byte())
+        let intermediate = match self {
+            Self::Sl | Self::Sr => Some(0x20),
+            _ => None,
+        };
+        CsiKey::new(None, intermediate, self.final_byte())
     }
 
     const fn final_byte(self) -> u8 {
         match self {
-            Self::Ich => 0x40,
-            Self::Cuu => 0x41,
+            Self::Ich | Self::Sl => 0x40,
+            Self::Cuu | Self::Sr => 0x41,
             Self::Cud => 0x42,
             Self::Cuf => 0x43,
             Self::Cub => 0x44,
@@ -321,8 +330,19 @@ impl ControlSequence {
 
     /// キーに当たる機能。ここで定義していないキーなら `None`。
     pub const fn from_key(key: CsiKey) -> Option<Self> {
-        if key.private_marker.is_some() || key.intermediate.is_some() {
+        if key.private_marker.is_some() {
             return None;
+        }
+        match key.intermediate {
+            None => {}
+            Some(0x20) => {
+                return match key.final_byte {
+                    0x40 => Some(Self::Sl),
+                    0x41 => Some(Self::Sr),
+                    _ => None,
+                }
+            }
+            Some(_) => return None,
         }
         match key.final_byte {
             0x40 => Some(Self::Ich),
@@ -792,6 +812,8 @@ mod tests {
             (ControlSequence::Rm, CsiKey::new(None, None, b'l')),
             (ControlSequence::Sgr, CsiKey::new(None, None, b'm')),
             (ControlSequence::Dsr, CsiKey::new(None, None, b'n')),
+            (ControlSequence::Sl, CsiKey::new(None, Some(b' '), b'@')),
+            (ControlSequence::Sr, CsiKey::new(None, Some(b' '), b'A')),
         ];
         for (sequence, key) in cases {
             assert_eq!(sequence.key(), key);

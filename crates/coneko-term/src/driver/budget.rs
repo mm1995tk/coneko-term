@@ -214,6 +214,17 @@ fn screen_cases(d: Dims) -> Vec<Case> {
         case("insert cells", &full, b"\x1b[H\x1b[250@", 4 << 10),
         case("delete cells", &full, b"\x1b[H\x1b[250P", 4 << 10),
         case("erase cells", &full, b"\x1b[H\x1b[999X", 4 << 10),
+        case("scroll left", &full, b"\x1b[999 @", 4 << 10),
+        case("scroll right", &full, b"\x1b[ A", 4 << 10),
+        case("insert columns", &full, b"\x1b[H\x1b[250'}", 4 << 10),
+        case("delete columns", &fill_sized(d), b"\x1b[H\x1b['~", 4 << 10),
+        case(
+            "erase between protected characters",
+            &b"\x1b[1\"qx\x1b[\"qx".repeat(d.rows * d.cols / 2),
+            b"\x1b[?2J",
+            4 << 10,
+        ),
+        case("soft reset", &full, b"\x1b[!p", 4 << 10),
         case("tabs without stops", b"\x1b[3g", b"\r\t", 4 << 10),
         case("tabs forward", b"", b"\r\x1b[999I", 4 << 10),
         case("tabs backward", b"", b"\x1b[999G\x1b[999Z", 4 << 10),
@@ -731,7 +742,7 @@ fn drag_data_is_bounded_and_gives_the_same_result() {
             let mut max_work = 0;
             for (i, input) in [&before, &after].into_iter().enumerate() {
                 if i == 1 {
-                    assert!(term.drag_started());
+                    assert!(term.drag_started(term.current_drag().expect("drag")));
                 }
                 match budget {
                     None => term.write(input),
@@ -893,6 +904,8 @@ fn mixed_inputs() -> Vec<Vec<u8>> {
     lines.extend(b"more\r\n".repeat(40));
     lines.extend_from_slice(b"\x1bcd\x1b[5n\x1b[?1049he\x1b[3J\x1b[?1049l");
     v.push(lines);
+    // 呼ぶ側が答える要求（そこで戻る）と、そのすぐ後ろの字・残りを書くシーケンス・返事
+    v.push(b"a\x1b[9b\x1b]52;c;?\x07b\x1b[7b\x1b]99;i=1:p=?;\x1b\\\x1b[c\x1b]52;p;?\x07".to_vec());
     // 途中で切れたシーケンス（次の書き込みに続く）で終わる入力
     v.push(b"a\x1b[12b\x1b]66;s=2;xy".to_vec());
     v

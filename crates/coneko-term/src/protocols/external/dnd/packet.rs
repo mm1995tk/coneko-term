@@ -67,6 +67,41 @@ impl<'a> Command<'a> {
             payload,
         })
     }
+
+    /// 読めないパケット（[`Command::packet`] が `None`）の、分けて送られるパケットのつなぎに要るところだけを読む。
+    /// Ps の後に `;` が無ければ `None`。
+    pub fn unreadable(self) -> Option<Unreadable> {
+        let sep = self.data.iter().position(|&b| b == METADATA_END)?;
+        let mut packet = Unreadable::default();
+        for kv in osc::split(&self.data[sep + 1..])
+            .0
+            .split(|&b| b == KEY_SEPARATOR)
+        {
+            let [key, KEY_VALUE_SEPARATOR, value @ ..] = kv else {
+                continue;
+            };
+            match MetadataKey::try_from(*key) {
+                Ok(MetadataKey::EventType) => packet.kind_given = true,
+                Ok(MetadataKey::More) => packet.more = remaining(value),
+                _ => {}
+            }
+        }
+        Some(packet)
+    }
+}
+
+/// 読めないパケットについて、分けて送られるパケットのつなぎに要ること（[`Command::unreadable`]）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unreadable {
+    /// `t` が書いてあったか。
+    pub kind_given: bool,
+    /// `m` がちょうど `1`（続きの塊がある）。
+    pub more: bool,
+}
+
+/// `m` の値が、続きの塊があることを表すか。
+fn remaining(value: &[u8]) -> bool {
+    osc::number(value).and_then(|n| More::try_from(n).ok()) == Some(More::Remaining)
 }
 
 /// 1 つのパケットのメタデータ。`o`・`x`・`y`・`X`・`Y` の意味は `t` ごとに違うので、数のまま持つ。
@@ -120,10 +155,7 @@ impl Meta {
                     m.kind = cs.next().filter(|_| cs.next().is_none())?;
                     m.kind_given = true;
                 }
-                Some(MetadataKey::More) => {
-                    m.more = osc::number(v.as_bytes()).and_then(|n| More::try_from(n).ok())
-                        == Some(More::Remaining)
-                }
+                Some(MetadataKey::More) => m.more = remaining(v.as_bytes()),
                 Some(MetadataKey::Id) => m.id = u32::try_from(int()?).ok()?,
                 Some(MetadataKey::Operation) => m.operation = Some(int()?),
                 Some(MetadataKey::X) => m.x = Some(int()?),
@@ -134,6 +166,15 @@ impl Meta {
             }
         }
         Some(m)
+    }
+
+    /// 返事に入れる `i`: このパケットのもの。無ければ、覚えているもの（`noted`）。
+    pub fn reply_id(&self, noted: u32) -> u32 {
+        if self.id == 0 {
+            noted
+        } else {
+            self.id
+        }
     }
 
     /// `t` を規格の値として読む。知らない字なら `None`。

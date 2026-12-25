@@ -28,8 +28,11 @@ interface TextareaLike {
   readonly style: StyleLike;
   /** あれば、`nudge` で選択範囲を動かすのに使う（値の終わりの後ろへ動かし、値の終わりへ戻す）。 */
   setSelectionRange?(start: number, end: number): void;
-  /** あれば、`textarea` にフォーカスがあるかを見るのに使う（無ければ、あるとみなす）。 */
-  readonly ownerDocument?: { readonly activeElement: unknown } | null;
+  /**
+   * あれば、`textarea` にフォーカスがあるかを、根（文書か Shadow DOM の根）の `activeElement` で見るのに使う
+   * （無ければ、あるとみなす）。文書の `activeElement` は、Shadow DOM の中では外側の要素になる。
+   */
+  getRootNode?(): object;
 }
 
 /** 変換中の字を見せる要素のうち、ここで使う部分。 */
@@ -69,10 +72,10 @@ export interface Composition {
   sending: boolean;
   /** 変換中の字の、`textarea` の値の中の位置。 */
   readonly position: { start: number; end: number };
-  /** 変換中に keydown で先に送った字（確定のときに二重に送らない）。 */
-  dataAlreadySent: string;
-  /** 変換の字ではない字を、`textarea` の変化から読むのを待っている数。 */
-  unread: number;
+  /** `textarea` の値が変わるのを待っている読み取り（`readLater`）。古い順。 */
+  readonly unread: (() => void)[];
+  /** dead key を押して、組み合わせる字を待っているか。変換として確定したら下ろす。 */
+  unprocessedDeadKey: boolean;
 }
 
 /** 変換の状態を作る。 */
@@ -94,17 +97,38 @@ export function createComposition(
     composing: false,
     sending: false,
     position: { start: 0, end: 0 },
-    dataAlreadySent: "",
-    unread: 0,
+    unread: [],
+    unprocessedDeadKey: false,
   };
+}
+
+/**
+ * `textarea` の値が変わるのを待って `read` を呼ぶ。待っている間は `textarea` の値を消さないこと
+ * （`forgetCommitted` を使う）。
+ */
+function readLater(c: Composition, read: () => void): void {
+  c.unread.push(read);
+  c.schedule(() => {
+    const i = c.unread.indexOf(read);
+    if (i < 0) return; // `readNow` で済んでいる
+    c.unread.splice(i, 1);
+    read();
+  });
+}
+
+/** 待っている読み取りを、古い順に今する。値がもう変わっているとき（次のキーが来たときなど）に呼ぶ。 */
+export function readNow(c: Composition): void {
+  for (let read = c.unread.shift(); read; read = c.unread.shift()) read();
 }
 
 /** `compositionstart`。 */
 export function compositionStart(c: Composition): void {
+  // 変換の前に打った字を先に送る。確定した字の読み取りは、次の変換が始まっても続けて待てる
+  if (!c.sending) readNow(c);
   c.composing = true;
   c.position.start = c.textarea.value.length;
+  c.position.end = c.position.start;
   c.view.textContent = "";
-  c.dataAlreadySent = "";
   c.view.show();
 }
 
@@ -137,9 +161,10 @@ function compositionKeyDown(
     if (ev.keyCode === 16 || ev.keyCode === 17 || ev.keyCode === 18) {
       return false;
     }
-    // Enter などで、コマンドが走る前に確定した字を送る
-    finalizeComposition(c, false);
   }
+  // Enter などで、コマンドが走る前に、ここまでに打った字と変換の字を送る
+  readNow(c);
+  if (c.composing) finalizeComposition(c, false);
   if (ev.keyCode === 229) {
     // 変換の字ではない字（数字や記号）が、IME が有効なまま打たれた
     handleAnyTextareaChanges(c);
@@ -151,24 +176,25 @@ function compositionKeyDown(
 function finalizeComposition(c: Composition, waitForPropagation: boolean): void {
   c.view.hide();
   c.composing = false;
+  c.unprocessedDeadKey = false;
   if (!waitForPropagation) {
-    c.sending = false;
     const input = c.textarea.value.substring(c.position.start, c.position.end);
+    // このあとに来る `compositionend` で、同じ字を二重に送らない
+    c.position.start = c.position.end;
     c.send(input);
     return;
   }
+  // 前に確定した字の読み取りがまだなら、それがここまでを一緒に読む
+  if (c.sending) return;
   // 多くのブラウザーで、composition のイベントは `textarea` の値が変わる前に来る。
   // `compositionend` の `data` はあてにならないので、一度待って値を読む
-  const current = { ...c.position };
+  const { start } = c.position;
   c.sending = true;
-  c.schedule(() => {
-    if (!c.sending) return;
+  readLater(c, () => {
     c.sending = false;
-    // keydown で先に送った分を引く（二重に打たれるのを防ぐ）
-    current.start += c.dataAlreadySent.length;
     const input = c.composing
-      ? c.textarea.value.substring(current.start, c.position.start)
-      : c.textarea.value.substring(current.start);
+      ? c.textarea.value.substring(start, c.position.start)
+      : c.textarea.value.substring(start);
     if (input.length > 0) c.send(input);
   });
 }
@@ -176,21 +202,32 @@ function finalizeComposition(c: Composition, waitForPropagation: boolean): void 
 /**
  * 送り終えて `textarea` に残っている字を消す。Cmd を押したキーの既定の動き（Cmd+← や Cmd+A）は、残った字の
  * 中でカーソルや選択範囲を動かす。そのまま変換すると、確定した字が終わりに足されず、違う字を送ってしまう。
+ * 変換中の字と、まだ読んでいない字があれば、何もしない（消すと、変換が取り消されたり、字を送れなくなったりする）。
  */
-function forgetCommitted(c: Composition): void {
-  if (!c.composing && !c.sending && c.unread === 0) c.textarea.value = "";
+export function forgetCommitted(c: Composition): void {
+  if (!c.composing && c.unread.length === 0) c.textarea.value = "";
+}
+
+/**
+ * `textarea` がフォーカスを失った。打ち終えた字を送ってから、`textarea` の字を消して `left` を呼ぶ（フォーカスを
+ * 失ったことの報告を、字のあとに送る）。変換中の字は、`blur` の前に確定するブラウザーと、すぐ後に確定する
+ * ブラウザーがあるので、どちらも値が変わるのを待つ。それでも変換が続いていれば、確定したときに送る。
+ */
+export function leaveComposition(c: Composition, left: () => void): void {
+  const leave = () => {
+    readNow(c);
+    forgetCommitted(c);
+    left();
+  };
+  if (c.composing || c.unread.length > 0) readLater(c, leave);
+  else leave();
 }
 
 function handleAnyTextareaChanges(c: Composition): void {
   const oldValue = c.textarea.value;
-  c.unread++;
-  c.schedule(() => {
-    c.unread--;
-    if (c.composing) return;
+  readLater(c, () => {
     const newValue = c.textarea.value;
-    const diff = newValue.replace(oldValue, "");
-    c.dataAlreadySent = diff;
-    if (newValue.length > oldValue.length) c.send(diff);
+    if (newValue.length > oldValue.length) c.send(newValue.replace(oldValue, ""));
     else if (newValue.length < oldValue.length) c.send("\x7f");
     else if (newValue !== oldValue) c.send(newValue);
   });
@@ -209,7 +246,8 @@ export function nudgeTextarea(c: Composition): void {
   if (c.composing) return;
   const ta = c.textarea;
   if (!ta.setSelectionRange) return;
-  if (ta.ownerDocument && ta.ownerDocument.activeElement !== ta) return;
+  const root: { activeElement?: unknown } | undefined = ta.getRootNode?.();
+  if (root && root.activeElement !== ta) return;
   const v = ta.value;
   ta.value = v + " ";
   ta.setSelectionRange(v.length + 1, v.length + 1);
@@ -342,7 +380,6 @@ export interface KeyHandler {
   readonly composition: Composition;
   keyDownSeen: boolean;
   keyPressHandled: boolean;
-  unprocessedDeadKey: boolean;
   /** AltGr を押しているか。 */
   altGraphDown: boolean;
   /**
@@ -351,6 +388,12 @@ export interface KeyHandler {
    * （押したことを字のまま keydown・keypress・input で送ったキー。kitty は、この場合も離すを `CSI` の形で送る）
    */
   readonly pressed: Map<string, boolean>;
+  /**
+   * dead key のすぐ後に押した、字を打たないキー（Enter・Ctrl+C など）。dead key だけの字は、このキーの keypress で
+   * 来る。`send` は、その字を待っている間だけあり、字のあとにキーを送る。送ったあとも、キー自身の字の keypress を
+   * 送らないように、次の keydown まで残す。
+   */
+  afterDeadKey: { readonly key: string; send?: () => void } | undefined;
   /** 直近の keydown のキー（keypress・input の字を、どのキーが打ったか結びつける）。変換のキーと、macOS の Cmd を押したキーでは null */
   lastDown: string | null;
 }
@@ -367,9 +410,9 @@ export function createKeyHandler(
     composition,
     keyDownSeen: false,
     keyPressHandled: false,
-    unprocessedDeadKey: false,
     altGraphDown: false,
     pressed: new Map(),
+    afterDeadKey: undefined,
     lastDown: null,
   };
 }
@@ -392,6 +435,8 @@ function isThirdLevelShift(h: KeyHandlerHost, ev: KeyDownLike): boolean {
 
 /** `keydown`。 */
 export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
+  sendAfterDeadKey(k);
+  k.afterDeadKey = undefined;
   k.keyDownSeen = true;
   k.lastDown = null;
   const h = k.host;
@@ -410,7 +455,7 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
   if (h.isMac && ev.metaKey) return true;
   k.lastDown = keyId(ev);
 
-  if (!ignoreComposition && ev.key === "Dead") k.unprocessedDeadKey = true;
+  if (!ignoreComposition && ev.key === "Dead") k.composition.unprocessedDeadKey = true;
 
   const flags = h.keyboardFlags();
   const event = keyEventFromDom(ev, ev.repeat ? "repeat" : "press", h);
@@ -424,22 +469,26 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
     return false;
   }
   if (isThirdLevelShift(h, ev)) return true;
+  // dead key のあとの、字を打たないキー。既定の動きを止めると、dead key だけの字の keypress が来ない
+  const deadKey = k.composition.unprocessedDeadKey;
+  const waitsDeadKey = deadKey && form !== "none" && canWaitDeadKey(ev);
   // 送らないときも既定の動きを止めるキー: kitty の形式で送るキー、従来の形式の Tab（Shift なし）・Enter・Esc、
   // macOS 以外の Alt+dead key（US 配列の Alt+N・E・U などが変換の途中の字になるのを止める。
   // https://github.com/xtermjs/xterm.js/issues/3725 ）
   if (
-    form === "kitty" ||
-    (form === "legacy" &&
-      (ev.keyCode === 13 || ev.keyCode === 27 || (ev.keyCode === 9 && !ev.shiftKey))) ||
-    isAltDeadKey(ev, h.isMac)
+    !waitsDeadKey &&
+    (form === "kitty" ||
+      (form === "legacy" &&
+        (ev.keyCode === 13 || ev.keyCode === 27 || (ev.keyCode === 9 && !ev.shiftKey))) ||
+      isAltDeadKey(ev, h.isMac))
   ) {
     cancel(ev);
   }
   // macOS 以外で Alt を押した dead key は、Alt つきのキーとして扱い（送るものは無い）、変換の途中の印を下ろす。
-  // 下ろさないと、既定の動きを止めて変換が始まらなかったとき、keypress・input が来ずに印が残り、
-  // 次の Enter・Esc・矢印などが送られない（xterm.js と同じ扱い）
+  // 下ろさないと、既定の動きを止めて変換が始まらなかったとき、来ない字を次のキーで待ってしまう
+  // （xterm.js と同じ扱い）
   if (form === "none" && !h.isMac && ev.altKey && !ev.metaKey && ev.key === "Dead") {
-    k.unprocessedDeadKey = false;
+    k.composition.unprocessedDeadKey = false;
   }
   if (form === "none") return true;
   if (form === "text") {
@@ -451,26 +500,63 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
     const c = ev.key.charCodeAt(0);
     if (c >= 65 && c <= 90) return true;
   }
-  // AltGr を押している間の字も、keypress・input に任せる（矢印や Esc など、字を打たないキーと、
-  // Ctrl・Alt を押したキーは送る）
-  if (k.unprocessedDeadKey || (k.altGraphDown && ev.key.length === 1 && !ev.ctrlKey && !ev.altKey)) {
-    k.unprocessedDeadKey = false;
-    // デッドキーと組み合わせた字は、input が送る。kitty の `CSI` の形で送るキーは input を通らないので、ここで送る
-    if (form !== "kitty") return true;
-  }
-  // xterm.js と同じく、Ctrl+C と Enter のあとは `textarea` に字をためない
+  // dead key と組み合わせた字と、AltGr を押している間の字も、keypress・input に任せる（矢印や Esc など、
+  // 字を打たないキーと、Ctrl・Alt を押したキーは送る）。kitty の `CSI` の形で送るキーは、ここで送る
   if (
-    (data.length === 1 && (data[0] === 0x03 || data[0] === 0x0d)) ||
-    ev.keyCode === 13 ||
-    (ev.ctrlKey && ev.keyCode === 67)
+    form !== "kitty" &&
+    ((deadKey && form === "text") ||
+      (k.altGraphDown && ev.key.length === 1 && !ev.ctrlKey && !ev.altKey))
   ) {
-    k.textarea.value = "";
+    k.composition.unprocessedDeadKey = false;
+    return true;
   }
-
-  rememberPress(k, ev, flags);
-  h.send(data);
+  const send = () => {
+    // xterm.js と同じく、Ctrl+C と Enter のあとは `textarea` に字をためない
+    if (
+      (data.length === 1 && (data[0] === 0x03 || data[0] === 0x0d)) ||
+      ev.keyCode === 13 ||
+      (ev.ctrlKey && ev.keyCode === 67)
+    ) {
+      k.textarea.value = "";
+    }
+    rememberPress(k, ev, flags);
+    h.send(data);
+  };
+  // 矢印のように字の keypress が無いキーのあとは、dead key が次の字を待ち続けるので、印を残す
+  if (deadKey && (ev.key.length === 1 || [8, 9, 13, 27].includes(ev.keyCode))) {
+    k.composition.unprocessedDeadKey = false;
+    k.afterDeadKey = { key: ev.key };
+    if (waitsDeadKey) {
+      k.afterDeadKey.send = send;
+      // 字の keypress が来ないブラウザーでも、キーは送る
+      k.composition.schedule(() => {
+        if (k.afterDeadKey?.send === send) sendAfterDeadKey(k);
+      });
+      return true;
+    }
+  }
+  send();
   cancel(ev);
   return false;
+}
+
+/**
+ * dead key だけの字の keypress を、既定の動きを止めずに待てるキーか（Enter・Backspace・Esc・Ctrl+C）。
+ * Tab のフォーカスの移動や、Ctrl+R の再読み込みのように、既定の動きがターミナルの外に及ぶキーは止める。
+ */
+function canWaitDeadKey(ev: KeyEventLike): boolean {
+  return (
+    [8, 13, 27].includes(ev.keyCode) ||
+    (ev.keyCode === 67 && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey)
+  );
+}
+
+/** dead key だけの字を待っていたキーを送る。 */
+function sendAfterDeadKey(k: KeyHandler): void {
+  const send = k.afterDeadKey?.send;
+  if (!k.afterDeadKey || !send) return;
+  k.afterDeadKey.send = undefined;
+  send();
 }
 
 /** keydown で押したことを送ったキーを覚える（離したことを送るため）。 */
@@ -481,14 +567,24 @@ function rememberPress(k: KeyHandler, ev: KeyDownLike, flags: number): void {
   if (text || flags & KITTY_REPORT_EVENT_TYPES) k.pressed.set(keyId(ev), text);
 }
 
-/** 押したままフォーカスを失うと keyup が来ないので、`textarea` の blur で呼ぶ。 */
+/**
+ * 押したままフォーカスを失うと keyup が来ないので、`textarea` の blur で呼ぶ。キーの途中の印を全部下ろす
+ * （残すと、戻ったあとの最初のキーが来ない字を待ったり、キーを通らずに入った字が送られなかったりする）。
+ */
 export function resetKeys(k: KeyHandler): void {
+  sendAfterDeadKey(k);
+  k.afterDeadKey = undefined;
   k.pressed.clear();
   k.altGraphDown = false;
+  k.keyDownSeen = false;
+  k.keyPressHandled = false;
+  k.lastDown = null;
+  k.composition.unprocessedDeadKey = false;
 }
 
 /** `keyup`。 */
 export function keyUp(k: KeyHandler, ev: KeyDownLike): void {
+  sendAfterDeadKey(k);
   k.keyDownSeen = false;
   if (ev.key === "AltGraph") k.altGraphDown = false;
   const h = k.host;
@@ -544,14 +640,26 @@ export function keyPress(
   else if (ev.which === null || ev.which === undefined) key = ev.keyCode;
   else if (ev.which !== 0 && ev.charCode !== 0) key = ev.which;
   else return false;
-  if (!key || ((ev.altKey || ev.ctrlKey || ev.metaKey) && !isThirdLevelShift(k.host, ev))) {
+  const text = String.fromCharCode(key);
+  const after = k.afterDeadKey;
+  if (after && (key < 0x20 || key === 0x7f || text === after.key)) {
+    // キー自身の字。キーは keydown の形で送る
+    cancel(ev);
+    sendAfterDeadKey(k);
+    return true;
+  }
+  if (
+    !key ||
+    (!after && (ev.altKey || ev.ctrlKey || ev.metaKey) && !isThirdLevelShift(k.host, ev))
+  ) {
     return false;
   }
   cancel(ev);
-  k.host.send(String.fromCharCode(key));
-  if (k.lastDown) k.pressed.set(k.lastDown, true);
+  k.host.send(text);
+  if (after) sendAfterDeadKey(k);
+  else if (k.lastDown) k.pressed.set(k.lastDown, true);
   k.keyPressHandled = true;
-  k.unprocessedDeadKey = false;
+  k.composition.unprocessedDeadKey = false;
   return true;
 }
 
@@ -568,7 +676,7 @@ export function keyInput(
 ): boolean {
   if (ev.data && ev.inputType === "insertText" && (!ev.composed || !k.keyDownSeen)) {
     if (k.keyPressHandled) return false;
-    k.unprocessedDeadKey = false;
+    k.composition.unprocessedDeadKey = false;
     k.host.send(ev.data);
     if (k.keyDownSeen && k.lastDown) k.pressed.set(k.lastDown, true);
     cancel(ev);

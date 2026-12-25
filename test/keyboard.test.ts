@@ -26,6 +26,8 @@ import {
   resetKeys,
   type CompositionAnchor,
 } from "../dist/input.js";
+import { stateOf } from "../dist/terminal.js";
+import { bindTextarea } from "../dist/terminal/textarea.js";
 
 // DOM のキーボードイベントから PTY へ送るバイト列までの検査。イベントを `keyEventFromDom` でキー入力に直し、
 // 本物の端末（WASM）の `Terminal.encodeKey` に通す。端末のモードとキー入力の組み合わせの表は
@@ -314,7 +316,10 @@ async function makeHandler(opts: { isMac?: boolean; isWindows?: boolean; macOpti
   };
   const pages: number[] = [];
   const timers: (() => void)[] = [];
-  const textarea = { value: "", style: {} as Record<string, string> as never };
+  const textarea = Object.assign(new EventTarget(), {
+    value: "",
+    style: {} as Record<string, string> as never,
+  });
   const viewStyle = {} as Record<string, string>;
   const view = {
     textContent: "" as string | null,
@@ -472,6 +477,78 @@ test("composition: Enter while converting confirms the text first", async () => 
   assert.deepEqual(h.sent, ["かな", "\r"]);
   h.run();
   assert.deepEqual(h.sent, ["かな", "\r"]);
+  // `textarea` を空にしないキーで確定しても、あとから来る compositionend で二重に送らない
+  h.sent.length = 0;
+  compositionStart(h.composition);
+  h.textarea.value = "かな";
+  compositionUpdate(h.composition, "かな");
+  h.run();
+  keyDown(h.handler, domEvent(27));
+  compositionEnd(h.composition);
+  h.run();
+  assert.deepEqual(h.sent, ["かな", ESC]);
+});
+
+test("composition: text being converted when the focus leaves is sent once, before the focus report", async () => {
+  /** 変換中の字がある所から始めて、`steps` の順にイベントを起こす。 */
+  const leave = async (...steps: ("end" | "cancel" | "blur" | "focus" | "timers")[]) => {
+    const h = await makeHandler();
+    await new Promise<void>((done) => h.term.write(`${ESC}[?1004h`, done));
+    const unbind = bindTextarea(
+      h.textarea as unknown as HTMLTextAreaElement,
+      new EventTarget() as HTMLElement,
+      h.handler,
+      h.composition,
+      {
+        checkMove() {},
+        keyPressed() {},
+        paste() {},
+        setFocused: (focused) => h.term.setFocused(focused),
+      },
+    );
+    const fire = (type: string) => h.textarea.dispatchEvent(new Event(type));
+    h.textarea.value = "前";
+    fire("compositionstart");
+    h.textarea.value = "前にほんご";
+    fire("compositionupdate");
+    h.run();
+    for (const step of steps) {
+      if (step === "timers") h.run();
+      else if (step === "end") fire("compositionend");
+      else if (step === "cancel") {
+        // 値が変わる前に compositionend が来る
+        fire("compositionend");
+        h.textarea.value = "前";
+      } else fire(step);
+    }
+    h.run();
+    unbind();
+    return [h.sent, h.textarea.value];
+  };
+  const [OUT, IN] = [`${ESC}[O`, `${ESC}[I`];
+  assert.deepEqual(await leave("end", "blur"), [["にほんご", OUT], ""]);
+  assert.deepEqual(await leave("blur", "end"), [["にほんご", OUT], ""]);
+  assert.deepEqual(await leave("cancel", "blur"), [[OUT], ""]);
+  assert.deepEqual(await leave("blur", "cancel"), [[OUT], ""]);
+  // すぐに戻っても、失った・得たの順に報告する
+  assert.deepEqual((await leave("end", "blur", "focus"))[0], ["にほんご", OUT, IN]);
+  // フォーカスを失っても変換が続くなら、確定したときに送る
+  assert.deepEqual((await leave("blur", "timers", "end"))[0], [OUT, "にほんご"]);
+});
+
+test("Terminal.paste keeps the text that is being converted or not read yet", async () => {
+  const h = await makeHandler();
+  stateOf(h.term).composition = h.composition;
+  compositionStart(h.composition);
+  h.textarea.value = "かな";
+  compositionUpdate(h.composition, "かな");
+  h.term.paste("x");
+  compositionEnd(h.composition);
+  h.term.paste("y");
+  h.run();
+  assert.deepEqual(h.sent, ["x", "y", "かな"]);
+  h.term.paste("z");
+  assert.equal(h.textarea.value, "");
 });
 
 test("composition: a Cmd key while converting confirms the text, then is left to the app", async () => {
@@ -850,6 +927,95 @@ test("KeyHandler: flag 2 release of a text key typed through input", async () =>
   assert.deepEqual(h.sent, ["é", `${ESC}[233;1:3u`]);
 });
 
+test("KeyHandler: a dead key finished through composition does not hold the next key", async () => {
+  for (const isMac of [true, false]) {
+    const h = await makeHandler({ isMac });
+    // keydown（keyCode は本物）のあとに、変換のイベントが来るブラウザー（Firefox）
+    keyDown(h.handler, domEvent(192, { key: "Dead", code: "Backquote", altKey: isMac }));
+    compositionStart(h.composition);
+    keyDown(h.handler, domEvent(229, { key: "Process", code: "KeyA" }));
+    h.textarea.value = "à";
+    compositionUpdate(h.composition, "à");
+    compositionEnd(h.composition);
+    h.run();
+    keyDown(h.handler, domEvent(13, { key: "Enter", code: "Enter" }));
+    assert.deepEqual(h.sent, ["à", "\r"]);
+  }
+});
+
+test("KeyHandler: a dead key that does not combine is sent before the key that ends it, each once", async () => {
+  const chars = (h: Awaited<ReturnType<typeof makeHandler>>, key: KeyEventLike, codes: number[]) => {
+    for (const charCode of codes) {
+      const e = { ...domEvent(charCode, key), charCode };
+      keyPress(h.handler, e);
+      assert.equal(e.prevented, true);
+    }
+  };
+  // Windows の Chrome: dead key の keydown は 222 で、変換のイベントは来ない
+  const dead = domEvent(222, { key: "Dead", code: "Quote", shiftKey: true });
+  const ctrlC = { ...letter("c", { ctrlKey: true }) };
+  for (const [flags, key, control, want] of [
+    [0, ENTER, 13, "\r"],
+    [0, ESCAPE, 27, ESC],
+    [0, BACKSPACE, 8, "\x7f"],
+    [0, ctrlC, 3, "\x03"],
+    [F8, ENTER, 13, `${ESC}[13u`],
+    [F1, ctrlC, 3, `${ESC}[99;5u`],
+  ] as const) {
+    // キーの後の keypress: 両方、dead key の字だけ、キーの字だけ、無し
+    for (const [codes, sent] of [
+      [[34, control], ['"', want]],
+      [[34], ['"', want]],
+      [[control], [want]],
+      [[], [want]],
+    ] as const) {
+      const h = await makeHandler({ isWindows: true, flags });
+      keyDown(h.handler, dead);
+      keyUp(h.handler, dead);
+      const down = domEvent(key.keyCode, key);
+      keyDown(h.handler, down);
+      assert.equal(down.prevented, false);
+      chars(h, key, [...codes]);
+      h.run();
+      assert.deepEqual(h.sent, sent);
+      // 押し続けた分は、いつもどおり
+      const repeat = domEvent(key.keyCode, { ...key, repeat: true });
+      keyDown(h.handler, repeat);
+      assert.equal(repeat.prevented, true);
+      assert.deepEqual(h.sent, [...sent, want]);
+    }
+  }
+  // 次のキーやフォーカスの移動が先に来たら、そこで送る
+  for (const next of ["key", "blur"]) {
+    const h = await makeHandler();
+    keyDown(h.handler, dead);
+    keyDown(h.handler, domEvent(13, ENTER));
+    if (next === "key") keyDown(h.handler, domEvent(65, letter("a")));
+    else resetKeys(h.handler);
+    h.run();
+    assert.deepEqual(h.sent, next === "key" ? ["\r", "a"] : ["\r"]);
+  }
+});
+
+test("KeyHandler: a key whose default action leaves the terminal is sent at once after a dead key", async () => {
+  const h = await makeHandler({ isWindows: true });
+  const dead = domEvent(222, { key: "Dead", code: "Quote" });
+  keyDown(h.handler, dead);
+  const tab = domEvent(9, TAB);
+  keyDown(h.handler, tab);
+  assert.equal(tab.prevented, true);
+  // 止めても来た Tab 自身の keypress は送らない
+  keyPress(h.handler, { ...domEvent(9, TAB), charCode: 9 });
+  assert.deepEqual(h.sent, ["\t"]);
+  // 矢印のあとも dead key は次の字を待っているので、字は keypress に任せる
+  h.sent.length = 0;
+  keyDown(h.handler, dead);
+  keyDown(h.handler, domEvent(38, UP));
+  keyDown(h.handler, domEvent(65, letter("a")));
+  keyPress(h.handler, { ...domEvent(225, letter("a")), charCode: 225 });
+  assert.deepEqual(h.sent, [`${ESC}[A`, "á"]);
+});
+
 test("KeyHandler: with flag 8, the letter after a dead key is sent as an escape code", async () => {
   for (const [flags, want] of [
     [F8, `${ESC}[225u`],
@@ -1083,6 +1249,27 @@ test("KeyHandler does not send a stale release after reset (blur)", async () => 
   assert.deepEqual(h.sent, [`${ESC}[97u`]);
 });
 
+test("KeyHandler: keys left half done at blur do not hold what is typed after coming back", async () => {
+  const h = await makeHandler();
+  keyDown(h.handler, domEvent(222, { key: "Dead", code: "Quote" }));
+  resetKeys(h.handler);
+  keyDown(h.handler, domEvent(27, { key: "Escape", code: "Escape" }));
+  assert.deepEqual(h.sent, [ESC]);
+  // 押したまま離れたキーの後に、キーを通らずに入る字（絵文字の一覧など）
+  h.sent.length = 0;
+  keyDown(h.handler, domEvent(65, { key: "A", code: "KeyA", shiftKey: true }));
+  keyPress(h.handler, { ...domEvent(65, { key: "A", code: "KeyA" }), charCode: 65 });
+  resetKeys(h.handler);
+  keyInput(h.handler, {
+    data: "😀",
+    inputType: "insertText",
+    composed: true,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.deepEqual(h.sent, ["A", "😀"]);
+});
+
 test("kitty flag 8: a dead key is not a key event", async () => {
   assert.equal(ek(ev(69, { key: "Dead", code: "KeyE" }), F8), undefined);
 });
@@ -1288,6 +1475,23 @@ test("IME が有効なまま打った数字を読む前に Cmd を押しても�
   assert.deepEqual(h.sent, ["1"]);
 });
 
+test("IME が有効なまま続けて打った字は、値を読む前に次のキーが来ても、1 回ずつ送る", async () => {
+  const h = await makeHandler();
+  keyDown(h.handler, domEvent(229, { key: "Process", code: "Digit1" }));
+  h.textarea.value = "1";
+  keyDown(h.handler, domEvent(229, { key: "Process", code: "Digit2" }));
+  h.textarea.value = "12";
+  // 変換を始めるキー。変換の字は、そのあとに入る
+  keyDown(h.handler, domEvent(229, { key: "Process", code: "KeyK" }));
+  compositionStart(h.composition);
+  h.textarea.value = "12か";
+  compositionUpdate(h.composition, "か");
+  compositionEnd(h.composition);
+  keyDown(h.handler, domEvent(13, ENTER));
+  h.run();
+  assert.deepEqual(h.sent, ["1", "2", "か", "\r"]);
+});
+
 test("変換中の nudge は、textarea の値も選択範囲も触らない", async () => {
   const h = await makeHandler();
   h.textarea.value = "か";
@@ -1301,12 +1505,16 @@ test("変換中の nudge は、textarea の値も選択範囲も触らない", a
 test("フォーカスの無い textarea では、nudge は値も選択範囲も触らない（フォーカスがあれば動かす）", async () => {
   const h = await makeHandler();
   h.textarea.value = "ab";
-  const doc = { activeElement: null as unknown };
-  Object.defineProperty(h.textarea, "ownerDocument", { value: doc });
+  // Shadow DOM の中では、文書の activeElement は外側の要素になる。根のものを見る
+  const root = { activeElement: null as unknown };
+  Object.defineProperties(h.textarea, {
+    ownerDocument: { value: { activeElement: {} } },
+    getRootNode: { value: () => root },
+  });
   const log = recordTextarea(h.textarea);
   nudgeTextarea(h.composition);
   assert.deepEqual(log, []);
-  doc.activeElement = h.textarea;
+  root.activeElement = h.textarea;
   nudgeTextarea(h.composition);
   assert.deepEqual(log, ['value="ab "', "select=3,3", 'value="ab"', "select=2,2"]);
 });

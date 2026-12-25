@@ -41,6 +41,27 @@ test("write reaches the screen", async () => {
   t.dispose();
 });
 
+test("the cursorBlink option is what the cursor returns to", async () => {
+  for (const cursorBlink of [true, false]) {
+    const t = createTerminal({ cols: 10, rows: 1, cursorBlink });
+    const blinking = () => source(t).cursor().blinking;
+    assert.equal(blinking(), cursorBlink);
+    const other = cursorBlink ? "\x1b[2 q" : "\x1b[1 q";
+    await write(t, other);
+    assert.equal(blinking(), !cursorBlink);
+    await write(t, "\x1b[0 q");
+    assert.equal(blinking(), cursorBlink);
+    await write(t, other + "\x1b[!p");
+    assert.equal(blinking(), cursorBlink);
+    await write(t, other + "\x1bc");
+    assert.equal(blinking(), cursorBlink);
+    await write(t, other);
+    t.reset();
+    assert.equal(blinking(), cursorBlink);
+    t.dispose();
+  }
+});
+
 test("write copies the bytes, a Node Buffer too", async () => {
   const t = createTerminal({ cols: 10, rows: 1 });
   const b = Buffer.from("abc");
@@ -305,6 +326,24 @@ test("scrollback, reset and resize", async () => {
   t.dispose();
 });
 
+test("the scrollback option: huge values keep every line, negative values and NaN are the default", async () => {
+  const lines = "x\r\n".repeat(1100);
+  for (const [scrollback, want] of [
+    [Infinity, 1099],
+    [Number.MAX_SAFE_INTEGER, 1099],
+    [2 ** 32 - 1, 1099],
+    [10.9, 10],
+    [0, 0],
+    [-1, 1000],
+    [Number.NaN, 1000],
+  ]) {
+    const t = createTerminal({ cols: 5, rows: 2, scrollback });
+    await write(t, lines);
+    assert.equal(t.scrollbackLength(), want, String(scrollback));
+    t.dispose();
+  }
+});
+
 test("viewport: stays at the bottom and follows new output", async () => {
   const t = createTerminal({ cols: 5, rows: 3, scrollback: 100 });
   await write(t, "1\r\n2\r\n3\r\n4\r\n5\r\n");
@@ -430,6 +469,7 @@ test("scrollbar width: defaults, 0, invalid values and scrollback 0", () => {
     assert.equal(resolveScrollbarWidth({ scrollbarWidth: bad }), SCROLLBAR_WIDTH);
   }
   assert.equal(resolveScrollbarWidth({ scrollback: 0, scrollbarWidth: 8 }), 0);
+  assert.equal(resolveScrollbarWidth({ scrollback: -1, scrollbarWidth: 8 }), 8);
 });
 
 test("fit: subtracts the chosen scrollbar width", () => {

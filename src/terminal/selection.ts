@@ -109,7 +109,8 @@ export function bindCopy(
 ): () => void {
   const doc = el.ownerDocument;
   const onCopy = (e: ClipboardEvent) => {
-    const active = doc.activeElement;
+    // Shadow DOM の中で開いたときは、`doc.activeElement` は外側の要素になるので、欄がある木に聞く
+    const active = (el.getRootNode() as Document | ShadowRoot).activeElement;
     if (!active || !el.contains(active)) return;
     if (e.clipboardData && copy(e.clipboardData)) {
       e.preventDefault();

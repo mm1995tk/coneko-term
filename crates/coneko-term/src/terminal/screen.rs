@@ -31,13 +31,15 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::support::work;
 pub(crate) use area::{Area, Extent};
-pub(crate) use buffer::{Buffer, Feed, Released};
+use buffer::Pushes;
+pub(crate) use buffer::{Buffer, CursorPos, Feed, Released};
 pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
 pub use cell::{
     Align, AttrFlags, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle,
 };
-// 字の大きさ（OSC 66）の `s` の最大。プロトコルの OSC 66 の読み取りも使う
-pub(crate) use cell::MAX_SCALE;
+// 1 つのセルに入る字の数の上限は、画面の書き出しも使う。字の大きさ（OSC 66）の `s` の最大は、プロトコルの OSC 66 の
+// 読み取りも使う
+pub(crate) use cell::{MAX_CLUSTER_CHARS, MAX_SCALE};
 pub(crate) use erase::Erase;
 pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, MAX_EXTRA_CURSORS};
 pub(crate) use motion::Motion;
@@ -122,9 +124,11 @@ pub struct Screen {
     pub cursor_shape: CursorShape,
     /// カーソルが点滅するか。
     pub cursor_blinking: bool,
+    /// カーソルが点滅するかの既定（[`Screen::set_default_cursor_blinking`]）。
+    default_cursor_blinking: bool,
     /// カーソルを表示するか。
     pub cursor_visible: bool,
-    /// 挿入モード（IRM）。字を書くとき、右のセルを押し出す。
+    /// 挿入モード（IRM）。字が新しく使うセルの分だけ、右のセルを押し出す。
     pub insert_mode: bool,
     /// 追加のカーソル（kitty の multiple cursors protocol）。主画面と代替画面で共有し、
     /// 画面の切り替えと RIS で空になる。
@@ -154,12 +158,26 @@ impl Screen {
             wraparound: true,
             cursor_shape: CursorShape::default(),
             cursor_blinking: false,
+            default_cursor_blinking: false,
             cursor_visible: true,
             insert_mode: false,
             extra_cursors: ExtraCursors::default(),
             work: 0,
             resets: 0,
         }
+    }
+
+    /// カーソルが点滅するかの既定を決め、今のカーソルにも当てる。[`Screen::reset`]（RIS）と DECSTR と、既定の形を選ぶ
+    /// DECSCUSR（`CSI 0 SP q`）は、この既定に戻す。決めなければ点滅しない。
+    pub fn set_default_cursor_blinking(&mut self, blinking: bool) {
+        self.default_cursor_blinking = blinking;
+        self.cursor_blinking = blinking;
+    }
+
+    /// カーソルの形と点滅を既定に戻す。
+    pub(crate) fn reset_cursor_style(&mut self) {
+        self.cursor_shape = CursorShape::default();
+        self.cursor_blinking = self.default_cursor_blinking;
     }
 
     /// 初期の状態に戻した回数。
@@ -241,11 +259,17 @@ impl Screen {
     }
 
     /// 上から捨てた行の数の合計。スクロールバックがあれば、その上から捨てた行。代替画面のように
-    /// 無ければ、画面の全体の行送りで上から出た行。
-    /// 行の位置にこの値を足した「通し番号」は、スクロールで行が捨てられても変わらない。
+    /// 無ければ、行送りで画面の上端から出た行。
+    /// 行の位置にこの値を足した「通し番号」は、スクロールで行が捨てられても変わらない（スクロール範囲の下に
+    /// 残った動かない行だけは、押し出した行の数だけ増える）。
     /// 大きさを変えて組み直したときは、通し番号は引き継がれない。
     pub fn scrollback_trimmed(&self) -> u64 {
         self.buf().trimmed
+    }
+
+    /// 下に動かない行を残した行送りの記録（[`selection::Selection`] が、覚えた通し番号を直すのに使う）。
+    fn pushes(&self) -> &Pushes {
+        &self.buf().pushes
     }
 
     /// スクロールバックの `i` 行目。0 が一番古い行。
@@ -309,7 +333,7 @@ impl Screen {
         self.buf_mut().mark_input();
     }
 
-    /// カーソルのある行に、プロンプトの始まり（OSC 133 の `A`）の印をつける。
+    /// カーソルの位置に、プロンプトの始まり（OSC 133 の `A`）の印をつける。
     pub fn mark_prompt_start(&mut self) {
         self.buf_mut().mark_prompt_start();
     }
@@ -320,12 +344,8 @@ impl Screen {
     #[inline(always)]
     pub fn print(&mut self, c: char) {
         let Some(width) = c.width() else { return };
-        // 折り返し待ちなら、字は次の行（空）に書かれるので、押し出すものは無い。
-        if self.insert_mode && width > 0 && !self.cursor().pending_wrap {
-            self.insert_cells(width);
-        }
-        let (pen, wrap) = (self.pen, self.wraparound);
-        self.buf_mut().print(c, width, &pen, wrap);
+        let (pen, wrap, insert) = (self.pen, self.wraparound, self.insert_mode);
+        self.buf_mut().print(c, width, &pen, wrap, insert);
     }
 
     /// 複数のセルにまたがる字をカーソルの位置に書く（kitty の text sizing）。
@@ -498,6 +518,28 @@ impl Screen {
         self.buf_mut().scroll_up_discard(t, b, n, &pen);
     }
 
+    /// スクロール範囲を `n` 列ぶん左へ送る（SL）。カーソルがスクロール範囲の外なら何もしない（xterm.js と同じ）。
+    pub fn scroll_left(&mut self, n: usize) {
+        let pen = self.pen;
+        if self.cursor_in_region() {
+            self.buf_mut().delete_columns(0, n, &pen);
+        }
+    }
+
+    /// スクロール範囲を `n` 列ぶん右へ送る（SR）。カーソルがスクロール範囲の外なら何もしない（xterm.js と同じ）。
+    pub fn scroll_right(&mut self, n: usize) {
+        let pen = self.pen;
+        if self.cursor_in_region() {
+            self.buf_mut().insert_columns(0, n, &pen);
+        }
+    }
+
+    /// カーソルの行がスクロール範囲の中か。
+    fn cursor_in_region(&self) -> bool {
+        let (top, bottom) = self.scroll_region();
+        (top..=bottom).contains(&self.buf().cursor.y)
+    }
+
     /// カーソルの行に空の行を `n` 行入れる（IL）。カーソルがスクロール範囲の外なら何もしない。
     /// 成功したらカーソルは左端へ。
     pub fn insert_lines(&mut self, n: usize) {
@@ -538,6 +580,27 @@ impl Screen {
     pub fn delete_cells(&mut self, n: usize) {
         let pen = self.pen;
         self.buf_mut().delete_cells(n, &pen);
+    }
+
+    /// カーソルの列に空の列を `n` 個入れる（DECIC）。スクロール範囲の全部の行で、右の列は押し出される。
+    /// カーソルがスクロール範囲の外なら何もしない。カーソルは動かない。
+    pub fn insert_columns(&mut self, n: usize) {
+        let pen = self.pen;
+        if self.cursor_in_region() {
+            let b = self.buf_mut();
+            b.insert_columns(b.cursor.x, n, &pen);
+            b.cursor.pending_wrap = false;
+        }
+    }
+
+    /// カーソルの列から `n` 列を消して詰める（DECDC）。範囲とカーソルは [`Screen::insert_columns`] と同じ。
+    pub fn delete_columns(&mut self, n: usize) {
+        let pen = self.pen;
+        if self.cursor_in_region() {
+            let b = self.buf_mut();
+            b.delete_columns(b.cursor.x, n, &pen);
+            b.cursor.pending_wrap = false;
+        }
     }
 
     /// 全部のセルを `c` で埋め、スクロール範囲を戻してカーソルを左上へ置く（DECALN）。
@@ -596,7 +659,7 @@ impl Screen {
         !released.is_empty()
     }
 
-    /// 全部を初期の状態に戻す（RIS）。大きさとスクロールバックの上限は変えない。
+    /// 全部を初期の状態に戻す（RIS）。大きさとスクロールバックの上限・カーソルの点滅の既定は変えない。
     pub fn reset(&mut self) {
         let cols = self.buffers.main.cols;
         // 捨てる分（両方の画面とスクロールバックのセル）を足す。
@@ -619,7 +682,9 @@ impl Screen {
         let made = rows.saturating_mul(cols).saturating_mul(2);
         let cursors = self.extra_cursors.len();
         let resets = self.resets + 1;
+        let blinking = self.default_cursor_blinking;
         let old = std::mem::replace(self, Screen::with_scrollback(rows, cols, max));
+        self.set_default_cursor_blinking(blinking);
         self.resets = resets;
         self.work = carried;
         self.charge(work::cells(made) + cursors);
@@ -628,6 +693,18 @@ impl Screen {
         released.take_all(main);
         released.take_all(alt);
         released
+    }
+
+    /// 端末の設定のうち、画面が持つものを初期に戻す（DECSTR）: ペン・自動折り返し・挿入モード・カーソルの形と点滅と
+    /// 表示・今の画面のスクロール範囲と保存したカーソル。字・カーソルの位置・タブ位置は変えない。
+    pub(crate) fn soft_reset(&mut self) {
+        self.pen = Attrs::default();
+        self.wraparound = true;
+        self.insert_mode = false;
+        self.reset_cursor_style();
+        self.cursor_visible = true;
+        self.reset_scroll_region();
+        self.buf_mut().saved = None;
     }
 
     // ---- タブ ----
@@ -651,7 +728,8 @@ impl Screen {
         b.tabs.fill(false);
     }
 
-    /// 次のタブ位置へ（HT）。無ければ右端。
+    /// 次のタブ位置へ（HT）。無ければ右端。折り返し待ちなら、もう右端にいるので動かず、折り返し待ちのまま
+    /// （xterm と同じ）。
     pub fn tab(&mut self) {
         let b = self.buf_mut();
         let x = (b.cursor.x + 1..b.cols)
@@ -659,7 +737,6 @@ impl Screen {
             .unwrap_or(b.cols - 1);
         b.charge_cells(x - b.cursor.x);
         b.cursor.x = x;
-        b.cursor.pending_wrap = false;
     }
 
     /// 前のタブ位置へ（CBT）。無ければ左端。

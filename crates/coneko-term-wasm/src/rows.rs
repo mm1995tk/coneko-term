@@ -73,6 +73,17 @@ pub enum WasmAlign {
     Center = 2,
 }
 
+/// 行を読んだあとに TypeScript へ返す値（`cluster`・`sized_text` の字など）のために空けておく大きさ（バイト）。
+/// どちらの字も 4 KiB ほどまで。
+const ROOM: usize = 64 * 1024;
+
+/// ヒープに [`ROOM`] 以上の続いた空きがある状態にする。WASM のメモリが広がると、TypeScript が持つ
+/// セルのバッファーの見え方が切り離される。広がるなら、行を渡す前のここで広がるようにして、行を読んでいる間に
+/// 小さな値を受け取っても、見え方が使えるままにする。
+fn keep_room() {
+    drop(std::hint::black_box(Vec::<u8>::with_capacity(ROOM)));
+}
+
 fn color_word(c: Color) -> u32 {
     match c {
         Color::Palette(i) => ColorWord::Palette(i),
@@ -184,6 +195,7 @@ impl WasmTerminal {
         for cell in line.cells() {
             self.push_cell(cell);
         }
+        keep_room();
         line.cells().len()
     }
 

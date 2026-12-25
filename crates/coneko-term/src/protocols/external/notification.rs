@@ -13,7 +13,8 @@
 //! - `d=0` で分けて送られた通知は、`d=1`（既定）の塊が来たところで 1 つにそろえる。題名（`p=title`）
 //!   と本文（`p=body`）とボタン（`p=buttons`）は別々に溜める。`i` が同じ塊は同じ通知。`i` が無い塊は
 //!   すべて同じ 1 つの通知として扱う。`i` 以外の鍵は、後の塊に書いてあれば上書きする。
-//! - `e=1`（base64）は、そろった後で戻す。
+//! - `e`（base64 か）は塊ごと。同じ種類で続けて届いた `e=1` の塊は、つなげてから戻す（どこで分けてもよい）。
+//!   `e` の無い塊は、同じ種類の前の塊と同じに読む（最初の塊なら、そのままの字）。
 //! - 題名も本文も空の通知は捨てる。
 //! - `i` に使えるのは `[a-zA-Z0-9_+.-]` だけ。それ以外を含む塊は捨てる（`i` は PTY への返事に
 //!   そのまま入るので、制御文字を通さないため。塊を読むときに確かめる）。
@@ -523,18 +524,55 @@ enum Part {
     Buttons,
 }
 
+/// 題名・本文・ボタンのどれか 1 つの、届いた分。
+#[derive(Debug, Default)]
+struct Text {
+    /// 読み終えたバイト列。
+    bytes: Vec<u8>,
+    /// 続けて届いた base64。次にそのままの字が来るか、通知がそろったところで戻す。
+    encoded: Vec<u8>,
+    /// 前の塊が base64 だったか。
+    base64: bool,
+}
+
+impl Text {
+    /// 塊を 1 つ足す。溜めた base64 が戻せなければ `None`。
+    fn push(&mut self, base64: Option<bool>, payload: &[u8]) -> Option<()> {
+        self.base64 = base64.unwrap_or(self.base64);
+        if self.base64 {
+            self.encoded.extend_from_slice(payload);
+        } else {
+            self.flush()?;
+            self.bytes.extend_from_slice(payload);
+        }
+        Some(())
+    }
+
+    /// 溜めた base64 を戻して、読み終えたものに足す。戻せなければ `None`。
+    fn flush(&mut self) -> Option<()> {
+        self.bytes
+            .extend(base64::decode_chunked(&std::mem::take(&mut self.encoded))?);
+        Some(())
+    }
+
+    fn finish(mut self) -> Option<String> {
+        self.flush()?;
+        Some(String::from_utf8_lossy(&self.bytes).into_owned())
+    }
+}
+
 /// 組み立て中の通知。
 #[derive(Debug, Default)]
 struct Pending {
     id: String,
-    title: Vec<u8>,
-    title_b64: bool,
-    body: Vec<u8>,
-    body_b64: bool,
-    buttons: Vec<u8>,
-    buttons_b64: bool,
+    title: Text,
+    body: Text,
+    buttons: Text,
+    /// 届いた中身の大きさの合計（base64 は戻す前）。
+    size: usize,
     n: Notification,
-    too_big: bool,
+    /// 大きすぎるか、中身が読めない。そろっても通知にしない。
+    dropped: bool,
 }
 
 /// 組み立て中の通知の置き場。
@@ -599,22 +637,20 @@ fn decode_text(b64: &str) -> Option<String> {
 }
 
 impl Pending {
-    /// 題名・本文・ボタンのどれかに中身を足す。大きさの上限を超えたら捨てる印をつける。
+    /// 題名・本文・ボタンのどれかに中身を足す。大きさの上限を超えるか、base64 が戻せなければ、捨てる印をつける。
     fn append(&mut self, part: Part, base64: Option<bool>, payload: &[u8]) {
-        let (buf, flag) = match part {
-            Part::Title => (&mut self.title, &mut self.title_b64),
-            Part::Body => (&mut self.body, &mut self.body_b64),
-            Part::Buttons => (&mut self.buttons, &mut self.buttons_b64),
-        };
-        if let Some(b) = base64 {
-            *flag = b;
+        if self.dropped {
+            return;
         }
-        buf.extend_from_slice(payload);
-        if self.title.len() + self.body.len() + self.buttons.len() > MAX_PAYLOAD {
-            self.too_big = true;
-            self.title.clear();
-            self.body.clear();
-            self.buttons.clear();
+        let text = match part {
+            Part::Title => &mut self.title,
+            Part::Body => &mut self.body,
+            Part::Buttons => &mut self.buttons,
+        };
+        self.size += payload.len();
+        if self.size > MAX_PAYLOAD || text.push(base64, payload).is_none() {
+            self.dropped = true;
+            (self.title, self.body, self.buttons) = Default::default();
         }
     }
 
@@ -652,29 +688,21 @@ impl Pending {
         let items = n.types.len() + n.icon_names.len();
         let bytes: usize = n.types.iter().chain(&n.icon_names).map(String::len).sum();
         if items > MAX_META_ITEMS || bytes > MAX_META_BYTES {
-            self.too_big = true;
+            self.dropped = true;
             self.n.types.clear();
             self.n.icon_names.clear();
         }
     }
 
     fn finish(self) -> Option<Output> {
-        if self.too_big {
+        if self.dropped {
             return None;
         }
-        let text = |raw: Vec<u8>, b64: bool| -> Option<String> {
-            let bytes = if b64 {
-                base64::decode_chunked(&raw)?
-            } else {
-                raw
-            };
-            Some(String::from_utf8_lossy(&bytes).into_owned())
-        };
         let mut n = self.n;
         n.id = self.id;
-        n.title = text(self.title, self.title_b64)?;
-        n.body = text(self.body, self.body_b64)?;
-        let buttons = text(self.buttons, self.buttons_b64)?;
+        n.title = self.title.finish()?;
+        n.body = self.body.finish()?;
+        let buttons = self.buttons.finish()?;
         n.buttons = self::buttons(&buttons).map(str::to_string).collect();
         if n.title.is_empty() && n.body.is_empty() {
             return None;

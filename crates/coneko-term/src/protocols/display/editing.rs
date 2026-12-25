@@ -15,8 +15,8 @@
 //! 保存と復元する（子が「保存した」「戻した」を出力で返し、[`apply`] が文字集合に当てる）。
 //!
 //! - [`cursor`] が受け持つもの: カーソルの保存と復元・移動と位置指定・形・BS・HT・CR。
-//! - [`erase`] が受け持つもの: ED・EL・ECH。
-//! - [`lines`] が受け持つもの: IND・NEL・RI・LF・VT・FF・ICH・DCH・IL・DL・スクロール・DECALN。
+//! - [`erase`] が受け持つもの: ED・EL・ECH・DECSED・DECSEL・DECSCA。
+//! - [`lines`] が受け持つもの: IND・NEL・RI・LF・VT・FF・ICH・DCH・IL・DL・DECIC・DECDC・スクロール・DECALN。
 //! - [`tab`] が受け持つもの: HTS・TBC。
 
 pub(crate) mod cursor;
@@ -47,11 +47,11 @@ pub(crate) enum Command<'a> {
     Cursor(cursor::Command<'a>),
     /// 行送り（IND・NEL・RI と LF・VT・FF）。
     Index(lines::IndexCommand),
-    /// 文字と行の挿入・削除（ICH・DCH・IL・DL）。
+    /// 文字・行・列の挿入・削除（ICH・DCH・IL・DL・DECIC・DECDC）。
     Edit(lines::EditCommand<'a>),
-    /// 画面のスクロール（SU・SD・DECSTBM と kitty の unscroll）。
+    /// 画面のスクロール（SU・SD・SL・SR・DECSTBM と kitty の unscroll）。
     Scroll(lines::ScrollCommand<'a>),
-    /// 行・画面・文字の消去（ED・EL・ECH）。
+    /// 行・画面・文字の消去（ED・EL・ECH・DECSED・DECSEL）と、消去から守る字の指定（DECSCA）。
     Erase(erase::Command<'a>),
     /// タブ位置（HTS・TBC）。
     Tab(tab::Command<'a>),

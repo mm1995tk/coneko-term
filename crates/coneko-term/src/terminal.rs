@@ -71,7 +71,7 @@ pub(crate) struct State {
     pub(crate) colours: ColorState,
     /// kitty graphics で受け取った画像。
     pub(crate) images: Images,
-    /// kitty の file transfer protocol（OSC 5113）の、セッションごとの quiet。
+    /// kitty の file transfer protocol（OSC 5113）の、セッションの表。
     pub(crate) file_transfer: file_transfer::FileTransfer,
     /// kitty の mouse pointer shapes（OSC 22）の形の積み重ね。主画面と代替画面で別々。
     pub(crate) pointer_shapes: PerScreen<PointerShapeStack>,
