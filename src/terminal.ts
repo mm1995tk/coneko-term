@@ -352,7 +352,12 @@ export interface Terminal {
    */
   onClipboardRead(listener: (r: ClipboardReadRequest) => void): Disposable;
 
-  /** 書き込み（`onClipboardWrite`）に答える。`status` の既定は成功（`DONE`）。 */
+  /**
+   * 書き込み（`onClipboardWrite`）に答える。`status` の既定は成功（`DONE`）。
+   *
+   * クリップボードの頼みへの答えは、どれも 1 つの頼みに 1 度だけ送る。リセットの前の頼みと、答え終わった頼みには、
+   * 何も送らない。
+   */
   replyClipboardWrite(id: string, status?: ClipboardWriteStatus): void;
 
   /** 種類の一覧の頼み（`list` が真）に答える。`mimes` が空なら、データの無い OK と DONE だけを返す。 */

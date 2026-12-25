@@ -51,7 +51,7 @@ impl State {
                     let Some(Pending::Clipboard(rest)) = self.pending.take() else {
                         unreachable!("the clipboard write is left");
                     };
-                    let output = rest.into_output(result);
+                    let output = clipboard::finish(&mut self.clipboard, *rest, result);
                     // 組み立ての残りから、また残りが出ることは無い
                     let _ = clipboard_output(sink!(self), output);
                 }

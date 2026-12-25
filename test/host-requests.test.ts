@@ -183,11 +183,9 @@ test("clipboard (OSC 5522): a write becomes one event, the answer goes to onData
   ]);
   assert.deepEqual(out, []);
   t.replyClipboardWrite("w1");
+  // 答えは、1 つの書き込みに 1 度だけ
   t.replyClipboardWrite("w1", "EPERM");
-  assert.deepEqual(out, [
-    "\x1b]5522;type=write:status=DONE:id=w1\x1b\\",
-    "\x1b]5522;type=write:status=EPERM:id=w1\x1b\\",
-  ]);
+  assert.deepEqual(out, ["\x1b]5522;type=write:status=DONE:id=w1\x1b\\"]);
   t.dispose();
 });
 
@@ -216,9 +214,11 @@ test("clipboard (OSC 5522): read requests and answers", async () => {
   await write(
     t,
     `\x1b]5522;type=read:id=r1;${b64("text/plain image/png")}\x1b\\` +
-      `\x1b]5522;type=read:loc=primary;${b64(".")}\x1b\\`,
+      `\x1b]5522;type=read:loc=primary;${b64(".")}\x1b\\` +
+      `\x1b]5522;type=read:id=r2;${b64("a/b")}\x1b\\` +
+      `\x1b]5522;type=read:id=r3;${b64("a/b")}\x1b\\`,
   );
-  assert.deepEqual(reads, [
+  assert.deepEqual(reads.slice(0, 2), [
     { id: "r1", location: "clipboard", list: false, mimes: ["text/plain", "image/png"] },
     { id: "", location: "primary", list: true, mimes: [] },
   ]);
@@ -228,6 +228,9 @@ test("clipboard (OSC 5522): read requests and answers", async () => {
   t.replyClipboardReadTypes("", ["text/plain", "image/png"]);
   t.replyClipboardReadError("r2", "EPERM");
   t.replyClipboardReadData("r3", []);
+  // 答え終わった頼みと、頼まれていない `id` には答えない
+  t.replyClipboardReadData("r1", []);
+  t.replyClipboardReadError("r4", "EPERM");
   assert.deepEqual(out, [
     `\x1b]5522;type=read:status=OK:id=r1\x1b\\` +
       `\x1b]5522;type=read:status=DATA:mime=${b64("text/plain")}:id=r1;aGk=\x1b\\` +

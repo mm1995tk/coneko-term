@@ -19,6 +19,8 @@
 //!   パケットを読み捨てる（仕様）。
 //! - 読み取り（`type=read`）は、読み取れない形（base64 が読めない、MIME の種類が無い、`loc` が
 //!   知らない値）なら黙って捨てる（仕様: 読み取りにはエラーの状態が無い）。
+//! - 呼ぶ側の答えは、答えを待っている頼みに 1 度だけ送る。リセットすると、待っていた頼みを忘れる。頼みを
+//!   見分けるのは `id` だけなので、同じ `id`（空も）の頼みがいくつか待っていれば、その数だけ答えを送る。
 //! - `id` は返事にそのまま入るので、`[a-zA-Z0-9_+.-]` 以外の字は取り除く（仕様）。
 //! - 知らない `type` やキーは捨てる。
 //!
@@ -71,6 +73,8 @@ use crate::vt::osc::Terminator;
 /// 1 つの書き込みの大きさの上限（バイト）。OSC 52 と OSC 5522 で同じ。仕様（OSC 5522）が受けることを求める
 /// 下限（[`MIN_WRITE_CAPACITY`]）ちょうどにする。
 const MAX_WRITE_BYTES: usize = MIN_WRITE_CAPACITY;
+/// 答えを待つものの数の上限。OSC 52 の読み取り、OSC 5522 の読み取りと書き込みで、それぞれ別に数える。
+const MAX_WAITING: usize = 64;
 
 /// どちらのクリップボードか。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -234,7 +238,7 @@ pub(crate) enum Output {
         write: Box<ClipboardWrite>,
     },
     /// OSC 5522 の終わりのパケットが来た。組み立ての残り（分けて溜めたデータを 1 つにまとめる・別名を広げる）を、
-    /// 入出力の係が持ち越して [`Finishing::step`] で 1 歩ずつ進め、終わったら [`Finishing::into_output`] の出力にする。
+    /// 入出力の係が持ち越して [`Finishing::step`] で 1 歩ずつ進め、終わったら [`finish`] で出力にする。
     Finishing(Box<Finishing>),
     /// 読み取りを頼まれた。
     Read {
@@ -245,8 +249,8 @@ pub(crate) enum Output {
         /// 頼まれたもの。
         request: ClipboardReadRequest,
     },
-    /// ターミナル自身の返事（OSC 5522 の不正な書き込みへの返事、OSC 52 の扱わない場所の読み取りへの
-    /// 中身の無い返事）。
+    /// ターミナル自身の返事（OSC 5522 の不正な書き込みへの返事と、答えを待つものが多すぎるときの読み取りへの
+    /// 返事、OSC 52 の扱わない場所の読み取りへの中身の無い返事）。
     Reply(Reply<'static>),
 }
 
@@ -273,7 +277,7 @@ pub(crate) enum Reply<'a> {
     /// OSC 5522 の読み取りの失敗の返事。
     ReadError {
         /// 読み取りの `id`。
-        id: &'a str,
+        id: Cow<'a, str>,
         /// エラー。
         error: ClipboardReadError,
     },
@@ -355,7 +359,7 @@ pub(crate) struct Clipboard {
 }
 
 impl Clipboard {
-    /// 組み立て中の書き込みと、答えを待つ読み取りを捨てる。
+    /// 組み立て中の書き込みと、答えを待つ頼みを捨てる。
     pub(crate) fn clear(&mut self) {
         self.osc52.clear();
         self.osc5522.clear();
@@ -371,7 +375,7 @@ impl Clipboard {
         }
     }
 
-    /// 書き込みへの返事。OSC 52 の書き込みには返事が無い（`None`）。
+    /// 書き込みへの返事。OSC 52 の書き込みには返事が無い（`None`）。答えを待つ書き込みが無ければ `None`。
     fn reply_write<'a>(
         &mut self,
         id: &'a str,
@@ -380,22 +384,24 @@ impl Clipboard {
         if osc52::is_osc52_id(id) {
             return None;
         }
-        Some(Reply::Write {
+        self.osc5522.take_write(id).then_some(Reply::Write {
             id: Cow::Borrowed(id),
             result,
         })
     }
 
-    /// 種類の一覧への返事。OSC 52 は一覧を頼まないので、来たら中身の無い返事にする。答えを待つ OSC 52 の読み取りが
+    /// 種類の一覧への返事。OSC 52 は一覧を頼まないので、来たら中身の無い返事にする。答えを待つ読み取りが
     /// 無ければ `None`。
     fn reply_read_types<'a>(&mut self, id: &'a str, mimes: &'a [String]) -> Option<Reply<'a>> {
         if osc52::is_osc52_id(id) {
             return self.osc52.answer(id, b"");
         }
-        Some(Reply::ReadTypes { id, mimes })
+        self.osc5522
+            .take_read(id)
+            .then_some(Reply::ReadTypes { id, mimes })
     }
 
-    /// データの読み取りへの返事。OSC 52 には、`text/plain` の項目だけを入れる。答えを待つ OSC 52 の読み取りが
+    /// データの読み取りへの返事。OSC 52 には、`text/plain` の項目だけを入れる。答えを待つ読み取りが
     /// 無ければ `None`。
     fn reply_read_data<'a>(
         &mut self,
@@ -405,10 +411,12 @@ impl Clipboard {
         if osc52::is_osc52_id(id) {
             return self.osc52.answer_items(id, items);
         }
-        Some(Reply::ReadData { id, items })
+        self.osc5522
+            .take_read(id)
+            .then_some(Reply::ReadData { id, items })
     }
 
-    /// 読み取りの失敗の返事。OSC 52 では中身の無い返事にする。答えを待つ OSC 52 の読み取りが無ければ `None`。
+    /// 読み取りの失敗の返事。OSC 52 では中身の無い返事にする。答えを待つ読み取りが無ければ `None`。
     fn reply_read_error<'a>(
         &mut self,
         id: &'a str,
@@ -417,7 +425,10 @@ impl Clipboard {
         if osc52::is_osc52_id(id) {
             return self.osc52.answer(id, b"");
         }
-        Some(Reply::ReadError { id, error })
+        self.osc5522.take_read(id).then_some(Reply::ReadError {
+            id: Cow::Borrowed(id),
+            error,
+        })
     }
 }
 
@@ -427,6 +438,15 @@ pub(crate) fn apply(clipboard: &mut Clipboard, command: Command<'_>) -> Option<O
         Request::Selection(s) => clipboard.osc52.command(s, command.terminator()),
         Request::Packet(p) => clipboard.osc5522.packet(&p),
     }
+}
+
+/// OSC 5522 の書き込みの組み立ての残り（`rest`）が `result` で終わったときに、外へ知らせるものを返す。
+pub(crate) fn finish(
+    clipboard: &mut Clipboard,
+    rest: Finishing,
+    result: Result<(), ClipboardWriteError>,
+) -> Output {
+    clipboard.osc5522.finished(rest, result)
 }
 
 #[cfg(test)]

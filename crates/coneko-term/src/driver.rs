@@ -519,6 +519,10 @@ impl Terminal {
     /// クリップボードへの書き込み（[`Event::ClipboardWrite`]）に答える。成功なら `Ok(())`
     /// （`status=DONE`）、書き込みを許さない・できないときはそのエラー。OSC 52 の書き込み（`id` が
     /// `osc52:` で始まるもの）には返事が無いので、何も送らない。
+    ///
+    /// クリップボードの頼みへの答えは、どれも 1 つの頼みに 1 度だけ送る。リセット（RIS を含む）の前の頼みと、
+    /// 答え終わった頼みには、何も送らない。答えは 64 個まで待ち、超えたら、書き込みは古いものの答えを送らず、
+    /// 読み取りはイベントにせずに `EBUSY` を返す（OSC 52 の読み取りは、古いものの答えを送らない）。
     pub fn clipboard_write_reply(&mut self, id: &str, result: Result<(), ClipboardWriteError>) {
         self.input(Input::Clipboard(clipboard::Answer::Write { id, result }));
     }
@@ -779,7 +783,7 @@ impl Terminal {
 impl Terminal {
     /// ホストが処理しないと決めたイベントに、既定の応答を返す（[`Event::unhandled_reply`]）。
     /// 答えを待たないイベントには何もしない。ホストが自分で答えたイベントには呼ばないこと
-    /// （呼ぶと二重に答える）。
+    /// （二重に答えるか、同じ `id` の別の頼みに答えることになる）。
     pub fn decline(&mut self, event: &Event) {
         self.input(Input::Decline(event));
     }

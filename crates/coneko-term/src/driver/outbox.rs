@@ -626,8 +626,9 @@ mod tests {
     #[test]
     fn output_outside_the_budget_is_never_dropped() {
         let mut t = Terminal::new(10, 40);
-        // 報告と受け付けを有効にする
+        // 報告と受け付けを有効にし、クリップボードへの書き込みを答え待ちにする
         t.write(b"\x1b[?1004h\x1b[?1003h\x1b[?1016h\x1b]72;t=a\x1b\\");
+        t.write(b"\x1b]5522;type=write:id=w\x1b\\\x1b]5522;type=wdata\x1b\\");
         t.take_output();
         t.take_events();
         t.exhaust_reply_budget();
