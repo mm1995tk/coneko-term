@@ -21,9 +21,9 @@ pub enum WasmCursorShape {
 
 #[wasm_bindgen]
 impl WasmTerminal {
-    /// カーソルを点滅させるか（`DECSCUSR` で変わる）。
+    /// カーソルを点滅させるかの既定（`DECSCUSR` で変わり、RIS などでここへ戻る）。
     pub fn set_cursor_blink(&mut self, blink: bool) {
-        self.term.screen_mut().cursor_blinking = blink;
+        self.term.screen_mut().set_default_cursor_blinking(blink);
     }
 
     /// カーソルの状態。`[x, y, 見えるか, 点滅するか, 形]`。形は [`WasmCursorShape`] の値（`Main` は無い）。

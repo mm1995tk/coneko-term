@@ -122,6 +122,8 @@ pub struct Screen {
     pub cursor_shape: CursorShape,
     /// カーソルが点滅するか。
     pub cursor_blinking: bool,
+    /// カーソルが点滅するかの既定（[`Screen::set_default_cursor_blinking`]）。
+    default_cursor_blinking: bool,
     /// カーソルを表示するか。
     pub cursor_visible: bool,
     /// 挿入モード（IRM）。字を書くとき、右のセルを押し出す。
@@ -154,12 +156,26 @@ impl Screen {
             wraparound: true,
             cursor_shape: CursorShape::default(),
             cursor_blinking: false,
+            default_cursor_blinking: false,
             cursor_visible: true,
             insert_mode: false,
             extra_cursors: ExtraCursors::default(),
             work: 0,
             resets: 0,
         }
+    }
+
+    /// カーソルが点滅するかの既定を決め、今のカーソルにも当てる。[`Screen::reset`]（RIS）と、既定の形を選ぶ
+    /// DECSCUSR（`CSI 0 SP q`）は、この既定に戻す。決めなければ点滅しない。
+    pub fn set_default_cursor_blinking(&mut self, blinking: bool) {
+        self.default_cursor_blinking = blinking;
+        self.cursor_blinking = blinking;
+    }
+
+    /// カーソルの形と点滅を既定に戻す。
+    pub(crate) fn reset_cursor_style(&mut self) {
+        self.cursor_shape = CursorShape::default();
+        self.cursor_blinking = self.default_cursor_blinking;
     }
 
     /// 初期の状態に戻した回数。
@@ -596,7 +612,7 @@ impl Screen {
         !released.is_empty()
     }
 
-    /// 全部を初期の状態に戻す（RIS）。大きさとスクロールバックの上限は変えない。
+    /// 全部を初期の状態に戻す（RIS）。大きさとスクロールバックの上限・カーソルの点滅の既定は変えない。
     pub fn reset(&mut self) {
         let cols = self.buffers.main.cols;
         // 捨てる分（両方の画面とスクロールバックのセル）を足す。
@@ -619,7 +635,9 @@ impl Screen {
         let made = rows.saturating_mul(cols).saturating_mul(2);
         let cursors = self.extra_cursors.len();
         let resets = self.resets + 1;
+        let blinking = self.default_cursor_blinking;
         let old = std::mem::replace(self, Screen::with_scrollback(rows, cols, max));
+        self.set_default_cursor_blinking(blinking);
         self.resets = resets;
         self.work = carried;
         self.charge(work::cells(made) + cursors);

@@ -41,6 +41,25 @@ test("write reaches the screen", async () => {
   t.dispose();
 });
 
+test("the cursorBlink option is what the cursor returns to", async () => {
+  for (const cursorBlink of [true, false]) {
+    const t = createTerminal({ cols: 10, rows: 1, cursorBlink });
+    const blinking = () => source(t).cursor().blinking;
+    assert.equal(blinking(), cursorBlink);
+    const other = cursorBlink ? "\x1b[2 q" : "\x1b[1 q";
+    await write(t, other);
+    assert.equal(blinking(), !cursorBlink);
+    await write(t, "\x1b[0 q");
+    assert.equal(blinking(), cursorBlink);
+    await write(t, other + "\x1bc");
+    assert.equal(blinking(), cursorBlink);
+    await write(t, other);
+    t.reset();
+    assert.equal(blinking(), cursorBlink);
+    t.dispose();
+  }
+});
+
 test("write copies the bytes, a Node Buffer too", async () => {
   const t = createTerminal({ cols: 10, rows: 1 });
   const b = Buffer.from("abc");
