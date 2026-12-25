@@ -167,7 +167,7 @@ fn text_cases(d: Dims) -> Vec<Case> {
 }
 
 /// 画面の全体やスクロールバックに触るシーケンスの並び。1 歩の重さが、画面のセルの数と
-/// スクロールバックのセルの数で決まる。
+/// スクロールバックの行数で決まる（捨てるスクロールバックは、画面のセルの数ほどずつ片付ける）。
 fn screen_cases(d: Dims) -> Vec<Case> {
     let full = fill_scrollback(d);
     let then = |tail: &[u8]| {
@@ -887,6 +887,12 @@ fn mixed_inputs() -> Vec<Vec<u8>> {
           \x1b[2;4r\x1b[3;2Hz\x1b_Ga=p,i=1,c=1,r=9,q=2\x1b\\w\x1b[r"
             .to_vec(),
     );
+    // スクロールバックを捨てる途中に続く字・問い合わせ・代替画面の出入り・RIS
+    let mut lines = b"line\r\n".repeat(40);
+    lines.extend_from_slice(b"\x1b[3Jab\x1b[6n\x1b[?1049hq\x1b[?1049lc\r\n");
+    lines.extend(b"more\r\n".repeat(40));
+    lines.extend_from_slice(b"\x1bcd\x1b[5n\x1b[?1049he\x1b[3J\x1b[?1049l");
+    v.push(lines);
     // 途中で切れたシーケンス（次の書き込みに続く）で終わる入力
     v.push(b"a\x1b[12b\x1b]66;s=2;xy".to_vec());
     v
@@ -1018,10 +1024,10 @@ fn reset_drops_what_is_left_to_write() {
     }
 }
 
-/// RIS（`ESC c`）も、書きかけの字を捨てる。書きかけの間は次のバイトを読まないので、RIS が捨てるのは、
-/// 同じ書き込みで RIS より後ろに出来た残りだけ（ここでは、残りが無いことだけを確かめる）。
+/// RIS（`ESC c`）のあとに書く字は、書きかけの字の続きのあとに書く（書きかけの間は次のバイトを読まない）。
+/// RIS が置く古い行の片付けも、書き切るまでに済む。
 #[test]
-fn ris_leaves_nothing_to_write() {
+fn ris_after_a_repeat_finishes_everything() {
     let mut term = Terminal::new(3, 10);
     drive(&mut term, b"a\x1b[500b\x1bcZ", 3);
     assert!(!term.write_pending());
