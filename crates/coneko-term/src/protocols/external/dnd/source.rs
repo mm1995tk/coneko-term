@@ -11,17 +11,18 @@
 //! プログラムからのパケットは、返事とイベントを [`Output`] で返す。GUI からの答えは、PTY へ出すパケット
 //! （[`Outgoing`]）を返す（何もしないときは `None`）。イベントは出さない。どちらも、出口には書かない。
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use terminal_control_functions::kitty::dnd::MIN_PRESENT_CAPACITY;
 
-use super::packet::{self, Meta};
+use super::packet::{self, Meta, Payload};
 use super::send;
 use super::{
     clean_text, opacity, parse_machine_id, parse_mimes, DndError, DndEvent, DndLocation,
     DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragImageFormat, DragNotice,
     EventType, OfferSwitch, Outgoing, Output, MAX_DESCRIPTION,
 };
+use crate::support::utf8::Utf8Check;
 use crate::terminal::drag_and_drop::DragOffering;
 
 /// 先に送るデータの合計の上限（バイト）。仕様が受けることを求める下限（[`MIN_PRESENT_CAPACITY`]）ちょうどにする。
@@ -30,6 +31,9 @@ pub(super) const MAX_PRESENT_BYTES: usize = MIN_PRESENT_CAPACITY;
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 /// 画像の数の上限。
 const MAX_IMAGES: usize = 16;
+/// 始まっているドラッグで、溜めている途中（終わりの印がまだ来ていない）の `t=k` の項目の数の上限。超える新しい項目が
+/// 来たら `EMFILE` でドラッグを失敗にする（仕様: 端末は受ける量に上限を付けてよく、多すぎる資源は `EMFILE`）。
+pub(super) const MAX_PENDING_ENTRIES: usize = 64;
 
 /// ドラッグの画像（サムネイル）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +84,8 @@ struct Builder {
     mimes: Vec<String>,
     data: Vec<Option<Vec<u8>>>,
     images: Vec<DragImage>,
+    /// `images` と同じ並びの、字の画像（[`DragImageFormat::Text`]）の UTF-8 の確かめの続き。
+    text: Vec<Utf8Check>,
     image: Option<u32>,
     data_total: usize,
     image_total: usize,
@@ -90,9 +96,12 @@ impl Builder {
     /// 誤りを返すとき、呼ぶ側はドラッグごと捨てるので、途中まで書き換えていてもよい。
     fn present_data(&mut self, index: usize, bytes: Vec<u8>) -> Result<(), DndError> {
         let slot = self.data.get_mut(index).ok_or(DndError::Einval)?;
-        // 空のパケットだけでも、空のデータとして枠を作る。
-        slot.get_or_insert_with(Vec::new).extend_from_slice(&bytes);
         self.data_total += bytes.len();
+        // 空のパケットだけでも、空のデータとして枠を作る。空の枠には、写さずに置く。
+        match slot {
+            Some(d) if !d.is_empty() => d.extend_from_slice(&bytes),
+            _ => *slot = Some(bytes),
+        }
         if self.data_total > MAX_PRESENT_BYTES {
             return Err(DndError::Efbig);
         }
@@ -114,8 +123,16 @@ impl Builder {
         }
         if n != 0 && n == self.images.len() {
             let img = &mut self.images[n - 1];
-            img.data.extend_from_slice(&bytes);
-            if ended && !DragSource::image_valid(img) {
+            let text = &mut self.text[n - 1];
+            if img.format == DragImageFormat::Text {
+                text.push(&bytes);
+            }
+            if img.data.is_empty() {
+                img.data = bytes;
+            } else {
+                img.data.extend_from_slice(&bytes);
+            }
+            if ended && !DragSource::image_valid(img, text) {
                 return Err(DndError::Einval);
             }
             return Ok(());
@@ -124,7 +141,8 @@ impl Builder {
             || self
                 .images
                 .last()
-                .is_some_and(|i| !DragSource::image_valid(i))
+                .zip(self.text.last())
+                .is_some_and(|(i, t)| !DragSource::image_valid(i, t))
         {
             return Err(DndError::Einval);
         }
@@ -138,6 +156,10 @@ impl Builder {
         };
         let format = DragImageFormat::from_code(meta.y).ok_or(DndError::Einval)?;
         let opacity = opacity(meta.operation).ok_or(DndError::Einval)?;
+        let mut text = Utf8Check::default();
+        if format == DragImageFormat::Text {
+            text.push(&bytes);
+        }
         let img = DragImage {
             format,
             width,
@@ -145,10 +167,11 @@ impl Builder {
             opacity,
             data: bytes,
         };
-        if ended && !DragSource::image_valid(&img) {
+        if ended && !DragSource::image_valid(&img, &text) {
             return Err(DndError::Einval);
         }
         self.images.push(img);
+        self.text.push(text);
         Ok(())
     }
 }
@@ -171,9 +194,9 @@ struct ActiveDrag {
     mimes: usize,
     images: usize,
     /// 溜めている途中の `t=e` のデータ（MIME の番号ごと）。
-    data: HashMap<u32, Vec<u8>>,
-    /// 溜めている途中の `t=k` の項目（`x`・`y`・`Y` ごと）。
-    entries: HashMap<(u32, u32, u32), (DragEntryForm, Vec<u8>)>,
+    data: BTreeMap<u32, Vec<u8>>,
+    /// 溜めている途中の `t=k` の項目（`x`・`y`・`Y` ごと）。[`MAX_PENDING_ENTRIES`] 個まで。
+    entries: BTreeMap<(u32, u32, u32), (DragEntryForm, Vec<u8>)>,
     /// 溜めているバイト数の合計。
     buffered: usize,
 }
@@ -201,16 +224,16 @@ impl DragSource {
         &mut self,
         offering: &mut DragOffering,
         meta: &Meta,
-        payload: &[u8],
+        payload: Payload<'_>,
         ended: bool,
     ) -> Output {
         let id = offering.id();
         match meta.event_type() {
-            Some(EventType::Offer) => self.offer(offering, meta, payload),
+            Some(EventType::Offer) => self.offer(offering, meta, payload.text()),
             Some(EventType::PresentData) => self.present(id, meta, payload, ended),
             Some(EventType::DragImage) => self.drag_command(offering, meta),
             Some(EventType::OfferEvent) => self.drag_data(id, meta, payload, ended),
-            Some(EventType::OfferError) => self.drag_error_from_client(id, meta, payload),
+            Some(EventType::OfferError) => self.drag_error_from_client(id, meta, payload.text()),
             Some(EventType::RemoteData) => self.drag_entry(id, meta, payload, ended),
             _ => Output::default(),
         }
@@ -272,6 +295,7 @@ impl DragSource {
             data: vec![None; mimes.len()],
             mimes,
             images: Vec::new(),
+            text: Vec::new(),
             image: None,
             data_total: 0,
             image_total: 0,
@@ -279,21 +303,22 @@ impl DragSource {
         Output::default()
     }
 
-    /// 画像が形式どおりか。生のデータは大きさが幅 × 高さ × 1 画素の大きさに合うこと。
-    fn image_valid(img: &DragImage) -> bool {
+    /// 画像が形式どおりか。生のデータは大きさが幅 × 高さ × 1 画素の大きさに合うこと。字は UTF-8 であること
+    /// （溜めるたびに続きから確かめた `text` を読む）。
+    fn image_valid(img: &DragImage, text: &Utf8Check) -> bool {
         match img.format.bytes_per_pixel() {
             Some(n) => u64::from(img.width) * u64::from(img.height) * n == img.data.len() as u64,
-            None => img.format != DragImageFormat::Text || std::str::from_utf8(&img.data).is_ok(),
+            None => img.format != DragImageFormat::Text || text.is_valid(),
         }
     }
 
     /// `t=p`: 先に送るデータと画像。データは何度かに分けて来てよく、空のパケットが終わりの印
     /// （kitty の dnd kitten は、データのあとに空のパケットを別に送る）。送られた順につなげる。
-    fn present(&mut self, id: u32, meta: &Meta, payload: &[u8], ended: bool) -> Output {
+    fn present(&mut self, id: u32, meta: &Meta, payload: Payload<'_>, ended: bool) -> Output {
         let Drag::Building(b) = &mut self.drag else {
             return drag_error_packet(id, None, DndError::Eperm);
         };
-        let Some(bytes) = packet::decode(payload) else {
+        let Some(bytes) = payload.decode() else {
             return self.fail(id, DndError::Einval);
         };
         let idx = meta.x.unwrap_or(0);
@@ -313,7 +338,12 @@ impl DragSource {
         let idx = meta.x.unwrap_or(0);
         match &mut self.drag {
             Drag::Building(b) if meta.starts_drag() => {
-                if !b.images.iter().all(Self::image_valid) {
+                if !b
+                    .images
+                    .iter()
+                    .zip(&b.text)
+                    .all(|(i, t)| Self::image_valid(i, t))
+                {
                     return self.fail(id, DndError::Einval);
                 }
                 let image = b.image.or(if b.images.is_empty() { None } else { Some(0) });
@@ -350,7 +380,7 @@ impl DragSource {
 
     /// `t=e:y=idx`: 頼んだデータ。何度かに分けて来てよく、空のパケットが終わりの印。
     /// そろってから 1 つの [`DndEvent::DragData`] にする。`y` が無ければ 0。
-    fn drag_data(&mut self, id: u32, meta: &Meta, payload: &[u8], ended: bool) -> Output {
+    fn drag_data(&mut self, id: u32, meta: &Meta, payload: Payload<'_>, ended: bool) -> Output {
         let Drag::Active(a) = &mut self.drag else {
             // 始まる前の `t=e` は不正（仕様）。
             return self.fail(id, DndError::Einval);
@@ -359,7 +389,7 @@ impl DragSource {
         let Some(index) = u32::try_from(y).ok().filter(|&i| (i as usize) < a.mimes) else {
             return drag_error_packet(id, Some(y), DndError::Einval);
         };
-        let Some(bytes) = packet::decode(payload) else {
+        let Some(bytes) = payload.decode() else {
             a.buffered -= a.data.remove(&index).map_or(0, |d| d.len());
             return Output::event(DndEvent::DragDataError {
                 index,
@@ -371,7 +401,12 @@ impl DragSource {
         if a.buffered > MAX_PRESENT_BYTES {
             return self.fail(id, DndError::Efbig);
         }
-        a.data.entry(index).or_default().extend_from_slice(&bytes);
+        match a.data.get_mut(&index) {
+            Some(d) if !d.is_empty() => d.extend_from_slice(&bytes),
+            _ => {
+                a.data.insert(index, bytes);
+            }
+        }
         if !ended {
             return Output::default();
         }
@@ -415,7 +450,7 @@ impl DragSource {
     }
 
     /// `t=k`: 遠くの機械へのドラッグの項目。`t=e` と同じく、空のパケットが終わりの印。
-    fn drag_entry(&mut self, id: u32, meta: &Meta, payload: &[u8], ended: bool) -> Output {
+    fn drag_entry(&mut self, id: u32, meta: &Meta, payload: Payload<'_>, ended: bool) -> Output {
         let Drag::Active(a) = &mut self.drag else {
             return self.fail(id, DndError::Einval);
         };
@@ -431,18 +466,34 @@ impl DragSource {
             sub_index: u(meta.y).unwrap_or(0),
             parent: u(meta.pixel_y).unwrap_or(0),
         };
-        let Some(bytes) = packet::decode(payload) else {
+        let Some(bytes) = payload.decode() else {
             return self.fail(id, DndError::Einval);
         };
         a.buffered += bytes.len();
         if a.buffered > MAX_PRESENT_BYTES {
             return self.fail(id, DndError::Efbig);
         }
-        let slot = a
-            .entries
-            .entry((key.index, key.sub_index, key.parent))
-            .or_insert((form, Vec::new()));
-        slot.1.extend_from_slice(&bytes);
+        let k = (key.index, key.sub_index, key.parent);
+        match a.entries.get_mut(&k) {
+            Some(slot) if slot.1.is_empty() => slot.1 = bytes,
+            Some(slot) => slot.1.extend_from_slice(&bytes),
+            // 溜めていない項目がそろったなら、溜めずにそのまま出す
+            None if ended => {
+                a.buffered -= bytes.len();
+                return Output::event(DndEvent::DragEntry {
+                    key,
+                    form,
+                    data: bytes,
+                });
+            }
+            None => {
+                // 溜めている途中の項目の数は上限まで。もうある項目の続きと、終わりの印は、上限ちょうどでも受ける。
+                if a.entries.len() >= MAX_PENDING_ENTRIES {
+                    return self.fail(id, DndError::Emfile);
+                }
+                a.entries.insert(k, (form, bytes));
+            }
+        }
         if !ended {
             return Output::default();
         }
@@ -604,7 +655,7 @@ mod tests {
             pixel_y: None,
         };
         for payload in [&b"QUJD"[..], b"!!!!", b"QUJD"] {
-            s.drag_data(0, &meta, payload, false);
+            s.drag_data(0, &meta, Payload::Raw(payload), false);
         }
         let Drag::Active(a) = &s.drag else {
             panic!("the drag goes on")

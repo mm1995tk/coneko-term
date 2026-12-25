@@ -19,6 +19,9 @@ mod bench;
 
 use crate::driver::{Event, Terminal, MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
 use crate::protocols::display::graphics::{MAX_IMAGES, MAX_VIRTUALS};
+use crate::protocols::external::dnd::{DndEvent, DndLocation};
+use crate::support::base64;
+use crate::support::blocks::BLOCK;
 use crate::terminal::screen::{Screen, MAX_EXTRA_CURSORS, MAX_PLACEMENTS};
 use crate::vt::parser::MAX_PARAMS;
 
@@ -167,9 +170,18 @@ fn text_cases(d: Dims) -> Vec<Case> {
 /// スクロールバックのセルの数で決まる。
 fn screen_cases(d: Dims) -> Vec<Case> {
     let full = fill_scrollback(d);
-    let reset_after_text = {
+    let then = |tail: &[u8]| {
         let mut unit = full.clone();
-        unit.extend_from_slice(b"\x1bc");
+        unit.extend_from_slice(tail);
+        unit
+    };
+    let reset_after_text = then(b"\x1bc");
+    let clear_after_text = then(b"\x1b[3J");
+    // 行を送る画像の配置で、スクロールバックに空の行の並びを作ってから消す
+    let clear_after_blank_lines = {
+        let mut unit = image(1);
+        unit.extend_from_slice(&full);
+        unit.extend_from_slice(b"\x1b_Ga=p,i=1,c=1,r=10000,q=2\x1b\\x1b[3J");
         unit
     };
     vec![
@@ -191,7 +203,14 @@ fn screen_cases(d: Dims) -> Vec<Case> {
             4 << 10,
         ),
         case("reset", &full, b"\x1bc", 1 << 10),
-        case("reset after text", b"", &reset_after_text, 1),
+        case("reset after text", b"", &reset_after_text, 3 * reset_after_text.len()),
+        case("clear after text", b"", &clear_after_text, 3 * clear_after_text.len()),
+        case(
+            "clear after blank lines",
+            b"",
+            &clear_after_blank_lines,
+            3 * clear_after_blank_lines.len(),
+        ),
         case("insert cells", &full, b"\x1b[H\x1b[250@", 4 << 10),
         case("delete cells", &full, b"\x1b[H\x1b[250P", 4 << 10),
         case("erase cells", &full, b"\x1b[H\x1b[999X", 4 << 10),
@@ -314,6 +333,15 @@ fn string_cases(len: usize) -> Vec<Case> {
         v.extend_from_slice(b"\x1b_Gm=0;AAAA\x1b\\");
         v
     };
+    // クリップボードの書き込み（OSC 5522）。パケット 1 つの長さが `len` ほどになるように分ける
+    let packet = (len - 128) / 4 * 3;
+    let data = vec![b'a'; 16 * packet];
+    let in_packets = clipboard_write(&[("text/plain", &data)], &[], packet);
+    let names = (0..8)
+        .map(|i| format!("x/{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let aliased = clipboard_write(&[("text/plain", &data)], &[("text/plain", &names)], packet);
     vec![
         case("long title", b"", &long(b"\x1b]2;", len), 1),
         case(
@@ -323,7 +351,31 @@ fn string_cases(len: usize) -> Vec<Case> {
             1,
         ),
         case("image in chunks", b"", &chunks, 1),
+        case("clipboard write in packets", b"", &in_packets, 1),
+        case("clipboard write with aliases", b"", &aliased, 1),
     ]
+}
+
+/// OSC 5522 の書き込み 1 つ。`items` は（MIME の種類、データ）、`aliases` は（もとの MIME の種類、空白で区切った
+/// 別名）。データは `packet` バイトずつ（3 の倍数）のパケットに分けて送る。
+fn clipboard_write(items: &[(&str, &[u8])], aliases: &[(&str, &str)], packet: usize) -> Vec<u8> {
+    let mut v = b"\x1b]5522;type=write\x1b\\".to_vec();
+    for (target, names) in aliases {
+        let (target, names) = (
+            base64::encode(target.as_bytes()),
+            base64::encode(names.as_bytes()),
+        );
+        v.extend(format!("\x1b]5522;type=walias:mime={target};{names}\x1b\\").into_bytes());
+    }
+    for (mime, data) in items {
+        let mime = base64::encode(mime.as_bytes());
+        for chunk in data.chunks(packet) {
+            let chunk = base64::encode(chunk);
+            v.extend(format!("\x1b]5522;type=wdata:mime={mime};{chunk}\x1b\\").into_bytes());
+        }
+    }
+    v.extend_from_slice(b"\x1b]5522;type=wdata\x1b\\");
+    v
 }
 
 fn all(d: Dims) -> Vec<Case> {
@@ -381,12 +433,12 @@ fn text_step_max(d: Dims) -> u64 {
 }
 
 /// 画面の全体やスクロールバックに触る操作の「1 歩の最大」。画面のセルの数と、スクロールバックの
-/// セルの数で決まる。
+/// 行数で決まる（スクロールバックを捨てる操作は、画面のセルの数ほどずつ進むので、スクロールバックの
+/// セルの数は入らない）。
 fn screen_step_max(d: Dims) -> u64 {
     let cells = d.rows * d.cols;
     let params = MAX_PARAMS / 8;
-    text_step_max(d)
-        + (params * cells + (2 * d.rows + d.scrollback) * d.cols / 8 + d.scrollback) as u64
+    text_step_max(d) + (params * cells + 2 * d.rows * d.cols / 8 + d.scrollback) as u64
 }
 
 /// 状態の一覧をなめる操作の「1 歩の最大」。一覧の上限で決まる。
@@ -444,6 +496,269 @@ fn work_of_one_write_is_bounded_for_long_strings() {
     // 分けて送る画像（塊 16 個）でも、1 歩の重さは塊 1 つの長さまで（全部の塊の合計ではない）
     let len = 64 << 10;
     assert_bounded(d, string_cases(len), 1, &[0, 4096], string_step_max(d, len));
+}
+
+/// スクロールバックの深い画面。
+const DEEP: Dims = Dims {
+    rows: 24,
+    cols: 80,
+    scrollback: 20_000,
+};
+
+/// スクロールバックを捨てる操作（CSI 3 J・RIS）の 1 歩の重さは、スクロールバックの深さにかかわらず、
+/// 画面のセルの数とスクロールバックの行数で決まる。
+#[test]
+fn work_of_one_write_is_bounded_for_a_deep_scrollback() {
+    let d = DEEP;
+    let full = fill_scrollback(d);
+    // 行を送る画像の配置で、スクロールバックに空の行の並びを作る
+    let mut blank_lines = image(1);
+    blank_lines.extend_from_slice(&full);
+    blank_lines.extend_from_slice(b"\x1b_Ga=p,i=1,c=1,r=10000,q=2\x1b\\");
+    let cases = vec![
+        case("clear scrollback", &full, b"\x1b[3J", 1),
+        case("reset", &full, b"\x1bc", 1),
+        case("clear after blank lines", &blank_lines, b"\x1b[3J", 1),
+        case("reset after blank lines", &blank_lines, b"\x1bc", 1),
+    ];
+    assert_bounded(d, cases, 1, &[0, 4096], screen_step_max(d));
+}
+
+/// 数え役に頼らない確かめ。深いスクロールバックを捨てるには、「スクロールバックのセルの数 ÷ 画面のセルの数」
+/// 回より多くの呼び出しが要る。
+#[test]
+fn dropping_a_deep_scrollback_takes_many_writes() {
+    let d = DEEP;
+    let least = d.scrollback / d.rows;
+    for tail in [b"\x1b[3J".as_slice(), b"\x1bc"] {
+        let mut term = d.terminal();
+        term.write(&fill_scrollback(d));
+        assert_eq!(term.screen().scrollback_len(), d.scrollback);
+        let (calls, _) = drive(&mut term, tail, 0);
+        assert!(
+            calls >= least,
+            "{tail:?}: finished in {calls} writes, fewer than {least}"
+        );
+        assert_eq!(term.screen().scrollback_len(), 0);
+    }
+}
+
+/// スクロールバックが空のときと、代替画面のときの CSI 3 J は、残りを作らない。
+#[test]
+fn clearing_no_scrollback_leaves_nothing_to_write() {
+    for setup in [b"".as_slice(), b"\x1b[?1049h"] {
+        let mut term = DIMS[0].terminal();
+        if !setup.is_empty() {
+            term.write(&fill_scrollback(DIMS[0]));
+        }
+        term.write(setup);
+        let input = b"\x1b[3J";
+        assert_eq!(drive_once(&mut term, input, 0), input.len());
+        assert!(!term.write_pending(), "{setup:?}");
+    }
+}
+
+/// スクロールバックを捨てている途中の大きさの変更と、リセット。
+#[test]
+fn resize_and_reset_while_dropping_the_scrollback() {
+    let d = DIMS[0];
+    let full = fill_scrollback(d);
+    for tail in [b"\x1b[3J".as_slice(), b"\x1bc"] {
+        let mut whole = d.terminal();
+        whole.write(&full);
+        whole.write(tail);
+        whole.resize(10, 40);
+        whole.write(b"Z");
+        let expected = outcome(&mut whole);
+
+        let mut term = d.terminal();
+        term.write(&full);
+        assert_eq!(drive_once(&mut term, tail, 0), tail.len());
+        assert!(term.write_pending(), "{tail:?}");
+        term.resize(10, 40);
+        term.write(b"Z");
+        assert_eq!(outcome(&mut term), expected, "{tail:?}");
+
+        let mut term = d.terminal();
+        term.write(&full);
+        drive_once(&mut term, tail, 0);
+        term.reset();
+        assert!(!term.write_pending());
+        assert_eq!(term.screen().scrollback_len(), 0);
+    }
+}
+
+/// OSC 5522 の書き込みは、どの予算で書いても、1 回で書いたのと同じ書き込みになる。分けて溜めたデータを
+/// 1 つにまとめる・別名に写すのは、少しずつ進む（呼び出しの回数が、入力のバイト数と写すデータの量で決まる
+/// 下限より多い）。
+#[test]
+fn clipboard_write_is_finished_little_by_little() {
+    let data: Vec<u8> = (0..200_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let input = clipboard_write(
+        &[("text/plain", &data), ("image/png", b"png")],
+        &[
+            ("text/plain", "UTF8_STRING text/x"),
+            ("x/missing", "y/z"),
+            ("image/png", "image/x"),
+        ],
+        3 << 10,
+    );
+    let mut whole = Terminal::new(5, 10);
+    whole.write(&input);
+    let expected = outcome(&mut whole);
+    let writes: Vec<_> = expected
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            Event::ClipboardWrite(w) => Some(w),
+            _ => None,
+        })
+        .collect();
+    let [w] = writes.as_slice() else {
+        panic!("expected one write, got {:?}", expected.events);
+    };
+    let items: Vec<(&str, usize)> = w
+        .items
+        .iter()
+        .map(|i| (i.mime.as_str(), i.data.len()))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            ("text/plain", data.len()),
+            ("image/png", 3),
+            ("UTF8_STRING", data.len()),
+            ("text/x", data.len()),
+            ("image/x", 3),
+        ]
+    );
+    assert!(w.items[..4]
+        .iter()
+        .all(|i| i.data == data || i.data == b"png"));
+    for budget in [0, 5, 4096] {
+        let mut term = Terminal::new(5, 10);
+        let (calls, max_work) = drive(&mut term, &input, budget);
+        assert_eq!(outcome(&mut term), expected, "budget {budget}");
+        // 1 歩は、パケット 1 つを読むか、まとめるデータの塊 1 つ
+        assert!(max_work <= budget + string_step_max(DIMS[0], BLOCK));
+        if budget == 0 {
+            // 入力のバイト数 + 別名 2 つに写す 4096 バイトずつの塊
+            let least = input.len() + 2 * (data.len() / 4096);
+            assert!(
+                calls >= least,
+                "finished in {calls} writes, fewer than {least}"
+            );
+        }
+    }
+}
+
+/// drag and drop（OSC 72）の、ドラッグを始める側のパケット 1 つ。
+fn dnd_packet(meta: &str, payload: &[u8]) -> Vec<u8> {
+    format!("\x1b]72;{meta};{}\x1b\\", base64::encode(payload)).into_bytes()
+}
+
+/// ドラッグを始める前に送るもの: 分けて送るデータ、分けて送る字の画像と、それに続く空のパケットの並び、
+/// ドラッグを始める求め。
+fn drag_before_start() -> Vec<u8> {
+    let chunk = vec![b'a'; 3 << 10];
+    let mut v = dnd_packet("t=p:x=0:m=1", &chunk);
+    for _ in 0..64 {
+        v.extend(dnd_packet("m=1", &chunk));
+    }
+    v.extend(dnd_packet("m=0", &chunk));
+    let text = "あ".repeat(1 << 10);
+    v.extend(dnd_packet("t=p:x=-1:y=0:X=2:Y=1:m=1", text.as_bytes()));
+    for _ in 0..64 {
+        v.extend(dnd_packet("m=1", text.as_bytes()));
+    }
+    v.extend(dnd_packet("m=0", b""));
+    for _ in 0..4096 {
+        v.extend(dnd_packet("t=p:x=-1", b""));
+    }
+    v.extend_from_slice(b"\x1b]72;t=P:x=-1\x1b\\");
+    v
+}
+
+/// ドラッグが始まったあとに送るもの: 分けて送るデータと、終わりの印を送らない `t=k` の項目 64 個。最後に `tail`。
+fn drag_after_start(tail: &[u8]) -> Vec<u8> {
+    let chunk = vec![b'b'; 3 << 10];
+    let mut v = dnd_packet("t=e:y=0:m=1", &chunk);
+    for _ in 0..64 {
+        v.extend(dnd_packet("m=1", &chunk));
+    }
+    v.extend(dnd_packet("m=0", &chunk));
+    for i in 1..=64 {
+        v.extend(dnd_packet(&format!("t=k:x={i}:m=1"), &chunk));
+        for _ in 0..3 {
+            v.extend(dnd_packet("m=1", &chunk));
+        }
+        v.extend(dnd_packet("m=0", &chunk));
+    }
+    v.extend_from_slice(tail);
+    v
+}
+
+/// 申し出を有効にして、ドラッグの身振りを知らせ、申し出の MIME の種類を受けた端末。
+fn dragging_terminal(d: Dims) -> Terminal {
+    let mut term = d.terminal();
+    term.write(b"\x1b]72;t=o:x=1;1:machine\x1b\\");
+    let loc = DndLocation {
+        x: 0,
+        y: 0,
+        pixel_x: 0,
+        pixel_y: 0,
+    };
+    assert!(term.drag_gesture(loc));
+    term.write(b"\x1b]72;t=o:o=1;text/plain\x1b\\");
+    term
+}
+
+/// ドラッグを始める側の分けて送られるパケットは、どの予算で書いても 1 歩の重さがパケット 1 つの長さまでで、
+/// 1 回で書いたのと同じ結果になる。
+#[test]
+fn drag_data_is_bounded_and_gives_the_same_result() {
+    let d = DIMS[0];
+    let before = drag_before_start();
+    // 終わり方と、それで出るイベント（取り消し・RIS で申し出が無効になったこと）
+    let tails = [
+        (b"\x1b]72;t=E:y=-1\x1b\\".as_slice(), DndEvent::DragCanceled),
+        (b"\x1bc", DndEvent::DragDisabled),
+    ];
+    for (tail, last) in tails {
+        let after = drag_after_start(tail);
+        let run = |budget: Option<u64>| {
+            let mut term = dragging_terminal(d);
+            let mut max_work = 0;
+            for (i, input) in [&before, &after].into_iter().enumerate() {
+                if i == 1 {
+                    assert!(term.drag_started());
+                }
+                match budget {
+                    None => term.write(input),
+                    Some(b) => max_work = max_work.max(drive(&mut term, input, b).1),
+                }
+            }
+            (outcome(&mut term), max_work)
+        };
+        let (expected, _) = run(None);
+        assert!(expected.events.iter().any(|e| matches!(
+            e,
+            Event::Dnd(d) if matches!(**d, DndEvent::DragStart(_))
+        )));
+        assert!(expected.events.iter().any(|e| matches!(
+            e,
+            Event::Dnd(d) if **d == last
+        )));
+        for budget in [0, 4096] {
+            let (got, max_work) = run(Some(budget));
+            assert_eq!(got, expected, "{tail:?}, budget {budget}");
+            let step_max = string_step_max(d, 8 << 10);
+            assert!(
+                max_work <= budget + step_max,
+                "{tail:?} with budget {budget}: one write did {max_work} of work"
+            );
+        }
+    }
 }
 
 /// 数え役に頼らない確かめ。字をたくさん書く入力を、画面の大きさほどの予算で書き切るには、

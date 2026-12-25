@@ -247,7 +247,9 @@ impl Handler for State {
             }
             Command::Clipboard(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
-                    clipboard_osc(&mut self.clipboard, sink!(self), c);
+                    if let Some(rest) = clipboard_osc(&mut self.clipboard, sink!(self), c) {
+                        self.pending = Some(Pending::Clipboard(rest));
+                    }
                 }
             }
             Command::Notification(c) => {
@@ -324,19 +326,23 @@ impl Handler for State {
 }
 
 impl State {
-    /// 画面の編集の命令（[`editing::apply`]。カーソルの保存と復元では文字集合も保存して戻す）。
+    /// 画面の編集の命令（[`editing::apply`]。カーソルの保存と復元では文字集合も保存して戻す）。スクロールバックを
+    /// 消したら、外した行の解放を持ち越す。
     ///
     /// 呼ぶ所ごとに展開させる。CR・LF・BS・HT と移動では出力が無いと決まるので、出力の `match` は消える。
     #[inline(always)]
     fn edit(&mut self, command: editing::Command<'_>) {
         let t = &mut self.terminal;
-        editing::apply(
+        let released = editing::apply(
             &mut t.screen,
             &mut t.charsets,
             &mut t.saved_charsets,
             &t.modes,
             command,
         );
+        if let Some(released) = released {
+            self.pending = Some(Pending::Release(released));
+        }
     }
 
     /// kitty graphics の命令（APC `G`）。画像の側に実行させ、仕事量を計器に足し、返事を出口に入れ、
@@ -390,26 +396,36 @@ fn decimal_len(mut n: u32) -> usize {
 
 // ---- PTY からの命令の、機能ごとの出口 ----
 
-/// OSC 52・5522。そろった書き込みと読み取りの頼みはイベントにし、ターミナル自身の返事は返答の残り枠を通す。
-/// 分けて送られた 5522 の書き込みをまとめて戻した仕事量は、出力に入ってくるので計器に足す。
-fn clipboard_osc(state: &mut Clipboard, mut sink: Sink<'_>, command: clipboard::Command<'_>) {
-    match clipboard::apply(state, command) {
-        Some(clipboard::Output::Write { write, work }) => {
-            sink.work.charge(work);
-            sink.push_event(Event::ClipboardWrite(write));
-        }
-        Some(clipboard::Output::Read {
+/// OSC 52・5522。出力は [`clipboard_output`] で出す。5522 の組み立ての残りがあれば返す（呼ぶ側が持ち越す）。
+fn clipboard_osc(
+    state: &mut Clipboard,
+    sink: Sink<'_>,
+    command: clipboard::Command<'_>,
+) -> Option<Box<clipboard::Finishing>> {
+    clipboard_output(sink, clipboard::apply(state, command)?)
+}
+
+/// クリップボードの出力。そろった書き込みと読み取りの頼みはイベントにし、ターミナル自身の返事は返答の残り枠を
+/// 通す。5522 の組み立ての残りは、そのまま返す。
+pub(super) fn clipboard_output(
+    mut sink: Sink<'_>,
+    output: clipboard::Output,
+) -> Option<Box<clipboard::Finishing>> {
+    match output {
+        clipboard::Output::Write { write } => sink.push_event(Event::ClipboardWrite(write)),
+        clipboard::Output::Finishing(rest) => return Some(rest),
+        clipboard::Output::Read {
             id,
             location,
             request,
-        }) => sink.push_event(Event::ClipboardRead {
+        } => sink.push_event(Event::ClipboardRead {
             id,
             location,
             request,
         }),
-        Some(clipboard::Output::Reply(reply)) => sink.reply_with(|out| reply.write(out)),
-        None => {}
+        clipboard::Output::Reply(reply) => sink.reply_with(|out| reply.write(out)),
     }
+    None
 }
 
 /// OSC 72。出たイベントをイベントの列へ入れ、PTY からの入力で出た返事（問い合わせの返事・断り）は、
@@ -595,6 +611,8 @@ impl Terminal {
             Input::Reset => {
                 self.decoder = Decoder::new();
                 state.full_reset();
+                // 呼ぶ側の操作なので、前の画面の行はその場で解放し、書きかけを残さない
+                state.pending = None;
                 self.mouse_reporter = Default::default();
                 Outcome::Nothing
             }

@@ -26,7 +26,7 @@ pub(crate) mod tab;
 
 use crate::terminal::charsets::Charsets;
 use crate::terminal::modes::Modes as TerminalModes;
-use crate::terminal::screen::{PerScreen, Screen};
+use crate::terminal::screen::{PerScreen, Released, Screen};
 
 /// 編集の命令が読むモード。[`apply`] が端末のモードから作って子に渡す（この機能はモードを書かない）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,18 +59,21 @@ pub(crate) enum Command<'a> {
     AlignmentTest(lines::AlignmentTest),
 }
 
-/// 画面への実行で起きたことのうち、文字集合に伝えるもの（[`apply`] が当てる）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 画面への実行で起きたことのうち、文字集合に伝えるもの（[`apply`] が当てる）と、後に回す仕事。
+#[derive(Debug)]
 enum Output {
     /// カーソルを保存した（DECSC・SCOSC）。カーソルに付く状態（文字集合）も保存する。
     CursorSaved,
     /// 保存したカーソルを戻した（DECRC・SCORC）。カーソルに付く状態（文字集合）も戻す。
     CursorRestored,
+    /// スクロールバックを消した（ED 3）。外した行の解放は後に回す（[`apply`] が返す）。
+    Released(Released),
 }
 
 /// 編集の命令を画面に当てる。モード（`modes`）は読むだけ。カーソルを保存・復元したら、カーソルに付く文字集合
 /// （`charsets`）も、カーソルと同じく画面ごと（`saved_charsets`）に保存して戻す（DECSC・DECRC）。保存したカーソルが
-/// 無い画面では、文字集合もカーソルと同じく既定に戻す。
+/// 無い画面では、文字集合もカーソルと同じく既定に戻す。スクロールバックを消したら、外した行を返す（呼ぶ側が
+/// [`release_step`] で少しずつ解放する）。
 ///
 /// 呼ぶ所ごとに展開させ、命令の種類で分ける `match` と出力の `match` を消す（CR・LF・BS・HT と
 /// カーソルの移動は多い。これらでは出力が無いと決まるので、出力の `match` は消える）。
@@ -81,25 +84,35 @@ pub(crate) fn apply(
     saved_charsets: &mut PerScreen<Charsets>,
     modes: &TerminalModes,
     command: Command<'_>,
-) {
+) -> Option<Released> {
     let modes = Modes {
         origin: modes.origin,
         reverse_wraparound: modes.reverse_wraparound,
         linefeed_newline: modes.linefeed_newline,
     };
     match edit_screen(screen, modes, command) {
-        None => {}
-        Some(Output::CursorSaved) => *saved_charsets.get_mut(screen.is_alt_screen()) = *charsets,
+        None => None,
+        Some(Output::Released(released)) => Some(released),
+        Some(Output::CursorSaved) => {
+            *saved_charsets.get_mut(screen.is_alt_screen()) = *charsets;
+            None
+        }
         Some(Output::CursorRestored) => {
             *charsets = match screen.saved_cursor() {
                 Some(_) => *saved_charsets.get(screen.is_alt_screen()),
                 None => Charsets::default(),
-            }
+            };
+            None
         }
     }
 }
 
-/// 編集の命令を画面だけに当てる。文字集合に伝えることがあれば返す（ほとんどの命令は `None`）。
+/// ED 3 と RIS で外した行を、画面のセルの数ほど解放する。まだ残っていれば真。
+pub(crate) fn release_step(screen: &mut Screen, released: &mut Released) -> bool {
+    screen.release_step(released)
+}
+
+/// 編集の命令を画面だけに当てる。文字集合に伝えることと後に回す仕事があれば返す（ほとんどの命令は `None`）。
 #[inline(always)]
 fn edit_screen(screen: &mut Screen, modes: Modes, command: Command<'_>) -> Option<Output> {
     match command {
@@ -107,7 +120,7 @@ fn edit_screen(screen: &mut Screen, modes: Modes, command: Command<'_>) -> Optio
         Command::Index(c) => lines::index(screen, modes.linefeed_newline, c),
         Command::Edit(c) => lines::edit(screen, c),
         Command::Scroll(c) => lines::scroll(screen, modes.origin, c),
-        Command::Erase(c) => erase::erase(screen, c),
+        Command::Erase(c) => return erase::erase(screen, c).map(Output::Released),
         Command::Tab(c) => tab::tab_stops(screen, c),
         Command::AlignmentTest(c) => lines::alignment_test(screen, c),
     }

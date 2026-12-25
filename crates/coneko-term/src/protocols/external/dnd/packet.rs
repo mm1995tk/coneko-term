@@ -23,7 +23,7 @@ use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 use super::{
     DndOperation, DndOperations, DropRequestKind, EventType, OfferSwitch, RejectedRequest,
 };
-use crate::support::base64;
+use crate::support::base64::{self, Base64Decoder, Padding};
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 
@@ -279,6 +279,38 @@ pub(super) fn error_payload(payload: &[u8]) -> (String, String) {
 /// ペイロードの base64（詰め物は省いてよい）を戻す。読めなければ `None`。
 pub(super) fn decode(payload: &[u8]) -> Option<Vec<u8>> {
     base64::decode_trailing_padding(payload)
+}
+
+/// 分けて届くデータ（`t=p`・`t=e`・`t=k`）を、届くたびに戻すもの。結果は、全部をつなげて [`decode`] で戻したのと同じ。
+pub(super) fn decoder() -> Base64Decoder {
+    Base64Decoder::with_padding(Padding::Trailing)
+}
+
+/// そろったパケットのペイロード。1 つのパケットならそのまま、分けて届いたデータは届くたびに戻したもの。
+#[derive(Debug)]
+pub(super) enum Payload<'a> {
+    /// パケットのペイロードそのもの（base64 のまま、または文字）。
+    Raw(&'a [u8]),
+    /// 分けて届いたデータを戻したもの。base64 が読めなければ `None`。
+    Decoded(Option<Vec<u8>>),
+}
+
+impl Payload<'_> {
+    /// 文字のペイロード。データを戻したものには文字が無いので空。
+    pub(super) fn text(&self) -> &[u8] {
+        match self {
+            Payload::Raw(p) => p,
+            Payload::Decoded(_) => &[],
+        }
+    }
+
+    /// base64 を戻したデータ。読めなければ `None`。
+    pub(super) fn decode(self) -> Option<Vec<u8>> {
+        match self {
+            Payload::Raw(p) => decode(p),
+            Payload::Decoded(d) => d,
+        }
+    }
 }
 
 #[cfg(test)]

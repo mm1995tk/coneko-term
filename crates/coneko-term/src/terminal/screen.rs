@@ -31,7 +31,7 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::support::work;
 pub(crate) use area::{Area, Extent};
-pub(crate) use buffer::{Buffer, Feed};
+pub(crate) use buffer::{Buffer, Feed, Released};
 pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
 pub use cell::{
     Align, AttrFlags, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle,
@@ -581,25 +581,53 @@ impl Screen {
         self.buf_mut().clear_scrollback();
     }
 
+    /// スクロールバックを、行を解放せずに外して返す（ED 3 の実行が使う）。画面の状態は
+    /// [`Screen::clear_scrollback`] のあとと同じになる。スクロールバックが無ければ（代替画面を含む）`None`。
+    /// 外した行は [`Screen::release_step`] で少しずつ解放する。
+    pub(crate) fn take_scrollback(&mut self) -> Option<Released> {
+        self.buf_mut().take_scrollback()
+    }
+
+    /// 外した行を、今の画面のセルの数ほど（少なくとも 1 行）解放する。まだ残っていれば真。
+    pub(crate) fn release_step(&mut self, released: &mut Released) -> bool {
+        let cells = self.rows().saturating_mul(self.cols());
+        let w = released.step(cells);
+        self.charge(w);
+        !released.is_empty()
+    }
+
     /// 全部を初期の状態に戻す（RIS）。大きさとスクロールバックの上限は変えない。
     pub fn reset(&mut self) {
+        let cols = self.buffers.main.cols;
+        // 捨てる分（両方の画面とスクロールバックのセル）を足す。
+        let dropped =
+            (self.buffers.main.lines.len() + self.buffers.alt.lines.len()).saturating_mul(cols);
+        drop(self.reset_released());
+        self.charge(work::cells(dropped));
+    }
+
+    /// [`Screen::reset`] と同じに戻すが、前の行を解放せずに返す（RIS の実行が使う）。前の行は
+    /// [`Screen::release_step`] で少しずつ解放する。
+    pub(crate) fn reset_released(&mut self) -> Released {
         let (rows, cols, max) = (
             self.buffers.main.rows,
             self.buffers.main.cols,
             self.buffers.main.max_scrollback,
         );
-        // 作り直しても、まだ回収していない仕事量は引き継ぐ。捨てる分（両方の画面とスクロールバックの
-        // セル）と、作り直す分（両方の画面のセル）を足す。
+        // 作り直しても、まだ回収していない仕事量は引き継ぐ。作り直す分（両方の画面のセル）を足す。
         let carried = self.take_work();
-        let dropped =
-            (self.buffers.main.lines.len() + self.buffers.alt.lines.len()).saturating_mul(cols);
         let made = rows.saturating_mul(cols).saturating_mul(2);
         let cursors = self.extra_cursors.len();
         let resets = self.resets + 1;
-        *self = Screen::with_scrollback(rows, cols, max);
+        let old = std::mem::replace(self, Screen::with_scrollback(rows, cols, max));
         self.resets = resets;
         self.work = carried;
-        self.charge(work::cells(dropped.saturating_add(made)) + cursors);
+        self.charge(work::cells(made) + cursors);
+        let PerScreen { main, alt } = old.buffers;
+        let mut released = Released::default();
+        released.take_all(main);
+        released.take_all(alt);
+        released
     }
 
     // ---- タブ ----

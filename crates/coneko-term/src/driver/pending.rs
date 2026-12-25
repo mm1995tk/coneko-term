@@ -1,13 +1,17 @@
 //! 次の書き込みに持ち越す処理。分けて届いた入力を読む構文解析の状態は命令の読み取り（`Decoder`）が持ち、
 //! ここは命令を実行したあとに残った仕事だけを持つ。残りの型と、1 歩進める関数は、その命令のプロトコルが持つ。
 
+use super::dispatch::clipboard_output;
+use super::outbox::sink;
 use super::State;
-use crate::protocols::display::graphics;
 use crate::protocols::display::text::{print, text_sizing};
-use crate::terminal::screen::Feed;
+use crate::protocols::display::{editing, graphics};
+use crate::protocols::external::clipboard;
+use crate::terminal::screen::{Feed, Released};
 
 /// 1 つのシーケンスがする仕事のうち、まだしていない分。字をたくさん書くシーケンス（REP・OSC 66）と、
-/// 行をたくさん送る画像の配置は、その場ではせずに残りを返す。それをここへ置き、書き込みの繰り返しが 1 歩ずつ進める。
+/// 行をたくさん送る画像の配置と、画面から行を外すシーケンス（ED 3・RIS）は、その場ではせずに残りを返す。それをここへ置き、
+/// 書き込みの繰り返しが 1 歩ずつ進める。
 /// 残りがある間は、新しいバイトを読まない（だから、どこで区切っても最後の画面は同じになる）。
 #[derive(Debug)]
 pub(super) enum Pending {
@@ -17,11 +21,16 @@ pub(super) enum Pending {
     SizedText(text_sizing::Rest),
     /// 画像の配置のあとの行送り。
     Feed(Feed),
+    /// スクロールバックを消す（ED 3）・RIS で画面から外した行の解放。
+    Release(Released),
+    /// OSC 5522 の終わりのパケットのあとの、書き込みの組み立ての残り。
+    Clipboard(Box<clipboard::Finishing>),
 }
 
 impl State {
     /// 持ち越しがあれば 1 歩ぶん進めて真を返す（REP とふつうの字は 1 字、大きさを変えた字は四角 1 つ、
-    /// 行送りはカーソルを下げるか範囲の高さまで送る）。無ければ偽。
+    /// 行送りはカーソルを下げるか範囲の高さまで送る、外した行は画面のセルの数ほど解放する、クリップボードの組み立ては
+    /// 塊 1 つか名前 1 つ）。無ければ偽。
     #[inline]
     pub(super) fn resume_step(&mut self) -> bool {
         let Some(pending) = &mut self.pending else {
@@ -34,6 +43,20 @@ impl State {
                 text_sizing::step(&mut t.last_char, &t.shell_input, &mut t.screen, rest)
             }
             Pending::Feed(rest) => graphics::feed_step(&mut t.screen, rest),
+            Pending::Release(rest) => editing::release_step(&mut t.screen, rest),
+            Pending::Clipboard(rest) => {
+                let (work, result) = rest.step();
+                self.work.charge(work);
+                if let Some(result) = result {
+                    let Some(Pending::Clipboard(rest)) = self.pending.take() else {
+                        unreachable!("the clipboard write is left");
+                    };
+                    let output = rest.into_output(result);
+                    // 組み立ての残りから、また残りが出ることは無い
+                    let _ = clipboard_output(sink!(self), output);
+                }
+                return true;
+            }
         };
         if !more {
             self.pending = None;

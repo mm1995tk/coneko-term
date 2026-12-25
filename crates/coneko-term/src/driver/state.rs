@@ -69,7 +69,7 @@ impl State {
     }
 
     /// RIS と [`super::Terminal::reset`]。書きかけを捨て、端末の状態を初期へ戻し（[`terminal::State::full_reset`]）、
-    /// 起きたことをイベントにする。出口（溜まった出力とイベント・返答の残り枠）、登録した OSC の番号、テーマ、仕事量は残す。
+    /// 起きたことをイベントにする。前の画面の行の解放は、書きかけ（[`Pending::Release`]）に残す。出口（溜まった出力とイベント・返答の残り枠）、登録した OSC の番号、テーマ、仕事量は残す。
     ///
     /// 項目を分解してから書くので、`State` に項目を足したときに、ここで扱うかを決め忘れるとコンパイルが通らない。
     pub(super) fn full_reset(&mut self) {
@@ -90,7 +90,11 @@ impl State {
         clipboard.clear();
         // drag and drop の知らせは、続く状態（端末の状態）を戻す前に読む。
         let dnd = dnd.reset(&terminal.drag_and_drop);
-        let program_status = terminal.full_reset();
+        let (program_status, released) = terminal.full_reset();
+        // 前の画面の行は、書きかけにして少しずつ解放する（呼ぶ側の [`super::Terminal::reset`] は、その場で捨てる）。
+        if !released.is_empty() {
+            *pending = Some(Pending::Release(released));
+        }
         // リセットで出るのはイベントだけ（PTY へ出すものは無い）。プログラムの状態の記録の変化、drag and drop の順。
         push_program_status(outbox, program_status);
         push_dnd_events(outbox, dnd);

@@ -62,6 +62,7 @@ use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
 use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
 
 use osc52::Selection;
+pub(crate) use osc5522::Finishing;
 use osc5522::Packet;
 
 use crate::vt::osc;
@@ -231,9 +232,10 @@ pub(crate) enum Output {
     Write {
         /// そろった書き込み。
         write: Box<ClipboardWrite>,
-        /// 分けて送られたデータを、最後の OSC でまとめて戻した仕事量（1 つの OSC で送る OSC 52 では 0）。
-        work: usize,
     },
+    /// OSC 5522 の終わりのパケットが来た。組み立ての残り（分けて溜めたデータを 1 つにまとめる・別名を広げる）を、
+    /// 入出力の係が持ち越して [`Finishing::step`] で 1 歩ずつ進め、終わったら [`Finishing::into_output`] の出力にする。
+    Finishing(Box<Finishing>),
     /// 読み取りを頼まれた。
     Read {
         /// `id`（無ければ空）。答えに渡す。

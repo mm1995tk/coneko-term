@@ -151,7 +151,6 @@ impl Osc52 {
                     data,
                 }],
             }),
-            work: 0,
         })
     }
 
@@ -261,8 +260,7 @@ mod tests {
     fn write_selection_and_padding() {
         let mut c = Osc52::default();
         let mut loc = |s: &str| match send(&mut c, s, Terminator::Bel) {
-            Some(Output::Write { write: w, work }) => {
-                assert_eq!(work, 0);
+            Some(Output::Write { write: w }) => {
                 assert_eq!(w.items.len(), 1);
                 assert_eq!(w.items[0].mime, "text/plain");
                 Some((w.location, w.items[0].data.clone()))

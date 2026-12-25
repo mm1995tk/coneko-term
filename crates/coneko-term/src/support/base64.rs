@@ -7,7 +7,8 @@
 //! - [`decode_chunked`]: 塊ごとの詰め物（途中の `=`）を受け、最後の詰め物を省いてもよい読み方（kitty の OSC 99）。
 //! - `decode_trailing_padding`: 詰め物を省いてよく、末尾の `=` が多くても受ける読み方（kitty の OSC 72）。
 //!
-//! 画像の分割送信には [`Base64Decoder`] を使い、届いた塊ごとに復号する。
+//! 分けて届く base64（画像の分割送信・kitty の OSC 5522 と OSC 72 の分けて送られるデータ）には [`Base64Decoder`] を使い、
+//! 届いた塊ごとに復号する。詰め物の読み方は、上の 1 度に戻す関数のどれかと同じものを選ぶ（[`Padding`]）。
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -126,21 +127,58 @@ pub fn decode_chunked(src: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// 戻したバイト列の受け皿（[`Base64Decoder`]）。ふつうは `Vec<u8>`。伸ばさずに溜めるときは
+/// [`crate::support::blocks::Blocks`]。
+pub trait ByteSink: Default {
+    /// `n` バイトを足す前に、場所を取っておく（取らなくてもよい）。
+    fn reserve(&mut self, n: usize);
+    /// 後ろに足す。
+    fn extend_from_slice(&mut self, src: &[u8]);
+}
+
+impl ByteSink for Vec<u8> {
+    fn reserve(&mut self, n: usize) {
+        Vec::reserve(self, n);
+    }
+
+    fn extend_from_slice(&mut self, src: &[u8]) {
+        Vec::extend_from_slice(self, src);
+    }
+}
+
+/// [`Base64Decoder`] の詰め物（`=`）の読み方。どれも、途中の `=`（`=` のあとに別の字）と base64 に無い字は誤り。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Padding {
+    /// 終わりの `=` は何個でも無視し、`=` を除いた長さを 4 で割って 1 余るものは誤り。詰め物に隠れたビットは
+    /// 見ない（画像の分割送信）。
+    #[default]
+    Ignored,
+    /// [`decode`] と同じ: 詰め物は必須（全体の長さが 4 の倍数）で、2 つまで。詰め物に隠れたビットは 0
+    /// （kitty の OSC 5522）。
+    Required,
+    /// [`decode_trailing_padding`] と同じ: 終わりの `=` は何個でも無視し、`=` を除いた長さを 4 で割って 1 余る
+    /// ものは誤り。詰め物に隠れたビットは 0（kitty の OSC 72）。
+    Trailing,
+}
+
 /// base64 を、届いた順に少しずつ戻す。塊を分けて渡しても、全部をつなげて 1 度に戻したのと同じ結果に
-/// なる（4 文字に満たない端数は、次の塊に持ち越す）。終わりの `=` は無視する。途中の `=` と、base64 に
-/// 無い字と、`=` を除いた長さを 4 で割って 1 余るものは誤り。
+/// なる（4 文字に満たない端数は、次の塊に持ち越す）。詰め物の読み方は [`Padding`] で選ぶ（既定は
+/// [`Padding::Ignored`]）。
 #[derive(Debug, Default)]
-pub struct Base64Decoder {
-    out: Vec<u8>,
+pub struct Base64Decoder<O: ByteSink = Vec<u8>> {
+    out: O,
     acc: u32,
     bits: u32,
     /// 渡された base64 の長さ（`=` を含む）。
     len: usize,
     /// `=` を除いた字の数。
     symbols: usize,
+    /// `=` の数。
+    pads: usize,
     /// `=` が来た（このあと別の字が来たら誤り）。
     padded: bool,
     invalid: bool,
+    padding: Padding,
 }
 
 /// 4 文字をまとめて検査する。1 文字でも表に無いときは上位ビットが立つ。
@@ -154,7 +192,15 @@ const BASE64_VALUES: [u8; 256] = {
     values
 };
 
-impl Base64Decoder {
+impl<O: ByteSink> Base64Decoder<O> {
+    /// 詰め物を `padding` の決まりで読む。
+    pub fn with_padding(padding: Padding) -> Self {
+        Base64Decoder {
+            padding,
+            ..Default::default()
+        }
+    }
+
     /// 塊を足す。
     pub fn push(&mut self, src: &[u8]) {
         self.len += src.len();
@@ -172,20 +218,30 @@ impl Base64Decoder {
         }
 
         if !self.padded {
-            while let [a, b, c, d, tail @ ..] = rest {
-                let a = BASE64_VALUES[*a as usize];
-                let b = BASE64_VALUES[*b as usize];
-                let c = BASE64_VALUES[*c as usize];
-                let d = BASE64_VALUES[*d as usize];
-                if (a | b | c | d) >= 64 {
+            let mut groups = [0u8; 3 * 256];
+            loop {
+                let mut n = 0;
+                while n < groups.len() {
+                    let [a, b, c, d, tail @ ..] = rest else {
+                        break;
+                    };
+                    let a = BASE64_VALUES[*a as usize];
+                    let b = BASE64_VALUES[*b as usize];
+                    let c = BASE64_VALUES[*c as usize];
+                    let d = BASE64_VALUES[*d as usize];
+                    if (a | b | c | d) >= 64 {
+                        break;
+                    }
+                    groups[n] = (a << 2) | (b >> 4);
+                    groups[n + 1] = (b << 4) | (c >> 2);
+                    groups[n + 2] = (c << 6) | d;
+                    n += 3;
+                    rest = tail;
+                }
+                self.out.extend_from_slice(&groups[..n]);
+                if n < groups.len() {
                     break;
                 }
-                self.out.extend_from_slice(&[
-                    (a << 2) | (b >> 4),
-                    (b << 4) | (c >> 2),
-                    (c << 6) | d,
-                ]);
-                rest = tail;
             }
         }
         self.symbols += src.len() - prefix - rest.len();
@@ -195,8 +251,9 @@ impl Base64Decoder {
     /// 端数と、詰め物か不正な字を含む残りの部分を 1 文字ずつ処理する。
     fn push_partial(&mut self, src: &[u8]) {
         for &c in src {
-            if c == b'=' {
+            if c == PAD {
                 self.padded = true;
+                self.pads += 1;
                 continue;
             }
             let v = BASE64_VALUES[c as usize];
@@ -208,7 +265,7 @@ impl Base64Decoder {
             self.bits += 6;
             if self.bits >= 8 {
                 self.bits -= 8;
-                self.out.push((self.acc >> self.bits) as u8);
+                self.out.extend_from_slice(&[(self.acc >> self.bits) as u8]);
                 self.acc &= (1 << self.bits) - 1;
             }
         }
@@ -227,12 +284,32 @@ impl Base64Decoder {
     /// 誤りと決まったら、戻した分はもう要らない。
     fn fail(&mut self) {
         self.invalid = true;
-        self.out = Vec::new();
+        self.out = O::default();
+    }
+
+    /// ここまでに渡したものを、決まりどおりの base64 として読めるか（このあと何も渡さないとき）。
+    pub fn is_valid(&self) -> bool {
+        if self.invalid || self.symbols % 4 == 1 {
+            return false;
+        }
+        // 詰め物に隠れたビット（溜まりの残り）は 0
+        let clean = self.acc == 0;
+        match self.padding {
+            Padding::Ignored => true,
+            Padding::Trailing => clean,
+            Padding::Required => {
+                clean && self.pads <= 2 && (self.symbols + self.pads).is_multiple_of(4)
+            }
+        }
     }
 
     /// 戻したバイト列。誤りがあれば `None`。
-    pub fn finish(self) -> Option<Vec<u8>> {
-        (!self.invalid && self.symbols % 4 != 1).then_some(self.out)
+    pub fn finish(self) -> Option<O> {
+        if self.is_valid() {
+            Some(self.out)
+        } else {
+            None
+        }
     }
 }
 
@@ -409,6 +486,77 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// 詰め物を読む決まり（`Required`・`Trailing`）ごとに、どこで分けて渡しても、同じ決まりの 1 度に戻す関数と同じ結果になる。
+    #[test]
+    fn each_padding_rule_matches_its_whole_decoder() {
+        let inputs: [&[u8]; 24] = [
+            b"",
+            b"=",
+            b"==",
+            b"====",
+            b"QQ==",
+            b"QQ=",
+            b"QQ",
+            b"QR==",
+            b"QUI=",
+            b"QUI",
+            b"QUJ=",
+            b"QUJD",
+            b"QUJDRA",
+            b"QUJDREVGRw==",
+            b"QUJDREVGRw===",
+            b"+/+/AAECAwQFBgc=",
+            b"QUJDR",
+            b"Q",
+            b"Y===",
+            b"QQ==QUJD",
+            b"QUI=Q",
+            b"QUJD!A==",
+            b"QU JD",
+            b"QUJDRA=A",
+        ];
+        for input in inputs {
+            for (padding, whole) in [
+                (Padding::Required, decode(input)),
+                (Padding::Trailing, decode_trailing_padding(input)),
+            ] {
+                for a in 0..=input.len() {
+                    for b in a..=input.len() {
+                        let mut d = Base64Decoder::<Vec<u8>>::with_padding(padding);
+                        d.push(&input[..a]);
+                        d.push(&input[a..b]);
+                        d.push(&input[b..]);
+                        assert_eq!(
+                            d.finish(),
+                            whole,
+                            "{padding:?} {:?} split at {a} and {b}",
+                            String::from_utf8_lossy(input)
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// 伸ばさずに溜める受け皿でも、同じバイト列になる。
+    #[test]
+    fn blocks_receive_the_same_bytes() {
+        let data: Vec<u8> = (0..200_000u32).map(|i| (i % 253) as u8).collect();
+        let b64 = encode(&data);
+        for piece in [1, 7, 4096, 100_001] {
+            let mut d =
+                Base64Decoder::<crate::support::blocks::Blocks>::with_padding(Padding::Required);
+            for c in b64.as_bytes().chunks(piece) {
+                d.push(c);
+            }
+            let mut j = d.finish().expect("valid").join();
+            while !j.is_done() {
+                j.step();
+            }
+            assert_eq!(j.finish(), data, "piece {piece}");
         }
     }
 }

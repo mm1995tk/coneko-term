@@ -21,6 +21,13 @@ pub(crate) struct Gap {
     line: Line,
 }
 
+impl Gap {
+    /// 見本の行のセルの数（並びを解放するときの仕事量に使う）。
+    pub(super) fn cells(&self) -> usize {
+        self.line.cells.len()
+    }
+}
+
 /// 本物の行の前にある並びの行の数を、前から順に数える。
 pub(crate) struct BlankCounter {
     /// 並びのすぐ後ろの本物の行の位置と、並びの行数。

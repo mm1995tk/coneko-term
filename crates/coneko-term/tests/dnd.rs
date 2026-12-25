@@ -381,6 +381,46 @@ fn remote_drag_entries() {
     );
 }
 
+// 終わりの印がまだ来ていない `t=k` の項目は 64 個まで。65 個目の新しい項目でドラッグを `EMFILE` で失敗にする。
+// もうある項目の続きと終わりの印は、64 個ちょうどでも受ける。
+#[test]
+fn remote_drag_entries_waiting_for_their_end_are_limited() {
+    let mut t = term();
+    start_drag(&mut t);
+    t.drag_started();
+    out(&mut t);
+    for i in 1..=64 {
+        send(&mut t, &format!("t=k:x={i}:m=0"), &b64(b"a"));
+    }
+    assert_eq!(out(&mut t), "");
+    // 続きと終わりの印
+    send(&mut t, "t=k:x=1:m=0", &b64(b"b"));
+    send(&mut t, "t=k:x=1", "");
+    assert_eq!(out(&mut t), "");
+    assert_eq!(
+        dnd(&mut t),
+        vec![DndEvent::DragEntry {
+            key: DragEntryKey {
+                index: 1,
+                sub_index: 0,
+                parent: 0
+            },
+            form: DragEntryForm::File,
+            data: b"ab".to_vec()
+        }]
+    );
+    // 1 つ終わったので、もう 1 つ受ける（溜めている途中は 64 個）
+    send(&mut t, "t=k:x=65:m=0", &b64(b"a"));
+    assert_eq!(out(&mut t), "");
+    // 中身の無い項目（終わりの印だけ）は溜めないので、上限ちょうどでも受ける
+    send(&mut t, "t=k:x=66", "");
+    assert_eq!(out(&mut t), "");
+    assert_eq!(dnd(&mut t).len(), 1);
+    send(&mut t, "t=k:x=67:m=0", &b64(b"a"));
+    assert_eq!(out(&mut t), "\x1b]72;t=E;EMFILE\x1b\\");
+    assert_eq!(dnd(&mut t), vec![DndEvent::DragCanceled]);
+}
+
 // 分けて送られるデータが上限を超えたときに、共通側の組み立てが始める側のドラッグを `EFBIG` で失敗させる。
 #[test]
 fn too_much_presented_data_is_efbig() {
