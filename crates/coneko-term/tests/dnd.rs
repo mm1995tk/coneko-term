@@ -393,7 +393,9 @@ fn text_images_in_chunks_are_checked_as_a_whole() {
     let cut = b64(b"ab\xe3");
     let first = "t=p:x=-1:y=0:X=1:Y=1";
     let chunked = "t=p:x=-1:y=0:X=1:Y=1:m=1";
-    let cases: [(&str, Vec<(&str, String)>, bool); 5] = [
+    // パケット（メタデータ、base64 のペイロード）の並び
+    type Packets<'a> = Vec<(&'a str, String)>;
+    let cases: [(&str, Packets, bool); 5] = [
         (
             "one image in two chunks",
             vec![(chunked, head.to_string()), ("m=0", tail.to_string())],

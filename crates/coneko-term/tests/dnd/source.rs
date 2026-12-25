@@ -433,7 +433,9 @@ fn building() -> H {
 fn text_images_split_across_packets_are_checked_as_a_whole() {
     let first = "t=p:x=-1:y=0:X=1:Y=1";
     // 「あ」は e3 81 82
-    let cases: [(&str, &[(&str, &[u8])], bool); 8] = [
+    // パケット（メタデータ、ペイロード）の並び
+    type Packets<'a> = &'a [(&'a str, &'a [u8])];
+    let cases: [(&str, Packets, bool); 8] = [
         (
             "the rest of a character in the next packet",
             &[
