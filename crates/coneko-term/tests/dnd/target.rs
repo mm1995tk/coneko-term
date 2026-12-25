@@ -506,6 +506,25 @@ fn remote_drop_of_files_and_directories() {
     assert_eq!(t.out(), "\x1b]72;t=R:Y=9;EINVAL\x1b\\");
 }
 
+/// 送ったディレクトリの handle は、プログラムが必ず頼みに書ける。書けない大きさの handle は、エラーで答える。
+#[test]
+fn directory_handles_fit_in_a_request() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/uri-list"], false);
+    for (handle, accepted) in [(0x7fff_ffff, true), (0x8000_0000, false), (1, false)] {
+        t.send("t=r:x=1", "");
+        let req = t.requests().last().unwrap();
+        t.drop_data_reply(&req, DropForm::Directory(handle), b"a\0");
+        let o = t.out();
+        assert_eq!(o.contains(&format!(":X={handle}:")), accepted, "{o:?}");
+        assert_eq!(o.contains(";EIO:"), !accepted, "{o:?}");
+        t.send(&format!("t=r:Y={handle}:x=1"), "");
+        let kind = DropRequestKind::DirEntry { handle, index: 1 };
+        assert_eq!(t.requests().any(|r| r.kind == kind), accepted);
+        t.out();
+    }
+}
+
 #[test]
 fn files_cannot_be_read_when_the_drag_started_in_this_window() {
     let mut t = H::default();

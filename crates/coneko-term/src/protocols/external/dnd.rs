@@ -321,16 +321,16 @@ pub enum DropForm {
     File,
     /// シンボリックリンク。データはリンク先。
     Symlink,
-    /// ディレクトリ。データは、中の項目を NUL で区切った一覧。`u32` は handle（0 と 1 以外）。
+    /// ディレクトリ。データは、中の項目を NUL で区切った一覧。`u32` は handle（2 から `i32::MAX` まで。
+    /// [`DropForm::is_reserved_handle`]）。
     Directory(u32),
 }
 
 impl DropForm {
-    /// ディレクトリの handle に使えない値（ふつうのファイルとシンボリックリンクを表す値）か。
+    /// ディレクトリの handle に使えない値か。ふつうのファイルとシンボリックリンクを表す値と、`i32` に収まらない値
+    /// （パケットの数は 32 ビットの整数なので、プログラムが頼みに書けない）。
     pub fn is_reserved_handle(handle: u32) -> bool {
-        [ENTRY_FILE, ENTRY_SYMLINK]
-            .into_iter()
-            .any(|v| u32::try_from(v) == Ok(handle))
+        i32::try_from(handle).map_or(true, |h| h == ENTRY_FILE || h == ENTRY_SYMLINK)
     }
 }
 
@@ -963,6 +963,8 @@ mod tests {
         assert!(DropForm::is_reserved_handle(0));
         assert!(DropForm::is_reserved_handle(1));
         assert!(!DropForm::is_reserved_handle(2));
+        assert!(!DropForm::is_reserved_handle(0x7fff_ffff));
+        assert!(DropForm::is_reserved_handle(0x8000_0000));
     }
 
     #[test]

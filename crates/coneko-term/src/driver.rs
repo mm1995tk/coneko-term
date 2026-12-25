@@ -614,7 +614,8 @@ impl Terminal {
 
     /// [`DndEvent::DropRequest`] に、データで答える。`request` は、受け取ったものをそのまま渡す。
     /// 終わったドロップの頼みと、答え終わった頼みには、何も送らない。データは全部を一度に渡す
-    /// （4096 バイトのパケットに分けて、終わりの空のパケットまで出す）。
+    /// （4096 バイトのパケットに分けて、終わりの空のパケットまで出す）。ディレクトリの handle に使えない値
+    /// （[`DropForm::is_reserved_handle`]）なら、`EIO` で答える。
     pub fn drop_data_reply(&mut self, request: &DropRequest, form: DropForm, data: &[u8]) {
         self.input(Input::Dnd(dnd::Answer::DropData {
             request,

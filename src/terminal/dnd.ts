@@ -94,7 +94,7 @@ export type DropDataForm =
   | { kind: "file" }
   /** シンボリックリンク。データはリンク先。 */
   | { kind: "symlink" }
-  /** ディレクトリ。データは、中の項目を NUL で区切った一覧。`handle` は 0 と 1 以外。 */
+  /** ディレクトリ。データは、中の項目を NUL で区切った一覧。`handle` は 2 から 2147483647 まで。ほかの値なら `EIO` で答える。 */
   | { kind: "directory"; handle: number };
 
 /** ドラッグの画像（サムネイル）。 */
@@ -195,7 +195,7 @@ export function dropRequestParts(
   }
 }
 
-// `dnd_ints` の `[種類, a, b, どのドロップか]` を、頼みにする。
+// `dnd_ints` の `[種類, a, b, どのドロップか]` を、頼みにする。番号は符号の無い 32 ビット。
 function dropRequestOf(
   kind: number,
   a: number,
@@ -277,7 +277,7 @@ export function dndEventOf(ev: WasmEvent): DndEvent | undefined {
         mimes: ints[1] ? strings : null,
       };
     case WasmDndKind.DropRequest: {
-      const request = dropRequestOf(ints[0], ints[1], ints[2], ints[3]);
+      const request = dropRequestOf(ints[0], ints[1], ints[2], ints[3] >>> 0);
       return request && { type: "dropRequest", request };
     }
     case WasmDndKind.DropFinished:
