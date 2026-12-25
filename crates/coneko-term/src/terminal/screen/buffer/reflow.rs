@@ -26,48 +26,6 @@ fn trimmed_len(cells: &[Cell]) -> usize {
         .map_or(0, |i| i + 1)
 }
 
-/// 1 本に戻した行を `cols` 列で折り返したときの各行の（始まり, 長さ）。
-/// 行末に全角の字が入りきらないときは、その行を 1 セル短くして字を次の行へ送る。
-fn layout(flat: &[Cell], cols: usize) -> Vec<(usize, usize)> {
-    let total = flat.len();
-    let mut rows = Vec::new();
-    let mut pos = 0;
-    while pos < total || rows.is_empty() {
-        let mut take = cols.min(total - pos);
-        if take == cols && pos + take < total && flat[pos + take - 1].width == 2 {
-            take -= 1;
-        }
-        rows.push((pos, take));
-        pos += take;
-    }
-    rows
-}
-
-/// 1 本に戻した行の `offset` 番目の字が、`layout` のどこに来るか（行, 列, 折り返し待ち）。
-/// 内容の外（行末より右）は、最後の行の右に空きがあれば列をそのまま、
-/// ちょうど端なら折り返し待ち、はみ出すなら端に寄せる（端まで字があれば、上書きしないよう折り返し待ち）。
-fn locate(
-    layout: &[(usize, usize)],
-    total: usize,
-    cols: usize,
-    offset: usize,
-) -> (usize, usize, bool) {
-    if offset < total {
-        let r = layout
-            .iter()
-            .rposition(|&(s, _)| s <= offset)
-            .expect("layout starts at 0");
-        return (r, offset - layout[r].0, false);
-    }
-    let r = layout.len() - 1;
-    let col = offset - layout[r].0;
-    match col.cmp(&cols) {
-        std::cmp::Ordering::Less => (r, col, false),
-        std::cmp::Ordering::Equal => (r, cols - 1, true),
-        std::cmp::Ordering::Greater => (r, cols - 1, layout[r].1 == cols),
-    }
-}
-
 /// カーソル（バッファ全体での行番号 `cursor`）が入力の行にあるとき、今のプロンプトの始まりの（行番号, 列）。
 /// シェルに描き直させる範囲の先頭になる。カーソルの行から上へ、入力の行と空の行だけをたどって探す。始まりが
 /// 見つかる前に出力の行に当たったときと、始まりが見える範囲の外にあるときは `None`（普通に組み直す）。
@@ -120,27 +78,8 @@ fn break_before_prompt(
     let last = (y..lines.len())
         .find(|&i| !lines[i].wrapped)
         .unwrap_or(lines.len() - 1);
-    let output = &mut lines[y];
-    let cols = output.cells.len();
-    output.split_wide_at(x);
-    let mut prompt = Line {
-        cells: output.cells.split_off(x),
-        prompt: Some(0),
-        placements: Vec::new(),
-        ..output.clone()
-    };
-    output.cells.resize(cols, Cell::default());
-    output.wrapped = false;
-    output.input = false;
-    output.prompt = None;
-    for mut p in std::mem::take(&mut output.placements) {
-        if p.col < x {
-            output.placements.push(p);
-        } else {
-            p.col -= x;
-            prompt.placements.push(p);
-        }
-    }
+    let cols = lines[y].cells.len();
+    let prompt = split_off_prompt(&mut lines[y], x);
 
     // プロンプトを行の頭から折り直す。`tracked` のうちプロンプトの上にあるものは折り直した先へ、下にあるものは
     // 行の数が変わった分だけ動かす。
@@ -170,6 +109,31 @@ fn break_before_prompt(
     }
     lines.splice(y + 1..y + 1, rows);
     y + 1
+}
+
+/// 行 `line` を `x` 列で切り、左を出力の行として残して、右をプロンプトから始まる行として返す（幅は揃えない）。
+fn split_off_prompt(line: &mut Line, x: usize) -> Line {
+    let cols = line.cells.len();
+    line.split_wide_at(x);
+    let cells = line.cells.split_off(x);
+    let (left, right) = std::mem::take(&mut line.placements)
+        .into_iter()
+        .partition(|p| p.col < x);
+    let mut prompt = Line {
+        cells,
+        prompt: Some(0),
+        placements: right,
+        ..line.clone()
+    };
+    for p in &mut prompt.placements {
+        p.col -= x;
+    }
+    line.cells.resize(cols, Cell::default());
+    line.wrapped = false;
+    line.input = false;
+    line.prompt = None;
+    line.placements = left;
+    prompt
 }
 
 /// 組み直しと行の数の調整のあとで、元の行番号を画面の段目に直すための数。
@@ -386,99 +350,159 @@ fn rewrap_group(
     out: &mut VecDeque<Line>,
     tracked: &mut [Tracked],
 ) {
-    let last_wrapped = group[group.len() - 1].wrapped;
-    let out_start = out.len();
-    let last = group.len() - 1;
-    let single = group.len() == 1;
-
-    // 1 本に戻す。折り返した行の、全角の字が入りきらずに空いた余りは捨てる。最後の行は、右端の空のセルを捨てる。
-    let mut starts = Vec::with_capacity(group.len());
-    let mut flat: Vec<Cell> = Vec::new();
-    // シェルの入力の行の、字の並びの中の範囲と、プロンプトの始まりの位置。組み直したあとの行に印を付け直す。
-    let mut inputs: Vec<Range<usize>> = Vec::new();
-    let mut prompts: Vec<usize> = Vec::new();
-    // 配置は、持っていたセルの字の並びの中の位置（offset）を覚えておき、組み直したあとの位置へ移す。
-    let mut placements: Vec<(usize, Placement)> = Vec::new();
-    for (k, line) in group.iter_mut().enumerate() {
-        starts.push(flat.len());
-        for p in std::mem::take(&mut line.placements) {
-            placements.push((flat.len() + p.col, p));
-        }
-        let prompt = line.prompt.map(|x| flat.len() + x);
-        prompts.extend(prompt);
-        if line.input {
-            // プロンプトの左にある、改行の無い出力は入力ではない
-            inputs.push(prompt.unwrap_or(flat.len())..usize::MAX);
-        }
-        let leftover = line.ends_with_leftover();
-        let mut cells = std::mem::take(&mut line.cells);
-        let keep = if single && trimmed_len(&cells) <= cols {
-            // 組み直す必要が無い行は、右端の空のセルの属性も残す
-            cells.len().min(cols)
-        } else if k == last {
-            trimmed_len(&cells)
-        } else if leftover {
-            cells.len() - 1
-        } else {
-            cells.len()
-        };
-        cells.truncate(keep);
-        flat.append(&mut cells);
-        if let Some(input) = inputs
-            .last_mut()
-            .filter(|r| k < last && r.end == usize::MAX)
-        {
-            input.end = flat.len();
-        }
+    let joined = Joined::new(group, cols);
+    let layout = Layout::new(&joined.cells, cols);
+    let first_row = out.len();
+    let abs = first_abs..first_abs + group.len();
+    for t in tracked.iter_mut().filter(|t| abs.contains(&t.abs)) {
+        let offset = joined.starts[t.abs - first_abs] + t.x + usize::from(t.pending);
+        let (row, x, pending) = layout.locate(offset);
+        t.result = Some((first_row + row, x, pending));
     }
-    if cols < 2 {
-        // 1 列には全角の字が入らない
-        for c in &mut flat {
-            if c.width == 2 || c.is_wide_tail() {
-                *c = Cell::default();
+    out.extend(joined.split(&layout));
+}
+
+/// 折り返しでつながった行を 1 本に戻したもの。行に付いていたものは、字の並びの中の位置で覚えておき、折り直した先の
+/// 行へ付け直す。
+struct Joined {
+    cells: Vec<Cell>,
+    /// 元の各行の始まり。
+    starts: Vec<usize>,
+    /// 最後の行も、（組み直さない）次の行へ折り返しているか。
+    wrapped: bool,
+    /// シェルの入力の行の範囲。
+    inputs: Vec<Range<usize>>,
+    /// プロンプトの始まり。
+    prompts: Vec<usize>,
+    /// 画像の配置と、その左上のセル。
+    placements: Vec<(usize, Placement)>,
+}
+
+impl Joined {
+    /// 行 `group` の中身を取り出してつなげる。`cols` は、このあと折り直す幅。
+    fn new(group: &mut [Line], cols: usize) -> Joined {
+        let last = group.len() - 1;
+        let mut joined = Joined {
+            cells: Vec::new(),
+            starts: Vec::with_capacity(group.len()),
+            wrapped: group[last].wrapped,
+            inputs: Vec::new(),
+            prompts: Vec::new(),
+            placements: Vec::new(),
+        };
+        for (i, line) in group.iter_mut().enumerate() {
+            let start = joined.cells.len();
+            let keep = if last == 0 && trimmed_len(&line.cells) <= cols {
+                // 組み直す必要が無い行は、右端の空のセルの属性も残す
+                line.cells.len().min(cols)
+            } else if i == last {
+                trimmed_len(&line.cells)
+            } else {
+                // 全角の字が入りきらずに空いた余りは、字の並びには無い
+                line.cells.len() - usize::from(line.ends_with_leftover())
+            };
+            joined.starts.push(start);
+            joined.cells.extend(line.cells.drain(..).take(keep));
+            let prompt = line.prompt.map(|x| start + x);
+            joined.prompts.extend(prompt);
+            if line.input {
+                // プロンプトの左にある、改行の無い出力は入力ではない。最後の行の入力は、行末の右の空きも含む
+                let end = if i == last { usize::MAX } else { start + keep };
+                joined.inputs.push(prompt.unwrap_or(start)..end);
+            }
+            let placements = std::mem::take(&mut line.placements);
+            joined
+                .placements
+                .extend(placements.into_iter().map(|p| (start + p.col, p)));
+        }
+        if cols < 2 {
+            // 1 列には全角の字が入らない
+            for c in &mut joined.cells {
+                if c.width == 2 || c.is_wide_tail() {
+                    *c = Cell::default();
+                }
             }
         }
+        joined
     }
 
-    let lay = layout(&flat, cols);
-    let total = flat.len();
-
-    for t in tracked.iter_mut() {
-        if t.abs >= first_abs && t.abs <= first_abs + last {
-            let offset = starts[t.abs - first_abs] + t.x + usize::from(t.pending);
-            let (r, x, p) = locate(&lay, total, cols, offset);
-            t.result = Some((out_start + r, x, p));
+    /// `layout` のとおりに折り返した行にする。
+    fn split(self, layout: &Layout) -> Vec<Line> {
+        let mut cells = self.cells.into_iter();
+        let mut rows: Vec<Line> = Vec::with_capacity(layout.rows.len());
+        for (r, &(start, len)) in layout.rows.iter().enumerate() {
+            let next = layout.rows.get(r + 1).map(|&(start, _)| start);
+            let end = next.unwrap_or(usize::MAX);
+            let mut row: Vec<Cell> = cells.by_ref().take(len).collect();
+            row.resize(layout.cols, Cell::default());
+            rows.push(Line {
+                cells: row,
+                wrapped: next.is_some() || self.wrapped,
+                leftover: next.is_some() && len < layout.cols,
+                input: self.inputs.iter().any(|i| i.start < end && start < i.end),
+                prompt: None,
+                dirty: true,
+                placements: Vec::new(),
+                sized: false,
+            });
         }
+        for offset in self.prompts {
+            let (r, x, pending) = layout.locate(offset);
+            rows[r].prompt = Some(x + usize::from(pending));
+        }
+        for (offset, mut p) in self.placements {
+            let (r, x, _) = layout.locate(offset);
+            p.col = x;
+            rows[r].placements.push(p);
+        }
+        rows
+    }
+}
+
+/// 1 本に戻した行を `cols` 列で折り返したときの、各行の範囲。
+struct Layout {
+    /// 各行の（始まり, 長さ）。
+    rows: Vec<(usize, usize)>,
+    /// 1 本に戻した行の長さ。
+    total: usize,
+    cols: usize,
+}
+
+impl Layout {
+    /// 行末に全角の字が入りきらないときは、その行を 1 セル短くして字を次の行へ送る。
+    fn new(cells: &[Cell], cols: usize) -> Layout {
+        let total = cells.len();
+        let mut rows = Vec::new();
+        let mut pos = 0;
+        while pos < total || rows.is_empty() {
+            let mut take = cols.min(total - pos);
+            if take == cols && pos + take < total && cells[pos + take - 1].width == 2 {
+                take -= 1;
+            }
+            rows.push((pos, take));
+            pos += take;
+        }
+        Layout { rows, total, cols }
     }
 
-    let mut moved: Vec<Vec<Placement>> = vec![Vec::new(); lay.len()];
-    for (offset, mut p) in placements {
-        let (r, x, _) = locate(&lay, total, cols, offset);
-        p.col = x;
-        moved[r].push(p);
-    }
-
-    let mut prompt = vec![None; lay.len()];
-    for offset in prompts {
-        let (r, x, pending) = locate(&lay, total, cols, offset);
-        prompt[r] = Some(x + usize::from(pending));
-    }
-
-    let mut cells = flat.into_iter();
-    for (r, &(start, len)) in lay.iter().enumerate() {
-        let next = lay.get(r + 1).map(|&(start, _)| start);
-        let end = next.unwrap_or(usize::MAX);
-        let mut row: Vec<Cell> = cells.by_ref().take(len).collect();
-        row.resize(cols, Cell::default());
-        out.push_back(Line {
-            cells: row,
-            wrapped: next.is_some() || last_wrapped,
-            leftover: next.is_some() && len < cols,
-            input: inputs.iter().any(|i| i.start < end && start < i.end),
-            prompt: prompt[r],
-            dirty: true,
-            placements: std::mem::take(&mut moved[r]),
-            sized: false,
-        });
+    /// `offset` 番目の字が、どこに来るか（行, 列, 折り返し待ち）。
+    /// 内容の外（行末より右）は、最後の行の右に空きがあれば列をそのまま、
+    /// ちょうど端なら折り返し待ち、はみ出すなら端に寄せる（端まで字があれば、上書きしないよう折り返し待ち）。
+    fn locate(&self, offset: usize) -> (usize, usize, bool) {
+        let (rows, cols) = (&self.rows, self.cols);
+        if offset < self.total {
+            let r = rows
+                .iter()
+                .rposition(|&(s, _)| s <= offset)
+                .expect("layout starts at 0");
+            return (r, offset - rows[r].0, false);
+        }
+        let r = rows.len() - 1;
+        let col = offset - rows[r].0;
+        match col.cmp(&cols) {
+            std::cmp::Ordering::Less => (r, col, false),
+            std::cmp::Ordering::Equal => (r, cols - 1, true),
+            std::cmp::Ordering::Greater => (r, cols - 1, rows[r].1 == cols),
+        }
     }
 }

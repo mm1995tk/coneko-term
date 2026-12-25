@@ -8,6 +8,8 @@
 //!   欠けた字を見つけて残りを消す処理。セルを上書きする前の後始末（全角の字の相方も消す）もここにある。
 //! - `scroll`: 範囲を上下へ送る処理と、スクロールバック（履歴）の更新（押し出した行を残す・上限を
 //!   超えた分を捨てる・kitty の unscrolling で戻す・全部捨てる）。
+//! - `pushes`: 下に動かない行を残した行送りの記録。覚えておいた行の通し番号（選択の端）を、今の番号に直す。
+//! - `released`: 画面から外した行（捨てたスクロールバックなど）を、少しずつ解放する。
 //! - `feed`: 行送りを何回もする手続きを、仕事量が画面の大きさまでの歩みに区切って進める（[`Feed`]）。
 //! - `gaps`: スクロールバックの中の同じ空の行の並びを、行を作らずに数として持つ。
 //! - `reflow`: 列の数が変わったときに、折り返した行を組み直す。
@@ -21,13 +23,15 @@ use crate::terminal::screen::Placement;
 mod feed;
 mod gaps;
 mod print;
+mod pushes;
 mod reflow;
+mod released;
 mod scroll;
 mod sized;
 
 pub(crate) use feed::Feed;
-pub(super) use scroll::Pushes;
-pub(crate) use scroll::Released;
+pub(super) use pushes::Pushes;
+pub(crate) use released::Released;
 
 /// 行。
 #[derive(Clone, Debug)]
