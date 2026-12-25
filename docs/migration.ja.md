@@ -357,3 +357,4 @@ kisui-terminal は `backspace()` を使っていません。
 - 変換の途中でほかの窓や要素へ移っても、ブラウザーが確定した字を送ります。フォーカスを失った報告（`CSI O`）は、その字のあとに送ります。変換の途中や確定の直後に `term.paste()` を呼んでも、その字を失いません。
 - dead key のすぐあとに Enter・Esc・Backspace・Ctrl+C を押すと、dead key だけの字と、そのキーを、この順に送ります（Windows の US-International 配列など）。Tab・矢印などのキーも送ります。
 - ピクセル単位のマウスの報告（1016）は、列と行と同じく、右と下も画面の最後のピクセルに寄せます。`term.handleMouse()`・`term.handleWheel()` に渡した `x`・`y` も、`term.open()` をしていれば同じです。
+- OSC 66 の長い字がある行でも、画面が途中まで描かれたままになりません。

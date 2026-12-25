@@ -10,6 +10,8 @@ export const CLUSTER_FLAG = 0x8000_0000;
 /**
  * 1 行ぶんのセル。`cells` は WASM のメモリの上の見え方で、次に行を読む（`readRow`・`readScrollbackRow`・
  * `getRowText`）か、書き込みで画面が変わるまでしか使えない（読むたびに同じバッファを上書きする）。
+ * その間は、`cluster`・`sized` やカーソルなどを読んでもよい。大きな値を返す関数（`getSelection` など）は、WASM の
+ * メモリを広げて `cells` を空にすることがあるので、呼んだあとは行を読み直す。
  * セルの並びは `CELL_STRIDE` 個ずつで、セルの中は次の順:
  *
  * 0. 字。0 は空、`CLUSTER_FLAG` つきは `cluster(番号)`、それ以外は Unicode のコードポイント。

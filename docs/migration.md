@@ -357,3 +357,4 @@ The rest are fixes. Your code needs no change:
 - Text you are converting with an IME is no longer lost when you move to another window or element: what the browser confirms is sent, and the report of the lost focus (`CSI O`) follows it. Calling `term.paste()` during a conversion, or right after it is confirmed, does not lose the text either.
 - Pressing Enter, Esc, Backspace or Ctrl+C right after a dead key sends the character of the dead key and then the key (for example with the US-International layout on Windows). Keys such as Tab and the arrows are sent too.
 - Mouse reports in pixels (1016) are clamped to the last pixel of the screen on the right and at the bottom, as columns and rows are. The same goes for the `x` and `y` you pass to `term.handleMouse()` and `term.handleWheel()`, once the terminal is opened with `term.open()`.
+- A row with a long OSC 66 text no longer leaves the screen half drawn.
