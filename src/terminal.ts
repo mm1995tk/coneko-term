@@ -444,7 +444,8 @@ export interface Terminal {
 
   /**
    * ドラッグが窓の上を動いた。`mimes` はドラッグされているものの MIME の種類。MIME の一覧は、
-   * 最初の移動と変わったときだけ PTY へ付ける。受け付けていないとき・位置が負のときは何もせず、false を返す。
+   * 最初の移動と変わったときだけ PTY へ付ける。空白か制御文字を含む種類・255 字を超える種類・256 個を超えた分は、
+   * プログラムに伝えない。受け付けていないとき・位置が負のときは何もせず、false を返す。
    */
   dropMove(
     location: DndLocation,
@@ -456,7 +457,8 @@ export interface Terminal {
   dropLeave(): boolean;
 
   /**
-   * ドロップされた。`mimes` は落とされたものの MIME の種類で、空ではいけない。`fromThisWindow` は、
+   * ドロップされた。`mimes` は落とされたものの MIME の種類で、伝えない種類は `dropMove` と同じ。伝えるものが
+   * 1 つも無ければ何もせず、false を返す。データの頼みの番号は、この `mimes` の中のものになる。`fromThisWindow` は、
    * ドラッグがこの窓から始まったか（真なら、遠くの機械向けのファイルの読み取りを `EPERM` で断る）。
    */
   dropDrop(

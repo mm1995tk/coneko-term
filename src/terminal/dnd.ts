@@ -75,7 +75,7 @@ export type DropRequest = {
    */
   drop: number;
 } &
-  /** `t=r:x=idx`: 落とされた一覧の `index` 番目（1 始まり）の MIME の種類のデータ。 */
+  /** `t=r:x=idx`: `dropDrop` に渡した一覧の `index` 番目（1 始まり）の MIME の種類のデータ。 */
   (
     | { type: "data"; index: number }
     /** `t=r:x=idx:y=subidx`: `text/uri-list`（`index` 番目の種類）の `subIndex` 番目の項目。遠くの機械からのドロップ。 */

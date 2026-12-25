@@ -248,6 +248,45 @@ fn drop_sends_the_full_list_and_requests_become_events() {
     );
 }
 
+/// 空白か制御文字を含む種類は、プログラムに伝えない。頼みの番号は、呼ぶ側には `drop_drop` に渡した一覧の中の
+/// もの、プログラムには伝えた一覧の中のものになる。
+#[test]
+fn requests_point_into_the_list_of_the_host() {
+    let mut t = H::default();
+    t.send("t=a", "");
+    t.dnd();
+    let list = ["a b/c", "x/y", "a\x07/b", "d/\u{3000}e", "text/uri-list"];
+    assert!(t.drop_move(loc(0, 0), &s(&list), BOTH));
+    assert!(t.out().ends_with(";x/y text/uri-list\x1b\\"));
+    assert!(!t.drop_drop(loc(0, 0), &s(&["a b/c"]), BOTH, false));
+    assert!(t.drop_drop(loc(0, 0), &s(&list), BOTH, false));
+    assert!(t.out().ends_with(";x/y text/uri-list\x1b\\"));
+    t.send("t=r:x=1", "");
+    t.send("t=r:x=2", "");
+    t.send("t=r:x=2:y=1", "");
+    let reqs: Vec<_> = t.requests().collect();
+    assert_eq!(
+        reqs.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        [
+            DropRequestKind::Data { index: 2 },
+            DropRequestKind::Data { index: 5 },
+            DropRequestKind::Entry {
+                index: 5,
+                sub_index: 1
+            }
+        ]
+    );
+    t.drop_data_reply(&reqs[0], DropForm::Mime { remote: false }, b"");
+    t.drop_error_reply(&reqs[1], DndError::Eio, "");
+    t.drop_data_reply(&reqs[2], DropForm::File, b"");
+    assert_eq!(
+        t.out(),
+        "\x1b]72;t=r:x=1:m=0\x1b\\\x1b]72;t=R:x=2;EIO\x1b\\\x1b]72;t=r:x=2:y=1:m=0\x1b\\"
+    );
+    t.send("t=r:x=3", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=3;ENOENT\x1b\\");
+}
+
 #[test]
 fn data_before_the_drop_is_refused_with_eperm() {
     let mut t = H::default();

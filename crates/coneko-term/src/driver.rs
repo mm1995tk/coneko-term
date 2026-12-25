@@ -569,8 +569,9 @@ impl Terminal {
     }
 
     /// ドラッグが窓の上を動いた。`mimes` はドラッグされているものの MIME の種類、`allowed` は
-    /// 許す操作。MIME の一覧は、最初の移動と変わったときだけ PTY へ付ける。受け付けていないとき・
-    /// 位置が負のときは何もせず、偽を返す。
+    /// 許す操作。MIME の一覧は、最初の移動と変わったときだけ PTY へ付ける。空白か制御文字を含む種類・
+    /// 255 字を超える種類・256 個を超えた分は、プログラムに伝えない。受け付けていないとき・位置が負のときは
+    /// 何もせず、偽を返す。
     pub fn drop_move(
         &mut self,
         location: DndLocation,
@@ -591,7 +592,8 @@ impl Terminal {
         self.input(Input::Dnd(dnd::Answer::DropLeave)).sent()
     }
 
-    /// ドロップされた（`t=M`）。`mimes` は落とされたものの MIME の種類で、空ではいけない。
+    /// ドロップされた（`t=M`）。`mimes` は落とされたものの MIME の種類で、伝えない種類は [`Terminal::drop_move`] と
+    /// 同じ。伝えるものが 1 つも無ければ何もせず、偽を返す。データの頼みの番号は、この `mimes` の中のものになる。
     /// `from_this_window` は、ドラッグがこの窓から始まったか（真なら、遠くの機械向けの
     /// ファイルの読み取りを `EPERM` で断る。仕様）。
     pub fn drop_drop(

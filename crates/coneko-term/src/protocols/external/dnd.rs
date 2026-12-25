@@ -12,9 +12,10 @@
 //!   [`DndEvent::DropDisabled`] になる。受け付けている間だけ、`drop_*` のメソッドは働く。
 //! - GUI は OS のドラッグの動きを `Terminal::drop_move`・`Terminal::drop_leave`・
 //!   `Terminal::drop_drop` で渡す（位置、MIME の種類、許す操作）。`t=m` / `t=M` の
-//!   バイト列はここで仕様の形に組む。MIME の種類の一覧は、最初の移動と変わったときだけ付ける。
+//!   バイト列はここで仕様の形に組む。MIME の種類の一覧は、最初の移動と変わったときだけ付ける。空白（一覧の
+//!   区切り）・制御文字を含む種類、長すぎる種類、数の上限を超えた分は、一覧に入れない。
 //! - プログラムの答え（`t=m:o=O`）は [`DndEvent::DropResponse`]、データの頼み（`t=r`）は
-//!   [`DndEvent::DropRequest`]、終わり（`t=r:o=O`）は [`DndEvent::DropFinished`] になる。
+//!   [`DndEvent::DropRequest`]（番号は、GUI が `Terminal::drop_drop` に渡した一覧の中のもの）、終わり（`t=r:o=O`）は [`DndEvent::DropFinished`] になる。
 //!   データの頼みのうち、ドロップの前・範囲外・`text/uri-list` を先に頼んでいない・頼みが多すぎる、
 //!   はここですぐ `t=R` で断る。答えは `Terminal::drop_data_reply` と `Terminal::drop_error_reply`。
 //!
@@ -263,18 +264,19 @@ pub struct DropRequest {
     pub kind: DropRequestKind,
 }
 
-/// ドロップの頼みの種類。鍵は仕様の `x`・`y`・`Y`。
+/// ドロップの頼みの種類。鍵は仕様の `x`・`y`・`Y`。MIME の種類の番号は、`Terminal::drop_drop` に渡した一覧の中の
+/// もの（プログラムに伝えなかった種類も数える）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropRequestKind {
     /// `t=r:x=idx`: 落とされた一覧の `index` 番目（1 始まり）の MIME の種類のデータ。
     Data {
-        /// 1 始まりの番号。
+        /// MIME の種類の番号（1 始まり）。
         index: u32,
     },
     /// `t=r:x=idx:y=subidx`: `text/uri-list`（`index` 番目の種類）の `sub_index` 番目の項目
     /// （遠くの機械からのドロップ）。
     Entry {
-        /// `text/uri-list` の、MIME の種類の中の番号（1 始まり）。
+        /// `text/uri-list` の、MIME の種類の番号（1 始まり）。
         index: u32,
         /// 一覧の中の項目の番号（1 始まり）。
         sub_index: u32,
@@ -621,7 +623,9 @@ fn clean_text(s: &str, max: usize) -> String {
 }
 
 fn valid_mime(m: &str) -> bool {
-    !m.is_empty() && m.chars().count() <= MAX_MIME_LEN && !m.chars().any(|c| c.is_control())
+    !m.is_empty()
+        && m.chars().count() <= MAX_MIME_LEN
+        && !m.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 /// 空白で区切った MIME の一覧。多すぎれば `Efbig`、UTF-8 でない・不正な種類があれば `Einval`。

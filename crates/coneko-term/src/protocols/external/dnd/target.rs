@@ -45,26 +45,26 @@ pub(crate) struct DropTarget {
     phase: Phase,
     /// 最後に送った MIME の一覧。
     announced: Vec<String>,
-    /// ドロップされた MIME の一覧。
-    dropped: Vec<String>,
+    /// ドロップされた MIME の一覧。プログラムに伝えた順で、呼ぶ側の一覧の中の番号（1 始まり）を付ける。
+    dropped: Vec<(u32, String)>,
     /// ドラッグがこの窓から始まったか。
     from_self: bool,
     /// `text/uri-list` を頼まれたか。
     uri_list: bool,
-    /// 答え待ちの頼み。ここに無い頼みへの答えは、終わったドロップのものなので出さない。
-    pending: Vec<DropRequest>,
+    /// 答え待ちの頼みと、答えに付けるキー（プログラムの頼みのまま）。ここに無い頼みへの答えは、終わったドロップの
+    /// ものなので出さない。
+    pending: Vec<(DropRequest, DropRequestKind)>,
     /// 答えたディレクトリの handle。
     handles: HashSet<u32>,
 }
 
-fn mimes_text(mimes: &[String]) -> String {
-    packet::join_mime_types(
-        mimes
-            .iter()
-            .filter(|m| valid_mime(m))
-            .take(MAX_MIMES)
-            .map(String::as_str),
-    )
+/// 呼ぶ側の MIME の一覧のうち、プログラムに伝えるもの（番号は、呼ぶ側の一覧の中のもの。1 始まり）。
+fn announced(mimes: &[String]) -> impl Iterator<Item = (u32, String)> + '_ {
+    (1..)
+        .zip(mimes)
+        .filter(|(_, m)| valid_mime(m))
+        .take(MAX_MIMES)
+        .map(|(i, m)| (i, m.clone()))
 }
 
 /// `t=a`: 受け付けを始める（機械の ID だけを渡すパケットなら、それを覚えるだけ）。やり取りの途中には触らない。
@@ -204,7 +204,7 @@ impl DropTarget {
         let is_list = |index: u32| {
             dropped
                 .get(index as usize - 1)
-                .is_some_and(|m| packet::is_uri_list(m))
+                .is_some_and(|(_, m)| packet::is_uri_list(m))
         };
         match *kind {
             DropRequestKind::Data { index } => {
@@ -240,6 +240,21 @@ impl DropTarget {
         Ok(())
     }
 
+    /// 検査を通った頼みの MIME の種類の番号を、呼ぶ側の一覧の中のものにする。
+    fn for_host(&self, kind: DropRequestKind) -> DropRequestKind {
+        let host_index = |index: u32| self.dropped[index as usize - 1].0;
+        match kind {
+            DropRequestKind::Data { index } => DropRequestKind::Data {
+                index: host_index(index),
+            },
+            DropRequestKind::Entry { index, sub_index } => DropRequestKind::Entry {
+                index: host_index(index),
+                sub_index,
+            },
+            DropRequestKind::DirEntry { .. } | DropRequestKind::DirClose { .. } => kind,
+        }
+    }
+
     fn drop_request(&mut self, acceptance: &DropAcceptance, meta: &Meta) -> Output {
         let kind = match DropRequestKind::from_meta(meta) {
             // 終わり: `t=r:o=operation`。
@@ -247,14 +262,14 @@ impl DropTarget {
             Some(Ok(kind)) => kind,
             Some(Err(rejected)) => return Output::reply(reject_request(acceptance, rejected)),
         };
-        let req = DropRequest {
-            drop: self.drop,
-            kind,
-        };
         let keys = RequestKeys::Request(kind);
         if let Err(e) = self.check_request(acceptance.accepting(), &kind) {
             return Output::reply(drop_error(acceptance, keys, e, ""));
         }
+        let req = DropRequest {
+            drop: self.drop,
+            kind: self.for_host(kind),
+        };
         if matches!(kind, DropRequestKind::DirClose { .. }) {
             return Output::event(DndEvent::DropRequest(req));
         }
@@ -264,7 +279,7 @@ impl DropTarget {
             self.clear();
             return Output::reply(reply).with_event(DndEvent::DropFinished { operation: None });
         }
-        self.pending.push(req);
+        self.pending.push((req, kind));
         Output::event(DndEvent::DropRequest(req))
     }
 
@@ -286,9 +301,9 @@ impl DropTarget {
             self.clear();
         }
         self.phase = Phase::Over;
-        let valid: Vec<String> = mimes.iter().filter(|m| valid_mime(m)).cloned().collect();
+        let valid: Vec<String> = announced(mimes).map(|(_, m)| m).collect();
         let text = if valid != self.announced {
-            mimes_text(&valid)
+            packet::join_mime_types(valid.iter().map(String::as_str))
         } else {
             String::new()
         };
@@ -317,7 +332,7 @@ impl DropTarget {
         ))
     }
 
-    /// ドロップされた（`t=M`）。受け付けていないとき・位置が負のとき・有効な MIME が無いときは `None`。
+    /// ドロップされた（`t=M`）。受け付けていないとき・位置が負のとき・伝えられる MIME が無いときは `None`。
     pub(crate) fn drop_drop(
         &mut self,
         acceptance: &DropAcceptance,
@@ -326,16 +341,16 @@ impl DropTarget {
         allowed: DndOperations,
         from_self: bool,
     ) -> Option<Outgoing<'static>> {
-        let valid: Vec<String> = mimes.iter().filter(|m| valid_mime(m)).cloned().collect();
-        if !acceptance.accepting() || loc.x < 0 || loc.y < 0 || valid.is_empty() {
+        let dropped: Vec<_> = announced(mimes).collect();
+        if !acceptance.accepting() || loc.x < 0 || loc.y < 0 || dropped.is_empty() {
             return None;
         }
-        let text = mimes_text(&valid);
+        let text = packet::join_mime_types(dropped.iter().map(|(_, m)| m.as_str()));
         *self = DropTarget {
             drop: self.drop.wrapping_add(1),
             phase: Phase::Dropped,
-            announced: valid.clone(),
-            dropped: valid,
+            announced: dropped.iter().map(|(_, m)| m.clone()).collect(),
+            dropped,
             from_self,
             ..DropTarget::default()
         };
@@ -348,10 +363,10 @@ impl DropTarget {
         ))
     }
 
-    /// 答え待ちの頼み `req` を 1 つ外す。待っていなければ偽。
-    fn take_pending(&mut self, req: &DropRequest) -> bool {
-        let found = self.pending.iter().position(|p| p == req);
-        found.map(|i| self.pending.remove(i)).is_some()
+    /// 答え待ちの頼み `req` を 1 つ外し、答えに付けるキーを返す。待っていなければ `None`。
+    fn take_pending(&mut self, req: &DropRequest) -> Option<DropRequestKind> {
+        let i = self.pending.iter().position(|(p, _)| p == req)?;
+        Some(self.pending.remove(i).1)
     }
 
     /// データの答え。いまのドロップで答えを待っている頼みでなければ出さない（`None`）。
@@ -362,7 +377,7 @@ impl DropTarget {
         form: DropForm,
         data: &'a [u8],
     ) -> Option<Outgoing<'a>> {
-        if !self.pending.contains(req) {
+        if !self.pending.iter().any(|(p, _)| p == req) {
             return None;
         }
         if let DropForm::Directory(h) = form {
@@ -376,8 +391,8 @@ impl DropTarget {
             }
             self.handles.insert(h);
         }
-        self.take_pending(req);
-        Some(send::drop_data(req.kind, form, acceptance.id(), data))
+        let keys = self.take_pending(req)?;
+        Some(send::drop_data(keys, form, acceptance.id(), data))
     }
 
     /// エラーの答え（`t=R`）。いまのドロップで答えを待っている頼みでなければ出さない（`None`。
@@ -389,12 +404,10 @@ impl DropTarget {
         e: DndError,
         description: &str,
     ) -> Option<Outgoing<'static>> {
-        if !self.take_pending(req) {
-            return None;
-        }
+        let keys = self.take_pending(req)?;
         Some(drop_error(
             acceptance,
-            RequestKeys::Request(req.kind),
+            RequestKeys::Request(keys),
             e,
             description,
         ))
