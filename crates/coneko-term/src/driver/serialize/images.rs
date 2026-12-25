@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::Out;
+use super::{Out, Target};
 use crate::protocols::display::graphics::restore;
 use crate::protocols::display::graphics::{Image, ImageFormat};
 use crate::terminal::images::{Images, VirtualPlacement};
@@ -130,14 +130,13 @@ impl Out {
         );
     }
 
-    /// 行 `lines` に付いた配置を置く。`absolute` と `rows` は [`Out::on_row`] と同じ。
+    /// 行 `lines` の `from` 行目から `last` 行目までに付いた配置を置く。カーソルは `last` 行目にいること。
     pub(super) fn line_placements(
         &mut self,
         lines: &[&Line],
         from: usize,
         last: usize,
-        absolute: bool,
-        rows: usize,
+        target: Target,
     ) {
         for (j, line) in lines.iter().enumerate().take(last + 1).skip(from) {
             let ps: Vec<&Placement> = line
@@ -148,16 +147,20 @@ impl Out {
             if ps.is_empty() {
                 continue;
             }
-            self.on_row(j, last, absolute, rows, |out| {
-                for p in ps {
-                    if absolute {
-                        out.cup(p.col, j);
-                    } else {
-                        out.cha(p.col);
+            match target {
+                Target::Screen => {
+                    for p in ps {
+                        self.cup(p.col, j);
+                        self.place(p);
                     }
-                    out.place(p);
                 }
-            });
+                Target::Scrollback { .. } => self.on_row_above(last - j, target, |out| {
+                    for p in ps {
+                        out.cha(p.col);
+                        out.place(p);
+                    }
+                }),
+            }
         }
     }
 }

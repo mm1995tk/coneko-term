@@ -120,46 +120,54 @@ impl Builder {
         decoded: Decoded,
         ended: bool,
     ) -> Result<(), DndError> {
-        let Decoded {
-            bytes,
-            text: checked,
-        } = decoded;
-        self.image_total += bytes.len();
+        self.image_total += decoded.bytes.len();
         if self.image_total > MAX_IMAGE_BYTES {
             return Err(DndError::Efbig);
         }
         if n != 0 && n == self.images.len() {
-            let img = &mut self.images[n - 1];
-            let text = &mut self.text[n - 1];
-            if img.format == DragImageFormat::Text {
-                match checked {
-                    // 分けて届いたデータは、届くたびに続きから確かめてある
-                    Some(c) => *text = c,
-                    None => text.push(&bytes),
-                }
-            }
-            if img.data.is_empty() {
-                img.data = bytes;
-            } else {
-                img.data.extend_from_slice(&bytes);
-            }
-            if ended && !DragSource::image_valid(img, text) {
-                return Err(DndError::Einval);
-            }
-            return Ok(());
+            self.extend_image(decoded);
+        } else if n != self.images.len() + 1 || !self.last_image_valid() {
+            return Err(DndError::Einval);
+        } else if self.images.len() >= MAX_IMAGES {
+            return Err(DndError::Efbig);
+        } else {
+            self.add_image(meta, decoded)?;
         }
-        if n != self.images.len() + 1
-            || self
-                .images
-                .last()
-                .zip(self.text.last())
-                .is_some_and(|(i, t)| !DragSource::image_valid(i, t))
-        {
+        if ended && !self.last_image_valid() {
             return Err(DndError::Einval);
         }
-        if self.images.len() >= MAX_IMAGES {
-            return Err(DndError::Efbig);
+        Ok(())
+    }
+
+    /// 最後の画像（あれば）のデータが、形式と大きさに合うか。
+    fn last_image_valid(&self) -> bool {
+        self.images
+            .last()
+            .zip(self.text.last())
+            .is_none_or(|(i, t)| DragSource::image_valid(i, t))
+    }
+
+    /// 最後の画像の、データの続き。
+    fn extend_image(&mut self, Decoded { bytes, text }: Decoded) {
+        let Some((img, checked)) = self.images.last_mut().zip(self.text.last_mut()) else {
+            return;
+        };
+        if img.format == DragImageFormat::Text {
+            match text {
+                // 分けて届いたデータは、届くたびに続きから確かめてある
+                Some(c) => *checked = c,
+                None => checked.push(&bytes),
+            }
         }
+        if img.data.is_empty() {
+            img.data = bytes;
+        } else {
+            img.data.extend_from_slice(&bytes);
+        }
+    }
+
+    /// 次の画像。大きさと形式は、最初のパケットのメタデータにある。
+    fn add_image(&mut self, meta: &Meta, Decoded { bytes, text }: Decoded) -> Result<(), DndError> {
         let width = meta.pixel_x.and_then(|v| u32::try_from(v).ok());
         let height = meta.pixel_y.and_then(|v| u32::try_from(v).ok());
         let (Some(width), Some(height)) = (width, height) else {
@@ -167,28 +175,15 @@ impl Builder {
         };
         let format = DragImageFormat::from_code(meta.y).ok_or(DndError::Einval)?;
         let opacity = opacity(meta.operation).ok_or(DndError::Einval)?;
-        let text = match checked {
-            Some(c) if format == DragImageFormat::Text => c,
-            _ => {
-                let mut c = Utf8Check::default();
-                if format == DragImageFormat::Text {
-                    c.push(&bytes);
-                }
-                c
-            }
-        };
-        let img = DragImage {
+        self.images.push(DragImage {
             format,
             width,
             height,
             opacity,
-            data: bytes,
-        };
-        if ended && !DragSource::image_valid(&img, &text) {
-            return Err(DndError::Einval);
-        }
-        self.images.push(img);
-        self.text.push(text);
+            data: Vec::new(),
+        });
+        self.text.push(Utf8Check::default());
+        self.extend_image(Decoded { bytes, text });
         Ok(())
     }
 }

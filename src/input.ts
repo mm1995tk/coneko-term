@@ -358,6 +358,16 @@ export interface KeyHandlerHost {
   customKeyHandler(): ((ev: KeyboardEvent) => boolean) | undefined;
 }
 
+/**
+ * dead key のすぐ後に押した、字を打たないキー（Enter・Ctrl+C など）。dead key だけの字は、このキーの keypress で
+ * 来る。`send` は、その字を待っている間だけあり、字のあとにキーを送る。送ったあとも、キー自身の字の keypress を
+ * 送らないように残しておく。
+ */
+interface AfterDeadKey {
+  readonly key: string;
+  send?: () => void;
+}
+
 /** イベントのうち、ここで触る部分。 */
 type KeyDownLike = KeyEventLike & {
   readonly type?: string;
@@ -388,12 +398,8 @@ export interface KeyHandler {
    * （押したことを字のまま keydown・keypress・input で送ったキー。kitty は、この場合も離すを `CSI` の形で送る）
    */
   readonly pressed: Map<string, boolean>;
-  /**
-   * dead key のすぐ後に押した、字を打たないキー（Enter・Ctrl+C など）。dead key だけの字は、このキーの keypress で
-   * 来る。`send` は、その字を待っている間だけあり、字のあとにキーを送る。送ったあとも、キー自身の字の keypress を
-   * 送らないように、次の keydown まで残す。
-   */
-  afterDeadKey: { readonly key: string; send?: () => void } | undefined;
+  /** dead key のすぐ後に押した、字を打たないキー。次の keydown まで残す。 */
+  afterDeadKey: AfterDeadKey | undefined;
   /** 直近の keydown のキー（keypress・input の字を、どのキーが打ったか結びつける）。変換のキーと、macOS の Cmd を押したキーでは null */
   lastDown: string | null;
 }
@@ -469,37 +475,16 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
     return false;
   }
   if (isThirdLevelShift(h, ev)) return true;
-  // dead key のあとの、字を打たないキー。既定の動きを止めると、dead key だけの字の keypress が来ない
   const deadKey = k.composition.unprocessedDeadKey;
   const waitsDeadKey = deadKey && form !== "none" && canWaitDeadKey(ev);
-  // 送らないときも既定の動きを止めるキー: kitty の形式で送るキー、従来の形式の Tab（Shift なし）・Enter・Esc、
-  // macOS 以外の Alt+dead key（US 配列の Alt+N・E・U などが変換の途中の字になるのを止める。
-  // https://github.com/xtermjs/xterm.js/issues/3725 ）
-  if (
-    !waitsDeadKey &&
-    (form === "kitty" ||
-      (form === "legacy" &&
-        (ev.keyCode === 13 || ev.keyCode === 27 || (ev.keyCode === 9 && !ev.shiftKey))) ||
-      isAltDeadKey(ev, h.isMac))
-  ) {
-    cancel(ev);
-  }
+  if (!waitsDeadKey && stopsDefault(ev, form, h.isMac)) cancel(ev);
   // macOS 以外で Alt を押した dead key は、Alt つきのキーとして扱い（送るものは無い）、変換の途中の印を下ろす。
   // 下ろさないと、既定の動きを止めて変換が始まらなかったとき、来ない字を次のキーで待ってしまう
   // （xterm.js と同じ扱い）
   if (form === "none" && !h.isMac && ev.altKey && !ev.metaKey && ev.key === "Dead") {
     k.composition.unprocessedDeadKey = false;
   }
-  if (form === "none") return true;
-  if (form === "text") {
-    // 字そのままを keydown で送るのは、1 字（UTF-16 の 1 単位）になるキーだけ。空白や、keyCode の無い字は
-    // keypress・input に任せる
-    if (!(ev.keyCode >= 48 && ev.key.length === 1)) return true;
-    // 大文字は keypress で処理する（CapsLock のとき小文字が打てない macOS の IME への対策）。
-    // kitty の `CSI` の形で送るキーは keypress を通らないので、keydown で送る
-    const c = ev.key.charCodeAt(0);
-    if (c >= 65 && c <= 90) return true;
-  }
+  if (form === "none" || (form === "text" && !sendsTextOnKeyDown(ev))) return true;
   // dead key と組み合わせた字と、AltGr を押している間の字も、keypress・input に任せる（矢印や Esc など、
   // 字を打たないキーと、Ctrl・Alt を押したキーは送る）。kitty の `CSI` の形で送るキーは、ここで送る
   if (
@@ -522,22 +507,56 @@ export function keyDown(k: KeyHandler, ev: KeyDownLike): boolean | undefined {
     rememberPress(k, ev, flags);
     h.send(data);
   };
-  // 矢印のように字の keypress が無いキーのあとは、dead key が次の字を待ち続けるので、印を残す
-  if (deadKey && (ev.key.length === 1 || [8, 9, 13, 27].includes(ev.keyCode))) {
-    k.composition.unprocessedDeadKey = false;
-    k.afterDeadKey = { key: ev.key };
-    if (waitsDeadKey) {
-      k.afterDeadKey.send = send;
-      // 字の keypress が来ないブラウザーでも、キーは送る
-      k.composition.schedule(() => {
-        if (k.afterDeadKey?.send === send) sendAfterDeadKey(k);
-      });
-      return true;
-    }
+  if (deadKey) endDeadKey(k, ev);
+  if (waitsDeadKey && k.afterDeadKey) {
+    holdForDeadKey(k, k.afterDeadKey, send);
+    return true;
   }
   send();
   cancel(ev);
   return false;
+}
+
+/**
+ * 送らないときも既定の動きを止めるキーか: kitty の形式で送るキー、従来の形式の Tab（Shift なし）・Enter・Esc、
+ * macOS 以外の Alt+dead key（US 配列の Alt+N・E・U などが変換の途中の字になるのを止める。
+ * https://github.com/xtermjs/xterm.js/issues/3725 ）
+ */
+function stopsDefault(ev: KeyEventLike, form: KeyEncoding["form"], isMac: boolean): boolean {
+  return (
+    form === "kitty" ||
+    (form === "legacy" &&
+      (ev.keyCode === 13 || ev.keyCode === 27 || (ev.keyCode === 9 && !ev.shiftKey))) ||
+    isAltDeadKey(ev, isMac)
+  );
+}
+
+/**
+ * 字そのままを送るキーを、keydown で送るか。送るのは、1 字（UTF-16 の 1 単位）になるキーだけ。空白や、keyCode の
+ * 無い字は keypress・input に任せる。大文字も keypress で処理する（CapsLock のとき小文字が打てない macOS の IME
+ * への対策）。
+ */
+function sendsTextOnKeyDown(ev: KeyEventLike): boolean {
+  const c = ev.key.charCodeAt(0);
+  return ev.keyCode >= 48 && ev.key.length === 1 && !(c >= 65 && c <= 90);
+}
+
+/**
+ * dead key のあとの、字を打たないキー。dead key だけの字がここで決まるキーなら、印を下ろす。矢印のように字の
+ * keypress が無いキーのあとは、dead key が次の字を待ち続けるので、印を残す。
+ */
+function endDeadKey(k: KeyHandler, ev: KeyEventLike): void {
+  if (ev.key.length !== 1 && ![8, 9, 13, 27].includes(ev.keyCode)) return;
+  k.composition.unprocessedDeadKey = false;
+  k.afterDeadKey = { key: ev.key };
+}
+
+/** `send` を、dead key だけの字の keypress のあとまで待たせる。その keypress が来ないブラウザーでも、キーは送る。 */
+function holdForDeadKey(k: KeyHandler, after: AfterDeadKey, send: () => void): void {
+  after.send = send;
+  k.composition.schedule(() => {
+    if (k.afterDeadKey?.send === send) sendAfterDeadKey(k);
+  });
 }
 
 /**
