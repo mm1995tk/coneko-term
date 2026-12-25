@@ -469,10 +469,15 @@ impl Buffer {
 
     /// カーソルの位置に空のセルを `n` 個入れ、右のセルを押し出す（ICH）。
     pub fn insert_cells(&mut self, n: usize, pen: &Attrs) {
-        let (x, y, cols) = (self.cursor.x, self.cursor.y, self.cols);
+        self.cursor.pending_wrap = false;
+        self.insert_cells_at(self.cursor.x, n, pen);
+    }
+
+    /// カーソルの行の `x` 列に空のセルを `n` 個入れ、右のセルを押し出す。
+    fn insert_cells_at(&mut self, x: usize, n: usize, pen: &Attrs) {
+        let (y, cols) = (self.cursor.y, self.cols);
         let n = n.min(cols - x);
         let erase = Self::erase_attrs(pen);
-        self.cursor.pending_wrap = false;
         self.clear_sized_from(y, x);
         self.charge_cells(2 * cols);
         self.line_mut(y).insert_blanks(x, n, Cell::blank(erase));

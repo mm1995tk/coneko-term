@@ -341,7 +341,7 @@ mod tests {
             ("print on the top row", |b, pen| {
                 b.cursor.x = 3;
                 b.cursor.y = 1;
-                b.print('x', 1, pen, true);
+                b.print('x', 1, pen, true, false);
             }),
             ("erase one cell of the lower row", |b, pen| {
                 b.erase_cells(2, 3, 4, pen)
@@ -349,7 +349,7 @@ mod tests {
             ("wide char over the left edge", |b, pen| {
                 b.cursor.x = 1;
                 b.cursor.y = 1;
-                b.print('あ', 2, pen, true);
+                b.print('あ', 2, pen, true, false);
             }),
             ("insert cells on the lower row", |b, pen| {
                 b.cursor.x = 0;

@@ -26,8 +26,9 @@ impl Buffer {
         (!line.cells[x].is_empty()).then_some(x)
     }
 
-    /// 直前のセルに字を足す。足せなかったら（直前のセルが無い・上限に達している）false。
-    fn append_to_previous(&mut self, c: char) -> bool {
+    /// 直前のセルに字を足す。足せなかったら（直前のセルが無い・上限に達している）false。`insert` なら、字が
+    /// 2 セルぶんになるとき、右のセルを 1 つ押し出す。
+    fn append_to_previous(&mut self, c: char, insert: bool) -> bool {
         let Some(tx) = self.combine_target() else {
             return false;
         };
@@ -43,6 +44,9 @@ impl Buffer {
         let cell = &line.cells[tx];
         if cell.width == 1 && tx + 1 < cols && UnicodeWidthStr::width(cell.text().as_str()) == 2 {
             let attrs = cell.attrs;
+            if insert {
+                self.insert_cells_at(tx + 1, 1, &attrs);
+            }
             self.prepare_overwrite(y, tx + 1);
             let line = self.line_mut(y);
             line.cells[tx].width = 2;
@@ -84,15 +88,18 @@ impl Buffer {
         self.cursor.x = self.cursor.x.min(self.cols - 2);
     }
 
-    /// 字を 1 つ書く。`width` は字の幅（0 は結合文字）。
-    pub fn print(&mut self, c: char, width: usize, pen: &Attrs, wraparound: bool) {
+    /// 字を 1 つ書く。`width` は字の幅（0 は結合文字）。`insert`（IRM）なら、字が新しく使うセルの分だけ、
+    /// 右のセルを押し出す。
+    // 最も熱い経路なので、[`super::super::Screen::print`] と同じく、呼ぶ所に展開させる。
+    #[inline(always)]
+    pub fn print(&mut self, c: char, width: usize, pen: &Attrs, wraparound: bool, insert: bool) {
         self.charge(1);
         if width == 0 {
-            self.append_to_previous(c);
+            self.append_to_previous(c, insert);
             return;
         }
         // ZWJ のあとの幅のある字は前の字につなぐ。つなげないときは、普通の字として書く。
-        if self.previous_ends_with_zwj() && self.append_to_previous(c) {
+        if self.previous_ends_with_zwj() && self.append_to_previous(c, insert) {
             return;
         }
         if self.cursor.pending_wrap {
@@ -115,6 +122,9 @@ impl Buffer {
             }
         }
         let (x, y) = (self.cursor.x, self.cursor.y);
+        if insert {
+            self.insert_cells_at(x, width, pen);
+        }
         self.prepare_overwrite(y, x);
         if width == 2 {
             self.prepare_overwrite(y, x + 1);
@@ -151,7 +161,7 @@ mod tests {
         let pen = Attrs::default();
         for c in s.chars() {
             let width = c.width().unwrap_or(0);
-            b.print(c, width, &pen, wraparound);
+            b.print(c, width, &pen, wraparound, false);
         }
     }
 

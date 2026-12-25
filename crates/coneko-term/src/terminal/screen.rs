@@ -128,7 +128,7 @@ pub struct Screen {
     default_cursor_blinking: bool,
     /// カーソルを表示するか。
     pub cursor_visible: bool,
-    /// 挿入モード（IRM）。字を書くとき、右のセルを押し出す。
+    /// 挿入モード（IRM）。字が新しく使うセルの分だけ、右のセルを押し出す。
     pub insert_mode: bool,
     /// 追加のカーソル（kitty の multiple cursors protocol）。主画面と代替画面で共有し、
     /// 画面の切り替えと RIS で空になる。
@@ -344,12 +344,8 @@ impl Screen {
     #[inline(always)]
     pub fn print(&mut self, c: char) {
         let Some(width) = c.width() else { return };
-        // 折り返し待ちなら、字は次の行（空）に書かれるので、押し出すものは無い。
-        if self.insert_mode && width > 0 && !self.cursor().pending_wrap {
-            self.insert_cells(width);
-        }
-        let (pen, wrap) = (self.pen, self.wraparound);
-        self.buf_mut().print(c, width, &pen, wrap);
+        let (pen, wrap, insert) = (self.pen, self.wraparound, self.insert_mode);
+        self.buf_mut().print(c, width, &pen, wrap, insert);
     }
 
     /// 複数のセルにまたがる字をカーソルの位置に書く（kitty の text sizing）。

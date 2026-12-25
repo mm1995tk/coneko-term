@@ -357,6 +357,32 @@ fn insert_mode_at_line_end_does_not_lose_chars() {
     w(&mut t, "\x1b[4habcdef");
     assert_eq!(text(&t, 0), "abcd");
     assert_eq!(text(&t, 1), "ef");
+    // 折り返した先に字があれば、そこで押し出す
+    w(&mut t, "\x1b[1;4Hgh");
+    assert_eq!(text(&t, 0), "abcg");
+    assert_eq!(text(&t, 1), "hef");
+}
+
+/// 前の字に付く字（結合文字・ZWJ でつなぐ字・異体字選択子）は、新しいセルを使った分だけ押し出す。
+#[test]
+fn insert_mode_pushes_only_for_new_cells() {
+    for (typed, x) in [
+        ("e\u{301}", 1),
+        ("\u{1F468}\u{200D}\u{1F469}", 2),
+        ("\u{2764}\u{FE0F}", 2),
+        ("\u{2764}\u{FE0F}\u{200D}\u{1F525}", 2),
+    ] {
+        let mut t = term(2, 8);
+        w(&mut t, &format!("abc\r\x1b[4h{typed}"));
+        assert_eq!(text(&t, 0), format!("{typed}abc"));
+        assert_eq!(pos(&t), (x, 0), "{typed:?}");
+    }
+    // 広がる字が右端まで押し出すとき、全角の字の片方だけを残さない
+    let mut t = term(2, 5);
+    w(&mut t, "ab\u{3042}\r\x1b[4h\u{2764}");
+    assert_eq!(text(&t, 0), "\u{2764}ab\u{3042}");
+    w(&mut t, "\u{FE0F}");
+    assert_eq!(text(&t, 0), "\u{2764}\u{FE0F}ab");
 }
 
 #[test]
