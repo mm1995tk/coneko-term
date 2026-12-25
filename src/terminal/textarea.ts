@@ -42,6 +42,14 @@ export function addInputElements(
   return { textarea, view };
 }
 
+/**
+ * `textarea` にフォーカスを当てる。`textarea` はカーソルの位置にあるので、カーソルが表示範囲の外にあるとき、
+ * ページがそこまでスクロールしないようにする。
+ */
+export function focusTextarea(textarea: HTMLTextAreaElement | undefined): void {
+  textarea?.focus({ preventScroll: true });
+}
+
 /** `bindTextarea` が呼ぶもの。 */
 interface TextareaHost {
   /** `textarea` が画面の中で動いていたら、macOS の入力の表示（あ / A）の位置を求め直させる。 */
@@ -127,7 +135,7 @@ export function bindTextarea(
   // 欄を押したら、フォーカスは `textarea` へ（押した先に動かさない）。マウスの報告や選択は #10
   on<MouseEvent>(el, "mousedown", (e) => {
     if (e.target !== textarea) e.preventDefault();
-    textarea.focus();
+    focusTextarea(textarea);
   });
   return () => {
     for (const remove of removers) remove();
