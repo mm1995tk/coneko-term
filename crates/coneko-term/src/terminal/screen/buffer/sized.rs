@@ -94,7 +94,7 @@ impl Buffer {
             } else {
                 self.cursor.x = self.cols - 1;
                 self.cursor.pending_wrap = true;
-                self.wrap_to_next_line(pen);
+                self.wrap_to_next_line(pen, false);
             }
         }
     }
@@ -109,7 +109,7 @@ impl Buffer {
         }
         if self.cursor.pending_wrap {
             if wraparound {
-                self.wrap_to_next_line(pen);
+                self.wrap_to_next_line(pen, false);
             } else {
                 self.cursor.pending_wrap = false;
             }
@@ -117,7 +117,7 @@ impl Buffer {
         self.skip_block_tails(pen);
         if self.cursor.x + cols > self.cols {
             if wraparound {
-                self.wrap_to_next_line(pen);
+                self.wrap_to_next_line(pen, false);
                 self.skip_block_tails(pen);
             }
             self.cursor.x = self.cursor.x.min(self.cols - cols);
@@ -264,7 +264,7 @@ impl Buffer {
                 };
                 let attrs = line.cells[x].attrs;
                 if dx != 0 || dy != 0 {
-                    line.cells[x] = Cell::blank(attrs);
+                    line.cells[x] = Cell::blank(Self::erase_attrs(&attrs));
                     continue;
                 }
                 let width = UnicodeWidthStr::width(&*block.text)

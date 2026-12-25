@@ -78,7 +78,7 @@ impl Buffer {
             }
             self.prepare_overwrite(y, x);
             self.line_mut(y).cells[x] = Cell::default();
-            self.wrap_to_next_line(pen);
+            self.wrap_to_next_line(pen, true);
             self.skip_block_tails(pen);
         }
         self.cursor.x = self.cursor.x.min(self.cols - 2);
@@ -97,7 +97,7 @@ impl Buffer {
         }
         if self.cursor.pending_wrap {
             if wraparound {
-                self.wrap_to_next_line(pen);
+                self.wrap_to_next_line(pen, false);
             } else {
                 self.cursor.pending_wrap = false;
             }

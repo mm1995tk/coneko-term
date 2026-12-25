@@ -1,8 +1,9 @@
 //! 列の数が変わったときの、折り返した行の組み直し（reflow）。
 
 use std::collections::VecDeque;
+use std::ops::Range;
 
-use super::{Buffer, Line};
+use super::{Attrs, Buffer, Line};
 use crate::terminal::screen::cell::Cell;
 use crate::terminal::screen::Placement;
 
@@ -44,7 +45,7 @@ fn layout(flat: &[Cell], cols: usize) -> Vec<(usize, usize)> {
 
 /// 1 本に戻した行の `offset` 番目の字が、`layout` のどこに来るか（行, 列, 折り返し待ち）。
 /// 内容の外（行末より右）は、最後の行の右に空きがあれば列をそのまま、
-/// ちょうど端なら折り返し待ち、はみ出すなら端に寄せる。
+/// ちょうど端なら折り返し待ち、はみ出すなら端に寄せる（端まで字があれば、上書きしないよう折り返し待ち）。
 fn locate(
     layout: &[(usize, usize)],
     total: usize,
@@ -63,19 +64,112 @@ fn locate(
     match col.cmp(&cols) {
         std::cmp::Ordering::Less => (r, col, false),
         std::cmp::Ordering::Equal => (r, cols - 1, true),
-        std::cmp::Ordering::Greater => (r, cols - 1, false),
+        std::cmp::Ordering::Greater => (r, cols - 1, layout[r].1 == cols),
     }
 }
 
-/// カーソル（バッファ全体での行番号 `cursor`）が入力の行にあるとき、その行から上へ数えて
-/// 最初の、プロンプトの始まりの行番号。シェルに描き直させる範囲の先頭になる。
-/// 見える範囲の外にある、折り返した行の途中から始まる、といったときは `None`（普通に組み直す）。
-fn prompt_start(lines: &[Line], view_start: usize, cursor: usize) -> Option<usize> {
+/// カーソル（バッファ全体での行番号 `cursor`）が入力の行にあるとき、今のプロンプトの始まりの（行番号, 列）。
+/// シェルに描き直させる範囲の先頭になる。カーソルの行から上へ、入力の行と空の行だけをたどって探す。始まりが
+/// 見つかる前に出力の行に当たったときと、始まりが見える範囲の外にあるときは `None`（普通に組み直す）。
+fn prompt_start(lines: &[Line], view_start: usize, cursor: usize) -> Option<(usize, usize)> {
     if !lines[cursor].input {
         return None;
     }
-    let s = (view_start..=cursor).rev().find(|&y| lines[y].prompt)?;
-    (s == 0 || !lines[s - 1].wrapped).then_some(s)
+    for y in (view_start..=cursor).rev() {
+        let line = &lines[y];
+        match line.prompt {
+            // 前のプロンプトの行に、あとから出力が書かれた
+            Some(x) if !line.input && !line.cells[x..].iter().all(Cell::is_empty) => return None,
+            // 行末まで書いて折り返しを待っているところで始まったプロンプトは、次の行の頭から始まる
+            Some(x) if x == line.cells.len() => return (y < cursor).then_some((y + 1, 0)),
+            // 左に字が無ければ、行の頭から始まったのと同じ
+            Some(x) if line.cells[..x].iter().all(Cell::is_empty) => return Some((y, 0)),
+            Some(x) => return Some((y, x)),
+            None if is_output(line) => return None,
+            None => {}
+        }
+    }
+    None
+}
+
+/// 出力の字がある行か。
+fn is_output(line: &Line) -> bool {
+    !line.input && !line.is_blank()
+}
+
+/// 今のプロンプト（`y` 行目の `x` 列から）の左や上に、改行の無い出力がつながっていれば、その間で行を切り、
+/// プロンプトを次の行の頭から置き直す（幅は変えない）。`tracked` も置き直した先に直す。プロンプトの始まりの行番号を
+/// 返す。
+///
+/// シェルは、プロンプトが行の頭から始まったと思って描き直す（bash は、カーソルの行を頭から消す）ので、同じ行に
+/// 出力を残すと、出力まで消えてしまう。
+fn break_before_prompt(
+    lines: &mut Vec<Line>,
+    (y, x): (usize, usize),
+    tracked: &mut [Tracked],
+) -> usize {
+    if x == 0 {
+        lines[y].prompt = Some(0);
+        if y > 0 {
+            let output = &mut lines[y - 1];
+            output.wrapped = false;
+            output.prompt = output.prompt.filter(|&x| x < output.cells.len());
+        }
+        return y;
+    }
+    let last = (y..lines.len())
+        .find(|&i| !lines[i].wrapped)
+        .unwrap_or(lines.len() - 1);
+    let output = &mut lines[y];
+    let cols = output.cells.len();
+    output.split_wide_at(x);
+    let mut prompt = Line {
+        cells: output.cells.split_off(x),
+        prompt: Some(0),
+        placements: Vec::new(),
+        ..output.clone()
+    };
+    output.cells.resize(cols, Cell::default());
+    output.wrapped = false;
+    output.input = false;
+    output.prompt = None;
+    for mut p in std::mem::take(&mut output.placements) {
+        if p.col < x {
+            output.placements.push(p);
+        } else {
+            p.col -= x;
+            prompt.placements.push(p);
+        }
+    }
+
+    // プロンプトを行の頭から折り直す。`tracked` のうちプロンプトの上にあるものは折り直した先へ、下にあるものは
+    // 行の数が変わった分だけ動かす。
+    let moves: Vec<bool> = tracked
+        .iter()
+        .map(|t| t.abs > y || (t.abs == y && t.x >= x))
+        .collect();
+    for (t, _) in tracked
+        .iter_mut()
+        .zip(&moves)
+        .filter(|(t, &moves)| moves && t.abs == y)
+    {
+        t.x -= x;
+    }
+    let mut group = vec![prompt];
+    group.extend(lines.drain(y + 1..=last));
+    let mut rows = VecDeque::new();
+    rewrap_group(&mut group, y, cols, &mut rows, tracked);
+    for (t, moves) in tracked.iter_mut().zip(moves) {
+        match t.result.take() {
+            Some((row, x, pending)) if moves => {
+                (t.abs, t.x, t.pending) = (y + 1 + row, x, pending);
+            }
+            None if moves => t.abs = t.abs + rows.len() - (last - y),
+            _ => {}
+        }
+    }
+    lines.splice(y + 1..y + 1, rows);
+    y + 1
 }
 
 /// 組み直しと行の数の調整のあとで、元の行番号を画面の段目に直すための数。
@@ -95,16 +189,21 @@ impl Buffer {
     pub(super) fn reflow(&mut self, cols: usize) {
         // 空の行の並びは、`lines` の中の位置（その行の前にある）と一緒に外しておく。
         let gaps = self.take_gaps();
-        let old: Vec<Line> = std::mem::take(&mut self.lines).into();
+        let mut old: Vec<Line> = std::mem::take(&mut self.lines).into();
         let view_start = old.len() - self.rows;
         let mut tracked = self.track_cursors(view_start);
 
-        // カーソルがプロンプトか入力の行にあるときは、プロンプトの始まりから下を組み直さず、
-        // 行の数を変えずに新しい幅へ切り詰めるか延ばして、シェルに描き直させる。シェルは幅が変わると、
-        // 始まりまで上へ戻って `\e[J` で消し、プロンプトを書き直す。上へ戻る段数は端末が組み直したことを
-        // 知らずに決まっているので、組み直すと増えた行が切れ端として上に残る。
+        // カーソルがプロンプトか入力の行にあるときは、プロンプトを（始まりから、カーソルより下の最初の出力の行の
+        // 手前まで）組み直さず、行の数を変えずに新しい幅へ切り詰めるか延ばして、シェルに描き直させる。シェルは
+        // 幅が変わると、始まりまで上へ戻って `\e[J` で消し、プロンプトを書き直す。上へ戻る段数は端末が
+        // 組み直したことを知らずに決まっているので、組み直すと増えた行が切れ端として上に残る。
         // 空にはしない（描き直しが届くまで、前の中身が見え続ける）。カーソルは始まりから同じ段目に置く。
-        let redraw = prompt_start(&old, view_start, tracked[0].abs);
+        let redraw = prompt_start(&old, view_start, tracked[0].abs).map(|start| {
+            let start = break_before_prompt(&mut old, start, &mut tracked);
+            let below = tracked[0].abs + 1;
+            let end = (below..old.len()).find(|&y| is_output(&old[y]));
+            start..end.unwrap_or(old.len())
+        });
 
         let (out, out_gaps) = rewrap_lines(old, gaps, redraw, cols, &mut tracked);
         self.lines = out;
@@ -192,13 +291,12 @@ impl Buffer {
 }
 
 /// 元の行 `old` と空の行の並び `gaps`（`old` の中の位置・行の数・見本の行）を `cols` 列で組み直し、
-/// 組み直した行と並びを返す。`redraw` が `Some(s)` なら、`s` 行目から下は組み直さずに
-/// 描き直しのために残す（[`keep_for_redraw`]）。`tracked` のうち組み直した行の上にあるものは、
-/// 新しい位置を決める。
+/// 組み直した行と並びを返す。`redraw` の行は組み直さずに描き直しのために残す（[`keep_for_redraw`]）。
+/// `tracked` は、新しい位置を決める。
 fn rewrap_lines(
     mut old: Vec<Line>,
     gaps: Vec<(usize, usize, Line)>,
-    redraw: Option<usize>,
+    redraw: Option<Range<usize>>,
     cols: usize,
     tracked: &mut [Tracked],
 ) -> (VecDeque<Line>, Vec<(usize, usize, Line)>) {
@@ -207,11 +305,16 @@ fn rewrap_lines(
     let mut out_gaps: Vec<(usize, usize, Line)> = Vec::with_capacity(gaps.len());
     let mut gaps = gaps.into_iter().peekable();
     let mut i = 0;
-    while i < redraw.unwrap_or(n) {
+    while i < n {
         // この行の前にある並びは、折り返していない同じ行の並びとして、見本を 1 回だけ組み直す。
         // 並びの前の行は折り返していないので、前のまとまりにはつながらない。
         while let Some((_, count, line)) = gaps.next_if(|g| g.0 == i) {
             reflow_gap(line, count, cols, &mut out, &mut out_gaps);
+        }
+        if let Some(r) = redraw.as_ref().filter(|r| r.start == i) {
+            keep_for_redraw(&mut out, &mut old[r.clone()], i, cols, tracked);
+            i = r.end;
+            continue;
         }
         let mut j = i;
         while j + 1 < n && old[j].wrapped && gaps.peek().is_none_or(|g| g.0 != j + 1) {
@@ -220,16 +323,8 @@ fn rewrap_lines(
         rewrap_group(&mut old[i..=j], i, cols, &mut out, tracked);
         i = j + 1;
     }
-    // 描き直しに残すプロンプトの行のすぐ前（画面の一番上の前）にある並びも、ここで置く。
-    while let Some((_, count, line)) = gaps.next_if(|g| g.0 == i) {
-        reflow_gap(line, count, cols, &mut out, &mut out_gaps);
-    }
     // 並びはスクロールバックの中にだけあるので、ここまでで全部置いた。
     debug_assert!(gaps.next().is_none());
-
-    if let Some(s) = redraw {
-        keep_for_redraw(&mut out, old.drain(s..), s, cols, tracked);
-    }
     (out, out_gaps)
 }
 
@@ -254,25 +349,26 @@ fn reflow_gap(
     }
 }
 
-/// プロンプトから下（元の `from` 行目から）を組み直さず、1 行ずつ `cols` 列に切り詰めるか延ばして
+/// プロンプトの行 `lines`（元の `from` 行目から）を組み直さず、1 行ずつ `cols` 列に切り詰めるか延ばして
 /// `out` の末尾に足す。行の数は変わらない。`tracked` のうちその範囲にあるものは、
 /// 始まりからの段目をそのまま残して新しい位置を決める。
 fn keep_for_redraw(
     out: &mut VecDeque<Line>,
-    lines: impl Iterator<Item = Line>,
+    lines: &mut [Line],
     from: usize,
     cols: usize,
     tracked: &mut [Tracked],
 ) {
     let at = out.len();
-    for mut line in lines {
+    let kept = from..from + lines.len();
+    for line in lines {
         line.resize(cols);
         // 切り詰めた行どうしは続きではないので、折り返しの印は外す。
         // 入力・プロンプトの印は残す（描き直しが届く前にまた幅が変わっても、同じように扱う）
         line.wrapped = false;
-        out.push_back(line);
+        out.push_back(std::mem::replace(line, Line::blank(0, Attrs::default())));
     }
-    for t in tracked.iter_mut().filter(|t| t.abs >= from) {
+    for t in tracked.iter_mut().filter(|t| kept.contains(&t.abs)) {
         t.result = Some((at + t.abs - from, t.x.min(cols - 1), false));
     }
 }
@@ -287,38 +383,49 @@ fn rewrap_group(
     tracked: &mut [Tracked],
 ) {
     let last_wrapped = group[group.len() - 1].wrapped;
-    let input = group.iter().any(|l| l.input);
-    let prompt = group.iter().any(|l| l.prompt);
     let out_start = out.len();
     let last = group.len() - 1;
     let single = group.len() == 1;
 
-    // 1 本に戻す。折り返した行の最後の空のセルは、全角の字が入りきらなかった余りなので捨てる。
-    // 最後の行は、右端の空のセルを捨てる。
+    // 1 本に戻す。折り返した行の、全角の字が入りきらずに空いた余りは捨てる。最後の行は、右端の空のセルを捨てる。
     let mut starts = Vec::with_capacity(group.len());
     let mut flat: Vec<Cell> = Vec::new();
+    // シェルの入力の行の、字の並びの中の範囲と、プロンプトの始まりの位置。組み直したあとの行に印を付け直す。
+    let mut inputs: Vec<Range<usize>> = Vec::new();
+    let mut prompts: Vec<usize> = Vec::new();
     // 配置は、持っていたセルの字の並びの中の位置（offset）を覚えておき、組み直したあとの位置へ移す。
     let mut placements: Vec<(usize, Placement)> = Vec::new();
-    for k in 0..group.len() {
+    for (k, line) in group.iter_mut().enumerate() {
         starts.push(flat.len());
-        for p in std::mem::take(&mut group[k].placements) {
+        for p in std::mem::take(&mut line.placements) {
             placements.push((flat.len() + p.col, p));
         }
-        // 次の行が全角の字で始まるなら、この行の最後の空のセルは入りきらなかった余り
-        let next_wide = group.get(k + 1).is_some_and(|l| l.cells[0].width == 2);
-        let mut cells = std::mem::take(&mut group[k].cells);
+        let prompt = line.prompt.map(|x| flat.len() + x);
+        prompts.extend(prompt);
+        if line.input {
+            // プロンプトの左にある、改行の無い出力は入力ではない
+            inputs.push(prompt.unwrap_or(flat.len())..usize::MAX);
+        }
+        let leftover = line.ends_with_leftover();
+        let mut cells = std::mem::take(&mut line.cells);
         let keep = if single && trimmed_len(&cells) <= cols {
             // 組み直す必要が無い行は、右端の空のセルの属性も残す
             cells.len().min(cols)
         } else if k == last {
             trimmed_len(&cells)
-        } else if next_wide && cells.last().is_some_and(|c| c.is_empty()) {
+        } else if leftover {
             cells.len() - 1
         } else {
             cells.len()
         };
         cells.truncate(keep);
         flat.append(&mut cells);
+        if let Some(input) = inputs
+            .last_mut()
+            .filter(|r| k < last && r.end == usize::MAX)
+        {
+            input.end = flat.len();
+        }
     }
     if cols < 2 {
         // 1 列には全角の字が入らない
@@ -347,16 +454,24 @@ fn rewrap_group(
         moved[r].push(p);
     }
 
-    let nrows = lay.len();
+    let mut prompt = vec![None; lay.len()];
+    for offset in prompts {
+        let (r, x, pending) = locate(&lay, total, cols, offset);
+        prompt[r] = Some(x + usize::from(pending));
+    }
+
     let mut cells = flat.into_iter();
-    for (r, &(_, len)) in lay.iter().enumerate() {
+    for (r, &(start, len)) in lay.iter().enumerate() {
+        let next = lay.get(r + 1).map(|&(start, _)| start);
+        let end = next.unwrap_or(usize::MAX);
         let mut row: Vec<Cell> = cells.by_ref().take(len).collect();
         row.resize(cols, Cell::default());
         out.push_back(Line {
             cells: row,
-            wrapped: if r + 1 < nrows { true } else { last_wrapped },
-            input,
-            prompt: prompt && r == 0,
+            wrapped: next.is_some() || last_wrapped,
+            leftover: next.is_some() && len < cols,
+            input: inputs.iter().any(|i| i.start < end && start < i.end),
+            prompt: prompt[r],
             dirty: true,
             placements: std::mem::take(&mut moved[r]),
             sized: false,

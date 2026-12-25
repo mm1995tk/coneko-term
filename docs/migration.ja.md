@@ -305,8 +305,7 @@ kisui-terminal は `backspace()` を使っていません。
 
 ## v0.6 から次の版への移行
 
-次の版（まだ公開していません）は、不具合を直しただけです。型が変わるのは、OSC 72 のドロップの頼み（`DropRequest`）と、ドラッグを始める側（`drag_*`、`DragOffer`、`UnhandledReply::DragStart`）だけです。直すことがあるのは、次のどれかに当たるときだけです。
-次の版（まだ公開していません）は、不具合を直しただけです。型が変わるのは、OSC 72 のドロップの頼み（`DropRequest`）と、`terminal-control-functions` の `ControlSequence` だけです。直すことがあるのは、次のどれかに当たるときだけです。
+次の版（まだ公開していません）は、不具合を直しただけです。型が変わるのは、OSC 72 のドロップの頼み（`DropRequest`）、ドラッグを始める側（`drag_*`、`DragOffer`、`UnhandledReply::DragStart`）、画像（`Image`）、`terminal-control-functions` の `ControlSequence` だけです。直すことがあるのは、次のどれかに当たるときだけです。
 
 - **OSC 72 のドロップの頼みに答えている**（Rust の `Terminal::drop_data_reply()`・`drop_error_reply()`、npm の `replyDropData()`・`replyDropError()`）: 答えは、1 つの頼みに 1 度だけ送ります。終わったドロップの頼みへの答えと、答え終わった頼みへの 2 度目の答えは、送りません。
   - `DropRequest` に、どのドロップの頼みかを表す番号 `drop` を足しました。遅れた答えを、次のドロップの同じ頼みへの答えと取り違えないためです。受け取った頼みをそのまま渡していれば、答えるところは変えなくて済みます。頼みを自分で組み立てているなら、受け取った `drop` を入れてください。
@@ -319,9 +318,8 @@ kisui-terminal は `backspace()` を使っていません。
 - **OSC 72 のドロップを、空白か制御文字を含む MIME の種類で渡している**（Rust の `Terminal::drop_move()`・`drop_drop()`、npm の `dropMove()`・`dropDrop()`）: 空白を含む種類も、制御文字を含む種類と同じく、プログラムに伝えません（`text/plain; charset=utf-8` は、空白を取って渡してください）。頼みの `index` は、いつも、渡した一覧の中の番号になりました。前は、伝えなかった種類を除いて数えていました。
 - **OSC 5522 のクリップボードの頼みに答えている**（Rust の `Terminal::clipboard_write_reply()`・`clipboard_read_reply_types()`・`clipboard_read_reply_data()`・`clipboard_read_reply_error()`、npm の `replyClipboardWrite()`・`replyClipboardReadTypes()`・`replyClipboardReadData()`・`replyClipboardReadError()`）: 答えは、OSC 52 の読み取りと同じく、1 つの頼みに 1 度だけ送ります。頼まれていない `id`、答え終わった頼み、リセット（RIS）の前の頼みへの答えは、送りません。答えていない読み取りが 64 個あるときに来た読み取りは、イベントにせず、`EBUSY` を返します。読ませないときも、必ず答えてください。
 - **画像を自分で描いている**（Rust）: 描くたびに `Terminal::placements()` を呼んでいるなら、足した `Terminal::visible_placements(offset)` に替えてください。いま見えている範囲の配置だけを返します。同じ ID で送り直された画像を読み解く間も前の画像を見せたいときは、`Image` に足した `first_serial` を見てください。送り直しても変わらず、消してから送ると変わります。`Image` を自分で組み立てているなら、この項目を足してください。
-- **`Screen::scrollback_trimmed()` を読んでいる**: 代替画面と、スクロールバックを 0 行にした主画面では、画面の全体の行送りで上から出た行を数えます。前は、いつも 0 でした。スクロールバックのある主画面では変わりません。
+- **`Screen::scrollback_trimmed()` を読んでいる**: 代替画面と、スクロールバックを 0 行にした主画面では、行送りで画面の上端から出た行を数えます。前は、いつも 0 でした。スクロールバックのある主画面では変わりません。
 - **`Terminal::write_budgeted()` を使っている**（Rust）: アプリが答える要求（クリップボードの読み取りや、通知の `p=?` など）が来たら、`budget` が残っていても、そこで戻ります。返った数だけ進めて呼び直していれば、変えるところはありません。呼び出しのたびに `take_events()` で取り出して答えると、答えが、続く DA1 などへの返事より先に並びます。`write()` は、前と同じく全部を処理してから戻ります。
-- **カーソルの点滅の設定を `Terminal::screen_mut()` の `cursor_blinking` に書いている**（Rust）: `Screen::set_default_cursor_blinking(blinking)` に替えてください。`cursor_blinking` は今の点滅を変えるだけで、プログラムがカーソルを既定に戻す（`CSI 0 SP q`・RIS）と消えます。
 - **カーソルの点滅の設定を `Terminal::screen_mut()` の `cursor_blinking` に書いている**（Rust）: `Screen::set_default_cursor_blinking(blinking)` に替えてください。`cursor_blinking` は今の点滅を変えるだけで、プログラムがカーソルを既定に戻す（`CSI 0 SP q`・DECSTR・RIS）と消えます。
 - **crate `terminal-control-functions` の `ecma48::ControlSequence`・`dec::ControlSequence` を、全部の variant を並べて `match` している**: 下の 8 つのシーケンスの variant を足したので、その腕を足してください。
 
@@ -330,7 +328,7 @@ kisui-terminal は `backspace()` を使っていません。
 - 折り返した行の続きを消したり、間に行が入ったりしたら、行のつながりを切ります。シェルで長いコマンドを短いものに替えて実行したとき、コマンドと出力が、コピーした字の中や、幅を広げた画面で 1 行につながることがなくなります。
 - 全角の字が行末に入りきらずに折り返した行をコピーしても、空白が入りません。ダブルクリックの単語も、そこで切れません。
 - プログラムがターミナルを初期状態に戻したら（RIS）、選択を消します。`Selection::sync()` を呼んでいる Rust のアプリも同じです。
-- 代替画面と、スクロールバックを 0 行にした主画面でも、選択は、画面の全体の行送りで動いた字についていき、画面から出たら消えます。
+- 代替画面と、スクロールバックを 0 行にした主画面でも、選択は、行送りで動いた字についていき、画面から出たら消えます。
 - 書き出した画面（`Terminal::serialize()`）を戻したあとに幅を変えても、プロンプトは二重に残りません。
 - 2 MiB を超える OSC は、途中までを読まずに、全部捨てます。長い OSC 52 のコピーが、途中で切れてクリップボードに入ることがなくなります。
 - macOS で、変換した字を確定したあとに Cmd を押したキーを使っても、次に確定した字を正しく送ります。
@@ -343,6 +341,11 @@ kisui-terminal は `backspace()` を使っていません。
 - Shadow DOM の中で開いたターミナルでも、選択した字をコピーできます。macOS の入力の表示（あ / A）の位置も、端末の動きに合わせて直します。
 - Firefox で dead key を使って字を打ったあとと、dead key や修飾キーを押したままほかの窓へ移って戻ったあとの、最初のキーを送ります。戻ったあとに絵文字の一覧などから入れた字も送ります。
 - 聞き手の中で答えたものと、聞き手がいないときの既定の答えは、同じ `term.write()` の中で後ろにある DA1 などへの返事より先に `onData` に出ます。OSC 99 に対応しているかを、DA1 と組み合わせて確かめるプログラムが、正しく判断できます。
-- `CSI 0 SP q`（と `CSI SP q`）・RIS・`reset()` は、カーソルの点滅を、アプリの決めた既定（npm は `cursorBlink`、Rust は `Screen::set_default_cursor_blinking`）に戻します。決めていなければ点滅しません。前は、`CSI 0 SP q` はいつも点滅させ、RIS と `reset()` はいつも点滅をやめていました。
 - xterm.js 6.0.0 が対応していて読み捨てていた 8 つのシーケンスに対応しました: DECSTR（`CSI ! p`）、DECSCA（`CSI Ps " q`）と DECSED（`CSI ? Ps J`）・DECSEL（`CSI ? Ps K`）、SL（`CSI Ps SP @`）・SR（`CSI Ps SP A`）、DECIC（`CSI Ps ' }`）・DECDC（`CSI Ps ' ~`）。DECSTR が何を戻すかは[プロトコルの対応状況](protocol-support.ja.md)にあります。Rust では、DECSCA で守った文字の `Attrs::flags` に `AttrFlags::PROTECTED` が立ちます（見た目は変わりません）。
 - `CSI 0 SP q`（と `CSI SP q`）・DECSTR・RIS・`reset()` は、カーソルの点滅を、アプリの決めた既定（npm は `cursorBlink`、Rust は `Screen::set_default_cursor_blinking`）に戻します。決めていなければ点滅しません。前は、`CSI 0 SP q` はいつも点滅させ、RIS と `reset()` はいつも点滅をやめていました。
+- 改行の無い出力のすぐ右にプロンプトが出ているとき、幅を変えると、プロンプトは次の行へ分かれます。シェルがプロンプトを描き直しても、出力は消えません。プロンプトの印を描き直しのたびに送らないシェルでも、前のコマンドの出力は、新しい幅に組み直します。
+- 画面の下に動かない行を残して行が送られたとき（`apt` の進み具合の行など）も、選択は、動いた字と動かない行のそれぞれに付いたままになります。スクロールバックの行を画面に戻したとき（kitty の unscrolling）、動かない行があれば、選択を消します。
+- タブなどで空けた行の右端の空白は、次の行の頭が全角の字でも、コピーと幅の変更で消えません。
+- 右端まで書いたあとのタブは何もせず、次の字は次の行に出ます（xterm と同じ）。
+- 代替画面の列の数を変えると、カーソルと、保存したカーソル（DECSC）の折り返し待ちが解けます。
+- 書き出した画面（`Terminal::serialize()`）は、折り返した行の背景色、scrollback と画面をまたぐ行のつながり、OSC 66 の字のあとの折り返し待ち、代替画面のキーボードのフラグ、末尾が ZWJ の字も、元どおりに戻します。

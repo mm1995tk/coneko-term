@@ -95,7 +95,8 @@ impl Buffer {
             bottom - top + 1
         };
         if feed.left > 0 && feed.real >= limit {
-            if history || (top == 0 && bottom + 1 == self.rows) {
+            if top == 0 {
+                self.record_push(bottom, feed.left);
                 self.trimmed += feed.left as u64;
             }
             feed.left = 0;
@@ -111,7 +112,7 @@ impl Buffer {
         let blank_line = |l: &Line| {
             !l.wrapped
                 && !l.input
-                && !l.prompt
+                && l.prompt.is_none()
                 && !l.sized
                 && l.placements.is_empty()
                 && l.cells.iter().all(|c| *c == blank)
@@ -132,6 +133,7 @@ impl Buffer {
             self.repair_sized_top();
         }
         let k = (room + dropped).min(left);
+        self.record_push(bottom, k);
         self.push_blank_run(k, Self::erase_attrs(pen));
         self.charge_cells(bottom + 1);
         for y in 0..=bottom {

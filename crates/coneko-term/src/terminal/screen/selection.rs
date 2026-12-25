@@ -23,12 +23,13 @@
 //! # ホストが守る決まり
 //!
 //! - 端末に書き込んだあとと、大きさを変えたあとに、[`Selection::sync`] を呼ぶ。行の並びが
-//!   変わっていたら（主画面と代替画面の切り替え、列や行の数の変更、初期状態に戻した）、選択を消す。消した
-//!   選択は、大きさや画面を元に戻しても戻らない。
+//!   変わっていたら（主画面と代替画面の切り替え、列や行の数の変更、初期状態に戻した、スクロールバックの行を
+//!   動かない行の間に戻した）、選択を消す。消した選択は、大きさや画面を元に戻しても戻らない。
 //!
 //! 画面かスクロールバックの上から行が捨てられたときは、何も呼ばなくてよい。位置を
 //! `Screen::scrollback_trimmed` を足した通し番号で覚えているので、範囲を読むときに今の行の
-//! 番号に直り、捨てられた行にかかった分は切り詰められる。
+//! 番号に直り、捨てられた行にかかった分は切り詰められる。スクロール範囲の下に動かない行を残して行が送られた
+//! ときも同じで、動いた字の上の端は字に、動かない行の上の端はその行に付いたままになる。
 use super::{Cell, Line, Screen};
 
 /// 単語の区切りの既定の字（xterm.js 6.0.0 の `wordSeparator` の既定。空白も区切り）。
@@ -92,16 +93,6 @@ enum Class {
     Separator,
 }
 
-/// 折り返した行 `row` の最後のセルが、次の行の頭の全角の字が入りきらなかった余りか。
-/// 大きさを変えたときの組み直しと同じく、字の無い所として扱う。
-fn is_leftover(screen: &Screen, row: usize) -> bool {
-    let l = line(screen, row);
-    l.is_wrapped()
-        && l.cells().last().is_some_and(Cell::is_empty)
-        && row + 1 < total_rows(screen)
-        && line(screen, row + 1).cells()[0].is_wide()
-}
-
 fn classify(cell: &Cell, separators: &str) -> Class {
     match cell.text().chars().next() {
         None | Some(' ') => Class::Space,
@@ -132,7 +123,9 @@ pub fn word_at(screen: &Screen, row: usize, col: usize, separators: &str) -> (Po
     let pos_of = |i: usize| Pos::new(first + i / cols, i % cols);
     let class_at = |i: usize| {
         // 入りきらなかった余りは、次の行の頭の字に合わせる
-        let leftover = i % cols == cols - 1 && is_leftover(screen, first + i / cols);
+        let leftover = i % cols == cols - 1
+            && i + 1 < n
+            && line(screen, first + i / cols).ends_with_leftover();
         classify(cell_at(head(i + usize::from(leftover))), separators)
     };
     let at = head((row - first) * cols + col.min(cols - 1));
@@ -219,7 +212,7 @@ pub fn text(screen: &Screen, start: Pos, end: Pos) -> String {
             while stop > c0 && cells[stop - 1].is_empty() {
                 stop -= 1;
             }
-        } else if stop == cols && stop > c0 && is_leftover(screen, row) {
+        } else if stop == cols && stop > c0 && l.ends_with_leftover() {
             stop -= 1;
         }
         for cell in &cells[c0.min(stop)..stop] {
@@ -307,6 +300,8 @@ struct Held {
     head_end: Stable,
     /// 選び始めたときの行の並びの素性。
     layout: Layout,
+    /// 上の 4 つの通し番号を決めたときの、下に動かない行を残した行送りで押し出した行の数の合計。
+    pushed: u64,
 }
 
 /// 選択の状態。使い方と、ホストが守る決まりは、このモジュールの説明にある。
@@ -347,13 +342,28 @@ impl Selection {
     }
 
     /// 行の並びが、選び始めたときから変わっていたら（主画面と代替画面の切り替え、列や行の
-    /// 数の変更、初期状態に戻した）、選択を消す。端末に書き込んだあとと、大きさを変えたあとに呼ぶ。
+    /// 数の変更、初期状態に戻したなど）、選択を消す。端末に書き込んだあとと、大きさを変えたあとに呼ぶ。
     ///
     /// 同じ大きさへの変更では消さない（行の並びが変わらない）。
     pub fn sync(&mut self, screen: &Screen) {
-        if self.held.is_some_and(|h| h.layout != Layout::of(screen)) {
-            self.held = None;
-        }
+        self.held = self.current(screen);
+    }
+
+    /// 覚えている選択を、今の通し番号に直したもの。行の並びが変わっていたら `None`。
+    fn current(&self, screen: &Screen) -> Option<Held> {
+        let held = self.held.filter(|h| h.layout == Layout::of(screen))?;
+        let follow = |p: Stable| {
+            let row = screen.pushes().follow(held.pushed, p.row)?;
+            Some(Stable { row, ..p })
+        };
+        Some(Held {
+            anchor: follow(held.anchor)?,
+            anchor_end: follow(held.anchor_end)?,
+            head: follow(held.head)?,
+            head_end: follow(held.head_end)?,
+            pushed: screen.pushes().total(),
+            ..held
+        })
     }
 
     /// `at` から選び始める。`kind` が単語か行なら、その単語・行をすぐ選ぶ。
@@ -361,6 +371,7 @@ impl Selection {
     pub fn start(&mut self, screen: &Screen, kind: SelectionKind, at: Pos, side: Option<CellSide>) {
         let p = clamp(screen, at);
         let layout = Layout::of(screen);
+        let pushed = screen.pushes().total();
         self.held = Some(match kind {
             SelectionKind::Cell => {
                 let a = stable(
@@ -378,6 +389,7 @@ impl Selection {
                     head: a,
                     head_end: a,
                     layout,
+                    pushed,
                 }
             }
             SelectionKind::Word | SelectionKind::Line => {
@@ -391,6 +403,7 @@ impl Selection {
                     head: s,
                     head_end: e,
                     layout,
+                    pushed,
                 }
             }
         });
@@ -461,6 +474,7 @@ impl Selection {
             head,
             head_end: head,
             layout: Layout::of(screen),
+            pushed: screen.pushes().total(),
         });
     }
 
@@ -479,6 +493,7 @@ impl Selection {
             head,
             head_end: head,
             layout: Layout::of(screen),
+            pushed: screen.pushes().total(),
         });
     }
 
@@ -492,7 +507,7 @@ impl Selection {
     ///
     /// 行の並びが選び始めたときと違うときも `None`（覚えている位置が別の行を指すため）。
     pub fn range(&self, screen: &Screen) -> Option<SelectionRange> {
-        let held = self.held.filter(|h| h.layout == Layout::of(screen))?;
+        let held = self.current(screen)?;
         let trimmed = screen.scrollback_trimmed();
         let cur = |p: Stable| -> Current { (i128::from(p.row) - i128::from(trimmed), p.col) };
         let (a, c) = (cur(held.anchor), cur(held.head));

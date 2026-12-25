@@ -7,7 +7,7 @@
 //! 書き出すもの:
 //!
 //! - 主画面の scrollback（呼ぶ側が行数を決める）と見えている画面。文字と属性（SGR と DECSCA）、
-//!   折り返した行のつながり。
+//!   折り返した行のつながり（scrollback の最後の行と画面の一番上の行の間も）。
 //! - 代替画面に切り替わっていれば、代替画面の中身。そのとき主画面も（戻ったときのために）書く。
 //! - カーソルの位置（折り返し待ちを含む）と、DECSC で保存したカーソル、スクロール範囲、タブ位置。
 //! - カーソルの形・点滅・表示、字を書くときの属性。
@@ -19,8 +19,8 @@
 //!   書く側と書かれる側のテーマが同じであることを前提にする。
 //!
 //! - シェルが入力を受けている行の印（OSC 133 の `B` と `D` にして書く。`C` は、一度でも出していたときだけ）と、
-//!   プロンプトの始まりの行の印（`A`）。書かれる側がこの印を戻すので、書き直したあとも、コマンドの行は
-//!   出力の行と見分けられ、幅を変えたときの組み直しも同じになる。
+//!   プロンプトの始まりの印（`A`。行の途中から始まるものも、その列に付ける）。書かれる側がこの印を戻すので、
+//!   書き直したあとも、コマンドの行は出力の行と見分けられ、幅を変えたときの組み直しも同じになる。
 //!
 //! - kitty graphics の画像と配置（下の「画像」の節）。
 //!
@@ -124,6 +124,13 @@ impl Terminal {
             }
         }
 
+        if !alt_active && !st.keyboard_flags.alt.entries().is_empty() {
+            // 代替画面のフラグは、主画面へ戻っても残る。
+            out.mode(PrivateMode::AlternateScreenClear, true);
+            out.keyboard_stack(st.keyboard_flags.alt.entries());
+            out.mode(PrivateMode::AlternateScreenClear, false);
+        }
+
         // 主画面。
         out.buffer(primary, max_scrollback, true);
         out.keyboard_stack(st.keyboard_flags.main.entries());
@@ -134,7 +141,6 @@ impl Terminal {
             out.keyboard_stack(st.keyboard_flags.alt.entries());
         }
 
-        out.input_state(st.shell_input.is_taking_input());
         out.colors(st.colours.colors(), st.colours.theme());
 
         // モード。字を書き終えてから立てる（自動折り返しや挿入モードが書き出しを邪魔しない）。
@@ -179,6 +185,7 @@ impl Terminal {
             active.cursor.pending_wrap,
             m.origin,
         );
+        out.input_state(st.shell_input.is_taking_input());
 
         if screen.insert_mode {
             modes::write_mode(&mut out.buf, Mode::Ansi(AnsiMode::Insert), true);
@@ -225,7 +232,7 @@ impl Out {
         }
     }
 
-    /// カーソルのある行に、プロンプトの始まりの印を付けさせる。書かれる側は、入力を受けている間になる。
+    /// カーソルの位置に、プロンプトの始まりの印を付けさせる。書かれる側は、入力を受けている間になる。
     fn prompt_start(&mut self) {
         self.shell_input = true;
         prompt::write_prompt_mark(&mut self.buf, PromptMark::PromptStart);
@@ -247,6 +254,30 @@ impl Out {
 
     fn cha(&mut self, x: usize) {
         cursor::write_motion(&mut self.buf, RestoreMotion::Column(num(x + 1)));
+    }
+
+    /// 書き終えた行 `j` で `f` をする。`absolute` なら行 `j` は画面の `j` 行目で、`f` が自分でそこへ行く。
+    /// そうでなければ、カーソルは最後の行（`last`）にいて、行 `j` はその `last - j` 行上にある。上へ行って `f` をし、
+    /// 戻る。画面の行数 `rows` より上の行には届かないので、何もしない。
+    fn on_row(
+        &mut self,
+        j: usize,
+        last: usize,
+        absolute: bool,
+        rows: usize,
+        f: impl FnOnce(&mut Out),
+    ) {
+        let up = if absolute { 0 } else { last - j };
+        if up >= rows {
+            return;
+        }
+        if up > 0 {
+            cursor::write_motion(&mut self.buf, RestoreMotion::Up(num(up)));
+        }
+        f(self);
+        if up > 0 {
+            cursor::write_motion(&mut self.buf, RestoreMotion::Down(num(up)));
+        }
     }
 
     fn keyboard_stack(&mut self, entries: &[u32]) {
@@ -292,6 +323,11 @@ mod tests {
                 x.is_wrapped(),
                 y.is_wrapped(),
                 "{what}: wrapped of line {i}"
+            );
+            assert_eq!(
+                x.ends_with_leftover(),
+                y.ends_with_leftover(),
+                "{what}: leftover of line {i}"
             );
             assert_eq!(x.is_input(), y.is_input(), "{what}: input of line {i}");
             assert_eq!(x.prompt, y.prompt, "{what}: prompt start of line {i}");
@@ -415,6 +451,11 @@ mod tests {
         assert_eq!(b.keyboard_flags(), 9);
         w(&mut b, "\x1b[<1u");
         assert_eq!(b.keyboard_flags(), 0);
+        // 主画面に戻ったあとも、代替画面のフラグは残っている。
+        w(&mut t, "\x1b[?1049l");
+        let mut b = replay(&t, 5000);
+        w(&mut b, "\x1b[?1049h");
+        assert_eq!(b.keyboard_flags(), 16);
     }
 
     #[test]
@@ -516,6 +557,20 @@ mod tests {
             &b.screen().buffers().main,
             "after resize",
         );
+    }
+
+    /// 改行の無い出力のあとの、行の途中や折り返した続きの行から始まるプロンプトも、始まりの列が戻る。
+    #[test]
+    fn a_prompt_start_after_output_without_a_newline_survives_a_write_back() {
+        for len in [3, COLS - 1, COLS, COLS + 1, COLS * 2] {
+            for prompt in ["\x1b]133;A\x07$ \x1b]133;B\x07", "\r\x1b]133;A\x07$ "] {
+                let mut t = term();
+                w(&mut t, "\x1b]133;C\x07");
+                w(&mut t, &"o".repeat(len));
+                w(&mut t, prompt);
+                replay(&t, 100);
+            }
+        }
     }
 
     #[test]
@@ -658,7 +713,7 @@ mod tests {
         t
     }
 
-    /// 書き出しのバイト列が、書き出しを各機能の書き出し関数へ移す前と同じか。値は移す前のコードで取った。
+    /// 書き出しのバイト列が変わっていないか。
     #[test]
     fn serialized_bytes_are_unchanged() {
         let [wrap_a, wrap_b] = fixed_pending_wrap();
@@ -674,14 +729,13 @@ mod tests {
             fnv(&images.serialize(2)),
             fnv(&images.serialize_with_image_base64_limit(5000, 16)),
         ];
-        // 移す前の値。
         let expected: [u64; 9] = [
             0x8ecd_633e_1f32_e268,
             0xa8e4_2fac_3958_c4b1,
             0xd53b_0b28_3a53_80aa,
             0xc706_60dc_24bc_a19d,
-            0xd518_0402_c79f_8ec9,
-            0xb97d_0c4d_45fd_ebbf,
+            0x9873_f138_65ee_3592,
+            0x161c_beca_3e3a_bad0,
             0xd1e8_b429_18f8_c25a,
             0xacc8_304a_5042_e738,
             0xa1be_f8b5_68a2_f940,

@@ -26,6 +26,7 @@ mod scroll;
 mod sized;
 
 pub(crate) use feed::Feed;
+pub(super) use scroll::Pushes;
 pub(crate) use scroll::Released;
 
 /// 行。
@@ -33,10 +34,14 @@ pub(crate) use scroll::Released;
 pub struct Line {
     pub(crate) cells: Vec<Cell>,
     pub(crate) wrapped: bool,
+    /// 折り返しているとき、最後の列が、次の行の頭の全角の字が入りきらずに空いた余りか（字の列ではない）。
+    /// 折り返したときに決まる。読むのは [`Line::ends_with_leftover`] で。
+    leftover: bool,
     /// シェルが入力を受けている行（OSC 133 の `A`・`B` から `C`・`D` まで、つまりプロンプトと打っている途中のコマンド）。
     pub(crate) input: bool,
-    /// プロンプトの始まり（OSC 133 の `A`）の行。幅が変わったとき、ここから下はシェルが描き直す。
-    pub(crate) prompt: bool,
+    /// プロンプトの始まり（OSC 133 の `A`）の列。幅が変わったとき、ここから下はシェルが描き直す。行末まで
+    /// 書いて折り返しを待っているところで受け取ったら、列の数と同じ。
+    pub(crate) prompt: Option<usize>,
     pub(crate) dirty: bool,
     /// この行に左上のセルがある画像の配置。
     pub(crate) placements: Vec<Placement>,
@@ -49,8 +54,9 @@ impl Line {
         Line {
             cells: vec![Cell::blank(attrs); cols],
             wrapped: false,
+            leftover: false,
             input: false,
-            prompt: false,
+            prompt: None,
             dirty: true,
             placements: Vec::new(),
             sized: false,
@@ -70,6 +76,12 @@ impl Line {
     /// この行が、次の行へ折り返している（次の行に続く）か。
     pub fn is_wrapped(&self) -> bool {
         self.wrapped
+    }
+
+    /// 最後のセルが、次の行の頭の全角の字が入りきらずに空いた余りか。余りは、行をつなげて読むときには無いものと
+    /// する。同じ空のセルでも、プログラムが空けた所（タブなど）は余りではない。
+    pub(crate) fn ends_with_leftover(&self) -> bool {
+        self.wrapped && self.leftover && self.cells.last().is_some_and(Cell::is_empty)
     }
 
     /// シェルが入力を受けている行（プロンプトと、打っている途中のコマンド）か。
@@ -104,6 +116,7 @@ impl Line {
     /// `x` に `blank` を `n` 個入れ、右のセルを押し出す。全角の字の半分は残さない。
     fn insert_blanks(&mut self, x: usize, n: usize, blank: Cell) {
         self.split_wide_at(x);
+        self.leftover = false;
         self.cells[x..].rotate_right(n);
         self.cells[x..x + n].fill(blank);
         self.fix_wide();
@@ -139,6 +152,8 @@ impl Line {
     fn resize(&mut self, cols: usize) {
         self.placements.retain(|p| p.col < cols);
         self.cells.resize(cols, Cell::default());
+        self.leftover = false;
+        self.prompt = self.prompt.map(|x| x.min(cols));
         // 切り詰めて全角の字の右半分だけが消えたら、左半分も消す
         if let Some(last) = self.cells.last_mut() {
             if last.is_wide() {
@@ -186,8 +201,10 @@ pub(crate) struct Buffer {
     /// 列の数が変わったとき、折り返した行を組み直すか（主画面だけ）。
     pub reflow_enabled: bool,
     /// 上から捨てた行の数の合計。行の「通し番号」（位置 + この値）が変わらないので、選択の位置を覚えて
-    /// おくのに使う。スクロールバックを持たない画面では、画面の全体の行送りで上から出た行を数える。
+    /// おくのに使う。スクロールバックを持たない画面では、行送りで画面の上端から出た行を数える。
     pub trimmed: u64,
+    /// 下に動かない行を残した行送りの記録。その行送りでは、動かない行の通し番号が増える。
+    pub pushes: Pushes,
     /// 画像の配置の数の見積もり。足すたびに増やし、数え直すまで減らさないので、本当の数以上。
     placements_bound: usize,
     /// まだ回収していない仕事量（[`crate::support::work`]）。操作が足し、書き込みの繰り返しが取り出す。
@@ -225,6 +242,7 @@ impl Buffer {
             tabs: default_tabs(cols),
             reflow_enabled: true,
             trimmed: 0,
+            pushes: Pushes::default(),
             placements_bound: 0,
             work: 0,
             gaps: VecDeque::new(),
@@ -375,11 +393,16 @@ impl Buffer {
         }
     }
 
-    fn wrap_to_next_line(&mut self, pen: &Attrs) {
+    /// 行末で折り返して、次の行の頭へ動く。`leftover` は、最後の列が、全角の字が入りきらずに空いた余りか。
+    fn wrap_to_next_line(&mut self, pen: &Attrs, leftover: bool) {
         let y = self.cursor.y;
         self.cursor.x = 0;
         if y != self.scroll_bottom {
-            self.line_mut(y).wrapped = true;
+            // 範囲より下にある画面の最後の行では、次の行が無いので、同じ行の頭から書く
+            let wrapped = y + 1 < self.rows;
+            let line = self.line_mut(y);
+            line.wrapped = wrapped;
+            line.leftover = leftover;
             self.index(pen);
             return;
         }
@@ -389,6 +412,7 @@ impl Buffer {
         if self.scroll_top < y || (y == 0 && self.max_scrollback > 0) {
             let i = self.idx(y);
             self.lines[i - 1].wrapped = true;
+            self.lines[i - 1].leftover = leftover;
         }
     }
 
@@ -398,10 +422,10 @@ impl Buffer {
         self.line_mut(y).input = true;
     }
 
-    /// カーソルのある行に、プロンプトの始まりの印をつける。
+    /// カーソルの位置に、プロンプトの始まりの印をつける。
     pub fn mark_prompt_start(&mut self) {
-        let y = self.cursor.y;
-        self.line_mut(y).prompt = true;
+        let CursorPos { x, y, pending_wrap } = self.cursor;
+        self.line_mut(y).prompt = Some(x + usize::from(pending_wrap));
     }
 
     /// 行 `y` の `x0..x1` のセルを消す。背景色は `pen` のものを使う。
@@ -426,7 +450,9 @@ impl Buffer {
         if x0 == 0 && x1 == line.cells.len() {
             line.wrapped = false;
             line.input = false;
-            line.prompt = false;
+            // シェルは、プロンプトの行を消してから描き直す。そのとき `A` を送り直さないシェルもあるので、
+            // 始まりの印は残す（前にあった字は消えたので、行の頭から始まる）
+            line.prompt = line.prompt.map(|_| 0);
             self.unlink_above(y);
         }
     }
@@ -514,7 +540,7 @@ impl Buffer {
             }
             line.wrapped = false;
             line.input = false;
-            line.prompt = false;
+            line.prompt = None;
         }
         self.unlink_above(0);
         self.repair_sized(0, self.rows - 1);
@@ -524,18 +550,24 @@ impl Buffer {
     /// 列を切り詰める（xterm.js と同じ）。
     pub fn resize(&mut self, rows: usize, cols: usize) {
         self.resize_rows(rows);
-        let mut reflowed = false;
         if cols != self.cols {
             self.degrade_sized();
             if self.reflow_enabled {
                 self.reflow(cols);
-                reflowed = true;
             } else {
                 for line in &mut self.lines {
                     line.resize(cols);
                 }
                 self.for_each_gap_line(|line| line.resize(cols));
                 self.cols = cols;
+                // 折り返し待ちは解く。広げたときは、右端だった字の右から続ける（xterm.js と同じ）
+                let release = |x: &mut usize, pending: &mut bool| {
+                    *x += usize::from(std::mem::take(pending));
+                };
+                release(&mut self.cursor.x, &mut self.cursor.pending_wrap);
+                if let Some(s) = &mut self.saved {
+                    release(&mut s.x, &mut s.pending_wrap);
+                }
             }
             // 広げた分には既定のタブ位置を足す
             let old = self.tabs.len();
@@ -550,9 +582,6 @@ impl Buffer {
         self.scroll_bottom = rows - 1;
         self.cursor.y = self.cursor.y.min(rows - 1);
         self.cursor.x = self.cursor.x.min(cols - 1);
-        if !reflowed {
-            self.cursor.pending_wrap = false;
-        }
         if let Some(s) = &mut self.saved {
             s.y = s.y.min(rows - 1);
             s.x = s.x.min(cols - 1);
@@ -571,6 +600,9 @@ impl Buffer {
             let drop_bottom = remove.min(below);
             for _ in 0..drop_bottom {
                 self.lines.pop_back();
+            }
+            if let Some(last) = self.lines.back_mut().filter(|_| drop_bottom > 0) {
+                last.wrapped = false;
             }
             let shifted = remove - drop_bottom;
             self.cursor.y -= shifted;

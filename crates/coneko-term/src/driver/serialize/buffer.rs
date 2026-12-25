@@ -2,30 +2,39 @@
 //! （折り返し待ちを含む）を書く。
 
 use super::{num, Out};
-use crate::protocols::display::editing::{cursor, erase, lines, tab};
+use crate::protocols::display::editing::{cursor, lines, tab};
 use crate::terminal::screen::{Attrs, Content};
 use crate::terminal::screen::{Buffer, Line};
 
 impl Out {
     /// 1 枚分の画面を書く。`scrollback` が真なら、新しいほうから `max_scrollback` 行の scrollback も。
     pub(super) fn buffer(&mut self, buf: &Buffer, max_scrollback: usize, scrollback: bool) {
-        let (rows, cols) = (buf.rows, buf.cols);
+        let rows = buf.rows;
+        // scrollback の最後の行から、画面の一番上の行へ折り返しているか。
+        let mut joined = false;
         if scrollback {
             let total = buf.scrollback_len();
             let n = total.min(max_scrollback);
             if n > 0 {
                 let lines: Vec<&Line> = buf.all_lines().skip(total - n).take(n).collect();
-                self.rows(&lines, cols, rows, false);
+                self.rows(&lines, rows, false, false);
+                // 最後の行が画面の一番上の行へ折り返しているときは、空の行へ折り返しておく（中身はあとで書く）。
+                joined = lines[n - 1].is_wrapped();
+                if joined {
+                    self.wrap_out_of(lines[n - 1], buf.line(0));
+                    // カーソルは折り返した先（最後の行の 1 行下）にいる。折り返したことで変わったセルを書き直す
+                    self.touch_up(&lines, n - 1, n, false, rows);
+                }
                 // 書いた行を、画面の外（scrollback）へ押し出す。
                 self.set_pen(Attrs::default());
                 self.cup(0, rows - 1);
-                for _ in 0..n.min(rows) {
+                for _ in 0..n.min(rows - usize::from(joined)) {
                     lines::write_line_feed(&mut self.buf);
                 }
             }
         }
         let lines: Vec<&Line> = (0..rows).map(|y| buf.line(y)).collect();
-        self.rows(&lines, cols, rows, true);
+        self.rows(&lines, rows, true, joined);
         self.set_pen(Attrs::default());
 
         // タブ位置が初めのままでなければ、置き直す。
@@ -78,22 +87,19 @@ impl Out {
         if !pending {
             return;
         }
-        let cells = buf.line(y).cells();
-        let Some(cell) = cells.get(x) else { return };
-        let (at, cell) = match cell.content {
-            Content::WideTail if x > 0 => (x - 1, &cells[x - 1]),
-            _ => (x, cell),
-        };
-        if matches!(cell.content, Content::Char(_) | Content::Cluster(_)) {
-            self.cup(at, row);
-            self.set_pen(cell.attrs);
-            self.text(cell);
-        } else if cell.content == Content::Empty {
-            // 空のセルは字を書けない。空白を書いてから ECH で消す（ECH は折り返し待ちを動かさない）。
-            self.set_pen(cell.attrs);
-            self.buf.push(b' ');
-            erase::write_erase_characters(&mut self.buf, 1);
+        let line = buf.line(y);
+        if let Content::Sized { block, dy, .. } = &line.cells()[x].content {
+            // 書き直すと行が変わる字（四角の下の行）と、範囲の下端に収まらず範囲を送ってしまう字は、書き直さない
+            let bottom = if (buf.scroll_top..=buf.scroll_bottom).contains(&y) {
+                buf.scroll_bottom
+            } else {
+                buf.rows - 1
+            };
+            if *dy > 0 || y + usize::from(block.scale) > bottom + 1 {
+                return;
+            }
         }
+        self.rewrite_edge(line, true, |out, x| out.cup(x, row));
     }
 }
 
@@ -176,6 +182,21 @@ mod tests {
             &b.screen().buffers().main,
             "after next char",
         );
+    }
+
+    /// 右端が OSC 66 の字でも、折り返し待ちのカーソルと、保存した折り返し待ちのカーソルが戻る。
+    #[test]
+    fn cursor_waiting_to_wrap_after_sized_text() {
+        for sized in ["w=2;xy", "s=2:w=1;x"] {
+            for save in ["", "\x1b7\x1b[H"] {
+                let mut t = term();
+                w(
+                    &mut t,
+                    &format!("{}\x1b]66;{sized}\x07{save}", "a".repeat(COLS - 2)),
+                );
+                replay(&t, 5000);
+            }
+        }
     }
 
     #[test]

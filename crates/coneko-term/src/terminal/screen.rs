@@ -31,13 +31,15 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::support::work;
 pub(crate) use area::{Area, Extent};
+use buffer::Pushes;
 pub(crate) use buffer::{Buffer, Feed, Released};
 pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
 pub use cell::{
     Align, AttrFlags, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle,
 };
-// 字の大きさ（OSC 66）の `s` の最大。プロトコルの OSC 66 の読み取りも使う
-pub(crate) use cell::MAX_SCALE;
+// 1 つのセルに入る字の数の上限は、画面の書き出しも使う。字の大きさ（OSC 66）の `s` の最大は、プロトコルの OSC 66 の
+// 読み取りも使う
+pub(crate) use cell::{MAX_CLUSTER_CHARS, MAX_SCALE};
 pub(crate) use erase::Erase;
 pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, MAX_EXTRA_CURSORS};
 pub(crate) use motion::Motion;
@@ -257,11 +259,17 @@ impl Screen {
     }
 
     /// 上から捨てた行の数の合計。スクロールバックがあれば、その上から捨てた行。代替画面のように
-    /// 無ければ、画面の全体の行送りで上から出た行。
-    /// 行の位置にこの値を足した「通し番号」は、スクロールで行が捨てられても変わらない。
+    /// 無ければ、行送りで画面の上端から出た行。
+    /// 行の位置にこの値を足した「通し番号」は、スクロールで行が捨てられても変わらない（スクロール範囲の下に
+    /// 残った動かない行だけは、押し出した行の数だけ増える）。
     /// 大きさを変えて組み直したときは、通し番号は引き継がれない。
     pub fn scrollback_trimmed(&self) -> u64 {
         self.buf().trimmed
+    }
+
+    /// 下に動かない行を残した行送りの記録（[`selection::Selection`] が、覚えた通し番号を直すのに使う）。
+    fn pushes(&self) -> &Pushes {
+        &self.buf().pushes
     }
 
     /// スクロールバックの `i` 行目。0 が一番古い行。
@@ -325,7 +333,7 @@ impl Screen {
         self.buf_mut().mark_input();
     }
 
-    /// カーソルのある行に、プロンプトの始まり（OSC 133 の `A`）の印をつける。
+    /// カーソルの位置に、プロンプトの始まり（OSC 133 の `A`）の印をつける。
     pub fn mark_prompt_start(&mut self) {
         self.buf_mut().mark_prompt_start();
     }
@@ -724,7 +732,8 @@ impl Screen {
         b.tabs.fill(false);
     }
 
-    /// 次のタブ位置へ（HT）。無ければ右端。
+    /// 次のタブ位置へ（HT）。無ければ右端。折り返し待ちなら、もう右端にいるので動かず、折り返し待ちのまま
+    /// （xterm と同じ）。
     pub fn tab(&mut self) {
         let b = self.buf_mut();
         let x = (b.cursor.x + 1..b.cols)
@@ -732,7 +741,6 @@ impl Screen {
             .unwrap_or(b.cols - 1);
         b.charge_cells(x - b.cursor.x);
         b.cursor.x = x;
-        b.cursor.pending_wrap = false;
     }
 
     /// 前のタブ位置へ（CBT）。無ければ左端。

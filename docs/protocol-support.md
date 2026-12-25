@@ -145,7 +145,7 @@ A malformed `id` makes the whole report ignored, so that it cannot overwrite the
 
 When the number of columns changes while the cursor is on a prompt or input line (see `RowView.input`), the rows from the start of the prompt (OSC 133 `A`) down are not reflowed but kept as they are (each row is cut or padded to the new width, and the number of rows does not change, so the old contents stay visible until the shell repaints), and the cursor keeps its row counted from the start of the prompt, so that the shell redraws the prompt (shells repaint it on SIGWINCH, moving up by a row count that was decided before the reflow).
 
-Rows above it are reflowed as before. A shell that sends no OSC 133, or sends `A` but never `C` (so the output cannot be told from the prompt), is reflowed as before; the first prompt, before the shell has sent a `C`, is also reflowed.
+Rows above it are reflowed as before. When the prompt follows output that did not end with a newline on the same row, the row is split there and only the output is reflowed. A shell that sends no OSC 133, or sends `A` but never `C` (so the output cannot be told from the prompt), is reflowed as before; the first prompt, before the shell has sent a `C`, is also reflowed.
 
 ## Other kitty extensions
 
