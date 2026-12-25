@@ -351,32 +351,47 @@ impl Finishing {
         }
     }
 
-    /// 組み立ての残りを 1 歩進める: 1 つにまとめる塊 1 つ、別名の先を探す、名前 1 つを調べる、写す
-    /// [`COPY_STEP`] バイトのどれか 1 つ。使った仕事量と、終わったら結果（[`Finishing::into_output`] に渡す）を返す。
+    /// 組み立ての残りを 1 歩進める: 1 つにまとめる塊 1 つ、写す [`COPY_STEP`] バイト、別名の先を探す、名前 1 つを
+    /// 調べる、のどれか 1 つ。使った仕事量と、終わったら結果（[`Finishing::into_output`] に渡す）を返す。
     pub(crate) fn step(&mut self) -> (usize, Option<Result<(), ClipboardWriteError>>) {
-        // 1. 分けて溜めたデータを 1 つにまとめる
-        if let Some((_, joining)) = self.joins.last_mut() {
-            let n = joining.step();
-            if joining.is_done() {
-                let (i, joining) = self.joins.pop().expect("join");
-                self.write.items[i].data = joining.finish();
-            }
-            return (work::cells(n), None);
+        if let Some(work) = self.join_step() {
+            return (work, None);
         }
-        // 2. 別名の先のデータを、新しい名前の項目（いつも最後の項目）へ写す
-        if let Some(src) = self.copy {
-            let last = self.write.items.len() - 1;
-            let (before, last) = self.write.items.split_at_mut(last);
-            let (from, to) = (&before[src].data, &mut last[0].data);
-            let end = (to.len() + COPY_STEP).min(from.len());
-            let n = end - to.len();
-            to.extend_from_slice(&from[to.len()..end]);
-            if end == from.len() {
-                self.copy = None;
-            }
-            return (work::cells(n), None);
+        if let Some(work) = self.copy_step() {
+            return (work, None);
         }
-        // 3. 別名を、名前 1 つずつ広げる（別名の順、名前の順）
+        self.alias_step()
+    }
+
+    /// 分けて溜めたデータを 1 つにまとめる（塊 1 つ）。まとめるものが無ければ `None`。
+    fn join_step(&mut self) -> Option<usize> {
+        let (_, joining) = self.joins.last_mut()?;
+        let n = joining.step();
+        if joining.is_done() {
+            let (i, joining) = self.joins.pop().expect("join");
+            self.write.items[i].data = joining.finish();
+        }
+        Some(work::cells(n))
+    }
+
+    /// 別名の先のデータを、新しい名前の項目（いつも最後の項目）へ写す（[`COPY_STEP`] バイトまで）。写すものが
+    /// 無ければ `None`。
+    fn copy_step(&mut self) -> Option<usize> {
+        let src = self.copy?;
+        let last = self.write.items.len() - 1;
+        let (before, last) = self.write.items.split_at_mut(last);
+        let (from, to) = (&before[src].data, &mut last[0].data);
+        let end = (to.len() + COPY_STEP).min(from.len());
+        let n = end - to.len();
+        to.extend_from_slice(&from[to.len()..end]);
+        if end == from.len() {
+            self.copy = None;
+        }
+        Some(work::cells(n))
+    }
+
+    /// 別名を、名前 1 つずつ広げる（別名の順、名前の順）。別名が尽きたら、結果を返す。
+    fn alias_step(&mut self) -> (usize, Option<Result<(), ClipboardWriteError>>) {
         let Some((target, names)) = self.aliases.get(self.alias) else {
             return (1, Some(Ok(())));
         };
