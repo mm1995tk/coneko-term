@@ -4,6 +4,7 @@ import { before, test } from "node:test";
 import { createTerminal, init, type Terminal } from "../dist/index.js";
 import { renderSource, stateOf } from "../dist/terminal.js";
 import { bindPointer } from "../dist/terminal/mouse.js";
+import { bindCopy } from "../dist/terminal/selection.js";
 
 /** 描画が読むもの（内部。`open` が描画に渡すのと同じ）。 */
 const source = (t: Terminal) => renderSource(stateOf(t));
@@ -750,6 +751,33 @@ test("selection: copySelection puts the text in the clipboard data", async () =>
   assert.equal(t.copySelection(data), true);
   assert.deepEqual(got, [["text/plain", "copy"]]);
   t.dispose();
+});
+
+test("selection: the copy event is taken only while the focus is inside the terminal, in a shadow root too", () => {
+  let onCopy = (_: object) => {};
+  // Shadow DOM の中では、文書の activeElement は外側の要素になる
+  const doc = {
+    activeElement: {},
+    addEventListener: (_: string, f: typeof onCopy) => (onCopy = f),
+  };
+  const textarea = {};
+  const root = { activeElement: textarea as object | null };
+  const el = {
+    ownerDocument: doc,
+    getRootNode: () => root,
+    contains: (n: unknown) => n === textarea,
+  };
+  let copies = 0;
+  bindCopy(el as unknown as HTMLElement, () => ++copies > 0);
+  let prevented = 0;
+  const event = { clipboardData: {}, preventDefault: () => prevented++ };
+  onCopy(event);
+  assert.deepEqual([copies, prevented], [1, 1]);
+  for (const other of [{}, null]) {
+    root.activeElement = other;
+    onCopy(event);
+  }
+  assert.deepEqual([copies, prevented], [1, 1]);
 });
 
 test("selection: selectionSpan gives the columns to paint on each visible row", async () => {

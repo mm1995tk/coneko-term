@@ -336,4 +336,5 @@ The rest are fixes. Your code needs no change:
 - An OSC 99 notification is shown when its last chunk is the icon.
 - `term.write()` copies a Node `Buffer` too.
 - An image sent again with the same ID keeps the earlier picture on the screen until the new one is decoded. An image that is sent again and again no longer blinks.
+- Copying the selection works in a terminal opened inside a shadow root. The macOS input source indicator (あ / A) follows such a terminal when it moves, too.
 - Answers given inside a listener, and the default answers when there is no listener, reach `onData` before the replies to what follows in the same `term.write()`, such as DA1. Programs that pair a query with DA1 to detect OSC 99 now get it right.

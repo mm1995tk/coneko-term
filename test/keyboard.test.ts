@@ -1301,12 +1301,16 @@ test("変換中の nudge は、textarea の値も選択範囲も触らない", a
 test("フォーカスの無い textarea では、nudge は値も選択範囲も触らない（フォーカスがあれば動かす）", async () => {
   const h = await makeHandler();
   h.textarea.value = "ab";
-  const doc = { activeElement: null as unknown };
-  Object.defineProperty(h.textarea, "ownerDocument", { value: doc });
+  // Shadow DOM の中では、文書の activeElement は外側の要素になる。根のものを見る
+  const root = { activeElement: null as unknown };
+  Object.defineProperties(h.textarea, {
+    ownerDocument: { value: { activeElement: {} } },
+    getRootNode: { value: () => root },
+  });
   const log = recordTextarea(h.textarea);
   nudgeTextarea(h.composition);
   assert.deepEqual(log, []);
-  doc.activeElement = h.textarea;
+  root.activeElement = h.textarea;
   nudgeTextarea(h.composition);
   assert.deepEqual(log, ['value="ab "', "select=3,3", 'value="ab"', "select=2,2"]);
 });

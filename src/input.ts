@@ -28,8 +28,11 @@ interface TextareaLike {
   readonly style: StyleLike;
   /** あれば、`nudge` で選択範囲を動かすのに使う（値の終わりの後ろへ動かし、値の終わりへ戻す）。 */
   setSelectionRange?(start: number, end: number): void;
-  /** あれば、`textarea` にフォーカスがあるかを見るのに使う（無ければ、あるとみなす）。 */
-  readonly ownerDocument?: { readonly activeElement: unknown } | null;
+  /**
+   * あれば、`textarea` にフォーカスがあるかを、根（文書か Shadow DOM の根）の `activeElement` で見るのに使う
+   * （無ければ、あるとみなす）。文書の `activeElement` は、Shadow DOM の中では外側の要素になる。
+   */
+  getRootNode?(): object;
 }
 
 /** 変換中の字を見せる要素のうち、ここで使う部分。 */
@@ -209,7 +212,8 @@ export function nudgeTextarea(c: Composition): void {
   if (c.composing) return;
   const ta = c.textarea;
   if (!ta.setSelectionRange) return;
-  if (ta.ownerDocument && ta.ownerDocument.activeElement !== ta) return;
+  const root: { activeElement?: unknown } | undefined = ta.getRootNode?.();
+  if (root && root.activeElement !== ta) return;
   const v = ta.value;
   ta.value = v + " ";
   ta.setSelectionRange(v.length + 1, v.length + 1);
