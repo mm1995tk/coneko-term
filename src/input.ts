@@ -72,10 +72,8 @@ export interface Composition {
   sending: boolean;
   /** 変換中の字の、`textarea` の値の中の位置。 */
   readonly position: { start: number; end: number };
-  /** 変換中に keydown で先に送った字（確定のときに二重に送らない）。 */
-  dataAlreadySent: string;
-  /** 変換の字ではない字を、`textarea` の変化から読むのを待っている数。 */
-  unread: number;
+  /** `textarea` の値が変わるのを待っている読み取り（`readLater`）。古い順。 */
+  readonly unread: (() => void)[];
   /** dead key を押して、組み合わせる字を待っているか。変換として確定したら下ろす。 */
   unprocessedDeadKey: boolean;
 }
@@ -99,18 +97,38 @@ export function createComposition(
     composing: false,
     sending: false,
     position: { start: 0, end: 0 },
-    dataAlreadySent: "",
-    unread: 0,
+    unread: [],
     unprocessedDeadKey: false,
   };
 }
 
+/**
+ * `textarea` の値が変わるのを待って `read` を呼ぶ。待っている間は `textarea` の値を消さないこと
+ * （`forgetCommitted` を使う）。
+ */
+function readLater(c: Composition, read: () => void): void {
+  c.unread.push(read);
+  c.schedule(() => {
+    const i = c.unread.indexOf(read);
+    if (i < 0) return; // `readNow` で済んでいる
+    c.unread.splice(i, 1);
+    read();
+  });
+}
+
+/** 待っている読み取りを、古い順に今する。値がもう変わっているとき（次のキーが来たときなど）に呼ぶ。 */
+export function readNow(c: Composition): void {
+  for (let read = c.unread.shift(); read; read = c.unread.shift()) read();
+}
+
 /** `compositionstart`。 */
 export function compositionStart(c: Composition): void {
+  // 変換の前に打った字を先に送る。確定した字の読み取りは、次の変換が始まっても続けて待てる
+  if (!c.sending) readNow(c);
   c.composing = true;
   c.position.start = c.textarea.value.length;
+  c.position.end = c.position.start;
   c.view.textContent = "";
-  c.dataAlreadySent = "";
   c.view.show();
 }
 
@@ -143,9 +161,10 @@ function compositionKeyDown(
     if (ev.keyCode === 16 || ev.keyCode === 17 || ev.keyCode === 18) {
       return false;
     }
-    // Enter などで、コマンドが走る前に確定した字を送る
-    finalizeComposition(c, false);
   }
+  // Enter などで、コマンドが走る前に、ここまでに打った字と変換の字を送る
+  readNow(c);
+  if (c.composing) finalizeComposition(c, false);
   if (ev.keyCode === 229) {
     // 変換の字ではない字（数字や記号）が、IME が有効なまま打たれた
     handleAnyTextareaChanges(c);
@@ -159,23 +178,23 @@ function finalizeComposition(c: Composition, waitForPropagation: boolean): void 
   c.composing = false;
   c.unprocessedDeadKey = false;
   if (!waitForPropagation) {
-    c.sending = false;
     const input = c.textarea.value.substring(c.position.start, c.position.end);
+    // このあとに来る `compositionend` で、同じ字を二重に送らない
+    c.position.start = c.position.end;
     c.send(input);
     return;
   }
+  // 前に確定した字の読み取りがまだなら、それがここまでを一緒に読む
+  if (c.sending) return;
   // 多くのブラウザーで、composition のイベントは `textarea` の値が変わる前に来る。
   // `compositionend` の `data` はあてにならないので、一度待って値を読む
-  const current = { ...c.position };
+  const { start } = c.position;
   c.sending = true;
-  c.schedule(() => {
-    if (!c.sending) return;
+  readLater(c, () => {
     c.sending = false;
-    // keydown で先に送った分を引く（二重に打たれるのを防ぐ）
-    current.start += c.dataAlreadySent.length;
     const input = c.composing
-      ? c.textarea.value.substring(current.start, c.position.start)
-      : c.textarea.value.substring(current.start);
+      ? c.textarea.value.substring(start, c.position.start)
+      : c.textarea.value.substring(start);
     if (input.length > 0) c.send(input);
   });
 }
@@ -183,21 +202,32 @@ function finalizeComposition(c: Composition, waitForPropagation: boolean): void 
 /**
  * 送り終えて `textarea` に残っている字を消す。Cmd を押したキーの既定の動き（Cmd+← や Cmd+A）は、残った字の
  * 中でカーソルや選択範囲を動かす。そのまま変換すると、確定した字が終わりに足されず、違う字を送ってしまう。
+ * 変換中の字と、まだ読んでいない字があれば、何もしない（消すと、変換が取り消されたり、字を送れなくなったりする）。
  */
-function forgetCommitted(c: Composition): void {
-  if (!c.composing && !c.sending && c.unread === 0) c.textarea.value = "";
+export function forgetCommitted(c: Composition): void {
+  if (!c.composing && c.unread.length === 0) c.textarea.value = "";
+}
+
+/**
+ * `textarea` がフォーカスを失った。打ち終えた字を送ってから、`textarea` の字を消して `left` を呼ぶ（フォーカスを
+ * 失ったことの報告を、字のあとに送る）。変換中の字は、`blur` の前に確定するブラウザーと、すぐ後に確定する
+ * ブラウザーがあるので、どちらも値が変わるのを待つ。それでも変換が続いていれば、確定したときに送る。
+ */
+export function leaveComposition(c: Composition, left: () => void): void {
+  const leave = () => {
+    readNow(c);
+    forgetCommitted(c);
+    left();
+  };
+  if (c.composing || c.unread.length > 0) readLater(c, leave);
+  else leave();
 }
 
 function handleAnyTextareaChanges(c: Composition): void {
   const oldValue = c.textarea.value;
-  c.unread++;
-  c.schedule(() => {
-    c.unread--;
-    if (c.composing) return;
+  readLater(c, () => {
     const newValue = c.textarea.value;
-    const diff = newValue.replace(oldValue, "");
-    c.dataAlreadySent = diff;
-    if (newValue.length > oldValue.length) c.send(diff);
+    if (newValue.length > oldValue.length) c.send(newValue.replace(oldValue, ""));
     else if (newValue.length < oldValue.length) c.send("\x7f");
     else if (newValue !== oldValue) c.send(newValue);
   });

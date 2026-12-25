@@ -17,6 +17,7 @@ import {
   createKeyHandler,
   detectMacDesktop,
   detectPlatform,
+  forgetCommitted,
   nudgeTextarea,
   placeCompositionElements,
   type Composition,
@@ -1402,7 +1403,7 @@ function paste(s: TerminalState, text: string): void {
     if (s.disposed) return;
     flush(s);
   }
-  if (s.textarea) s.textarea.value = "";
+  if (s.composition) forgetCommitted(s.composition);
 }
 
 function programStatus(s: TerminalState): ProgramStatus[] {
@@ -1676,7 +1677,9 @@ function setupInput(s: TerminalState, doc: Document, el: HTMLElement): void {
         flush(s);
       },
       paste: (text) => paste(s, text),
-      setFocused: (focused) => setFocused(s, focused),
+      setFocused: (focused) => {
+        if (!s.disposed) setFocused(s, focused);
+      },
     }),
   );
 }

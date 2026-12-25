@@ -8,6 +8,8 @@ import {
   keyInput,
   keyPress,
   keyUp,
+  leaveComposition,
+  readNow,
   resetKeys,
   type Composition,
   type CompositionViewLike,
@@ -114,12 +116,13 @@ export function bindTextarea(
   on<ClipboardEvent>(el, "paste", onPaste);
   on<FocusEvent>(textarea, "focus", () => {
     host.checkMove();
+    // フォーカスを失ったことの報告がまだなら、先に済ませる
+    readNow(composition);
     host.setFocused(true);
   });
   on<FocusEvent>(textarea, "blur", () => {
     resetKeys(keys);
-    textarea.value = "";
-    host.setFocused(false);
+    leaveComposition(composition, () => host.setFocused(false));
   });
   // 欄を押したら、フォーカスは `textarea` へ（押した先に動かさない）。マウスの報告や選択は #10
   on<MouseEvent>(el, "mousedown", (e) => {
