@@ -241,11 +241,11 @@ impl DragSource {
         payload: Payload<'_>,
         ended: bool,
     ) -> Output {
-        let id = offering.id();
+        let id = meta.reply_id(offering.id());
         match meta.event_type() {
-            Some(EventType::Offer) => self.offer(offering, meta, payload.text()),
+            Some(EventType::Offer) => self.offer(offering, id, meta, payload.text()),
             Some(EventType::PresentData) => self.present(id, meta, payload, ended),
-            Some(EventType::DragImage) => self.drag_command(offering, meta),
+            Some(EventType::DragImage) => self.drag_command(offering, id, meta),
             Some(EventType::OfferEvent) => self.drag_data(id, meta, payload, ended),
             Some(EventType::OfferError) => self.drag_error_from_client(id, meta, payload.text()),
             Some(EventType::RemoteData) => self.drag_entry(id, meta, payload, ended),
@@ -270,14 +270,18 @@ impl DragSource {
         .then_some(DndEvent::DragCanceled)
     }
 
-    fn offer(&mut self, offering: &mut DragOffering, meta: &Meta, payload: &[u8]) -> Output {
-        offering.note_id(meta.id);
-        let id = offering.id();
+    fn offer(
+        &mut self,
+        offering: &mut DragOffering,
+        id: u32,
+        meta: &Meta,
+        payload: &[u8],
+    ) -> Output {
         match meta.offer_switch() {
             Some(OfferSwitch::Enable) => {
                 *self = DragSource::default();
                 let machine_id = parse_machine_id(payload);
-                offering.enable(machine_id.clone());
+                offering.enable(machine_id.clone(), meta.id);
                 return Output::event(DndEvent::DragEnabled { machine_id });
             }
             Some(OfferSwitch::Disable) => {
@@ -287,6 +291,7 @@ impl DragSource {
             }
             None => {}
         }
+        offering.note_id(meta.id);
         // 申し出。身振りの知らせ（`drag_gesture`）のあとの 1 回だけ受ける。
         if !offering.enabled()
             || !std::mem::take(&mut self.gesture)
@@ -366,8 +371,7 @@ impl DragSource {
         }
     }
 
-    fn drag_command(&mut self, offering: &DragOffering, meta: &Meta) -> Output {
-        let id = offering.id();
+    fn drag_command(&mut self, offering: &DragOffering, id: u32, meta: &Meta) -> Output {
         let idx = meta.x.unwrap_or(0);
         match &mut self.drag {
             Drag::Building(b) if meta.starts_drag() => {

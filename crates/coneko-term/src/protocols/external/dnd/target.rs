@@ -69,9 +69,9 @@ fn announced(mimes: &[String]) -> impl Iterator<Item = (u32, String)> + '_ {
 
 /// `t=a`: 受け付けを始める（機械の ID だけを渡すパケットなら、それを覚えるだけ）。やり取りの途中には触らない。
 fn accept(acceptance: &mut DropAcceptance, meta: &Meta, payload: &[u8]) -> Output {
-    acceptance.note_id(meta.id);
     if meta.is_machine_id() {
         // 機械の ID だけを渡すパケット。
+        acceptance.note_id(meta.id);
         if let Some(id) = parse_machine_id(payload) {
             acceptance.set_machine_id(id);
         }
@@ -80,33 +80,18 @@ fn accept(acceptance: &mut DropAcceptance, meta: &Meta, payload: &[u8]) -> Outpu
     let Ok(mimes) = parse_mimes(payload) else {
         return Output::default();
     };
-    acceptance.accept(mimes.clone());
+    acceptance.accept(mimes.clone(), meta.id);
     Output::event(DndEvent::DropEnabled { mimes })
 }
 
 /// 受ける側の `t=R`。
-fn drop_error(
-    acceptance: &DropAcceptance,
-    keys: RequestKeys,
-    e: DndError,
-    description: &str,
-) -> Outgoing<'static> {
-    send::drop_error(
-        keys,
-        acceptance.id(),
-        e,
-        clean_text(description, MAX_DESCRIPTION),
-    )
+fn drop_error(id: u32, keys: RequestKeys, e: DndError, description: &str) -> Outgoing<'static> {
+    send::drop_error(keys, id, e, clean_text(description, MAX_DESCRIPTION))
 }
 
 /// 組めなかった頼みを、届いたキーを付けて断る。
-fn reject_request(acceptance: &DropAcceptance, rejected: RejectedRequest) -> Outgoing<'static> {
-    drop_error(
-        acceptance,
-        RequestKeys::Rejected(rejected),
-        DndError::Enoent,
-        "",
-    )
+fn reject_request(id: u32, rejected: RejectedRequest) -> Outgoing<'static> {
+    drop_error(id, RequestKeys::Rejected(rejected), DndError::Enoent, "")
 }
 
 impl DropTarget {
@@ -183,7 +168,7 @@ impl DropTarget {
     fn drop_finish(&mut self, acceptance: &DropAcceptance, meta: &Meta) -> Output {
         if self.phase != Phase::Dropped {
             return Output::reply(drop_error(
-                acceptance,
+                meta.reply_id(acceptance.id()),
                 RequestKeys::None,
                 DndError::Eperm,
                 "",
@@ -256,15 +241,16 @@ impl DropTarget {
     }
 
     fn drop_request(&mut self, acceptance: &DropAcceptance, meta: &Meta) -> Output {
+        let id = meta.reply_id(acceptance.id());
         let kind = match DropRequestKind::from_meta(meta) {
             // 終わり: `t=r:o=operation`。
             None => return self.drop_finish(acceptance, meta),
             Some(Ok(kind)) => kind,
-            Some(Err(rejected)) => return Output::reply(reject_request(acceptance, rejected)),
+            Some(Err(rejected)) => return Output::reply(reject_request(id, rejected)),
         };
         let keys = RequestKeys::Request(kind);
         if let Err(e) = self.check_request(acceptance.accepting(), &kind) {
-            return Output::reply(drop_error(acceptance, keys, e, ""));
+            return Output::reply(drop_error(id, keys, e, ""));
         }
         let req = DropRequest {
             drop: self.drop,
@@ -275,7 +261,7 @@ impl DropTarget {
         }
         if self.pending.len() >= MAX_PENDING {
             // 頼みが多すぎる: 断ってドロップを終わらせる（仕様）。
-            let reply = drop_error(acceptance, keys, DndError::Emfile, "");
+            let reply = drop_error(id, keys, DndError::Emfile, "");
             self.clear();
             return Output::reply(reply).with_event(DndEvent::DropFinished { operation: None });
         }
@@ -406,7 +392,7 @@ impl DropTarget {
     ) -> Option<Outgoing<'static>> {
         let keys = self.take_pending(req)?;
         Some(drop_error(
-            acceptance,
+            acceptance.id(),
             RequestKeys::Request(keys),
             e,
             description,

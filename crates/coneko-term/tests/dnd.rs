@@ -182,6 +182,22 @@ fn multiplexer_id_is_echoed() {
     out(&mut t);
     send(&mut t, "t=r:x=5", "");
     assert_eq!(out(&mut t), "\x1b]72;t=R:x=5:i=42;ENOENT\x1b\\");
+    // 受け付けをやめたら忘れる。やめた後のパケットへの返事には、そのパケットの `i` を入れる。
+    send(&mut t, "t=A:i=42", "");
+    send(&mut t, "t=r:x=1:i=42", "");
+    send(&mut t, "t=r:x=1", "");
+    assert_eq!(
+        out(&mut t),
+        "\x1b]72;t=R:x=1:i=42;EPERM\x1b\\\x1b]72;t=R:x=1;EPERM\x1b\\"
+    );
+    // 受け付けのパケットに `i` が無ければ、前のものを使わない。機械の ID だけのパケットでは変わらない。
+    send(&mut t, "t=a:i=42", "");
+    send(&mut t, "t=a:x=1", "1:machine");
+    t.drop_move(loc(0, 0), &s(&[]), BOTH);
+    assert!(out(&mut t).ends_with(":i=42\x1b\\"));
+    send(&mut t, "t=a", "");
+    t.drop_move(loc(0, 0), &s(&[]), BOTH);
+    assert_eq!(out(&mut t), "\x1b]72;t=m:x=0:y=0:X=3:Y=5:o=3\x1b\\");
 }
 
 // `i` の往復を、PTY からの返事と公開メソッドの出力の両方で、始める側について確かめる。
@@ -193,6 +209,18 @@ fn multiplexer_id_is_echoed_on_the_drag_side() {
     assert_eq!(out(&mut t), "\x1b]72;t=o:x=0:y=0:X=3:Y=5:i=9\x1b\\");
     send(&mut t, "t=P:x=-1", "");
     assert_eq!(out(&mut t), "\x1b]72;t=E:i=9;EPERM\x1b\\");
+    // 続く申し出に `i` が無くても変わらない。次の有効化に `i` が無ければ、前のものを使わない。
+    send(&mut t, "t=o:o=1", "text/plain");
+    assert_eq!(out(&mut t), "");
+    send(&mut t, "t=P:x=-1", "");
+    t.drag_started();
+    assert_eq!(out(&mut t), "\x1b]72;t=E:i=9;OK\x1b\\");
+    for start in ["t=o:x=1", "t=o:x=2:i=9"] {
+        send(&mut t, "t=o:x=1:i=9", "");
+        send(&mut t, start, "");
+        send(&mut t, "t=P:x=-1", "");
+        assert_eq!(out(&mut t), "\x1b]72;t=E;EPERM\x1b\\", "{start}");
+    }
 }
 
 // 長い MIME の一覧を分けて送ることを、公開メソッドの出力（PTY へ出るバイト列）で確かめる。

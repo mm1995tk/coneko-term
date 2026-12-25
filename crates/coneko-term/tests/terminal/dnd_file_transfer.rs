@@ -65,7 +65,7 @@ fn split_input_gives_the_same_events_and_replies() {
     assert_eq!(
         String::from_utf8(whole.1.clone()).unwrap(),
         "\x1b]72;t=q:i=7\x1b\\\x1b]72;t=q\x1b\\\
-\x1b]72;t=R:x=1:i=3;EPERM\x1b\\\x1b]72;t=R:x=0:y=-1:i=3;ENOENT\x1b\\\x1b]72;t=R:i=3;EPERM\x1b\\\
+\x1b]72;t=R:x=1;EPERM\x1b\\\x1b]72;t=R:x=0:y=-1;ENOENT\x1b\\\x1b]72;t=R;EPERM\x1b\\\
 \x1b]72;t=E:i=9;EPERM\x1b\\\x1b]72;t=E:i=9;EINVAL\x1b\\"
     );
     // 1 バイトずつ

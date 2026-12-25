@@ -168,6 +168,15 @@ impl Meta {
         Some(m)
     }
 
+    /// 返事に入れる `i`: このパケットのもの。無ければ、覚えているもの（`noted`）。
+    pub fn reply_id(&self, noted: u32) -> u32 {
+        if self.id == 0 {
+            noted
+        } else {
+            self.id
+        }
+    }
+
     /// `t` を規格の値として読む。知らない字なら `None`。
     pub fn event_type(&self) -> Option<EventType> {
         EventType::try_from(u8::try_from(self.kind).ok()?).ok()
