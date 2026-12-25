@@ -665,8 +665,8 @@ impl Terminal {
                 Outcome::Sent(send(&mut state.outbox, packet, |p, out| p.write(out)))
             }
             Input::FileTransfer(reply) => {
-                // quiet に従って省くかは、機能の状態が決める
-                let reply = file_transfer::reply(&state.terminal.file_transfer, reply);
+                // セッションの段階と quiet に従って省くかは、機能の状態が決める
+                let reply = file_transfer::reply(&mut state.terminal.file_transfer, reply);
                 send(&mut state.outbox, reply, |r, out| r.write(out));
                 Outcome::Nothing
             }

@@ -397,7 +397,14 @@ fn bypass_password_is_decoded() {
 
 #[test]
 fn quiet_levels_drop_replies() {
-    let (mut t, _) = transfer(&[osc("ac=send;id=q1;q=1"), osc("ac=send;id=q2;q=2")].concat());
+    let (mut t, _) = transfer(
+        &[
+            osc("ac=send;id=q1;q=1"),
+            osc("ac=send;id=q2;q=2"),
+            osc("ac=send;id=q3"),
+        ]
+        .concat(),
+    );
     t.file_transfer_ok("q1", None, None, None);
     t.file_transfer_progress("q1", "f", 1);
     t.file_transfer_canceled("q1");
@@ -420,7 +427,7 @@ fn quiet_levels_drop_replies() {
 
 #[test]
 fn data_is_chunked_at_4096_bytes() {
-    let mut t = Terminal::new(2, 10);
+    let (mut t, _) = transfer(&osc("ac=receive;id=d"));
     t.file_transfer_data("d", "f", &vec![7u8; 4096 * 2 + 1], true);
     let s = out(&mut t);
     let packets: Vec<_> = s.split("\x1b\\").filter(|p| !p.is_empty()).collect();
@@ -490,10 +497,76 @@ fn unknown_keys_are_ignored_and_unspecified_is_none() {
     );
 }
 
+/// 始まっていないセッション・リセットの前のセッションの答えは出さない。`q` は開き直すと決め直す。
 #[test]
-fn reset_forgets_quiet() {
-    let (mut t, _) = transfer(&osc("ac=send;id=q;q=2"));
-    t.reset();
-    t.file_transfer_ok("q", None, None, None);
+fn answers_go_only_to_open_sessions() {
+    let mut t = Terminal::new(5, 20);
+    t.file_transfer_ok("never", None, None, None);
+    for quiet in ["", ";q=2"] {
+        for reset in [
+            |t: &mut Terminal| t.reset(),
+            |t: &mut Terminal| {
+                t.write(b"\x1bc");
+            },
+        ] {
+            t.write(osc(&format!("ac=send;id=a{quiet}")).as_bytes());
+            reset(&mut t);
+            t.file_transfer_ok("a", None, None, None);
+            t.file_transfer_error("a", Some("f"), FileTransferError::Eio, "");
+            t.file_transfer_listing("a", &FileTransferListing::default());
+            t.file_transfer_data("a", "f", b"x", true);
+            assert_eq!(out(&mut t), "");
+        }
+    }
+    t.write(osc("ac=send;id=a").as_bytes());
+    t.file_transfer_ok("a", None, None, None);
+    assert!(!out(&mut t).is_empty());
+}
+
+/// `finish` のあとの答えは出す。取り消しに答えたあとは、もう出さない（もう 1 度取り消されたら、`q` のとおりに答える）。
+#[test]
+fn a_canceled_session_ends_with_its_answer_and_a_finished_one_does_not() {
+    let (mut t, _) = transfer(&[osc("ac=send;id=a"), osc("ac=finish;id=a")].concat());
+    t.file_transfer_error("a", None, FileTransferError::Enospc, "");
+    t.file_transfer_error("a", Some("f"), FileTransferError::Eio, "");
+    assert_eq!(out(&mut t).matches("ac=status;id=a;").count(), 2);
+
+    t.write(osc("ac=cancel;id=a").as_bytes());
+    t.file_transfer_progress("a", "f", 1);
+    t.file_transfer_canceled("a");
+    assert_eq!(out(&mut t).matches("ac=status;id=a;").count(), 2);
+    t.file_transfer_canceled("a");
+    t.file_transfer_progress("a", "f", 2);
+    assert_eq!(out(&mut t), "");
+
+    t.write(
+        [osc("ac=send;id=b;q=2"), osc("ac=cancel;id=b")]
+            .concat()
+            .as_bytes(),
+    );
+    t.file_transfer_canceled("b");
+    t.write(osc("ac=cancel;id=b").as_bytes());
+    t.file_transfer_canceled("b");
+    assert_eq!(out(&mut t), "");
+}
+
+/// 開いているセッションの答えは、あとから多くのセッションが始まって終わっても出す。
+#[test]
+fn a_long_session_outlives_many_finished_ones() {
+    let (mut t, _) = transfer(&osc("ac=send;id=long;q=1"));
+    for i in 0..100 {
+        t.write(
+            [
+                osc(&format!("ac=send;id=s{i}")),
+                osc(&format!("ac=finish;id=s{i}")),
+            ]
+            .concat()
+            .as_bytes(),
+        );
+    }
+    t.file_transfer_ok("long", None, None, None);
+    t.file_transfer_ok("never", None, None, None);
+    assert_eq!(out(&mut t), "");
+    t.file_transfer_error("long", Some("f"), FileTransferError::Eio, "");
     assert!(!out(&mut t).is_empty());
 }

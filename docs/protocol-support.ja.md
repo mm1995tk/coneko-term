@@ -125,7 +125,7 @@ OS のドロップは `dropMove`・`dropDrop`・`dropLeave` で渡し、デー�
 
 kitty の file transfer protocol（OSC 5113）を読んでイベントにします（`onFileTransfer`）。セッションの始まり（`send`・`receive`）、ファイルの情報とパスの頼み、分割されたデータ、圧縮の印（`zip=zlib`）、終わり、取り消しが来ます。
 
-許すかどうかは使う側が決め、`replyFileTransferOk`・`replyFileTransferStarted`・`replyFileTransferProgress`・`replyFileTransferError`・`refuseFileTransfer`・`replyFileTransferCanceled` で答え、受け取りの一覧とデータは `replyFileTransferListing` と `replyFileTransferData` で送ります。答えのエスケープシーケンス（4096 バイトごとの分割、`q` による省略）は coneko-term が作ります。
+許すかどうかは使う側が決め、`replyFileTransferOk`・`replyFileTransferStarted`・`replyFileTransferProgress`・`replyFileTransferError`・`refuseFileTransfer`・`replyFileTransferCanceled` で答え、受け取りの一覧とデータは `replyFileTransferListing` と `replyFileTransferData` で送ります。答えのエスケープシーケンス（4096 バイトごとの分割、`q` による省略）は coneko-term が作ります。始まっていないセッション、リセットの前のセッション、取り消しに答え終わったセッションの答えは送りません。
 
 聞き手がいないときは、`send` と `receive` を「許されない」（`EPERM`）で断り、取り消しには `CANCELED` で答えます。Rust からは、処理しないイベントを `Terminal::decline` に渡すと同じ答えを返します。イベントを取り出すだけでは答えません。ファイルを読む・書くこと、パスの検査、圧縮と rsync の署名・差分を作る・読み解くこと、`pw` の照らし合わせは使う側の仕事です。
 

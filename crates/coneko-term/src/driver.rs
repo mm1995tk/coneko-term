@@ -734,6 +734,9 @@ impl Terminal {
     /// 許す（`status=OK`）。`file_id` が `Some` なら、そのファイル（ディレクトリ）の受け付け。
     /// `size` は書き終えたバイト数（`end_data` のあと）、`name` は受け取りの一覧の終わりに付ける
     /// ホームディレクトリ。`q` に従って、省くことがある。
+    ///
+    /// `file_transfer_*` のどれも、開いていないセッション（始まっていない・RIS か [`Terminal::reset`] の前の・
+    /// 取り消しに答え終わった `id`）には何も送らない。`finish` のあとの答えは送る。
     pub fn file_transfer_ok(
         &mut self,
         id: &str,

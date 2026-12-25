@@ -125,7 +125,7 @@ With no listener, coneko-term answers "not permitted" (`EPERM`). From Rust, pass
 
 The kitty file transfer protocol (OSC 5113) is read and becomes events (`onFileTransfer`): the start of a session (`send` and `receive`), file metadata and path requests, chunked data, the compression mark (`zip=zlib`), the end, and cancel.
 
-The application decides whether to allow it and answers with `replyFileTransferOk`, `replyFileTransferStarted`, `replyFileTransferProgress`, `replyFileTransferError`, `refuseFileTransfer` or `replyFileTransferCanceled`, and sends the listing and the data of a receive session with `replyFileTransferListing` and `replyFileTransferData`; coneko-term builds the escape codes (4096-byte chunks, leaving replies out for `q`).
+The application decides whether to allow it and answers with `replyFileTransferOk`, `replyFileTransferStarted`, `replyFileTransferProgress`, `replyFileTransferError`, `refuseFileTransfer` or `replyFileTransferCanceled`, and sends the listing and the data of a receive session with `replyFileTransferListing` and `replyFileTransferData`; coneko-term builds the escape codes (4096-byte chunks, leaving replies out for `q`). Answers for a session that never started, that is from before a reset, or whose cancel has been answered are not sent.
 
 With no listener, coneko-term refuses `send` and `receive` ("not permitted", `EPERM`) and answers a cancel with `CANCELED`. From Rust, pass an event the application does not handle to `Terminal::decline` for the same answer; taking events out never answers by itself. Reading and writing files, checking paths, compressing and decompressing data, making and reading rsync signatures and deltas, and checking `pw` are up to the application.
 
