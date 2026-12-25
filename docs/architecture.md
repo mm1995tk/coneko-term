@@ -129,14 +129,14 @@ assert!(other.take_output().is_empty()); // the bytes contain no queries
 | Restored state | Details |
 | --- | --- |
 | Screens | Visible content and the newest `max_scrollback` rows of the main screen, including characters, SGR, DECSCA protection and wrapped lines (also from the last scrollback row to the top row of the screen). If the alternate screen is active, both screens are saved. |
-| Cursor and layout | Position, pending wrap, shape, blinking, visibility, DECSC-saved cursor, scroll region and tab stops. |
+| Cursor and layout | Position, pending wrap, shape, blinking, visibility, DECSC-saved cursor, scroll region, tab stops, and the last character, which REP repeats. |
 | Input and modes | Both kitty keyboard flag stacks, DEC modes including mouse reporting, bracketed paste, focus reports, DECCKM, DECOM and auto-wrap, plus IRM and LNM. Shell input marks and the start of a prompt use OSC 133. |
 | Colors | Foreground, background, cursor and palette changes relative to `Theme`. Both terminals must use the same theme. |
 | Graphics | Images and placements on the saved screens and scrollback, including Unicode placeholders. Image IDs and numbers are preserved. |
 
 Only images that a written placement uses are sent, up to 32 MiB of image data in total, counted after base64 encoding (placements on the alternate screen and the visible main screen first, then Unicode placeholder placements, then the scrollback from the newest row); animations come back as their first frame.
 
-Not included: character sets (G0 to G3), modes saved with `CSI ? s`, extra cursors, the color stack, colors only OSC 21 changes, the title, and the half-finished state of notifications, clipboard, drag and drop and file transfer. OSC 66 text taller than one row is not written inside the scrollback. The npm package does not expose this yet.
+Not included: character sets (G0 to G3), modes saved with `CSI ? s`, extra cursors, the color stack, colors only OSC 21 changes, the title, and the half-finished state of notifications, clipboard, drag and drop and file transfer. OSC 66 text taller than one row is not written inside the scrollback. The last character is not restored, and REP does nothing, when the cursor is waiting to wrap and that character is not at the cursor, or when the alternate screen has neither a blank nor the same character. When the cursor is waiting to wrap and the character to its left ends in ZWJ, that ZWJ is not written. The npm package does not expose this yet.
 
 ## Compatibility goals
 

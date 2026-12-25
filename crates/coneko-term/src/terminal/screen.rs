@@ -32,7 +32,7 @@ use unicode_width::UnicodeWidthChar;
 use crate::support::work;
 pub(crate) use area::{Area, Extent};
 use buffer::Pushes;
-pub(crate) use buffer::{Buffer, Feed, Released};
+pub(crate) use buffer::{Buffer, CursorPos, Feed, Released};
 pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
 pub use cell::{
     Align, AttrFlags, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle,

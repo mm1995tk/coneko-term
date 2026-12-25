@@ -10,7 +10,7 @@
 //!   折り返した行のつながり（scrollback の最後の行と画面の一番上の行の間も）。
 //! - 代替画面に切り替わっていれば、代替画面の中身。そのとき主画面も（戻ったときのために）書く。
 //! - カーソルの位置（折り返し待ちを含む）と、DECSC で保存したカーソル、スクロール範囲、タブ位置。
-//! - カーソルの形・点滅・表示、字を書くときの属性。
+//! - カーソルの形・点滅・表示、字を書くときの属性、REP で繰り返す直前の字。
 //! - kitty keyboard protocol のフラグの積み重ね（主画面と代替画面で別々、積んだ段も）。
 //! - モード: DECCKM・DECOM・自動折り返し・逆方向の折り返し・アプリケーションキーパッド・
 //!   フォーカスの報告・bracketed paste・同期した出力・クリップボードの貼り付けイベント・
@@ -28,6 +28,9 @@
 //! モード、追加のカーソル、色の積み重ね、選択範囲の色など OSC 21 だけで変わる色、
 //! 通知・クリップボード・drag and drop・file transfer の途中の状態、題名、プログラムの状態の記録。
 //! 複数の行にまたがる文字（OSC 66 で `s` が 2 以上）は、scrollback の中では書かない。
+//! 折り返し待ちのカーソルは、保存したカーソルと同じでなければ、右端の字を書き直して作るしかない。そのため、
+//! 直前の字が右端の字と違えば直前の字を、左の字の末尾が ZWJ ならその ZWJ を、戻せない。右端が、全角の字が
+//! 入りきらずに空いた余りなら、ふつうの空のセルになる。代替画面に、空のセルも同じ字も無いときも、直前の字を戻せない。
 //!
 //! # 画像
 //!
@@ -83,8 +86,10 @@ use crate::protocols::display::editing::cursor::{self, Appearance, RestoreMotion
 use crate::protocols::display::prompt::{self, PromptMark};
 use crate::protocols::input::keyboard::flags::write_keyboard_push;
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
+use crate::terminal::last_char::LastChar;
 use crate::terminal::screen::{Attrs, PerScreen};
 use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
+use unicode_width::UnicodeWidthChar;
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;
 
@@ -173,18 +178,30 @@ impl Terminal {
             out.mode(PrivateMode::CursorVisible, false);
         }
 
-        // 原点モードは、立てるとカーソルが左上へ行く。立ててから、動いている画面のカーソルを置く。
         let active = if alt_active { alt } else { primary };
+        let last_char = st.last_char.repeatable().filter(|c| c.width().is_some());
+        if !active.cursor.pending_wrap || buffer::can_recall(active) && !m.origin {
+            out.restore_last_char(alt_active.then_some(alt), last_char);
+        }
+        // 折り返し待ちにするとき、右端が空なら、REP で繰り返す字を書いて消す
+        let filler = last_char.filter(|c| c.width() == Some(1)).unwrap_or(' ');
+        // 原点モードは、立てるとカーソルが左上へ行く。立ててから、動いている画面のカーソルを置く。
         if m.origin {
             out.mode(PrivateMode::Origin, true);
         }
-        out.place_cursor(
-            active,
-            active.cursor.x,
-            active.cursor.y,
-            active.cursor.pending_wrap,
-            m.origin,
-        );
+        let y = active.cursor.y;
+        let region = active.scroll_top..=active.scroll_bottom;
+        out.place_cursor(active, active.cursor, filler, m.origin, |out, x| {
+            if !m.origin {
+                out.cup(x, y);
+            } else if region.contains(&y) || alt_active {
+                out.cup(x, y.saturating_sub(active.scroll_top));
+            } else {
+                // 範囲の外へは動けないが、画面を切り替えると、カーソルの位置は引き継がれる
+                out.on_alt_screen(|out| out.cup(x, y));
+            }
+        });
+        out.forget_other_than(last_char);
         out.input_state(st.shell_input.is_taking_input());
 
         if screen.insert_mode {
@@ -210,6 +227,8 @@ struct Out {
     pen: Attrs,
     /// 書き手が、シェルの入力を受けている間（OSC 133 の `B` のあと）にいるか。
     shell_input: bool,
+    /// 書き手が最後に書いた字（REP が繰り返す字）。
+    last_char: LastChar,
     /// 書き出す画像の ID。この画像の配置だけを置く。
     images: HashSet<u32>,
 }
@@ -278,6 +297,13 @@ impl Out {
         if up > 0 {
             cursor::write_motion(&mut self.buf, RestoreMotion::Down(num(up)));
         }
+    }
+
+    /// 主画面から代替画面へ移って `f` をし、戻る。代替画面の中身は消える。
+    fn on_alt_screen(&mut self, f: impl FnOnce(&mut Out)) {
+        self.mode(PrivateMode::AlternateScreenClear, true);
+        f(self);
+        self.mode(PrivateMode::AlternateScreenClear, false);
     }
 
     fn keyboard_stack(&mut self, entries: &[u32]) {
@@ -520,6 +546,44 @@ mod tests {
         );
     }
 
+    /// 書き戻したあとの REP も、元と同じ字を繰り返す。元が何も繰り返さなければ、書き戻したあとも繰り返さない。
+    #[test]
+    fn rep_repeats_the_same_character_after_a_write_back() {
+        let full = "x".repeat(ROWS * COLS - 1);
+        for output in [
+            "ab\x1b[1;1Hc".to_string(),
+            "ab\x1b[1;1Hc\x1b[K\x1b[44m\x1b[2J".into(),
+            "ab\u{3042}\r\x1b[2K".into(),
+            "a\x1b[1;1He\u{301}\x1b[2;1H".into(),
+            "a\x1b]66;w=2;x\x07".into(),
+            // 空いた所が無い画面
+            format!("{full}\x1b[2;1Hy\x1b[1;1H\x1b#8"),
+            // 折り返し待ちのまま消した右端
+            format!("{}\x1b[K", "a".repeat(COLS)),
+            // 折り返し待ちのカーソルに戻ったあと
+            format!("{}\x1b7\r\nb\x1b8", "a".repeat(COLS)),
+        ] {
+            for alt in ["", "\x1b[?1049h"] {
+                // 埋まった代替画面には、別の字を書いて直前の字にできる所が無い
+                if !alt.is_empty() && output.ends_with("#8") {
+                    continue;
+                }
+                let mut t = term();
+                w(&mut t, &format!("{alt}{output}"));
+                let mut b = replay(&t, 100);
+                for t in [&mut t, &mut b] {
+                    w(t, "\x1b[3b");
+                }
+                replay(&t, 100);
+                same_buffer(
+                    t.screen().buffers().get(!alt.is_empty()),
+                    b.screen().buffers().get(!alt.is_empty()),
+                    &format!("{alt:?} {output:?}"),
+                );
+            }
+        }
+    }
+
     #[test]
     fn shell_input_lines_survive_a_write_back() {
         let mut t = term();
@@ -730,15 +794,15 @@ mod tests {
             fnv(&images.serialize_with_image_base64_limit(5000, 16)),
         ];
         let expected: [u64; 9] = [
-            0x8ecd_633e_1f32_e268,
+            0x744e_9c8f_eb5f_09b6,
             0xa8e4_2fac_3958_c4b1,
-            0xd53b_0b28_3a53_80aa,
-            0xc706_60dc_24bc_a19d,
-            0x9873_f138_65ee_3592,
-            0x161c_beca_3e3a_bad0,
-            0xd1e8_b429_18f8_c25a,
-            0xacc8_304a_5042_e738,
-            0xa1be_f8b5_68a2_f940,
+            0x0c7b_c450_ea2d_d50d,
+            0xb20d_9409_f39a_18d0,
+            0xaf36_65c9_8e99_e800,
+            0xe1ab_6d2c_ea3f_c232,
+            0x8129_b508_8056_1977,
+            0xf382_c846_0740_3e1d,
+            0x1310_aca0_92fc_0b01,
         ];
         assert_eq!(got, expected, "{got:#x?}");
     }

@@ -259,6 +259,11 @@ pub(crate) fn write_save_cursor(out: &mut Vec<u8>) {
     out.extend_from_slice(&[u8::from(C0::Esc), u8::from(EscFinal::Decsc)]);
 }
 
+/// DECRC（`ESC 8`）。
+pub(crate) fn write_restore_cursor(out: &mut Vec<u8>) {
+    out.extend_from_slice(&[u8::from(C0::Esc), u8::from(EscFinal::Decrc)]);
+}
+
 /// DECSCUSR（`CSI n SP q`、1〜6）。
 pub(crate) fn write_cursor_style(out: &mut Vec<u8>, appearance: Appearance) {
     let n = match (appearance.shape, appearance.blinking) {

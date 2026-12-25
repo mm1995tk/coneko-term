@@ -77,6 +77,11 @@ pub(crate) fn write_line_feed(out: &mut Vec<u8>) {
     out.push(u8::from(C0::Lf));
 }
 
+/// DCH（`CSI n P`）。
+pub(crate) fn write_delete_characters(out: &mut Vec<u8>, n: u32) {
+    write_csi(out, ControlSequence::Dch.key(), [u64::from(n)]);
+}
+
 /// 挿入・削除の命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EditCommand<'a> {
