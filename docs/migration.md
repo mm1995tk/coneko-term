@@ -2,7 +2,7 @@
 
 [README](../README.md) · [日本語](migration.ja.md)
 
-Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) near the end of this page. Upgrading from v0.4? See [Migrating from v0.4 to v0.5](#migrating-from-v04-to-v05). Upgrading from v0.5? See [Migrating from v0.5 to v0.6](#migrating-from-v05-to-v06). Upgrading from v0.6? See [Migrating from v0.6 to the next version](#migrating-from-v06-to-the-next-version) at the end.
+Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) near the end of this page. Upgrading from v0.4? See [Migrating from v0.4 to v0.5](#migrating-from-v04-to-v05). Upgrading from v0.5? See [Migrating from v0.5 to v0.6](#migrating-from-v05-to-v06). Upgrading from v0.6? See [Migrating from v0.6 to v0.7](#migrating-from-v06-to-v07) at the end.
 
 Upgrading from v0.2.5? Read this page in order to the end. In the sections before “Migrating from v0.3 to v0.4”, “now” means v0.3, and the `new Terminal()` in their npm examples became `createTerminal()` in v0.5.
 
@@ -303,9 +303,9 @@ The rest changes what programs see, to match kitty and xterm. Your code needs no
 - When you are scrolled back, new output keeps the same lines in view even after the scrollback is full.
 - `term.reset()` puts the colors changed by the program back to the theme's right away. They used to stay until the next write. When `reset()` is called inside a listener, the `done` of the data being written is not called.
 
-## Migrating from v0.6 to the next version
+## Migrating from v0.6 to v0.7
 
-The next version (not released yet) only fixes bugs. The only types that change are the drop request of OSC 72 (`DropRequest`), the drag source side (`drag_*`, `DragOffer` and `UnhandledReply::DragStart`), the image (`Image`) and `ControlSequence` of `terminal-control-functions`. You only have something to change if one of these applies:
+v0.7 only fixes bugs. The only types that change are the drop request of OSC 72 (`DropRequest`), the drag source side (`drag_*`, `DragOffer` and `UnhandledReply::DragStart`), the image (`Image`) and `ControlSequence` of `terminal-control-functions`. You only have something to change if one of these applies:
 
 - **You answer drop requests of OSC 72** (`Terminal::drop_data_reply()` and `drop_error_reply()` in Rust, `replyDropData()` and `replyDropError()` in npm): each request is answered once. Answers to requests of a drop that has ended, and a second answer to the same request, are not sent.
   - `DropRequest` now carries `drop`, a number that tells which drop the request belongs to, so that a late answer is not taken for the answer to the same request of the next drop. If you pass back the request you received, the code that answers does not change. If you build the request yourself, put the `drop` you received in it.
