@@ -11,7 +11,10 @@ export interface MouseInput {
   col: number;
   /** 見えている画面の行（0 始まり）。範囲の外は端に寄せる。 */
   row: number;
-  /** 画面の左端からの CSS ピクセル（`CSI ? 1016 h` のときだけ使う）。 */
+  /**
+   * 画面の左端からの CSS ピクセル（`CSI ? 1016 h` のときだけ使う）。範囲の外は端に寄せる（`open` していなければ、
+   * セルの大きさが分からないので、右と下は寄せない）。
+   */
   x?: number;
   /**
    * `col` のセルの右半分にいるか。あれば、ドラッグで選ぶ範囲の端をセルの境目で決める
@@ -19,7 +22,7 @@ export interface MouseInput {
    * 両端を含めて選ぶ（同じセルの中では選ばない）。
    */
   rightHalf?: boolean;
-  /** 画面の上端からの CSS ピクセル（`CSI ? 1016 h` のときだけ使う）。 */
+  /** 画面の上端からの CSS ピクセル（`CSI ? 1016 h` のときだけ使う）。範囲の外は `x` と同じ。 */
   y?: number;
   /** Shift を押している。 */
   shiftKey?: boolean;
@@ -53,9 +56,9 @@ export interface WheelInput {
   col?: number;
   /** 見えている画面の行（0 始まり）。報告が有効なときだけ使う（無ければ 0）。 */
   row?: number;
-  /** 画面の左端からの CSS ピクセル（`CSI ? 1016 h` の報告だけが使う）。 */
+  /** 画面の左端からの CSS ピクセル（`CSI ? 1016 h` の報告だけが使う）。範囲の外は `MouseInput.x` と同じ。 */
   x?: number;
-  /** 画面の上端からの CSS ピクセル（`CSI ? 1016 h` の報告だけが使う）。 */
+  /** 画面の上端からの CSS ピクセル（`CSI ? 1016 h` の報告だけが使う）。範囲の外は `MouseInput.x` と同じ。 */
   y?: number;
   /** Shift を押している。押していると縦に動かさない。 */
   shiftKey?: boolean;
@@ -167,9 +170,12 @@ export function clampedRightHalf(
   return ev.col < 0 ? false : ev.col > cols - 1 ? true : ev.rightHalf;
 }
 
-/** 報告に使う、画面の端からの CSS ピクセル（0 以上の整数）。 */
-export function pixelOf(v: number | undefined): number {
-  return Math.max(0, Math.floor(v ?? 0));
+/**
+ * 報告に使う、画面の端からの CSS ピクセル（整数）。`0` から、`size`（画面の大きさ）の最後のピクセルに寄せる
+ * （xterm.js と同じ）。`size` が分からなければ `Infinity`。
+ */
+export function pixelOf(v: number | undefined, size: number): number {
+  return Math.max(0, Math.floor(Math.min(v ?? 0, size - 1)));
 }
 
 /** 報告に使う修飾キーのビット（1 Shift、2 Alt、4 Ctrl）。 */

@@ -1984,6 +1984,18 @@ function handleMouse(s: TerminalState, ev: MouseInput): boolean {
   }
 }
 
+/** 報告に使う `[x, y]`（CSS ピクセル）。まだ描いていなければ、画面の大きさは分からない。 */
+function pixelsOf(
+  s: TerminalState,
+  ev: { x?: number; y?: number },
+): [number, number] {
+  const cell = s.renderer?.cellSize();
+  return [
+    pixelOf(ev.x, cell ? cols(s) * cell.width : Infinity),
+    pixelOf(ev.y, cell ? rows(s) * cell.height : Infinity),
+  ];
+}
+
 function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
   const col = clampCell(ev.col, cols(s));
   const row = clampCell(ev.row, rows(s));
@@ -1995,8 +2007,7 @@ function dispatchMouse(s: TerminalState, ev: MouseInput): boolean {
       action,
       col,
       row,
-      pixelOf(ev.x),
-      pixelOf(ev.y),
+      ...pixelsOf(s, ev),
       modifierBits(shift, ev),
     );
   const flushReport = (sent: boolean) => {
@@ -2147,8 +2158,7 @@ function handleWheel(s: TerminalState, ev: WheelInput): boolean {
     n,
     col,
     row,
-    pixelOf(ev.x),
-    pixelOf(ev.y),
+    ...pixelsOf(s, ev),
     mods,
   );
   flush(s);

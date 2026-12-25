@@ -55,7 +55,7 @@ URL detection (reading the cells, trimming the tail, leaving out input lines) ru
 
 ## Mouse and selection
 
-`open()` binds the mouse for you. When the app asks for mouse reporting (modes 9, 1000, 1002, 1003 with the default, SGR 1006 or SGR-pixels 1016 encoding), presses, releases, motion and the wheel go out through `onData` (the wheel sends one report per line scrolled; a move of less than a line sends none and carries over to the next), the same way as xterm.js 6.0.0 (the default encoding drops positions beyond column or row 223; 1005 and 1015 are treated as the default encoding, as xterm.js does not support them).
+`open()` binds the mouse for you. When the app asks for mouse reporting (modes 9, 1000, 1002, 1003 with the default, SGR 1006 or SGR-pixels 1016 encoding), presses, releases, motion and the wheel go out through `onData` (the wheel sends one report per line scrolled; a move of less than a line sends none and carries over to the next), the same way as xterm.js 6.0.0 (positions outside the screen are clamped to its edge, in cells and in pixels; the default encoding drops positions beyond column or row 223; 1005 and 1015 are treated as the default encoding, as xterm.js does not support them).
 
 Unlike xterm.js, the trackpad's sideways motion goes out as the horizontal wheel (SGR 66 and 67, one report per cell width), and during one continuous motion the axis chosen by the first event is kept and the other axis is dropped until the events stop for 150ms (unless the other axis is clearly larger, more than twice the current one, in 3 events in a row: then the axis switches).
 
