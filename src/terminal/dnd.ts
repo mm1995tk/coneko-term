@@ -174,7 +174,7 @@ export type DndEvent =
       /** 親のディレクトリの handle。トップの項目なら 0。 */
       parent: number;
       form: "file" | "symlink" | "directory";
-      /** `form` が `directory` のときの handle。 */
+      /** `form` が `directory` のときの handle（0 と 1 のほかの 32 ビットの整数。負のこともある）。 */
       handle: number;
       data: Uint8Array;
     }

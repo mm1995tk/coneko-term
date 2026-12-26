@@ -210,7 +210,7 @@ struct ActiveDrag {
     /// 溜めている途中の `t=e` のデータ（MIME の番号ごと）。
     data: BTreeMap<u32, Vec<u8>>,
     /// 溜めている途中の `t=k` の項目（`x`・`y`・`Y` ごと）。[`MAX_PENDING_ENTRIES`] 個まで。
-    entries: BTreeMap<(u32, u32, u32), (DragEntryForm, Vec<u8>)>,
+    entries: BTreeMap<(u32, u32, i64), (DragEntryForm, Vec<u8>)>,
     /// 溜めているバイト数の合計。
     buffered: usize,
 }
@@ -509,17 +509,15 @@ impl DragSource {
         let Drag::Active(a) = &mut self.drag else {
             return self.fail(id, DndError::Einval);
         };
-        let u = |n: Option<i32>| n.and_then(|n| u32::try_from(n).ok());
+        let u = |n: Option<i64>| n.and_then(|n| u32::try_from(n).ok());
         let Some(index) = u(meta.x).filter(|&i| i >= 1) else {
             return Output::default();
         };
-        let Some(form) = DragEntryForm::from_code(meta.pixel_x) else {
-            return Output::default();
-        };
+        let form = DragEntryForm::from_code(meta.pixel_x);
         let key = DragEntryKey {
             index,
             sub_index: u(meta.y).unwrap_or(0),
-            parent: u(meta.pixel_y).unwrap_or(0),
+            parent: meta.pixel_y.unwrap_or(0),
         };
         let Some(bytes) = payload.decode() else {
             return self.fail(id, DndError::Einval);

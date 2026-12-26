@@ -6,17 +6,15 @@
 //!
 //! # 数と語の読み方
 //!
-//! 変更の前の読み方を保つ。OSC 5113（[`crate::protocols::external::file_transfer`]）とは読み方が違う。
-//!
 //! - `i`・`o`・`x`・`y`・`X`・`Y`: 10 進の整数（先頭の `-` を 1 つ受ける。`+` は受けない）。
-//!   `i32` に収まらなければパケットを読まない。`i` は負でも読まない。
-//! - `m`: 字の並びがちょうど `1` のときだけ続きあり。ほかは全部続きなし。
+//!   符号付きと符号無しのどちらの 32 ビットにも収まらなければパケットを読まない。`i` は負でも読まない。
+//! - `m`: 1 なら続きあり。ほかの値と読めない値は、全部続きなし。
 //! - `t`: ちょうど 1 字。0 字か 2 字以上ならパケットを読まない。知らない字もそのまま持つ。
 //! - 同じキーが何度もあれば後のものを読み、`=` の無い項目と知らないキーは読み飛ばす。
 
 use terminal_specs::spec::kitty::dnd::{
-    MetadataKey, More, ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, ERROR_SEPARATOR, ERROR_UNKNOWN,
-    KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MIME_SEPARATOR, START_DRAG_X, URI_LIST_MIME,
+    is_integer, MetadataKey, More, ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, ERROR_SEPARATOR,
+    ERROR_UNKNOWN, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MIME_SEPARATOR, START_DRAG_X, URI_LIST_MIME,
 };
 use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
 
@@ -58,7 +56,7 @@ impl<'a> Command<'a> {
         self.terminator
     }
 
-    /// 中身を読む。Ps の後に `;` が無い、メタデータが UTF-8 でない、数が読めない（`i32` に収まらない・`i` が
+    /// 中身を読む。Ps の後に `;` が無い、メタデータが UTF-8 でない、数が読めない（32 ビットに収まらない・`i` が
     /// 負）、`t` が 1 字でないものは `None`。
     pub fn packet(self) -> Option<Packet<'a>> {
         let (meta, payload) = osc::split(osc::split(self.data).1?);
@@ -79,7 +77,9 @@ impl<'a> Command<'a> {
             };
             match MetadataKey::try_from(*key) {
                 Ok(MetadataKey::EventType) => packet.kind_given = true,
-                Ok(MetadataKey::More) => packet.more = remaining(value),
+                Ok(MetadataKey::More) => {
+                    packet.more = std::str::from_utf8(value).is_ok_and(remaining);
+                }
                 _ => {}
             }
         }
@@ -92,13 +92,13 @@ impl<'a> Command<'a> {
 pub struct Unreadable {
     /// `t` が書いてあったか。
     pub kind_given: bool,
-    /// `m` がちょうど `1`（続きの塊がある）。
+    /// `m` が 1（続きの塊がある）。
     pub more: bool,
 }
 
 /// `m` の値が、続きの塊があることを表すか。
-fn remaining(value: &[u8]) -> bool {
-    osc::number(value).and_then(|n| More::try_from(n).ok()) == Some(More::Remaining)
+fn remaining(value: &str) -> bool {
+    decimal::unsigned(value).and_then(|n| More::try_from(n).ok()) == Some(More::Remaining)
 }
 
 /// 1 つのパケットのメタデータ。`o`・`x`・`y`・`X`・`Y` の意味は `t` ごとに違うので、数のまま持つ。
@@ -108,20 +108,20 @@ pub struct Meta {
     pub kind: char,
     /// `t` が書いてあったか（分けて送る続きのパケットは `t` を省いてよい）。
     pub kind_given: bool,
-    /// `m` がちょうど `1`（続きの塊がある）。
+    /// `m` が 1（続きの塊がある）。
     pub more: bool,
     /// `i`（省略は 0）。
     pub id: u32,
     /// `o`。
-    pub operation: Option<i32>,
+    pub operation: Option<i64>,
     /// `x`。
-    pub x: Option<i32>,
+    pub x: Option<i64>,
     /// `y`。
-    pub y: Option<i32>,
+    pub y: Option<i64>,
     /// `X`。
-    pub pixel_x: Option<i32>,
+    pub pixel_x: Option<i64>,
     /// `Y`。
-    pub pixel_y: Option<i32>,
+    pub pixel_y: Option<i64>,
 }
 
 impl Meta {
@@ -143,14 +143,14 @@ impl Meta {
                 [b] => MetadataKey::try_from(*b).ok(),
                 _ => None,
             };
-            let int = || decimal::signed(v).and_then(|n| i32::try_from(n).ok());
+            let int = || decimal::signed(v).filter(|&n| is_integer(n));
             match key {
                 Some(MetadataKey::EventType) => {
                     let mut cs = v.chars();
                     m.kind = cs.next().filter(|_| cs.next().is_none())?;
                     m.kind_given = true;
                 }
-                Some(MetadataKey::More) => m.more = remaining(v.as_bytes()),
+                Some(MetadataKey::More) => m.more = remaining(v),
                 Some(MetadataKey::Id) => m.id = u32::try_from(int()?).ok()?,
                 Some(MetadataKey::Operation) => m.operation = Some(int()?),
                 Some(MetadataKey::X) => m.x = Some(int()?),
@@ -187,7 +187,7 @@ impl Meta {
 
     /// `t=a` で、ペイロードが機械の ID だけのパケットか（`x` が [`ACCEPT_MACHINE_ID_X`]）。
     pub fn is_machine_id(&self) -> bool {
-        self.x == Some(ACCEPT_MACHINE_ID_X)
+        self.x == Some(ACCEPT_MACHINE_ID_X.into())
     }
 
     /// `t=o` の `x`。申し出の切り替えでなければ `None`。
@@ -209,12 +209,12 @@ impl Meta {
 
     /// `t=P` の `x` がドラッグを始める値（[`START_DRAG_X`]、省略は 0）か。
     pub fn starts_drag(&self) -> bool {
-        self.x.unwrap_or(0) == START_DRAG_X
+        self.x == Some(START_DRAG_X.into())
     }
 
     /// `t=E` の `y` がドラッグ全体をやめる値（[`CANCEL_DRAG_Y`]）か。
     pub fn cancels_drag(&self) -> bool {
-        self.y == Some(CANCEL_DRAG_Y)
+        self.y == Some(CANCEL_DRAG_Y.into())
     }
 }
 
@@ -234,13 +234,13 @@ impl DropRequestKind {
         if meta.x.is_none() && meta.pixel_y.is_none() {
             return None;
         }
-        let positive = |n: Option<i32>| n.and_then(|n| u32::try_from(n).ok()).filter(|&n| n >= 1);
-        let handle = meta.pixel_y.map(|h| u32::try_from(h).unwrap_or(u32::MAX));
+        let positive = |n: Option<i64>| n.and_then(|n| u32::try_from(n).ok()).filter(|&n| n >= 1);
+        let handle = meta.pixel_y.map(|h| u32::try_from(h).ok());
         let req = match (handle, meta.x, meta.y) {
-            (Some(handle), None, _) => Some(DropRequestKind::DirClose { handle }),
-            (Some(handle), Some(_), _) => {
-                positive(meta.x).map(|index| DropRequestKind::DirEntry { handle, index })
-            }
+            (Some(handle), None, _) => handle.map(|handle| DropRequestKind::DirClose { handle }),
+            (Some(handle), Some(_), _) => handle
+                .zip(positive(meta.x))
+                .map(|(handle, index)| DropRequestKind::DirEntry { handle, index }),
             (None, Some(_), Some(_)) => positive(meta.x)
                 .zip(positive(meta.y))
                 .map(|(index, sub_index)| DropRequestKind::Entry { index, sub_index }),
@@ -266,14 +266,15 @@ pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_
 
 // ---- ペイロード ----
 
-/// ペイロードの MIME の種類の並び（空白で区切る）。UTF-8 でなければ `None`。
-///
-/// 仕様の区切りは空白 1 字（[`MIME_SEPARATOR`]）だが、変更の前の挙動を保つため、ほかの ASCII の空白
-/// （タブ・改行など）も区切りとして受け、続いた区切りは 1 つとして読む。
-pub(super) fn mime_types(payload: &[u8]) -> Option<std::str::SplitAsciiWhitespace<'_>> {
-    std::str::from_utf8(payload)
-        .ok()
-        .map(str::split_ascii_whitespace)
+/// ペイロードの MIME の種類の並び（[`MIME_SEPARATOR`] 1 字で区切る）。空なら種類は無い。UTF-8 でなければ `None`。
+pub(super) fn mime_types(payload: &[u8]) -> Option<impl Iterator<Item = &str>> {
+    let text = std::str::from_utf8(payload).ok()?;
+    Some(
+        (!text.is_empty())
+            .then(|| text.split(char::from(MIME_SEPARATOR)))
+            .into_iter()
+            .flatten(),
+    )
 }
 
 /// MIME の種類を、区切り（[`MIME_SEPARATOR`]）でつないだテキストにする。
@@ -315,14 +316,14 @@ pub(super) fn error_payload(payload: &[u8]) -> (String, String) {
 
 /// ペイロードの base64（詰め物は省いてよい）を戻す。読めなければ `None`。
 pub(super) fn decode(payload: &[u8]) -> Option<Vec<u8>> {
-    base64::decode_trailing_padding(payload)
+    base64::decode_unpadded(payload)
 }
 
 /// 分けて届くデータ（`t=p`・`t=e`・`t=k`）を、届くたびに戻すもの。結果は、全部をつなげて [`decode`] で戻したのと同じ。
 /// `text` があれば（字のドラッグ画像）、戻したバイト列が UTF-8 かも、その続きから届くたびに確かめる。
 pub(super) fn decoder(text: Option<Utf8Check>) -> Base64Decoder<Decoded> {
     Base64Decoder::with_sink(
-        Padding::Trailing,
+        Padding::Optional,
         Decoded {
             bytes: Vec::new(),
             text,
@@ -436,35 +437,31 @@ mod tests {
     }
 
     #[test]
-    fn numbers_are_read_like_str_parse() {
-        // `+` と先頭の `0` を受ける
+    fn numbers_are_32_bit_integers() {
         assert_eq!(meta(b"72;x=05").x, Some(5));
         assert_eq!(meta(b"72;y=-0").y, Some(0));
-        // 読めない数・i32 に収まらない数・負の `i` は、パケットごと読まない
+        // 読めない数・32 ビットに収まらない数・負の `i` は、パケットごと読まない
         for bad in [
             &b"72;x=a"[..],
             b"72;x=",
-            b"72;x=2147483648",
+            b"72;x=4294967296",
+            b"72;x=-2147483649",
             b"72;i=-1",
             b"72;o=1.5",
             b"72;x=+5",
         ] {
             assert_eq!(packet_of(bad), None, "{bad:?}");
         }
-        assert_eq!(meta(b"72;x=-2147483648").x, Some(i32::MIN));
+        assert_eq!(meta(b"72;x=-2147483648").x, Some(-2147483648));
+        assert_eq!(meta(b"72;X=4294967295").pixel_x, Some(4294967295));
+        assert_eq!(meta(b"72;i=4294967295").id, 4294967295);
     }
 
     #[test]
-    fn more_is_exactly_one() {
+    fn only_one_means_more() {
         assert!(meta(b"72;m=1").more);
-        for not_more in [
-            &b"72;m=01"[..],
-            b"72;m=2",
-            b"72;m=",
-            b"72;m=+1",
-            b"72;m=0",
-            b"72;m=x",
-        ] {
+        assert!(meta(b"72;m=01").more);
+        for not_more in [&b"72;m=2"[..], b"72;m=", b"72;m=+1", b"72;m=0", b"72;m=x"] {
             assert!(!meta(not_more).more, "{not_more:?}");
         }
         // 後のものを読む
@@ -558,7 +555,11 @@ mod tests {
         );
         assert_eq!(
             req(b"72;t=r:Y=-1"),
-            Some(Ok(DropRequestKind::DirClose { handle: u32::MAX }))
+            Some(Err(RejectedRequest {
+                x: None,
+                y: None,
+                pixel_y: Some(-1)
+            }))
         );
         assert_eq!(
             req(b"72;t=r:x=0:y=-1"),
@@ -596,8 +597,10 @@ mod tests {
 
     #[test]
     fn mime_type_lists() {
-        let mimes: Vec<&str> = mime_types(b" text/plain\timage/png  ").unwrap().collect();
-        assert_eq!(mimes, ["text/plain", "image/png"]);
+        let mimes = |payload| mime_types(payload).unwrap().collect::<Vec<&str>>();
+        assert_eq!(mimes(b"text/plain image/png"), ["text/plain", "image/png"]);
+        assert_eq!(mimes(b"a/b\tc/d  e/f"), ["a/b\tc/d", "", "e/f"]);
+        assert!(mimes(b"").is_empty());
         assert!(mime_types(b"\xff").is_none());
         assert_eq!(join_mime_types(["a/b", "c/d"]), "a/b c/d");
         assert_eq!(join_mime_types([]), "");
@@ -619,9 +622,10 @@ mod tests {
         assert_eq!(error_payload(&[b'A'; 40]).0.len(), 32);
     }
 
-    // OSC 72 は末尾の余分な詰め物を許す。厳密な復号を選ぶとこの入力を拒否してしまう。
     #[test]
-    fn accepts_extra_base64_padding() {
-        assert_eq!(decode(b"YWJj=").unwrap(), b"abc");
+    fn base64_padding_is_optional() {
+        assert_eq!(decode(b"YQ").unwrap(), b"a");
+        assert_eq!(decode(b"YQ==").unwrap(), b"a");
+        assert_eq!(decode(b"YWJj="), None);
     }
 }

@@ -404,6 +404,8 @@ fn remote_drag_entries() {
     send(&mut t, "t=k:x=3:X=7", "");
     send(&mut t, "t=k:x=3:Y=7:y=2:m=0", &b64(b"data"));
     send(&mut t, "t=k:x=3:Y=7:y=2", "");
+    send(&mut t, "t=k:x=4:X=-5", "");
+    send(&mut t, "t=k:x=4:Y=4294967295:y=1", "");
     let key = |index, sub_index, parent| DragEntryKey {
         index,
         sub_index,
@@ -431,6 +433,16 @@ fn remote_drag_entries() {
                 key: key(3, 2, 7),
                 form: DragEntryForm::File,
                 data: b"data".to_vec()
+            },
+            DndEvent::DragEntry {
+                key: key(4, 0, 0),
+                form: DragEntryForm::Directory(-5),
+                data: Vec::new()
+            },
+            DndEvent::DragEntry {
+                key: key(4, 1, 4294967295),
+                form: DragEntryForm::File,
+                data: Vec::new()
             },
         ]
     );

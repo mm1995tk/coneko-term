@@ -99,10 +99,10 @@ fn osc_5113_without_semicolon_does_nothing() {
 }
 
 #[test]
-fn more_other_than_exactly_one_ends_the_chunks() {
+fn more_other_than_one_ends_the_chunks() {
     let mut t = Terminal::new(5, 20);
-    // `m=01` は続きなし: その場で受け付ける
-    t.write(b"\x1b]72;t=a:m=01;a/b\x1b\\");
+    // `m=2` は続きなし: その場で受け付ける
+    t.write(b"\x1b]72;t=a:m=2;a/b\x1b\\");
     assert_eq!(
         dnd(&mut t),
         vec![DndEvent::DropEnabled {

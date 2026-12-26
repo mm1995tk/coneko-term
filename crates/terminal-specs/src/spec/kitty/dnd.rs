@@ -20,6 +20,11 @@ use crate::spec::ecma48::write_decimal;
 use crate::spec::rfc4648::{write_base64, write_base64_unpadded};
 use crate::spec::xterm::{write_osc, OscTerminator};
 
+/// メタデータに書ける整数か。符号付きの 32 ビットか、符号の無い 32 ビットの整数に収まるもの。
+pub const fn is_integer(value: i64) -> bool {
+    value >= i32::MIN as i64 && value <= u32::MAX as i64
+}
+
 /// メタデータとペイロードの区切り。
 pub const METADATA_END: u8 = b';';
 

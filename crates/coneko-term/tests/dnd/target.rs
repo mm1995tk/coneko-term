@@ -530,7 +530,7 @@ fn remote_drop_of_files_and_directories() {
     assert_eq!(t.out(), "\x1b]72;t=R:Y=9;EINVAL\x1b\\");
 }
 
-/// 送ったディレクトリの handle は、プログラムが必ず頼みに書ける。書けない大きさの handle は、エラーで答える。
+/// 送ったディレクトリの handle は、符号付きの 32 ビットに収まる。収まらない handle は、エラーで答える。
 #[test]
 fn directory_handles_fit_in_a_request() {
     let mut t = H::default();

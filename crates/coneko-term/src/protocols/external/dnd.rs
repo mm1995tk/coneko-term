@@ -151,7 +151,7 @@ impl DndOperation {
     }
 
     /// `o` の値から。0（断った・決めていない）は `Some(None)`、知らない値は `None`。
-    pub fn from_code(code: i32) -> Option<Option<DndOperation>> {
+    pub fn from_code(code: i64) -> Option<Option<DndOperation>> {
         match DropOperation::try_from(u32::try_from(code).ok()?).ok()? {
             DropOperation::None => Some(None),
             DropOperation::Copy => Some(Some(DndOperation::Copy)),
@@ -304,11 +304,13 @@ pub enum DropRequestKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RejectedRequest {
     /// `x`。
-    pub x: Option<i32>,
+    pub x: Option<i64>,
+
     /// `y`。
-    pub y: Option<i32>,
+    pub y: Option<i64>,
+
     /// `Y`。
-    pub pixel_y: Option<i32>,
+    pub pixel_y: Option<i64>,
 }
 
 /// データの答えの形（`X` 鍵）。
@@ -331,7 +333,7 @@ pub enum DropForm {
 
 impl DropForm {
     /// ディレクトリの handle に使えない値か。ふつうのファイルとシンボリックリンクを表す値と、`i32` に収まらない値
-    /// （パケットの数は 32 ビットの整数なので、プログラムが頼みに書けない）。
+    /// （仕様の整数は符号付きでも符号無しでもよい 32 ビットなので、符号付きで読むプログラムにも読める値だけを使う）。
     pub fn is_reserved_handle(handle: u32) -> bool {
         i32::try_from(handle).map_or(true, |h| h == ENTRY_FILE || h == ENTRY_SYMLINK)
     }
@@ -352,7 +354,7 @@ pub enum DragImageFormat {
 
 impl DragImageFormat {
     /// `y` の値から（省略は 0、字）。知らない値は `None`。
-    pub fn from_code(code: Option<i32>) -> Option<DragImageFormat> {
+    pub fn from_code(code: Option<i64>) -> Option<DragImageFormat> {
         Some(
             match ImageFormat::try_from(u32::try_from(code.unwrap_or(0)).ok()?).ok()? {
                 ImageFormat::Text => DragImageFormat::Text,
@@ -374,7 +376,7 @@ impl DragImageFormat {
 }
 
 /// 字の画像の不透明度（`o`、省略は 0）。0 から [`OPACITY_SCALE`] の外なら `None`。
-fn opacity(code: Option<i32>) -> Option<u32> {
+fn opacity(code: Option<i64>) -> Option<u32> {
     u32::try_from(code.unwrap_or(0))
         .ok()
         .filter(|&o| o <= OPACITY_SCALE)
@@ -387,18 +389,19 @@ pub enum DragEntryForm {
     File,
     /// シンボリックリンク。データはリンク先。
     Symlink,
-    /// ディレクトリ。データは、中の項目を NUL で区切った一覧。`u32` は handle。
-    Directory(u32),
+    /// ディレクトリ。データは、中の項目を NUL で区切った一覧。中の値は handle（プログラムが決める、0 と 1 のほかの
+    /// 32 ビットの整数。負のこともある）。
+    Directory(i64),
 }
 
 impl DragEntryForm {
-    /// `X` の値から（省略は 0、ふつうのファイル）。負なら `None`。
-    pub fn from_code(code: Option<i32>) -> Option<DragEntryForm> {
-        match code.unwrap_or(ENTRY_FILE) {
-            ENTRY_FILE => Some(DragEntryForm::File),
-            ENTRY_SYMLINK => Some(DragEntryForm::Symlink),
-            h if h > ENTRY_SYMLINK => Some(DragEntryForm::Directory(h as u32)),
-            _ => None,
+    /// `X` の値から（省略は 0、ふつうのファイル）。
+    pub fn from_code(code: Option<i64>) -> DragEntryForm {
+        let code = code.unwrap_or(0);
+        match i32::try_from(code) {
+            Ok(ENTRY_FILE) => DragEntryForm::File,
+            Ok(ENTRY_SYMLINK) => DragEntryForm::Symlink,
+            Ok(_) | Err(_) => DragEntryForm::Directory(code),
         }
     }
 }
@@ -411,7 +414,7 @@ pub struct DragEntryKey {
     /// ディレクトリの中の項目の番号（1 始まり）。トップの項目なら 0。
     pub sub_index: u32,
     /// 親のディレクトリの handle。トップの項目なら 0。
-    pub parent: u32,
+    pub parent: i64,
 }
 
 /// 断りの `t=R` に付けるキー。
@@ -615,7 +618,7 @@ fn valid_mime(m: &str) -> bool {
         && !m.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
-/// 空白で区切った MIME の一覧。多すぎれば `Efbig`、UTF-8 でない・不正な種類があれば `Einval`。
+/// 空白 1 字で区切った MIME の一覧。多すぎれば `Efbig`、UTF-8 でない・不正な種類があれば `Einval`。
 fn parse_mimes(payload: &[u8]) -> Result<Vec<String>, DndError> {
     let mimes: Vec<String> = packet::mime_types(payload)
         .ok_or(DndError::Einval)?
@@ -957,16 +960,16 @@ mod tests {
 
     #[test]
     fn entry_forms_and_reserved_handles() {
-        assert_eq!(DragEntryForm::from_code(None), Some(DragEntryForm::File));
-        assert_eq!(
-            DragEntryForm::from_code(Some(1)),
-            Some(DragEntryForm::Symlink)
-        );
+        assert_eq!(DragEntryForm::from_code(None), DragEntryForm::File);
+        assert_eq!(DragEntryForm::from_code(Some(1)), DragEntryForm::Symlink);
         assert_eq!(
             DragEntryForm::from_code(Some(9)),
-            Some(DragEntryForm::Directory(9))
+            DragEntryForm::Directory(9)
         );
-        assert_eq!(DragEntryForm::from_code(Some(-1)), None);
+        assert_eq!(
+            DragEntryForm::from_code(Some(-1)),
+            DragEntryForm::Directory(-1)
+        );
         assert!(DropForm::is_reserved_handle(0));
         assert!(DropForm::is_reserved_handle(1));
         assert!(!DropForm::is_reserved_handle(2));

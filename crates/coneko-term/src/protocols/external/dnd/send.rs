@@ -342,9 +342,9 @@ fn write_drop_error(
             [first, second, None]
         }
         RequestKeys::Rejected(r) => [
-            r.x.map(|x| (MetadataKey::X, x.into())),
-            r.y.map(|y| (MetadataKey::Y, y.into())),
-            r.pixel_y.map(|y| (MetadataKey::PixelY, y.into())),
+            r.x.map(|x| (MetadataKey::X, x)),
+            r.y.map(|y| (MetadataKey::Y, y)),
+            r.pixel_y.map(|y| (MetadataKey::PixelY, y)),
         ],
     };
     write_packet(
