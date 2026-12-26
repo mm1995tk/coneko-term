@@ -8,6 +8,11 @@
 //! 色の値の書き方（`rgb:`・`#`・`rgbi:`・名前と、`@` の不透明度）は xterm の色の書き方と一緒に端末の側が
 //! 扱うので、ここでは持たない。色を積む・戻す OSC 30001・30101 は [`super::OperatingSystemCommand`] にある。
 
+use super::OperatingSystemCommand;
+use crate::spec::rfc4648::write_base64_unpadded;
+use crate::spec::xterm::{write_osc, OscTerminator};
+use crate::support::WriteSequence;
+
 /// `キー=値` どうしの区切り。
 pub const KEY_SEPARATOR: u8 = b';';
 
@@ -98,6 +103,56 @@ fn decimal_u8(digits: &[u8]) -> Option<u8> {
     Some(value)
 }
 
+/// 問い合わせのキー 1 つへの答え。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer<'a, C> {
+    /// 知っているキー。
+    Colour {
+        /// 問い合わせに書かれたキー。
+        key: &'a [u8],
+
+        /// 色の値。決まった値が無ければ `None`。書き方は、仕様が決めたもの（`rgb:`・`#` など）から使う側が選ぶ。
+        colour: Option<C>,
+    },
+
+    /// 知らないキー。書かれたキーを base64 にして返す。
+    Unknown(&'a [u8]),
+}
+
+/// 問い合わせへの返答（`OSC 21 ; キー=色 ; unknown=… ST`）を書く。`answers` は、問い合わせのキーと同じ順に並べる。
+pub fn write_query_reply<'a, C: WriteSequence>(
+    out: &mut impl Extend<u8>,
+    answers: impl IntoIterator<Item = Answer<'a, C>>,
+    terminator: OscTerminator,
+) {
+    write_osc(
+        out,
+        OperatingSystemCommand::ColourControl,
+        terminator,
+        |out| {
+            for (i, answer) in answers.into_iter().enumerate() {
+                if i > 0 {
+                    out.extend([KEY_SEPARATOR]);
+                }
+                match answer {
+                    Answer::Colour { key, colour } => {
+                        out.extend(key.iter().copied());
+                        out.extend([KEY_VALUE_SEPARATOR]);
+                        if let Some(colour) = colour {
+                            colour.write(out);
+                        }
+                    }
+                    Answer::Unknown(key) => {
+                        out.extend(UNKNOWN_KEY.bytes());
+                        out.extend([KEY_VALUE_SEPARATOR]);
+                        write_base64_unpadded(out, key);
+                    }
+                }
+            }
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +172,31 @@ mod tests {
             ],
             &["Foreground", "fg", "transparent_background_color"],
             |b| NamedColourKey::try_from(b).map(NamedColourKey::name),
+        );
+    }
+
+    #[test]
+    fn query_replies_are_written() {
+        use crate::spec::xterm::RgbSpecification;
+
+        let answers = [
+            Answer::Colour {
+                key: b"foreground",
+                colour: Some(RgbSpecification::Bits8([0xff, 0, 0x0a])),
+            },
+            Answer::Colour {
+                key: b"cursor_text",
+                colour: None,
+            },
+            Answer::Unknown(b"nonsense"),
+            Answer::Colour {
+                key: b"007",
+                colour: Some(RgbSpecification::Bits16([1, 2, 3])),
+            },
+        ];
+        assert_eq!(
+            crate::test_support::written(|out| write_query_reply(out, answers, OscTerminator::St)),
+            b"\x1b]21;foreground=rgb:ff/00/0a;cursor_text=;unknown=bm9uc2Vuc2U;007=rgb:0001/0002/0003\x1b\\"
         );
     }
 

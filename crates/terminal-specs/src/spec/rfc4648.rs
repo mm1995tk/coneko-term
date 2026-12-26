@@ -8,6 +8,13 @@ pub const PAD: u8 = b'=';
 
 /// `data` を base64 にして書く。4 字に満たない終わりには詰め物を付ける。
 pub fn write_base64(out: &mut impl Extend<u8>, data: &[u8]) {
+    write_base64_unpadded(out, data);
+    let padding = data.len().next_multiple_of(3) - data.len();
+    out.extend(core::iter::repeat_n(PAD, padding));
+}
+
+/// `data` を、詰め物の無い base64 にして書く（RFC 4648 の 3.2 節。使う仕様が詰め物を省くと決めているとき）。
+pub fn write_base64_unpadded(out: &mut impl Extend<u8>, data: &[u8]) {
     let (groups, rest) = data.as_chunks();
     for &[a, b, c] in groups {
         out.extend([
@@ -19,10 +26,10 @@ pub fn write_base64(out: &mut impl Extend<u8>, data: &[u8]) {
     }
     let mut rest = rest.iter().copied();
     if let Some(a) = rest.next() {
-        out.extend(match rest.next() {
-            Some(b) => [digit(a >> 2), digit(a << 4 | b >> 4), digit(b << 2), PAD],
-            None => [digit(a >> 2), digit(a << 4), PAD, PAD],
-        });
+        match rest.next() {
+            Some(b) => out.extend([digit(a >> 2), digit(a << 4 | b >> 4), digit(b << 2)]),
+            None => out.extend([digit(a >> 2), digit(a << 4)]),
+        }
     }
 }
 
@@ -37,7 +44,7 @@ mod tests {
     use crate::test_support::written;
 
     #[test]
-    fn base64_is_written_with_padding() {
+    fn base64_is_written() {
         // RFC 4648 の 10 章の例
         for (data, expected) in [
             ("", ""),
@@ -51,6 +58,10 @@ mod tests {
             assert_eq!(
                 written(|out| write_base64(out, data.as_bytes())),
                 expected.as_bytes()
+            );
+            assert_eq!(
+                written(|out| write_base64_unpadded(out, data.as_bytes())),
+                expected.trim_end_matches('=').as_bytes()
             );
         }
         assert_eq!(written(|out| write_base64(out, &[0xfb, 0xff])), b"+/8=");

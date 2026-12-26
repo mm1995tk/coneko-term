@@ -13,7 +13,7 @@
 //! 呼ぶ側への公開のメソッド（[`crate::Terminal::colors`] など）は入出力の係（`crate::driver`）がする。
 //!
 //! - `request` は、OSC の中身を設定・問い合わせ・リセットの要求（`Request`）に分ける。
-//! - `reply` は、問い合わせへの返答（`Reply`・`ControlReply`）を書き出す。
+//! - `reply` は、問い合わせへの返答（`Reply`・`ControlAnswer`）の型と、仕様の書き方へ渡す値。
 //! - `spec` は、色の値の書き方（`rgb:`・`#`・`rgbi:`・名前と、`@` の不透明度）を読む（`parse_spec`）。
 //! - `stack` は、色の積み重ね（`CSI # P`・`CSI # Q`・`CSI # R`、OSC 30001・30101）の読み書きと実行。
 //! - `theme` は、呼ぶ側が与える既定の色（[`Theme`]）。
@@ -26,7 +26,7 @@ pub(crate) mod stack;
 use crate::terminal::colors::ColorEdit;
 pub use crate::terminal::colors::{ColorChanges, Colors, Rgb, Theme};
 pub(crate) use crate::terminal::colors::{ColorState, Target};
-use reply::ControlReply;
+use reply::ControlAnswer;
 pub(crate) use reply::Reply;
 use request::{Query, Request};
 use spec::parse_spec;
@@ -169,7 +169,7 @@ pub(crate) fn apply<'s, 'a>(colours: &'s mut ColorState, command: Command<'a>) -
         colours,
         requests: command.requests(),
         terminator: command.terminator(),
-        control: ControlReply::default(),
+        control: Vec::new(),
     }
 }
 
@@ -181,13 +181,13 @@ pub(crate) struct Replies<'s, 'a> {
     requests: request::Requests<'a>,
     terminator: Terminator,
     /// OSC 21 の問い合わせへの返答（最後にまとめて出す）。
-    control: ControlReply,
+    control: Vec<ControlAnswer<'a>>,
 }
 
-impl Iterator for Replies<'_, '_> {
-    type Item = Reply;
+impl<'a> Iterator for Replies<'_, 'a> {
+    type Item = Reply<'a>;
 
-    fn next(&mut self) -> Option<Reply> {
+    fn next(&mut self) -> Option<Reply<'a>> {
         let colors = self.edit.as_mut()?;
         for request in self.requests.by_ref() {
             match request {
@@ -207,16 +207,19 @@ impl Iterator for Replies<'_, '_> {
                     }
                 }
                 Request::Query(Query::Control { target, key }) => {
-                    self.control.colour(key, colors.get(target));
+                    let colour = colors.get(target);
+                    self.control.push(ControlAnswer::Colour { key, colour });
                 }
-                Request::Unknown { key } => self.control.unknown(key),
+                Request::Unknown { key } => self.control.push(ControlAnswer::unknown(key)),
             }
         }
         let colors = self.edit.take()?;
         self.colours.commit(colors);
-        std::mem::take(&mut self.control)
-            .finish(self.terminator)
-            .map(Reply::Control)
+        let answers = std::mem::take(&mut self.control);
+        (!answers.is_empty()).then_some(Reply::Control {
+            answers,
+            terminator: self.terminator,
+        })
     }
 }
 
