@@ -560,6 +560,61 @@ fn looking_for_orphaned_relative_placements_is_counted_as_work() {
     );
 }
 
+/// 画像 1・2 と、画像 2 の仮の配置を `virtuals` 個、仮の配置 1 を親にする相対の配置を 1 つ。そのあとに、
+/// 画像 2 を引く placeholder の字を `holders` 個（配置の番号を表す下線の色は、どの仮の配置にも当たらない
+/// 別々の値）。
+fn placeholders_under_a_virtual_parent(virtuals: u32, holders: u32) -> Vec<u8> {
+    let mut out: Vec<u8> = (1..=2).flat_map(image).collect();
+    for p in 1..=virtuals {
+        out.extend(format!("\x1b_Ga=p,i=2,p={p},U=1,c=1,r=1,q=2\x1b\\").into_bytes());
+    }
+    out.extend_from_slice(b"\x1b_Ga=p,i=1,p=2,P=2,Q=1,q=2\x1b\\");
+    for i in 0..holders {
+        let n = 100_000 + i;
+        let (r, g, b) = (n >> 16, (n >> 8) & 0xff, n & 0xff);
+        out.extend(format!("\x1b[38;5;2;58;2;{r};{g};{b}m\u{10EEEE}").into_bytes());
+        if i % 80 == 79 {
+            out.extend_from_slice(b"\r\n");
+        }
+    }
+    out.extend_from_slice(b"\x1b[m");
+    out
+}
+
+/// 位置で選ぶ削除で、仮の配置を親にする配置の位置を決めるときは、placeholder の字が引く仮の配置を、仮の配置の
+/// 数に比例する手間で引く（字の種類 × 仮の配置の数にならない）。引く表を作る分は仕事量に数える。
+#[test]
+fn placeholders_are_looked_up_once_per_virtual_placement() {
+    let holders = 20_000;
+    let delete_at_cursor = b"\x1b_Ga=d,d=c\x1b\\";
+    // （仕事量、時間）。時間は、機械の揺れを除くため、5 回のうちいちばん短いもの
+    let measure = |virtuals| {
+        let mut term = DIMS[0].terminal();
+        term.write(&placeholders_under_a_virtual_parent(virtuals, holders));
+        let mut least = std::time::Duration::MAX;
+        let mut work = 0;
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            term.write_budgeted(delete_at_cursor, u64::MAX);
+            least = least.min(start.elapsed());
+            work = term.work_spent();
+        }
+        assert_eq!(term.placements().len(), 0);
+        (work, least)
+    };
+    let (few_work, few_time) = measure(1);
+    let (many_work, many_time) = measure(MAX_VIRTUALS as u32);
+    assert!(
+        many_work >= few_work + MAX_VIRTUALS as u64,
+        "{many_work} against {few_work} with one virtual placement"
+    );
+    // 前の作りでは、字の種類（2 万）× 仮の配置の数（4096）回の比較で、数百倍になる
+    assert!(
+        many_time < few_time * 10,
+        "{many_time:?} against {few_time:?} with one virtual placement"
+    );
+}
+
 /// 相対の配置と仮の配置が上限まであっても、配置の消えない画像の命令は、どちらの数にも比例する手間をかけない。
 #[test]
 fn a_graphics_command_that_drops_nothing_does_not_look_for_orphans() {

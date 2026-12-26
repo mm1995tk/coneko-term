@@ -650,6 +650,8 @@ fn relatives_to_delete(
     let lines = screen.scrollback_len() + screen.rows();
     images.charge(lines);
     if !virtual_parents(images, screen).is_empty() {
+        // 仮の配置を引く表を作り、全部の行の placeholder の字を読む
+        images.charge_names(images.virtuals().len());
         images.charge(screen.cols().saturating_mul(lines));
     }
     let doomed = relative_positions(images, screen)

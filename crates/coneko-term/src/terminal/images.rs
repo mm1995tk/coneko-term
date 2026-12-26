@@ -17,6 +17,26 @@ pub const DEFAULT_QUOTA: usize = 320 * 1024 * 1024;
 /// 持つ画像の数の上限。超えたら古いものから捨てる。
 pub const MAX_IMAGES: usize = 4096;
 
+/// 仮の配置を画像の ID と配置の番号から引く表（[`Images::virtual_index`]）。
+#[derive(Debug, Default)]
+pub(crate) struct VirtualIndex<'a> {
+    /// （画像の ID, 配置の番号）ごとの、いちばん新しい仮の配置。
+    by_number: HashMap<(u32, u32), &'a VirtualPlacement>,
+    /// 画像の ID ごとの、いちばん新しい仮の配置。番号 0 で引くときに使う。
+    newest: HashMap<u32, &'a VirtualPlacement>,
+}
+
+impl<'a> VirtualIndex<'a> {
+    /// 画像 `image_id` の、番号 `placement_id`（0 なら番号を問わない）の、いちばん新しい仮の配置。
+    pub(crate) fn get(&self, image_id: u32, placement_id: u32) -> Option<&'a VirtualPlacement> {
+        if placement_id == 0 {
+            self.newest.get(&image_id).copied()
+        } else {
+            self.by_number.get(&(image_id, placement_id)).copied()
+        }
+    }
+}
+
 /// 仮の配置（kitty graphics の `U=1`）。画面には置かず、Unicode placeholder が引く。
 ///
 /// 画面の行に付ける配置と違って、位置（列）を持たない（どこに描くかは placeholder の字が決める）。描く大きさも、
@@ -258,6 +278,8 @@ impl Images {
     }
 
     /// 画像 `image_id` の仮の配置。`placement_id` が 0 なら、その画像のどれでもよい（新しいもの）。
+    /// 一覧を端から見る。何度も引くときは [`Images::virtual_index`] の表を使う。
+    #[cfg(test)]
     pub(crate) fn virtual_placement(
         &self,
         image_id: u32,
@@ -266,6 +288,18 @@ impl Images {
         self.virtuals.iter().rev().find(|v| {
             v.image_id == image_id && (placement_id == 0 || v.placement_id == placement_id)
         })
+    }
+
+    /// 仮の配置を画像の ID と配置の番号から引く表。何度も引くときに、先に 1 度だけ作る（仮の配置の数だけの
+    /// 手間）。
+    pub(crate) fn virtual_index(&self) -> VirtualIndex<'_> {
+        let mut index = VirtualIndex::default();
+        // 後に足したものが勝つように、足した順に入れて上書きする
+        for v in &self.virtuals {
+            index.by_number.insert((v.image_id, v.placement_id), v);
+            index.newest.insert(v.image_id, v);
+        }
+        index
     }
 
     pub(crate) fn take_removed(&mut self) -> Vec<u32> {
@@ -666,5 +700,40 @@ mod tests {
         // 同じ番号を足し直すと置き換えで、数は増えない
         g.add_virtual(virt(n));
         assert_eq!(g.virtuals().len(), MAX_VIRTUALS);
+    }
+
+    #[test]
+    fn the_virtual_index_answers_like_virtual_placement() {
+        let mut g = Images::default();
+        let virt = |image_id: u32, placement_id: u32, order: u64| VirtualPlacement {
+            image_id,
+            placement_id,
+            src_x: 0,
+            src_y: 0,
+            src_w: 0,
+            src_h: 0,
+            offset_x: 0,
+            offset_y: 0,
+            cols: 1,
+            rows: 1,
+            z: 0,
+            order,
+        };
+        for (i, (id, p)) in [(1, 0), (1, 3), (2, 0), (1, 0), (2, 5), (1, 7)]
+            .into_iter()
+            .enumerate()
+        {
+            g.add_virtual(virt(id, p, i as u64));
+        }
+        let index = g.virtual_index();
+        for id in 0..=3 {
+            for p in [0, 3, 5, 7, 9] {
+                assert_eq!(
+                    index.get(id, p),
+                    g.virtual_placement(id, p),
+                    "image {id}, placement {p}"
+                );
+            }
+        }
     }
 }

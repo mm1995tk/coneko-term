@@ -9,7 +9,7 @@
 //! たびにセルから導き、[`PlacedImage`] にして返す（画面には保存しない）。
 
 use super::PlacedImage;
-use crate::terminal::images::Images;
+use crate::terminal::images::{Images, VirtualIndex};
 use crate::terminal::screen::{Cell, Color, Content, Placement, PlacementName};
 use std::collections::{HashMap, HashSet};
 
@@ -74,12 +74,13 @@ pub(super) fn positions<'a>(
     let mut out: HashMap<PlacementName, (i64, i64)> = HashMap::new();
     // 字の画像の ID と配置の番号（0 のこともある）から引いた、仮の配置
     let mut referred: HashMap<(u32, u32), Option<PlacementName>> = HashMap::new();
+    let virtuals = graphics.virtual_index();
     for (row, cells) in rows {
         for (x, holder) in read_row(cells) {
             let Some(holder) = holder else { continue };
             let key = (holder.image_id(), holder.underline);
             let name = *referred.entry(key).or_insert_with(|| {
-                let v = graphics.virtual_placement(key.0, key.1)?;
+                let v = virtuals.get(key.0, key.1)?;
                 let name = PlacementName::new(v.image_id, v.placement_id, v.order);
                 wanted.contains(&name).then_some(name)
             });
@@ -102,6 +103,7 @@ pub(crate) fn derive<'a>(
     if !graphics.has_virtuals() {
         return out;
     }
+    let virtuals = graphics.virtual_index();
     for (row, cells) in rows {
         let mut run: Option<Run> = None;
         for (x, holder) in read_row(cells) {
@@ -117,7 +119,7 @@ pub(crate) fn derive<'a>(
                 }
             }
             if let Some(r) = run.take() {
-                finish(graphics, row, &r, &mut out);
+                finish(graphics, &virtuals, row, &r, &mut out);
             }
             if let Some((image_id, placement_id, hr, hc)) = next {
                 run = Some(Run {
@@ -131,7 +133,7 @@ pub(crate) fn derive<'a>(
             }
         }
         if let Some(r) = run.take() {
-            finish(graphics, row, &r, &mut out);
+            finish(graphics, &virtuals, row, &r, &mut out);
         }
     }
     out
@@ -145,8 +147,14 @@ fn div_ceil(a: u64, b: u64) -> u64 {
 ///
 /// 仮の配置の `cols` x `rows` のセルの枠に、画像（`src_*` の部分）を縦横比を保って収め、
 /// 中央に置く。連なりのセルがその枠のどこにあたるかから、使う画素の部分と描く場所を決める。
-fn finish(graphics: &Images, row: i64, run: &Run, out: &mut Vec<PlacedImage>) {
-    let Some(vp) = graphics.virtual_placement(run.image_id, run.placement_id) else {
+fn finish(
+    graphics: &Images,
+    virtuals: &VirtualIndex<'_>,
+    row: i64,
+    run: &Run,
+    out: &mut Vec<PlacedImage>,
+) {
+    let Some(vp) = virtuals.get(run.image_id, run.placement_id) else {
         return;
     };
     if graphics.get(run.image_id).is_none() || vp.src_w == 0 || vp.src_h == 0 {
