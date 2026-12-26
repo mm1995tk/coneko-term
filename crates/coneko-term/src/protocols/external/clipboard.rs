@@ -59,7 +59,7 @@ mod osc5522;
 
 use std::borrow::Cow;
 
-use terminal_specs::spec::kitty::clipboard::{METADATA_END, MIN_WRITE_CAPACITY};
+use terminal_specs::spec::kitty::clipboard::MIN_WRITE_CAPACITY;
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 use terminal_specs::spec::xterm::OperatingSystemCommand as XtermOsc;
 
@@ -149,7 +149,7 @@ impl<'a> Command<'a> {
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
     pub fn text(self) -> &'a [u8] {
-        osc::split(self.data).1
+        osc::split(self.data).1.unwrap_or_default()
     }
 
     /// OSC の終わり。
@@ -162,8 +162,7 @@ impl<'a> Command<'a> {
     /// - OSC 52: `Pc ; Pd` の `;` が無い、`Pc` に知らない字がある（`c` `p` `q` `s` `0`〜`7` 以外）。
     /// - OSC 5522: メタデータが UTF-8 でない。
     pub fn request(self) -> Option<Request<'a>> {
-        let sep = self.data.iter().position(|&b| b == METADATA_END)?;
-        let rest = &self.data[sep + 1..];
+        let rest = osc::split(self.data).1?;
         match self.function {
             Function::Selection => osc52::selection(rest).map(Request::Selection),
             Function::Kitty => osc5522::packet(rest).map(Request::Packet),

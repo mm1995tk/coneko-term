@@ -138,7 +138,7 @@ impl<'a> Command<'a> {
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
     pub fn text(self) -> &'a [u8] {
-        osc::split(self.data).1
+        osc::split(self.data).1.unwrap_or_default()
     }
 
     /// OSC の終わり。
@@ -154,8 +154,7 @@ impl<'a> Command<'a> {
     /// - `i` に使えない字（英字・数字と `_` `+` `.` `-` 以外）がある（`i` は返答にそのまま入るので）。
     /// - `p` が知らない値。
     pub fn chunk(self) -> Option<Chunk<'a>> {
-        let sep = self.data.iter().position(|&b| b == METADATA_END)?;
-        chunk(&self.data[sep + 1..])
+        chunk(osc::split(self.data).1?)
     }
 }
 
@@ -227,6 +226,7 @@ fn is_valid_id(id: &str) -> bool {
 
 fn chunk(rest: &[u8]) -> Option<Chunk<'_>> {
     let (meta, payload) = osc::split(rest);
+    let payload = payload.unwrap_or_default();
     let meta = std::str::from_utf8(meta).ok()?;
     let mut c = Chunk {
         meta,

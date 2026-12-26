@@ -6,14 +6,7 @@ use terminal_specs::spec::ecma48::{C0, C1};
 /// 返答も、頼みと同じ終わりで出す。
 pub use terminal_specs::spec::xterm::OscTerminator as Terminator;
 
-/// OSC の中身を、Ps（最初の `;` の前）と、その後ろ（`;` が無ければ空）に分ける。
-#[inline]
-pub(crate) fn split(data: &[u8]) -> (&[u8], &[u8]) {
-    match data.iter().position(|&b| b == b';') {
-        Some(sep) => (&data[..sep], &data[sep + 1..]),
-        None => (data, &[]),
-    }
-}
+pub(crate) use terminal_specs::spec::xterm::split_osc as split;
 
 /// OSC の Ps を数にする。先頭が `0` で 2 桁以上のものは、別の書き方として `None` にする
 /// （`0133` は 133 として扱わない）。空・数字以外を含む・`u32` に収まらないものも `None`。

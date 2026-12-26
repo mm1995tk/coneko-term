@@ -225,7 +225,7 @@ impl<'a> Command<'a> {
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
     pub fn text(self) -> &'a [u8] {
-        osc::split(self.data).1
+        osc::split(self.data).1.unwrap_or_default()
     }
 
     /// OSC の終わり。
@@ -237,8 +237,7 @@ impl<'a> Command<'a> {
     /// 中身を読む。Ps の後に `;` が無い、UTF-8 でない、`ac` が無い・知らない・`status`、`id` が不正、値が
     /// 読めないものは `None`（モジュールの説明の「数と語の読み方」）。
     pub fn request(self) -> Option<Request<'a>> {
-        let sep = self.data.iter().position(|&b| b == KEY_SEPARATOR)?;
-        let f = Fields::parse(std::str::from_utf8(&self.data[sep + 1..]).ok()?);
+        let f = Fields::parse(std::str::from_utf8(osc::split(self.data).1?).ok()?);
         let id = safe_id(f.id)?;
         Some(match Action::try_from(f.ac?.as_bytes()).ok()? {
             Action::Send => Request::Send(f.start(id)?),

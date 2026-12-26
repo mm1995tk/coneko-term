@@ -71,7 +71,7 @@ impl<'a> Command<'a> {
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
     pub fn text(self) -> &'a [u8] {
-        osc::split(self.data).1
+        osc::split(self.data).1.unwrap_or_default()
     }
 
     /// OSC の終わり。
@@ -88,8 +88,7 @@ impl<'a> Command<'a> {
     /// - `=` の無い `キー=値` がある。
     /// - 知っているキーの値が数でない・範囲の外。`d` が 0 でなく `n` 以下。
     pub fn sized_text(self) -> Option<SizedText<'a>> {
-        // Ps の後に `;` が無ければ `body` は空で、次の行で `None` になる
-        let (_, body) = osc::split(self.data);
+        let body = osc::split(self.data).1?;
         let sep = body.iter().position(|&b| b == METADATA_END)?;
         let meta = std::str::from_utf8(&body[..sep]).ok()?;
         let text = std::str::from_utf8(&body[sep + 1..]).ok()?;

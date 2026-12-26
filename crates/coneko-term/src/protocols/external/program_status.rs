@@ -99,7 +99,7 @@ impl<'a> Command<'a> {
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
     pub fn text(self) -> &'a [u8] {
-        osc::split(self.data).1
+        osc::split(self.data).1.unwrap_or_default()
     }
 
     /// OSC の終わり。
@@ -117,11 +117,11 @@ impl<'a> Command<'a> {
     ///
     /// 同じキーは最後のものを使う。`title`・`msg` は base64 を戻して確かめるので、それだけ確保する。
     pub fn report(self) -> Option<Report<'a>> {
-        let sep = self.data.iter().position(|&b| b == b';')?;
+        let body = osc::split(self.data).1?;
         if self.data.len() + FRAMING > MAX_SEQUENCE_BYTES {
             return None;
         }
-        let body = std::str::from_utf8(&self.data[sep + 1..]).ok()?;
+        let body = std::str::from_utf8(body).ok()?;
         if body.trim().as_bytes() == [QUERY] {
             return Some(Report::Query);
         }

@@ -12,7 +12,7 @@ pub(crate) use terminal_specs::spec::finalterm::PromptMark;
 
 use crate::terminal::screen::Screen;
 use crate::terminal::shell_input::ShellInput;
-use crate::vt::osc::Terminator;
+use crate::vt::osc::{self, Terminator};
 use crate::vt::sequence::write_decimal;
 use terminal_specs::spec::ecma48::sequence_byte::SEPARATOR;
 use terminal_specs::spec::finalterm::OperatingSystemCommand;
@@ -36,10 +36,7 @@ impl<'a> Command<'a> {
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。印と追加のパラメーター（`D;0`・`A;aid=1` など）を含む。
     pub fn text(self) -> &'a [u8] {
-        match self.data.iter().position(|&b| b == b';') {
-            Some(sep) => &self.data[sep + 1..],
-            None => &[],
-        }
+        osc::split(self.data).1.unwrap_or_default()
     }
 }
 
@@ -49,14 +46,14 @@ impl<'a> Command<'a> {
 /// （`0133` は 133 として扱わない）。
 #[inline]
 pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
-    let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
-    let number = crate::vt::osc::number(&data[..end])?;
+    let (ps, pt) = osc::split(data);
+    let number = osc::number(ps)?;
     match OperatingSystemCommand::try_from(number) {
         Ok(OperatingSystemCommand::SemanticPrompt) => {}
         _ => return None,
     }
-    let mark = data
-        .get(end + 1)
+    let mark = pt
+        .and_then(|pt| pt.first())
         .and_then(|&b| PromptMark::try_from(b).ok());
     Some(Command {
         mark,
@@ -67,7 +64,7 @@ pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_
 
 /// シェル連携の印（`OSC 133 ; 印 BEL`）。
 pub(crate) fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
-    crate::vt::osc::write_start(out);
+    osc::write_start(out);
     write_decimal(
         out,
         u64::from(u32::from(OperatingSystemCommand::SemanticPrompt)),

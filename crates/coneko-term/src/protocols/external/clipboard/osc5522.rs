@@ -55,6 +55,7 @@ pub struct Packet<'a> {
 
 pub(super) fn packet(rest: &[u8]) -> Option<Packet<'_>> {
     let (meta, payload) = osc::split(rest);
+    let payload = payload.unwrap_or_default();
     let meta = std::str::from_utf8(meta).ok()?;
     let mut p = Packet {
         kind: None,

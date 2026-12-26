@@ -212,6 +212,16 @@ number_enum! {
     }
 }
 
+/// OSC のデータ（始まりと終わりを除いたもの）を受け取り、Ps と Pt を返す。区切りが無ければ、全体を Ps として扱い、
+/// Pt は `None` になる。
+#[inline]
+pub fn split_osc(data: &[u8]) -> (&[u8], Option<&[u8]>) {
+    match data.iter().position(|&b| b == b';') {
+        Some(separator) => (&data[..separator], Some(&data[separator + 1..])),
+        None => (data, None),
+    }
+}
+
 /// OSC の終わり。xterm はどちらも受け付け、問い合わせには頼みと同じ終わりで答える。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OscTerminator {
@@ -943,5 +953,12 @@ mod tests {
             },
         };
         assert_eq!(report.code(Sgr), Some(128 + 32 + 16 + 8 + 4));
+    }
+
+    #[test]
+    fn osc_is_split_at_the_first_separator() {
+        assert_eq!(split_osc(b"4;1;?"), (&b"4"[..], Some(&b"1;?"[..])));
+        assert_eq!(split_osc(b"2;"), (&b"2"[..], Some(&b""[..])));
+        assert_eq!(split_osc(b"104"), (&b"104"[..], None));
     }
 }

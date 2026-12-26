@@ -38,7 +38,7 @@ impl<'a> Command<'a> {
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
     pub fn text(self) -> &'a [u8] {
-        osc::split(self.data).1
+        osc::split(self.data).1.unwrap_or_default()
     }
 
     /// OSC の終わり。
@@ -52,8 +52,7 @@ impl<'a> Command<'a> {
     /// - 本文が UTF-8 でない。
     /// - 問い合わせ（`?`）で、名前が 1 つも無い（本文が `?` だけ）。
     pub fn request(self) -> Option<Request<'a>> {
-        let sep = self.data.iter().position(|&b| b == b';')?;
-        let text = std::str::from_utf8(&self.data[sep + 1..]).ok()?;
+        let text = std::str::from_utf8(osc::split(self.data).1?).ok()?;
         let (op, rest) = match text
             .as_bytes()
             .first()

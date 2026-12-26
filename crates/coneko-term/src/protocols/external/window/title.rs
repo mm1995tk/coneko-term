@@ -58,7 +58,7 @@ impl<'a> Command<'a> {
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
     pub fn text(self) -> &'a [u8] {
-        osc::split(self.data).1
+        osc::split(self.data).1.unwrap_or_default()
     }
 
     /// OSC の終わり。
@@ -69,8 +69,7 @@ impl<'a> Command<'a> {
 
     /// 名前（最初の `;` の後ろ全部）。`;` が無ければ `None`（何も変えない）。UTF-8 とは限らない。
     pub fn title(self) -> Option<&'a [u8]> {
-        let sep = self.data.iter().position(|&b| b == b';')?;
-        Some(&self.data[sep + 1..])
+        osc::split(self.data).1
     }
 }
 

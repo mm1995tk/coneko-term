@@ -168,8 +168,7 @@ impl<'a> Raw<'a> {
         let Raw::Osc { data, .. } = self else {
             return None;
         };
-        let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
-        let ps = &data[..end];
+        let (ps, pt) = crate::vt::osc::split(data);
         if ps.is_empty() || !ps.iter().all(u8::is_ascii_digit) {
             return None;
         }
@@ -177,7 +176,7 @@ impl<'a> Raw<'a> {
         for &b in ps {
             n = n.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
         }
-        Some((n, data.get(end + 1..).unwrap_or(&[])))
+        Some((n, pt.unwrap_or_default()))
     }
 }
 

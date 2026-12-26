@@ -16,7 +16,7 @@
 
 use terminal_specs::spec::kitty::dnd::{
     MetadataKey, More, ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, ERROR_SEPARATOR, ERROR_UNKNOWN,
-    KEY_SEPARATOR, KEY_VALUE_SEPARATOR, METADATA_END, MIME_SEPARATOR, START_DRAG_X, URI_LIST_MIME,
+    KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MIME_SEPARATOR, START_DRAG_X, URI_LIST_MIME,
 };
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 
@@ -48,7 +48,7 @@ impl<'a> Command<'a> {
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
     pub fn text(self) -> &'a [u8] {
-        osc::split(self.data).1
+        osc::split(self.data).1.unwrap_or_default()
     }
 
     /// OSC の終わり。
@@ -60,23 +60,19 @@ impl<'a> Command<'a> {
     /// 中身を読む。Ps の後に `;` が無い、メタデータが UTF-8 でない、数が読めない（`i32` に収まらない・`i` が
     /// 負）、`t` が 1 字でないものは `None`。
     pub fn packet(self) -> Option<Packet<'a>> {
-        let sep = self.data.iter().position(|&b| b == METADATA_END)?;
-        let (meta, payload) = osc::split(&self.data[sep + 1..]);
+        let (meta, payload) = osc::split(osc::split(self.data).1?);
         Some(Packet {
             meta: Meta::parse(std::str::from_utf8(meta).ok()?)?,
-            payload,
+            payload: payload.unwrap_or_default(),
         })
     }
 
     /// 読めないパケット（[`Command::packet`] が `None`）の、分けて送られるパケットのつなぎに要るところだけを読む。
     /// Ps の後に `;` が無ければ `None`。
     pub fn unreadable(self) -> Option<Unreadable> {
-        let sep = self.data.iter().position(|&b| b == METADATA_END)?;
+        let (meta, _) = osc::split(osc::split(self.data).1?);
         let mut packet = Unreadable::default();
-        for kv in osc::split(&self.data[sep + 1..])
-            .0
-            .split(|&b| b == KEY_SEPARATOR)
-        {
+        for kv in meta.split(|&b| b == KEY_SEPARATOR) {
             let [key, KEY_VALUE_SEPARATOR, value @ ..] = kv else {
                 continue;
             };

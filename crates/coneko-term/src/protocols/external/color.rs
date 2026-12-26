@@ -150,7 +150,7 @@ impl<'a> Command<'a> {
 
     /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
     pub fn text(self) -> &'a [u8] {
-        crate::vt::osc::split(self.data).1
+        crate::vt::osc::split(self.data).1.unwrap_or_default()
     }
 
     /// OSC の終わり。
