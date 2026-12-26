@@ -129,7 +129,7 @@ fn more_other_than_one_ends_the_chunks() {
 fn file_transfer_commands_with_unreadable_numbers_are_ignored() {
     let mut t = Terminal::new(5, 20);
     t.write(
-        b"\x1b]5113;ac=send;id=a;q=3\x1b\\\x1b]5113;ac=send;id=b;q=+1\x1b\\\x1b]5113;ac=receive;id=c;sz=+3\x1b\\",
+        b"\x1b]5113;ac=send;id=a;q=x\x1b\\\x1b]5113;ac=send;id=b;q=\x1b\\\x1b]5113;ac=receive;id=c;sz=--3\x1b\\",
     );
     assert!(file_transfer(&mut t).is_empty());
     t.write(b"\x1b]5113;ac=receive;id=c;sz=03;q=2\x1b\\");
@@ -459,8 +459,8 @@ fn unknown_and_malformed_packets_are_dropped() {
         "ac=bogus;id=a",
         "id=a",
         "ac=send",
-        "ac=send;id=a b",
-        "ac=send;id=a;q=3",
+        "ac=send;id= ",
+        "ac=send;id=a;q=x",
         "ac=send;id=a;pw=!!!",
         "ac=send;id=a;sz=x",
         "ac=file;id=a;n=Zg==",

@@ -13,8 +13,8 @@
 //!
 //! - 読むのは `ac=send`・`receive`・`file`・`data`・`end_data`・`finish`・`cancel`。`ac=status` など
 //!   クライアントから来ないものは捨てる。
-//! - 鍵や値が知らないもの・読めないものは捨てる（`ac` が無い・知らない、`id` が空か `safe_string`
-//!   でない、`file` に `fid` か `n` が無い、base64 や数が読めない、`ft`・`zip`・`tt`・`q` が知らない値）。
+//! - 鍵や値が知らないもの・読めないものは捨てる（`ac` が無い・知らない、`id` が無いか空、
+//!   `file` に `fid` か `n` が無い、base64 や数が読めない、`ft`・`zip`・`tt` が知らない値）。
 //!   知らない鍵は仕様どおり無視する。捨てたものに返事は出さない。
 //! - 答え（`reply`）は、`send`・`receive` で開いたセッションのものだけを出す。開いていない `id`、RIS の前の `id`、
 //!   取り消しに答え終わった `id` の答えは出さない。`finish` のあとと、エラーで終えたあとの答え（書き込みのエラー
@@ -35,17 +35,20 @@
 //!
 //! # 数と語の読み方
 //!
-//! - 整数（`mod`・`prm`・`sz`・`q`）: 先頭の `-` を 1 つだけ受け、`+` は受けない。先頭の `0` は受ける。`i64` に
+//! 仕様に無い書き方も、kitty に合わせて受ける。
+//!
+//! - 整数（`mod`・`prm`・`sz`・`q`）: 先頭の `+` か `-` を 1 つと、前後の空白を受ける。先頭の `0` も受ける。`i64` に
 //!   収まらなければ命令を読まない。`-1` は指定なし。`sz` は負なら指定なし、`prm` は `u32` に収まらなければ指定なし。
-//!   `q` は `0`・`1`・`2` でなければ命令を読まない。
+//!   `q` は、負なら `0`、2 より大きければ `2` と同じ。
+//! - base64（`pw`・`n`・`d`）: 詰め物は省いてよい。
 //! - `ac`・`ft`・`zip`・`tt`: 字の並びで規格の名前と比べる。知らない名前なら命令を読まない。`ac=status` は
 //!   規格にあるが、端末からプログラムへ送るものなので、端末に来たら読まない。
-//! - `id`・`fid`・`pr`: 空でなく、`safe_string` の字だけ。
+//! - `id`・`fid`・`pr`: `safe_string` に使えない字を取り除く。残りが空なら、書いていないものとして扱う。
 //! - 同じキーが何度もあれば後のものを読み、`=` の無い項目と知らないキーは読み飛ばす。
 
 use terminal_specs::spec::kitty::file_transfer::{
-    fields, is_safe_string, specified, write_command, Action, Compression, Failure, Field,
-    FileType as SpecFileType, Key, TransmissionType, MAX_CHUNK_BYTES,
+    fields, is_safe_string, is_safe_string_byte, specified, write_command, Action, Compression,
+    Failure, Field, FileType as SpecFileType, Key, TransmissionType, MAX_CHUNK_BYTES,
 };
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 use terminal_specs::WriteSequence;
@@ -54,6 +57,7 @@ use crate::support::{base64, decimal};
 use crate::terminal::file_transfer::FileTransfer;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
+use std::borrow::Cow;
 /// `st` の値のうち成功を表すもの（[`ReplyStatus::Success`]）と、`q` の値（[`Start::quiet`]）。
 pub(crate) use terminal_specs::spec::kitty::file_transfer::{Quiet, Status};
 
@@ -234,7 +238,7 @@ impl<'a> Command<'a> {
     /// 読めないものは `None`（モジュールの説明の「数と語の読み方」）。
     pub fn request(self) -> Option<Request<'a>> {
         let f = Fields::parse(std::str::from_utf8(osc::split(self.data).1?).ok()?);
-        let id = safe_id(f.id)?;
+        let id = received_id(f.id)?;
         Some(match Action::try_from(f.ac?.as_bytes()).ok()? {
             Action::Send => Request::Send(f.start(id)?),
             Action::Receive => Request::Receive(f.start(id)?),
@@ -250,7 +254,7 @@ impl<'a> Command<'a> {
 }
 
 /// ファイルの転送の命令の中身。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Request<'a> {
     /// `ac=send`。
     Send(Start<'a>),
@@ -263,20 +267,20 @@ pub(crate) enum Request<'a> {
     /// `ac=finish`。
     Finish {
         /// セッションの `id`。
-        id: &'a str,
+        id: Cow<'a, str>,
     },
     /// `ac=cancel`。
     Cancel {
         /// セッションの `id`。
-        id: &'a str,
+        id: Cow<'a, str>,
     },
 }
 
 /// `ac=send`・`ac=receive` の中身。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Start<'a> {
     /// セッションの `id`。
-    pub id: &'a str,
+    pub id: Cow<'a, str>,
     /// `pw`（base64 のまま）。
     pub bypass: Option<&'a str>,
     /// `q`（省略は全部答える）。
@@ -286,12 +290,12 @@ pub(crate) struct Start<'a> {
 }
 
 /// `ac=file` の中身。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct File<'a> {
     /// セッションの `id`。
-    pub id: &'a str,
+    pub id: Cow<'a, str>,
     /// `fid`。
-    pub file_id: &'a str,
+    pub file_id: Cow<'a, str>,
     /// `n`（base64 のまま）。
     pub name: &'a str,
     /// `ft`。
@@ -307,25 +311,25 @@ pub(crate) struct File<'a> {
     /// `sz`。
     pub size: Option<u64>,
     /// `pr`。
-    pub parent: Option<&'a str>,
+    pub parent: Option<Cow<'a, str>>,
 }
 
 /// `ac=data`・`ac=end_data` の中身。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Data<'a> {
     /// セッションの `id`。
-    pub id: &'a str,
+    pub id: Cow<'a, str>,
     /// `fid`。
-    pub file_id: &'a str,
+    pub file_id: Cow<'a, str>,
     /// `d`（base64 のまま）。
     pub data: Option<&'a str>,
     /// `end_data` か。
     pub end: bool,
 }
 
-/// `pw`・`n`・`d` の base64 を戻す（厳密な読み方）。読めなければ `None`。
+/// `pw`・`n`・`d` の base64 を戻す。詰め物は省いてよい。読めなければ `None`。
 fn decode(value: &str) -> Option<Vec<u8>> {
-    base64::decode(value.as_bytes())
+    base64::decode_unpadded(value.as_bytes())
 }
 
 #[derive(Default)]
@@ -350,7 +354,7 @@ struct Fields<'a> {
 fn opt_int(s: Option<&str>) -> Option<Option<i64>> {
     match s {
         None => Some(None),
-        Some(s) => decimal::signed(s).map(specified),
+        Some(s) => decimal::lenient(s).map(specified),
     }
 }
 
@@ -358,8 +362,18 @@ fn opt_unsigned(s: Option<&str>) -> Option<Option<u64>> {
     Some(opt_int(s)?.and_then(|n| u64::try_from(n).ok()))
 }
 
-fn safe_id(s: Option<&str>) -> Option<&str> {
-    s.filter(|s| !s.is_empty() && is_safe_string(s))
+/// 命令に書かれた識別子から、使えない字を取り除く。残りが空なら `None`。
+fn received_id(id: Option<&str>) -> Option<Cow<'_, str>> {
+    let id = id?;
+    let id = if is_safe_string(id) {
+        Cow::Borrowed(id)
+    } else {
+        id.bytes()
+            .filter(|&b| is_safe_string_byte(b))
+            .map(char::from)
+            .collect()
+    };
+    (!id.is_empty()).then_some(id)
 }
 
 impl<'a> Fields<'a> {
@@ -389,10 +403,14 @@ impl<'a> Fields<'a> {
         f
     }
 
-    fn start(&self, id: &'a str) -> Option<Start<'a>> {
+    fn start(&self, id: Cow<'a, str>) -> Option<Start<'a>> {
         let quiet = match self.q {
             None => Quiet::Verbose,
-            Some(q) => Quiet::try_from(u32::try_from(decimal::signed(q)?).ok()?).ok()?,
+            Some(q) => match decimal::lenient(q)? {
+                ..=0 => Quiet::Verbose,
+                1 => Quiet::Errors,
+                2.. => Quiet::Silent,
+            },
         };
         Some(Start {
             id,
@@ -402,14 +420,10 @@ impl<'a> Fields<'a> {
         })
     }
 
-    fn file(&self, id: &'a str) -> Option<File<'a>> {
-        let parent = match self.pr {
-            None => None,
-            Some(p) => Some(safe_id(Some(p))?),
-        };
+    fn file(&self, id: Cow<'a, str>) -> Option<File<'a>> {
         Some(File {
             id,
-            file_id: safe_id(self.fid)?,
+            file_id: received_id(self.fid)?,
             name: self.n?,
             file_type: match self.ft {
                 None => FileType::Regular,
@@ -432,14 +446,14 @@ impl<'a> Fields<'a> {
             mtime: opt_int(self.mtime)?,
             permissions: opt_int(self.prm)?.and_then(|n| u32::try_from(n).ok()),
             size: opt_unsigned(self.sz)?,
-            parent,
+            parent: received_id(self.pr),
         })
     }
 
-    fn data(&self, id: &'a str, end: bool) -> Option<Data<'a>> {
+    fn data(&self, id: Cow<'a, str>, end: bool) -> Option<Data<'a>> {
         Some(Data {
             id,
-            file_id: safe_id(self.fid)?,
+            file_id: received_id(self.fid)?,
             data: self.d,
             end,
         })
@@ -772,9 +786,9 @@ pub enum FileTransferEvent {
 /// 従って省くとき `None`。一覧とデータは、quiet では省かない。`id` か `fid` が空か、使えない字を含むときも
 /// `None`（どのセッションやファイルへの返事か伝えられないので、送らない）。
 pub(crate) fn reply<'a>(transfer: &mut FileTransfer, reply: Reply<'a>) -> Option<Reply<'a>> {
-    safe_id(Some(reply.id()))?;
-    if let Some(file_id) = reply.file_id() {
-        safe_id(Some(file_id))?;
+    let writable = |id: &str| !id.is_empty() && is_safe_string(id);
+    if !writable(reply.id()) || !reply.file_id().is_none_or(writable) {
+        return None;
     }
     let quiet = transfer.quiet_of(reply.id())?;
     let Reply::Status(status) = &reply else {
@@ -823,7 +837,7 @@ fn start(s: Start<'_>) -> Option<FileTransferStart> {
         Some(pw) => Some(text(pw)?),
     };
     Some(FileTransferStart {
-        id: s.id.to_string(),
+        id: s.id.into_owned(),
         bypass,
         quiet: u32::from(s.quiet) as u8,
         paths: s.paths,
@@ -835,8 +849,8 @@ fn event(request: Request<'_>) -> Option<FileTransferEvent> {
         Request::Send(s) => FileTransferEvent::Send(start(s)?),
         Request::Receive(s) => FileTransferEvent::Receive(start(s)?),
         Request::File(f) => FileTransferEvent::File(FileTransferFile {
-            id: f.id.to_string(),
-            file_id: f.file_id.to_string(),
+            id: f.id.into_owned(),
+            file_id: f.file_id.into_owned(),
             name: text(f.name)?,
             file_type: f.file_type,
             compression: f.compression,
@@ -844,19 +858,23 @@ fn event(request: Request<'_>) -> Option<FileTransferEvent> {
             mtime: f.mtime,
             permissions: f.permissions,
             size: f.size,
-            parent: f.parent.map(str::to_string),
+            parent: f.parent.map(Cow::into_owned),
         }),
         Request::Data(d) => FileTransferEvent::Data(FileTransferData {
-            id: d.id.to_string(),
-            file_id: d.file_id.to_string(),
+            id: d.id.into_owned(),
+            file_id: d.file_id.into_owned(),
             data: match d.data {
                 None => Vec::new(),
                 Some(d) => decode(d)?,
             },
             end: d.end,
         }),
-        Request::Finish { id } => FileTransferEvent::Finish { id: id.to_string() },
-        Request::Cancel { id } => FileTransferEvent::Cancel { id: id.to_string() },
+        Request::Finish { id } => FileTransferEvent::Finish {
+            id: id.into_owned(),
+        },
+        Request::Cancel { id } => FileTransferEvent::Cancel {
+            id: id.into_owned(),
+        },
     })
 }
 
@@ -909,17 +927,17 @@ mod tests {
     fn actions() {
         assert_eq!(
             request_of(b"5113;ac=finish;id=a"),
-            Some(Request::Finish { id: "a" })
+            Some(Request::Finish { id: "a".into() })
         );
         assert_eq!(
             request_of(b"5113;ac=cancel;id=a"),
-            Some(Request::Cancel { id: "a" })
+            Some(Request::Cancel { id: "a".into() })
         );
         assert_eq!(
             request_of(b"5113;ac=data;id=a;fid=f;d=AQID"),
             Some(Request::Data(Data {
-                id: "a",
-                file_id: "f",
+                id: "a".into(),
+                file_id: "f".into(),
                 data: Some("AQID"),
                 end: false
             }))
@@ -927,8 +945,8 @@ mod tests {
         assert_eq!(
             request_of(b"5113;ac=end_data;id=a;fid=f"),
             Some(Request::Data(Data {
-                id: "a",
-                file_id: "f",
+                id: "a".into(),
+                file_id: "f".into(),
                 data: None,
                 end: true
             }))
@@ -940,7 +958,7 @@ mod tests {
             b"5113;id=a",
             b"5113;ac=send",
             b"5113;ac=send;id=",
-            b"5113;ac=send;id=a b",
+            b"5113;ac=send;id= ~",
             b"5113;ac=send;id=\xff",
             b"5113;ac=data;id=a",
         ] {
@@ -953,7 +971,7 @@ mod tests {
         assert_eq!(
             start(b"5113;ac=send;id=s;pw=c2hhMjU2Ong=;q=1;sz=3"),
             Some(Start {
-                id: "s",
+                id: "s".into(),
                 bypass: Some("c2hhMjU2Ong="),
                 quiet: Quiet::Errors,
                 paths: Some(3),
@@ -969,12 +987,14 @@ mod tests {
             start(b"5113;ac=send;id=s;q=01").unwrap().quiet,
             Quiet::Errors
         );
-        for bad in [
-            &b"5113;ac=send;id=s;q=+1"[..],
-            b"5113;ac=send;id=s;q=-1",
-            b"5113;ac=send;id=s;q=3",
-            b"5113;ac=send;id=s;q=",
+        for (data, quiet) in [
+            (&b"5113;ac=send;id=s;q=+1"[..], Quiet::Errors),
+            (b"5113;ac=send;id=s;q=-1", Quiet::Verbose),
+            (b"5113;ac=send;id=s;q=3", Quiet::Silent),
         ] {
+            assert_eq!(start(data).unwrap().quiet, quiet, "{data:?}");
+        }
+        for bad in [&b"5113;ac=send;id=s;q="[..], b"5113;ac=send;id=s;q=x"] {
             assert_eq!(start(bad), None, "{bad:?}");
         }
         assert!(matches!(
@@ -984,12 +1004,12 @@ mod tests {
     }
 
     #[test]
-    fn integers_take_minus_but_not_plus() {
+    fn integers() {
         let sz = |data: &[u8]| start(data).map(|s| s.paths);
         assert_eq!(sz(b"5113;ac=send;id=s;sz=03"), Some(Some(3)));
         assert_eq!(sz(b"5113;ac=send;id=s;sz=-1"), Some(None));
         assert_eq!(sz(b"5113;ac=send;id=s;sz=-2"), Some(None));
-        assert_eq!(sz(b"5113;ac=send;id=s;sz=+3"), None);
+        assert_eq!(sz(b"5113;ac=send;id=s;sz= +3 "), Some(Some(3)));
         assert_eq!(sz(b"5113;ac=send;id=s;sz=--3"), None);
         assert_eq!(sz(b"5113;ac=send;id=s;sz=-"), None);
         assert_eq!(sz(b"5113;ac=send;id=s;sz=9223372036854775808"), None);
@@ -1008,8 +1028,8 @@ mod tests {
                 b"5113;ac=file;id=s;fid=f1;n=YQ==;ft=symlink;zip=zlib;tt=rsync;mod=5;prm=420;sz=3;pr=d"
             ),
             Some(File {
-                id: "s",
-                file_id: "f1",
+                id: "s".into(),
+                file_id: "f1".into(),
                 name: "YQ==",
                 file_type: FileType::Symlink,
                 compression: FileCompression::Zlib,
@@ -1017,7 +1037,7 @@ mod tests {
                 mtime: Some(5),
                 permissions: Some(420),
                 size: Some(3),
-                parent: Some("d"),
+                parent: Some("d".into()),
             })
         );
         let f = file(b"5113;ac=file;id=s;fid=f;n=YQ==;zip=none;tt=simple;ft=directory").unwrap();
@@ -1030,17 +1050,26 @@ mod tests {
             b"5113;ac=file;id=s;fid=f;n=YQ==;ft=Regular",
             b"5113;ac=file;id=s;fid=f;n=YQ==;zip=gzip",
             b"5113;ac=file;id=s;fid=f;n=YQ==;tt=x",
-            b"5113;ac=file;id=s;fid=f;n=YQ==;pr=a b",
+            b"5113;ac=file;id=s;fid= ;n=YQ==",
         ] {
             assert_eq!(file(bad), None, "{bad:?}");
         }
     }
 
     #[test]
+    fn unusable_characters_are_removed_from_ids() {
+        let f = file(b"5113;ac=file;id=a b;fid=\x1bf~;n=YQ;pr=p q").unwrap();
+        assert_eq!((&*f.id, &*f.file_id), ("ab", "f"));
+        assert_eq!(f.parent.as_deref(), Some("pq"));
+        let f = file(b"5113;ac=file;id=a;fid=f;n=YQ;pr=").unwrap();
+        assert_eq!(f.parent, None);
+    }
+
+    #[test]
     fn unknown_keys_and_repeats() {
         assert_eq!(
             request_of(b"5113;zz=1;ac=send;nokey;ac=finish;id=x;id=y"),
-            Some(Request::Finish { id: "y" })
+            Some(Request::Finish { id: "y".into() })
         );
     }
 
@@ -1132,7 +1161,8 @@ mod tests {
     #[test]
     fn decoding_values() {
         assert_eq!(decode("YQ==").unwrap(), b"a");
-        assert_eq!(decode("YQ"), None);
+        assert_eq!(decode("YQ").unwrap(), b"a");
+        assert_eq!(decode("Y"), None);
     }
 
     /// OSC 5113 を振り分ける。番号だけのもの（本文の無いもの）も、この機能の命令になる。
