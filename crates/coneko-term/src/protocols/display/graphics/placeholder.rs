@@ -85,10 +85,7 @@ pub(super) fn positions<'a>(
             let key = (image_id(holder), holder.underline);
             let name = *referred.entry(key).or_insert_with(|| {
                 let v = graphics.virtual_placement(key.0, key.1)?;
-                let name = PlacementName {
-                    image_id: v.image_id,
-                    placement_id: v.placement_id,
-                };
+                let name = PlacementName::new(v.image_id, v.placement_id, v.order);
                 wanted.contains(&name).then_some(name)
             });
             if let Some(name) = name {
@@ -213,6 +210,7 @@ fn finish(graphics: &Images, row: i64, run: &Run, out: &mut Vec<PlacedImage>) {
         native_size: false,
         dest_size: Some((dest_w as u32, dest_h as u32)),
         auto_side: None,
+        order: 0,
     };
     out.push(PlacedImage {
         row,

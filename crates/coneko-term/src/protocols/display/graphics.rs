@@ -54,8 +54,8 @@
 //!
 //! - 親は、今の画面の配置（これ自体がほかの配置を基準にしていてもよい）か、仮の配置。仮の配置の位置は、それを引く
 //!   placeholder の字のうち、いちばん左の列といちばん上の行（スクロールバックも含める）。字が無ければ出ない。
-//! - `Q` が無ければ、`P` の画像の配置から選ぶ。kitty はいちばん古いものを選ぶが、coneko-term は配置の古さを覚えて
-//!   いないので、番号の無いもの・画面のもの・上の行のものを先に選ぶ。`P` が無ければ、`Q` は読み飛ばす。
+//! - `Q` が無ければ、kitty と同じく、`P` の画像のいちばん古い配置を親にする。同じ番号で置き直しても、古さは
+//!   変わらない。`P` が無ければ、`Q` は読み飛ばす。
 //! - 親が無ければ `ENOPARENT`、親をたどると自分に戻るなら `ECYCLE`、[`MIN_RELATIVE_CHAIN`] 段を超えて連なるなら
 //!   `ETOODEEP`、`U=1` と一緒なら `EINVAL`、1 つの画面で [`MAX_RELATIVES`] 個を超えるなら `ENOSPC`。
 //! - 親が無くなった配置は、次の画像の命令のときに捨てる。それまでも [`crate::Terminal::placements`] には出ない。
@@ -108,7 +108,7 @@ pub use crate::terminal::images::{
     Animation, FrameBase, FrameOp, Image, ImageFormat, PlayState, AUTO_ID_BASE, DEFAULT_CELL_SIZE,
     DEFAULT_GAP, DEFAULT_QUOTA, MAX_FRAMES, MAX_IMAGES, MAX_OPS, MAX_VIRTUALS,
 };
-pub(crate) use place::{feed_step, placements, set_quota, visible_placements};
+pub(crate) use place::{feed_step, placements, set_quota, virtual_name, visible_placements};
 pub use placeholder::PLACEHOLDER;
 pub(crate) use protocol::{apply, Output, Upload};
 

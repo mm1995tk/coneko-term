@@ -43,7 +43,9 @@ pub(crate) struct PlaceKeys {
 /// 基準にする配置（`P`・`Q`）と、その左上のセルからのずれ（`H`・`V`）。
 #[derive(Clone, Copy, Debug)]
 struct Parent {
-    name: PlacementName,
+    image_id: u32,
+    /// 0 なら、その画像のいちばん古い配置。
+    placement_id: u32,
     columns: i32,
     rows: i32,
 }
@@ -120,18 +122,17 @@ pub(super) fn parse_keys(
     // 規格に無い数（`U=2` など）は、kitty と同じく仮の配置として扱う。
     let virtual_placement =
         display.placement_kind().map_err(|_| INVALID)? != Numbered::Known(PlacementKind::Normal);
-    let parent = PlacementName {
-        image_id: n(DisplayKey::ParentImageId)?.unwrap_or(0),
-        placement_id: n(DisplayKey::ParentPlacementId)?.unwrap_or(0),
-    };
+    let image_id = n(DisplayKey::ParentImageId)?.unwrap_or(0);
+    let placement_id = n(DisplayKey::ParentPlacementId)?.unwrap_or(0);
     let offset = |key| display.signed(key).map_err(|_| INVALID);
     let parent = Parent {
-        name: parent,
+        image_id,
+        placement_id,
         columns: offset(DisplayKey::HorizontalOffset)?.unwrap_or(0),
         rows: offset(DisplayKey::VerticalOffset)?.unwrap_or(0),
     };
     // `P` が無ければ、kitty と同じく `Q` だけを書いても相対の配置にしない
-    let is_relative = parent.name.image_id != 0;
+    let is_relative = parent.image_id != 0;
     if is_relative && virtual_placement {
         return Err((EINVAL, "a virtual placement cannot be relative"));
     }
@@ -161,7 +162,7 @@ fn div_ceil(a: u64, b: u64) -> u64 {
     a.div_ceil(b.max(1))
 }
 
-/// 画像と置き方のキーから、配置（`col` は 0。あとで画面が決める）を作る。
+/// 画像と置き方のキーから、配置（`col` と `order` は 0。あとで決める）を作る。
 pub(super) fn resolve(image: &Image, k: &PlaceKeys, cell: (u32, u32)) -> Result<Placement, Fail> {
     let (iw, ih) = (image.width, image.height);
     let known = iw > 0 && ih > 0;
@@ -229,6 +230,7 @@ pub(super) fn resolve(image: &Image, k: &PlaceKeys, cell: (u32, u32)) -> Result<
             (1.., 0) if known => Some(AutoSide::Rows),
             _ => None,
         },
+        order: 0,
     })
 }
 
@@ -278,6 +280,7 @@ pub(super) fn into_virtual(p: Placement) -> VirtualPlacement {
         native_size: _,
         dest_size: _,
         auto_side: _,
+        order,
     } = p;
     VirtualPlacement {
         image_id,
@@ -291,6 +294,7 @@ pub(super) fn into_virtual(p: Placement) -> VirtualPlacement {
         cols,
         rows,
         z,
+        order,
     }
 }
 
@@ -340,11 +344,11 @@ impl Exec<'_> {
     }
 
     /// 決めた配置を、キーが選んだ置き方（画面・仮の配置・ほかの配置を基準）で置く。
-    pub(super) fn put(&mut self, placement: Placement, k: &PlaceKeys) -> Result<(), Fail> {
+    pub(super) fn put(&mut self, mut placement: Placement, k: &PlaceKeys) -> Result<(), Fail> {
         if let Some(parent) = k.parent {
             // 送り直した画像や捨てた画像の配置を、親にしない
             settle(self.images, self.screen);
-            let name = self.find_parent(parent.name)?;
+            let name = self.find_parent(parent.image_id, parent.placement_id)?;
             self.check_parent(placement.name(), name)?;
             self.effects.push(Effect::PlaceRelative(RelativePlacement {
                 placement,
@@ -353,8 +357,11 @@ impl Exec<'_> {
                 rows: parent.rows,
             }));
         } else if k.virtual_placement {
-            if let Some(name) = placement.name() {
-                self.screen.remove_placement(name);
+            // 送り直す前の画像の配置から、順番を引き継がない
+            drop_removed(self.images, self.screen);
+            placement.order = order(self.images, self.screen, &placement);
+            if placement.placement_id != 0 {
+                self.screen.remove_placement(placement.name());
             }
             self.images.add_virtual(into_virtual(placement));
         } else {
@@ -366,53 +373,35 @@ impl Exec<'_> {
         Ok(())
     }
 
-    /// `P` と `Q` が指す、今の画面の配置か仮の配置。
-    ///
-    /// `Q` が無ければ（0 なら）、その画像の配置から選ぶ（kitty と同じく受ける）。kitty はいちばん古いものを選ぶが、
-    /// 画面は配置の古さを覚えていないので、番号の無いもの・画面のもの・上の行のものを先に選ぶ。
-    fn find_parent(&mut self, parent: PlacementName) -> Result<PlacementName, Fail> {
-        let found = if parent.placement_id != 0 {
-            is_virtual(self.images, parent) || self.screen.has_placement(parent)
+    /// `P` と `Q` が指す、今の画面の配置か仮の配置。`Q` が無ければ（0 なら）、kitty と同じく、その画像の
+    /// いちばん古い配置。
+    fn find_parent(&mut self, image_id: u32, placement_id: u32) -> Result<PlacementName, Fail> {
+        let found = if placement_id != 0 {
+            let name = PlacementName::new(image_id, placement_id, 0);
+            (is_virtual(self.images, name) || self.screen.placement_order(name).is_some())
+                .then_some(name)
         } else {
-            self.screen.has_unnumbered_placement(parent.image_id) || is_virtual(self.images, parent)
+            let virtuals = self.images.virtuals().iter();
+            virtuals
+                .filter(|v| v.image_id == image_id)
+                .map(|v| (v.order, virtual_name(v)))
+                .chain(self.screen.oldest_placement(image_id))
+                .min_by_key(|&(order, _)| order)
+                .map(|(_, name)| name)
         };
-        if found {
-            return Ok(parent);
-        }
-        let any = |images: &Images| {
-            let v = images
-                .virtuals()
-                .iter()
-                .find(|v| v.image_id == parent.image_id)?;
-            Some(PlacementName {
-                image_id: v.image_id,
-                placement_id: v.placement_id,
-            })
-        };
-        (parent.placement_id == 0)
-            .then(|| {
-                self.screen
-                    .first_numbered_placement(parent.image_id)
-                    .or_else(|| any(self.images))
-            })
-            .flatten()
-            .ok_or((PARENT_NOT_FOUND, "parent placement not found"))
+        found.ok_or((PARENT_NOT_FOUND, "parent placement not found"))
     }
 
-    /// 配置 `name`（番号が無ければ `None`）を、今ある配置 `parent` を親にして置けるか。
-    fn check_parent(
-        &mut self,
-        name: Option<PlacementName>,
-        parent: PlacementName,
-    ) -> Result<(), Fail> {
-        if name.is_some_and(|name| self.screen.makes_cycle(name, parent)) {
+    /// 配置 `name` を、今ある配置 `parent` を親にして置けるか。
+    fn check_parent(&mut self, name: PlacementName, parent: PlacementName) -> Result<(), Fail> {
+        if self.screen.makes_cycle(name, parent) {
             return Err((PARENT_CYCLE, "the placement would be its own ancestor"));
         }
         if self.screen.chain_length(name, parent) > MIN_RELATIVE_CHAIN {
             return Err((PARENT_TOO_DEEP, "too many levels of relative placements"));
         }
         let relatives = self.screen.relatives();
-        let replaces = name.is_some() && relatives.iter().any(|r| r.placement.name() == name);
+        let replaces = relatives.iter().any(|r| r.placement.name() == name);
         if relatives.len() >= MAX_RELATIVES && !replaces {
             return Err(("ENOSPC", "too many relative placements"));
         }
@@ -530,8 +519,9 @@ pub(super) fn apply_effects(
                 let c = screen.cursor();
                 let (cols, rows) = (placement.cols as usize, placement.rows as usize);
                 placement.col = c.x;
-                if let Some(name) = placement.name() {
-                    images.remove_virtuals(name.image_id, name.placement_id);
+                placement.order = order(images, screen, &placement);
+                if placement.placement_id != 0 {
+                    images.remove_virtuals(placement.image_id, placement.placement_id);
                 }
                 screen.add_placement(placement);
                 if move_cursor {
@@ -546,9 +536,11 @@ pub(super) fn apply_effects(
                     }
                 }
             }
-            Effect::PlaceRelative(relative) => {
-                if let Some(name) = relative.placement.name() {
-                    images.remove_virtuals(name.image_id, name.placement_id);
+            Effect::PlaceRelative(mut relative) => {
+                let placement = &mut relative.placement;
+                placement.order = order(images, screen, placement);
+                if placement.placement_id != 0 {
+                    images.remove_virtuals(placement.image_id, placement.placement_id);
                 }
                 screen.add_relative(relative);
             }
@@ -652,12 +644,30 @@ fn free_unplaced(images: &mut Images, screen: &mut Screen, mut ids: Vec<u32>) {
     }
 }
 
+/// これから置く配置の順番。同じ番号の配置があれば、その順番を引き継ぐ（kitty と同じ）。
+fn order(images: &mut Images, screen: &mut Screen, placement: &Placement) -> u64 {
+    let replaced = (placement.placement_id != 0)
+        .then(|| {
+            let name = placement.name();
+            let virtuals = images.virtuals().iter();
+            virtuals
+                .filter(|v| virtual_name(v) == name)
+                .map(|v| v.order)
+                .next()
+                .or_else(|| screen.placement_order(name))
+        })
+        .flatten();
+    replaced.unwrap_or_else(|| images.next_order())
+}
+
+/// 仮の配置の名前。
+pub(crate) fn virtual_name(v: &VirtualPlacement) -> PlacementName {
+    PlacementName::new(v.image_id, v.placement_id, v.order)
+}
+
 /// 名前が仮の配置のものか。
 fn is_virtual(images: &Images, name: PlacementName) -> bool {
-    images
-        .virtuals()
-        .iter()
-        .any(|v| v.image_id == name.image_id && v.placement_id == name.placement_id)
+    images.virtuals().iter().any(|v| virtual_name(v) == name)
 }
 
 /// 今の画面の相対の配置の親のうち、仮の配置。
@@ -753,6 +763,7 @@ fn on_screen<'a>(images: &Images, screen: &'a Screen) -> impl Iterator<Item = Pl
             col: p.col as i64,
             placement: Placement {
                 dest_size: aspect_size(p, cell),
+                order: 0,
                 ..p.clone()
             },
         })
@@ -770,6 +781,7 @@ fn relative<'a>(images: &Images, screen: &'a Screen) -> impl Iterator<Item = Pla
                 col,
                 placement: Placement {
                     dest_size: aspect_size(&r.placement, cell),
+                    order: 0,
                     ..r.placement.clone()
                 },
             })

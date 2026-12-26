@@ -49,6 +49,9 @@ pub struct Placement {
     pub dest_size: Option<(u32, u32)>,
     /// `c` と `r` のうち、書かれず、縦横比から決めた側。両方書いたときと、両方無いときは `None`。
     pub(crate) auto_side: Option<AutoSide>,
+    /// 置いた順番（大きいほど新しい）。同じ番号で置き直しても変わらない。画面にある配置では重ならない。
+    /// [`crate::Terminal::placements`] では 0。
+    pub(crate) order: u64,
 }
 
 /// 縦横比から決めた側（[`Placement`]）。
@@ -61,23 +64,34 @@ pub(crate) enum AutoSide {
 }
 
 impl Placement {
-    /// 配置の名前。番号が無ければ `None`。
-    pub(crate) fn name(&self) -> Option<PlacementName> {
-        (self.placement_id != 0).then_some(PlacementName {
-            image_id: self.image_id,
-            placement_id: self.placement_id,
-        })
+    /// 配置の名前。
+    pub(crate) fn name(&self) -> PlacementName {
+        PlacementName::new(self.image_id, self.placement_id, self.order)
     }
 }
 
-/// 配置を名指しする、画像の ID と配置の番号の組。
+/// 配置 1 つを指す名前。番号のある配置は画像の ID と番号で、番号の無い配置は画像の ID と置いた順番で見分ける。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct PlacementName {
     /// 画像の ID。
     pub(crate) image_id: u32,
 
-    /// 配置の番号。0 は、その画像の番号の無い配置（いくつかあれば、いちばん上の行のもの）。
+    /// 配置の番号。0 は番号が無い。
     pub(crate) placement_id: u32,
+
+    /// 番号の無い配置の、置いた順番。番号があれば 0。
+    order: u64,
+}
+
+impl PlacementName {
+    /// `order` は置いた順番（[`Placement::order`]）。番号があれば使わない。
+    pub(crate) fn new(image_id: u32, placement_id: u32, order: u64) -> Self {
+        PlacementName {
+            image_id,
+            placement_id,
+            order: if placement_id == 0 { order } else { 0 },
+        }
+    }
 }
 
 /// ほかの配置（親）を基準にした配置。
@@ -104,11 +118,7 @@ fn chain(
     relatives: &[RelativePlacement],
     name: PlacementName,
 ) -> impl Iterator<Item = &RelativePlacement> {
-    let find = move |name| {
-        relatives
-            .iter()
-            .find(move |r| r.placement.name() == Some(name))
-    };
+    let find = move |name| relatives.iter().find(move |r| r.placement.name() == name);
     std::iter::successors(find(name), move |r| find(r.parent))
 }
 
@@ -125,7 +135,7 @@ fn height(relatives: &[RelativePlacement], name: PlacementName) -> usize {
             return height;
         }
         height += 1;
-        parents = children.filter_map(|r| r.placement.name()).collect();
+        parents = children.map(|r| r.placement.name()).collect();
     }
 }
 
@@ -134,11 +144,7 @@ impl Buffer {
     fn anchored_positions(&self) -> HashMap<PlacementName, (i64, i64)> {
         let mut out = HashMap::new();
         for (row, p) in self.placements() {
-            let name = PlacementName {
-                image_id: p.image_id,
-                placement_id: p.placement_id,
-            };
-            out.entry(name).or_insert((row, p.col as i64));
+            out.entry(p.name()).or_insert((row, p.col as i64));
         }
         out
     }
@@ -186,7 +192,7 @@ impl Buffer {
                 .relatives
                 .iter()
                 .filter(|r| present.contains(&r.parent))
-                .filter_map(|r| r.placement.name())
+                .map(|r| r.placement.name())
                 .collect();
             present.extend(reached);
             if present.len() == before {
@@ -216,8 +222,8 @@ impl Buffer {
 impl Buffer {
     /// この名前の配置（相対の配置を含む）を消す。
     pub(super) fn remove_named(&mut self, name: PlacementName) {
-        self.retain_placements(|_, p| p.name() != Some(name));
-        self.retain_relatives(|r| r.placement.name() != Some(name));
+        self.retain_placements(|_, p| p.name() != name);
+        self.retain_relatives(|r| r.placement.name() != name);
     }
 }
 
@@ -248,7 +254,7 @@ impl Screen {
         let named: HashMap<PlacementName, &RelativePlacement> = b
             .relatives
             .iter()
-            .filter_map(|r| Some((r.placement.name()?, r)))
+            .map(|r| (r.placement.name(), r))
             .collect();
         let position = |r: &RelativePlacement| {
             let (mut row, mut col) = (0, 0);
@@ -266,38 +272,29 @@ impl Screen {
         b.relatives.iter().map(|r| (position(r), r)).collect()
     }
 
-    /// 今の画面に、この名前の配置（相対の配置を含む）があるか。
-    pub(crate) fn has_placement(&mut self, name: PlacementName) -> bool {
+    /// 今の画面にある配置（相対の配置を含む）。
+    fn all_placements(&mut self) -> impl Iterator<Item = &Placement> {
         self.charge_placements();
         let b = self.buf();
         b.lines
             .iter()
             .flat_map(|l| &l.placements)
             .chain(b.relatives.iter().map(|r| &r.placement))
-            .any(|p| p.name() == Some(name))
     }
 
-    /// 今の画面の行に、この画像の番号の無い配置が付いているか。
-    pub(crate) fn has_unnumbered_placement(&mut self, image_id: u32) -> bool {
-        self.charge_placements();
-        self.buf()
-            .lines
-            .iter()
-            .flat_map(|l| &l.placements)
-            .any(|p| p.image_id == image_id && p.placement_id == 0)
+    /// 今の画面にある、この名前の配置（相対の配置を含む）の、置いた順番。無ければ `None`。
+    pub(crate) fn placement_order(&mut self, name: PlacementName) -> Option<u64> {
+        self.all_placements()
+            .find(|p| p.name() == name)
+            .map(|p| p.order)
     }
 
-    /// 今の画面にある、この画像の番号のある配置のうち、最初のもの。行に付いた配置を上の行から見て、無ければ、ほかの
-    /// 配置を基準にした配置を足した順に見る。
-    pub(crate) fn first_numbered_placement(&mut self, image_id: u32) -> Option<PlacementName> {
-        self.charge_placements();
-        let b = self.buf();
-        b.lines
-            .iter()
-            .flat_map(|l| &l.placements)
-            .chain(b.relatives.iter().map(|r| &r.placement))
+    /// 今の画面にある、この画像の配置（相対の配置を含む）のうち、いちばん古いものの順番と名前。
+    pub(crate) fn oldest_placement(&mut self, image_id: u32) -> Option<(u64, PlacementName)> {
+        self.all_placements()
             .filter(|p| p.image_id == image_id)
-            .find_map(Placement::name)
+            .map(|p| (p.order, p.name()))
+            .min_by_key(|&(order, _)| order)
     }
 
     /// 今の画面の配置（相対の配置を含む）を全部なめる分の仕事量を足す。
@@ -310,20 +307,15 @@ impl Screen {
     /// 今の画面の配置 `parent` の下に配置 `name` を置くと、親をたどって自分に戻るか。
     pub(crate) fn makes_cycle(&mut self, name: PlacementName, parent: PlacementName) -> bool {
         self.charge_chain();
-        name == parent
-            || chain(&self.buf().relatives, parent).any(|r| r.placement.name() == Some(name))
+        name == parent || chain(&self.buf().relatives, parent).any(|r| r.placement.name() == name)
     }
 
     /// 今の画面の配置 `parent` の下に配置 `name` を置いたときの、相対の配置が連なる長さ。すでに `name` の下に
     /// 連なっているものも数える。
-    pub(crate) fn chain_length(
-        &mut self,
-        name: Option<PlacementName>,
-        parent: PlacementName,
-    ) -> usize {
+    pub(crate) fn chain_length(&mut self, name: PlacementName, parent: PlacementName) -> usize {
         self.charge_chain();
         let relatives = &self.buf().relatives;
-        chain(relatives, parent).count() + 1 + name.map_or(0, |name| height(relatives, name))
+        chain(relatives, parent).count() + 1 + height(relatives, name)
     }
 
     /// 相対の配置の一覧を、連なりの段の数だけなめる分の仕事量を足す。
@@ -335,8 +327,8 @@ impl Screen {
     /// 今の画面に、ほかの配置を基準にした配置を足す。同じ画像の同じ（0 でない）番号の配置は置き換える。
     pub(crate) fn add_relative(&mut self, r: RelativePlacement) {
         let b = self.buf_mut();
-        if let Some(name) = r.placement.name() {
-            b.remove_named(name);
+        if r.placement.placement_id != 0 {
+            b.remove_named(r.placement.name());
         }
         b.relatives.push(r);
     }

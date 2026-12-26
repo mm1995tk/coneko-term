@@ -46,6 +46,8 @@ pub(crate) struct VirtualPlacement {
     pub(crate) rows: u32,
     /// 重ねる順（`z=`）。
     pub(crate) z: i32,
+    /// 置いた順番（大きいほど新しい）。画面に置いた配置とも比べられる。
+    pub(crate) order: u64,
 }
 
 /// 仮の配置（`U=1`）の数の上限。超えたら古いものから捨てる。
@@ -110,6 +112,8 @@ pub(crate) struct Images {
     next_auto_id: u32,
     /// 次に画像へ付ける通し番号（[`Image::serial`]）。
     next_serial: u64,
+    /// 次の配置の順番（[`Images::next_order`]）。
+    next_order: u64,
     /// セルの大きさ（画素。幅, 高さ）。`c`・`r` が無い配置の大きさを決めるのに使う。
     cell_size: (u32, u32),
     /// 捨てた（または送り直して置き換えた）画像の ID。配置を消すために取り出す。
@@ -136,6 +140,7 @@ impl Default for Images {
             quota: DEFAULT_QUOTA,
             next_auto_id: AUTO_ID_BASE,
             next_serial: 1,
+            next_order: 1,
             cell_size: DEFAULT_CELL_SIZE,
             removed: Vec::new(),
             virtuals: Vec::new(),
@@ -199,6 +204,13 @@ impl Images {
         if w > 0 && h > 0 {
             self.cell_size = (w, h);
         }
+    }
+
+    /// 新しい配置に付ける、置いた順番。1 から始まり、呼ぶたびに増える。
+    pub(crate) fn next_order(&mut self) -> u64 {
+        let order = self.next_order;
+        self.next_order += 1;
+        order
     }
 
     /// 仮の配置を足す。同じ画像の同じ番号のものは置き換える。数が上限を超えたら古いものから捨てる。
@@ -619,6 +631,7 @@ mod tests {
             cols: 1,
             rows: 1,
             z: 0,
+            order: 0,
         };
         let n = MAX_VIRTUALS as u32 + 5;
         for p in 1..=n {

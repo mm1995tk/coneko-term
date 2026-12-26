@@ -87,7 +87,7 @@ With `z` below 0 they go under the text, and with `z` below -1073741824 under th
 
 Feature queries (`a=q` with `e=`) are answered with the keys and values that are supported for that action. Keys that are only skipped, such as `N=` (usage hints), are not listed.
 
-Relative placements (`P=`, `Q=`, `H=`, `V=`) are supported: they move with their parent and are deleted with it, and a virtual placement can be the parent. The parent is named by `P` and `Q`; with `P` alone, one of the placements of that image is chosen. A chain can have up to 8 relative placements, and each screen up to 4096.
+Relative placements (`P=`, `Q=`, `H=`, `V=`) are supported: they move with their parent and are deleted with it, and a virtual placement can be the parent. The parent is named by `P` and `Q`; with `P` alone, it is the oldest placement of that image. A chain can have up to 8 relative placements, and each screen up to 4096.
 
 ### Animation frames
 

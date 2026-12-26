@@ -82,7 +82,7 @@ mod images;
 mod lines;
 mod repeat;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::Terminal;
 use crate::protocols::device;
@@ -90,7 +90,7 @@ use crate::protocols::display::editing::cursor::{self, Appearance, RestoreMotion
 use crate::protocols::display::prompt::{self, PromptMark};
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
 use crate::terminal::last_char::LastChar;
-use crate::terminal::screen::{Attrs, PerScreen, Screen};
+use crate::terminal::screen::{Attrs, PerScreen, PlacementName, Screen};
 use terminal_specs::spec::kitty::keyboard::PushFlags;
 use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
 use terminal_specs::WriteSequence;
@@ -111,6 +111,7 @@ impl Terminal {
         let alt_active = screen.is_alt_screen();
         let mut out = Out {
             images: images::select(screen, &st.images, max_scrollback, image_base64_limit),
+            parent_numbers: images::parent_numbers(screen, &st.images),
             ..Out::default()
         };
 
@@ -215,6 +216,8 @@ struct Out {
     last_char: LastChar,
     /// 書き出す画像の ID。この画像の配置だけを置く。
     images: HashSet<u32>,
+    /// 番号の無い配置のうち、親として名指しするものに付ける番号。
+    parent_numbers: HashMap<PlacementName, u32>,
 }
 
 /// 行を書く先。

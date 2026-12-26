@@ -555,7 +555,7 @@ fn relative_to_a_virtual_placement() {
     assert_eq!(t.visible_placements(0), t.placements());
 }
 
-/// `Q` が無ければ、`P` の画像の配置を親にする。番号の無い配置を先に選ぶ。`Q` だけなら、ふつうの配置になる。
+/// `Q` が無ければ、`P` の画像のいちばん古い配置を親にする。`Q` だけなら、ふつうの配置になる。
 #[test]
 fn parent_without_a_placement_number() {
     let mut t = with_parent();
@@ -563,16 +563,28 @@ fn parent_without_a_placement_number() {
     assert_eq!(reply(&mut t), ok("i=2,p=1"));
     assert_eq!(positions(&t), [(2, 4, 1, 1), (3, 6, 2, 1)]);
 
-    // 番号の無い配置
+    // いちばん古い配置を選ぶ。同じ番号で置き直しても、古さは変わらない
     t.write(b"\x1b[6;2H");
     apc(&mut t, "a=p,i=1,C=1,q=2");
+    t.write(b"\x1b[3;5H");
+    apc(&mut t, "a=p,i=1,p=1,C=1,q=2");
     apc(&mut t, "a=p,i=2,p=1,P=1,H=2,V=1,q=2");
-    assert_eq!(positions(&t), [(2, 4, 1, 1), (5, 1, 1, 0), (6, 3, 2, 1)]);
+    assert_eq!(positions(&t), [(2, 4, 1, 1), (5, 1, 1, 0), (3, 6, 2, 1)]);
+
+    // 番号の無い配置がいくつかあるとき。親と一緒に消えた画像は、データも捨てるので送り直す
+    apc(&mut t, "a=d,d=i,i=1,p=1");
+    assert_eq!(positions(&t), [(5, 1, 1, 0)]);
+    send(&mut t, 2, 10, 20);
+    t.write(b"\x1b[2;1H");
+    apc(&mut t, "a=p,i=1,C=1,q=2");
+    apc(&mut t, "a=p,i=2,p=1,P=1,H=2,V=1,q=2");
+    assert_eq!(positions(&t), [(1, 0, 1, 0), (5, 1, 1, 0), (6, 3, 2, 1)]);
     // 親と一緒に消える
     apc(&mut t, "a=d,d=q,x=2,y=6,z=0");
-    assert_eq!(positions(&t).len(), 1);
+    assert_eq!(positions(&t), [(1, 0, 1, 0)]);
 
     // 番号の無い仮の配置
+    send(&mut t, 2, 10, 20);
     apc(&mut t, "a=p,U=1,i=2,c=1,r=1,q=2");
     apc(&mut t, "a=p,i=1,p=3,P=2,H=1,q=2");
     t.write(format!("\x1b[1;1H\x1b[38;5;2m{P}{D0}{D0}\x1b[m").as_bytes());

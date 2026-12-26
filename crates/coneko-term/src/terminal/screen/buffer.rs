@@ -310,8 +310,8 @@ impl Buffer {
 
     /// 配置を足す。同じ画像の同じ（0 でない）配置の番号があれば、置き換える。
     pub fn add_placement(&mut self, y: usize, p: Placement) {
-        if let Some(name) = p.name() {
-            self.remove_named(name);
+        if p.placement_id != 0 {
+            self.remove_named(p.name());
         }
         self.line_mut(y).placements.push(p);
         self.placements_bound += 1;
