@@ -51,9 +51,9 @@ fn sgr_kitty_221_222_and_sub_params_on_plain_values() {
     w(&mut t, "\x1b[1m\x1b[222m");
     assert!(pen(&t).flags.contains(AttrFlags::BOLD));
     assert!(!pen(&t).flags.contains(AttrFlags::DIM));
-    // サブパラメーターを使わない番号に付いていたら、その属性は読み飛ばす
+    // サブパラメーターを使わない番号に付いていたら、読み捨てる
     w(&mut t, "\x1b[0m\x1b[3:5m");
-    assert!(!pen(&t).flags.contains(AttrFlags::ITALIC));
+    assert!(pen(&t).flags.contains(AttrFlags::ITALIC));
 }
 
 #[test]
@@ -112,11 +112,14 @@ fn sgr_underline_styles() {
     assert!(pen(&t).flags.contains(AttrFlags::BOLD));
 }
 
+/// 5 を超える下線の種類は 5（破線）と同じ（kitty と同じ）。
 #[test]
-fn sgr_undefined_underline_styles_are_ignored() {
-    let mut t = term(2, 10);
-    w(&mut t, "\x1b[4:3m\x1b[4:9m\x1b[4:4294967295m");
-    assert_eq!(pen(&t).underline.style, UnderlineStyle::Curly);
+fn sgr_undefined_underline_styles_are_dashed() {
+    for style in ["9", "4294967295"] {
+        let mut t = term(2, 10);
+        w(&mut t, &format!("\x1b[4:{style}m"));
+        assert_eq!(pen(&t).underline.style, UnderlineStyle::Dashed);
+    }
 }
 
 // ---- 色 ----
@@ -155,7 +158,7 @@ fn sgr_256_and_rgb_semicolon_form() {
     assert!(pen(&t).flags.contains(AttrFlags::BOLD));
 }
 
-/// `:` で区切った 256 色と RGB の色を読む。RGB の色は、色空間の欄が無ければ読み飛ばす。
+/// `:` で区切った 256 色と RGB の色を、色空間の欄の有無にかかわらず読む。
 #[test]
 fn sgr_256_and_rgb_colon_form() {
     let mut t = term(2, 10);
@@ -164,8 +167,8 @@ fn sgr_256_and_rgb_colon_form() {
     assert_eq!(pen(&t).bg, Color::Palette(17));
     // 色空間の欄が無い
     w(&mut t, "\x1b[38:2:1:2:3m\x1b[48:2:4:5:6m");
-    assert_eq!(pen(&t).fg, Color::Palette(200));
-    assert_eq!(pen(&t).bg, Color::Palette(17));
+    assert_eq!(pen(&t).fg, Color::Rgb(1, 2, 3));
+    assert_eq!(pen(&t).bg, Color::Rgb(4, 5, 6));
     // 色空間の欄が空
     w(&mut t, "\x1b[38:2::7:8:9m");
     assert_eq!(pen(&t).fg, Color::Rgb(7, 8, 9));
@@ -192,13 +195,11 @@ fn sgr_several_colours_in_one() {
     assert_eq!(pen(&t).underline.color, Color::Default);
 }
 
-/// 範囲外の色番号、値の足りない色、未知の色の形式は無視し、今の色を変えない。
+/// 値の足りない色と、未知の色の形式は無視し、今の色を変えない。
 #[test]
 fn sgr_bad_extended_colors_are_ignored() {
     let mut t = term(2, 10);
-    w(&mut t, "\x1b[31m\x1b[38;5;300m");
-    assert_eq!(pen(&t).fg, Color::Palette(1));
-    w(&mut t, "\x1b[38;2;1;2m");
+    w(&mut t, "\x1b[31m\x1b[38;2;1;2m");
     assert_eq!(pen(&t).fg, Color::Palette(1));
     w(&mut t, "\x1b[38m\x1b[38;5m\x1b[38:7:1m");
     assert_eq!(pen(&t).fg, Color::Palette(1));
@@ -214,16 +215,17 @@ fn sgr_unknown_colour_space_drops_one_param() {
     assert!(!pen(&t).flags.contains(AttrFlags::STRIKETHROUGH));
 }
 
+/// 255 を超える色の値は下位 8 ビットを使い（kitty と同じ）、続くパラメーターも読む。
 #[test]
-fn sgr_bad_colours_keep_the_rest() {
+fn sgr_colour_values_wrap_and_keep_the_rest() {
     let mut t = term(2, 10);
-    w(&mut t, "\x1b[32m\x1b[38;2;300;0;0;3m");
-    assert_eq!(pen(&t).fg, Color::Palette(2));
+    w(&mut t, "\x1b[38;2;300;0;0;3m");
+    assert_eq!(pen(&t).fg, Color::Rgb(44, 0, 0));
     assert!(pen(&t).flags.contains(AttrFlags::ITALIC));
-    w(&mut t, "\x1b[48:5:256m\x1b[48:2:1:2m\x1b[48:9:1:2:3m");
+    w(&mut t, "\x1b[48:2:1:2m\x1b[48:9:1:2:3m\x1b[48;5m");
     assert_eq!(pen(&t).bg, Color::Default);
-    w(&mut t, "\x1b[38;5m");
-    assert_eq!(pen(&t).fg, Color::Palette(2));
+    w(&mut t, "\x1b[48:5:256m");
+    assert_eq!(pen(&t).bg, Color::Palette(0));
 }
 
 // ---- 書いたセル ----

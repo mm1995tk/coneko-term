@@ -293,13 +293,15 @@ fn unknown_modes_are_ignored() {
 }
 
 #[test]
-fn several_modes_in_one() {
+fn several_modes_in_one_and_sub_params() {
     let mut t = term(3, 10);
     w(&mut t, "\x1b[?25l\x1b[?1;25;9999;4294967295h");
     assert!(t.modes().application_cursor_keys);
     assert!(t.screen().cursor_visible);
-    w(&mut t, "\x1b[?25l");
+    // `:` で区切った値も、`;` で区切った値と同じに読む
+    w(&mut t, "\x1b[?25:1l");
     assert!(!t.screen().cursor_visible);
+    assert!(!t.modes().application_cursor_keys);
     w(&mut t, "\x1b[4;20h");
     assert!(t.screen().insert_mode);
     assert!(t.modes().linefeed_newline);

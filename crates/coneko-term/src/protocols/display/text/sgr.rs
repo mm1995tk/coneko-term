@@ -13,7 +13,7 @@ use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::single_intermediate;
 use terminal_specs::spec::ecma48::{self, write_csi_groups, ControlSequence, CsiKey};
 use terminal_specs::spec::kitty;
-use terminal_specs::spec::t416::SpecifiedColour;
+use terminal_specs::spec::t416::{ColourSpecification, SpecifiedColour};
 use terminal_specs::spec::xterm::{self, read_sgr_colour, sgr_colour_parameters, SgrColourError};
 
 /// SGR 1 つ。
@@ -94,14 +94,20 @@ pub(crate) enum ColourRule {
 
 /// SGR のパラメーターの並び。`for` で属性を 1 つずつ読む（確保しない）。
 ///
-/// 並びが空なら [`Attribute::Reset`] を 1 つ返す。定義に無い番号・下線の形と、読めない色（範囲の外・数が足りない・
-/// 色の種類が定義に無い）は返さない。38・48・58 は `:` 形式（`38:5:n`・`38:2:色空間:r:g:b`）と
-/// `;` 形式（`38;5;n`・`38;2;r;g;b`）を読む。途中から `:` で区切ったもの（`38;5:n`）も読むが、`:` の後に `;` へは
-/// 戻れない。サブパラメーターの付いた番号は、4・38・48・58 だけを読む。
+/// 並びが空なら [`Attribute::Reset`] を 1 つ返す。定義に無い番号・下線の形と、読めない色（数が足りない・色の種類が定義に
+/// 無い）は返さない。38・48・58 は `:` 形式（`38:5:n`・`38:2:色空間:r:g:b`）と `;` 形式（`38;5;n`・`38;2;r;g;b`）と、
+/// 途中から `:` で区切ったもの（`38;5:n`）を読む。
+///
+/// 仕様に無い書き方のうち、kitty が受けるものは、kitty と同じに読む。
+///
+/// - 色空間の欄が無い `38:2:r:g:b` と、`:` の後で `;` に戻る `38;2;r:g;b` も色として読む。
+/// - 255 を超える色の値は、下位 8 ビットを使う。
+/// - `4:n` の n が 5 を超えれば、5（破線）として読む。n の後ろの値は読み捨てる。
+/// - ほかの番号に付いたサブパラメーターは読み捨てる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attributes<'a> {
     pub(crate) params: &'a Params,
-    /// 先頭から読み飛ばすパラメーターの数（DECCARA・DECRARA の範囲の 4 つ）。
+    /// 先頭から読み飛ばす値の数（DECCARA・DECRARA の範囲の 4 つ）。
     pub(crate) skip: usize,
     pub(crate) rule: ColourRule,
 }
@@ -109,7 +115,7 @@ pub struct Attributes<'a> {
 impl Attributes<'_> {
     /// 読むパラメーターの数（サブパラメーターは数えない）。
     pub fn param_count(self) -> usize {
-        self.params.len().saturating_sub(self.skip)
+        self.params.iter_from(self.skip).count()
     }
 }
 
@@ -118,12 +124,8 @@ impl<'a> IntoIterator for Attributes<'a> {
     type IntoIter = AttributeIter<'a>;
 
     fn into_iter(self) -> AttributeIter<'a> {
-        let mut rest = self.params.iter();
-        for _ in 0..self.skip {
-            rest.next();
-        }
         AttributeIter {
-            rest,
+            rest: self.params.iter_from(self.skip),
             rule: self.rule,
             reset: self.param_count() == 0,
         }
@@ -160,9 +162,6 @@ impl AttributeIter<'_> {
     /// パラメーター `p`（サブパラメーター込み）を属性にする。色の `;` 形式は、続くパラメーターも読む。
     fn attribute(&mut self, p: &[u32]) -> Option<Attribute> {
         let (&n, sub) = p.split_first()?;
-        if !sub.is_empty() && !takes_subparameters(n) {
-            return None;
-        }
         if let Some(sgr) = ecma48::Sgr::from_param(n) {
             use ecma48::Sgr as S;
             return Some(match sgr {
@@ -170,9 +169,12 @@ impl AttributeIter<'_> {
                 S::Bold => Attribute::Bold,
                 S::Faint => Attribute::Faint,
                 S::Italicized => Attribute::Italic,
-                S::SinglyUnderlined => Attribute::Underline(underline_style(
-                    kitty::UnderlineStyle::from_subparameters(sub)?,
-                )),
+                S::SinglyUnderlined => {
+                    let style = sub.first().map(|&style| style.min(MAX_UNDERLINE_STYLE));
+                    Attribute::Underline(underline_style(
+                        kitty::UnderlineStyle::from_subparameters(style.as_slice())?,
+                    ))
+                }
                 S::SlowlyBlinking => Attribute::SlowBlink,
                 S::RapidlyBlinking => Attribute::RapidBlink,
                 S::NegativeImage => Attribute::Inverse,
@@ -216,11 +218,19 @@ impl AttributeIter<'_> {
     /// 読んだパラメーターは進める）。
     fn colour(&mut self, sub: &[u32]) -> Option<Color> {
         let before = self.rest.clone();
-        let colour = read_sgr_colour(sub, &mut self.rest);
-        if colour == Err(SgrColourError::UnknownSpecification) && self.rule == ColourRule::Decrara {
-            self.rest = before;
-        }
-        let colour = colour.ok()?;
+        let colour = match read_sgr_colour(sub, &mut self.rest) {
+            Ok(colour) => colour,
+            Err(SgrColourError::UnknownSpecification) => {
+                if self.rule == ColourRule::Decrara {
+                    self.rest = before;
+                }
+                return None;
+            }
+            Err(SgrColourError::InvalidValue) => {
+                self.rest = before;
+                lenient_colour(sub, &mut self.rest)?
+            }
+        };
         Some(match colour {
             SpecifiedColour::Direct { red, green, blue } => Color::Rgb(red, green, blue),
             SpecifiedColour::Indexed(index) => Color::Palette(index),
@@ -228,16 +238,40 @@ impl AttributeIter<'_> {
     }
 }
 
-/// 番号が、サブパラメーターを使う属性（4・38・48・58）か。
-fn takes_subparameters(n: u32) -> bool {
-    [
-        ecma48::Sgr::SinglyUnderlined.param(),
-        ecma48::Sgr::ForegroundT416.param(),
-        ecma48::Sgr::BackgroundT416.param(),
-        kitty::Sgr::UnderlineColour.into(),
-    ]
-    .contains(&n)
+/// 仕様の書き方では読めない色を、kitty と同じに読む（[`Attributes`]）。`sub` は、38・48・58 に `:` で続く値。`rest` は、
+/// 続くパラメーターで、色に使った分だけ進む。
+fn lenient_colour(sub: &[u32], rest: &mut ParamsIter<'_>) -> Option<SpecifiedColour> {
+    let group = if sub.is_empty() { rest.next()? } else { sub };
+    let (&specification, values) = group.split_first()?;
+    let specification = ColourSpecification::try_from(specification).ok()?;
+    let byte = |value: u32| value as u8;
+    let direct = |red, green, blue| SpecifiedColour::Direct {
+        red: byte(red),
+        green: byte(green),
+        blue: byte(blue),
+    };
+    match (specification, values) {
+        // 色の種類の後が `;`
+        (ColourSpecification::Direct, []) if sub.is_empty() => {
+            let mut values = rest.flatten().copied();
+            Some(direct(values.next()?, values.next()?, values.next()?))
+        }
+        (ColourSpecification::Indexed, []) if sub.is_empty() => {
+            let &index = rest.flatten().next()?;
+            Some(SpecifiedColour::Indexed(byte(index)))
+        }
+        (ColourSpecification::Direct, &[red, green, blue] | &[_, red, green, blue, ..]) => {
+            Some(direct(red, green, blue))
+        }
+        (ColourSpecification::Indexed, &[index, ..]) => Some(SpecifiedColour::Indexed(byte(index))),
+        (ColourSpecification::Direct, [] | [_] | [_, _]) | (ColourSpecification::Indexed, []) => {
+            None
+        }
+    }
 }
+
+/// 下線の形の値のうち、いちばん大きいもの。
+const MAX_UNDERLINE_STYLE: u32 = kitty::UnderlineStyle::Dashed as u32;
 
 /// 明るい色（90〜97・100〜107）の、色の表での始まり。
 const BRIGHT: u8 = 8;
@@ -458,6 +492,8 @@ mod tests {
             ],
             &[
                 A::Foreground(Color::Rgb(1, 2, 3)),
+                // 300 の下位 8 ビット
+                A::Background(Color::Palette(44)),
                 A::UnderlineColour(Color::Palette(9)),
                 A::Italic,
             ],
@@ -483,9 +519,9 @@ mod tests {
         );
     }
 
-    /// `;` で始めた色の指定は、途中から `:` で区切れる。`:` の後の `;` は、次の属性との区切り。
+    /// `;` で始めた色の指定は、途中から `:` で区切れる。仕様に無い混ぜ方と、範囲の外の値は、kitty と同じに読む。
     #[test]
-    fn colour_separators_can_change_to_colons() {
+    fn colour_separators_and_values() {
         use Attribute as A;
         let attributes = |bytes: &[u8]| read(bytes).remove(0).expect("SGR").0;
         let rgb = A::Foreground(Color::Rgb(1, 2, 3));
@@ -496,24 +532,43 @@ mod tests {
             ),
             (b"\x1b[38;2:0:1:2:3;1m", &[rgb, A::Bold]),
             (b"\x1b[38;2;1:2:3;1m", &[rgb, A::Bold]),
-            (b"\x1b[38;2;1:2;3m", &[]),
-            // `:` で書く RGB の色には、色空間の欄が要る
-            (b"\x1b[38:2:1:2:3;1m", &[A::Bold]),
-            (b"\x1b[38;2:1:2:3;1m", &[A::Bold]),
+            // 仕様に無い書き方
+            (b"\x1b[38;2;1:2;3;1m", &[rgb, A::Bold]),
+            (b"\x1b[38:2:1:2:3;1m", &[rgb, A::Bold]),
+            (b"\x1b[38;2:1:2:3;1m", &[rgb, A::Bold]),
+            (b"\x1b[38:2:0:257:2:259;1m", &[rgb, A::Bold]),
+            (b"\x1b[38;2;257;2;259;1m", &[rgb, A::Bold]),
+            (
+                b"\x1b[38:5:300;1m",
+                &[A::Foreground(Color::Palette(44)), A::Bold],
+            ),
+            // 値が足りない
+            (b"\x1b[38:2:1:2;1m", &[A::Bold]),
+            (b"\x1b[38;2:1:2;1m", &[A::Bold]),
+            (b"\x1b[38:2;3;1m", &[A::Italic, A::Bold]),
+            (b"\x1b[38:5;1m", &[A::Bold]),
+            (b"\x1b[38;2;1:2m", &[]),
         ] {
             assert_eq!(attributes(input), expected, "{input:?}");
         }
     }
 
-    /// 使わない番号に付いたサブパラメーターと、決まっていない下線の形は、その属性だけを読み飛ばす。
+    /// 使わないサブパラメーターは読み捨てる。決まっていない下線の形は、5（破線）として読む。
     #[test]
-    fn undefined_subparameters_are_ignored() {
+    fn undefined_subparameters() {
+        use Attribute as A;
         assert_eq!(
             read(b"\x1b[1:2;91:1;4:6;4:3:1;3m")[0]
                 .as_ref()
                 .expect("SGR")
                 .0,
-            [Attribute::Italic]
+            [
+                A::Bold,
+                A::Foreground(Color::Palette(9)),
+                A::Underline(UnderlineStyle::Dashed),
+                A::Underline(UnderlineStyle::Curly),
+                A::Italic
+            ]
         );
     }
 

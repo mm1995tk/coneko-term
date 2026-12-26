@@ -12,7 +12,7 @@
 use super::cursor::home_cursor;
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
-use crate::vt::sequence::{count, param, plain_csi_key, write_csi};
+use crate::vt::sequence::{count, csi_key, param, write_csi};
 use terminal_specs::spec::dec::{self, ScrollingRegion};
 #[cfg(test)]
 use terminal_specs::spec::ecma48::CsiKey;
@@ -139,7 +139,7 @@ pub(crate) fn edit_from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<EditCommand<'a>> {
-    let key = plain_csi_key(params, intermediates, marker, action)?;
+    let key = csi_key(intermediates, marker, action)?;
     let function = if let Some(f) = ControlSequence::from_key(key) {
         match f {
             ControlSequence::Ich => EditFunction::InsertCharacters(count(params)),
@@ -211,11 +211,15 @@ pub(crate) fn scroll_from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<ScrollCommand<'a>> {
-    let key = plain_csi_key(params, intermediates, marker, action)?;
+    let key = csi_key(intermediates, marker, action)?;
     let function = if let Some(f) = ecma48::ControlSequence::from_key(key) {
         match f {
-            ecma48::ControlSequence::Su if params.len() <= 1 => ScrollFunction::Up(count(params)),
-            ecma48::ControlSequence::Sd if params.len() <= 1 => ScrollFunction::Down(count(params)),
+            ecma48::ControlSequence::Su if params.values().len() <= 1 => {
+                ScrollFunction::Up(count(params))
+            }
+            ecma48::ControlSequence::Sd if params.values().len() <= 1 => {
+                ScrollFunction::Down(count(params))
+            }
             ecma48::ControlSequence::Sl => ScrollFunction::Left(count(params)),
             ecma48::ControlSequence::Sr => ScrollFunction::Right(count(params)),
             _ => return None,
@@ -223,7 +227,7 @@ pub(crate) fn scroll_from_csi<'a>(
     } else if dec::ControlSequence::from_key(key) == Some(dec::ControlSequence::Decstbm) {
         ScrollFunction::SetRegion(ScrollingRegion::new(param(params, 0), param(params, 1)))
     } else if kitty::ControlSequence::from_key(key) == Some(kitty::ControlSequence::Unscroll)
-        && params.len() <= 1
+        && params.values().len() <= 1
     {
         ScrollFunction::Unscroll(count(params))
     } else {
@@ -415,6 +419,7 @@ mod tests {
             (&[&[2], &[0]], 2, None),
             (&[&[2], &[u32::MAX]], 2, Some(u32::MAX)),
             (&[&[2], &[5], &[7]], 2, Some(5)),
+            (&[&[2, 5]], 2, Some(5)),
         ];
         for &(groups, top, bottom) in cases {
             let params = Params::from_groups(groups);
@@ -450,8 +455,8 @@ mod tests {
     #[test]
     fn scroll_with_more_than_one_param_stays_raw() {
         assert_eq!(
-            scrolls(b"\x1b[2;9S\x1b[1;2T\x1b[;S\x1b[5;T\x1b[1;2+T"),
-            [None, None, None, None, None]
+            scrolls(b"\x1b[2;9S\x1b[1;2T\x1b[;S\x1b[5;T\x1b[1;2+T\x1b[2:9S"),
+            [None, None, None, None, None, None]
         );
     }
 

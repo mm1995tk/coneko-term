@@ -9,7 +9,7 @@
 
 use crate::terminal::screen::{AttrFlags, Erase, Released, Screen};
 use crate::vt::parser::Params;
-use crate::vt::sequence::{count, first_param, plain_csi_key, write_csi};
+use crate::vt::sequence::{count, csi_key, first_param, write_csi};
 use terminal_specs::spec::dec::{self, CharacterProtection};
 #[cfg(test)]
 use terminal_specs::spec::ecma48::CsiKey;
@@ -130,7 +130,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    let key = plain_csi_key(params, intermediates, marker, action)?;
+    let key = csi_key(intermediates, marker, action)?;
     let n = || first_param(params);
     let function = if let Some(f) = ControlSequence::from_key(key) {
         match f {
@@ -287,10 +287,11 @@ mod tests {
     fn erase_uses_first_value_and_keeps_params() {
         let page = Function::InPage;
         assert_eq!(
-            read(b"\x1b[;J\x1b[2;5J\x1b[99999999999J\x1b[;2K"),
+            read(b"\x1b[;J\x1b[2;5J\x1b[2:1J\x1b[99999999999J\x1b[;2K"),
             [
                 Some((page(InPage::ToEnd), vec![vec![0], vec![0]])),
                 Some((page(InPage::All), vec![vec![2], vec![5]])),
+                Some((page(InPage::All), vec![vec![2, 1]])),
                 Some((page(InPage::Other(u32::MAX)), vec![vec![u32::MAX]])),
                 Some((Function::InLine(InLine::ToEnd), vec![vec![0], vec![2]])),
             ]

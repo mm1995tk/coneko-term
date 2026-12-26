@@ -27,8 +27,8 @@ use crate::vt::parser::Params;
 use crate::vt::sequence::single_intermediate;
 use terminal_specs::spec::ecma48::CsiKey;
 use terminal_specs::spec::kitty::multi_cursor::{
-    self, write_cursors_report, Colour, ColoursReport, CoordinateType, PlacedCursors, Placement,
-    Shape, SupportReport, Target,
+    self, write_cursors_report, Colour, ColourSpace, ColoursReport, CoordinateType, PlacedCursors,
+    Placement, Shape, SupportReport, Target,
 };
 use terminal_specs::spec::kitty::ControlSequence;
 use terminal_specs::WriteSequence;
@@ -77,8 +77,8 @@ impl<'a> Command<'a> {
     /// 種類が定義に無い欄と、組や四角に足りない数は飛ばす。
     pub(crate) fn targets(self) -> impl Iterator<Item = Target> + 'a {
         let places = matches!(self.function, Function::Place(_));
-        // 最初の欄は形
-        let fields = self.params.iter().skip(1).filter(move |_| places);
+        // 最初の値は形
+        let fields = self.params.iter_from(1).filter(move |_| places);
         fields
             .filter_map(|field| {
                 let (&kind, coordinates) = field.split_first()?;
@@ -91,7 +91,8 @@ impl<'a> Command<'a> {
 
 /// CSI を追加のカーソルの命令にする。そうでなければ `None`。
 ///
-/// 最初のパラメーターが定義に無いとき・サブパラメーターがあるとき・30・40 の色が読めないときも `None`（端末は何もしない）。
+/// 最初の値が定義に無いとき・30・40 の色が読めないとき・100・101 にほかの値が付いているときも `None`（端末は何もしない）。
+/// 最初の値と次の欄は、kitty と同じく、`:` で区切ってあってもよい。
 #[inline]
 pub(crate) fn from_csi<'a>(
     params: &'a Params,
@@ -103,7 +104,7 @@ pub(crate) fn from_csi<'a>(
     if ControlSequence::from_key(key)? != ControlSequence::MultipleCursors {
         return None;
     }
-    let Some(first) = params.get(0) else {
+    let Some((&command, rest)) = params.values().split_first() else {
         return Some(Command {
             function: Function::QuerySupport,
             params,
@@ -112,11 +113,9 @@ pub(crate) fn from_csi<'a>(
     let set_colour = |target| {
         Some(Function::SetColour {
             target,
-            colour: params.get(1).and_then(Colour::from_field)?.into(),
+            // 色の欄がいくつかあれば、kitty と同じく、読める最後のものを使う
+            colour: params.iter_from(1).filter_map(colour).last()?.into(),
         })
-    };
-    let &[command] = first else {
-        return None;
     };
     let function = match Capability::try_from(command).ok()? {
         Capability::Remove => Function::Place(None),
@@ -126,10 +125,28 @@ pub(crate) fn from_csi<'a>(
         Capability::FollowMain => Function::Place(Some(ExtraCursorShape::Follow)),
         Capability::TextColour => set_colour(ColourTarget::Text)?,
         Capability::CursorColour => set_colour(ColourTarget::Cursor)?,
-        Capability::QueryCursors => Function::QueryCursors,
-        Capability::QueryColours => Function::QueryColours,
+        Capability::QueryCursors if rest.is_empty() => Function::QueryCursors,
+        Capability::QueryColours if rest.is_empty() => Function::QueryColours,
+        Capability::QueryCursors | Capability::QueryColours => return None,
     };
     Some(Command { function, params })
+}
+
+/// 色の欄。仕様の書き方で読めなければ、kitty と同じに、余分な値を読み捨て、255 を超える値は下位 8 ビットを使う。
+fn colour(field: &[u32]) -> Option<Colour> {
+    Colour::from_field(field).or_else(|| {
+        let (&space, values) = field.split_first()?;
+        let byte = |value: u32| value as u8;
+        match (ColourSpace::try_from(space).ok()?, values) {
+            (ColourSpace::Unset, _) => Some(Colour::Unset),
+            (ColourSpace::Special, _) => Some(Colour::Special),
+            (ColourSpace::Rgb, &[red, green, blue, ..]) => {
+                Some(Colour::Rgb(byte(red), byte(green), byte(blue)))
+            }
+            (ColourSpace::Indexed, &[index, ..]) => Some(Colour::Indexed(byte(index))),
+            (ColourSpace::Rgb | ColourSpace::Indexed, _) => None,
+        }
+    })
 }
 
 impl From<ExtraCursorShape> for Shape {
@@ -292,6 +309,23 @@ mod tests {
         groups.iter().map(|g| g.to_vec()).collect()
     }
 
+    /// 色の余分な値は読み捨て、255 を超える値は下位 8 ビットを使う。欄がいくつかあれば、読める最後のもの。
+    #[test]
+    fn colours_outside_the_standard() {
+        use multi_cursor::{ColourTarget, ExtraCursorColor as C, Function as F};
+        for (input, colour) in [
+            (&b"\x1b[>40;5:300 q"[..], C::Indexed(44)),
+            (b"\x1b[>40;2:257:2:3:4 q", C::Rgb(1, 2, 3)),
+            (b"\x1b[>40;1:9 q", C::Special),
+            (b"\x1b[>40:5:7 q", C::Indexed(7)),
+            (b"\x1b[>40;1;5:7;2:1 q", C::Indexed(7)),
+        ] {
+            let read = read(input).remove(0).expect("複数カーソルの命令").0;
+            let target = ColourTarget::Cursor;
+            assert_eq!(read, F::SetColour { target, colour }, "{input:?}");
+        }
+    }
+
     /// 同じ空白と q で終わる命令を、印 > の有無で追加カーソルと通常のカーソルに振り分ける。
     /// 解釈できない指定は生の CSI に残す。
     #[test]
@@ -300,7 +334,7 @@ mod tests {
             ColourTarget, ExtraCursorColor, ExtraCursorShape, Function as F, Target as T,
         };
         assert_eq!(
-            read(b"\x1b[> q\x1b[>1;2:1:2:3;0;4;4:1:1:2:2:9;7:1 q\x1b[>29:5 q"),
+            read(b"\x1b[> q\x1b[>1;2:1:2:3;0;4;4:1:1:2:2:9;7:1 q\x1b[>29:2:5:6;0 q"),
             [
                 Some((F::QuerySupport, vec![], vec![])),
                 Some((
@@ -325,11 +359,15 @@ mod tests {
                         &[7, 1]
                     ]),
                 )),
-                None,
+                Some((
+                    F::Place(Some(ExtraCursorShape::Follow)),
+                    vec![T::Point { row: 5, column: 6 }, T::MainCursor],
+                    ps(&[&[29, 2, 5, 6], &[0]]),
+                )),
             ]
         );
         assert_eq!(
-            read(b"\x1b[>0;2:1:1 q\x1b[>30;2:1:2:3 q\x1b[>40;1 q\x1b[>100 q\x1b[>101;4 q"),
+            read(b"\x1b[>0;2:1:1 q\x1b[>30;2:1:2:3 q\x1b[>40;1 q\x1b[>100 q\x1b[>101 q"),
             [
                 Some((
                     F::Place(None),
@@ -353,15 +391,14 @@ mod tests {
                     ps(&[&[40], &[1]]),
                 )),
                 Some((F::QueryCursors, vec![], ps(&[&[100]]))),
-                // 問い合わせの後の欄は座標として読まない
-                Some((F::QueryColours, vec![], ps(&[&[101], &[4]]))),
+                Some((F::QueryColours, vec![], ps(&[&[101]]))),
             ]
         );
         // 知らない値・読めない色・印の無いもの（DECSCUSR。形の読み方はカーソルの命令のテストにある）・
-        // 中間バイトが 2 つ
+        // 中間バイトが 2 つのもの・値の付いた問い合わせ
         assert_eq!(
-            read(b"\x1b[>7 q\x1b[>40;5:300 q\x1b[>30 q\x1b[2 q\x1b[>! q"),
-            [None, None, None, None, None]
+            read(b"\x1b[>7 q\x1b[>40;2:1:2 q\x1b[>30 q\x1b[2 q\x1b[>! q\x1b[>101;4 q"),
+            [None, None, None, None, None, None]
         );
     }
 }

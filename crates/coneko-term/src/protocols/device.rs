@@ -9,7 +9,7 @@ use crate::terminal::charsets::Charsets;
 use crate::terminal::modes::Modes;
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
-use crate::vt::sequence::plain_csi_key;
+use crate::vt::sequence::csi_key;
 use terminal_specs::spec::dec;
 use terminal_specs::spec::ecma48::{IndependentControl, C0};
 use terminal_specs::WriteSequence;
@@ -57,7 +57,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    let key = plain_csi_key(params, intermediates, marker, action)?;
+    let key = csi_key(intermediates, marker, action)?;
     match dec::ControlSequence::from_key(key)? {
         dec::ControlSequence::Decstr => Some(Command::SoftReset { params }),
         _ => None,

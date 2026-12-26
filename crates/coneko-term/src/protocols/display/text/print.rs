@@ -12,7 +12,7 @@ use crate::terminal::last_char::LastChar;
 use crate::terminal::screen::Screen;
 use crate::terminal::shell_input::ShellInput;
 use crate::vt::parser::Params;
-use crate::vt::sequence::{count, plain_csi_key};
+use crate::vt::sequence::{count, csi_key};
 use terminal_specs::spec::ecma48::ControlSequence;
 
 /// REP（REPEAT、`CSI Pn b`、ECMA-48 8.3.103）。直前の字を、数だけ繰り返す。
@@ -37,7 +37,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    match ControlSequence::from_key(plain_csi_key(params, intermediates, marker, action)?)? {
+    match ControlSequence::from_key(csi_key(intermediates, marker, action)?)? {
         ControlSequence::Rep => Some(Command {
             count: count(params),
             params,

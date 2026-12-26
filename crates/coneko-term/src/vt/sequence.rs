@@ -14,21 +14,9 @@ pub(crate) fn single_intermediate(intermediates: &[u8]) -> Option<Option<u8>> {
     }
 }
 
-/// パラメーターが `;` 区切りの数だけの CSI のキー。中間バイトが 2 つ以上のものと、`:` で区切ったサブパラメーターの
-/// あるものは `None`。
-///
-/// サブパラメーターの意味は、それを使う機能の仕様（SGR と kitty の拡張）だけが決めている。ほかの機能では、決まった
-/// 意味の無い書き方なので読まない。
+/// CSI のキー。中間バイトが 2 つ以上なら `None`。
 #[inline]
-pub(crate) fn plain_csi_key(
-    params: &Params,
-    intermediates: &[u8],
-    marker: Option<u8>,
-    action: u8,
-) -> Option<CsiKey> {
-    if params.has_subparameters() {
-        return None;
-    }
+pub(crate) fn csi_key(intermediates: &[u8], marker: Option<u8>, action: u8) -> Option<CsiKey> {
     Some(CsiKey::new(
         marker,
         single_intermediate(intermediates)?,
@@ -36,16 +24,18 @@ pub(crate) fn plain_csi_key(
     ))
 }
 
-/// 最初のパラメーター（サブパラメーターの先頭）。無ければ 0。
+/// 最初の値。無ければ 0。
 #[inline]
 pub(crate) fn first_param(params: &Params) -> u32 {
-    params.get(0).and_then(|p| p.first().copied()).unwrap_or(0)
+    param(params, 0).unwrap_or(0)
 }
 
-/// `index` 番目のパラメーターの最初の値（サブパラメーターの先頭）。無ければ `None`。
+/// `index` 番目の値。無ければ `None`。
+///
+/// 数だけを取る命令では、kitty と同じく、`:` で区切った値も `;` で区切った値と同じに数える。
 #[inline]
 pub(crate) fn param(params: &Params, index: usize) -> Option<u32> {
-    params.get(index).and_then(|p| p.first().copied())
+    params.values().get(index).copied()
 }
 
 /// 数を表す最初のパラメーター。無いか 0 なら 1。

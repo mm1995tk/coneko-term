@@ -26,8 +26,8 @@ use crate::terminal::modes::SavedModes;
 use crate::terminal::screen::{Motion, PerScreen, Screen};
 use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
 
-use crate::vt::parser::{Params, ParamsIter};
-use crate::vt::sequence::{plain_csi_key, write_csi};
+use crate::vt::parser::Params;
+use crate::vt::sequence::{csi_key, write_csi};
 use terminal_specs::spec::dec::{self, EscFinal};
 use terminal_specs::spec::ecma48;
 use terminal_specs::spec::{contour, kitty, xterm};
@@ -65,7 +65,8 @@ pub enum Keypad {
     Numeric,
 }
 
-/// 並べたモード。`for` で [`Mode`] を 1 つずつ読む（確保しない）。各パラメーターを番号にする。
+/// 並べたモード。`for` で [`Mode`] を 1 つずつ読む（確保しない）。
+/// `;` で区切った値も `:` で区切った値も、1 つずつ番号にする（kitty と同じ）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModeList<'a> {
     kind: Kind,
@@ -93,7 +94,7 @@ impl<'a> IntoIterator for ModeList<'a> {
     fn into_iter(self) -> ModeListIter<'a> {
         ModeListIter {
             kind: self.kind,
-            params: self.params.iter(),
+            numbers: self.params.values().iter(),
         }
     }
 }
@@ -102,15 +103,15 @@ impl<'a> IntoIterator for ModeList<'a> {
 #[derive(Clone)]
 pub struct ModeListIter<'a> {
     kind: Kind,
-    params: ParamsIter<'a>,
+    numbers: std::slice::Iter<'a, u32>,
 }
 
 impl Iterator for ModeListIter<'_> {
     type Item = Mode;
 
     fn next(&mut self) -> Option<Mode> {
-        let p = self.params.next()?;
-        Some(Mode::from_number(self.kind, p[0]))
+        let &number = self.numbers.next()?;
+        Some(Mode::from_number(self.kind, number))
     }
 }
 
@@ -122,7 +123,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    let key = plain_csi_key(params, intermediates, marker, action)?;
+    let key = csi_key(intermediates, marker, action)?;
     let modes = |kind| ModeList { kind, params };
     let selection = || {
         if params.is_empty() {
@@ -796,7 +797,7 @@ mod tests {
     fn mode_commands() {
         use PrivateMode as P;
         assert_eq!(
-            read(b"\x1b[?1;25;9999h\x1b[4;20;25l\x1b[?s\x1b[?1000;1049r\x1b=\x1b>"),
+            read(b"\x1b[?1;25:9999h\x1b[4;20;25l\x1b[?s\x1b[?1000;1049r\x1b=\x1b>"),
             [
                 Some((
                     Op::Set(
@@ -807,7 +808,7 @@ mod tests {
                             Mode::Private(P::Other(9999)),
                         ]
                     ),
-                    ps(&[&[1], &[25], &[9999]]),
+                    ps(&[&[1], &[25, 9999]]),
                 )),
                 Some((
                     Op::Reset(

@@ -15,7 +15,7 @@ pub use terminal_specs::spec::ecma48::DeviceStatus;
 use crate::terminal::screen::Screen;
 
 use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, plain_csi_key};
+use crate::vt::sequence::{csi_key, first_param};
 use terminal_specs::spec::dec::{
     self, ExtendedCursorPositionReport, PrimaryDeviceAttributes, PrivateDeviceStatus,
     SecondaryDeviceAttributes,
@@ -92,7 +92,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    let key = plain_csi_key(params, intermediates, marker, action)?;
+    let key = csi_key(intermediates, marker, action)?;
     // パラメーターは、キーが問い合わせに当たったときだけ読む（SGR などの多い CSI で読まないため）
     let first = || first_param(params);
     let query = if let Some(function) = ecma48::ControlSequence::from_key(key) {
@@ -282,7 +282,7 @@ mod tests {
             [
                 report(Query::DeviceStatus, vec![vec![5]]),
                 report(Query::CursorPosition(PositionForm::Cpr), vec![vec![6]]),
-                None,
+                report(Query::CursorPosition(PositionForm::Cpr), vec![vec![6, 1]]),
                 report(Query::CursorPosition(PositionForm::Decxcpr), vec![vec![6]]),
             ]
         );

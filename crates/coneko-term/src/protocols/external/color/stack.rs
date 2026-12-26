@@ -9,7 +9,7 @@
 use super::ColorState;
 use crate::vt::osc::Terminator;
 use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, plain_csi_key};
+use crate::vt::sequence::{csi_key, first_param};
 #[cfg(test)]
 use terminal_specs::spec::ecma48::CsiKey;
 use terminal_specs::spec::kitty::OperatingSystemCommand;
@@ -85,7 +85,7 @@ pub fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    let key = plain_csi_key(params, intermediates, marker, action)?;
+    let key = csi_key(intermediates, marker, action)?;
     let function = match ControlSequence::from_key(key)? {
         ControlSequence::Xtpushcolors => Function::Push {
             index: first_param(params),

@@ -51,7 +51,7 @@ pub enum Function<'a> {
 /// CSI を矩形の範囲の属性の命令にする。そうでなければ `None`。
 ///
 /// 私用の印が無く、中間バイトが 1 つのものだけを受ける。DECSACE の値が定義に無いときと、
-/// 範囲の 4 つか DECSACE の値にサブパラメーターがあるときも `None`（端末は何もしない）。
+/// 属性の始まりが範囲の値と `:` でつながっているときも `None`（端末は何もしない）。
 #[inline]
 pub(crate) fn from_csi<'a>(
     params: &'a Params,
@@ -69,15 +69,12 @@ pub(crate) fn from_csi<'a>(
         skip: RectangularArea::PARAMETERS,
         rule,
     };
-    let function = ControlSequence::from_key(key)?;
-    if params
-        .iter()
-        .take(RectangularArea::PARAMETERS)
-        .any(|p| p.len() > 1)
-    {
-        return None;
-    }
-    let function = match function {
+    let function = match ControlSequence::from_key(key)? {
+        ControlSequence::Deccara | ControlSequence::Decrara
+            if params.is_subparameter(RectangularArea::PARAMETERS) =>
+        {
+            return None;
+        }
         ControlSequence::Deccara => Function::Change {
             area: area(),
             attributes: attributes(ColourRule::Sgr),
@@ -259,5 +256,16 @@ mod tests {
             ]
         );
         assert_eq!(read(b"\x1b[?1$r\x1b[1!$t\x1b[$x"), [None, None, None]);
+        // 範囲の値は `:` で区切ってもよい。属性の始まりが範囲とつながっていれば読まない
+        assert_eq!(
+            read(b"\x1b[1:2;3:4;1$r\x1b[1;2;3;4:1$r"),
+            [
+                Some((
+                    Op::Change(area(1, 2, Some(3), Some(4)), vec![A::Bold]),
+                    ps(&[&[1, 2], &[3, 4], &[1]]),
+                )),
+                None,
+            ]
+        );
     }
 }

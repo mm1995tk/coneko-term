@@ -10,7 +10,7 @@
 use super::{Modes, Output};
 use crate::terminal::screen::{self, CursorShape, Screen};
 use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, param, plain_csi_key, write_csi};
+use crate::vt::sequence::{csi_key, first_param, param, write_csi};
 use terminal_specs::spec::dec::{self, EscFinal};
 use terminal_specs::spec::ecma48::{numeric_parameter, ControlSequence, CsiKey, C0};
 use terminal_specs::spec::xterm;
@@ -144,7 +144,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    let key = plain_csi_key(params, intermediates, marker, action)?;
+    let key = csi_key(intermediates, marker, action)?;
     let Some(function) = ControlSequence::from_key(key) else {
         return other_csi(params, key);
     };
@@ -440,7 +440,8 @@ mod tests {
             (b"\x1b[Z", BackwardTab(1), b'Z'),
             (b"\x1b[0Z", BackwardTab(1), b'Z'),
             (b"\x1b[3Z", BackwardTab(3), b'Z'),
-            // 余分なパラメーターは読み捨て
+            // 余分な値は読み捨て
+            (b"\x1b[2:5A", Up(2), b'A'),
             (b"\x1b[1;2A", Up(1), b'A'),
             (b"\x1b[;9A", Up(1), b'A'),
             (b"\x1b[3;4;5G", Column(3), b'G'),
@@ -461,6 +462,7 @@ mod tests {
             (b"\x1b[3H", at(3, 1), b'H'),
             (b"\x1b[3;H", at(3, 1), b'H'),
             (b"\x1b[3;7;1H", at(3, 7), b'H'),
+            (b"\x1b[3:7H", at(3, 7), b'H'),
             (
                 b"\x1b[4294967295;99999999999H",
                 at(4294967295, 4294967295),
@@ -573,6 +575,7 @@ mod tests {
             check(&[&[n]], None);
         }
         check(&[&[2], &[9]], named(Block, false));
+        check(&[&[3, 1]], named(Underline, true));
         check(&[&[0], &[2]], Some(StyleChoice::Default));
     }
 

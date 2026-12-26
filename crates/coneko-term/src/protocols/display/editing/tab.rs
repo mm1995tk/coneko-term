@@ -5,7 +5,7 @@
 
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, plain_csi_key, write_csi};
+use crate::vt::sequence::{csi_key, first_param, write_csi};
 use terminal_specs::spec::ecma48::{self, ControlSequence, C1};
 use terminal_specs::WriteSequence;
 
@@ -73,7 +73,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    match ControlSequence::from_key(plain_csi_key(params, intermediates, marker, action)?)? {
+    match ControlSequence::from_key(csi_key(intermediates, marker, action)?)? {
         ControlSequence::Tbc => Some(Command::Clear(Clear {
             scope: Scope::from_number(first_param(params)),
             params,
@@ -133,6 +133,7 @@ mod tests {
             check(&[&[n]], Other(n));
         }
         check(&[&[3], &[1]], All);
+        check(&[&[0, 3]], AtCursor);
         check(&[&[0], &[3]], AtCursor);
     }
 
