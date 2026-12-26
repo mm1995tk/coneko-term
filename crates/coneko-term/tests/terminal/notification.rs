@@ -175,7 +175,7 @@ fn query_reply_defaults_when() {
     t.notification_query_reply("", &NotificationSupport::default());
     assert_eq!(
         String::from_utf8(t.take_output()).unwrap(),
-        "\x1b]99;p=?;o=always\x1b\\"
+        "\x1b]99;p=?;o=always:p=title\x1b\\"
     );
 }
 
@@ -204,6 +204,13 @@ fn empty_and_invalid_are_dropped() {
     // 読めない値は無視して通知は出す。
     let n = one("\x1b]99;u=9:o=never:w=-5;x\x1b\\");
     assert_eq!((n.urgency, n.when, n.timeout), (None, When::Always, None));
+}
+
+/// 題名の無い通知は、本文を題名にする。
+#[test]
+fn a_body_without_a_title_becomes_the_title() {
+    let n = one("\x1b]99;p=body;text\x1b\\");
+    assert_eq!((n.title.as_str(), n.body.as_str()), ("text", ""));
 }
 
 /// `p=icon` の塊は無視する。
@@ -361,7 +368,7 @@ fn notifications_being_assembled_are_capped_at_16() {
     };
     // 新しいものは残り、いちばん古いもの（n0）は捨てた
     assert_eq!(title(&mut t, 16), "t16");
-    assert_eq!(title(&mut t, 0), "");
+    assert_eq!(title(&mut t, 0), "b");
 }
 
 /// 中身はちょうど 256 KiB まで受け、1 バイトでも超えたら捨てる。

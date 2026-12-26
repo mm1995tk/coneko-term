@@ -254,7 +254,7 @@ pub struct Support<'a, S> {
     /// `o`。対応する、見せる時。空なら `always` を書く。
     pub occasions: &'a [S],
 
-    /// `p`。対応するペイロードの種類。仕様で、少なくとも `title` を含める。空なら書かない。
+    /// `p`。対応するペイロードの種類。仕様で、少なくとも `title` を含めるので、無ければ先頭に足して書く。
     pub payload_types: &'a [S],
 
     /// `s`。対応する音の名前。空なら書かない。
@@ -287,7 +287,7 @@ pub fn write_support_reply<S: AsRef<str>>(
             (MetadataKey::Occasion, Value::Occasions(support.occasions)),
             (
                 MetadataKey::PayloadType,
-                Value::Names(support.payload_types),
+                Value::PayloadTypes(support.payload_types),
             ),
             (MetadataKey::Sound, Value::Names(support.sounds)),
             (MetadataKey::Urgency, Value::Numbers(support.urgencies)),
@@ -319,6 +319,9 @@ enum Value<'a, S> {
     /// 見せる時の並び。空なら `always`。
     Occasions(&'a [S]),
 
+    /// ペイロードの種類の並び。`title` が無ければ足す。
+    PayloadTypes(&'a [S]),
+
     /// 番号の並び。空ならキーごと書かない。
     Numbers(&'a [u8]),
 
@@ -330,7 +333,7 @@ impl<S: AsRef<str>> Value<'_, S> {
     fn is_omitted(&self) -> bool {
         match self {
             Self::Names(names) => names.is_empty(),
-            Self::Occasions(_) => false,
+            Self::Occasions(_) | Self::PayloadTypes(_) => false,
             Self::Numbers(numbers) => numbers.is_empty(),
             Self::Supported(supported) => !supported,
         }
@@ -341,6 +344,18 @@ impl<S: AsRef<str>> Value<'_, S> {
             Self::Occasions([]) => out.extend(Occasion::Always.name().bytes()),
             Self::Names(names) | Self::Occasions(names) => {
                 write_list(out, *names, |out, name| out.extend(name.as_ref().bytes()));
+            }
+            Self::PayloadTypes(names) => {
+                let title = PayloadType::Title.name();
+                let names = names.iter().map(AsRef::as_ref);
+                let missing = !names.clone().any(|name| name == title);
+                write_list(
+                    out,
+                    missing.then_some(title).into_iter().chain(names),
+                    |out, name| {
+                        out.extend(name.bytes());
+                    },
+                );
             }
             Self::Numbers(numbers) => {
                 write_list(out, *numbers, |out, &n| write_decimal(out, n.into()));
@@ -494,7 +509,12 @@ mod tests {
             others: &[(MetadataKey::Type, &["im"]), (MetadataKey::IconName, &[])],
         };
         for (id, support, expected) in [
-            (None, none, &b"\x1b]99;p=?;o=always\x1b\\"[..]),
+            (None, none, &b"\x1b]99;p=?;o=always:p=title\x1b\\"[..]),
+            (
+                None,
+                Support { payload_types: &["body"], ..none },
+                b"\x1b]99;p=?;o=always:p=title,body\x1b\\",
+            ),
             (
                 Some("q"),
                 all,

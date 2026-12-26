@@ -264,8 +264,11 @@ fn chunk(rest: &[u8]) -> Option<Chunk<'_>> {
             MetadataKey::Actions => c.actions = Some(Actions::parse(v)),
             MetadataKey::Occasion => c.when = When::parse(v).or(c.when),
             MetadataKey::Urgency => {
-                if let Ok(u @ 0..=2) = v.parse::<u8>() {
-                    c.urgency = Some(u);
+                c.urgency = match v {
+                    "0" => Some(0),
+                    "1" => Some(1),
+                    "2" => Some(2),
+                    _ => c.urgency,
                 }
             }
             MetadataKey::CloseReport => c.report_close = flag(v).or(c.report_close),
@@ -358,9 +361,9 @@ const MAX_PENDING: usize = 16;
 pub struct Notification {
     /// `i`。無ければ空。
     pub id: String,
-    /// 題名（`p=title`）。
+    /// 題名（`p=title`）。題名が無い通知では、本文が入る。
     pub title: String,
-    /// 本文（`p=body`）。
+    /// 本文（`p=body`）。題名が無い通知では空。
     pub body: String,
     /// 緊急度（`u`）。0 低、1 普通、2 高。指定が無ければ `None`。
     pub urgency: Option<u8>,
@@ -583,7 +586,11 @@ impl Pending {
         n.body = self.body.finish()?;
         let buttons = self.buttons.finish()?;
         n.buttons = self::buttons(&buttons).map(str::to_string).collect();
-        if n.title.is_empty() && n.body.is_empty() {
+        // 題名が無ければ、本文を題名にする（仕様）
+        if n.title.is_empty() {
+            n.title = std::mem::take(&mut n.body);
+        }
+        if n.title.is_empty() {
             return None;
         }
         Some(Output::Notification(Box::new(n)))
@@ -730,7 +737,7 @@ mod tests {
 
     #[test]
     fn values_out_of_range_are_skipped() {
-        let c = one_chunk(b"99;d=0:d=2:e=1:e=x:o=unfocused:o=bogus:u=1:u=3:c=1:c=9:w=5:w=-2:g=ok:g=:g=b\\d:a=focus,zzz;");
+        let c = one_chunk(b"99;d=0:d=2:e=1:e=x:o=unfocused:o=bogus:u=1:u=3:u=02:c=1:c=9:w=5:w=-2:g=ok:g=:g=b\\d:a=focus,zzz;");
         assert!(!c.done);
         assert_eq!(c.base64, Some(true));
         assert_eq!(c.when, Some(When::Unfocused));
@@ -821,7 +828,7 @@ mod tests {
                 id: "",
                 support: &NotificationSupport::default()
             }),
-            b"\x1b]99;p=?;o=always\x1b\\"
+            b"\x1b]99;p=?;o=always:p=title\x1b\\"
         );
         let s = NotificationSupport {
             actions: vec!["focus".into(), "report".into()],
