@@ -8,7 +8,6 @@
 //! キーの番号は、文書の「Functional key definitions」の表のうち、終端 `u` で報告するものを [`FunctionalKey`]、
 //! ほかの終端（`~`・`A`〜`F`・`H`・`P`・`Q`・`S`）で報告するものを [`LegacyFinalKey`] に置く。
 //! 字を打つキーの番号は、修飾キーなしで出る字のコードポイント。どのキーか分からない字は [`UNIDENTIFIED_KEY`]。
-//! メディアキー（57428〜57440）は持たない。
 
 use super::{ControlSequence, Report};
 use crate::spec::ecma48::{write_csi, write_decimal, C0, C1};

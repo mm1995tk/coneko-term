@@ -15,11 +15,11 @@ This guide covers the `main` branch. For the JavaScript API, see [browser integr
 
 ### Keyboard flags
 
-The kitty keyboard protocol is partly in place: the mode flags (`CSI > u`, `CSI < u`, `CSI = u`, `CSI ? u`) and all five encoding flags (1 disambiguate escape codes, 2 report event types, 4 report alternate keys, 8 report all keys as escape codes, 16 report associated text).
+The kitty keyboard protocol is in place: the mode flags (`CSI > u`, `CSI < u`, `CSI = u`, `CSI ? u`) and all five encoding flags (1 disambiguate escape codes, 2 report event types, 4 report alternate keys, 8 report all keys as escape codes, 16 report associated text).
 
 The state of Caps Lock and Num Lock is reported as the protocol says: for every key with flag 8, and only for keys that do not produce text with flag 1.
 
-Not done: Hyper and Meta, and media keys.
+Hyper, Meta and the media keys are reported. In a browser, two things cannot be told apart or read: the DOM calls the Windows and Command keys Meta, so they are reported as Super, and it has no name for the media reverse key.
 
 ### Extra cursors
 
