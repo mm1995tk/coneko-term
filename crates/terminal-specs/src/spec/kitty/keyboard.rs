@@ -109,6 +109,22 @@ number_enum! {
     }
 }
 
+/// 従来の形式で、Control を押しながら ASCII の字のキーを押したときに送るバイト（文書の「Legacy ctrl mapping of ASCII
+/// keys」）。表に無い字は、そのまま返す。
+pub const fn control_byte(key: u8) -> u8 {
+    match key {
+        b' ' | b'2' | b'@' => 0x00,
+        b'a'..=b'z' => key - b'a' + 0x01,
+        b'3' | b'[' => 0x1B,
+        b'4' | b'\\' => 0x1C,
+        b'5' | b']' => 0x1D,
+        b'6' | b'^' | b'~' => 0x1E,
+        b'7' | b'/' | b'_' => 0x1F,
+        b'8' | b'?' => 0x7F,
+        _ => key,
+    }
+}
+
 /// どのキーか分からない字だけの入力のキーの番号（文書の「Text as code points」。字を関連する字の欄に書く）。
 pub const UNIDENTIFIED_KEY: u32 = 0;
 
@@ -531,6 +547,39 @@ mod tests {
     fn numbers_match_the_fixed_lists() {
         check_numbers::<SetMode>(&[1, 2, 3]);
         check_numbers::<EventType>(&[1, 2, 3]);
+    }
+
+    /// 文書の「Legacy ctrl mapping of ASCII keys」の表と照らす。
+    #[test]
+    fn control_bytes() {
+        for (key, byte) in [
+            (b' ', 0),
+            (b'/', 31),
+            (b'0', 48),
+            (b'1', 49),
+            (b'2', 0),
+            (b'3', 27),
+            (b'4', 28),
+            (b'5', 29),
+            (b'6', 30),
+            (b'7', 31),
+            (b'8', 127),
+            (b'9', 57),
+            (b'?', 127),
+            (b'@', 0),
+            (b'[', 27),
+            (b'\\', 28),
+            (b']', 29),
+            (b'^', 30),
+            (b'_', 31),
+            (b'a', 1),
+            (b'z', 26),
+            (b'~', 30),
+            // 表に無い字。
+            (b';', b';'),
+        ] {
+            assert_eq!(control_byte(key), byte, "{}", char::from(key));
+        }
     }
 
     /// 文書の「Functional key definitions」の表と照らす。

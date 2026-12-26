@@ -275,7 +275,8 @@ export interface KeyEvent {
 /**
  * `Terminal.encodeKey` の結果。`form` は送る形で、`none` は何も送らない、`text` は確定した字そのまま
  * （修飾キーが無いか Shift だけの字）、`legacy` は従来の形式のほか（制御文字、ESC つきの字、CSI・SS3 の列）、
- * `kitty` は kitty keyboard protocol の形式。`data` は PTY へ送るバイト列（`none` なら空）。
+ * `kitty` は kitty keyboard protocol の形式（フラグが無くても、Ctrl+Shift+英字のように従来の形式に書き方が無い字のキーで
+ * 使う）。`data` は PTY へ送るバイト列（`none` なら空）。
  */
 export interface KeyEncoding {
   readonly form: "none" | "text" | "legacy" | "kitty";

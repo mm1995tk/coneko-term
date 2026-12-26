@@ -205,13 +205,13 @@ test("keys: Ctrl + letter, Alt as an ESC prefix, plain characters", async () => 
   assert.equal(key(ev(16, { key: "Shift", shiftKey: true })), undefined);
 });
 
-test("keys: on macOS, Option types a character unless macOptionIsMeta; Cmd is not sent", async () => {
+test("keys: on macOS, Option types a character unless macOptionIsMeta", async () => {
   // 既定: Option は字を打つキー。ESC の前置きにしない
   assert.equal(key(ev(65, { altKey: true }), false, true, false), undefined);
   // macOptionIsMeta: ESC の前置き
   assert.equal(key(ev(65, { altKey: true }), false, true, true), ESC + "a");
-  assert.equal(key(ev(65, { metaKey: true, key: "a" }), false, true), undefined);
-  assert.equal(key(ev(67, { metaKey: true, key: "c" }), false, true), undefined);
+  // 端末は Cmd つきの字も書く。送らないのは `KeyHandler`
+  assert.equal(key(ev(65, { metaKey: true, key: "a" }), false, true), `${ESC}[97;9u`);
   assert.equal(key(ev(37, { metaKey: true }), false, true), undefined);
   // Alt+N などの dead key は、キー入力にしない（`KeyHandler` が既定の動きだけ止める）
   assert.equal(
@@ -237,28 +237,28 @@ test("keys: iOS arrows are the same keys as the other arrows, without modifiers"
 
 // ---- US 配列でない配列（Windows の Chrome が出す keyCode・key・code） ----
 
-test("keys: symbols of non-US layouts keep their character with Alt; Control alone sends nothing", async () => {
+test("keys: symbols of non-US layouts keep their character with Alt and Control", async () => {
   const alt = (keyCode: number, k: string, code: string) => key(ev(keyCode, { key: k, code, altKey: true }));
   const ctrl = (keyCode: number, k: string, code: string) => key(ev(keyCode, { key: k, code, ctrlKey: true }));
   // ドイツ語配列の `#`・`+`
   assert.equal(alt(191, "#", "Backslash"), `${ESC}#`);
-  assert.equal(ctrl(191, "#", "Backslash"), undefined);
+  assert.equal(ctrl(191, "#", "Backslash"), "#");
   assert.equal(alt(187, "+", "BracketRight"), `${ESC}+`);
-  assert.equal(ctrl(187, "+", "BracketRight"), undefined);
+  assert.equal(ctrl(187, "+", "BracketRight"), "+");
   // 日本語（JIS）配列の `@`・`:`・`[`
   assert.equal(alt(192, "@", "BracketLeft"), `${ESC}@`);
-  assert.equal(ctrl(192, "@", "BracketLeft"), undefined);
+  assert.equal(ctrl(192, "@", "BracketLeft"), "\0");
   assert.equal(alt(186, ":", "Quote"), `${ESC}:`);
-  assert.equal(ctrl(186, ":", "Quote"), undefined);
+  assert.equal(ctrl(186, ":", "Quote"), ":");
   assert.equal(ctrl(219, "[", "BracketRight"), ESC);
   // AZERTY の `)`・`!`・`,` と、数字の段の `&`（数字の段は US 配列の数字で決める）
   assert.equal(alt(219, ")", "Minus"), `${ESC})`);
-  assert.equal(ctrl(219, ")", "Minus"), undefined);
+  assert.equal(ctrl(219, ")", "Minus"), ")");
   assert.equal(alt(223, "!", "Slash"), `${ESC}!`);
   assert.equal(alt(188, ",", "KeyM"), `${ESC},`);
-  assert.equal(ctrl(188, ",", "KeyM"), undefined);
+  assert.equal(ctrl(188, ",", "KeyM"), ",");
   assert.equal(alt(49, "&", "Digit1"), `${ESC}1`);
-  assert.equal(ctrl(49, "&", "Digit1"), undefined);
+  assert.equal(ctrl(49, "&", "Digit1"), "1");
   // Shift つきは、Shift を押して出た字（ドイツ語配列の Shift+# は `'`、Shift+, は `;`、Shift+- は `_`）
   const shifted = (keyCode: number, k: string, code: string, mods: Partial<KeyEventLike>) =>
     key(ev(keyCode, { key: k, code, shiftKey: true, ...mods }));
@@ -267,7 +267,7 @@ test("keys: symbols of non-US layouts keep their character with Alt; Control alo
   assert.equal(shifted(189, "_", "Slash", { ctrlKey: true }), "\x1f");
 });
 
-test("keys: non-ASCII letters of Latin layouts are sent after ESC with Alt; Control alone sends nothing", async () => {
+test("keys: non-ASCII letters of Latin layouts are sent after ESC with Alt, and in the kitty form with Control", async () => {
   // ドイツ語配列の `ü`・`ö`・`ß`、スウェーデン語配列の `å`
   for (const [keyCode, k, code] of [
     [186, "ü", "BracketLeft"],
@@ -275,7 +275,7 @@ test("keys: non-ASCII letters of Latin layouts are sent after ESC with Alt; Cont
     [219, "ß", "Minus"],
     [221, "å", "BracketLeft"],
   ] as const) {
-    assert.equal(key(ev(keyCode, { key: k, code, ctrlKey: true })), undefined, k);
+    assert.equal(key(ev(keyCode, { key: k, code, ctrlKey: true })), `${ESC}[${k.codePointAt(0)};5u`, k);
     assert.equal(key(ev(keyCode, { key: k, code, altKey: true })), ESC + k, k);
     assert.equal(key(ev(keyCode, { key: k, code })), k, k);
   }
@@ -317,8 +317,11 @@ test("keyEventFromDom reads media keys, Hyper and Super", async () => {
   assert.deepEqual(read(held("Super")), [{ type: "char", char: "a" }, 8]);
 });
 
-test("KeyHandler does not type a letter pressed with Hyper or Super", async () => {
-  for (const held of ["Hyper", "Super"]) {
+test("KeyHandler sends a letter pressed with Hyper or Super once, in the kitty form", async () => {
+  for (const [held, sent] of [
+    ["Hyper", `${ESC}[97;17u`],
+    ["Super", `${ESC}[97;9u`],
+  ]) {
     const h = await makeHandler();
     const e = {
       ...domEvent(65, { key: "a", code: "KeyA" }),
@@ -326,7 +329,7 @@ test("KeyHandler does not type a letter pressed with Hyper or Super", async () =
     };
     keyDown(h.handler, e);
     keyPress(h.handler, { ...e, charCode: 97 });
-    assert.deepEqual(h.sent, [], held);
+    assert.deepEqual(h.sent, [sent], held);
   }
 });
 

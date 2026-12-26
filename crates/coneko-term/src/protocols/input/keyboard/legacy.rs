@@ -1,13 +1,14 @@
 //! 従来の形式（xterm の ctlseqs の「PC-Style Function Keys」と制御文字）でのキーの書き出し。
 //!
-//! xterm.js 6.0.0 の `evaluateKeyboardEvent` が US 配列で送るバイト列と同じものを書く。xterm.js の癖
-//! （Page Up・Page Down は Control のときだけ修飾キーの値を付ける、Insert は修飾キーの値を付けない など）も保つ。
-//! xterm.js は Control・Alt つきの字を DOM の `keyCode` で決めるが、ここはキーの字で決める（[`write_legacy`]）。
+//! 字のキーは、kitty の文書「Comprehensive keyboard handling in terminals」の「Legacy text keys」と、文書より多くの組み合わせを
+//! 従来の形式で送る kitty 本体に合わせる（[`char_key`]）。字を打たないキーは、xterm.js 6.0.0 の `evaluateKeyboardEvent` が送る
+//! バイト列と同じものを書く。xterm.js の癖（Page Up・Page Down は Control のときだけ修飾キーの値を付ける、Insert は
+//! 修飾キーの値を付けない など）も保つ。
 
 use super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, Modifiers};
 use super::Held;
 use terminal_specs::spec::ecma48::{write_csi, CsiKey, C0, DEL};
-use terminal_specs::spec::kitty::keyboard::{MODIFIER_HYPER, MODIFIER_META};
+use terminal_specs::spec::kitty::keyboard::{control_byte, MODIFIER_HYPER, MODIFIER_META};
 use terminal_specs::spec::xterm::{
     write_cursor_key, write_tilde_key, CursorKey, TildeKey, BACK_TAB_FINAL, KEY_MODIFIER_ALT,
     KEY_MODIFIER_CONTROL, KEY_MODIFIER_META, KEY_MODIFIER_SHIFT,
@@ -25,16 +26,11 @@ pub(crate) struct LegacyOptions {
 /// キー入力を従来の形式で `out` の後ろに書く。書いたら `true`、このキー入力が従来の形式でバイト列を持たなければ
 /// 何も書かずに `false`。
 ///
-/// US 配列では、ブラウザー版が Rust に移る前の `legacyKeyboardEvent`（xterm.js 6.0.0 と同じ）が送っていたものと
-/// 同じバイト列を書く。違いは 2 つ。
+/// 修飾キーが無いか Shift だけのときの字（[`is_legacy_text`] が `true` のキー入力）は、[`KeyEvent::text`] をそのまま書く。
+/// ブラウザーではこれらの字の一部（空白、2 つ以上の UTF-16 の単位になる字、どのキーか分からない字）を keydown ではなく
+/// keypress・input で送るが、端末が受け取るバイト列は同じ。
 ///
-/// - 修飾キーが無いか Shift だけのときの字（[`is_legacy_text`] が `true` のキー入力）は、[`KeyEvent::text`] を
-///   そのまま書く。ブラウザーではこれらの字の一部（空白、2 つ以上の UTF-16 の単位になる字、どのキーか分からない字）を
-///   keydown ではなく keypress・input で送るが、端末が受け取るバイト列は同じ。そのため `false` を「従来の形式では
-///   送らない」と同じ意味で使えるのは、字を打たないキー（矢印・Home など）だけ。
-/// - Control・Alt つきの字は、DOM の `keyCode` ではなくキーの字（[`Key::Char`]）で決める。US 配列でない配列の
-///   記号のキーや ASCII でない字のキーでは、`keyCode` で決めていたときと違うバイト列になる（[`ascii_of`] と
-///   [`alt_byte`] の決まり）。
+/// Control・Alt つきの字は、DOM の `keyCode` ではなくキーの字（[`Key::Char`]）で決める（[`ascii_of`]）。
 ///
 /// `false` になるのは次のとき。
 ///
@@ -43,7 +39,8 @@ pub(crate) struct LegacyOptions {
 ///   呼ぶ側が受け持つ）。
 /// - F13〜F35、Caps Lock などのロックのキー・Print Screen・Pause・メニューキー・メディアキー、修飾キー単独、
 ///   テンキーの真ん中のキー。
-/// - 字のキーで、xterm.js が送らない組み合わせ（Super・Hyper・Meta つき、Control だけで制御文字の表に無い字 など）。
+/// - 字のキーで、従来の形式に書き方が無い組み合わせ（Super・Hyper・Meta つき、Control+Shift+英字 など）。呼ぶ側が kitty の
+///   形式で送る。
 /// - 字を書く場面で [`KeyEvent::text`] が空のとき。
 ///
 /// 修飾キーは、Shift・Alt・Control・Super を xterm の値（Super は meta の 8）にする。xterm に無い Hyper・Meta は、kitty
@@ -244,70 +241,48 @@ fn write_text(out: &mut Vec<u8>, text: &str) -> bool {
     !text.is_empty()
 }
 
-/// Shift のほかの修飾キーが付いた字のキー（付いていない字は [`is_legacy_text`] の側で書く）。
+/// Shift のほかの修飾キーが付いた字のキー（付いていない字は [`is_legacy_text`] の側で書く）。Alt があれば `ESC` を前に付ける。
+///
+/// - Control: [`control_byte`] の表のバイト。Shift もあれば、英字は書かず、ほかは Shift をかけた字を表で引く
+///   （Control+Shift+`-` は `_` の US）。文書は Control+Shift を全部 `CSI u` で送るとしているが、kitty 本体に合わせる。
+/// - Alt だけか、それと Shift: キーの字か、Shift をかけた字（[`alt_byte`]）。ASCII の字に引けない字（ドイツ語配列の `ü`
+///   など）は、その字を UTF-8 で書く。
+/// - Super・Hyper・Meta つき: 書かない。
 fn char_key(out: &mut Vec<u8>, event: &KeyEvent<'_>, c: char, held: Held) -> bool {
-    let ascii = ascii_of(c, event.alternates.base_layout);
-    if held.alt && !held.command() {
-        return alt_key(out, event, c, ascii, held);
+    if held.command() {
+        return false;
     }
+    let shifted = event.alternates.shifted.filter(|_| held.shift);
+    let Some(ascii) = ascii_of(c, event.alternates.base_layout) else {
+        let c = shifted.unwrap_or(c);
+        if held.ctrl || c.is_control() {
+            return false;
+        }
+        out.push(ESC);
+        out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+        return true;
+    };
     let byte = if !held.ctrl {
-        // Super・Hyper・Meta だけか、それと Shift。
-        None
-    } else if !held.shift && !held.command() {
-        ascii.and_then(control_byte)
+        alt_byte(ascii, held.shift, shifted)
+    } else if !held.shift {
+        Some(control_byte(ascii))
     } else {
-        // Control+Shift（と Super・Hyper・Meta つき）: Shift をかけた字が `_` なら US、`@` なら NUL。
-        let shifted = if held.shift {
-            event
-                .alternates
-                .shifted
-                .or_else(|| ascii.and_then(us_shifted).map(char::from))
-        } else {
-            Some(c)
-        };
-        match shifted {
-            Some('_') => Some(0x1F),
-            Some('@') => Some(0x00),
-            _ => None,
+        match ascii {
+            b'a'..=b'z' => None,
+            b' ' => (!held.alt).then_some(control_byte(ascii)),
+            _ => shifted
+                .map_or_else(|| us_shifted(ascii), |s| u8::try_from(s).ok())
+                .filter(u8::is_ascii_graphic)
+                .map(control_byte),
         }
     };
-    match byte {
-        Some(byte) => {
-            out.push(byte);
-            true
-        }
-        None => false,
+    let Some(byte) = byte else {
+        return false;
+    };
+    if held.alt {
+        out.push(ESC);
     }
-}
-
-/// Alt つき（Control の有無を問わない）の字。`ESC` の後に字を書く。
-///
-/// ASCII の字に引けたら [`alt_byte`] の字。引けない字（ドイツ語配列の `ü` など）は、その字を UTF-8 で書く
-/// （Shift つきで、いまの配列で Shift をかけた字が分かっていればそれ）。何も書かないと入力が消えるため。
-fn alt_key(
-    out: &mut Vec<u8>,
-    event: &KeyEvent<'_>,
-    c: char,
-    ascii: Option<u8>,
-    held: Held,
-) -> bool {
-    let shifted = event.alternates.shifted.filter(|_| held.shift);
-    match ascii {
-        Some(a) => {
-            let Some(byte) = alt_byte(a, held.ctrl, held.shift, shifted) else {
-                return false;
-            };
-            out.extend_from_slice(&[ESC, byte]);
-        }
-        None => {
-            let c = shifted.unwrap_or(c);
-            if c.is_control() {
-                return false;
-            }
-            out.push(ESC);
-            out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
-        }
-    }
+    out.push(byte);
     true
 }
 
@@ -337,37 +312,17 @@ fn is_latin(c: char) -> bool {
     matches!(c, '\u{80}'..='\u{24F}' | '\u{1E00}'..='\u{1EFF}')
 }
 
-/// Control だけのときの制御文字。
-fn control_byte(a: u8) -> Option<u8> {
-    Some(match a {
-        b'a'..=b'z' => a - 0x60,
-        b' ' => 0x00,
-        // ESC・FS・GS・RS・US
-        b'3'..=b'7' => a - b'3' + ESC,
-        b'8' => DEL,
-        b'[' => ESC,
-        b'\\' => 0x1C,
-        b']' => 0x1D,
-        _ => return None,
-    })
-}
-
-/// Alt（Control の有無を問わない）のとき、ESC の後に書く ASCII の字。`shifted` は、Shift を押しているときの、
-/// いまの配列で Shift をかけた字。
+/// Alt だけか、それと Shift のとき、ESC の後に書く ASCII の字。`shifted` は、Shift を押しているときの、いまの配列で
+/// Shift をかけた字。
 ///
-/// - 英字: Control があれば制御文字、Shift があれば大文字。
-/// - 空白: Control があれば NUL。
+/// - 英字: Shift があれば大文字。
 /// - 数字: Shift があれば US 配列の Shift の字。
-/// - 記号: Control があっても制御文字にしない。Shift があれば、いまの配列で Shift をかけた字（ASCII の記号のとき）、
-///   分からなければ US 配列の Shift の字、それも無ければキーの字。US 配列でない配列の記号（ドイツ語配列の `#`、
-///   日本語（JIS）配列の `@`）も、その字のまま書く。
-fn alt_byte(a: u8, ctrl: bool, shift: bool, shifted: Option<char>) -> Option<u8> {
+/// - 記号: Shift があれば、いまの配列で Shift をかけた字（ASCII の記号のとき）、分からなければ US 配列の Shift の字、
+///   それも無ければキーの字。US 配列でない配列の記号（ドイツ語配列の `#`、日本語（JIS）配列の `@`）も、その字のまま書く。
+fn alt_byte(a: u8, shift: bool, shifted: Option<char>) -> Option<u8> {
     match a {
         b'0'..=b'9' => Some(if shift { us_shifted(a)? } else { a }),
-        b'a'..=b'z' if ctrl => Some(a - 0x60),
         b'a'..=b'z' if shift => Some(a.to_ascii_uppercase()),
-        b'a'..=b'z' => Some(a),
-        b' ' => Some(if ctrl { 0x00 } else { b' ' }),
         b'!'..=b'~' if shift => Some(
             shifted
                 .and_then(|s| u8::try_from(s).ok())
@@ -375,7 +330,7 @@ fn alt_byte(a: u8, ctrl: bool, shift: bool, shifted: Option<char>) -> Option<u8>
                 .or_else(|| us_shifted(a))
                 .unwrap_or(a),
         ),
-        b'!'..=b'~' => Some(a),
+        b' '..=b'~' => Some(a),
         _ => None,
     }
 }
@@ -564,6 +519,13 @@ mod tests {
         );
         // Shift をかけた字が無ければ、US 配列の Shift の字で決める。
         assert_eq!(key(char_with('-', CTRL | SHIFT)), bytes("\x1f"));
+        assert_eq!(key(char_with('/', CTRL | SHIFT)), bytes("\x7f"));
+        assert_eq!(key(char_with('3', CTRL | SHIFT)), bytes("#"));
+        assert_eq!(key(char_with(' ', CTRL | SHIFT)), bytes("\0"));
+        // 制御文字の表に無い字は、そのまま送る。
+        assert_eq!(key(char_with('1', CTRL)), bytes("1"));
+        assert_eq!(key(char_with(';', CTRL)), bytes(";"));
+        assert_eq!(key(char_with('/', CTRL)), bytes("\x1f"));
         assert_eq!(key(char_with('a', ALT)), bytes("\x1ba"));
         assert_eq!(key(char_with('a', ALT | SHIFT)), bytes("\x1bA"));
         assert_eq!(key(char_with('a', ALT | CTRL)), bytes("\x1b\x01"));
@@ -588,14 +550,15 @@ mod tests {
         );
     }
 
-    /// xterm.js の `evaluateKeyboardEvent` に、ブラウザーが返す `keyCode` を渡したときと同じになる組み合わせ。
+    /// Control+Alt の字と、US 配列でない配列の英字・数字・記号のキー。
     #[test]
-    fn control_alt_characters_by_key_code() {
-        // Control+Alt の空白と数字（数字と記号は Control があっても制御文字にしない）。
+    fn control_alt_characters_follow_the_layout() {
         assert_eq!(key(char_with(' ', CTRL | ALT)), bytes("\x1b\0"));
         assert_eq!(key(char_with('1', CTRL | ALT)), bytes("\x1b1"));
+        assert_eq!(key(char_with('3', CTRL | ALT)), bytes("\x1b\x1b"));
+        assert_eq!(key(char_with(';', CTRL | ALT)), bytes("\x1b;"));
         assert_eq!(key(char_with('1', CTRL | ALT | SHIFT)), bytes("\x1b!"));
-        assert_eq!(key(char_with('[', CTRL | ALT)), bytes("\x1b["));
+        assert_eq!(key(char_with('[', CTRL | ALT)), bytes("\x1b\x1b"));
         // ロシア語配列の `с` のキー（keyCode 67）。
         let cyrillic = |m| {
             char_with('с', m)
@@ -607,27 +570,27 @@ mod tests {
         // AZERTY の `&` のキー（数字の段の 1、keyCode 49）と `-` のキー（keyCode 54）。
         let azerty = with_base_layout;
         assert_eq!(key(azerty('&', '1', ALT)), bytes("\x1b1"));
-        assert_eq!(key(azerty('&', '1', CTRL)), None);
+        assert_eq!(key(azerty('&', '1', CTRL)), bytes("1"));
         assert_eq!(key(azerty('-', '6', CTRL)), bytes("\x1e"));
         // AZERTY の `,` のキー（US 配列の `m` の位置、keyCode 188）。
-        assert_eq!(key(azerty(',', 'm', CTRL)), None);
+        assert_eq!(key(azerty(',', 'm', CTRL)), bytes(","));
         assert_eq!(key(azerty(',', 'm', ALT)), bytes("\x1b,"));
         // AZERTY の英字は配列に従う（`a` のキーは US 配列の `q` の位置、keyCode 65）。
         assert_eq!(key(azerty('a', 'q', CTRL)), bytes("\x01"));
         // Dvorak の `;` のキー（US 配列の `z` の位置、keyCode 186）と `[` のキー（`-` の位置、keyCode 219）。
-        assert_eq!(key(azerty(';', 'z', CTRL)), None);
+        assert_eq!(key(azerty(';', 'z', CTRL)), bytes(";"));
         assert_eq!(key(azerty('[', '-', CTRL)), bytes("\x1b"));
-        assert_eq!(key(azerty(',', 'w', CTRL)), None);
+        assert_eq!(key(azerty(',', 'w', CTRL)), bytes(","));
     }
 
-    /// US 配列でない配列の記号のキーと、ASCII でない字のキー。Alt つきは入力が消えないように字を書き、
-    /// Control だけは、制御文字の表に無ければ何も書かない。
+    /// US 配列でない配列の記号のキーと、ASCII でない字のキー。Alt つきは字を書き、Control つきは、
+    /// ASCII に引けない字なら書かない。
     #[test]
     fn non_us_layout_symbols_and_non_ascii_letters() {
         let key_of = with_base_layout;
         // ドイツ語配列の `#`（US 配列の `\` の位置）と `+`（`]` の位置）。
         assert_eq!(key(key_of('#', '\\', ALT)), bytes("\x1b#"));
-        assert_eq!(key(key_of('#', '\\', CTRL)), None);
+        assert_eq!(key(key_of('#', '\\', CTRL)), bytes("#"));
         assert_eq!(key(key_of('+', ']', ALT)), bytes("\x1b+"));
         assert_eq!(key(key_of('+', ']', CTRL | ALT)), bytes("\x1b+"));
         // Shift つきは、いまの配列で Shift をかけた字。分からなければキーの字。
@@ -642,7 +605,7 @@ mod tests {
         assert_eq!(key(key_of('@', '[', ALT)), bytes("\x1b@"));
         assert_eq!(key(key_of(':', '\'', ALT)), bytes("\x1b:"));
         assert_eq!(key(key_of('^', '=', ALT)), bytes("\x1b^"));
-        assert_eq!(key(key_of('@', '[', CTRL)), None);
+        assert_eq!(key(key_of('@', '[', CTRL)), bytes("\0"));
         assert_eq!(key(key_of('[', ']', CTRL)), bytes("\x1b"));
         // AZERTY の `)`（`-` の位置）と `!`（`/` の位置）、数字の段の `é`（`2` の位置）。
         assert_eq!(key(key_of(')', '-', ALT)), bytes("\x1b)"));
@@ -652,6 +615,7 @@ mod tests {
         // ドイツ語配列の `ü`（`[` の位置）・`ö`（`;` の位置）・`ß`（`-` の位置）、スウェーデン語配列の `å`（`[` の位置）。
         for (c, base) in [('ü', '['), ('ö', ';'), ('ß', '-'), ('å', '[')] {
             assert_eq!(key(key_of(c, base, CTRL)), None, "{c}");
+            assert_eq!(key(key_of(c, base, CTRL | ALT)), None, "{c}");
             assert_eq!(key(key_of(c, base, ALT)), bytes(&format!("\x1b{c}")), "{c}");
         }
         assert_eq!(key(shifted('ü', '[', 'Ü')), bytes("\x1bÜ"));
@@ -692,13 +656,14 @@ mod tests {
         }
     }
 
-    /// xterm.js が送らない、字のキーの組み合わせ。
+    /// 従来の形式に書き方が無い、字のキーの組み合わせ。
     #[test]
     fn characters_not_sent() {
         assert_eq!(key(char_with('a', SUPER).with_text("a")), None);
         assert_eq!(key(char_with('a', ALT | SUPER)), None);
-        assert_eq!(key(char_with('1', CTRL)), None);
         assert_eq!(key(char_with('a', CTRL | SHIFT)), None);
+        assert_eq!(key(char_with('a', CTRL | ALT | SHIFT)), None);
+        assert_eq!(key(char_with(' ', CTRL | ALT | SHIFT)), None);
         assert_eq!(key(KeyEvent::press(Key::Char('a'))), None);
     }
 
@@ -735,7 +700,7 @@ mod tests {
         assert_eq!(key(a.with_kind(KeyEventKind::Release)), None);
     }
 
-    /// Hyper・Meta は、字を打たないキーでは修飾キーの値に足し、字のキーでは Super と同じく送らない。
+    /// Hyper・Meta は、字を打たないキーでは修飾キーの値に足し、字のキーでは Super と同じく書かない。
     #[test]
     fn hyper_and_meta() {
         let hyper = Modifiers::HYPER;

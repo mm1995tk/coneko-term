@@ -39,7 +39,9 @@
 //! kitty のフラグは 1（disambiguate escape codes）・2（report event types）・4（report alternate keys）・
 //! 8（report all keys as escape codes）・16（report associated text）。
 //!
-//! 1. フラグ 1・2・8 のどれも無ければ、従来の形式。離したときは何も送らない。
+//! 1. フラグ 1・2・8 のどれも無ければ、従来の形式。離したときは何も送らない。字のキー（[`Key::Char`]）で、従来の形式に
+//!    書き方が無い組み合わせ（Control+Shift+英字、Super・Hyper・Meta つき、ASCII に引けない字の Control つき）は、
+//!    フラグが無くても kitty の形式で送る（文書の「Legacy text keys」）。
 //! 2. フラグ 2 が無ければ、離したときは何も送らず、繰り返しは押したときと同じに扱う。
 //! 3. フラグ 1 も 8 も無ければ、テンキーの移動のキーと Enter は、本体側の同じキーとして扱う。
 //! 4. キーごとに、kitty の形式で送るかを決める。
@@ -57,7 +59,7 @@
 //!    - 字のキー（[`Key::Char`]）と、どのキーか分からない字（[`Key::Unidentified`]）: フラグ 8、またはフラグ 1 で
 //!      Alt・Control・Super・Hyper・Meta があるとき。字のキーを離したときは、フラグ 2 があれば kitty の形式
 //!      （押したときに字のまま送ったキーも、修飾キーを先に離したキーも、解放を送る）。
-//!    - どれにも当たらなければ、押下と繰り返しは従来の形式、解放は送らない。
+//!    - どれにも当たらなければ、押下と繰り返しは 1 と同じ形、解放は送らない。
 //! 5. kitty の形式に付ける欄は、フラグから決める（`KittyFields::from_flags`）。関連する字は、Alt・Control・
 //!    Super・Hyper・Meta があるときは付けない。Caps Lock・Num Lock の状態は、フラグ 8 ならどのキーにも、
 //!    フラグ 1 なら字を作らないキーにだけ、修飾キーの値に書く。
@@ -136,7 +138,7 @@ pub enum KeyEncoding {
     Text,
     /// 従来の形式の、字そのまま以外（制御文字、`ESC` つきの字、`CSI`・`SS3` の列）。
     Legacy,
-    /// kitty の形式。
+    /// kitty の形式。kitty keyboard protocol のフラグが無くても、従来の形式に書き方が無い字のキーの組み合わせはこの形。
     Kitty,
 }
 
@@ -157,13 +159,22 @@ pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEn
         application_cursor_keys: modes.application_cursor_keys,
     };
     let legacy = |out: &mut Vec<u8>, event: &KeyEvent<'_>| {
-        if !write_legacy(out, event, options) {
-            KeyEncoding::None
-        } else if is_legacy_text(event) {
-            KeyEncoding::Text
-        } else {
-            KeyEncoding::Legacy
+        let text = is_legacy_text(event);
+        if write_legacy(out, event, options) {
+            return if text {
+                KeyEncoding::Text
+            } else {
+                KeyEncoding::Legacy
+            };
         }
+        // 従来の形式に書き方が無い、字のキーと修飾キーの組み合わせ。
+        if matches!(event.key, Key::Char(_))
+            && !text
+            && write_kitty(out, event, KittyFields::from_flags(flags))
+        {
+            return KeyEncoding::Kitty;
+        }
+        KeyEncoding::None
     };
     let all = flags & REPORT_ALL_KEYS_AS_ESCAPE_CODES != 0;
     let disambiguate = all || flags & DISAMBIGUATE_ESCAPE_CODES != 0;
@@ -363,6 +374,25 @@ mod tests {
                 NONE
             );
         }
+    }
+
+    #[test]
+    fn characters_without_legacy_bytes_use_the_kitty_form() {
+        let a = KeyEvent::press(Key::Char('a')).with_text("a");
+        let ctrl_shift = a.with_modifiers(Modifiers::CTRL | Modifiers::SHIFT);
+        for flags in [0, 2, 16] {
+            assert_eq!(enc(ctrl_shift, flags), kitty("\x1b[97;6u"));
+            assert_eq!(
+                enc(a.with_modifiers(Modifiers::SUPER), flags),
+                kitty("\x1b[97;9u")
+            );
+        }
+        // 繰り返しはフラグ 2 のときだけ区別し、離したことはフラグ 2 が無ければ送らない。
+        assert_eq!(enc(ctrl_shift.with_kind(REPEAT), 0), kitty("\x1b[97;6u"));
+        assert_eq!(enc(ctrl_shift.with_kind(REPEAT), 2), kitty("\x1b[97;6:2u"));
+        assert_eq!(enc(ctrl_shift.with_kind(RELEASE), 0), NONE);
+        // 字を打つ場面で確定した字が無いときは、送らない。
+        assert_eq!(enc(KeyEvent::press(Key::Char('a')), 0), NONE);
     }
 
     #[test]
