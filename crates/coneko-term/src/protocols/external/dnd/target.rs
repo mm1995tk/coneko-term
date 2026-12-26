@@ -72,11 +72,6 @@ fn drop_error(id: u32, keys: RequestKeys, e: DndError, description: &str) -> Out
     send::drop_error(keys, id, e, clean_text(description, MAX_DESCRIPTION))
 }
 
-/// 組めなかった頼みを、届いたキーを付けて断る。
-fn reject_request(id: u32, rejected: RejectedRequest) -> Outgoing<'static> {
-    drop_error(id, RequestKeys::Rejected(rejected), DndError::Enoent, "")
-}
-
 impl DropTarget {
     /// 窓の上のドラッグと、ドロップの途中を捨てる。
     fn clear(&mut self) {
@@ -227,6 +222,19 @@ impl DropTarget {
         Ok(())
     }
 
+    /// 組めなかった頼みを断る誤り。ドロップの前なら `EPERM`、知らない handle なら `EINVAL`、ほかは番号が範囲の外なので
+    /// `ENOENT`。
+    fn reject(&self, accepting: bool, rejected: &RejectedRequest) -> DndError {
+        let known = |handle| u32::try_from(handle).is_ok_and(|h| self.handles.contains(&h));
+        if !accepting || self.phase != Phase::Dropped {
+            DndError::Eperm
+        } else if rejected.pixel_y.is_some_and(|handle| !known(handle)) {
+            DndError::Einval
+        } else {
+            DndError::Enoent
+        }
+    }
+
     /// 検査を通った頼みの MIME の種類の番号を、呼ぶ側の一覧の中のものにする。
     fn for_host(&self, kind: DropRequestKind) -> DropRequestKind {
         let host_index = |index: u32| self.dropped[index as usize - 1].0;
@@ -248,7 +256,10 @@ impl DropTarget {
             // 終わり: `t=r:o=operation`。
             None => return self.drop_finish(acceptance, meta),
             Some(Ok(kind)) => kind,
-            Some(Err(rejected)) => return Output::reply(reject_request(id, rejected)),
+            Some(Err(rejected)) => {
+                let error = self.reject(acceptance.accepting(), &rejected);
+                return Output::reply(drop_error(id, RequestKeys::Rejected(rejected), error, ""));
+            }
         };
         let keys = RequestKeys::Request(kind);
         if let Err(e) = self.check_request(acceptance.accepting(), &kind) {

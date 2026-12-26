@@ -329,13 +329,17 @@ fn data_before_the_drop_is_refused_with_eperm() {
 }
 
 #[test]
-fn out_of_range_index_is_enoent() {
+fn out_of_range_index_is_enoent_and_unknown_handle_is_einval() {
     let mut t = H::default();
     dropped(&mut t, &["text/plain"], false);
     t.send("t=r:x=2", "");
     assert_eq!(t.out(), "\x1b]72;t=R:x=2;ENOENT\x1b\\");
     t.send("t=r:x=0", "");
     assert_eq!(t.out(), "\x1b]72;t=R:x=0;ENOENT\x1b\\");
+    t.send("t=r:Y=-1", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:Y=-1;EINVAL\x1b\\");
+    t.send("t=r:Y=9:x=0", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=0:Y=9;EINVAL\x1b\\");
 }
 
 #[test]
