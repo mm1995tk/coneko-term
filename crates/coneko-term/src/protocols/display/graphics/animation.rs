@@ -279,9 +279,9 @@ impl Exec<'_> {
             n(CompositionKey::SourceTop)?,
         );
         let (w, h) = (n(CompositionKey::Width)?, n(CompositionKey::Height)?);
-        // 規格に無い数（`C=2` など）は、既定（アルファで合成）と同じに扱う。
+        // 規格に無い数（`C=2` など）は、kitty と同じく上書きとして扱う。
         let overwrite = keys.composition_mode().map_err(|_| invalid)?
-            == Numbered::Known(CompositionMode::Overwrite);
+            != Numbered::Known(CompositionMode::AlphaBlend);
         let img = self.images.get(id).ok_or((0, ENOENT))?;
         let count = img.animation.frame_count() as u32;
         if src == 0 || dst == 0 || src > count || dst > count {

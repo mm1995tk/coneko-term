@@ -117,9 +117,9 @@ pub(super) fn parse_keys(
         .signed(DisplayKey::ZIndex)
         .map_err(|_| (EINVAL, "invalid z-index"))?
         .unwrap_or(0);
-    // 規格に無い数（`U=2` など）は、既定（画面に置く）と同じに扱う。
+    // 規格に無い数（`U=2` など）は、kitty と同じく仮の配置として扱う。
     let virtual_placement =
-        display.placement_kind().map_err(|_| INVALID)? == Numbered::Known(PlacementKind::Virtual);
+        display.placement_kind().map_err(|_| INVALID)? != Numbered::Known(PlacementKind::Normal);
     let parent = PlacementName {
         image_id: n(DisplayKey::ParentImageId)?.unwrap_or(0),
         placement_id: n(DisplayKey::ParentPlacementId)?.unwrap_or(0),
@@ -130,7 +130,8 @@ pub(super) fn parse_keys(
         columns: offset(DisplayKey::HorizontalOffset)?.unwrap_or(0),
         rows: offset(DisplayKey::VerticalOffset)?.unwrap_or(0),
     };
-    let is_relative = parent.name.image_id != 0 || parent.name.placement_id != 0;
+    // `P` が無ければ、kitty と同じく `Q` だけを書いても相対の配置にしない
+    let is_relative = parent.name.image_id != 0;
     if is_relative && virtual_placement {
         return Err((EINVAL, "a virtual placement cannot be relative"));
     }
@@ -343,10 +344,11 @@ impl Exec<'_> {
         if let Some(parent) = k.parent {
             // 送り直した画像や捨てた画像の配置を、親にしない
             settle(self.images, self.screen);
-            self.check_parent(placement.name(), parent.name)?;
+            let name = self.find_parent(parent.name)?;
+            self.check_parent(placement.name(), name)?;
             self.effects.push(Effect::PlaceRelative(RelativePlacement {
                 placement,
-                parent: parent.name,
+                parent: name,
                 columns: parent.columns,
                 rows: parent.rows,
             }));
@@ -364,15 +366,45 @@ impl Exec<'_> {
         Ok(())
     }
 
-    /// 配置 `name`（番号が無ければ `None`）を、`parent` を親にして置けるか。
+    /// `P` と `Q` が指す、今の画面の配置か仮の配置。
+    ///
+    /// `Q` が無ければ（0 なら）、その画像の配置から選ぶ（kitty と同じく受ける）。kitty はいちばん古いものを選ぶが、
+    /// 画面は配置の古さを覚えていないので、番号の無いもの・画面のもの・上の行のものを先に選ぶ。
+    fn find_parent(&mut self, parent: PlacementName) -> Result<PlacementName, Fail> {
+        let found = if parent.placement_id != 0 {
+            is_virtual(self.images, parent) || self.screen.has_placement(parent)
+        } else {
+            self.screen.has_unnumbered_placement(parent.image_id) || is_virtual(self.images, parent)
+        };
+        if found {
+            return Ok(parent);
+        }
+        let any = |images: &Images| {
+            let v = images
+                .virtuals()
+                .iter()
+                .find(|v| v.image_id == parent.image_id)?;
+            Some(PlacementName {
+                image_id: v.image_id,
+                placement_id: v.placement_id,
+            })
+        };
+        (parent.placement_id == 0)
+            .then(|| {
+                self.screen
+                    .first_numbered_placement(parent.image_id)
+                    .or_else(|| any(self.images))
+            })
+            .flatten()
+            .ok_or((PARENT_NOT_FOUND, "parent placement not found"))
+    }
+
+    /// 配置 `name`（番号が無ければ `None`）を、今ある配置 `parent` を親にして置けるか。
     fn check_parent(
         &mut self,
         name: Option<PlacementName>,
         parent: PlacementName,
     ) -> Result<(), Fail> {
-        if !is_virtual(self.images, parent) && !self.screen.has_placement(parent) {
-            return Err((PARENT_NOT_FOUND, "parent placement not found"));
-        }
         if name.is_some_and(|name| self.screen.makes_cycle(name, parent)) {
             return Err((PARENT_CYCLE, "the placement would be its own ancestor"));
         }
@@ -622,10 +654,10 @@ fn free_unplaced(images: &mut Images, screen: &mut Screen, mut ids: Vec<u32>) {
 
 /// 名前が仮の配置のものか。
 fn is_virtual(images: &Images, name: PlacementName) -> bool {
-    name.placement_id != 0
-        && images
-            .virtual_placement(name.image_id, name.placement_id)
-            .is_some()
+    images
+        .virtuals()
+        .iter()
+        .any(|v| v.image_id == name.image_id && v.placement_id == name.placement_id)
 }
 
 /// 今の画面の相対の配置の親のうち、仮の配置。

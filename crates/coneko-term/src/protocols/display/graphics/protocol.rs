@@ -75,9 +75,9 @@ impl<'a> Command<'a> {
         1 + self.control.len() + self.payload.map_or(0, |p| 1 + p.len())
     }
 
-    /// 続きの塊があるか（`m=1`）。数として読めない値は 0（続きなし）とみなす。
+    /// 続きの塊があるか。規格の値は `m=1` で、kitty と同じく、0 でなければ続きがあるとみなす。数として読めない値は 0。
     pub fn more(self) -> bool {
-        lenient(self.control, u8::from(TransmissionKey::More)) == u32::from(More::Remaining)
+        lenient(self.control, u8::from(TransmissionKey::More)) != u32::from(More::Last)
     }
 
     /// 送り手が付けた返事の宛先（`i`・`I`・`p`・`q`）。読めない値は 0。
@@ -867,7 +867,7 @@ mod tests {
         assert!(cmd(b"Gm=0,m=1").more());
         assert!(!cmd(b"Gm=1,m=0").more());
         assert!(!cmd(b"G;AAAA").more());
-        assert!(!cmd(b"Gm=2").more());
+        assert!(cmd(b"Gm=2").more());
         assert!(!cmd(b"Gm=x").more());
         assert!(cmd(b"Gm=01").more());
     }

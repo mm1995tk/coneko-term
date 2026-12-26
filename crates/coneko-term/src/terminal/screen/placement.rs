@@ -76,7 +76,7 @@ pub(crate) struct PlacementName {
     /// 画像の ID。
     pub(crate) image_id: u32,
 
-    /// 配置の番号。
+    /// 配置の番号。0 は、その画像の番号の無い配置（いくつかあれば、いちばん上の行のもの）。
     pub(crate) placement_id: u32,
 }
 
@@ -130,12 +130,17 @@ fn height(relatives: &[RelativePlacement], name: PlacementName) -> usize {
 }
 
 impl Buffer {
-    /// 行に付いた配置のうち、番号のあるものの名前と位置（行, 列）。行の数え方は [`Screen::placements`] と同じ。
-    fn named_positions(&self) -> HashMap<PlacementName, (i64, i64)> {
-        self.placements()
-            .into_iter()
-            .filter_map(|(row, p)| Some((p.name()?, (row, p.col as i64))))
-            .collect()
+    /// 行に付いた配置の、親として指すときの名前と位置（行, 列）。行の数え方は [`Screen::placements`] と同じ。
+    fn anchored_positions(&self) -> HashMap<PlacementName, (i64, i64)> {
+        let mut out = HashMap::new();
+        for (row, p) in self.placements() {
+            let name = PlacementName {
+                image_id: p.image_id,
+                placement_id: p.placement_id,
+            };
+            out.entry(name).or_insert((row, p.col as i64));
+        }
+        out
     }
 
     /// 相対の配置を、親が子より先に来る順に並べたもの。
@@ -165,7 +170,7 @@ impl Buffer {
             return Vec::new();
         }
         self.charge_cells(self.lines.len());
-        let mut present: HashSet<PlacementName> = self.named_positions().into_keys().collect();
+        let mut present: HashSet<PlacementName> = self.anchored_positions().into_keys().collect();
         self.charge(present.len());
         present.extend(
             self.relatives
@@ -239,7 +244,7 @@ impl Screen {
         if b.relatives.is_empty() {
             return Vec::new();
         }
-        let anchored = b.named_positions();
+        let anchored = b.anchored_positions();
         let named: HashMap<PlacementName, &RelativePlacement> = b
             .relatives
             .iter()
@@ -263,14 +268,43 @@ impl Screen {
 
     /// 今の画面に、この名前の配置（相対の配置を含む）があるか。
     pub(crate) fn has_placement(&mut self, name: PlacementName) -> bool {
-        let b = self.buf_mut();
-        b.charge_cells(b.lines.len());
-        b.charge(b.placements_bound() + b.relatives.len());
+        self.charge_placements();
+        let b = self.buf();
         b.lines
             .iter()
             .flat_map(|l| &l.placements)
             .chain(b.relatives.iter().map(|r| &r.placement))
             .any(|p| p.name() == Some(name))
+    }
+
+    /// 今の画面の行に、この画像の番号の無い配置が付いているか。
+    pub(crate) fn has_unnumbered_placement(&mut self, image_id: u32) -> bool {
+        self.charge_placements();
+        self.buf()
+            .lines
+            .iter()
+            .flat_map(|l| &l.placements)
+            .any(|p| p.image_id == image_id && p.placement_id == 0)
+    }
+
+    /// 今の画面にある、この画像の番号のある配置のうち、最初のもの。行に付いた配置を上の行から見て、無ければ、ほかの
+    /// 配置を基準にした配置を足した順に見る。
+    pub(crate) fn first_numbered_placement(&mut self, image_id: u32) -> Option<PlacementName> {
+        self.charge_placements();
+        let b = self.buf();
+        b.lines
+            .iter()
+            .flat_map(|l| &l.placements)
+            .chain(b.relatives.iter().map(|r| &r.placement))
+            .filter(|p| p.image_id == image_id)
+            .find_map(Placement::name)
+    }
+
+    /// 今の画面の配置（相対の配置を含む）を全部なめる分の仕事量を足す。
+    fn charge_placements(&mut self) {
+        let b = self.buf_mut();
+        b.charge_cells(b.lines.len());
+        b.charge(b.placements_bound() + b.relatives.len());
     }
 
     /// 今の画面の配置 `parent` の下に配置 `name` を置くと、親をたどって自分に戻るか。

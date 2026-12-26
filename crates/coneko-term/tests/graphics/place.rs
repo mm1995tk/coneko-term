@@ -555,6 +555,36 @@ fn relative_to_a_virtual_placement() {
     assert_eq!(t.visible_placements(0), t.placements());
 }
 
+/// `Q` が無ければ、`P` の画像の配置を親にする。番号の無い配置を先に選ぶ。`Q` だけなら、ふつうの配置になる。
+#[test]
+fn parent_without_a_placement_number() {
+    let mut t = with_parent();
+    apc(&mut t, "a=p,i=2,p=1,P=1,H=2,V=1");
+    assert_eq!(reply(&mut t), ok("i=2,p=1"));
+    assert_eq!(positions(&t), [(2, 4, 1, 1), (3, 6, 2, 1)]);
+
+    // 番号の無い配置
+    t.write(b"\x1b[6;2H");
+    apc(&mut t, "a=p,i=1,C=1,q=2");
+    apc(&mut t, "a=p,i=2,p=1,P=1,H=2,V=1,q=2");
+    assert_eq!(positions(&t), [(2, 4, 1, 1), (5, 1, 1, 0), (6, 3, 2, 1)]);
+    // 親と一緒に消える
+    apc(&mut t, "a=d,d=q,x=2,y=6,z=0");
+    assert_eq!(positions(&t).len(), 1);
+
+    // 番号の無い仮の配置
+    apc(&mut t, "a=p,U=1,i=2,c=1,r=1,q=2");
+    apc(&mut t, "a=p,i=1,p=3,P=2,H=1,q=2");
+    t.write(format!("\x1b[1;1H\x1b[38;5;2m{P}{D0}{D0}\x1b[m").as_bytes());
+    assert!(positions(&t).contains(&(0, 1, 1, 3)));
+
+    // `P` が無い
+    let mut t = with_parent();
+    apc(&mut t, "a=p,i=2,p=1,Q=1,H=2,V=1");
+    assert_eq!(reply(&mut t), ok("i=2,p=1"));
+    assert_eq!(positions(&t), [(2, 4, 1, 1), (2, 4, 2, 1)]);
+}
+
 /// 置けない親には、仕様の誤りの符号を返す。
 #[test]
 fn relative_placement_errors() {
@@ -566,9 +596,9 @@ fn relative_placement_errors() {
     };
     assert_eq!(code("i=2,P=9,Q=1"), "ENOPARENT");
     assert_eq!(code("i=2,P=1,Q=9"), "ENOPARENT");
-    // 親は、画像の ID と配置の番号の両方で指す
-    assert_eq!(code("i=2,P=1"), "ENOPARENT");
-    assert_eq!(code("i=2,Q=1"), "ENOPARENT");
+    assert_eq!(code("i=2,P=9"), "ENOPARENT");
+    // 自分のほかに配置が無い
+    assert_eq!(code("i=1,p=1,P=1"), "ECYCLE");
     assert_eq!(code("i=2,U=1,P=1,Q=1"), "EINVAL");
     assert_eq!(code("i=2,P=1,Q=1,H=x"), "EINVAL");
     assert_eq!(code("i=1,p=1,P=1,Q=1"), "ECYCLE");
