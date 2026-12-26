@@ -170,14 +170,36 @@ impl Buffer {
         removed
     }
 
-    /// 親が（親の親も含めて）無くなった相対の配置を捨てる。捨てた配置の画像の ID を返す。
-    fn drop_orphans(&mut self, is_virtual: impl Fn(PlacementName) -> bool) -> Vec<u32> {
+    /// 行に付いた配置と相対の配置の数。
+    fn placement_count(&self) -> usize {
+        let anchored: usize = self.lines.iter().map(|l| l.placements.len()).sum();
+        anchored + self.relatives.len()
+    }
+
+    /// 親が（親の親も含めて）無くなった相対の配置を捨てる。捨てた配置の画像の ID を返す。`virtuals_lost` は、
+    /// 前の片付けのあとに仮の配置が消えたか。前の片付けのあとに配置がどれも消えていなければ、親の無くなった
+    /// 配置も無いので、親をたどらない。
+    fn drop_orphans(
+        &mut self,
+        virtuals_lost: bool,
+        is_virtual: impl Fn(PlacementName) -> bool,
+    ) -> Vec<u32> {
         if self.relatives.is_empty() {
+            self.settled = None;
             return Vec::new();
         }
         self.charge_cells(self.lines.len());
+        let count = self.placement_count();
+        let lost = self.settled.is_none_or(|(before, added)| {
+            (count as u64) < (before as u64).saturating_add(self.placements_added - added)
+        });
+        if !lost && !virtuals_lost {
+            self.settled = Some((count, self.placements_added));
+            return Vec::new();
+        }
         let mut present: HashSet<PlacementName> = self.anchored_positions().into_keys().collect();
-        self.charge(present.len());
+        // 行に付いた配置を表に入れ、相対の配置ごとに、親が仮の配置かを引く
+        self.charge(present.len() + self.relatives.len());
         present.extend(
             self.relatives
                 .iter()
@@ -199,7 +221,9 @@ impl Buffer {
                 break;
             }
         }
-        self.retain_relatives(|r| present.contains(&r.parent))
+        let removed = self.retain_relatives(|r| present.contains(&r.parent));
+        self.settled = Some((self.placement_count(), self.placements_added));
+        removed
     }
 
     fn placements(&self) -> Vec<(i64, &Placement)> {
@@ -331,6 +355,7 @@ impl Screen {
             b.remove_named(r.placement.name());
         }
         b.relatives.push(r);
+        b.placements_added += 1;
     }
 
     /// この名前の配置を、主画面と代替画面の両方から消す。
@@ -348,11 +373,15 @@ impl Screen {
         self.buf_mut().retain_relatives(keep)
     }
 
-    /// 親が無くなった相対の配置を、主画面と代替画面の両方から捨てる。`is_virtual` は、名前が仮の配置のものか。
-    /// 捨てた配置の画像の ID を返す。
-    pub(crate) fn drop_orphans(&mut self, is_virtual: impl Fn(PlacementName) -> bool) -> Vec<u32> {
-        let mut removed = self.buffers.main.drop_orphans(&is_virtual);
-        removed.extend(self.buffers.alt.drop_orphans(&is_virtual));
+    /// 親が無くなった相対の配置を、主画面と代替画面の両方から捨てる。`virtuals_lost` は、前の片付けのあとに
+    /// 仮の配置が消えたか。`is_virtual` は、名前が仮の配置のものか。捨てた配置の画像の ID を返す。
+    pub(crate) fn drop_orphans(
+        &mut self,
+        virtuals_lost: bool,
+        is_virtual: impl Fn(PlacementName) -> bool,
+    ) -> Vec<u32> {
+        let mut removed = self.buffers.main.drop_orphans(virtuals_lost, &is_virtual);
+        removed.extend(self.buffers.alt.drop_orphans(virtuals_lost, &is_virtual));
         removed
     }
 

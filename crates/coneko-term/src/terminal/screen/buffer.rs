@@ -215,6 +215,12 @@ pub(crate) struct Buffer {
     pub relatives: Vec<RelativePlacement>,
     /// 画像の配置の数の見積もり。足すたびに増やし、数え直すまで減らさないので、本当の数以上。
     placements_bound: usize,
+    /// 足した配置（相対の配置を含む）の数の合計。前の片付け（親の無くなった相対の配置を捨てること）のあとに、
+    /// 配置が消えたかを見るのに使う。
+    pub placements_added: u64,
+    /// 前の片付けを終えたときの、配置（相対の配置を含む）の数と [`Buffer::placements_added`]。`None` なら、
+    /// 次の片付けは必ず全部を調べる。
+    pub settled: Option<(usize, u64)>,
     /// まだ回収していない仕事量（[`crate::support::work`]）。操作が足し、書き込みの繰り返しが取り出す。
     pub work: u64,
     /// スクロールバックの中の、同じ空の行の並び（[`gaps`]）。前から順に。
@@ -253,6 +259,8 @@ impl Buffer {
             pushes: Pushes::default(),
             relatives: Vec::new(),
             placements_bound: 0,
+            placements_added: 0,
+            settled: None,
             work: 0,
             gaps: VecDeque::new(),
             blank_lines: 0,
@@ -315,6 +323,7 @@ impl Buffer {
         }
         self.line_mut(y).placements.push(p);
         self.placements_bound += 1;
+        self.placements_added += 1;
         if self.placements_bound > MAX_PLACEMENTS {
             let keep = self.idx(y);
             self.trim_placements(keep);

@@ -120,6 +120,10 @@ pub(crate) struct Images {
     removed: Vec<u32>,
     /// 仮の配置（`U=1`）。画面には置かず、Unicode placeholder が引く。
     virtuals: Vec<VirtualPlacement>,
+    /// 足した仮の配置の数の合計。
+    virtuals_added: u64,
+    /// 前に [`Images::take_virtuals_lost`] を呼んだときの、仮の配置の数と、足した仮の配置の数の合計。
+    virtuals_settled: Option<(usize, u64)>,
     /// 今の呼び出し（プロトコルの実行・[`Images::set_quota`]）で使った仕事量（[`crate::support::work`]）。
     /// 呼び出しの終わりに取り出して返すので、呼び出しの間は 0。
     work: u64,
@@ -144,6 +148,8 @@ impl Default for Images {
             cell_size: DEFAULT_CELL_SIZE,
             removed: Vec::new(),
             virtuals: Vec::new(),
+            virtuals_added: 0,
+            virtuals_settled: None,
             work: 0,
         }
     }
@@ -168,6 +174,11 @@ impl Images {
     /// 画像の一覧を番号で探す（[`Images::get_by_number`]）分の仕事量を足す。画像 1 つごとに表を引く。
     pub(crate) fn charge_number_lookup(&mut self) {
         self.work = self.work.saturating_add(self.order.len() as u64);
+    }
+
+    /// 名前の表を作るか引いた分の仕事量を足す（`n` は、表に入れたか引いた要素の数）。
+    pub(crate) fn charge_names(&mut self, n: usize) {
+        self.work = self.work.saturating_add(n as u64);
     }
 
     pub(crate) fn get(&self, id: u32) -> Option<&Image> {
@@ -223,6 +234,17 @@ impl Images {
             self.virtuals.drain(..over);
         }
         self.virtuals.push(p);
+        self.virtuals_added += 1;
+    }
+
+    /// 前に呼んだときから、仮の配置が 1 つでも消えたか（初めて呼んだときは `true`）。足した数と今の数から決める。
+    pub(crate) fn take_virtuals_lost(&mut self) -> bool {
+        let now = (self.virtuals.len(), self.virtuals_added);
+        let lost = self.virtuals_settled.is_none_or(|(before, added)| {
+            (now.0 as u64) < (before as u64).saturating_add(now.1 - added)
+        });
+        self.virtuals_settled = Some(now);
+        lost
     }
 
     /// 仮の配置。足した順。

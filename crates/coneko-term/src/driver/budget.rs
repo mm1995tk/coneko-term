@@ -22,7 +22,7 @@ use crate::semantics::display::graphics::{MAX_IMAGES, MAX_VIRTUALS};
 use crate::semantics::external::dnd::{DndEvent, DndLocation};
 use crate::support::base64;
 use crate::support::blocks::BLOCK;
-use crate::terminal::screen::{Screen, MAX_EXTRA_CURSORS, MAX_PLACEMENTS};
+use crate::terminal::screen::{Screen, MAX_EXTRA_CURSORS, MAX_PLACEMENTS, MAX_RELATIVES};
 use crate::vt::parser::MAX_PARAMS;
 
 /// 画面の大きさと、スクロールバックの行数。
@@ -122,6 +122,23 @@ fn many_images(n: u32) -> Vec<u8> {
     }
     out
 }
+
+/// 画像 1・2・3 と、画像 1 の配置 1（カーソルを動かさない）。その配置を親にする相対の配置を `relatives` 個と、
+/// 画像 2 の仮の配置を `virtuals` 個。
+fn relatives_and_virtuals(relatives: u32, virtuals: u32) -> Vec<u8> {
+    let mut out: Vec<u8> = (1..=3).flat_map(image).collect();
+    out.extend_from_slice(b"\x1b_Ga=p,i=1,p=1,C=1,q=2\x1b\\");
+    for p in 1..=virtuals {
+        out.extend(format!("\x1b_Ga=p,i=2,p={p},U=1,c=1,r=1,q=2\x1b\\").into_bytes());
+    }
+    for p in 2..relatives + 2 {
+        out.extend(format!("\x1b_Ga=p,i=1,p={p},P=1,Q=1,q=2\x1b\\").into_bytes());
+    }
+    out
+}
+
+/// 配置を 1 つ置いて消す。消すたびに、親の無くなった相対の配置を探す。
+const PLACE_AND_DELETE: &[u8] = b"\x1b_Ga=p,i=3,p=1,C=1,q=2\x1b\\\x1b_Ga=d,d=i,i=3\x1b\\";
 
 /// OSC 66 の字（`meta` はメタデータ、`n` は字の数）。
 fn osc66(meta: &str, n: usize) -> Vec<u8> {
@@ -261,6 +278,7 @@ fn list_cases() -> Vec<Case> {
         v
     };
     let new_ids: Vec<u8> = (5000..5256).flat_map(image).collect();
+    let relatives = relatives_and_virtuals(MAX_RELATIVES as u32, MAX_VIRTUALS as u32);
     vec![
         case(
             "extra cursors, set and clear",
@@ -316,6 +334,18 @@ fn list_cases() -> Vec<Case> {
             "placements, delete at cell",
             &placed,
             b"\x1b_Ga=d,d=P,x=999,y=999\x1b\\",
+            4 << 10,
+        ),
+        case(
+            "relative placements, delete by z",
+            &relatives,
+            b"\x1b_Ga=d,d=z,z=77\x1b\\",
+            4 << 10,
+        ),
+        case(
+            "relative placements, place and delete",
+            &relatives,
+            PLACE_AND_DELETE,
             4 << 10,
         ),
     ]
@@ -454,7 +484,7 @@ fn screen_step_max(d: Dims) -> u64 {
 
 /// 状態の一覧をなめる操作の「1 歩の最大」。一覧の上限で決まる。
 fn list_step_max(d: Dims) -> u64 {
-    let lists = MAX_IMAGES + MAX_VIRTUALS + MAX_PLACEMENTS + MAX_EXTRA_CURSORS;
+    let lists = MAX_IMAGES + MAX_VIRTUALS + MAX_PLACEMENTS + MAX_RELATIVES + MAX_EXTRA_CURSORS;
     screen_step_max(d) + (4 * lists) as u64
 }
 
@@ -499,6 +529,56 @@ fn work_of_one_write_is_bounded_for_screen_wide_operations() {
 fn work_of_one_write_is_bounded_for_lists() {
     let d = DIMS[0];
     assert_bounded(d, list_cases(), 8, &[0, 4096], list_step_max(d));
+}
+
+/// 数え役の漏れの確かめ。親の無くなった相対の配置を探すときは、相対の配置と仮の配置を 1 つずつ見るので、
+/// その分（それぞれの数以上）を仕事量に数える。数え忘れると、配置の多い状態で、少ない仕事量のまま長くかかる。
+#[test]
+fn looking_for_orphaned_relative_placements_is_counted_as_work() {
+    let n = MAX_RELATIVES as u32;
+    assert_eq!(MAX_VIRTUALS as u32, n);
+    let work = |relatives, virtuals| {
+        let mut term = DIMS[0].terminal();
+        term.write(&relatives_and_virtuals(relatives, virtuals));
+        assert_eq!(
+            term.write_budgeted(PLACE_AND_DELETE, u64::MAX),
+            PLACE_AND_DELETE.len()
+        );
+        assert!(term.placements().iter().all(|p| p.placement.image_id == 1));
+        term.work_spent()
+    };
+    let none = work(0, 0);
+    let relatives = work(n, 0);
+    let both = work(n, n);
+    assert!(
+        relatives >= none + u64::from(n),
+        "relative placements: {relatives} against {none} without them"
+    );
+    assert!(
+        both >= relatives + u64::from(n),
+        "virtual placements: {both} against {relatives} without them"
+    );
+}
+
+/// 相対の配置と仮の配置が上限まであっても、配置の消えない画像の命令は、どちらの数にも比例する手間をかけない。
+#[test]
+fn a_graphics_command_that_drops_nothing_does_not_look_for_orphans() {
+    let n = MAX_RELATIVES as u32;
+    let delete_by_z = b"\x1b_Ga=d,d=z,z=77\x1b\\";
+    let work = |relatives, virtuals| {
+        let mut term = DIMS[0].terminal();
+        term.write(&relatives_and_virtuals(relatives, virtuals));
+        term.write_budgeted(delete_by_z, u64::MAX);
+        term.work_spent()
+    };
+    let none = work(0, 0);
+    let both = work(n, n);
+    // 相対の配置を 1 度なめる分（[`crate::support::work::cells`]）と、行と配置を数える分まで
+    let scan = u64::from(n) / 8 * 2 + 64;
+    assert!(
+        both <= none + scan,
+        "{both} against {none} without placements"
+    );
 }
 
 #[test]

@@ -264,6 +264,40 @@ fn a_new_parent_does_not_revive_old_children() {
     assert!(t.image(2).is_none());
 }
 
+/// 画面の配置が上限を超えて古いものから捨てられたら、捨てられた親の下の配置も消える。
+#[test]
+fn relative_placements_are_deleted_when_the_parent_is_pushed_out_by_the_limit() {
+    let mut t = Terminal::new(8, 20);
+    send_big(&mut t, "a=t,i=1,q=2");
+    send_big(&mut t, "a=t,i=2,q=2");
+    apc(&mut t, "a=p,i=1,p=1,C=1,q=2");
+    apc(&mut t, "a=p,i=2,p=1,P=1,Q=1,q=2");
+    // 画面の配置の上限（4096）を超えるまで、画像 1 の配置を足す
+    for p in 2..=4200 {
+        apc(&mut t, &format!("a=p,i=1,p={p},C=1,q=2"));
+    }
+    let placements = t.placements();
+    assert!(placements.iter().all(|p| p.placement.image_id == 1));
+    assert!(t.image(2).is_none());
+}
+
+/// 仮の配置が上限を超えて古いものから捨てられ、数が変わらなくても、捨てられた親の下の配置は消える。
+#[test]
+fn relative_placements_are_deleted_when_the_virtual_parent_is_pushed_out_by_the_limit() {
+    let mut t = Terminal::new(8, 20);
+    send_big(&mut t, "a=t,i=1,q=2");
+    send_big(&mut t, "a=t,i=2,q=2");
+    apc(&mut t, "a=p,U=1,i=1,p=1,c=1,r=1,q=2");
+    apc(&mut t, "a=p,i=2,p=1,P=1,Q=1,q=2");
+    // 仮の配置の上限（4096）まで足して、親を押し出す
+    for p in 2..=4096 {
+        apc(&mut t, &format!("a=p,U=1,i=1,p={p},c=1,r=1,q=2"));
+    }
+    assert!(t.image(2).is_some());
+    apc(&mut t, "a=p,U=1,i=1,p=4097,c=1,r=1,q=2");
+    assert!(t.image(2).is_none());
+}
+
 /// 画面の消去は、親がスクロールバックにあっても、見えている相対の配置を消す。
 #[test]
 fn erasing_the_screen_deletes_visible_relative_placements() {

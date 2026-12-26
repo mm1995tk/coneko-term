@@ -10,6 +10,7 @@ use crate::terminal::images::{Image, Images, VirtualPlacement};
 use crate::terminal::screen::{
     AutoSide, Feed, Placement, PlacementName, RelativePlacement, Screen, MAX_RELATIVES,
 };
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use terminal_specs::spec::kitty::graphics::{
@@ -381,6 +382,7 @@ impl Exec<'_> {
             (is_virtual(self.images, name) || self.screen.placement_order(name).is_some())
                 .then_some(name)
         } else {
+            self.images.charge(self.images.virtuals().len());
             let virtuals = self.images.virtuals().iter();
             virtuals
                 .filter(|v| v.image_id == image_id)
@@ -584,29 +586,52 @@ fn delete_placements(images: &mut Images, screen: &mut Screen, spec: DeleteSpec)
         }
         &DeleteTarget::Z(z) => visible(row, p) && p.z == z,
     };
-    if !virtual_parents(images, screen).is_empty() {
-        images.charge(
-            screen
-                .cols()
-                .saturating_mul(screen.scrollback_len() + screen.rows()),
-        );
+    // 位置によらない条件で、消すかもしれない相対の配置があるか。無ければ、相対の配置の位置を求めない。
+    let may_hit = |p: &Placement| match &spec.target {
+        DeleteTarget::Image { .. } | DeleteTarget::IdRange(_) => hit(0, 0, p),
+        &DeleteTarget::CellZ { z, .. } | &DeleteTarget::Z(z) => p.z == z,
+        DeleteTarget::All
+        | DeleteTarget::Cursor
+        | DeleteTarget::Cell { .. }
+        | DeleteTarget::Column(_)
+        | DeleteTarget::Row(_) => true,
+    };
+    let relative_count = screen.relatives().len();
+    images.charge(relative_count);
+    let wanted = screen.relatives().iter().any(|r| may_hit(&r.placement));
+    let mut relatives = if wanted {
+        // 仮の配置の名前の表を作り、相対の配置ごとに親をたどって表を引く
+        images.charge_names(images.virtuals().len());
+        images.charge_names(relative_count.saturating_mul(MIN_RELATIVE_CHAIN + 2));
+        images.charge(screen.scrollback_len() + screen.rows());
+        if !virtual_parents(images, screen).is_empty() {
+            images.charge(
+                screen
+                    .cols()
+                    .saturating_mul(screen.scrollback_len() + screen.rows()),
+            );
+        }
+        relative_positions(images, screen)
+            .into_iter()
+            .map(|(at, r)| match at {
+                Some((row, col)) => hit(row, col, &r.placement),
+                // 位置が決まらない配置は、名指しでだけ消える
+                None => {
+                    matches!(
+                        spec.target,
+                        DeleteTarget::Image { .. } | DeleteTarget::IdRange(_)
+                    ) && hit(0, 0, &r.placement)
+                }
+            })
+            .collect::<Vec<bool>>()
+    } else {
+        Vec::new()
     }
-    let mut relatives = relative_positions(images, screen)
-        .into_iter()
-        .map(|(at, r)| match at {
-            Some((row, col)) => hit(row, col, &r.placement),
-            // 位置が決まらない配置は、名指しでだけ消える
-            None => {
-                matches!(
-                    spec.target,
-                    DeleteTarget::Image { .. } | DeleteTarget::IdRange(_)
-                ) && hit(0, 0, &r.placement)
-            }
-        })
-        .collect::<Vec<bool>>()
-        .into_iter();
+    .into_iter();
     let mut ids = screen.retain_placements(|row, p| !hit(row, p.col as i64, p));
-    ids.extend(screen.retain_relatives(|_| !relatives.next().unwrap_or(false)));
+    if wanted {
+        ids.extend(screen.retain_relatives(|_| !relatives.next().unwrap_or(false)));
+    }
     // 仮の配置（U=1）は、ID か番号で消すときだけ消える（ほかの d= は触らない）。
     // 配置の番号が無ければ、配置の無い画像も捨てる対象にする。
     match &spec.target {
@@ -648,6 +673,7 @@ fn free_unplaced(images: &mut Images, screen: &mut Screen, mut ids: Vec<u32>) {
 fn order(images: &mut Images, screen: &mut Screen, placement: &Placement) -> u64 {
     let replaced = (placement.placement_id != 0)
         .then(|| {
+            images.charge(images.virtuals().len());
             let name = placement.name();
             let virtuals = images.virtuals().iter();
             virtuals
@@ -665,17 +691,28 @@ pub(crate) fn virtual_name(v: &VirtualPlacement) -> PlacementName {
     PlacementName::new(v.image_id, v.placement_id, v.order)
 }
 
-/// 名前が仮の配置のものか。
-fn is_virtual(images: &Images, name: PlacementName) -> bool {
+/// 名前が仮の配置のものか。仮の配置の一覧をなめる分の仕事量を足す。
+fn is_virtual(images: &mut Images, name: PlacementName) -> bool {
+    images.charge(images.virtuals().len());
     images.virtuals().iter().any(|v| virtual_name(v) == name)
+}
+
+/// 仮の配置の名前の集合。
+fn virtual_names(images: &Images) -> HashSet<PlacementName> {
+    images.virtuals().iter().map(virtual_name).collect()
 }
 
 /// 今の画面の相対の配置の親のうち、仮の配置。
 fn virtual_parents(images: &Images, screen: &Screen) -> HashSet<PlacementName> {
-    let parents: HashSet<PlacementName> = screen.relatives().iter().map(|r| r.parent).collect();
-    parents
-        .into_iter()
-        .filter(|&parent| is_virtual(images, parent))
+    let relatives = screen.relatives();
+    if relatives.is_empty() || !images.has_virtuals() {
+        return HashSet::new();
+    }
+    let virtuals = virtual_names(images);
+    relatives
+        .iter()
+        .map(|r| r.parent)
+        .filter(|parent| virtuals.contains(parent))
         .collect()
 }
 
@@ -720,7 +757,18 @@ fn drop_removed(images: &mut Images, screen: &mut Screen) {
 /// 捨てた画像の配置と、親が無くなった相対の配置を消す。親と一緒に消えて、配置が無くなった画像は捨てる。
 pub(super) fn settle(images: &mut Images, screen: &mut Screen) {
     drop_removed(images, screen);
-    let orphans = screen.drop_orphans(|name| is_virtual(images, name));
+    // 前の片付けのあとに配置が消えていなければ、親をたどらない
+    let virtuals_lost = images.take_virtuals_lost();
+    // 仮の配置の名前の表は、親をたどるときだけ、1 度だけ作る
+    let virtuals = OnceCell::new();
+    let orphans = screen.drop_orphans(virtuals_lost, |name| {
+        virtuals
+            .get_or_init(|| virtual_names(images))
+            .contains(&name)
+    });
+    if virtuals.get().is_some() {
+        images.charge_names(images.virtuals().len());
+    }
     if !orphans.is_empty() {
         free_unplaced(images, screen, orphans);
         drop_removed(images, screen);
