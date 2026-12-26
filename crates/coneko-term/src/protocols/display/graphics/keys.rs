@@ -183,11 +183,11 @@ pub(super) fn lenient(control: &[u8], key: u8) -> u32 {
     last(control, key).and_then(number).unwrap_or(0)
 }
 
-fn number(v: &[u8]) -> Option<u32> {
+pub(super) fn number(v: &[u8]) -> Option<u32> {
     decimal::unsigned(str::from_utf8(v).ok()?)
 }
 
-fn signed(v: &[u8]) -> Option<i32> {
+pub(super) fn signed(v: &[u8]) -> Option<i32> {
     i32::try_from(decimal::signed(str::from_utf8(v).ok()?)?).ok()
 }
 

@@ -85,6 +85,8 @@ The core receives images sent with the kitty graphics protocol (APC `a=t`, `a=T`
 
 With `z` below 0 they go under the text, and with `z` below -1073741824 under the cell background colors. Unicode placeholders (`U=1` virtual placements and U+10EEEE, with the row and column diacritics) are drawn too, including the rules for omitted diacritics.
 
+Feature queries (`a=q` with `e=`) are answered with the keys and values that are supported for that action. Keys that are only skipped, such as `N=` (usage hints), are not listed.
+
 Relative placements (`P=`, `Q=`, `H=`, `V=`) are supported: they move with their parent and are deleted with it, and a virtual placement can be the parent. The parent is named by both `P` and `Q` (`P` alone gets `ENOPARENT`). A chain can have up to 8 relative placements, and each screen up to 4096.
 
 ### Animation frames

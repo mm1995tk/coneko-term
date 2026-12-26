@@ -16,18 +16,20 @@
 //! 命令 1 つの実行の入口は [`apply`]。画像の表と画面を書き、出力（PTY への返事と、残った行送り）を
 //! 返す。出力を出口に書くのは呼ぶ側（ターミナル）。
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
 use super::animation::{self, FrameKeys};
-use super::keys::{last, lenient, Keys, Numbered};
+use super::keys::{last, lenient, number, signed, Keys, Numbered};
 use super::place::{self, Effect, PlaceKeys};
 use crate::support::base64::Base64Decoder;
 use crate::terminal::images::{Image, ImageFormat, Images, AUTO_ID_BASE};
 use crate::terminal::screen::{Feed, Screen};
 use terminal_specs::spec::kitty::graphics::{
-    control_items, split_command, Action, AnimationKey, CompositionKey, Compression, DeleteKey,
-    DisplayKey, Failure, Format, FrameKey, GeneralKey, ImageKey, Medium, More, Quiet, Reply,
-    TransmissionKey,
+    control_items, split_command, write_feature_reply, Action, AnimationKey, AnimationState,
+    CompositionKey, CompositionMode, Compression, ControlValue, CursorMovement, Delete, DeleteKey,
+    DisplayKey, Failure, FeatureKey, Format, FrameKey, GeneralKey, ImageKey, Medium, More,
+    PlacementKind, Quiet, Reply, TransmissionKey,
 };
 use terminal_specs::spec::png;
 use terminal_specs::WriteSequence;
@@ -86,6 +88,15 @@ impl<'a> Command<'a> {
             placement: lenient(self.control, u8::from(ImageKey::PlacementId)),
             quiet: lenient(self.control, u8::from(GeneralKey::Quiet)),
         }
+    }
+
+    /// `e`。機能を問い合わせる動作。`e` が無ければ `None`、規格に無い値なら `Some(None)`。
+    fn queried_action(self) -> Option<Option<Action>> {
+        let value = last(self.control, u8::from(GeneralKey::QueriedAction))?;
+        Some(match value {
+            &[byte] => Action::try_from(byte).ok(),
+            _ => None,
+        })
     }
 
     /// 画像と配置を指すキー（`i`・`I`・`p`）を厳しく読む口。
@@ -388,9 +399,129 @@ pub(crate) struct Output {
     pub(crate) work: u64,
 }
 
+/// 機能の問い合わせ（`a=q` に `e` を付けたもの）に答える。`action` は問い合わせる動作（規格に無ければ `None`）。
+fn answer_feature_query(command: Command<'_>, action: Option<Action>, out: &mut Vec<u8>) {
+    let target = command.target();
+    let failure = match (NonZeroU32::new(target.id), target.number) {
+        (Some(id), 0) => {
+            let quiet = Quiet::try_from(target.quiet).unwrap_or(Quiet::ReportNothing);
+            if !quiet.suppresses(&Ok::<(), ()>(())) {
+                // 同じキーは最後のものを使う
+                let mut seen = BTreeSet::new();
+                let items = control_items(command.control)
+                    .rev()
+                    .flatten()
+                    .filter(|&(key, _)| seen.insert(key));
+                write_feature_reply(out, id, action, items, |key, value| {
+                    supported_value(action?, key, value)
+                });
+            }
+            return;
+        }
+        (Some(_), _) => "cannot specify both i and I",
+        (None, _) => "a query requires an image id",
+    };
+    // `p` は配置を指すキーではなく、問い合わせるキー
+    let target = Target {
+        placement: 0,
+        ..target
+    };
+    send(&target, 0, Err((EINVAL, failure)), out);
+}
+
+/// 動作 `action` のキー `key` の値 `value` に対応していれば、読んだ値。
+///
+/// 読み飛ばすだけのキーは、対応していないものとして扱う。
+fn supported_value(action: Action, key: FeatureKey, value: &[u8]) -> Option<ControlValue> {
+    let unsigned = || number(value);
+    let any = || Some(ControlValue::Number(unsigned()?.into()));
+    let any_signed = || Some(ControlValue::Number(signed(value)?.into()));
+    let only = |known: bool| if known { any() } else { None };
+    let letter = |known: fn(u8) -> bool| match value {
+        &[byte] if known(byte) => Some(ControlValue::Letter(byte)),
+        _ => None,
+    };
+    let composition = || CompositionMode::try_from(unsigned()?).ok();
+    match key {
+        FeatureKey::PlacementId => match action {
+            Action::TransmitAndDisplay | Action::Put | Action::Delete => any(),
+            Action::Transmit
+            | Action::Query
+            | Action::Frame
+            | Action::Animate
+            | Action::Compose => None,
+        },
+        FeatureKey::Transmission(key) => match key {
+            TransmissionKey::Format => match Format::try_from(unsigned()?).ok()? {
+                Format::Rgb | Format::Rgba | Format::Png => any(),
+                Format::Palette | Format::PaletteAlpha => None,
+            },
+            TransmissionKey::Medium => letter(|b| Medium::try_from(b) == Ok(Medium::Direct)),
+            TransmissionKey::Compression => letter(|b| Compression::try_from(b).is_ok()),
+            TransmissionKey::Width | TransmissionKey::Height => only(unsigned()? <= MAX_DIMENSION),
+            TransmissionKey::FileSize
+            | TransmissionKey::FileOffset
+            | TransmissionKey::More
+            | TransmissionKey::UsageHints => None,
+        },
+        FeatureKey::Display(key) => match key {
+            DisplayKey::SourceLeft
+            | DisplayKey::SourceTop
+            | DisplayKey::SourceWidth
+            | DisplayKey::SourceHeight
+            | DisplayKey::CellOffsetX
+            | DisplayKey::CellOffsetY
+            | DisplayKey::Columns
+            | DisplayKey::Rows
+            | DisplayKey::ParentImageId
+            | DisplayKey::ParentPlacementId => any(),
+            DisplayKey::ZIndex | DisplayKey::HorizontalOffset | DisplayKey::VerticalOffset => {
+                any_signed()
+            }
+            DisplayKey::CursorMovement => only(CursorMovement::try_from(unsigned()?).is_ok()),
+            DisplayKey::PlacementKind => only(PlacementKind::try_from(unsigned()?).is_ok()),
+        },
+        FeatureKey::Frame(key) => match key {
+            FrameKey::Left
+            | FrameKey::Top
+            | FrameKey::BaseFrame
+            | FrameKey::EditedFrame
+            | FrameKey::BackgroundColour => any(),
+            FrameKey::Gap => any_signed(),
+            FrameKey::CompositionMode => only(composition().is_some()),
+        },
+        FeatureKey::Composition(key) => match key {
+            CompositionKey::DestinationFrame
+            | CompositionKey::SourceFrame
+            | CompositionKey::DestinationLeft
+            | CompositionKey::DestinationTop
+            | CompositionKey::Width
+            | CompositionKey::Height
+            | CompositionKey::SourceLeft
+            | CompositionKey::SourceTop => any(),
+            CompositionKey::CompositionMode => only(composition().is_some()),
+        },
+        FeatureKey::Animation(key) => match key {
+            AnimationKey::Frame | AnimationKey::CurrentFrame | AnimationKey::Loops => any(),
+            AnimationKey::Gap => any_signed(),
+            AnimationKey::State => only(AnimationState::try_from(unsigned()?).is_ok()),
+        },
+        FeatureKey::Delete(key) => match key {
+            DeleteKey::Target => letter(|b| Delete::try_from(b).is_ok()),
+            DeleteKey::X | DeleteKey::Y => any(),
+            DeleteKey::Z => any_signed(),
+        },
+    }
+}
+
 impl Exec<'_> {
-    /// APC `G` の命令 1 つを処理する。返事は `out` に入れる。分割送信の続きの塊か、どの動作かだけを決める。
+    /// APC `G` の命令 1 つを処理する。返事は `out` に入れる。機能の問い合わせか、分割送信の続きの塊か、どの動作かだけを
+    /// 決める。
     fn command(&mut self, apc: Command<'_>, out: &mut Vec<u8>) {
+        // 機能の問い合わせは、データを読まず、途中の分割送信にも触らない。
+        if let (Request::Query { .. }, Some(action)) = (apc.request(), apc.queried_action()) {
+            return answer_feature_query(apc, action, out);
+        }
         let payload = apc.payload().unwrap_or_default();
         let more = apc.more();
         if let Some(p) = self.upload.pending.take() {

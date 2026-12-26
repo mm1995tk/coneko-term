@@ -384,7 +384,7 @@ fn write_graphics<O: Extend<u8>>(
 
 /// 命令への返事（`ESC _ G i=…,I=…,p=… ; 本文 ESC \`）。
 ///
-/// 機能の問い合わせ（`a=q` に `e` を付けたもの）への返事に並べるキーは持たない。
+/// 機能の問い合わせ（`a=q` に `e` を付けたもの）への成功の返事は、[`write_feature_reply`] が書く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reply<'a> {
     /// `i`。画像の ID。命令が番号（`I`）で画像を指したときは、端末が決めた ID。
@@ -433,6 +433,125 @@ impl WriteSequence for Reply<'_> {
             }
         });
     }
+}
+
+/// 機能の問い合わせ（`a=q` に `e` を付けたもの）で、対応しているかを確かめるキー。`e` に書いた動作のものとして読む。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FeatureKey {
+    /// `p`。配置の ID。
+    PlacementId,
+
+    /// 画像の送信のキー。[`TransmissionKey::More`] は、問い合わせの対象にならない。
+    Transmission(TransmissionKey),
+
+    /// 表示のキー。
+    Display(DisplayKey),
+
+    /// コマの読み込みのキー。
+    Frame(FrameKey),
+
+    /// コマの合成のキー。
+    Composition(CompositionKey),
+
+    /// アニメーションの操作のキー。
+    Animation(AnimationKey),
+
+    /// 削除のキー。
+    Delete(DeleteKey),
+}
+
+impl FeatureKey {
+    /// キーの字 `key` を、動作 `action` のキーとして読む。その動作が使わない字と、問い合わせの対象にならないキー
+    /// （`a`・`q`・`e`・`i`・`I`・`m`）なら `None`。
+    pub fn new(action: Action, key: u8) -> Option<Self> {
+        if key == u8::from(ImageKey::PlacementId) {
+            return Some(Self::PlacementId);
+        }
+        let transmission = || {
+            TransmissionKey::try_from(key)
+                .ok()
+                .filter(|&key| key != TransmissionKey::More)
+                .map(Self::Transmission)
+        };
+        let display = || DisplayKey::try_from(key).ok().map(Self::Display);
+        match action {
+            Action::Transmit | Action::Query => transmission(),
+            Action::TransmitAndDisplay => transmission().or_else(display),
+            Action::Put => display(),
+            Action::Frame => {
+                transmission().or_else(|| FrameKey::try_from(key).ok().map(Self::Frame))
+            }
+            Action::Compose => CompositionKey::try_from(key).ok().map(Self::Composition),
+            Action::Animate => AnimationKey::try_from(key).ok().map(Self::Animation),
+            Action::Delete => DeleteKey::try_from(key).ok().map(Self::Delete),
+        }
+    }
+
+    /// キーを省いたときの値。省くことが値の意味を持つ `o`（圧縮なし）では `None`。
+    fn default_value(self) -> Option<ControlValue> {
+        Some(match self {
+            Self::Transmission(TransmissionKey::Compression) => return None,
+            Self::Transmission(TransmissionKey::Medium) => {
+                ControlValue::Letter(Medium::default().into())
+            }
+            Self::Transmission(TransmissionKey::Format) => {
+                ControlValue::Number(u32::from(Format::default()).into())
+            }
+            Self::Delete(DeleteKey::Target) => ControlValue::Letter(Delete::default().into()),
+            Self::PlacementId
+            | Self::Transmission(
+                TransmissionKey::Width
+                | TransmissionKey::Height
+                | TransmissionKey::FileSize
+                | TransmissionKey::FileOffset
+                | TransmissionKey::More
+                | TransmissionKey::UsageHints,
+            )
+            | Self::Display(_)
+            | Self::Frame(_)
+            | Self::Composition(_)
+            | Self::Animation(_)
+            | Self::Delete(DeleteKey::X | DeleteKey::Y | DeleteKey::Z) => ControlValue::Number(0),
+        })
+    }
+}
+
+/// 機能の問い合わせへの返事（`ESC _ G i=…,e=…,キー=値,… ; OK ESC \`）を書く。
+///
+/// `action` は `e` に書かれた動作で、端末が対応しないなら `None`。そのときは `e` もほかのキーも書かない。`items` は、
+/// 問い合わせのキーの字と値。`supported` は、そのキーと値に端末が対応するなら、値を読んで返す。対応するかは端末が決める。
+///
+/// 問い合わせの対象にならないキーと、省いたときと同じ値のキーは書かない。
+pub fn write_feature_reply<'a>(
+    out: &mut impl Extend<u8>,
+    image_id: NonZeroU32,
+    action: Option<Action>,
+    items: impl IntoIterator<Item = (u8, &'a [u8])>,
+    mut supported: impl FnMut(FeatureKey, &'a [u8]) -> Option<ControlValue>,
+) {
+    let id = (
+        ImageKey::ImageId.into(),
+        ControlValue::Number(image_id.get().into()),
+    );
+    let queried = action.map(|action| {
+        (
+            GeneralKey::QueriedAction.into(),
+            ControlValue::Letter(action.into()),
+        )
+    });
+    let keys = items.into_iter().filter_map(|(byte, value)| {
+        let key = FeatureKey::new(action?, byte)?;
+        let value = supported(key, value)?;
+        (key.default_value() != Some(value)).then_some((byte, value))
+    });
+    write_graphics(
+        out,
+        core::iter::once(id).chain(queried).chain(keys),
+        |out| {
+            out.extend([CONTROL_DATA_END]);
+            out.extend(OK.iter().copied());
+        },
+    );
 }
 
 number_enum! {
@@ -1347,6 +1466,60 @@ mod tests {
                 "{reply:?}"
             );
         }
+    }
+
+    #[test]
+    fn feature_replies_list_the_supported_keys() {
+        let reply = |action: Option<Action>, control: &[u8], refused: Option<FeatureKey>| {
+            crate::test_support::written(|out| {
+                write_feature_reply(
+                    out,
+                    NonZeroU32::new(31).unwrap(),
+                    action,
+                    control_items(control).flatten(),
+                    |key, value| match value {
+                        _ if Some(key) == refused => None,
+                        [letter] if !letter.is_ascii_digit() => Some(ControlValue::Letter(*letter)),
+                        _ => {
+                            let number = str::from_utf8(value).ok()?.parse().ok()?;
+                            Some(ControlValue::Number(number))
+                        }
+                    },
+                )
+            })
+        };
+        // 仕様の例
+        assert_eq!(
+            reply(
+                Some(Action::TransmitAndDisplay),
+                b"a=q,i=31,e=T,U=1,C=1",
+                None
+            ),
+            b"\x1b_Gi=31,e=T,U=1,C=1;OK\x1b\\"
+        );
+        assert_eq!(
+            reply(
+                Some(Action::Frame),
+                b"a=q,i=31,e=f,r=1,X=1",
+                Some(FeatureKey::Frame(FrameKey::CompositionMode))
+            ),
+            b"\x1b_Gi=31,e=f,r=1;OK\x1b\\"
+        );
+        // 省いたときと同じ値、その動作が使わないキー、`m`・`q`・`I` は書かない
+        assert_eq!(
+            reply(
+                Some(Action::Transmit),
+                b"f=32,t=d,s=0,U=1,m=1,q=1,I=3,o=z,p=2",
+                None
+            ),
+            b"\x1b_Gi=31,e=t,o=z,p=2;OK\x1b\\"
+        );
+        assert_eq!(
+            reply(Some(Action::Delete), b"d=a,z=-1,c=1", None),
+            b"\x1b_Gi=31,e=d,z=-1;OK\x1b\\"
+        );
+        // 対応しない動作
+        assert_eq!(reply(None, b"e=T,U=1", None), b"\x1b_Gi=31;OK\x1b\\");
     }
 
     #[test]
