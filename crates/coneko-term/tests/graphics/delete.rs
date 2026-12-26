@@ -146,6 +146,34 @@ fn unknown_and_frame_deletes_do_nothing() {
     assert_eq!(reply(&mut t), "");
 }
 
+/// 指すものが読めない削除は、何も消さずに断る。
+#[test]
+fn deletes_with_unreadable_keys_are_refused() {
+    let mut t = Terminal::new(8, 20);
+    three(&mut t);
+    let invalid = "\x1b_Gi=1;EINVAL:invalid delete key\x1b\\";
+    for (keys, expected) in [
+        ("d=i,i=1,p=abc", invalid),
+        ("d=x,i=1,x=abc", invalid),
+        ("d=y,i=1,y=-1", invalid),
+        ("d=z,i=1,z=abc", invalid),
+        // 返事の宛先が無い
+        ("d=z,z=abc", ""),
+        (
+            "d=i,i=1,I=2",
+            "\x1b_Gi=1,I=2;EINVAL:cannot specify both i and I\x1b\\",
+        ),
+        (
+            "d=a,i=abc,I=2",
+            "\x1b_GI=2;EINVAL:invalid image id or number\x1b\\",
+        ),
+    ] {
+        apc(&mut t, &format!("a=d,{keys}"));
+        assert_eq!(reply(&mut t), expected, "{keys}");
+        assert_eq!(t.placements().len(), 3, "{keys}");
+    }
+}
+
 #[test]
 fn a_delete_drops_a_chunked_transmission_and_still_deletes() {
     let mut t = Terminal::new(8, 20);

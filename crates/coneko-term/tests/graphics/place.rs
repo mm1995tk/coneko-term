@@ -179,6 +179,15 @@ fn transmit_and_place_without_id_keeps_earlier_images() {
 }
 
 #[test]
+fn a_placement_id_needs_an_image_id_or_number() {
+    let mut t = Terminal::new(5, 20);
+    send_big(&mut t, "a=T,p=7,C=1");
+    assert_eq!(t.placements()[0].placement.placement_id, 0);
+    send_big(&mut t, "a=T,i=1,p=7,C=1");
+    assert!(t.placements().iter().any(|p| p.placement.placement_id == 7));
+}
+
+#[test]
 fn transmit_and_place_with_only_number_keeps_earlier_images() {
     let mut t = Terminal::new(10, 20);
     send_big(&mut t, "a=T,I=5,C=1");

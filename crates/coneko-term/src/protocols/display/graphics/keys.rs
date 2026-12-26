@@ -1,5 +1,6 @@
 //! 画像命令の種類ごとに使えるキーと、その値の読み方。
 
+use crate::support::decimal;
 use std::marker::PhantomData;
 use terminal_specs::spec::kitty::graphics::{
     AnimationKey, AnimationState, CompositionKey, CompositionMode, Compression, CursorMovement,
@@ -65,15 +66,14 @@ impl<'a, K: Key> Keys<'a, K> {
         last(self.control, key.into())
     }
 
-    /// 0 以上の数（10 進で 10 桁まで、u32 に収まるもの）。無ければ `Ok(None)`。
+    /// 0 以上の数（数字だけで書いた、u32 に収まるもの）。無ければ `Ok(None)`。
     pub fn number(self, key: K) -> Result<Option<u32>, InvalidValue> {
         self.raw(key)
             .map(|v| number(v).ok_or(InvalidValue))
             .transpose()
     }
 
-    /// 符号つきの数（`-` を付けてよい）。無ければ `Ok(None)`。`-` を除いた部分は [`Keys::number`] と同じく
-    /// 読み、i32 の上限を超える正の数は読めない。i32 の下限より小さい負の数は下限に収める。
+    /// 符号つきの数（数字だけか、その前に `-` を付けて書いた、i32 に収まるもの）。無ければ `Ok(None)`。
     pub fn signed(self, key: K) -> Result<Option<i32>, InvalidValue> {
         self.raw(key)
             .map(|v| signed(v).ok_or(InvalidValue))
@@ -174,21 +174,11 @@ pub(super) fn lenient(control: &[u8], key: u8) -> u32 {
 }
 
 fn number(v: &[u8]) -> Option<u32> {
-    if v.is_empty() || v.len() > 10 || !v.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    v.iter().try_fold(0u32, |n, &d| {
-        n.checked_mul(10)?.checked_add(u32::from(d - b'0'))
-    })
+    decimal::unsigned(str::from_utf8(v).ok()?)
 }
 
 fn signed(v: &[u8]) -> Option<i32> {
-    let (neg, digits) = match v.strip_prefix(b"-") {
-        Some(rest) => (true, rest),
-        None => (false, v),
-    };
-    let n = i64::from(number(digits)?.min(i32::MAX as u32 + 1));
-    i32::try_from(if neg { -n } else { n }).ok()
+    i32::try_from(decimal::signed(str::from_utf8(v).ok()?)?).ok()
 }
 
 #[cfg(test)]
@@ -233,8 +223,10 @@ mod tests {
         };
         assert_eq!(display.number(DisplayKey::SourceLeft), Ok(Some(u32::MAX)));
         assert_eq!(display.number(DisplayKey::SourceTop), Err(InvalidValue));
-        // 11 桁は読めない
-        assert_eq!(display.number(DisplayKey::SourceWidth), Err(InvalidValue));
+        assert_eq!(
+            display.number(DisplayKey::SourceWidth),
+            Ok(Some(1_234_567_890))
+        );
         assert_eq!(display.number(DisplayKey::SourceHeight), Err(InvalidValue));
         assert_eq!(display.number(DisplayKey::CellOffsetX), Err(InvalidValue));
         assert_eq!(display.number(DisplayKey::CellOffsetY), Err(InvalidValue));
@@ -256,11 +248,8 @@ mod tests {
         assert_eq!(read(b"Ga=p,z=2147483647"), Ok(Some(i32::MAX)));
         assert_eq!(read(b"Ga=p,z=-2147483648"), Ok(Some(i32::MIN)));
         assert_eq!(read(b"Ga=p,z=2147483648"), Err(InvalidValue));
-        // 負の側は、10 桁までなら i32 の下限に収める（前からの読み方）
-        assert_eq!(read(b"Ga=p,z=-2147483649"), Ok(Some(i32::MIN)));
-        assert_eq!(read(b"Ga=p,z=-4294967295"), Ok(Some(i32::MIN)));
-        assert_eq!(read(b"Ga=p,z=-4294967296"), Err(InvalidValue));
-        assert_eq!(read(b"Ga=p,z=-01234567890"), Err(InvalidValue));
+        assert_eq!(read(b"Ga=p,z=-2147483649"), Err(InvalidValue));
+        assert_eq!(read(b"Ga=p,z=-01234567890"), Ok(Some(-1_234_567_890)));
         assert_eq!(read(b"Ga=p,z=-"), Err(InvalidValue));
         assert_eq!(read(b"Ga=p,z=--1"), Err(InvalidValue));
         assert_eq!(read(b"Ga=p,z=+1"), Err(InvalidValue));

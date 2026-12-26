@@ -82,6 +82,13 @@ impl PlaceKeys {
         self.placement_id
     }
 
+    pub(super) fn without_placement_id(self) -> Self {
+        PlaceKeys {
+            placement_id: 0,
+            ..self
+        }
+    }
+
     pub(super) fn is_virtual(&self) -> bool {
         self.virtual_placement
     }
@@ -315,51 +322,88 @@ impl Exec<'_> {
         ))
     }
 
-    /// `a=d`。返事はしない（kitty も返さない）。`i`・`I`・`p` は宛先（`target`）の、読めない値を 0 と
-    /// した値を使う。
-    pub(super) fn delete_command(&mut self, keys: Keys<'_, DeleteKey>, image: &Target) {
-        let key = |k| keys.number(k).ok().flatten().unwrap_or(0);
-        let signed_z = || keys.signed(DeleteKey::Z).ok().flatten().unwrap_or(0);
+    /// `a=d`。返事は、断ったときだけする（kitty は、消したことの返事をしない）。
+    pub(super) fn delete_command(
+        &mut self,
+        image: Keys<'_, ImageKey>,
+        keys: Keys<'_, DeleteKey>,
+        target: &Target,
+        out: &mut Vec<u8>,
+    ) {
+        if let Err(f) = self.delete(image, keys, target) {
+            send(target, 0, Err(f), out);
+        }
+    }
+
+    fn delete(
+        &mut self,
+        image_keys: Keys<'_, ImageKey>,
+        keys: Keys<'_, DeleteKey>,
+        image: &Target,
+    ) -> Result<(), Fail> {
+        const INVALID: Fail = (EINVAL, "invalid delete key");
+        if image.id != 0 && image.number != 0 {
+            return Err((EINVAL, "cannot specify both i and I"));
+        }
+        // 読めない値を 0 として扱うと、書かれたものと違う配置を消す。
+        let placement = || {
+            image_keys
+                .number(ImageKey::PlacementId)
+                .map(Option::unwrap_or_default)
+                .map_err(|_| INVALID)
+        };
+        let key = |k| {
+            keys.number(k)
+                .map(Option::unwrap_or_default)
+                .map_err(|_| INVALID)
+        };
+        let signed_z = || {
+            keys.signed(DeleteKey::Z)
+                .map(Option::unwrap_or_default)
+                .map_err(|_| INVALID)
+        };
         // 1 字でない値と知らない値は何もしない。
         let Some(delete) = keys.delete() else {
-            return;
+            return Ok(());
         };
         let target = match delete.target {
             Delete::All => DeleteTarget::All,
             Delete::Image => DeleteTarget::Image {
                 id: image.id,
-                placement: image.placement,
+                placement: placement()?,
             },
             Delete::Number => {
+                let placement = placement()?;
                 self.images.charge_number_lookup();
                 let Some(img) = self.images.get_by_number(image.number) else {
-                    return;
+                    return Ok(());
                 };
                 DeleteTarget::Image {
                     id: img.id,
-                    placement: image.placement,
+                    placement,
                 }
             }
             Delete::Cursor => DeleteTarget::Cursor,
             Delete::Cell => DeleteTarget::Cell {
-                x: key(DeleteKey::X),
-                y: key(DeleteKey::Y),
+                x: key(DeleteKey::X)?,
+                y: key(DeleteKey::Y)?,
             },
             Delete::CellZIndex => DeleteTarget::CellZ {
-                x: key(DeleteKey::X),
-                y: key(DeleteKey::Y),
-                z: signed_z(),
+                x: key(DeleteKey::X)?,
+                y: key(DeleteKey::Y)?,
+                z: signed_z()?,
             },
-            Delete::Column => DeleteTarget::Column(key(DeleteKey::X)),
-            Delete::Row => DeleteTarget::Row(key(DeleteKey::Y)),
-            Delete::ZIndex => DeleteTarget::Z(signed_z()),
+            Delete::Column => DeleteTarget::Column(key(DeleteKey::X)?),
+            Delete::Row => DeleteTarget::Row(key(DeleteKey::Y)?),
+            Delete::ZIndex => DeleteTarget::Z(signed_z()?),
             // アニメーションのフレーム（`f`）は持たないので、消すものが無い。ID の範囲（`r`）は扱わない。
-            Delete::Frames | Delete::IdRange => return,
+            Delete::Frames | Delete::IdRange => return Ok(()),
         };
         self.effects.push(Effect::Delete(DeleteSpec {
             target,
             free: delete.free,
         }));
+        Ok(())
     }
 }
 

@@ -351,7 +351,15 @@ fn parse_command(
     let width = size(TransmissionKey::Width)?.unwrap_or(0);
     let height = size(TransmissionKey::Height)?.unwrap_or(0);
     let place = match t.display {
-        Some(display) => place::parse_keys(image, display).map_err(fail)?,
+        Some(display) => {
+            let keys = place::parse_keys(image, display).map_err(fail)?;
+            // ID の無い画像の配置に付けた `p` は、無視する（仕様）。
+            if target.id == 0 && target.number == 0 {
+                keys.without_placement_id()
+            } else {
+                keys
+            }
+        }
         None => PlaceKeys::default(),
     };
     let frame = match t.frame {
@@ -376,7 +384,10 @@ fn png_size(data: &[u8]) -> Option<(u32, u32)> {
         return None;
     }
     let be = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
-    Some((be(&data[16..20]), be(&data[20..24])))
+    let (width, height) = (be(&data[16..20]), be(&data[20..24]));
+    // PNG の仕様で、どちらも 1 以上、2^31 - 1 以下。
+    let valid = 1..=i32::MAX as u32;
+    (valid.contains(&width) && valid.contains(&height)).then_some((width, height))
 }
 
 /// 命令 1 つを実行した出力（[`apply`]）。
@@ -410,9 +421,25 @@ impl Exec<'_> {
             }
         }
         let target = apc.target();
-        match apc.request() {
+        let request = apc.request();
+        // `i` か `I` が数として読めなければ、どの画像のことか分からないので断る。
+        if [ImageKey::ImageId, ImageKey::ImageNumber]
+            .into_iter()
+            .any(|key| apc.image().number(key).is_err())
+        {
+            send(&target, 0, Err((EINVAL, "invalid image id or number")), out);
+            let transmits = !matches!(
+                request,
+                Request::Put { .. }
+                    | Request::Delete(_)
+                    | Request::Animate(_)
+                    | Request::Compose(_)
+            );
+            return self.discard_rest(more && transmits);
+        }
+        match request {
             Request::Put { display } => self.place_command(apc.image(), display, target, out),
-            Request::Delete(keys) => self.delete_command(keys, &target),
+            Request::Delete(keys) => self.delete_command(apc.image(), keys, &target, out),
             Request::Animate(keys) => self.animate_command(keys, target, out),
             Request::Compose(keys) => self.compose_command(keys, target, out),
             request => {

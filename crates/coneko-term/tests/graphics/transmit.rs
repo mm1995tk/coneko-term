@@ -75,6 +75,25 @@ fn image_number_assigns_id() {
     assert_ne!(second, first);
 }
 
+/// `i` か `I` が数として読めない命令は断り、名前の無い画像にもしない。続きの塊も読み捨てる。
+#[test]
+fn an_unreadable_id_or_number_is_an_error() {
+    let mut t = Terminal::new(5, 20);
+    let invalid = "EINVAL:invalid image id or number\x1b\\";
+    for (keys, expected) in [
+        ("i=abc", String::new()),
+        ("i=4294967296,I=2", format!("\x1b_GI=2;{invalid}")),
+        ("i=3,I=x", format!("\x1b_Gi=3;{invalid}")),
+    ] {
+        apc(&mut t, &format!("a=T,f=24,s=1,v=2,{keys};{RGB_1X2}"));
+        assert_eq!(reply(&mut t), expected, "{keys}");
+    }
+    apc(&mut t, "f=24,s=1,v=2,i=abc,m=1;AAAA");
+    apc(&mut t, "m=0;AAAA");
+    assert_eq!(reply(&mut t), "");
+    assert_eq!(t.images().count(), 0);
+}
+
 #[test]
 fn i_and_big_i_together_is_error() {
     let mut t = Terminal::new(5, 20);
@@ -229,6 +248,11 @@ fn png_is_kept_as_is_with_ihdr_size() {
     // PNG でないデータ。
     apc(&mut t, "f=100,i=10;AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
     assert!(reply(&mut t).starts_with("\x1b_Gi=10;EINVAL:"));
+    // 幅が 0 の PNG は無い。
+    let mut empty = png_1x1();
+    empty[16..20].fill(0);
+    apc(&mut t, &format!("f=100,i=11;{}", b64(&empty)));
+    assert!(reply(&mut t).starts_with("\x1b_Gi=11;EINVAL:"));
 }
 
 #[test]
