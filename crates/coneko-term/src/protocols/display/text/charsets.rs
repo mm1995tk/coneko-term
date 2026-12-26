@@ -1,15 +1,15 @@
 //! 文字集合: 指定（G0〜G3 に入れる）と使用枠の選択（GL に呼び出す枠を選ぶ）の命令の読み取りと、その実行。
 //!
-//! 値の定義は `terminal-control-functions` のもの（ECMA-35 の枠と指定、ECMA-48 の locking shift、
+//! 値の定義は `terminal-specs` のもの（ECMA-35 の枠と指定、ECMA-48 の locking shift、
 //! 文字集合の終端バイト）を使う。状態（G0〜G3 に指定した文字集合、GL に呼び出している枠、DECSC で保存した組）と、
 //! 書く字の置き換えは端末の状態（[`crate::terminal::charsets`]）が持つ。
 
-pub use terminal_control_functions::charset::Charset94;
-pub use terminal_control_functions::ecma35::GraphicSet;
-pub use terminal_control_functions::ecma48::LockingShift;
+pub use terminal_specs::charset::Charset94;
+pub use terminal_specs::ecma35::GraphicSet;
+pub use terminal_specs::ecma48::LockingShift;
 
 use crate::terminal::charsets::Charsets;
-use terminal_control_functions::ecma48::{IndependentControl, C0};
+use terminal_specs::ecma48::{IndependentControl, C0};
 
 /// 文字集合の命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

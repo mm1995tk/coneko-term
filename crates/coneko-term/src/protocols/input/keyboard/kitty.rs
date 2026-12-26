@@ -9,13 +9,13 @@
 use super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey, Modifiers};
 use super::Held;
 use crate::vt::sequence::write_decimal;
-use terminal_control_functions::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
-use terminal_control_functions::ecma48::{C0, C1};
-use terminal_control_functions::kitty::keyboard::{
+use terminal_specs::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
+use terminal_specs::ecma48::{C0, C1};
+use terminal_specs::kitty::keyboard::{
     EventType, FunctionalKey, LegacyFinalKey, MODIFIER_OFFSET, REPORT_ALL_KEYS_AS_ESCAPE_CODES,
     REPORT_ALTERNATE_KEYS, REPORT_ASSOCIATED_TEXT, REPORT_EVENT_TYPES, UNIDENTIFIED_KEY,
 };
-use terminal_control_functions::kitty::Report;
+use terminal_specs::kitty::Report;
 
 /// kitty の形式の報告に付ける欄。
 ///
@@ -733,7 +733,7 @@ mod tests {
         );
     }
 
-    /// 番号の表を、`terminal-control-functions` の文書の表の値と照らす。
+    /// 番号の表を、`terminal-specs` の文書の表の値と照らす。
     #[test]
     fn key_numbers() {
         let u = |n| KittyKey {

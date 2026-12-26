@@ -1,6 +1,6 @@
 //! SGR（`CSI Ps… m`、字の属性）: 読み取り、書き出し、字の属性（ペン）への当て方。
 //!
-//! 値の定義は `terminal-control-functions` の `ecma48::Sgr`・`xterm::Sgr`・`kitty::Sgr`・
+//! 値の定義は `terminal-specs` の `ecma48::Sgr`・`xterm::Sgr`・`kitty::Sgr`・
 //! `kitty::UnderlineStyle`・`t416::ColourSpecification` を使う。
 //!
 //! - [`from_csi`] は CSI を SGR の命令にし、[`Attributes`] がパラメーターの並びを属性に読む。[`Attributes`] は
@@ -11,11 +11,11 @@
 use crate::terminal::screen::{AttrFlags, Attrs, Color, Screen, UnderlineStyle};
 use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::{single_intermediate, write_decimal};
-use terminal_control_functions::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
-use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C0, C1};
-use terminal_control_functions::kitty;
-use terminal_control_functions::t416::ColourSpecification;
-use terminal_control_functions::xterm;
+use terminal_specs::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
+use terminal_specs::ecma48::{self, ControlSequence, CsiKey, C0, C1};
+use terminal_specs::kitty;
+use terminal_specs::t416::ColourSpecification;
+use terminal_specs::xterm;
 
 /// SGR 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,6 +1,6 @@
 //! ECMA-48 の APC と ST の間に kitty の画像制御データを組み合わせる。
-use terminal_control_functions::ecma48::{C0, C1};
-use terminal_control_functions::kitty::graphics::{
+use terminal_specs::ecma48::{C0, C1};
+use terminal_specs::kitty::graphics::{
     self, Action, AnimationKey, CompositionKey, Compression, Delete, DeleteKey, DeleteTarget,
     DisplayKey, FrameKey, GeneralKey, ImageKey, Medium, TransmissionKey,
 };

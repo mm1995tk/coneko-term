@@ -1,6 +1,6 @@
 //! シェル連携のプロンプトの印（OSC 133）: 命令の読み取りと書き出し、その実行。
 //!
-//! 値の定義は `terminal-control-functions` の `finalterm` のものを使う。シェルの入力の状態（`ShellInput`）と、
+//! 値の定義は `terminal-specs` の `finalterm` のものを使う。シェルの入力の状態（`ShellInput`）と、
 //! 印を受け取って状態を進め、プロンプトの始まりの印を付けるかを決めることは、端末の状態（[`crate::terminal::shell_input`]）
 //! が持つ。印を付けるのは [`crate::screen::Screen`] の行で、字を書くときは字の書き込み（`super::text::print` の
 //! `put`）が、OSC 133 では実行（`apply`）が付ける。外へ知らせるものは無い。
@@ -8,14 +8,14 @@
 //! 呼ぶ側が OSC を拾うかどうかの登録と、新しいプロンプト（`A`）でプログラムの状態（OSC 7501）の古い記録を消すことは
 //! 入出力の係（`crate::driver`）がする。
 
-pub(crate) use terminal_control_functions::finalterm::PromptMark;
+pub(crate) use terminal_specs::finalterm::PromptMark;
 
 use crate::terminal::screen::Screen;
 use crate::terminal::shell_input::ShellInput;
 use crate::vt::osc::Terminator;
 use crate::vt::sequence::write_decimal;
-use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
-use terminal_control_functions::finalterm::OperatingSystemCommand;
+use terminal_specs::ecma48::sequence_byte::SEPARATOR;
+use terminal_specs::finalterm::OperatingSystemCommand;
 
 /// OSC 133 の命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

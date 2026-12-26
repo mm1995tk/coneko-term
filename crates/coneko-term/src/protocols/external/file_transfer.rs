@@ -2,7 +2,7 @@
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/file-transfer-protocol/>
 //!
-//! キー・値・区切りの定義は `terminal-control-functions` の `kitty::file_transfer` のものを使う。
+//! キー・値・区切りの定義は `terminal-specs` の `kitty::file_transfer` のものを使う。
 //!
 //! ここでは、クライアント（ssh 先のプログラム）が送る命令を読んでイベント（[`FileTransferEvent`]。端末が
 //! [`crate::Event::FileTransfer`] にする）にするところと、その答え（`ac=status`・`ac=file`・`ac=data`・
@@ -47,18 +47,18 @@
 
 use std::io::Write as _;
 
-use terminal_control_functions::kitty::file_transfer::{
+use terminal_specs::kitty::file_transfer::{
     is_safe_string_byte, Action, Compression, FileType as SpecFileType, Key, TransmissionType,
     ERROR_SEPARATOR, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_CHUNK_BYTES, UNSPECIFIED,
 };
-use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
 
 use crate::support::base64;
 use crate::terminal::file_transfer::FileTransfer;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// `st` の値のうち成功を表すもの（[`ReplyStatus::Success`]）と、`q` の値（[`Start::quiet`]）。
-pub(crate) use terminal_control_functions::kitty::file_transfer::{Quiet, Status};
+pub(crate) use terminal_specs::kitty::file_transfer::{Quiet, Status};
 
 /// ファイルの種類（`ft`）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

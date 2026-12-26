@@ -13,7 +13,7 @@ use crate::terminal::screen::Screen;
 use crate::terminal::shell_input::ShellInput;
 use crate::vt::parser::Params;
 use crate::vt::sequence::count;
-use terminal_control_functions::ecma48::{ControlSequence, CsiKey};
+use terminal_specs::ecma48::{ControlSequence, CsiKey};
 
 /// REP（REPEAT、`CSI Pn b`、ECMA-48 8.3.103）。直前の字を、数だけ繰り返す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

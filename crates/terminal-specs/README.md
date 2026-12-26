@@ -1,4 +1,4 @@
-# terminal-control-functions
+# terminal-specs
 
 Look up identifiers and values defined by terminal specifications, including
 ECMA-48, DEC, xterm and kitty. This `no_std` crate has no dependencies.
@@ -6,12 +6,12 @@ Definitions are grouped by the source that specifies them.
 
 ## Identify an erase-in-line command
 
-Run `cargo add terminal-control-functions` in a Rust application. Once a parser
+Run `cargo add terminal-specs` in a Rust application. Once a parser
 has recognized a control sequence introducer (CSI), the private marker,
 intermediate byte and final byte identify the command.
 
 ```rust
-use terminal_control_functions::ecma48::{ControlSequence, CsiKey};
+use terminal_specs::ecma48::{ControlSequence, CsiKey};
 
 fn main() {
     // ESC [ K has no private marker or intermediate byte.
@@ -26,5 +26,5 @@ range to erase. In the [coneko-term workspace](https://github.com/mm1995tk/conek
 `coneko-term` parses the bytes, interprets that parameter and clears the
 affected cells.
 
-[Published Rust API](https://docs.rs/terminal-control-functions/latest/terminal_control_functions/) ·
-[Current definitions](https://github.com/mm1995tk/coneko-term/blob/main/crates/terminal-control-functions/src/lib.rs)
+[Published Rust API](https://docs.rs/terminal-specs/latest/terminal_specs/) ·
+[Current definitions](https://github.com/mm1995tk/coneko-term/blob/main/crates/terminal-specs/src/lib.rs)

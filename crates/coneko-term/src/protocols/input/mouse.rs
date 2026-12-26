@@ -9,7 +9,7 @@
 //!
 //! どのイベントを報告するか、どの書き方を使うか、位置をセルとピクセルのどちらで書くか、どのボタンをどの番号で
 //! 送るかを決め（[`encode`]）、決まった報告 1 つをバイト列に書く（ボタンの番号・修飾キーと動きのビット・書き方。
-//! xterm の ctlseqs の「Mouse Tracking」と、kitty の窓から出た報告）。値の定義は `terminal-control-functions` の
+//! xterm の ctlseqs の「Mouse Tracking」と、kitty の窓から出た報告）。値の定義は `terminal-specs` の
 //! `xterm::MouseButton`・`xterm::Report`・`kitty::MOUSE_LEAVE` を使う。
 //!
 //! 端末に渡すときの決め方もここに置く。同じ位置の動きを続けて送らないこと（`Reporter`）、窓から出たことを報告する
@@ -23,15 +23,15 @@
 //! キー入力（`crate::protocols::input::keyboard`）は使わない。代替画面のホイールは、送る矢印キーの向きと数
 //! （`AltScroll`）だけを返し、キーのバイト列にするのは入出力の係（`crate::driver`）がする。
 
-/// 報告の種類と書き方の値は、モード（[`crate::Modes`]）と共有するので `terminal-control-functions` に置く。
-pub use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
+/// 報告の種類と書き方の値は、モード（[`crate::Modes`]）と共有するので `terminal-specs` に置く。
+pub use terminal_specs::xterm::{MouseEncoding, MouseProtocol};
 
 use crate::vt::sequence::write_csi;
-use terminal_control_functions::ecma48::{C0, C1};
-use terminal_control_functions::kitty::MOUSE_LEAVE;
+use terminal_specs::ecma48::{C0, C1};
+use terminal_specs::kitty::MOUSE_LEAVE;
 // 報告の Cb のボタンの番号。
-use terminal_control_functions::xterm::MouseButton as Button;
-use terminal_control_functions::xterm::{
+use terminal_specs::xterm::MouseButton as Button;
+use terminal_specs::xterm::{
     Report as Key, MOUSE_CONTROL, MOUSE_META, MOUSE_MOTION, MOUSE_OFFSET, MOUSE_SHIFT,
 };
 

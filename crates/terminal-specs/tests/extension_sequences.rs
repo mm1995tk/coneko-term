@@ -1,11 +1,11 @@
 //! ECMA-48 の制御文字と端末拡張の識別子を公開 API で組み合わせ、固定のバイト列と照合する。
 
-use terminal_control_functions::ecma48::{CsiKey, C0, C1};
-use terminal_control_functions::kitty::{
+use terminal_specs::ecma48::{CsiKey, C0, C1};
+use terminal_specs::kitty::{
     clipboard, colour, dnd, file_transfer, keyboard, multi_cursor, notification, pointer_shape,
     text_sizing, ControlSequence, OperatingSystemCommand as K, Report,
 };
-use terminal_control_functions::rex;
+use terminal_specs::rex;
 
 #[derive(Default)]
 struct Buf(Vec<u8>);
@@ -541,7 +541,7 @@ fn dnd_sequences() {
 // 複数の拡張で同じ文字や番号を使う場合に、機能ごとの解釈を混同しないことを確かめる。
 #[test]
 fn same_value_in_different_contexts() {
-    use terminal_control_functions::{t416, xterm};
+    use terminal_specs::{t416, xterm};
     // `CSI > SP q` は追加のカーソルで、`CSI SP q`（DECSCUSR）と `CSI > q`（XTVERSION）は kitty ではない。
     assert_eq!(
         ControlSequence::from_key(CsiKey::new(None, Some(b' '), b'q')),

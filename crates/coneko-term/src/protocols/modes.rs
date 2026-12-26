@@ -14,23 +14,23 @@
 //!
 //! モードの番号の表: 名前空間（ANSI・DEC の私用、[`Kind`]）と番号から、モード（[`Mode`]）を引く。
 //!
-//! 番号の定義は `terminal-control-functions` の `ecma48::Mode`・`dec::Mode`・`dec::PrivateMode`・
+//! 番号の定義は `terminal-specs` の `ecma48::Mode`・`dec::Mode`・`dec::PrivateMode`・
 //! `xterm::PrivateMode`・`contour::PrivateMode`・`kitty::PrivateMode` を使う。モードの命令（[`Command`]）、
 //! 問い合わせ（DECRQM。`report` が返した問い合わせを、入出力の係がこの表（[`mode_status`]）で引く）、画面の復元が、
 //! この表でモードを名指しする。
-pub use terminal_control_functions::dec::ModeStatus;
+pub use terminal_specs::dec::ModeStatus;
 
 use crate::terminal::charsets::Charsets;
 use crate::terminal::modes::Modes;
 use crate::terminal::modes::SavedModes;
 use crate::terminal::screen::{Motion, PerScreen, Screen};
-use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
+use terminal_specs::xterm::{MouseEncoding, MouseProtocol};
 
 use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::{single_intermediate, write_csi};
-use terminal_control_functions::dec::{self, EscFinal};
-use terminal_control_functions::ecma48::{self, CsiKey};
-use terminal_control_functions::{contour, kitty, xterm};
+use terminal_specs::dec::{self, EscFinal};
+use terminal_specs::ecma48::{self, CsiKey};
+use terminal_specs::{contour, kitty, xterm};
 
 /// モードの命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

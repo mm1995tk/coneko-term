@@ -3,7 +3,7 @@
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/clipboard/>
 //!
-//! 番号・キー・値・区切りの定義は `terminal-control-functions` の `xterm` と `kitty::clipboard` のものを使う。
+//! 番号・キー・値・区切りの定義は `terminal-specs` の `xterm` と `kitty::clipboard` のものを使う。
 //!
 //! 1 つの OSC を読んで値にすること（`Command::request`）と、PTY へ返す返事のバイト列を書くことは、バイト列と
 //! 命令の型だけを扱う関数でする。その上で、読んだパケットを組み立てて外へ知らせるもの（端末がイベント
@@ -59,9 +59,9 @@ mod osc5522;
 
 use std::borrow::Cow;
 
-use terminal_control_functions::kitty::clipboard::{METADATA_END, MIN_WRITE_CAPACITY};
-use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
-use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
+use terminal_specs::kitty::clipboard::{METADATA_END, MIN_WRITE_CAPACITY};
+use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::xterm::OperatingSystemCommand as XtermOsc;
 
 use osc52::Selection;
 pub(crate) use osc5522::Finishing;

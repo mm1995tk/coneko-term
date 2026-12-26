@@ -1,7 +1,7 @@
 //! kitty の字の大きさの命令（OSC 66）: メタデータと字の読み取りと書き出し、字をどのセルにどう置くか。
 //! <https://sw.kovidgoyal.net/kitty/text-sizing-protocol/>
 //!
-//! キー・範囲・区切りの定義は `terminal-control-functions` の `kitty::text_sizing` のものを使う。
+//! キー・範囲・区切りの定義は `terminal-specs` の `kitty::text_sizing` のものを使う。
 //!
 //! 受信時はメタデータと字を読み、規格の範囲に収まるかを確かめる（[`Command::sized_text`]）。知っているキーの値が
 //! 範囲の外なら、列全体を捨てる（規格は決めていないので、描いてはいけないものを描くより捨てる）。知らないキーは
@@ -9,11 +9,11 @@
 //! から決める（[`layout`]）。字はその場では書かず、まだ書いていない分（[`Rest`]）を返し、[`step`] が 1 つずつ書く。
 //! 復元時は [`write_sized_text`] がメタデータと字を書き出す。
 
-use terminal_control_functions::kitty::text_sizing::{
+use terminal_specs::kitty::text_sizing::{
     MetadataKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_FRACTION, MAX_TEXT_BYTES, MAX_WIDTH,
     METADATA_END, MIN_SCALE,
 };
-use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
 
 use super::print::put;
 use crate::terminal::last_char::LastChar;
@@ -25,9 +25,9 @@ use unicode_width::UnicodeWidthStr;
 use crate::vt::osc;
 pub use crate::vt::osc::Terminator;
 use crate::vt::sequence::write_decimal;
-use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
+use terminal_specs::ecma48::sequence_byte::SEPARATOR;
 /// `v`・`h` の値（[`SizedText::vertical`]・[`SizedText::horizontal`]）。
-pub use terminal_control_functions::kitty::text_sizing::{HorizontalAlignment, VerticalAlignment};
+pub use terminal_specs::kitty::text_sizing::{HorizontalAlignment, VerticalAlignment};
 
 /// 字の大きさの OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use terminal_control_functions::kitty::dnd::MIN_PRESENT_CAPACITY;
+use terminal_specs::kitty::dnd::MIN_PRESENT_CAPACITY;
 
 use super::packet::{self, Decoded, Meta, Payload};
 use super::send;

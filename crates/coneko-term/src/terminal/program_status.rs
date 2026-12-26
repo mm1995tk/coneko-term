@@ -5,12 +5,12 @@
 //! 報告の読み取りと問い合わせへの返答は、プロトコル（`crate::protocols::external::program_status`）がする。
 //! 記録の寿命（RIS・新しいシェルのプロンプト・フォーカス）の決め事は、そちらの説明にある。
 
-use terminal_control_functions::rex;
+use terminal_specs::rex;
 /// `id` の部分どうしの区切り。
-use terminal_control_functions::rex::ID_SEGMENT_SEPARATOR;
+use terminal_specs::rex::ID_SEGMENT_SEPARATOR;
 /// 端末ごとの記録の数の上限（規格の上限。規格の下限 `MIN_RECORDS` より多い）。あふれたら、最後に変わったのが
 /// 一番古い記録を消す。
-use terminal_control_functions::rex::MAX_RECORDS;
+use terminal_specs::rex::MAX_RECORDS;
 
 /// プログラムの状態。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

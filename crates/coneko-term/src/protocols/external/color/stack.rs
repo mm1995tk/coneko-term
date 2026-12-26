@@ -1,7 +1,7 @@
 //! 色の積み上げ（xterm の XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS と、kitty の OSC 30001・30101）の
 //! 読み取りと返答の書き出し、命令の実行。
 //!
-//! 値の定義は `terminal-control-functions` の `xterm` と `kitty` のものを使う。積んだ色と積み具合は
+//! 値の定義は `terminal-specs` の `xterm` と `kitty` のものを使う。積んだ色と積み具合は
 //! 色の状態（[`ColorState`]）が持ち、ここでは命令をその出し入れにする（[`apply`]）。
 //! 色の積み上げの OSC の形を呼ぶ側へ転送するかと、返事を出口に入れることは、入出力の係（`crate::driver`）の
 //! 振り分けがする。
@@ -10,9 +10,9 @@ use super::ColorState;
 use crate::vt::osc::Terminator;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, single_intermediate, write_csi};
-use terminal_control_functions::ecma48::CsiKey;
-use terminal_control_functions::kitty::OperatingSystemCommand;
-use terminal_control_functions::xterm::ControlSequence;
+use terminal_specs::ecma48::CsiKey;
+use terminal_specs::kitty::OperatingSystemCommand;
+use terminal_specs::xterm::ControlSequence;
 
 /// 色の積み上げの命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 //! 画像命令の種類ごとに使えるキーと、その値の読み方。
 
 use std::marker::PhantomData;
-use terminal_control_functions::kitty::graphics::{
+use terminal_specs::kitty::graphics::{
     AnimationKey, AnimationState, CompositionKey, CompositionMode, Compression, CursorMovement,
     Delete, DeleteKey, DeleteTarget, DisplayKey, Format, FrameKey, ImageKey, Medium, PlacementKind,
     TransmissionKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,

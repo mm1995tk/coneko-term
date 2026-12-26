@@ -2,7 +2,7 @@
 //! 別々に持つのは、組み合わせた端末の状態（`crate::terminal::State`）。命令の読み取りと実行、問い合わせへの答えは
 //! プロトコル（`crate::protocols::external::window::pointer_shape`）。
 
-use terminal_control_functions::kitty::pointer_shape::{Shape, MIN_STACK_DEPTH};
+use terminal_specs::kitty::pointer_shape::{Shape, MIN_STACK_DEPTH};
 
 /// 積み重ねの最大の長さ。仕様の下限（[`MIN_STACK_DEPTH`]）より深くする。あふれたら一番下を捨てる。
 const MAX_STACK: usize = 32;

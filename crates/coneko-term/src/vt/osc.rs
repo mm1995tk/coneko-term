@@ -1,6 +1,6 @@
 //! OSC の中身を機能ごとの命令にするときと、返答を書くときに、どの機能でも使うもの。
 
-use terminal_control_functions::ecma48::{C0, C1};
+use terminal_specs::ecma48::{C0, C1};
 
 /// OSC の中身を、Ps（最初の `;` の前）と、その後ろ（`;` が無ければ空）に分ける。
 #[inline]

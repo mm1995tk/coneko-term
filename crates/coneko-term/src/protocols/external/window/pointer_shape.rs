@@ -1,19 +1,19 @@
 //! kitty の mouse pointer shapes（OSC 22）: 命令の読み取りと実行、問い合わせへの返答の書き出し。
 //! <https://sw.kovidgoyal.net/kitty/pointer-shapes/>
 //!
-//! 操作・形の名前・問い合わせの名前・返答の値の定義は `terminal-control-functions` の `kitty::pointer_shape` の
+//! 操作・形の名前・問い合わせの名前・返答の値の定義は `terminal-specs` の `kitty::pointer_shape` の
 //! ものを使う。本文を読むことと返答のバイト列を書くことに加えて、命令を形の積み重ねに当てることと、問い合わせに
 //! 何を答えるかを決めることをする。積み重ね（主画面と代替画面で別々）は端末の状態（[`crate::terminal::pointer_shapes`]）
 //! が持つ。空なら、使う形は呼ぶ側（ブラウザー）の自由。マウスの報告が有効かどうかには関わらない。
 
-use terminal_control_functions::kitty::pointer_shape::{Operation, NAME_SEPARATOR, NO_SHAPE};
-use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::kitty::pointer_shape::{Operation, NAME_SEPARATOR, NO_SHAPE};
+use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
 
 use crate::terminal::pointer_shapes::PointerShapeStack;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// 形の名前・問い合わせの名前・対応の有無（[`Names`]・[`QueryItem`]・[`Answer`]）。
-use terminal_control_functions::kitty::pointer_shape::{QueryName, Shape, Support};
+use terminal_specs::kitty::pointer_shape::{QueryName, Shape, Support};
 
 /// ポインターの形の OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

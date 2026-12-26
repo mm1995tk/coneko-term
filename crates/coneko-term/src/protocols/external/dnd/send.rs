@@ -4,12 +4,12 @@
 
 use std::io::Write as _;
 
-use terminal_control_functions::kitty::dnd::{
+use terminal_specs::kitty::dnd::{
     DropOperation, FinishOutcome, MetadataKey, More, OfferEvent, ENTRY_SYMLINK, ERROR_SEPARATOR,
     KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_CHUNK_ENCODED_BYTES, METADATA_END, REMOTE_SOURCE_X,
     STATUS_OK,
 };
-use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
 
 use super::{
     DndError, DndLocation, DndOperation, DndOperations, DragNotice, DropForm, DropRequestKind,

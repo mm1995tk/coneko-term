@@ -42,7 +42,7 @@
 //!   残りの続き（`t` の無いパケット）を終わりまで読み飛ばす。`t` を省いた `t=a` として読まないため。
 //! - 知らない `t`・不正な鍵・不正な数は捨てる。
 //!
-//! キー・値・区切り・決まった値の定義は `terminal-control-functions` の `kitty::dnd` のものを使う。パケット 1 つの
+//! キー・値・区切り・決まった値の定義は `terminal-specs` の `kitty::dnd` のものを使う。パケット 1 つの
 //! 読み方（キー・数・`t` の読み方）とバイト列の書き方は、バイト列と命令の型だけを扱う関数（`packet`・`send`）
 //! にしてある。それ以外の、パケットをまたぐ状態・上限・どの誤りを返すかの判断・イベントは、ここと 2 つの側が持つ。
 //!
@@ -77,7 +77,7 @@ mod send;
 mod source;
 mod target;
 
-use terminal_control_functions::kitty::dnd::{
+use terminal_specs::kitty::dnd::{
     DropOperation, ImageFormat, OfferedOperations, ENTRY_FILE, ENTRY_SYMLINK, ERROR_UNKNOWN,
     LEFT_WINDOW, OPACITY_SCALE,
 };
@@ -87,7 +87,7 @@ use packet::{Decoded, Meta, Packet, Payload, Unreadable};
 pub(crate) use send::Outgoing;
 pub use source::{DragImage, DragOffer};
 // `t` の値（`Meta::event_type`）と、`t=o` の `x` の値（`Meta::offer_switch`）。
-use terminal_control_functions::kitty::dnd::{EventType, OfferSwitch};
+use terminal_specs::kitty::dnd::{EventType, OfferSwitch};
 
 use crate::support::base64::Base64Decoder;
 use crate::support::utf8::Utf8Check;

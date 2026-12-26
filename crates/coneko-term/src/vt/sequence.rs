@@ -1,8 +1,8 @@
 //! 機能のモジュールが共有する、構文の読み方と返答の書き方。
 
 use super::parser::Params;
-use terminal_control_functions::ecma48::sequence_byte::{DIGIT_FIRST, SEPARATOR, SUB_SEPARATOR};
-use terminal_control_functions::ecma48::{CsiKey, C0, C1};
+use terminal_specs::ecma48::sequence_byte::{DIGIT_FIRST, SEPARATOR, SUB_SEPARATOR};
+use terminal_specs::ecma48::{CsiKey, C0, C1};
 
 /// CSI の中間バイトを、規格の crate の [`CsiKey`] が持てる形（0 個か 1 個）にする。2 つ以上なら `None`。
 #[inline]

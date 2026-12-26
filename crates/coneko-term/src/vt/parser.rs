@@ -21,7 +21,7 @@
 //! - SOS と PM は読み捨てる。
 
 use super::osc::Terminator;
-use terminal_control_functions::ecma48::{
+use terminal_specs::ecma48::{
     sequence_byte::{
         DIGIT_FIRST, DIGIT_LAST, FINAL_FIRST, FINAL_LAST, INTERMEDIATE_FIRST, INTERMEDIATE_LAST,
         PARAMETER_FIRST, PARAMETER_LAST, PRIVATE_FIRST, PRIVATE_LAST, SEPARATOR, SUB_SEPARATOR,
@@ -29,7 +29,7 @@ use terminal_control_functions::ecma48::{
     C0, C1, DEL,
 };
 
-// 状態機械が使う、規格で決まるバイト。値は `terminal-control-functions` が持つ。
+// 状態機械が使う、規格で決まるバイト。値は `terminal-specs` が持つ。
 const ESC: u8 = C0::Esc as u8;
 const CAN: u8 = C0::Can as u8;
 const SUB: u8 = C0::Sub as u8;

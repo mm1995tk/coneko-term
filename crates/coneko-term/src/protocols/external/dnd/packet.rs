@@ -14,11 +14,11 @@
 //! - `t`: ちょうど 1 字。0 字か 2 字以上ならパケットを読まない。知らない字もそのまま持つ。
 //! - 同じキーが何度もあれば後のものを読み、`=` の無い項目と知らないキーは読み飛ばす。
 
-use terminal_control_functions::kitty::dnd::{
+use terminal_specs::kitty::dnd::{
     MetadataKey, More, ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, ERROR_SEPARATOR, ERROR_UNKNOWN,
     KEY_SEPARATOR, KEY_VALUE_SEPARATOR, METADATA_END, MIME_SEPARATOR, START_DRAG_X, URI_LIST_MIME,
 };
-use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
 
 use super::{
     DndOperation, DndOperations, DropRequestKind, EventType, OfferSwitch, RejectedRequest,

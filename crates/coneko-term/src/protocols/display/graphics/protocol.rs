@@ -1,6 +1,6 @@
 //! kitty graphics protocol（APC `G`）の命令の読み取りと実行、返事の書き出し。
 //!
-//! キーと値の定義は `terminal-control-functions` の `kitty::graphics` を使う。読み取りは構文と値の型まで:
+//! キーと値の定義は `terminal-specs` の `kitty::graphics` を使う。読み取りは構文と値の型まで:
 //!
 //! - APC の本体を、制御データ（`;` の前）とペイロード（`;` の後、base64 のまま）に分ける（[`from_apc`]）。
 //! - 動作（`a=`）ごとに、その動作が使うキーの区分の読み口（[`Keys`]）を渡す（[`Command::request`]）。
@@ -23,7 +23,7 @@ use super::restore::Apc;
 use crate::support::base64::Base64Decoder;
 use crate::terminal::images::{Image, ImageFormat, Images, AUTO_ID_BASE};
 use crate::terminal::screen::{Feed, Screen};
-use terminal_control_functions::kitty::graphics::{
+use terminal_specs::kitty::graphics::{
     Action, AnimationKey, CompositionKey, Compression, DeleteKey, DisplayKey, Format, FrameKey,
     GeneralKey, ImageKey, Medium, More, Quiet, TransmissionKey, APC_IDENTIFIER, CONTROL_DATA_END,
     ERROR_SEPARATOR, KEY_SEPARATOR, OK,

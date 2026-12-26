@@ -2,7 +2,7 @@
 //! 読み取りと、その実行。DECCARA（`CSI Pt;Pl;Pb;Pr;Ps... $ r`）で属性を付け、DECRARA（`CSI Pt;Pl;Pb;Pr;Ps... $ t`）で
 //! 属性を反転し、DECSACE（`CSI Ps * x`）で範囲が矩形か行の流れかを選ぶ。
 //!
-//! 値の定義は `terminal-control-functions` の `dec` のものを使う。読み取り（[`from_csi`]）は、範囲と属性を
+//! 値の定義は `terminal-specs` の `dec` のものを使う。読み取り（[`from_csi`]）は、範囲と属性を
 //! 書かれたまま読み分ける。実行（[`apply`]）は、範囲を画面の型（[`crate::screen::Area`]。位置は 0 から数える）に
 //! 読み替え、DECRARA でどの属性を反転するかを決めて、画面に渡す。範囲を原点モード・スクロール範囲・画面の大きさに
 //! 当ててセルにするのは、画面（`Screen::change_attrs_in`）がする。DECSACE で選んだ範囲の形（[`crate::screen::Extent`]）は
@@ -13,8 +13,8 @@ use crate::terminal::screen::{self, Extent, Screen};
 use crate::terminal::screen::{AttrFlags, Attrs, UnderlineStyle};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, param, single_intermediate};
-use terminal_control_functions::dec::{AttributeChangeExtent, ControlSequence};
-use terminal_control_functions::ecma48::CsiKey;
+use terminal_specs::dec::{AttributeChangeExtent, ControlSequence};
+use terminal_specs::ecma48::CsiKey;
 
 /// 矩形の範囲の属性の命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,4 +1,4 @@
-// 依存の向きを検査する。外部規格の定義の crate（terminal-control-functions）が何にも依存しないことと、
+// 依存の向きを検査する。外部規格の定義の crate（terminal-specs）が何にも依存しないことと、
 // 本体の crate（coneko-term）の中のモジュールどうしの向きを見る。
 // あわせて、各 crate の src のファイルの置き方（1 つだけのフォルダー・層の名前・テストだけのファイル）も見る。
 // nix flake check の crate-deps で回す（flake-packages.nix）。
@@ -21,7 +21,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // 外部規格の定義: no_std で、ほかの crate に依存しない（ワークスペースの crate にも外部の crate にも）
-const LEAF = "terminal-control-functions";
+const LEAF = "terminal-specs";
 
 // 本体の crate の場所（ワークスペースのルートから）
 const CORE = "crates/coneko-term";
@@ -122,7 +122,7 @@ function metadata(root) {
 /**
  * `cargo metadata --format-version 1`（--no-deps でよい）の出力から外部規格の定義の crate を引き、その依存を違反として返す。
  * 依存が無ければ空の配列。その crate がワークスペースに無いときも、1 件の違反として返す。
- * 各文字列は依存と、その種類（例: `terminal-control-functions -> memchr (dev): 禁止した依存`）。
+ * 各文字列は依存と、その種類（例: `terminal-specs -> memchr (dev): 禁止した依存`）。
  * @param {{ packages: Array<{ name: string, dependencies: Array<{ name: string, kind: string | null }> }> }} meta
  *   JSON を読んだもの。dependencies の各要素は cargo metadata の依存の項目
  * @returns {string[]}
@@ -501,7 +501,7 @@ export function checkModules(root) {
   const tests = path.join(root, CORE, "tests");
   for (const file of rustFiles(tests)) {
     const code = stripCommentsAndStrings(fs.readFileSync(file, "utf8"));
-    for (const m of code.matchAll(/\bterminal_control_functions\b/g)) {
+    for (const m of code.matchAll(/\bterminal_specs\b/g)) {
       errors.push(`${where(file, code, m.index)}: 結合テストが外部規格の定義を使っている（規格の値は固定のバイト列で書く）`);
     }
   }

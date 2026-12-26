@@ -3,8 +3,8 @@
 //! 返事の書き出し（`super::protocol`）も使う。
 
 use crate::vt::sequence::write_decimal;
-use terminal_control_functions::ecma48::{C0, C1};
-use terminal_control_functions::kitty::graphics::{
+use terminal_specs::ecma48::{C0, C1};
+use terminal_specs::kitty::graphics::{
     Action, Compression, CursorMovement, DisplayKey, Format, GeneralKey, ImageKey, More,
     PlacementKind, Quiet, TransmissionKey, APC_IDENTIFIER, CONTROL_DATA_END, KEY_SEPARATOR,
     KEY_VALUE_SEPARATOR,

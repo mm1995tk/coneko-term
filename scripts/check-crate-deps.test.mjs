@@ -16,7 +16,7 @@ import { check } from "./check-crate-deps.mjs";
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const script = path.join(repo, "scripts", "check-crate-deps.mjs");
 
-const SPEC = "crates/terminal-control-functions";
+const SPEC = "crates/terminal-specs";
 const CORE = "crates/coneko-term";
 
 function workspace() {
@@ -100,20 +100,20 @@ test("このリポジトリそのものも通る", () => {
 
 // 規格定義: どの crate にも、どの種類でも依存しない（dependencies が空であることを見る）
 test("規格定義 → 依存が空なら通る（crate が無ければ失敗する）", () => {
-  assert.deepEqual(check({ packages: [{ name: "terminal-control-functions", dependencies: [] }] }), []);
+  assert.deepEqual(check({ packages: [{ name: "terminal-specs", dependencies: [] }] }), []);
   assert.equal(check({ packages: [] }).length, 1);
 });
 
 test("規格定義 → 外部の crate（通常）", () => {
   const dir = workspace();
   addDep(dir, SPEC, "dependencies", 'memchr = "2"');
-  assertFails(dir, "terminal-control-functions -> memchr");
+  assertFails(dir, "terminal-specs -> memchr");
 });
 
 test("規格定義 → 外部の crate（開発用）", () => {
   const dir = workspace();
   addDep(dir, SPEC, "dev-dependencies", 'memchr = "2"');
-  assertFails(dir, "terminal-control-functions -> memchr (dev)");
+  assertFails(dir, "terminal-specs -> memchr (dev)");
 });
 
 // 本体の中のモジュール（依存の向きは support ← vt・terminal ← protocols ← driver。terminal の子（画面 terminal::screen など）は使い合わない）
@@ -657,13 +657,13 @@ test("driver → 決めた操作・読むこと・貸すこと・テストの中
 // 結合テストは規格定義を使わない
 test("結合テスト → 規格定義", () => {
   const dir = workspace();
-  writeCore(dir, "tests/extra.rs", "use terminal_control_functions::ecma48::C0;\n");
+  writeCore(dir, "tests/extra.rs", "use terminal_specs::ecma48::C0;\n");
   assertModuleFails(dir, `${CORE}/tests/extra.rs:1:`, "結合テストが外部規格の定義を使っている");
 });
 
 test("結合テスト → 規格定義（コメントの中）は通る", () => {
   const dir = workspace();
-  writeCore(dir, "tests/extra.rs", "// terminal_control_functions の値を固定のバイト列で確かめる\n");
+  writeCore(dir, "tests/extra.rs", "// terminal_specs の値を固定のバイト列で確かめる\n");
   assertPasses(dir);
 });
 

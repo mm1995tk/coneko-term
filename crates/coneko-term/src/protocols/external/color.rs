@@ -2,7 +2,7 @@
 //! 型と読み取り（`from_osc`）と書き出し（`write_colour`、画面の復元に使う）、色の表（[`Colors`]）と色の状態
 //! （テーマ・色の積み重ね・変わった印）、色の OSC の実行（`apply`）。
 //!
-//! 番号とキーの値の定義は `terminal-control-functions` の `xterm` と `kitty::colour` のものを使う。
+//! 番号とキーの値の定義は `terminal-specs` の `xterm` と `kitty::colour` のものを使う。
 //! セルに付く色（パレットの番号や RGB）は [`crate::screen`] の字の属性が持つ。ここは、その番号や
 //! 既定の色が実際にどの色になるかの表と、その変更・リセット・積み重ねを持つ。
 //!
@@ -33,9 +33,9 @@ use spec::parse_spec;
 
 use crate::vt::osc::Terminator;
 use crate::vt::sequence::write_decimal;
-use terminal_control_functions::ecma48::sequence_byte::SEPARATOR;
-use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
-use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
+use terminal_specs::ecma48::sequence_byte::SEPARATOR;
+use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::xterm::OperatingSystemCommand as XtermOsc;
 
 /// 色の OSC の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

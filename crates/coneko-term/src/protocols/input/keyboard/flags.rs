@@ -3,20 +3,20 @@
 //! （[`Reply`]）やフラグの保存用の命令の書き出し。フラグの積み重ね（[`KeyboardFlagStack`]）は端末の状態
 //! （[`crate::terminal::keyboard_flags`]）が持つ。
 //!
-//! 値の定義は `terminal-control-functions` の `kitty::keyboard` と `kitty::ControlSequence` を使う。
+//! 値の定義は `terminal-specs` の `kitty::keyboard` と `kitty::ControlSequence` を使う。
 //!
 //! フラグは積み重ね（スタック）で持つ。いまのフラグは一番上の値で、空なら 0。主画面と
 //! 代替画面で別々のスタックを持つ（仕様どおり）。2 つのスタックは端末の状態が持ち、入出力の係がいまの画面のものをここに渡す。
 //! 対応しないビットは積むときに捨てる。キー入力をどの形で送るかは、[`super::encode`] がこのフラグを読んで決める。
 
 // 一番上のフラグの変え方（`CSI = flags ; mode u` の mode）。
-use terminal_control_functions::kitty::keyboard::SetMode;
+use terminal_specs::kitty::keyboard::SetMode;
 
 use crate::terminal::keyboard_flags::KeyboardFlagStack;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, param, single_intermediate, write_csi};
-use terminal_control_functions::ecma48::CsiKey;
-use terminal_control_functions::kitty::ControlSequence;
+use terminal_specs::ecma48::CsiKey;
+use terminal_specs::kitty::ControlSequence;
 
 /// キーボードのフラグの命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -13,21 +13,21 @@
 //!
 //! 知らない値は捨てて、何も変えない。
 //!
-//! 値の定義は `terminal-control-functions` の `kitty::multi_cursor` を使う。読み取り（[`from_csi`]）と
+//! 値の定義は `terminal-specs` の `kitty::multi_cursor` を使う。読み取り（[`from_csi`]）と
 //! 返答の書き出し（`write_*`）は、書かれたままの値を扱う。実行（[`apply`]）は、カーソルを画面のどこに置くか
 //! （画面の外の座標を捨てる・四角を画面に収める）を決め、置いたカーソルと色を画面に持たせる。追加のカーソルの
 //! 状態は画面（[`crate::screen::ExtraCursors`]）が持つ。問い合わせには返答（[`Reply`]）を値で返し、返答の残り枠に
 //! 通して PTY へ書くのは入出力の係（`crate::driver`）。
 
 // 対応の問い合わせの返答に並べる項目（最初のパラメーターの値）。
-use terminal_control_functions::kitty::multi_cursor::Command as Capability;
+use terminal_specs::kitty::multi_cursor::Command as Capability;
 
 use crate::terminal::screen::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, Screen};
 use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::{single_intermediate, write_csi_groups};
-use terminal_control_functions::ecma48::CsiKey;
-use terminal_control_functions::kitty::multi_cursor::{ColourSpace, CoordinateType};
-use terminal_control_functions::kitty::ControlSequence;
+use terminal_specs::ecma48::CsiKey;
+use terminal_specs::kitty::multi_cursor::{ColourSpace, CoordinateType};
+use terminal_specs::kitty::ControlSequence;
 
 /// 追加のカーソルの命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

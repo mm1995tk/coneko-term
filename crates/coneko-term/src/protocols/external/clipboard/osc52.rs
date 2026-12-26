@@ -7,8 +7,8 @@
 
 use std::io::Write as _;
 
-use terminal_control_functions::kitty::clipboard::METADATA_END;
-use terminal_control_functions::xterm::{self, OperatingSystemCommand as XtermOsc};
+use terminal_specs::kitty::clipboard::METADATA_END;
+use terminal_specs::xterm::{self, OperatingSystemCommand as XtermOsc};
 
 use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadRequest, ClipboardWrite, Output, Reply,

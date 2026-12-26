@@ -1,8 +1,8 @@
 //! 複数の規格の値を組み合わせたときに、規格のバイト列になることを公開 API で確かめる。
-use terminal_control_functions::charset::Charset94;
-use terminal_control_functions::ecma35::GraphicSet;
-use terminal_control_functions::ecma48::{CsiKey, IndependentControl, C0, C1};
-use terminal_control_functions::{dec, ecma48, finalterm, xterm};
+use terminal_specs::charset::Charset94;
+use terminal_specs::ecma35::GraphicSet;
+use terminal_specs::ecma48::{CsiKey, IndependentControl, C0, C1};
+use terminal_specs::{dec, ecma48, finalterm, xterm};
 
 // ECMA-35 の使用枠と文字集合の終端バイトを取り違えると、別の文字集合が選ばれる。
 #[test]

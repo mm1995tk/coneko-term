@@ -1,7 +1,7 @@
 //! 端末そのもの（装置の全体）への命令: BEL（呼ぶ側に知らせる）・RIS（端末を初期の状態に戻す）・DECSTR（画面の内容を
 //! 残して、設定を初期に戻す）の読み取りと、DECSTR の実行、RIS の書き出し（画面の復元に使う）。
 //!
-//! 値の定義は `terminal-control-functions` の ECMA-48 と DEC のものを使う。BEL は画面にも状態にも触らず、入出力の係
+//! 値の定義は `terminal-specs` の ECMA-48 と DEC のものを使う。BEL は画面にも状態にも触らず、入出力の係
 //! （`crate::driver`）が [`crate::Event::Bell`] にする。RIS は端末の状態のすべてを初期に戻す（組み合わせた端末の状態
 //! `crate::terminal::State::full_reset` と、入出力の係が持つやり取りの途中を捨てること）ので、どの組にも入れない。
 
@@ -10,8 +10,8 @@ use crate::terminal::modes::Modes;
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
 use crate::vt::sequence::single_intermediate;
-use terminal_control_functions::dec;
-use terminal_control_functions::ecma48::{CsiKey, IndependentControl, C0};
+use terminal_specs::dec;
+use terminal_specs::ecma48::{CsiKey, IndependentControl, C0};
 
 /// 端末そのものへの命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

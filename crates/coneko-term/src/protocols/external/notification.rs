@@ -2,7 +2,7 @@
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/desktop-notifications/>
 //!
-//! キー・値・区切りの定義は `terminal-control-functions` の `kitty::notification` のものを使う。
+//! キー・値・区切りの定義は `terminal-specs` の `kitty::notification` のものを使う。
 //!
 //! 1 つの OSC（通知の塊 1 つ）を読んで値にすること（`Command::chunk`）と、base64 を戻した後の中身を読むこと
 //! （`buttons`）と、PTY へ返す返事（`Reply`）を書くことに加えて、読んだ塊を組み立てて、外へ知らせるもの
@@ -22,18 +22,18 @@
 
 use std::io::Write as _;
 
-use terminal_control_functions::kitty::notification::{
+use terminal_specs::kitty::notification::{
     is_identifier_byte, Action, MetadataKey, Occasion, ACTION_DISABLE, BUTTON_SEPARATOR,
     KEY_SEPARATOR, KEY_VALUE_SEPARATOR, LIST_SEPARATOR, METADATA_END, MIN_TIMEOUT,
     RESERVED_IDENTIFIER,
 };
-use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
 
 use crate::support::base64;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// `p` の値（[`Chunk::payload_type`]）。
-use terminal_control_functions::kitty::notification::PayloadType;
+use terminal_specs::kitty::notification::PayloadType;
 
 /// 通知を押したときの動き（`a`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

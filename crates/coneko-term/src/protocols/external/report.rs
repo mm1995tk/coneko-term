@@ -1,23 +1,23 @@
 //! 端末への問い合わせ（DA・DSR・DECRQM）の読み取りと返答の書き出し、返答に入れる値の決め方。
 //!
-//! 値の定義は `terminal-control-functions` の `ecma48` と `dec` のものを使う。返答に入れる値（名乗る属性、
+//! 値の定義は `terminal-specs` の `ecma48` と `dec` のものを使う。返答に入れる値（名乗る属性、
 //! カーソルの位置）をここで決めて [`Reply`] に入れて返す（[`apply`]）。返答の残り枠に
 //! 通して PTY へ書くのは入出力の係（`crate::driver`）。色の積み上げ（`CSI #` の 3 つ、OSC 30001・30101）は
 //! [`crate::protocols::external::color::stack`] が受け持つ。
 //!
 //! モード（`crate::protocols::modes`）は使わない。カーソルの位置に要る原点モード（DECOM）は値で受け取る。
 //! DECRQM は、問い合わせたモード（[`ModeQuery`]）を [`Output::ModeAsked`] で返し、入出力の係がモードの状態
-//! （`terminal-control-functions` の `dec::ModeStatus`）を調べて [`ModeQuery::reply`] で返答にする。
+//! （`terminal-specs` の `dec::ModeStatus`）を調べて [`ModeQuery::reply`] で返答にする。
 
-pub use terminal_control_functions::dec::ModeStatus;
-pub use terminal_control_functions::ecma48::DeviceStatus;
+pub use terminal_specs::dec::ModeStatus;
+pub use terminal_specs::ecma48::DeviceStatus;
 
 use crate::terminal::screen::Screen;
 
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, single_intermediate, write_csi};
-use terminal_control_functions::dec::{self, PrivateDeviceStatus};
-use terminal_control_functions::ecma48::{self, CsiKey};
+use terminal_specs::dec::{self, PrivateDeviceStatus};
+use terminal_specs::ecma48::{self, CsiKey};
 
 /// 問い合わせ 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

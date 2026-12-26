@@ -13,11 +13,11 @@
 use std::borrow::Cow;
 use std::io::Write as _;
 
-use terminal_control_functions::kitty::clipboard::{
+use terminal_specs::kitty::clipboard::{
     is_identifier_byte, MetadataKey, Status, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, LIST_MIME_TYPES,
     MAX_CHUNK_BYTES, METADATA_END,
 };
-use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
 
 use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
@@ -29,7 +29,7 @@ use crate::support::work;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// OSC 5522 の `type` の値（[`Packet::kind`]）。
-pub use terminal_control_functions::kitty::clipboard::Type;
+pub use terminal_specs::kitty::clipboard::Type;
 
 /// 1 つの書き込みの MIME の種類の数の上限（別名を広げたあとの数）。
 pub(super) const MAX_ITEMS: usize = 256;
@@ -79,7 +79,7 @@ pub(super) fn packet(rest: &[u8]) -> Option<Packet<'_>> {
 }
 
 fn location(loc: &str) -> Option<ClipboardLocation> {
-    use terminal_control_functions::kitty::clipboard::Location;
+    use terminal_specs::kitty::clipboard::Location;
     if loc.is_empty() {
         return Some(ClipboardLocation::Clipboard);
     }
@@ -679,7 +679,7 @@ pub(super) fn write_read_types_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str,
         let mut list = Vec::new();
         for (i, m) in mimes.iter().enumerate() {
             if i > 0 {
-                list.push(terminal_control_functions::kitty::clipboard::MIME_SEPARATOR);
+                list.push(terminal_specs::kitty::clipboard::MIME_SEPARATOR);
             }
             list.extend_from_slice(m.as_ref().as_bytes());
         }
@@ -1209,7 +1209,7 @@ mod tests {
         );
         assert!(!m.is_list_request());
         // 規格の区切り（空白 1 字）でも分ける
-        let sep = terminal_control_functions::kitty::clipboard::MIME_SEPARATOR;
+        let sep = terminal_specs::kitty::clipboard::MIME_SEPARATOR;
         let joined = [b"a".as_slice(), &[sep], b"b"].concat();
         assert_eq!(mime_types(&joined).unwrap().iter().count(), 2);
         assert!(mime_types(b".").unwrap().is_list_request());

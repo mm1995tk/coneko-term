@@ -1,7 +1,7 @@
 //! プログラムの状態の報告（Program Status Protocol、OSC 7501、改訂 0.4）: 報告の読み取りと問い合わせへの返答の
 //! 書き出し、記録とイベント。プログラムが「いま何をしているか」（idle・working・done・blocked・error）を端末へ伝える。
 //!
-//! キー・値・区切り・上限の定義は `terminal-control-functions` の `rex` のものを使う。
+//! キー・値・区切り・上限の定義は `terminal-specs` の `rex` のものを使う。
 //!
 //! 1 つの報告を読んで、上限と文法を確かめた値にすること（[`Command::report`]）と、返答のバイト列を書くこと
 //! （[`write_query_reply`]）に加えて、記録（id ごとに 1 つ）を持ち、記録が変わったら [`ProgramStatusChange`] を
@@ -19,7 +19,7 @@
 //! - done・error の記録は、窓がフォーカスを得たとき（[`Terminal::set_focus`](crate::Terminal::set_focus)）
 //!   か、キーを押したとき（[`Terminal::program_status_key_pressed`](crate::Terminal::program_status_key_pressed)）に消える。
 
-use terminal_control_functions::rex::{
+use terminal_specs::rex::{
     self, is_segment_byte, is_value_byte, Key, ReplyKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
     LIST_SEPARATOR, MAX_APP_BYTES, MAX_ID_BYTES, MAX_ID_DEPTH, MAX_ID_SEGMENT_BYTES, MAX_KEY_BYTES,
     MAX_MESSAGE_DECODED_BYTES, MAX_MESSAGE_ENCODED_BYTES, MAX_PROGRESS, MAX_SEQUENCE_BYTES,
@@ -31,7 +31,7 @@ pub(crate) use crate::terminal::program_status::{
 };
 
 /// `id` の部分どうしの区切り。
-use terminal_control_functions::rex::ID_SEGMENT_SEPARATOR;
+use terminal_specs::rex::ID_SEGMENT_SEPARATOR;
 
 use crate::support::base64;
 use crate::vt::osc;

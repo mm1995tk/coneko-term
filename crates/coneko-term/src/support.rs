@@ -6,7 +6,7 @@
 //! - [`work`] は、予算つきの書き込みが使う仕事量の数え方と計器、その検査の道具。
 //!
 //! 道具は VT の構文（[`crate::vt`]）・画面・端末の機能と本体を使わない。使ってよいのは、このモジュールの中と外部規格の
-//! 定義 `terminal-control-functions` だけ（`scripts/check-crate-deps.mjs` が検査する。テストの中も見る）。
+//! 定義 `terminal-specs` だけ（`scripts/check-crate-deps.mjs` が検査する。テストの中も見る）。
 //! このファイルは状態を持たず、子の宣言と説明だけを持つ（置き方の決まりの例外）。
 
 pub(crate) mod base64;

@@ -46,7 +46,7 @@
 
 use core::ops::{BitAnd, BitOr, BitOrAssign};
 
-use terminal_control_functions::kitty::keyboard::{
+use terminal_specs::kitty::keyboard::{
     MODIFIER_ALT, MODIFIER_CAPS_LOCK, MODIFIER_CTRL, MODIFIER_HYPER, MODIFIER_META,
     MODIFIER_NUM_LOCK, MODIFIER_SHIFT, MODIFIER_SUPER,
 };

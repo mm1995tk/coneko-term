@@ -1,7 +1,7 @@
 //! 行・画面・文字の消去の命令（ED・EL・ECH と、守られた字を残す DECSED・DECSEL）と、続けて書く字を DECSED・DECSEL から
 //! 守る命令（DECSCA）の読み取りと書き出し、その実行。
 //!
-//! 値の定義は `terminal-control-functions` のもの（ECMA-48 の ED・EL、xterm・kitty が足した ED の値、DEC の DECSCA）を使う。
+//! 値の定義は `terminal-specs` のもの（ECMA-48 の ED・EL、xterm・kitty が足した ED の値、DEC の DECSCA）を使う。
 //! 省略の値・定義に無い値の扱いは読み取り（[`from_csi`]）で決める。実行は値を読み直さず、何を消すかを画面の型
 //! （[`crate::screen::Erase`]）に読み替えて画面に渡す。定義に無い値は何も消さない。消す範囲と操作の順序、
 //! 消す仕事量は、画面（`Screen::erase`）が決める。守る印は、字を書く属性（ペン）の印
@@ -10,9 +10,9 @@
 use crate::terminal::screen::{AttrFlags, Erase, Released, Screen};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{count, first_param, single_intermediate, write_csi};
-use terminal_control_functions::dec::{self, CharacterProtection};
-use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey};
-use terminal_control_functions::{kitty, xterm};
+use terminal_specs::dec::{self, CharacterProtection};
+use terminal_specs::ecma48::{self, ControlSequence, CsiKey};
+use terminal_specs::{kitty, xterm};
 
 /// 消去の命令（と DECSCA）1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

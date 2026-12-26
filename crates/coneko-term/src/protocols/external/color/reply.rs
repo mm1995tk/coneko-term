@@ -2,9 +2,9 @@
 
 use super::{Rgb, Terminator, XtermTarget};
 use std::io::Write as _;
-use terminal_control_functions::kitty::colour::{KEY_SEPARATOR, KEY_VALUE_SEPARATOR, UNKNOWN_KEY};
-use terminal_control_functions::kitty::OperatingSystemCommand as KittyOsc;
-use terminal_control_functions::xterm::OperatingSystemCommand as XtermOsc;
+use terminal_specs::kitty::colour::{KEY_SEPARATOR, KEY_VALUE_SEPARATOR, UNKNOWN_KEY};
+use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::xterm::OperatingSystemCommand as XtermOsc;
 
 /// xterm の問い合わせ（OSC 4・10〜12）への返答 1 つを `out` の後ろに書く。
 ///

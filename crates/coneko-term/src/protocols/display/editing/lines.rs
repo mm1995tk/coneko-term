@@ -1,7 +1,7 @@
 //! 行送り（IND・NEL・RI と LF・VT・FF）・挿入と削除（ICH・DCH・IL・DL・DECIC・DECDC）・スクロール（SU・SD・SL・SR・
 //! DECSTBM と kitty の unscroll）・DECALN の命令の読み取りと書き出し、その実行。
 //!
-//! 読み取りは、構文だけで決まること（機能・数と範囲の省略値）を読む。値の定義は `terminal-control-functions` の
+//! 読み取りは、構文だけで決まること（機能・数と範囲の省略値）を読む。値の定義は `terminal-specs` の
 //! ECMA-48・DEC・kitty のものを使う。行送りの命令は、モードを参照せずに読む。
 //!
 //! 実行はどれも画面だけを書く。モードは値（LNM・DECOM が立っているか）で受け取る。行の移動とスクロール範囲の
@@ -13,8 +13,8 @@ use super::cursor::home_cursor;
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{count, first_param, param, single_intermediate, write_csi};
-use terminal_control_functions::ecma48::{self, ControlSequence, CsiKey, C0, C1};
-use terminal_control_functions::{dec, kitty};
+use terminal_specs::ecma48::{self, ControlSequence, CsiKey, C0, C1};
+use terminal_specs::{dec, kitty};
 
 /// 行送りの命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

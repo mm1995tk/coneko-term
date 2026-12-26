@@ -11,9 +11,9 @@ use super::{Modes, Output};
 use crate::terminal::screen::{self, CursorShape, Screen};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, single_intermediate, write_csi};
-use terminal_control_functions::dec::{self, EscFinal};
-use terminal_control_functions::ecma48::{ControlSequence, CsiKey, C0};
-use terminal_control_functions::xterm;
+use terminal_specs::dec::{self, EscFinal};
+use terminal_specs::ecma48::{ControlSequence, CsiKey, C0};
+use terminal_specs::xterm;
 
 /// カーソルの命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
