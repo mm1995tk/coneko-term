@@ -53,7 +53,7 @@ use terminal_specs::spec::kitty::file_transfer::{
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 use terminal_specs::WriteSequence;
 
-use crate::support::base64;
+use crate::support::{base64, decimal};
 use crate::terminal::file_transfer::FileTransfer;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
@@ -349,20 +349,11 @@ struct Fields<'a> {
     d: Option<&'a str>,
 }
 
-/// 10 進の整数（先頭の `-` は 1 つ。`+` は受けない）。
-fn int(s: &str) -> Option<i64> {
-    let digits = s.strip_prefix('-').unwrap_or(s);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    s.parse().ok()
-}
-
 /// 省かれたとき、または `-1`（指定なし）のとき `Some(None)`。読めなければ `None`。
 fn opt_int(s: Option<&str>) -> Option<Option<i64>> {
     match s {
         None => Some(None),
-        Some(s) => int(s).map(|n| (n != UNSPECIFIED).then_some(n)),
+        Some(s) => decimal::signed(s).map(|n| (n != UNSPECIFIED).then_some(n)),
     }
 }
 

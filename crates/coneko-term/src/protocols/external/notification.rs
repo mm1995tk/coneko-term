@@ -27,7 +27,7 @@ use terminal_specs::spec::kitty::notification::{
 };
 use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
 
-use crate::support::base64;
+use crate::support::{base64, decimal};
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// `p` の値（[`Chunk::payload_type`]）。
@@ -273,11 +273,8 @@ fn chunk(rest: &[u8]) -> Option<Chunk<'_>> {
             }
             MetadataKey::CloseReport => c.report_close = flag(v).or(c.report_close),
             MetadataKey::Timeout => {
-                if let Ok(w) = v.parse::<i32>() {
-                    if w >= MIN_TIMEOUT {
-                        c.timeout = Some(w);
-                    }
-                }
+                let timeout = decimal::signed(v).and_then(|w| i32::try_from(w).ok());
+                c.timeout = timeout.filter(|&w| w >= MIN_TIMEOUT).or(c.timeout);
             }
             MetadataKey::ApplicationName => c.app_name = Some(v),
             MetadataKey::Sound => c.sound = Some(v),
@@ -737,7 +734,7 @@ mod tests {
 
     #[test]
     fn values_out_of_range_are_skipped() {
-        let c = one_chunk(b"99;d=0:d=2:e=1:e=x:o=unfocused:o=bogus:u=1:u=3:u=02:c=1:c=9:w=5:w=-2:g=ok:g=:g=b\\d:a=focus,zzz;");
+        let c = one_chunk(b"99;d=0:d=2:e=1:e=x:o=unfocused:o=bogus:u=1:u=3:u=02:c=1:c=9:w=5:w=-2:w=+7:g=ok:g=:g=b\\d:a=focus,zzz;");
         assert!(!c.done);
         assert_eq!(c.base64, Some(true));
         assert_eq!(c.when, Some(When::Unfocused));

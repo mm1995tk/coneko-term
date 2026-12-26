@@ -1,9 +1,9 @@
 //! 色の OSC を設定・問い合わせ・リセットの要求に分ける。
 
 use super::{parse_spec, ColourTarget, Command, DynamicColour, Function, Rgb, Target};
+use crate::support::decimal;
 use terminal_specs::spec::kitty::colour::{
-    split_item, ColourKey, NamedColourKey, Operation, KEY_SEPARATOR, TRANSPARENT_BACKGROUND_COUNT,
-    TRANSPARENT_BACKGROUND_PREFIX,
+    split_item, ColourKey, NamedColourKey, Operation, KEY_SEPARATOR,
 };
 use terminal_specs::spec::xterm;
 
@@ -187,27 +187,13 @@ impl<'a> Iterator for Items<'a> {
     }
 }
 
-/// OSC 4・104 の色の番号。10 進の 0〜255 で、先頭の `+` を 1 つまで受ける（Rust の `str::parse::<u8>` と同じ）。
+/// OSC 4・104 の色の番号。10 進の 0〜255。
 fn parse_index(s: &[u8]) -> Option<u8> {
-    let digits = s.strip_prefix(b"+").unwrap_or(s);
-    if digits.is_empty() {
-        return None;
-    }
-    let mut n: u32 = 0;
-    for &b in digits {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        n = n * 10 + u32::from(b - b'0');
-        if n > u32::from(u8::MAX) {
-            return None;
-        }
-    }
-    Some(n as u8)
+    let index = decimal::unsigned(std::str::from_utf8(s).ok()?)?;
+    u8::try_from(index).ok()
 }
 
-/// OSC 21 のキーを読む。規格の定義（[`ColourKey::try_from`]）に無いものでも、
-/// `transparent_background_color+N` は今までどおり受ける。
+/// OSC 21 のキーを読む。
 fn control_target(key: &[u8]) -> Option<Target> {
     match ColourKey::try_from(key) {
         Ok(ColourKey::Named(named)) => match named {
@@ -221,16 +207,7 @@ fn control_target(key: &[u8]) -> Option<Target> {
         },
         Ok(ColourKey::Palette(i)) => Some(Target::Palette(i)),
         Ok(ColourKey::TransparentBackground(n)) => Some(Target::TransparentBackground(n)),
-        Err(key) => {
-            let n = key.strip_prefix(TRANSPARENT_BACKGROUND_PREFIX.as_bytes())?;
-            if !n.starts_with(b"+") {
-                return None;
-            }
-            let n = parse_index(n)?;
-            (1..=TRANSPARENT_BACKGROUND_COUNT)
-                .contains(&n)
-                .then_some(Target::TransparentBackground(n))
-        }
+        Err(_) => None,
     }
 }
 
@@ -284,7 +261,7 @@ mod tests {
         assert_eq!(requests(b"104;x"), empty);
         assert_eq!(requests(b"104;256"), empty);
         assert_eq!(
-            requests(b"104;1;+2;x;255"),
+            requests(b"104;1;+3;2;x;255"),
             vec![
                 reset(Target::Palette(1)),
                 reset(Target::Palette(2)),
@@ -310,14 +287,14 @@ mod tests {
         );
         // 読めない番号は組ごと飛ばし、読めない色は読み捨て、最後の余りは読み捨てる
         assert_eq!(
-            requests(b"4;x;?;256;?;3;nonsense;+4;?;5"),
+            requests(b"4;x;?;256;?;3;nonsense;4;?;5"),
             vec![xterm_query(ColourTarget::Palette(4))]
         );
         assert_eq!(
             requests(b"4;007;?"),
             vec![xterm_query(ColourTarget::Palette(7))]
         );
-        assert_eq!(requests(b"4;++1;?;-1;?;+;?"), vec![]);
+        assert_eq!(requests(b"4;+1;?;-1;?;+;?"), vec![]);
     }
 
     #[test]
@@ -382,10 +359,6 @@ mod tests {
                 b"transparent_background_color07",
                 Target::TransparentBackground(7),
             ),
-            (
-                b"transparent_background_color+3",
-                Target::TransparentBackground(3),
-            ),
         ] {
             let input = [b"21;".as_slice(), key].concat();
             assert_eq!(requests(&input), [reset(target)], "{key:?}");
@@ -402,8 +375,7 @@ mod tests {
             b"",
             b"transparent_background_color0",
             b"transparent_background_color8",
-            b"transparent_background_color+0",
-            b"transparent_background_color++1",
+            b"transparent_background_color+3",
             b"transparent_background_color",
             b"\xff",
         ] {

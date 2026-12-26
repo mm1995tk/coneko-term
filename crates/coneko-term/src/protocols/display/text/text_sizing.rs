@@ -17,6 +17,7 @@ use terminal_specs::spec::kitty::{
 };
 
 use super::print::put;
+use crate::support::decimal;
 use crate::terminal::last_char::LastChar;
 use crate::terminal::screen::{Align, Screen, SizedBlock};
 use crate::terminal::shell_input::ShellInput;
@@ -107,8 +108,7 @@ impl<'a> Command<'a> {
                 _ => None,
             };
             let Some(key) = key else { continue };
-            // 先頭の `+` と `0` を受ける
-            match Metadata::new(key, value.parse().ok()?)? {
+            match Metadata::new(key, decimal::unsigned(value)?)? {
                 Metadata::Scale(value) => s = value,
                 Metadata::Width(value) => w = value,
                 Metadata::Numerator(value) => n = value,
@@ -354,9 +354,8 @@ mod tests {
         assert_eq!(read(b"66;s=2:s=3;x").unwrap().scale, 3);
         // 空の対は読み飛ばす
         assert_eq!(read(b"66;:s=2::;x").unwrap().scale, 2);
-        // 先頭の `+` と先頭の `0` は今の読み方のまま受ける
-        assert_eq!(read(b"66;s=+2;x").unwrap().scale, 2);
         assert_eq!(read(b"66;s=007;x").unwrap().scale, 7);
+        assert_eq!(read(b"66;s=+2;x"), None);
     }
 
     #[test]

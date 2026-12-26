@@ -275,7 +275,7 @@ fn osc_104_with_unreadable_numbers_changes_nothing() {
 fn osc_104_resets_each_number() {
     let mut t = term();
     w(&mut t, "\x1b]4;1;#010203;2;#010203;3;#010203\x07");
-    w(&mut t, "\x1b]104;1;+2\x07");
+    w(&mut t, "\x1b]104;1;2\x07");
     assert_eq!(t.colors(), &defaults_with(|c| c.palette[3] = [1, 2, 3]));
 }
 
@@ -299,18 +299,17 @@ fn osc_110_to_112_reset_whatever_follows() {
 }
 
 #[test]
-fn numbers_may_have_a_plus_sign() {
+fn numbers_with_a_plus_sign_are_not_read() {
     let mut t = term();
     w(&mut t, "\x1b]4;+1;#010203;+1;?\x07");
-    assert_eq!(out(&mut t), "\x1b]4;1;rgb:0101/0202/0303\x07");
     w(
         &mut t,
-        "\x1b]21;transparent_background_color+2=#040506;transparent_background_color+2=?;+3=?\x07",
+        "\x1b]21;transparent_background_color+2=#040506;+3=?\x07",
     );
-    assert_eq!(t.colors().transparent[1], Some([4, 5, 6]));
+    assert_eq!(t.colors(), &Colors::from_theme(&Theme::default()));
     assert_eq!(
         out(&mut t),
-        "\x1b]21;transparent_background_color+2=rgb:04/05/06;unknown=KzM\x07"
+        "\x1b]21;unknown=dHJhbnNwYXJlbnRfYmFja2dyb3VuZF9jb2xvcisy;unknown=KzM\x07"
     );
 }
 

@@ -8,7 +8,7 @@
 //!
 //! 変更の前の読み方を保つ。OSC 5113（[`crate::protocols::external::file_transfer`]）とは読み方が違う。
 //!
-//! - `i`・`o`・`x`・`y`・`X`・`Y`: `str::parse::<i64>` と同じ（先頭の `+` か `-` を 1 つ、先頭の `0` を受ける）。
+//! - `i`・`o`・`x`・`y`・`X`・`Y`: 10 進の整数（先頭の `-` を 1 つ受ける。`+` は受けない）。
 //!   `i32` に収まらなければパケットを読まない。`i` は負でも読まない。
 //! - `m`: 字の並びがちょうど `1` のときだけ続きあり。ほかは全部続きなし。
 //! - `t`: ちょうど 1 字。0 字か 2 字以上ならパケットを読まない。知らない字もそのまま持つ。
@@ -24,6 +24,7 @@ use super::{
     DndOperation, DndOperations, DropRequestKind, EventType, OfferSwitch, RejectedRequest,
 };
 use crate::support::base64::{self, Base64Decoder, ByteSink, Padding};
+use crate::support::decimal;
 use crate::support::utf8::Utf8Check;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
@@ -142,7 +143,7 @@ impl Meta {
                 [b] => MetadataKey::try_from(*b).ok(),
                 _ => None,
             };
-            let int = || v.parse::<i64>().ok().and_then(|n| i32::try_from(n).ok());
+            let int = || decimal::signed(v).and_then(|n| i32::try_from(n).ok());
             match key {
                 Some(MetadataKey::EventType) => {
                     let mut cs = v.chars();
@@ -437,7 +438,6 @@ mod tests {
     #[test]
     fn numbers_are_read_like_str_parse() {
         // `+` と先頭の `0` を受ける
-        assert_eq!(meta(b"72;x=+5").x, Some(5));
         assert_eq!(meta(b"72;x=05").x, Some(5));
         assert_eq!(meta(b"72;y=-0").y, Some(0));
         // 読めない数・i32 に収まらない数・負の `i` は、パケットごと読まない
@@ -447,7 +447,7 @@ mod tests {
             b"72;x=2147483648",
             b"72;i=-1",
             b"72;o=1.5",
-            b"72;x=++1",
+            b"72;x=+5",
         ] {
             assert_eq!(packet_of(bad), None, "{bad:?}");
         }

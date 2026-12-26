@@ -117,8 +117,11 @@ fn more_other_than_exactly_one_ends_the_chunks() {
             mimes: vec!["c/d".into()]
         }]
     );
-    // `x=+5` は 5 として読む（ドロップの前の頼みなので、キーを付けて断る）
+    // `+` の付いた数は読まない
     t.write(b"\x1b]72;t=r:x=+5\x1b\\");
+    assert_eq!(t.take_output(), b"");
+    // ドロップの前の頼みなので、キーを付けて断る
+    t.write(b"\x1b]72;t=r:x=5\x1b\\");
     assert_eq!(t.take_output(), b"\x1b]72;t=R:x=5;EPERM\x1b\\");
 }
 
