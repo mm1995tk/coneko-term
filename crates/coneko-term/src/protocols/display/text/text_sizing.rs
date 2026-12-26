@@ -3,14 +3,14 @@
 //!
 //! キー・範囲・区切りの定義は `terminal-specs` の `kitty::text_sizing` のものを使う。
 //!
-//! 受信時はメタデータと字を読み、規格の範囲に収まるかを確かめる（[`Command::sized_text`]）。知っているキーの値が
-//! 範囲の外なら、列全体を捨てる（規格は決めていないので、描いてはいけないものを描くより捨てる）。知らないキーは
-//! 読み飛ばす。読んだ字は、ふつうの字として書くか、複数のセルにまたがる四角に分けるかを決め、四角の幅を字の幅
+//! 受信時はメタデータと字を読む（[`Command::sized_text`]）。規格の範囲の外の値は、規格が扱いを決めていないので、
+//! kitty に合わせて範囲に収める。知らないキーは読み飛ばす。読んだ字は、ふつうの字として書くか、複数のセルにまたがる四角に分けるかを決め、四角の幅を字の幅
 //! から決める（[`layout`]）。字はその場では書かず、まだ書いていない分（[`Rest`]）を返し、[`step`] が 1 つずつ書く。
 //! 復元時は [`write_sized_text`] がメタデータと字を書き出す。
 
 use terminal_specs::spec::kitty::text_sizing::{
-    self, is_valid_fraction, split_text, Metadata, MetadataKey, MAX_TEXT_BYTES,
+    self, is_valid_fraction, split_text, Metadata, MetadataKey, MAX_FRACTION, MAX_SCALE,
+    MAX_TEXT_BYTES, MAX_WIDTH, MIN_SCALE,
 };
 use terminal_specs::spec::kitty::{
     escape_code_safe, metadata_pairs, OperatingSystemCommand as KittyOsc,
@@ -86,7 +86,10 @@ impl<'a> Command<'a> {
     /// - メタデータか字が UTF-8 でない。
     /// - 字が空・[`MAX_TEXT_BYTES`] を超える・制御文字（C0・DEL・C1）を含む。
     /// - `=` の無い `キー=値` がある。
-    /// - 知っているキーの値が数でない・範囲の外。`d` が 0 でなく `n` 以下。
+    /// - 知っているキーの値が数でない。
+    ///
+    /// 範囲の外の数は、kitty に合わせて読む。`s`・`w`・`n`・`d` は範囲の端の値にし、`v` は上寄せ、`h` は右寄せにする。
+    /// `d` が `n` 以下なら、分数の倍率は無いものとする。
     pub fn sized_text(self) -> Option<SizedText<'a>> {
         let body = osc::split(self.data).1?;
         let (meta, text) = split_text(body)?;
@@ -108,7 +111,19 @@ impl<'a> Command<'a> {
                 _ => None,
             };
             let Some(key) = key else { continue };
-            match Metadata::new(key, decimal::unsigned(value)?)? {
+            let value = decimal::unsigned(value)?;
+            let value = match key {
+                MetadataKey::Scale => value.clamp(MIN_SCALE, MAX_SCALE),
+                MetadataKey::Width => value.min(MAX_WIDTH),
+                MetadataKey::Numerator | MetadataKey::Denominator => value.min(MAX_FRACTION),
+                MetadataKey::VerticalAlignment => {
+                    VerticalAlignment::try_from(value).unwrap_or(VerticalAlignment::Top) as u32
+                }
+                MetadataKey::HorizontalAlignment => HorizontalAlignment::try_from(value)
+                    .unwrap_or(HorizontalAlignment::Right)
+                    as u32,
+            };
+            match Metadata::new(key, value)? {
                 Metadata::Scale(value) => s = value,
                 Metadata::Width(value) => w = value,
                 Metadata::Numerator(value) => n = value,
@@ -117,11 +132,8 @@ impl<'a> Command<'a> {
                 Metadata::HorizontalAlignment(value) => h = value,
             }
         }
-        if !is_valid_fraction(n, d) {
-            return None;
-        }
         // 分母が 0 か分子が 0 なら、分数の大きさは無いのと同じ（字が見えなくなるのを避ける）
-        if d == 0 || n == 0 {
+        if d == 0 || n == 0 || !is_valid_fraction(n, d) {
             n = 0;
             d = 0;
         }
@@ -385,20 +397,29 @@ mod tests {
     }
 
     #[test]
+    fn values_out_of_range_are_brought_into_range() {
+        for (data, numbers, vertical, horizontal) in [
+            (&b"66;s=0;a"[..], (1, 0, 0, 0), V::Top, H::Left),
+            (b"66;s=8:w=8;a", (7, 7, 0, 0), V::Top, H::Left),
+            (b"66;s=256;a", (7, 0, 0, 0), V::Top, H::Left),
+            (b"66;n=1:d=16;a", (1, 0, 1, 15), V::Top, H::Left),
+            (b"66;n=2:d=2;a", (1, 0, 0, 0), V::Top, H::Left),
+            (b"66;n=16:d=20;a", (1, 0, 0, 0), V::Top, H::Left),
+            (b"66;v=3:h=3;a", (1, 0, 0, 0), V::Top, H::Right),
+        ] {
+            assert_eq!(
+                read(data),
+                sized(numbers, vertical, horizontal, "a"),
+                "{data:?}"
+            );
+        }
+    }
+
+    #[test]
     fn invalid_input_is_dropped() {
         for bad in [
-            &b"66;s=0;a"[..],
-            b"66;s=8;a",
-            b"66;w=8;a",
-            b"66;n=16:d=1;a",
-            b"66;d=16;a",
-            b"66;n=2:d=2;a",
-            b"66;n=3:d=2;a",
-            b"66;v=3;a",
-            b"66;h=3;a",
-            b"66;v=3:v=1;a",
-            b"66;s=x;a",
-            b"66;s=256;a",
+            &b"66;s=x;a"[..],
+            b"66;s=4294967296;a",
             b"66;s=-1;a",
             b"66;s;a",
             b"66;z;a",

@@ -43,7 +43,7 @@ On the alternate screen, which has no scrollback, it is the same as `CSI n T`. W
 
 The kitty text sizing protocol (OSC 66) is in place: `s`, `w`, `n`/`d` and `v`/`h` are read, and a character that spans several cells (`w * s` wide, `s` tall, growing right and down from the cursor) is kept in the screen model and drawn on the Canvas by its size and alignment. Overwriting or erasing any part of it removes the whole character, as the spec says.
 
-A value out of range, or text over 4096 bytes or with control characters, discards the whole sequence. When the number of columns changes, such characters go back to normal-sized text.
+A value out of range is brought into range, as kitty does. Text over 4096 bytes or with control characters discards the whole sequence. When the number of columns changes, such characters go back to normal-sized text.
 
 The cells exported to TypeScript are now 7 values each (`CELL_STRIDE`), and the new one marks these cells (`RowView.sized`). Not done: adding a combining character to a character that is already placed (it is dropped).
 
