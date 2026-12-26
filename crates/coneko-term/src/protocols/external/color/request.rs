@@ -16,7 +16,9 @@ impl<'a> Command<'a> {
             Function::Palette => State::Palette(Items::new(text)),
             Function::Dynamic(d) => State::Dynamic(Items::new(text), Some(d)),
             // 番号が無ければ（`104`・`104;`）、256 色すべて
-            Function::ResetPalette if text.is_empty() => State::One(Some(Request::ResetPalette)),
+            Function::ResetPalette if text.trim_ascii().is_empty() => {
+                State::One(Some(Request::ResetPalette))
+            }
             Function::ResetPalette => State::ResetPalette(Items::new(text)),
             // 後ろに何があっても戻す
             Function::ResetDynamic(d) => State::One(Some(Request::Reset { target: d.into() })),
@@ -147,6 +149,8 @@ impl<'a> Iterator for Requests<'a> {
                     }
                     Operation::SetDynamic => return Some(Request::Dynamic { target }),
                     Operation::Set(spec) => {
+                        // 不透明度は使わないので、`@` の後ろが数でなくても色を読む（kitty と同じ）
+                        let spec = spec.split(|&b| b == b'@').next()?;
                         if let Some(colour) = parse_spec(spec) {
                             return Some(Request::Set { target, colour });
                         }
@@ -187,9 +191,9 @@ impl<'a> Iterator for Items<'a> {
     }
 }
 
-/// OSC 4・104 の色の番号。10 進の 0〜255。
+/// OSC 4・104 の色の番号。10 進の 0〜255 で、前後に空白があってもよい（kitty と同じ）。
 fn parse_index(s: &[u8]) -> Option<u8> {
-    let index = decimal::unsigned(std::str::from_utf8(s).ok()?)?;
+    let index = decimal::unsigned(std::str::from_utf8(s).ok()?.trim_matches(' '))?;
     u8::try_from(index).ok()
 }
 
@@ -257,6 +261,7 @@ mod tests {
         // 104 は、番号が無ければ 256 色すべて
         assert_eq!(requests(b"104"), vec![Request::ResetPalette]);
         assert_eq!(requests(b"104;"), vec![Request::ResetPalette]);
+        assert_eq!(requests(b"104; "), vec![Request::ResetPalette]);
         assert_eq!(requests(b"104;;"), empty);
         assert_eq!(requests(b"104;x"), empty);
         assert_eq!(requests(b"104;256"), empty);
@@ -292,6 +297,10 @@ mod tests {
         );
         assert_eq!(
             requests(b"4;007;?"),
+            vec![xterm_query(ColourTarget::Palette(7))]
+        );
+        assert_eq!(
+            requests(b"4; 7 ;?"),
             vec![xterm_query(ColourTarget::Palette(7))]
         );
         assert_eq!(requests(b"4;+1;?;-1;?;+;?"), vec![]);
@@ -337,6 +346,14 @@ mod tests {
     );
         // 値は最初の `=` の後ろ全部
         assert_eq!(requests(b"21;cursor_text=a=b"), vec![]);
+        // `@` の後ろは読まない
+        for value in [&b"red@0.5"[..], b"red@", b"red@x"] {
+            assert_eq!(
+                requests(&[b"21;cursor=", value].concat()),
+                [set(Target::Cursor, [255, 0, 0])],
+                "{value:?}"
+            );
+        }
     }
 
     #[test]

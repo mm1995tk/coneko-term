@@ -13,11 +13,13 @@
 //! 呼ぶ側への公開のメソッド（[`crate::Terminal::colors`] など）は入出力の係（`crate::driver`）がする。
 //!
 //! - `request` は、OSC の中身を設定・問い合わせ・リセットの要求（`Request`）に分ける。
+//! - `oklch` は、`oklch(…)`・`lab(…)` の値を RGB にする計算。
 //! - `reply` は、問い合わせへの返答（`Reply`・`ControlAnswer`）の型と、仕様の書き方へ渡す値。
 //! - `spec` は、色の値の書き方（`rgb:`・`#`・`rgbi:`・名前と、`@` の不透明度）を読む（`parse_spec`）。
 //! - `stack` は、色の積み重ね（`CSI # P`・`CSI # Q`・`CSI # R`、OSC 30001・30101）の読み書きと実行。
 //! - `theme` は、呼ぶ側が与える既定の色（[`Theme`]）。
 
+mod oklch;
 mod reply;
 mod request;
 mod spec;

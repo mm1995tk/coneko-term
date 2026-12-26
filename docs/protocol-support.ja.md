@@ -57,7 +57,7 @@ DECSACE（`CSI Ps * x`）で範囲を選びます。`2` が矩形、`0`・`1` �
 
 kitty の color control（OSC 21）に対応しています。仕様のキー（`foreground`・`background`・`selection_background`・`selection_foreground`・`cursor`・`cursor_text`・`visual_bell`・`transparent_background_color1` から `7`・色の表の 0 から 255）すべてについて、読む（`key=?`）・書く（`key=色`）・動的にする（`key=`）・既定に戻す（キーだけ）ができ、答えは仕様の形です（`rgb:rr/gg/bb`。決まっていない色は空、知らないキーは `unknown=` と = なしの base64）。
 
-色の書き方は `rgb:`・`#`・`rgbi:`・名前で、`@` の後ろの不透明度は読んで捨て、名前は X11 の色の一部（red・green・blue など少数）だけ知っています。読めない値は捨てます。OSC 4・10・11・12 でも色を書けるようになり（戻すのは OSC 104・110・111・112）、OSC 21 と同じ色の表を使うので、どちらで書いてもどちらからも読めます。
+色の書き方は `rgb:`・`#`・`rgbi:`・名前（X11 の色の名前）で、`@` の後ろの不透明度は使いません。kitty が受ける、仕様より緩い書き方（前後の空白、`#` からの注釈、余分な値、`oklch()`・`lab()`）も受けます。読めない値は捨てます。OSC 4・10・11・12 でも色を書けるようになり（戻すのは OSC 104・110・111・112）、OSC 21 と同じ色の表を使うので、どちらで書いてもどちらからも読めます。
 
 描画は、変わった文字・背景・カーソルの色、カーソルの下の字の色、選択範囲の背景、色の表に効き、`Terminal` は `write` のたびに変化を確かめます。コアは `Terminal::colors` で渡します。描かないもの: `selection_foreground`・`visual_bell`・透明な背景色（持っていて読めます）。選択範囲の背景は、字が見えるように `theme.selectionBackground` と同じ透明度で描きます（OSC 21 で決めた色は `4d`）。
 
