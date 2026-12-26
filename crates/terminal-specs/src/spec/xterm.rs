@@ -642,6 +642,15 @@ pub struct MouseModifiers {
     pub control: bool,
 }
 
+impl MouseModifiers {
+    /// Cb の修飾キーのビット。
+    pub fn bits(self) -> u32 {
+        (u32::from(self.shift) * MOUSE_SHIFT)
+            | (u32::from(self.meta) * MOUSE_META)
+            | (u32::from(self.control) * MOUSE_CONTROL)
+    }
+}
+
 /// マウスの報告のうち、Cb の 1 つの数にまとめて書くもの。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MouseReport {
@@ -673,18 +682,72 @@ impl MouseReport {
                 MouseEncoding::Sgr | MouseEncoding::SgrPixels => 0,
             },
         };
-        let MouseModifiers {
-            shift,
-            meta,
-            control,
-        } = self.modifiers;
-        Some(
-            u32::from(self.button)
-                | action
-                | (u32::from(shift) * MOUSE_SHIFT)
-                | (u32::from(meta) * MOUSE_META)
-                | (u32::from(control) * MOUSE_CONTROL),
-        )
+        Some(u32::from(self.button) | action | self.modifiers.bits())
+    }
+}
+
+/// マウスの報告を、既定の書き方（`CSI M Cb Cx Cy`）で書くもの。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DefaultMouseReport {
+    code: u8,
+    x: u8,
+    y: u8,
+}
+
+impl DefaultMouseReport {
+    /// 位置（1 から数えたセル）`x`・`y` で起きた報告。
+    ///
+    /// 報告しない出来事（[`MouseReport::code`]）と、[`MOUSE_OFFSET`] を足すと 1 バイトに収まらない値があるときは `None`。
+    pub fn new(report: MouseReport, x: u64, y: u64) -> Option<Self> {
+        let code = report.code(MouseEncoding::Default)?;
+        let byte = |value: u64| {
+            value
+                .checked_add(MOUSE_OFFSET.into())
+                .and_then(|value| u8::try_from(value).ok())
+        };
+        Some(Self {
+            code: byte(code.into())?,
+            x: byte(x)?,
+            y: byte(y)?,
+        })
+    }
+}
+
+impl WriteSequence for DefaultMouseReport {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        write_csi(out, Report::Mouse.key(), []);
+        out.extend([self.code, self.x, self.y]);
+    }
+}
+
+/// マウスの報告を、SGR の書き方（`CSI < Pb ; Px ; Py M`、離したときは終わりが `m`）で書くもの。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SgrMouseReport {
+    report: Report,
+    code: u32,
+    x: u64,
+    y: u64,
+}
+
+impl SgrMouseReport {
+    /// 位置 `x`・`y`（[`MouseEncoding::Sgr`] では 1 から数えたセル、[`MouseEncoding::SgrPixels`] ではピクセル）で
+    /// 起きた報告。報告しない出来事（[`MouseReport::code`]）は `None`。
+    pub fn new(report: MouseReport, x: u64, y: u64) -> Option<Self> {
+        Some(Self {
+            code: report.code(MouseEncoding::Sgr)?,
+            report: match report.action {
+                MouseAction::Release => Report::SgrMouseRelease,
+                MouseAction::Press | MouseAction::Motion => Report::SgrMousePress,
+            },
+            x,
+            y,
+        })
+    }
+}
+
+impl WriteSequence for SgrMouseReport {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        write_csi(out, self.report.key(), [self.code.into(), self.x, self.y]);
     }
 }
 
@@ -1133,6 +1196,89 @@ mod tests {
             },
         };
         assert_eq!(report.code(Sgr), Some(128 + 32 + 16 + 8 + 4));
+    }
+
+    #[test]
+    fn mouse_reports_are_written() {
+        #[derive(Clone, Copy)]
+        enum Format {
+            Normal,
+            Sgr,
+        }
+        let r = |button, action, x, y| {
+            let report = MouseReport {
+                button,
+                action,
+                modifiers: MouseModifiers::default(),
+            };
+            (report, x, y)
+        };
+        let write = |format, (report, x, y)| {
+            crate::test_support::written(|out| match format {
+                Format::Normal => {
+                    if let Some(report) = DefaultMouseReport::new(report, x, y) {
+                        report.write(out);
+                    }
+                }
+                Format::Sgr => {
+                    if let Some(report) = SgrMouseReport::new(report, x, y) {
+                        report.write(out);
+                    }
+                }
+            })
+        };
+        use Format::{Normal, Sgr};
+        use MouseAction::{Motion, Press, Release};
+        use MouseButton::{Button1, Button2, Button3, Button8, Button9};
+        // 既定の書き方
+        assert_eq!(write(Normal, r(Button1, Press, 1, 1)), b"\x1b[M !!");
+        assert_eq!(write(Normal, r(Button3, Press, 10, 5)), b"\x1b[M\"*%");
+        assert_eq!(write(Normal, r(Button2, Release, 1, 1)), b"\x1b[M#!!");
+        // 離したときは下位の 2 ビットを 3 にし、128 は残す
+        assert_eq!(write(Normal, r(Button8, Release, 1, 1)), b"\x1b[M\xa3!!");
+        assert_eq!(write(Normal, r(Button9, Release, 1, 1)), b"\x1b[M\xa3!!");
+        assert_eq!(write(Normal, r(Button9, Press, 1, 1)), b"\x1b[M\xa1!!");
+        assert_eq!(
+            write(Normal, r(MouseButton::Release, Motion, 4, 2)),
+            b"\x1b[MC$\""
+        );
+        // 1 バイトに収まる最後の位置は 223。あふれる値も書かない
+        assert_eq!(
+            write(Normal, r(Button1, Press, 223, 223)),
+            b"\x1b[M \xff\xff"
+        );
+        assert_eq!(write(Normal, r(Button1, Press, 224, 1)), b"");
+        assert_eq!(write(Normal, r(Button1, Press, 1, 224)), b"");
+        assert_eq!(write(Normal, r(Button1, Press, u64::MAX - 31, 1)), b"");
+        assert_eq!(write(Normal, r(Button1, Press, u64::MAX, 1)), b"");
+        // SGR
+        assert_eq!(write(Sgr, r(Button1, Press, 5, 3)), b"\x1b[<0;5;3M");
+        assert_eq!(write(Sgr, r(Button3, Release, 5, 3)), b"\x1b[<2;5;3m");
+        assert_eq!(write(Sgr, r(Button9, Release, 1, 1)), b"\x1b[<129;1;1m");
+        assert_eq!(write(Sgr, r(Button1, Motion, 4, 2)), b"\x1b[<32;4;2M");
+        assert_eq!(
+            write(Sgr, r(MouseButton::Release, Motion, 4, 2)),
+            b"\x1b[<35;4;2M"
+        );
+        assert_eq!(
+            write(Sgr, r(Button1, Press, 0, u64::MAX)),
+            b"\x1b[<0;0;18446744073709551615M"
+        );
+        // 修飾キー
+        let mut m = r(Button8, Motion, 3, 2);
+        m.0.modifiers = MouseModifiers {
+            shift: true,
+            meta: true,
+            control: true,
+        };
+        assert_eq!(write(Sgr, m), b"\x1b[<188;3;2M");
+        assert_eq!(write(Normal, m), b"\x1b[M\xdc#\"");
+        m.0.modifiers = MouseModifiers {
+            shift: false,
+            meta: true,
+            control: false,
+        };
+        assert_eq!(write(Sgr, m), b"\x1b[<168;3;2M");
     }
 
     #[test]

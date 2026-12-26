@@ -22,7 +22,9 @@
 //! 仕様が数を決めず端末に任せているもの（キーボードのフラグの積み重ねの深さ、追加のカーソルの数、
 //! unscroll で戻せる行の最大）は値を持たない。
 
-use crate::spec::ecma48::CsiKey;
+use crate::spec::ecma48::{write_csi, CsiKey};
+use crate::spec::xterm::{self, MouseButton, MouseModifiers};
+use crate::support::WriteSequence;
 
 pub mod clipboard;
 pub mod colour;
@@ -155,6 +157,34 @@ number_enum! {
 /// ビット（32）も立てる。このビットが立っていれば、ほかのビットと位置は無視する。128 は xterm のボタン
 /// 8〜11 のビットと同じ値。
 pub const MOUSE_LEAVE: u32 = 128;
+
+/// マウスが窓から出たことの報告（`CSI < Pb ; Px ; Py M`）。
+///
+/// Pb には [`MOUSE_LEAVE`] と動きのビットを立てる。ボタン・修飾キー・位置は受け取る側が無視するので、何を書くかは
+/// 使う側が決める。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MouseLeaveReport {
+    /// Pb に書くボタン。
+    pub button: MouseButton,
+
+    /// Pb に書く修飾キー。
+    pub modifiers: MouseModifiers,
+
+    /// Px。
+    pub x: u64,
+
+    /// Py。
+    pub y: u64,
+}
+
+impl WriteSequence for MouseLeaveReport {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        let code =
+            MOUSE_LEAVE | xterm::MOUSE_MOTION | u32::from(self.button) | self.modifiers.bits();
+        let key = xterm::Report::SgrMousePress.key();
+        write_csi(out, key, [code.into(), self.x, self.y]);
+    }
+}
 
 number_enum! {
     /// DEC の私用のモード（`CSI ? Pm h` など）のうち、kitty が決めたもの。
@@ -313,5 +343,28 @@ mod tests {
     #[test]
     fn mouse_leave_bit() {
         assert_eq!(MOUSE_LEAVE, 128);
+        let leave = |button, modifiers, x, y| {
+            crate::test_support::written(|out| {
+                MouseLeaveReport {
+                    button,
+                    modifiers,
+                    x,
+                    y,
+                }
+                .write(out)
+            })
+        };
+        assert_eq!(
+            leave(MouseButton::Release, MouseModifiers::default(), 0, 0),
+            b"\x1b[<163;0;0M"
+        );
+        let shift = MouseModifiers {
+            shift: true,
+            ..MouseModifiers::default()
+        };
+        assert_eq!(
+            leave(MouseButton::Button1, shift, 12, 7),
+            b"\x1b[<164;12;7M"
+        );
     }
 }

@@ -8,9 +8,8 @@
 //! - 既定の書き方で 1 バイトに収まらない位置（列か行が 223 を超える）は送らない。
 //!
 //! どのイベントを報告するか、どの書き方を使うか、位置をセルとピクセルのどちらで書くか、どのボタンをどの番号で
-//! 送るかを決め（[`encode`]）、決まった報告 1 つをバイト列に書く（ボタンの番号・修飾キーと動きのビット・書き方。
-//! xterm の ctlseqs の「Mouse Tracking」と、kitty の窓から出た報告）。値の定義は `terminal-specs` の
-//! `xterm::MouseReport`・`xterm::Report`・`kitty::MOUSE_LEAVE` を使う。
+//! 送るかを決める（[`encode`]）。決まった報告 1 つをバイト列に書くのは `terminal-specs` の
+//! `xterm::DefaultMouseReport`・`xterm::SgrMouseReport`・`kitty::MouseLeaveReport`。
 //!
 //! 端末に渡すときの決め方もここに置く。同じ位置の動きを続けて送らないこと（`Reporter`）、窓から出たことを報告する
 //! モード、ホイールをマウスの報告にするか矢印キーにするか（`wheel_action`）と、ホイールを何回分か送るときに送るもの
@@ -26,14 +25,12 @@
 /// 報告の種類と書き方の値は、モード（[`crate::Modes`]）と共有するので `terminal-specs` に置く。
 pub use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
 
-use crate::vt::sequence::write_csi;
-use terminal_specs::spec::ecma48::{C0, C1};
-use terminal_specs::spec::kitty::MOUSE_LEAVE;
+use terminal_specs::spec::kitty::MouseLeaveReport;
 // 報告の Cb のボタンの番号。
 use terminal_specs::spec::xterm::MouseButton as Button;
 use terminal_specs::spec::xterm::{
-    MouseAction as Action, MouseModifiers as Modifiers, MouseReport, Report as Key, MOUSE_MOTION,
-    MOUSE_OFFSET,
+    DefaultMouseReport, MouseAction as Action, MouseModifiers as Modifiers, MouseReport,
+    SgrMouseReport,
 };
 use terminal_specs::WriteSequence;
 
@@ -207,11 +204,6 @@ fn encoded(
     event: &MouseEvent,
 ) -> Option<Encoded> {
     let e = restrict(protocol, *event)?;
-    // xterm.js が対応しない UTF-8（1005）と urxvt（1015）も、既定の書き方にする
-    let format = match encoding {
-        MouseEncoding::Sgr | MouseEncoding::SgrPixels => Format::Sgr,
-        _ => Format::Normal,
-    };
     // ピクセル単位の SGR だけがピクセル（0 から数える）を書く。ほかは 1 から数えたセル
     let (x, y) = if encoding == MouseEncoding::SgrPixels {
         (u64::from(e.x), u64::from(e.y))
@@ -228,125 +220,52 @@ fn encoded(
             MouseAction::Move => Action::Motion,
         }
     };
-    let report = Report {
-        event: MouseReport {
-            button: e.button.code(),
-            action,
-            modifiers: Modifiers {
-                shift: e.shift,
-                meta: e.alt,
-                control: e.ctrl,
-            },
+    let report = MouseReport {
+        button: e.button.code(),
+        action,
+        modifiers: Modifiers {
+            shift: e.shift,
+            meta: e.alt,
+            control: e.ctrl,
         },
-        x,
-        y,
     };
-    Encoded::report(format, &report)
-}
-
-/// 報告の書き方。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Format {
-    /// `CSI M Cb Cx Cy`。値に 32 を足して 1 バイトずつ書く。
-    Normal,
-    /// `CSI < Pb ; Px ; Py M`（離したときは終わりが `m`）。値を 10 進で書く。
-    Sgr,
-}
-
-/// 報告 1 つ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Report {
-    /// ボタン・出来事・修飾キー。
-    pub event: MouseReport,
-
-    /// 報告に書く横の位置（1 から数えたセル、またはピクセル）。
-    pub x: u64,
-
-    /// 報告に書く縦の位置（1 から数えたセル、またはピクセル）。
-    pub y: u64,
-}
-
-/// PTY へ送るマウスの報告 1 つ。書き方と値まで決めたもので、[`Encoded::write`] で書く（書くときに失敗しない）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Encoded {
-    /// 既定の書き方（`CSI M Cb Cx Cy`）。値は 32 を足した後の 1 バイト。
-    Normal {
-        /// Cb。
-        code: u8,
-        /// Cx。
-        x: u8,
-        /// Cy。
-        y: u8,
-    },
-    /// SGR（`CSI < Pb ; Px ; Py M`、離したときは終わりが `m`）。
-    Sgr {
-        /// 終わりの字で分けた報告の種類。
-        key: Key,
-        /// Pb。
-        code: u32,
-        /// Px。
-        x: u64,
-        /// Py。
-        y: u64,
-    },
-    /// マウスが窓から出たことの報告（kitty の拡張、`CSI < 163 ; 0 ; 0 M`）。
-    ///
-    /// ボタンを押していない動き（3 + 32）に、窓から出たビット（128）を足す。位置は仕様で無視されるので 0。
-    Leave,
-}
-
-impl Encoded {
-    /// 報告 1 つを書き方 `format` で表す。報告しない出来事と、既定の書き方で 1 バイトに収まらない値（足して 255 を
-    /// 超える）は `None`。
-    fn report(format: Format, report: &Report) -> Option<Encoded> {
-        match format {
-            Format::Sgr => {
-                let code = report.event.code(MouseEncoding::Sgr)?;
-                let key = match report.event.action {
-                    Action::Release => Key::SgrMouseRelease,
-                    Action::Press | Action::Motion => Key::SgrMousePress,
-                };
-                Some(Encoded::Sgr {
-                    key,
-                    code,
-                    x: report.x,
-                    y: report.y,
-                })
-            }
-            Format::Normal => {
-                let code = report.event.code(MouseEncoding::Default)?;
-                let byte = |v: u64| {
-                    v.checked_add(u64::from(MOUSE_OFFSET))
-                        .and_then(|v| u8::try_from(v).ok())
-                };
-                Some(Encoded::Normal {
-                    code: byte(u64::from(code))?,
-                    x: byte(report.x)?,
-                    y: byte(report.y)?,
-                })
-            }
+    match encoding {
+        MouseEncoding::Sgr | MouseEncoding::SgrPixels => {
+            SgrMouseReport::new(report, x, y).map(Encoded::Sgr)
+        }
+        // xterm.js が対応しない UTF-8（1005）と urxvt（1015）も、既定の書き方にする
+        MouseEncoding::Default | MouseEncoding::Utf8 | MouseEncoding::Urxvt => {
+            DefaultMouseReport::new(report, x, y).map(Encoded::Default)
         }
     }
 }
 
+/// PTY へ送るマウスの報告 1 つ。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Encoded {
+    /// 既定の書き方の報告。
+    Default(DefaultMouseReport),
+
+    /// SGR の書き方の報告。
+    Sgr(SgrMouseReport),
+
+    /// マウスが窓から出たことの報告（kitty の拡張）。
+    Leave,
+}
+
 impl WriteSequence for Encoded {
     fn write(&self, out: &mut impl Extend<u8>) {
-        match *self {
-            Encoded::Normal { code, x, y } => out.extend([
-                u8::from(C0::Esc),
-                C1::Csi.esc_final(),
-                Key::Mouse.key().final_byte,
-                code,
-                x,
-                y,
-            ]),
-            Encoded::Sgr { key, code, x, y } => {
-                write_csi(out, key.key(), [u64::from(code), x, y]);
+        match self {
+            Encoded::Default(report) => report.write(out),
+            Encoded::Sgr(report) => report.write(out),
+            // 受け取る側が無視する欄には、何も押していないことと 0 を書く
+            Encoded::Leave => MouseLeaveReport {
+                button: Button::Release,
+                modifiers: Modifiers::default(),
+                x: 0,
+                y: 0,
             }
-            Encoded::Leave => {
-                let code = MOUSE_LEAVE | MOUSE_MOTION | u32::from(Button::Release);
-                write_csi(out, Key::SgrMousePress.key(), [u64::from(code), 0, 0]);
-            }
+            .write(out),
         }
     }
 }
@@ -772,86 +691,5 @@ mod tests {
             enc(P::Vt200, E::Sgr, ev(Forward, Release, 0, 0)).unwrap(),
             "\x1b[<129;1;1m"
         );
-    }
-
-    #[test]
-    fn mouse_reports() {
-        use super::{Action, Button, Format, Modifiers, Report};
-        let r = |button, action, x, y| Report {
-            event: MouseReport {
-                button,
-                action,
-                modifiers: Modifiers::default(),
-            },
-            x,
-            y,
-        };
-        let write = |format, report: Report| {
-            let mut out = Vec::new();
-            if let Some(encoded) = super::Encoded::report(format, &report) {
-                encoded.write(&mut out);
-                assert!(!out.is_empty());
-            }
-            out
-        };
-        use Action::*;
-        use Button::{Button1, Button2, Button3, Button8, Button9};
-        use Format::*;
-        // 既定の書き方
-        assert_eq!(write(Normal, r(Button1, Press, 1, 1)), b"\x1b[M !!");
-        assert_eq!(write(Normal, r(Button3, Press, 10, 5)), b"\x1b[M\"*%");
-        assert_eq!(write(Normal, r(Button2, Release, 1, 1)), b"\x1b[M#!!");
-        // 離したときは下位の 2 ビットを 3 にし、128 は残す
-        assert_eq!(write(Normal, r(Button8, Release, 1, 1)), b"\x1b[M\xa3!!");
-        assert_eq!(write(Normal, r(Button9, Release, 1, 1)), b"\x1b[M\xa3!!");
-        assert_eq!(write(Normal, r(Button9, Press, 1, 1)), b"\x1b[M\xa1!!");
-        assert_eq!(
-            write(Normal, r(Button::Release, Motion, 4, 2)),
-            b"\x1b[MC$\""
-        );
-        // 1 バイトに収まる最後の位置は 223。あふれる値も書かない
-        assert_eq!(
-            write(Normal, r(Button1, Press, 223, 223)),
-            b"\x1b[M \xff\xff"
-        );
-        assert_eq!(write(Normal, r(Button1, Press, 224, 1)), b"");
-        assert_eq!(write(Normal, r(Button1, Press, 1, 224)), b"");
-        assert_eq!(write(Normal, r(Button1, Press, u64::MAX - 31, 1)), b"");
-        assert_eq!(write(Normal, r(Button1, Press, u64::MAX, 1)), b"");
-        // SGR
-        assert_eq!(write(Sgr, r(Button1, Press, 5, 3)), b"\x1b[<0;5;3M");
-        assert_eq!(write(Sgr, r(Button3, Release, 5, 3)), b"\x1b[<2;5;3m");
-        assert_eq!(write(Sgr, r(Button9, Release, 1, 1)), b"\x1b[<129;1;1m");
-        assert_eq!(write(Sgr, r(Button1, Motion, 4, 2)), b"\x1b[<32;4;2M");
-        assert_eq!(
-            write(Sgr, r(Button::Release, Motion, 4, 2)),
-            b"\x1b[<35;4;2M"
-        );
-        assert_eq!(
-            write(Sgr, r(Button1, Press, 0, u64::MAX)),
-            b"\x1b[<0;0;18446744073709551615M"
-        );
-        // 修飾キー
-        let mut m = r(Button8, Motion, 3, 2);
-        m.event.modifiers = Modifiers {
-            shift: true,
-            meta: true,
-            control: true,
-        };
-        assert_eq!(write(Sgr, m), b"\x1b[<188;3;2M");
-        assert_eq!(write(Normal, m), b"\x1b[M\xdc#\"");
-        m.event.modifiers = Modifiers {
-            shift: false,
-            meta: true,
-            control: false,
-        };
-        assert_eq!(write(Sgr, m), b"\x1b[<168;3;2M");
-    }
-
-    #[test]
-    fn mouse_leave_report() {
-        let mut out = Vec::new();
-        super::Encoded::Leave.write(&mut out);
-        assert_eq!(out, b"\x1b[<163;0;0M");
     }
 }
