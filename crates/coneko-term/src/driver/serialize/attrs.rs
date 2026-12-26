@@ -1,10 +1,10 @@
 //! 色と字の属性: ペン（SGR）の差分と、テーマから変わった色だけを書く。
 
 use super::Out;
-use crate::protocols::display::editing::erase;
-use crate::protocols::display::text::sgr::{self, Attribute};
-use crate::protocols::external::color::{self, ColourTarget, DynamicColour};
-use crate::protocols::external::color::{Colors, Theme};
+use crate::semantics::display::editing::erase;
+use crate::semantics::display::text::sgr::{self, Attribute};
+use crate::semantics::external::color::{self, ColourTarget, DynamicColour};
+use crate::semantics::external::color::{Colors, Theme};
 use crate::terminal::screen::{AttrFlags, Attrs, Color, UnderlineStyle};
 
 impl Out {

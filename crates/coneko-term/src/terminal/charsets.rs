@@ -1,7 +1,7 @@
 //! 文字集合の状態: G0〜G3 に指定した文字集合と、GL に呼び出している枠。それと、書く字の置き換え。
 //!
 //! 値の定義は `terminal-specs` のもの（ECMA-35 の枠、ISO/IEC 646 と DEC の文字集合、登録簿の終端バイト）を使う。命令の読み取りは
-//! プロトコル（`crate::protocols::display::text::charsets`）がする。置き換えは読み取り専用で、画面を用意せずに確かめられる。
+//! プロトコル（`crate::semantics::display::text::charsets`）がする。置き換えは読み取り専用で、画面を用意せずに確かめられる。
 
 use terminal_specs::registry;
 use terminal_specs::spec::dec;

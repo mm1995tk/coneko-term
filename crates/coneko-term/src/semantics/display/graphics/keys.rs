@@ -194,7 +194,7 @@ pub(super) fn signed(v: &[u8]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocols::display::graphics::protocol::{cmd, Request};
+    use crate::semantics::display::graphics::command::{cmd, Request};
     use terminal_specs::spec::kitty::graphics::DeleteTarget;
 
     #[test]

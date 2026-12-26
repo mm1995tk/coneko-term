@@ -7,8 +7,8 @@
 
 use super::outbox::{push_dnd_events, push_program_status, Outbox};
 use super::pending::Pending;
-use crate::protocols::display::graphics;
-use crate::protocols::external::{clipboard, dnd, notification};
+use crate::semantics::display::graphics;
+use crate::semantics::external::{clipboard, dnd, notification};
 use crate::support::work::WorkMeter;
 use crate::terminal;
 use crate::terminal::screen::Screen;

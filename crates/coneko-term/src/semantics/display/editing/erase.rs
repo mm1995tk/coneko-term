@@ -220,7 +220,7 @@ fn in_line(range: InLine) -> Option<Erase> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocols::display::editing::erase;
+    use crate::semantics::display::editing::erase;
     use crate::vt::parser::read_csi;
     use crate::vt::sequence::bytes;
 

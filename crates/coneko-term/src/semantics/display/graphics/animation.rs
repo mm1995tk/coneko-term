@@ -3,9 +3,9 @@
 //! コマを作る操作・表示時間・再生の状態と、コマを進めること（[`crate::terminal::images::Animation`]）は
 //! 端末の状態の画像の表が持つ。ここは、キーを読んで確かめ、画像の表に操作を足し、再生の状態を変える。
 
+use super::command::Exec;
+use super::command::{send, too_big, Fail, Target, EINVAL};
 use super::keys::{Keys, Numbered};
-use super::protocol::Exec;
-use super::protocol::{send, too_big, Fail, Target, EINVAL};
 use crate::terminal::images::{
     FrameBase, FrameOp, Image, PlayState, DEFAULT_GAP, MAX_FRAMES, MAX_OPS,
 };

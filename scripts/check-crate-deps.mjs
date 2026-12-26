@@ -31,7 +31,7 @@ const CORE = "crates/coneko-term";
 // - vt: 端末の線の上の形（VT の構文: パーサー・OSC と CSI の共通処理）。
 // - terminal: 端末の状態。子のモジュール（画面 terminal::screen など）は、それぞれ 1 つの状態と、その状態への純粋な操作を持つ。
 //   親（terminal.rs）は子を組み合わせた状態を持つ。
-// - protocols: プロトコルごとの部品（公開しない。使う側に見せる型は driver が選んで出す）。
+// - semantics: プロトコルごとの部品（公開しない。使う側に見せる型は driver が選んで出す）。
 // - driver: 入出力の係（バイト列を受け取って命令を振り分け、副作用を受け持つ）。公開の Terminal はここにある。
 // 本体の中のモジュールの規則。module は src の直下のモジュールの名前。
 // そのモジュール（src/<module>.rs と src/<module>/ の下）が `crate::` で使ってよいのは、mayUse に挙げた直下のモジュールだけにする
@@ -40,8 +40,8 @@ const CORE = "crates/coneko-term";
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルは、tests: true の規則のときだけ見る
 // （driver は何を使ってもよいので、テストも見ない）。
 // src の直下のモジュールは、どれもここに規則が要る。規則の無いモジュールは違反にする（src の直下に置けるのは、下の 5 つだけ）。
-// 依存の向きは support ← vt・terminal ← protocols ← driver。
-// protocols の中のプロトコルどうしは使い合わない（例外なし。同じ組の中でも）。terminal の子のモジュールどうしも使い合わない。
+// 依存の向きは support ← vt・terminal ← semantics ← driver。
+// semantics の中のプロトコルどうしは使い合わない（例外なし。同じ組の中でも）。terminal の子のモジュールどうしも使い合わない。
 const MODULE_RULES = [
   // 道具（base64・仕事量の数え方と計器）: 端末に限らず使えるもの。ほかのモジュールを使わない。外部規格の定義は使ってよい。
   // テストの中でも使わない（Terminal の振る舞いを確かめるテストは driver の側に置く）
@@ -55,14 +55,14 @@ const MODULE_RULES = [
   { module: "terminal", mayUse: ["support", "terminal"], allowed: "support・terminal だけ", tests: true },
   // プロトコル: 命令を読み書きし、端末の状態（terminal の子のモジュール）に当てて組み合わせ、自分の出力を返す。
   // 入出力の係（driver: Terminal・Event・出口・State）は使わない。
-  // crate::protocols は自分のプロトコルを指すときだけ使える（ほかのプロトコルを使わないことは、下の検査で見る）。
+  // crate::semantics は自分のプロトコルを指すときだけ使える（ほかのプロトコルを使わないことは、下の検査で見る）。
   // テストの中も見る。テストは自分の読み取りの関数（from_*）・書き出しの関数（write_*）・apply を直接呼び、
   // 命令をまとめる所（crate::driver::decode）などの入出力の係の中身も、根が公開する端末（crate::Terminal・crate::Event）も
   // 使わない（端末を書き込みから動かすテストは、結合テスト（tests/）か、公開しないものを使うなら driver の側に置く）
   {
-    module: "protocols",
-    mayUse: ["support", "vt", "terminal", "protocols"],
-    allowed: "support・vt・terminal・protocols だけ",
+    module: "semantics",
+    mayUse: ["support", "vt", "terminal", "semantics"],
+    allowed: "support・vt・terminal・semantics だけ",
     tests: true,
   },
   // 入出力の係: 機能を組み合わせ、副作用（出口への書き込み・Event への変換）を受け持つ。端末の状態の変え方は、下の
@@ -81,11 +81,11 @@ const TERMINAL_CHILD_RULE = {
 };
 
 // 入出力の係（driver）が、端末の状態（terminal::State の項目）に直に呼んでよい、状態を変える操作。
-// driver が端末の状態にしてよいことは、持つ・protocols に貸す・読むことと、アプリの操作で 1 つの状態だけを変えることだけ。
-// 2 つ以上の状態を組み合わせて変える処理と、命令の続き（次の書き込みに持ち越した残り）を進める処理は、protocols に置く。
+// driver が端末の状態にしてよいことは、持つ・semantics に貸す・読むことと、アプリの操作で 1 つの状態だけを変えることだけ。
+// 2 つ以上の状態を組み合わせて変える処理と、命令の続き（次の書き込みに持ち越した残り）を進める処理は、semantics に置く。
 // 組み合わせているかどうかは読み取れないので、直に呼んでよい操作を並べ、ほかを違反にする。足すときは、上の決まりに合うかを確かめる。
 const DRIVER_MAY_CHANGE = {
-  // 今の画面の分を protocols に貸す
+  // 今の画面の分を semantics に貸す
   keyboard_flags: ["get_mut"],
   pointer_shapes: ["get_mut"],
   // 大きさの変更（アプリの操作）と、使った仕事量の回収
@@ -98,10 +98,10 @@ const DRIVER_MAY_CHANGE = {
   program_status: ["drop_running", "drop_finished"],
 };
 
-// プロトコル（src/protocols/<組>/<名前>.rs と src/protocols/<組>/<名前>/ の下。組に入らないものは
-// src/protocols/<名前>.rs と src/protocols/<名前>/ の下）は、ほかのプロトコルを使わない。同じ組の中のプロトコルも使わない。
+// プロトコル（src/semantics/<組>/<名前>.rs と src/semantics/<組>/<名前>/ の下。組に入らないものは
+// src/semantics/<名前>.rs と src/semantics/<名前>/ の下）は、ほかのプロトコルを使わない。同じ組の中のプロトコルも使わない。
 // あるプロトコルの出力をほかのプロトコルの命令に変えるのは、入出力の係（driver）だけがする（Elm で親が子の Msg を包む形）。
-// `crate::protocols::<組>::<名前>` と、`super::` で src/protocols か組のフォルダーまで上がってほかのプロトコルを
+// `crate::semantics::<組>::<名前>` と、`super::` で src/semantics か組のフォルダーまで上がってほかのプロトコルを
 // 指す書き方を見る。そこまで上がって `{...}` でまとめる書き方も違反にする（どのプロトコルを使うかが読めないため）。
 // #[cfg(test)] の mod の中と、#[cfg(test)] の mod で読み込むファイルも見る（テストもほかのプロトコルを使わない）。
 // 例外は置かない。
@@ -301,17 +301,17 @@ function topModules(src) {
   return [...names].sort();
 }
 
-// src からの相対のパス（例: protocols/display/editing/cursor.rs）から、モジュールの深さ（4）を出す
+// src からの相対のパス（例: semantics/display/editing/cursor.rs）から、モジュールの深さ（4）を出す
 function moduleDepth(rel) {
   const parts = rel.replace(/\.rs$/, "").split("/");
   if (parts[parts.length - 1] === "mod") parts.pop();
   return parts.length;
 }
 
-// プロトコルの組（src/protocols/<組>.rs と src/protocols/<組>/ の下）。組のファイルは子の宣言と説明だけを持つ。
+// プロトコルの組（src/semantics/<組>.rs と src/semantics/<組>/ の下）。組のファイルは子の宣言と説明だけを持つ。
 const PROTOCOL_GROUPS = ["input", "display", "external"];
 
-// src/protocols からのモジュールのパス（例: ["input", "keyboard", "kitty"]）から、どのプロトコルかを出す
+// src/semantics からのモジュールのパス（例: ["input", "keyboard", "kitty"]）から、どのプロトコルかを出す
 // （例: "input/keyboard"。組に入らないプロトコルは "modes" のように名前だけ。組そのものは "input"）。
 // `{...}` でまとめた所に着いたときは、末尾が "{" になる
 function protocolOf(segments) {
@@ -335,7 +335,7 @@ function siblingUses(src, base, ownerOf) {
   const out = [];
   for (const file of rustFiles(path.join(src, base))) {
     const rel = slash(path.relative(src, file));
-    // src からのモジュールのパス（例: ["protocols", "input", "keyboard", "kitty"]）
+    // src からのモジュールのパス（例: ["semantics", "input", "keyboard", "kitty"]）
     const parts = rel.replace(/\.rs$/, "").split("/");
     if (parts[parts.length - 1] === "mod") parts.pop();
     const own = ownerOf(parts.slice(1));
@@ -414,7 +414,7 @@ export function checkModules(root) {
   for (const module of topModules(src)) {
     if (!ruled.has(module)) {
       errors.push(
-        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・terminal・protocols・driver だけ）`,
+        `${CORE}/src/${module}: src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・terminal・semantics・driver だけ）`,
       );
     }
   }
@@ -453,9 +453,9 @@ export function checkModules(root) {
   }
 
   // プロトコルどうし
-  for (const { file, code, index, own, target } of siblingUses(src, "protocols", protocolOf)) {
+  for (const { file, code, index, own, target } of siblingUses(src, "semantics", protocolOf)) {
     if (target.endsWith("{")) {
-      errors.push(`${where(file, code, index)}: protocols の {...} でまとめて使っている（どのプロトコルを使うかが読めない。プロトコルごとに書く）`);
+      errors.push(`${where(file, code, index)}: semantics の {...} でまとめて使っている（どのプロトコルを使うかが読めない。プロトコルごとに書く）`);
     } else if (target !== own) {
       errors.push(`${where(file, code, index)}: ほかのプロトコル（${target}）を使っている（${own} は自分の出力を返し、組み合わせは driver がする）`);
     }
@@ -485,7 +485,7 @@ export function checkModules(root) {
     } else if (target === "{") {
       errors.push(`${where(file, code, index)}: ${child.parent} の {...} でまとめて使っている（どの子を使うかが読めない）`);
     } else if (target !== own) {
-      errors.push(`${where(file, code, index)}: ${child.parent} のほかの子（${target}）を使っている（${child.parent} の子 ${own} は ${child.allowed}を使う。組み合わせは親か protocols がする）`);
+      errors.push(`${where(file, code, index)}: ${child.parent} のほかの子（${target}）を使っている（${child.parent} の子 ${own} は ${child.allowed}を使う。組み合わせは親か semantics がする）`);
     }
   }
 
@@ -494,7 +494,7 @@ export function checkModules(root) {
     if (method !== undefined && DRIVER_MAY_CHANGE[child]?.includes(method)) continue;
     const what = method === undefined ? `terminal.${child} に代入している` : `terminal.${child} の ${method} を直に呼んでいる`;
     errors.push(
-      `${where(file, code, index)}: ${what}（driver が端末の状態を変えてよいのは、アプリの操作で 1 つの状態だけを変えるとき。組み合わせと命令の続きは protocols に置く）`,
+      `${where(file, code, index)}: ${what}（driver が端末の状態を変えてよいのは、アプリの操作で 1 つの状態だけを変えるとき。組み合わせと命令の続きは semantics に置く）`,
     );
   }
 

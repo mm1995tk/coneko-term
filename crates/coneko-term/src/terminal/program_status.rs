@@ -2,7 +2,7 @@
 //! （[`ProgramStatus`]）、id ごとに 1 つの記録の入れ物（[`Records`]）と、記録を変えたら変化
 //! （[`ProgramStatusChange`]）を返すこと。
 //!
-//! 報告の読み取りと問い合わせへの返答は、プロトコル（`crate::protocols::external::program_status`）がする。
+//! 報告の読み取りと問い合わせへの返答は、プロトコル（`crate::semantics::external::program_status`）がする。
 //! 記録の寿命（RIS・新しいシェルのプロンプト・フォーカス）の決め事は、そちらの説明にある。
 
 use terminal_specs::spec::rex;

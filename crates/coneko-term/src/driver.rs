@@ -20,7 +20,7 @@
 //!
 //! # 画像（kitty graphics）
 //!
-//! APC で送られた画像は [`crate::protocols::display::graphics`] が受け取って持つ。返事は同じ出口に入る。
+//! APC で送られた画像は [`crate::semantics::display::graphics`] が受け取って持つ。返事は同じ出口に入る。
 //!
 //! # モード
 //!
@@ -43,10 +43,10 @@
 //!
 //! # 作り
 //!
-//! 端末は、端末の状態（[`crate::terminal`]。画面 [`crate::screen`] と各機能の状態。純粋な計算だけ）と、`src/protocols/` の下の 3 つの組に並ぶ機能（入力を PTY へ送るバイト列に
-//! する [`crate::protocols::input`]、画面を書き換える [`crate::protocols::display`]、外とやり取りする
-//! [`crate::protocols::external`]）と組に入らないモード（[`crate::protocols::modes`]）と端末そのものへの命令
-//! （[`crate::protocols::device`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書きと実行を持ち、実行は
+//! 端末は、端末の状態（[`crate::terminal`]。画面 [`crate::screen`] と各機能の状態。純粋な計算だけ）と、`src/semantics/` の下の 3 つの組に並ぶ機能（入力を PTY へ送るバイト列に
+//! する [`crate::semantics::input`]、画面を書き換える [`crate::semantics::display`]、外とやり取りする
+//! [`crate::semantics::external`]）と組に入らないモード（[`crate::semantics::modes`]）と端末そのものへの命令
+//! （[`crate::semantics::device`]）を組み合わせ、副作用を受け持つ。機能は命令の型と読み書きと実行を持ち、実行は
 //! 命令を端末の状態の子に当てて（いくつかに触れるときは組み合わせて）、結果（PTY へ返す返答、ホストへ知らせるもの、
 //! 持ち越して書く字）を値で返す。それを出口に入れ、[`Event`] にし、ある機能の出力をほかの機能の呼び出しに変えるのは
 //! 入出力の係（ここ）がする。依存の向きは `support` ← `vt`・端末の状態 ← 機能 ← 入出力の係。このモジュールは公開しない（公開するのは [`Terminal`]・[`Event`]・[`Modes`]・[`UnhandledReply`] で、
@@ -69,7 +69,7 @@
 //!     仕事量を足し、OSC なら呼ぶ側への転送を確かめ、自動の返事は返答の残り枠を通す。
 //!   - `state.rs`: 入出力の係の状態（`State`）の定義・初期化・リセット（RIS）。端末の状態（`crate::terminal::State`）を
 //!     1 つの項目に持ち、その横に入出力の項目と、プロトコルのやり取りの途中を持つ（マウスの報告の記録だけは
-//!     [`Terminal`] が持つ）。端末そのものへの命令（BEL・RIS・DECSTR）の型と読み取りは `crate::protocols::device` にある。
+//!     [`Terminal`] が持つ）。端末そのものへの命令（BEL・RIS・DECSTR）の型と読み取りは `crate::semantics::device` にある。
 //!   - `outbox.rs`: PTY への返事とイベントの出口、返事の予算、出口と仕事量をいっしょに借りる `Sink`、機能の出力を
 //!     イベントにして出口に入れること。`pending.rs`: 書きかけ（REP・OSC 66 の字、行送り、捨てる scrollback の片付け、OSC 5522 の書き込みの組み立て）の持ち越し。
 //! - 入出力の係の中だけの機能:
@@ -91,9 +91,9 @@ pub use crate::terminal::modes::Modes;
 pub use input::UnhandledReply;
 
 // 使う側に見せるプロトコルのモジュール。`Terminal` の引数・戻り値と `Event` に出る型を持つ（crate の根が公開する）。
-pub use crate::protocols::display::graphics;
-pub use crate::protocols::external::{clipboard, color, dnd, file_transfer, notification};
-pub use crate::protocols::input::{keyboard, mouse};
+pub use crate::semantics::display::graphics;
+pub use crate::semantics::external::{clipboard, color, dnd, file_transfer, notification};
+pub use crate::semantics::input::{keyboard, mouse};
 
 /// プログラムの状態の報告（OSC 7501）の型。記録の読み出しは [`Terminal::program_status`]、記録の変化は
 /// [`Event::ProgramStatus`] で知らせる。
@@ -105,21 +105,21 @@ pub mod shell {
     };
 }
 
-use crate::protocols::display::graphics::{Image, PlacedImage};
-use crate::protocols::external::clipboard::{
+use crate::semantics::display::graphics::{Image, PlacedImage};
+use crate::semantics::external::clipboard::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
     ClipboardWriteError,
 };
-use crate::protocols::external::color::{ColorChanges, Colors, Theme};
-use crate::protocols::external::dnd::{
+use crate::semantics::external::color::{ColorChanges, Colors, Theme};
+use crate::semantics::external::dnd::{
     DndError, DndEvent, DndLocation, DndOperation, DndOperations, DropForm, DropRequest,
 };
-use crate::protocols::external::file_transfer::{
+use crate::semantics::external::file_transfer::{
     FileTransferError, FileTransferEvent, FileTransferListing,
 };
-use crate::protocols::external::notification::{Notification, NotificationSupport};
-use crate::protocols::input::keyboard::{KeyEncoding, KeyEvent};
-use crate::protocols::input::mouse::{MouseButton, MouseEvent, MouseProtocol, WheelAction};
+use crate::semantics::external::notification::{Notification, NotificationSupport};
+use crate::semantics::input::keyboard::{KeyEncoding, KeyEvent};
+use crate::semantics::input::mouse::{MouseButton, MouseEvent, MouseProtocol, WheelAction};
 use crate::terminal::program_status::{ProgramStatus, ProgramStatusChange};
 use crate::terminal::screen::Screen;
 use decode::Decoder;
@@ -196,7 +196,7 @@ pub struct Terminal {
     decoder: Decoder,
     state: State,
     /// マウスの報告の記録（直前に報告した動き）。同じ位置の動きを続けて報告しないために覚える。
-    mouse_reporter: crate::protocols::input::mouse::Reporter,
+    mouse_reporter: crate::semantics::input::mouse::Reporter,
 }
 
 impl Terminal {
@@ -404,7 +404,7 @@ impl Terminal {
     }
 }
 
-// ---- 色（[`crate::protocols::external::color`]）----
+// ---- 色（[`crate::semantics::external::color`]）----
 
 impl Terminal {
     /// いまの色（プログラムが OSC 4・10・11・12・21 で変えたものを含む）。描画はこれを使う。
@@ -430,7 +430,7 @@ impl Terminal {
     }
 }
 
-// ---- プログラムの状態（[`crate::protocols::external::program_status`] の OSC 7501）----
+// ---- プログラムの状態（[`crate::semantics::external::program_status`] の OSC 7501）----
 
 impl Terminal {
     /// いま持っているプログラムの状態の記録（OSC 7501）。更新が古い順で、id は根の記録が空。
@@ -452,7 +452,7 @@ impl Terminal {
     }
 }
 
-// ---- キー・マウス・ホイール・貼り付け（[`crate::protocols::input::keyboard`]・[`crate::protocols::input::mouse`]・[`crate::protocols::input::paste`]） ----
+// ---- キー・マウス・ホイール・貼り付け（[`crate::semantics::input::keyboard`]・[`crate::semantics::input::mouse`]・[`crate::semantics::input::paste`]） ----
 
 impl Terminal {
     /// キー入力を、いまの DECCKM と、いまの画面（主画面・代替画面）の kitty のフラグに応じた形で `out` の後ろに書く。
@@ -529,7 +529,7 @@ impl Terminal {
     }
 }
 
-// ---- クリップボードの頼みへの答え（[`crate::protocols::external::clipboard`]） ----
+// ---- クリップボードの頼みへの答え（[`crate::semantics::external::clipboard`]） ----
 
 impl Terminal {
     /// クリップボードへの書き込み（[`Event::ClipboardWrite`]）に答える。成功なら `Ok(())`
@@ -564,7 +564,7 @@ impl Terminal {
     }
 }
 
-// ---- OS のドラッグとドロップの状況を渡す（[`crate::protocols::external::dnd`]） ----
+// ---- OS のドラッグとドロップの状況を渡す（[`crate::semantics::external::dnd`]） ----
 
 impl Terminal {
     /// プログラムがドロップを受け付けると言っているか（`t=a` のあと、`t=A` の前）。
@@ -730,7 +730,7 @@ impl Terminal {
     }
 }
 
-// ---- ファイル転送の命令への答え（[`crate::protocols::external::file_transfer`]） ----
+// ---- ファイル転送の命令への答え（[`crate::semantics::external::file_transfer`]） ----
 
 impl Terminal {
     /// ファイル転送のセッションの始まり（[`FileTransferEvent::Send`]・[`FileTransferEvent::Receive`]）を
@@ -829,7 +829,7 @@ impl Terminal {
     }
 }
 
-// ---- ポインターの形と通知への答え（[`crate::protocols::external::window`]・[`crate::protocols::external::notification`]） ----
+// ---- ポインターの形と通知への答え（[`crate::semantics::external::window`]・[`crate::semantics::external::notification`]） ----
 
 impl Terminal {
     /// OSC 22 で決まった、いまのポインターの形（CSS の `cursor` の値）。今の画面のもので、
@@ -870,7 +870,7 @@ impl Terminal {
     }
 }
 
-// ---- 画像（[`crate::protocols::display::graphics`]） ----
+// ---- 画像（[`crate::semantics::display::graphics`]） ----
 
 impl Terminal {
     /// 受け取った画像を ID で引く（kitty graphics の `i=`）。
@@ -895,12 +895,12 @@ impl Terminal {
 
     /// 画像 `id` のいまのコマの表示時間が過ぎたと知らせ、次のコマへ進める。進んだら `true`。
     /// 止まっているとき、画像が無いとき、最後のコマで次を待つときは `false`。
-    /// 時計は持たないので、いつ呼ぶかは呼ぶ側が決める（表示時間は [`crate::protocols::display::graphics::Animation::gaps`]）。
+    /// 時計は持たないので、いつ呼ぶかは呼ぶ側が決める（表示時間は [`crate::semantics::display::graphics::Animation::gaps`]）。
     pub fn animation_step(&mut self, id: u32) -> bool {
         self.input(Input::AnimationStep(id)).stepped()
     }
 
-    /// 画像の合計の大きさの上限（バイト）。既定は [`crate::protocols::display::graphics::DEFAULT_QUOTA`]。
+    /// 画像の合計の大きさの上限（バイト）。既定は [`crate::semantics::display::graphics::DEFAULT_QUOTA`]。
     pub fn image_quota(&self) -> usize {
         self.state.terminal.images.quota()
     }
@@ -931,7 +931,7 @@ impl Terminal {
     }
 
     /// セルの大きさを教える。`c`・`r` が無い画像の配置の大きさを決めるのに使う。0 は無視する。
-    /// 既定は [`crate::protocols::display::graphics::DEFAULT_CELL_SIZE`]。
+    /// 既定は [`crate::semantics::display::graphics::DEFAULT_CELL_SIZE`]。
     pub fn set_cell_size(&mut self, width: u32, height: u32) {
         self.input(Input::CellSize { width, height });
     }

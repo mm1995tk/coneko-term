@@ -2,9 +2,9 @@
 //! 画面に置いた配置を読む所（[`placements`]）もここに置く。
 
 use super::animation::reference_error;
+use super::command::Exec;
+use super::command::{send, Fail, Target, EINVAL};
 use super::keys::{Keys, Numbered};
-use super::protocol::Exec;
-use super::protocol::{send, Fail, Target, EINVAL};
 use super::{placeholder, PlacedImage};
 use crate::terminal::images::{Image, Images, VirtualPlacement};
 use crate::terminal::screen::{

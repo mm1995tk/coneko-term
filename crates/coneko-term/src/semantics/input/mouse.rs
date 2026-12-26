@@ -19,7 +19,7 @@
 //! [`Terminal::report_mouse_leave`](crate::Terminal::report_mouse_leave)・
 //! [`Terminal::report_wheel`](crate::Terminal::report_wheel) が出口に入れる。
 //!
-//! キー入力（`crate::protocols::input::keyboard`）は使わない。代替画面のホイールは、送る矢印キーの向きと数
+//! キー入力（`crate::semantics::input::keyboard`）は使わない。代替画面のホイールは、送る矢印キーの向きと数
 //! （`AltScroll`）だけを返し、キーのバイト列にするのは入出力の係（`crate::driver`）がする。
 
 /// 報告の種類と書き方の値は、モード（[`crate::Modes`]）と共有するので `terminal-specs` に置く。

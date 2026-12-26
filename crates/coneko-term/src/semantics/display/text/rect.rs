@@ -189,8 +189,8 @@ fn toggle_underline(attrs: &mut Attrs, style: UnderlineStyle) {
 
 #[cfg(test)]
 mod tests {
-    use crate::protocols::display::text::rect;
-    use crate::protocols::display::text::sgr::Attribute;
+    use crate::semantics::display::text::rect;
+    use crate::semantics::display::text::sgr::Attribute;
     use crate::terminal::screen::Extent;
     use crate::vt::parser::read_csi;
     use terminal_specs::spec::dec::RectangularArea;

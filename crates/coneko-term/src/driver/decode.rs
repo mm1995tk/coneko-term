@@ -26,18 +26,18 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、振り分けの `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
-use crate::protocols::device;
-use crate::protocols::display::editing::{cursor, erase, lines, tab};
-use crate::protocols::display::graphics::protocol as graphics;
-use crate::protocols::display::multi_cursor;
-use crate::protocols::display::prompt;
-use crate::protocols::display::text::{charsets, print, rect, sgr, text_sizing};
-use crate::protocols::external::color;
-use crate::protocols::external::notification;
-use crate::protocols::external::window::{pointer_shape, title};
-use crate::protocols::external::{program_status, report};
-use crate::protocols::input::keyboard;
-use crate::protocols::modes;
+use crate::semantics::device;
+use crate::semantics::display::editing::{cursor, erase, lines, tab};
+use crate::semantics::display::graphics::command as graphics;
+use crate::semantics::display::multi_cursor;
+use crate::semantics::display::prompt;
+use crate::semantics::display::text::{charsets, print, rect, sgr, text_sizing};
+use crate::semantics::external::color;
+use crate::semantics::external::notification;
+use crate::semantics::external::window::{pointer_shape, title};
+use crate::semantics::external::{program_status, report};
+use crate::semantics::input::keyboard;
+use crate::semantics::modes;
 use crate::vt::osc::Terminator;
 use crate::vt::parser::{Params, Parser, Perform};
 use crate::{clipboard, dnd, file_transfer};
@@ -469,8 +469,8 @@ mod tests {
     //! - どの機能のものでもない制御と、型の無いシーケンス（[`Raw`]）の扱い。
 
     use super::*;
-    use crate::protocols::display::text::charsets::{Designation, GraphicSet, LockingShift};
-    use crate::protocols::modes::{Keypad, Kind, Selection};
+    use crate::semantics::display::text::charsets::{Designation, GraphicSet, LockingShift};
+    use crate::semantics::modes::{Keypad, Kind, Selection};
     use terminal_specs::spec::dec::{self, EscFinal};
     use terminal_specs::spec::ecma35::Designator94;
     use terminal_specs::spec::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
@@ -1420,10 +1420,10 @@ mod tests {
         //! 動きは変えない。
 
         use crate::driver::decode::{Command, Decoder, Handler};
-        use crate::protocols::display::graphics::protocol::Request;
-        use crate::protocols::display::text::rect;
-        use crate::protocols::external::window::pointer_shape;
-        use crate::protocols::modes;
+        use crate::semantics::display::graphics::command::Request;
+        use crate::semantics::display::text::rect;
+        use crate::semantics::external::window::pointer_shape;
+        use crate::semantics::modes;
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
         use terminal_specs::spec::kitty::graphics::DisplayKey;

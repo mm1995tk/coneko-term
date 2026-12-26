@@ -53,27 +53,27 @@ use super::{Event, Terminal};
 use terminal_specs::spec::xterm::FocusReport;
 use terminal_specs::WriteSequence;
 
-use crate::protocols::device;
-use crate::protocols::display::editing;
-use crate::protocols::display::graphics::{self, protocol as graphics_protocol};
-use crate::protocols::display::multi_cursor;
-use crate::protocols::display::prompt::{self, Command as Prompt, PromptMark};
-use crate::protocols::display::text::text_sizing;
-use crate::protocols::display::text::{charsets, print, rect, sgr};
-use crate::protocols::external::clipboard::{self, Clipboard};
-use crate::protocols::external::color::{self, stack::Syntax};
-use crate::protocols::external::dnd::{self, Dnd};
-use crate::protocols::external::file_transfer;
-use crate::protocols::external::notification::{self, Notifications};
-use crate::protocols::external::program_status::{self, Output as ProgramStatusOutput};
-use crate::protocols::external::report;
-use crate::protocols::external::window::{pointer_shape, title};
-use crate::protocols::input::keyboard::{
+use crate::semantics::device;
+use crate::semantics::display::editing;
+use crate::semantics::display::graphics::{self, command};
+use crate::semantics::display::multi_cursor;
+use crate::semantics::display::prompt::{self, Command as Prompt, PromptMark};
+use crate::semantics::display::text::text_sizing;
+use crate::semantics::display::text::{charsets, print, rect, sgr};
+use crate::semantics::external::clipboard::{self, Clipboard};
+use crate::semantics::external::color::{self, stack::Syntax};
+use crate::semantics::external::dnd::{self, Dnd};
+use crate::semantics::external::file_transfer;
+use crate::semantics::external::notification::{self, Notifications};
+use crate::semantics::external::program_status::{self, Output as ProgramStatusOutput};
+use crate::semantics::external::report;
+use crate::semantics::external::window::{pointer_shape, title};
+use crate::semantics::input::keyboard::{
     self, write_legacy, Key, KeyEncoding, KeyEvent, LegacyOptions,
 };
-use crate::protocols::input::mouse::{self, AltScroll, ScrollDir, WheelAction};
-use crate::protocols::input::paste;
-use crate::protocols::modes;
+use crate::semantics::input::mouse::{self, AltScroll, ScrollDir, WheelAction};
+use crate::semantics::input::paste;
+use crate::semantics::modes;
 use crate::support::work;
 use crate::terminal;
 use crate::terminal::drag_and_drop::DragAndDrop;
@@ -352,7 +352,7 @@ impl State {
 
     /// kitty graphics の命令（APC `G`）。画像の側に実行させ、仕事量を計器に足し、返事を出口に入れ、
     /// 残った行送りを持ち越す。
-    fn graphics_command(&mut self, command: graphics_protocol::Command<'_>) {
+    fn graphics_command(&mut self, command: command::Command<'_>) {
         let graphics::Output { reply, feed, work } = graphics::apply(
             &mut self.terminal.images,
             &mut self.graphics_upload,
@@ -716,7 +716,7 @@ fn write_alt_scroll(
 mod tests {
     //! kitty のキーボードのフラグの命令（積む・降ろす・置き換え・問い合わせ・画面ごとの持ち方・RIS）を、
     //! 端末への書き込みから通すテスト。1 つの命令の読み方と、積める数の上限は
-    //! `crate::protocols::input::keyboard::flags` のテストにある。
+    //! `crate::semantics::input::keyboard::flags` のテストにある。
 
     use crate::driver::*;
 

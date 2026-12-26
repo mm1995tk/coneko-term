@@ -8,7 +8,7 @@ use super::cells::{
     starts_wide, widens,
 };
 use super::{Out, Target};
-use crate::protocols::display::editing::{erase, lines};
+use crate::semantics::display::editing::{erase, lines};
 use crate::terminal::screen::{Attrs, Cell, Color, Content, Line};
 
 impl Out {

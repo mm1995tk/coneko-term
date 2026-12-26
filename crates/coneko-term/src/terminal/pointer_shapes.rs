@@ -1,6 +1,6 @@
 //! kitty の mouse pointer shapes（OSC 22）の、画面 1 つの形の積み重ね（[`PointerShapeStack`]）。主画面と代替画面で
 //! 別々に持つのは、組み合わせた端末の状態（`crate::terminal::State`）。命令の読み取りと実行、問い合わせへの答えは
-//! プロトコル（`crate::protocols::external::window::pointer_shape`）。
+//! プロトコル（`crate::semantics::external::window::pointer_shape`）。
 
 use terminal_specs::spec::kitty::pointer_shape::{Shape, MIN_STACK_DEPTH};
 

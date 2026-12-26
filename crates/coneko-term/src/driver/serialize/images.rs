@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{Out, Target};
-use crate::protocols::display::graphics::{restore, virtual_name};
-use crate::protocols::display::graphics::{Image, ImageFormat};
+use crate::semantics::display::graphics::{restore, virtual_name};
+use crate::semantics::display::graphics::{Image, ImageFormat};
 use crate::terminal::images::{Images, VirtualPlacement};
 use crate::terminal::screen::{
     AutoSide, Buffer, Line, PerScreen, Placement, PlacementName, Screen,
@@ -309,7 +309,7 @@ mod tests {
 
         assert!(t.placements().iter().any(|p| p.row < 0));
         let auto = t.image_by_number(3).unwrap().id;
-        assert!(auto >= crate::protocols::display::graphics::AUTO_ID_BASE);
+        assert!(auto >= crate::semantics::display::graphics::AUTO_ID_BASE);
 
         let mut b = replay(&t, 100);
         assert_eq!(b.images().count(), 2);

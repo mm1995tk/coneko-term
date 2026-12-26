@@ -1,4 +1,4 @@
-//! 直前に書いた字（[`LastChar`]）。REP（`crate::protocols::display::text::print`）が繰り返す。
+//! 直前に書いた字（[`LastChar`]）。REP（`crate::semantics::display::text::print`）が繰り返す。
 
 use unicode_width::UnicodeWidthChar;
 

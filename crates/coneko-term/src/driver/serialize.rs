@@ -47,7 +47,7 @@
 //!   （とその配置）は書かない。
 //! - ID と番号は保つ（書き戻したあとに、シェルの側のプログラムが同じ ID・番号で置き直したり
 //!   消したりできるように）。`I=` で送った画像の ID はターミナルが決めた ID なので、`i=` と `I=` を
-//!   両方付けて送る（[`crate::protocols::display::graphics`] はこの組み合わせを、ID がターミナルの決める範囲のときだけ
+//!   両方付けて送る（[`crate::semantics::display::graphics`] はこの組み合わせを、ID がターミナルの決める範囲のときだけ
 //!   受け入れる）。ID が 0 の画像は名指しできないので送らない。
 //! - 配置は、その配置を持つ行を書いたあとに置く（折り返しでつながる行は、つながりを書き終えてから、
 //!   カーソルを上に戻して置く）。行と一緒に scrollback へ押し出されるので、scrollback の中の配置も
@@ -85,10 +85,10 @@ mod repeat;
 use std::collections::{HashMap, HashSet};
 
 use super::Terminal;
-use crate::protocols::device;
-use crate::protocols::display::editing::cursor::{self, Appearance, RestoreMotion};
-use crate::protocols::display::prompt::{self, PromptMark};
-use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
+use crate::semantics::device;
+use crate::semantics::display::editing::cursor::{self, Appearance, RestoreMotion};
+use crate::semantics::display::prompt::{self, PromptMark};
+use crate::semantics::modes::{self, AnsiMode, Mode, PrivateMode};
 use crate::terminal::last_char::LastChar;
 use crate::terminal::screen::{Attrs, PerScreen, PlacementName, Screen};
 use terminal_specs::spec::kitty::keyboard::PushFlags;

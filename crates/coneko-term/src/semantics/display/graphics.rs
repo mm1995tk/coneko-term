@@ -1,5 +1,5 @@
 //! kitty graphics protocol の最初の段。APC で送られた画像を受け取り、持つ。
-//! 命令（APC `G`）の読み取りと実行と返事は `protocol`、キーの値の読み方は `keys`、置き方と消し方の読み取りと
+//! 命令（APC `G`）の読み取りと実行と返事は `command`、キーの値の読み方は `keys`、置き方と消し方の読み取りと
 //! 画面への当て方は `place`、画面の復元に使う画像と配置の書き出しは `restore` に置く。実行
 //! （`apply`）は画像の表と画面だけを書き、返事と残った行送りを返す。それを出口に書くのは
 //! ターミナルの側。
@@ -98,19 +98,19 @@
 //! 返事は [`crate::Terminal::take_output`] の出口に入る。`i=` も `I=` も無い命令には返事をしない。
 
 mod animation;
+pub(crate) mod command;
 mod keys;
 mod place;
 mod placeholder;
-pub(crate) mod protocol;
 pub(crate) mod restore;
 
 pub use crate::terminal::images::{
     Animation, FrameBase, FrameOp, Image, ImageFormat, PlayState, AUTO_ID_BASE, DEFAULT_CELL_SIZE,
     DEFAULT_GAP, DEFAULT_QUOTA, MAX_FRAMES, MAX_IMAGES, MAX_OPS, MAX_VIRTUALS,
 };
+pub(crate) use command::{apply, Output, Upload};
 pub(crate) use place::{feed_step, placements, set_quota, virtual_name, visible_placements};
 pub use placeholder::PLACEHOLDER;
-pub(crate) use protocol::{apply, Output, Upload};
 
 use crate::terminal::screen::Placement;
 

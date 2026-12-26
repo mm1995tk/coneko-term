@@ -4,9 +4,9 @@
 use super::dispatch::clipboard_output;
 use super::outbox::sink;
 use super::State;
-use crate::protocols::display::text::{print, text_sizing};
-use crate::protocols::display::{editing, graphics};
-use crate::protocols::external::clipboard;
+use crate::semantics::display::text::{print, text_sizing};
+use crate::semantics::display::{editing, graphics};
+use crate::semantics::external::clipboard;
 use crate::terminal::screen::{Feed, Released};
 
 /// 1 つのシーケンスがする仕事のうち、まだしていない分。字をたくさん書くシーケンス（REP・OSC 66）と、

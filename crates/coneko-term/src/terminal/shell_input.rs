@@ -1,6 +1,6 @@
 //! シェルの入力の状態（OSC 133）: シェルが入力を受けている間か、`C` を一度でも出したかと、印を受け取って状態を
 //! 進め、プロンプトの始まりの印を付けるかを決めること。印を画面の行に付けるのはプロトコル
-//! （`crate::protocols::display::prompt`）と字の書き込み。
+//! （`crate::semantics::display::prompt`）と字の書き込み。
 
 use terminal_specs::spec::finalterm::PromptMark;
 

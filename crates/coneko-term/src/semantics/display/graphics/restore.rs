@@ -157,7 +157,7 @@ fn nonzero(key: impl Into<u8>, value: impl Into<i64>) -> Option<(u8, ControlValu
 #[cfg(test)]
 mod tests {
     use super::{write_image, write_placement, Format, Image, Parent, Placement};
-    use crate::protocols::display::graphics::protocol::from_apc;
+    use crate::semantics::display::graphics::command::from_apc;
     use crate::vt::parser::{read_each, Sequence};
     use crate::vt::sequence::bytes;
 

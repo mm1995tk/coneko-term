@@ -17,8 +17,8 @@
 //! イベントにして出口に入れる関数（プログラムの状態・drag and drop・呼ぶ側が拾う OSC）もここに置く。
 
 use super::Event;
-use crate::protocols::external::dnd::DndEvent;
-use crate::protocols::external::program_status::ProgramStatusChange;
+use crate::semantics::external::dnd::DndEvent;
+use crate::semantics::external::program_status::ProgramStatusChange;
 use crate::support::work::WorkMeter;
 use terminal_specs::WriteSequence;
 
@@ -189,7 +189,7 @@ impl Sink<'_> {
     }
 }
 
-/// プログラムの状態の記録の変化（[`crate::protocols::external::program_status`] が返したもの）を、イベントにして出口に入れる。
+/// プログラムの状態の記録の変化（[`crate::semantics::external::program_status`] が返したもの）を、イベントにして出口に入れる。
 pub(super) fn push_program_status(outbox: &mut Outbox, changes: Vec<ProgramStatusChange>) {
     for c in changes {
         outbox.push_event(Event::ProgramStatus(Box::new(c)));
@@ -220,9 +220,9 @@ pub(super) fn forward_osc(handlers: &[u32], outbox: &mut Outbox, ident: u32, tex
 mod tests {
     use super::*;
     use crate::driver::Terminal;
-    use crate::protocols::external::clipboard::ClipboardWriteError;
-    use crate::protocols::external::dnd::{DndLocation, DndOperations};
-    use crate::protocols::input::mouse::{MouseAction, MouseButton, MouseEvent};
+    use crate::semantics::external::clipboard::ClipboardWriteError;
+    use crate::semantics::external::dnd::{DndLocation, DndOperations};
+    use crate::semantics::input::mouse::{MouseAction, MouseButton, MouseEvent};
     use crate::terminal::screen::MAX_EXTRA_CURSORS;
 
     /// そのまま書き出すバイト列。
