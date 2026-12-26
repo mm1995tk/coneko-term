@@ -45,7 +45,7 @@
 //!   2 つの命令の状態をまとめる `Clipboard`、命令の振り分け、呼ぶ側の答えを `id` で OSC 52 と OSC 5522 に
 //!   振り分けて返事（`Reply`）にすること、命令 1 つの処理（`apply`。外へ知らせるもの `Output` を返す）、
 //!   両方で使う書き込みの大きさの上限。
-//! - `osc52`: OSC 52 の中身（`Pc ; Pd`）の読み取りと返事の書き出し、書き込みの組み立てと、答えを待つ
+//! - `osc52`: OSC 52 の中身（`Pc ; Pd`）の読み取り、書き込みの組み立てと、答えを待つ
 //!   読み取りの対応付け（`osc52::Osc52`）。
 //! - `osc5522`: OSC 5522 のパケットの読み取りと返事の書き出し、分けて送られる書き込みの組み立て・MIME の
 //!   種類・別名と、読み取りの頼み、その返事（`osc5522::Osc5522`）。
@@ -61,7 +61,7 @@ use std::borrow::Cow;
 
 use terminal_specs::spec::kitty::clipboard::MIN_WRITE_CAPACITY;
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
-use terminal_specs::spec::xterm::OperatingSystemCommand as XtermOsc;
+use terminal_specs::spec::xterm::{OperatingSystemCommand as XtermOsc, SelectionReply};
 use terminal_specs::WriteSequence;
 
 use osc52::Selection;
@@ -304,7 +304,12 @@ impl WriteSequence for Reply<'_> {
                 selection,
                 data,
                 terminator,
-            } => osc52::write_selection_reply(out, selection, data, *terminator),
+            } => SelectionReply {
+                pc: selection,
+                data,
+                terminator: *terminator,
+            }
+            .write(out),
             Reply::Write { id, result } => osc5522::write_write_reply(out, id, *result),
             Reply::ReadError { id, error } => osc5522::write_read_error(out, id, *error),
             Reply::ReadTypes { id, mimes } => osc5522::write_read_types_reply(out, id, mimes),

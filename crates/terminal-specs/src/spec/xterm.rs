@@ -7,6 +7,7 @@
 //! （[`crate::spec::ecma48::C0::Bel`]）も使う。
 
 use crate::spec::ecma48::{write_csi, write_decimal, Colour, CsiKey, C0, C1};
+use crate::spec::rfc4648::write_base64;
 use crate::spec::t416::{ColourSpecification, SpecifiedColour};
 use crate::support::WriteSequence;
 
@@ -496,6 +497,34 @@ impl<'a> ManipulateSelectionData<'a> {
     /// Pc の選択の指定を、書かれた順に返す。決められていない字は `Err` で返す。
     pub fn selections(self) -> impl Iterator<Item = Result<Selection, u8>> + 'a {
         self.pc.iter().map(|&b| Selection::try_from(b))
+    }
+}
+
+/// 選択のデータの問い合わせへの返答（`OSC 52 ; Pc ; Pd ST`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelectionReply<'a> {
+    /// Pc。選択（[`Selection`]）の並び。
+    pub pc: &'a [u8],
+
+    /// 選択のデータ。base64 にして Pd に書く。
+    pub data: &'a [u8],
+
+    /// OSC の終わり。
+    pub terminator: OscTerminator,
+}
+
+impl WriteSequence for SelectionReply<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        write_osc(
+            out,
+            OperatingSystemCommand::ManipulateSelectionData,
+            self.terminator,
+            |out| {
+                out.extend(self.pc.iter().copied());
+                out.extend(*b";");
+                write_base64(out, self.data);
+            },
+        );
     }
 }
 
@@ -1158,6 +1187,25 @@ mod tests {
         assert_eq!((data.pc, data.pd), (&b""[..], SelectionData::Data(b"a;?")));
         assert_eq!(parse(b"c;").unwrap().pd, SelectionData::Data(b""));
         assert_eq!(parse(b"c"), None);
+    }
+
+    #[test]
+    fn selection_replies_are_written() {
+        let reply = |pc, data, terminator| {
+            crate::test_support::written(|out| {
+                SelectionReply {
+                    pc,
+                    data,
+                    terminator,
+                }
+                .write(out)
+            })
+        };
+        assert_eq!(
+            reply(b"c", b"hi", OscTerminator::Bel),
+            b"\x1b]52;c;aGk=\x07"
+        );
+        assert_eq!(reply(b"p", b"", OscTerminator::St), b"\x1b]52;p;\x1b\\");
     }
 
     #[test]

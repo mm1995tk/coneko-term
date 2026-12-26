@@ -1,23 +1,18 @@
-//! xterm の OSC 52（`OSC 52 ; Pc ; Pd`）: 中身の読み取りと返事の書き出し、書き込みのイベント化と、
+//! xterm の OSC 52（`OSC 52 ; Pc ; Pd`）: 中身の読み取り、書き込みのイベント化と、
 //! 答えを待つ読み取りの対応付け。
 //!
 //! 書き込みは 1 つのシーケンスでそろうので、状態を持たない。読み取りは、イベントに付けた `id` と、
 //! 返事に要る `Pc` と終わりの字を、呼ぶ側が答えるまで覚えておく。返事の形は共通側（[`super`]）の
 //! 説明を参照。
 
-use terminal_specs::spec::kitty::clipboard::METADATA_END;
-use terminal_specs::spec::xterm::{
-    self, ManipulateSelectionData, OperatingSystemCommand as XtermOsc, SelectionData,
-};
+use terminal_specs::spec::xterm::{self, ManipulateSelectionData, SelectionData};
 
 use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadRequest, ClipboardWrite, Output, Reply,
     MAX_WAITING, MAX_WRITE_BYTES,
 };
 use crate::support::base64;
-use crate::vt::osc;
 use crate::vt::osc::Terminator;
-use crate::vt::sequence::write_decimal;
 
 /// OSC 52 の中身（`Pc ; Pd`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,22 +59,6 @@ pub(super) fn selection(rest: &[u8]) -> Option<Selection<'_>> {
         location,
         data: command.pd,
     })
-}
-
-/// OSC 52 の読み取りへの返事（`ESC ] 52 ; Pc ; base64`）を、`terminator` で終えて書く。
-pub(super) fn write_selection_reply(
-    out: &mut impl Extend<u8>,
-    selection: &[u8],
-    data: &[u8],
-    terminator: Terminator,
-) {
-    osc::write_start(out);
-    write_decimal(out, u32::from(XtermOsc::ManipulateSelectionData).into());
-    out.extend([METADATA_END]);
-    out.extend(selection.iter().copied());
-    out.extend([METADATA_END]);
-    out.extend(base64::encode(data).bytes());
-    out.extend(terminator.bytes().iter().copied());
 }
 
 /// OSC 52 のイベントの `id` の頭。OSC 5522 の `id` には `:` が入らない（[`super::osc5522::clean_id`]）。
@@ -203,7 +182,7 @@ impl Osc52 {
 
 #[cfg(test)]
 mod tests {
-    //! OSC 52 の中身の読み取りと返事の書き出し、状態（[`Osc52`]）の単体テスト。
+    //! OSC 52 の中身の読み取りと、状態（[`Osc52`]）の単体テスト。
     //!
     //! `Pc` の読み方と返事のバイト列は、期待値をバイトのリテラルで書き、テストする側のコードから作らない。
     //! 状態は `Terminal` を通さず、型を直に動かして、出したイベントと返事を見る。シーケンスは仕様の形の
@@ -211,7 +190,7 @@ mod tests {
     //! 読み取りと答えの対応付けを見る。`Terminal` の入力から呼ぶ側の答えまでの流れは結合テスト
     //! （`tests/clipboard.rs`）に置く。
 
-    use super::super::osc52::{write_selection_reply, Osc52, Selection, SelectionData};
+    use super::super::osc52::{Osc52, Selection, SelectionData};
 
     /// 答え（[`Osc52::answer`] など）が書く返事。答えが無ければ空。
     fn written(reply: Option<Reply<'_>>) -> Vec<u8> {
@@ -375,12 +354,6 @@ mod tests {
         }
     }
 
-    fn out(f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
-        let mut v = Vec::new();
-        f(&mut v);
-        v
-    }
-
     #[test]
     fn selection_locations() {
         let s = sel(b"52;c;?");
@@ -410,17 +383,5 @@ mod tests {
         assert_eq!(request(b"52;x;?"), None);
         assert_eq!(request(b"52;c8;?"), None);
         assert_eq!(request(b"52;C;?"), None);
-    }
-
-    #[test]
-    fn selection_reply() {
-        assert_eq!(
-            out(|o| write_selection_reply(o, b"c", b"hi", Terminator::Bel)),
-            b"\x1b]52;c;aGk=\x07"
-        );
-        assert_eq!(
-            out(|o| write_selection_reply(o, b"p", b"", Terminator::St)),
-            b"\x1b]52;p;\x1b\\"
-        );
     }
 }
