@@ -10,10 +10,7 @@
 //! 分けて届く base64（画像の分割送信・kitty の OSC 5522 と OSC 72 の分けて送られるデータ）には [`Base64Decoder`] を使い、
 //! 届いた塊ごとに復号する。詰め物の読み方は、上の 1 度に戻す関数のどれかと同じものを選ぶ（[`Padding`]）。
 
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// 詰め物の字。
-const PAD: u8 = b'=';
+use terminal_specs::spec::rfc4648::{write_base64, ALPHABET, PAD};
 
 /// 字 1 つの値（0〜63）。base64 の字でなければ `None`。
 #[inline]
@@ -30,20 +27,9 @@ fn value(c: u8) -> Option<u32> {
 
 /// base64 にする。詰め物を付ける。
 pub fn encode(src: &[u8]) -> String {
-    let mut out = String::with_capacity(src.len().div_ceil(3) * 4);
-    for c in src.chunks(3) {
-        let n = (c[0] as u32) << 16
-            | (*c.get(1).unwrap_or(&0) as u32) << 8
-            | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            if i <= c.len() {
-                out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push(PAD as char);
-            }
-        }
-    }
-    out
+    let mut out = Vec::with_capacity(src.len().div_ceil(3) * 4);
+    write_base64(&mut out, src);
+    String::from_utf8(out).expect("base64 の字は ASCII")
 }
 
 /// 厳密な base64（標準の字、詰め物は必須、字の間の空白や途中の `=` は不可）を戻す。読めなければ `None`。

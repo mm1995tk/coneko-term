@@ -8,5 +8,6 @@ pub mod finalterm;
 pub mod iso646;
 pub mod kitty;
 pub mod rex;
+pub mod rfc4648;
 pub mod t416;
 pub mod xterm;
