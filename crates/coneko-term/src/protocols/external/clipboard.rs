@@ -180,8 +180,8 @@ pub(crate) enum Request<'a> {
     Packet(Packet<'a>),
 }
 
-/// OSC の中身をクリップボードの命令にする。Ps（最初の `;` の前）がちょうど `52` か `5522` でなければ `None`
-/// （`0052` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::request`] が `None`）。
+/// OSC の中身をクリップボードの命令にする。Ps（最初の `;` の前）が 52 か 5522 でなければ `None`。
+/// 中身が読めない形でも `Some` を返す（[`Command::request`] が `None`）。
 #[inline]
 pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
@@ -473,14 +473,7 @@ mod tests {
         assert_eq!(c.function, Function::Kitty);
         assert_eq!(c.number(), 5522);
         assert_eq!(c.terminator(), Terminator::St);
-        for other in [
-            &b"052;c;?"[..],
-            b"05522;type=read",
-            b"53;c;?",
-            b"5523;",
-            b"",
-            b"x",
-        ] {
+        for other in [&b"53;c;?"[..], b"5523;", b"", b"x"] {
             assert_eq!(from_osc(other, Terminator::St), None, "{other:?}");
         }
         // `;` が無ければ、命令ではあるが中身は読まない
@@ -489,11 +482,11 @@ mod tests {
     }
 
     /// クリップボードの命令を続けて送る。
-    /// 番号、本文、終端が隣の命令と混ざらず、先頭にゼロのある番号は未解釈のまま届く。
+    /// 番号、本文、終端が隣の命令と混ざらない。
     #[test]
     fn clipboard_osc_is_typed() {
         let kinds = read_osc(
-            b"\x1b]52;c;?\x07\x1b]5522;type=read;Lg==\x1b\\\x1b]052;c;?\x07\x1b]5522\x07",
+            b"\x1b]52;c;?\x07\x1b]5522;type=read;Lg==\x1b\\\x1b]5522\x07",
             |d, terminator| {
                 from_osc(d, terminator)
                     .map(|c| (c.data().to_vec(), c.terminator() == Terminator::Bel))
@@ -504,8 +497,6 @@ mod tests {
             [
                 Some((b"52;c;?".to_vec(), true)),
                 Some((b"5522;type=read;Lg==".to_vec(), false)),
-                // 先頭が `0` の Ps は型を割り当てない
-                None,
                 Some((b"5522".to_vec(), true)),
             ]
         );

@@ -250,8 +250,8 @@ impl DropRequestKind {
     }
 }
 
-/// OSC の中身をドラッグとドロップの命令にする。Ps（最初の `;` の前）がちょうど `72` でなければ `None`
-/// （`072` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::packet`] が `None`）。
+/// OSC の中身をドラッグとドロップの命令にする。Ps（最初の `;` の前）が 72 でなければ `None`。
+/// 中身が読めない形でも `Some` を返す（[`Command::packet`] が `None`）。
 #[inline]
 pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
@@ -386,7 +386,7 @@ mod tests {
         assert_eq!(c.text(), b"t=q;x");
         assert_eq!(c.data(), b"72;t=q;x");
         assert_eq!(c.terminator(), Terminator::Bel);
-        for other in [&b"072;t=q"[..], b"71;t=q", b"", b"7"] {
+        for other in [&b"71;t=q"[..], b"", b"7"] {
             assert_eq!(from_osc(other, Terminator::St), None, "{other:?}");
         }
         // `;` が無ければ読まない。`72;` は `t` を省いた `t=a` の空のパケット
@@ -553,28 +553,22 @@ mod tests {
         );
     }
 
-    /// OSC 72 を振り分ける。
-    /// 番号を認識できても本文が空の場合と、番号自体を認識できない場合を区別する。
+    /// OSC 72 を振り分ける。本文が無いものも命令になる。
     #[test]
     fn drag_and_drop_osc_is_typed() {
-        let kinds = read_osc(
-            b"\x1b]72;t=q\x07\x1b]72\x1b\\\x1b]072;t=q\x07",
-            |d, terminator| {
-                from_osc(d, terminator).map(|c| {
-                    let value = format!("{:?}", c.packet());
-                    (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
-                })
-            },
-        );
-        assert_eq!(kinds.len(), 3);
+        let kinds = read_osc(b"\x1b]72;t=q\x07\x1b]72\x1b\\", |d, terminator| {
+            from_osc(d, terminator).map(|c| {
+                let value = format!("{:?}", c.packet());
+                (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
+            })
+        });
+        assert_eq!(kinds.len(), 2);
         let first = kinds[0].as_ref().expect("型付き");
         assert_eq!(first.0, b"72;t=q");
         assert!(first.1);
         assert!(first.2.starts_with("Some(Packet"));
         // `;` が無いものも型を割り当て、中身は読まない
         assert_eq!(kinds[1], Some((b"72".to_vec(), false, "None".to_string())));
-        // 先頭が `0` の Ps は型を割り当てない
-        assert_eq!(kinds[2], None);
     }
 
     #[test]

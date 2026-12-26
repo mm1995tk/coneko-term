@@ -368,11 +368,10 @@ fn registered_color_osc_goes_to_the_host() {
             },
         ]
     );
-    // 登録していなければ、0 の付いた番号は色として扱わない
+    // 登録していなければ、先頭に 0 の付いた番号も色として扱う
     t.unregister_osc(4);
     w(&mut t, "\x1b]0004;2;#010203\x07\x1b]04;2;?\x07");
-    assert_eq!(t.colors(), &Colors::from_theme(&Theme::default()));
-    assert!(out(&mut t).is_empty());
+    assert_eq!(out(&mut t), "\x1b]4;2;rgb:0101/0202/0303\x07");
 }
 
 #[test]
@@ -625,9 +624,11 @@ fn colour_stack_osc_forms() {
     assert_eq!(t.take_output(), b"\x1b[2;2#Q");
     t.write(b"\x1b]10;#020202\x07\x1b]30101\x1b\\");
     assert_eq!(t.colors().foreground, [1, 1, 1]);
-    // `;` の付いたもの・先頭に 0 の付いたものは扱わない。
-    t.write(b"\x1b]30001;x\x07\x1b]030001\x07\x1b]30101;\x07\x1b[#R");
+    // `;` の付いたものは扱わない。先頭に 0 の付いた番号は扱う。
+    t.write(b"\x1b]30001;x\x07\x1b]30101;\x07\x1b[#R");
     assert_eq!(t.take_output(), b"\x1b[1;1#Q");
+    t.write(b"\x1b]030001\x07\x1b[#R");
+    assert_eq!(t.take_output(), b"\x1b[2;2#Q");
     assert!(t.take_events().is_empty());
 }
 

@@ -682,8 +682,8 @@ fn write_data(out: &mut impl Extend<u8>, id: &str, file_id: &str, bytes: &[u8], 
     }
 }
 
-/// OSC の中身をファイルの転送の命令にする。Ps（最初の `;` の前）がちょうど `5113` でなければ `None`
-/// （`05113` などは扱わない）。中身が読めない形でも `Some` を返す（[`Command::request`] が `None`）。
+/// OSC の中身をファイルの転送の命令にする。Ps（最初の `;` の前）が 5113 でなければ `None`。
+/// 中身が読めない形でも `Some` を返す（[`Command::request`] が `None`）。
 #[inline]
 pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let number = osc::number(osc::split(data).0)?;
@@ -898,7 +898,7 @@ mod tests {
         assert_eq!(c.text(), b"ac=finish;id=a");
         assert_eq!(c.data(), b"5113;ac=finish;id=a");
         assert_eq!(c.terminator(), Terminator::Bel);
-        for other in [&b"05113;ac=finish;id=a"[..], b"5112;", b"", b"511"] {
+        for other in [&b"5112;"[..], b"", b"511"] {
             assert_eq!(from_osc(other, Terminator::St), None, "{other:?}");
         }
         assert_eq!(request_of(b"5113"), None);

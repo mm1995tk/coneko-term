@@ -75,21 +75,10 @@ fn unknown_osc_133_marks_are_sent_to_the_host_and_change_nothing() {
 }
 
 #[test]
-fn osc_133_with_leading_zero_is_not_a_prompt_mark() {
+fn osc_133_with_leading_zero_is_a_prompt_mark() {
     let mut t = term(3, 10);
     w(&mut t, "\x1b]0133;A\x07$");
-    assert!(!t.screen().row(0).is_input());
-    // 登録していれば、先頭の 0 を除いた番号（133）として呼ぶ側に渡す。プロンプトの印にはしない
-    t.register_osc(133);
-    w(&mut t, "\x1b]0133;A\x07");
-    assert_eq!(
-        t.take_events(),
-        vec![Event::Osc {
-            ident: 133,
-            data: b"A".to_vec()
-        }]
-    );
-    assert!(!t.screen().row(0).is_input());
+    assert!(t.screen().row(0).is_input());
 }
 
 // ---- リセットのあと ----

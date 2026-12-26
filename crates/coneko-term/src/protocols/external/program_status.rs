@@ -63,18 +63,15 @@ impl<'a> Command<'a> {
 
     /// 本文を読む。本文が無いか、仕様が捨てると決めている報告なら `None`。
     pub fn request(self) -> Option<rex::Request<'a, String>> {
-        rex::Request::read(
-            osc::split(self.data).1?,
-            self.terminator,
-            decimal::unsigned,
-            |value| String::from_utf8(base64::decode_unpadded(value.as_bytes())?).ok(),
-        )
+        rex::Request::read(self.data, self.terminator, decimal::unsigned, |value| {
+            String::from_utf8(base64::decode_unpadded(value.as_bytes())?).ok()
+        })
     }
 }
 
-/// OSC の中身をプログラムの状態の命令にする。Ps（最初の `;` の前）がちょうど 7501 でなければ `None`
-/// （`07501` のような先頭が `0` の 2 桁以上のものも `None`）。中身が読めない形でも `Some` を返す
-/// （読めないことは [`Command::report`] が表す）。
+/// OSC の中身をプログラムの状態の命令にする。Ps（最初の `;` の前）が 7501 でなければ `None`。
+/// 中身が読めない形でも `Some` を返す
+/// （読めないことは [`Command::request`] が表す）。
 #[inline]
 pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     match rex::OperatingSystemCommand::try_from(osc::number(osc::split(data).0)?) {
@@ -148,10 +145,10 @@ mod tests {
     use crate::vt::parser::read_osc;
 
     #[test]
-    fn number_must_be_exactly_7501() {
+    fn number_must_be_7501() {
         assert!(from_osc(b"7501;?", Terminator::Bel).is_some());
         assert!(from_osc(b"7501", Terminator::Bel).is_some());
-        for data in [&b"07501;?"[..], b"750;?", b"75011;?", b""] {
+        for data in [&b"750;?"[..], b"75011;?", b""] {
             assert_eq!(from_osc(data, Terminator::Bel), None, "{data:?}");
         }
         let c = from_osc(b"7501;state=idle", Terminator::St).unwrap();
@@ -210,10 +207,10 @@ mod tests {
         );
     }
 
-    /// プログラムの状態の OSC が型付きの命令になり、先頭にゼロのある番号は未解釈のまま届く。
+    /// プログラムの状態の OSC が型付きの命令になる。
     #[test]
     fn program_status_osc_is_typed() {
-        let kinds = read_osc(b"\x1b]7501;?\x07\x1b]07501;?\x07", |d, terminator| {
+        let kinds = read_osc(b"\x1b]7501;?\x07", |d, terminator| {
             from_osc(d, terminator).map(|c| {
                 let value = format!("{:?}", c.request());
                 (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
@@ -221,10 +218,7 @@ mod tests {
         });
         assert_eq!(
             kinds,
-            [
-                Some((b"7501;?".to_vec(), true, "Some(Query)".to_string())),
-                None,
-            ]
+            [Some((b"7501;?".to_vec(), true, "Some(Query)".to_string())),]
         );
     }
 }

@@ -305,7 +305,7 @@ fn write_query_reply(out: &mut impl Extend<u8>, id: &str, s: &NotificationSuppor
     write_support_reply(out, reply_id(id), &support, Terminator::St);
 }
 
-/// OSC の中身を通知の命令にする。Ps（最初の `;` の前）がちょうど `99` でなければ `None`（`099` などは扱わない）。
+/// OSC の中身を通知の命令にする。Ps（最初の `;` の前）が 99 でなければ `None`。
 /// 中身が読めない形でも `Some` を返す（[`Command::chunk`] が `None`）。
 #[inline]
 pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
@@ -655,7 +655,7 @@ mod tests {
         assert_eq!(c.text(), b";hi");
         assert_eq!(c.data(), b"99;;hi");
         assert_eq!(c.terminator(), Terminator::Bel);
-        for other in [&b"099;;hi"[..], b"98;;", b"", b"9"] {
+        for other in [&b"98;;"[..], b"", b"9"] {
             assert_eq!(from_osc(other, Terminator::St), None, "{other:?}");
         }
         // `;` が無ければ読まない（`99;` は空の塊）

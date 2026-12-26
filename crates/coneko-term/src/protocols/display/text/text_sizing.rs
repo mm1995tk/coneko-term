@@ -137,8 +137,8 @@ impl<'a> Command<'a> {
     }
 }
 
-/// OSC の中身を字の大きさの命令にする。Ps（最初の `;` の前）がちょうど 66 でなければ `None`
-/// （`066` のような先頭が `0` の 2 桁以上のものも `None`）。中身が読めない形でも `Some` を返す
+/// OSC の中身を字の大きさの命令にする。Ps（最初の `;` の前）が 66 でなければ `None`。
+/// 中身が読めない形でも `Some` を返す
 /// （読めないことは [`Command::sized_text`] が表す）。
 #[inline]
 pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
@@ -323,10 +323,10 @@ mod tests {
     use VerticalAlignment as V;
 
     #[test]
-    fn number_must_be_exactly_66() {
+    fn number_must_be_66() {
         assert!(from_osc(b"66;;a", Terminator::Bel).is_some());
         assert!(from_osc(b"66", Terminator::Bel).is_some());
-        for data in [&b"066;;a"[..], b"6;;a", b"660;;a", b""] {
+        for data in [&b"6;;a"[..], b"660;;a", b""] {
             assert_eq!(from_osc(data, Terminator::Bel), None, "{data:?}");
         }
         let c = from_osc(b"66;s=2;ab", Terminator::St).unwrap();

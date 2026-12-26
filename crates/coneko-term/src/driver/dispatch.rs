@@ -210,18 +210,17 @@ impl Handler for State {
                 self.charge(work::DISPATCH + work::cells(c.body_len()));
                 self.graphics_command(c);
             }
-            // 色の積み上げは、1 つの命令が CSI の形と OSC の形を持つ。OSC の形（30001・30101）の中身は番号だけ
-            // （`;` も先頭の `0` も無いときだけ、読み取り（`Decoder`）がこの命令にする）なので、中身の長さは番号の桁数。
-            // 転送するのは `;` の後ろで、空。
+            // 色の積み上げは、1 つの命令が CSI の形と OSC の形を持つ。OSC の形（30001・30101）の中身は番号だけなので、
+            // 転送するのは空。
             Command::ColourStack(c) => {
                 let go = match c.syntax {
                     Syntax::Csi(_) => {
                         self.charge(work::DISPATCH);
                         true
                     }
-                    Syntax::Osc { .. } => {
+                    Syntax::Osc { data, .. } => {
                         let number = c.function.osc_number().unwrap_or(0);
-                        self.osc_gate(decimal_len(number), number, &[])
+                        self.osc_gate(data.len(), number, &[])
                     }
                 };
                 if go {
@@ -388,16 +387,6 @@ fn mode_status(terminal: &terminal::State, query: report::ModeQuery) -> report::
     };
     let mode = modes::Mode::from_number(kind, query.number);
     modes::mode_status(&terminal.screen, &terminal.modes, mode)
-}
-
-/// 10 進で書いたときの桁数。
-fn decimal_len(mut n: u32) -> usize {
-    let mut len = 1;
-    while n >= 10 {
-        n /= 10;
-        len += 1;
-    }
-    len
 }
 
 // ---- PTY からの命令の、機能ごとの出口 ----

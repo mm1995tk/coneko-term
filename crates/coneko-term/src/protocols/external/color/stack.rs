@@ -47,6 +47,9 @@ pub enum Syntax<'a> {
     Csi(&'a Params),
     /// OSC。中身は番号だけ。
     Osc {
+        /// 書かれたままの番号。
+        data: &'a [u8],
+
         /// 終わりの字（BEL か ST）。
         terminator: Terminator,
     },
@@ -98,10 +101,9 @@ pub fn from_csi<'a>(
     })
 }
 
-/// OSC の中身を色の積み上げの命令にする。中身がちょうど `30001` か `30101` でなければ `None`
-/// （`;` の付いたもの、先頭に `0` の付いたものは `None`）。
+/// OSC の中身を色の積み上げの命令にする。中身が番号（`30001` か `30101`）だけでなければ `None`。
 #[inline]
-pub fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'static>> {
+pub fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let function = match OperatingSystemCommand::try_from(crate::vt::osc::number(data)?).ok()? {
         OperatingSystemCommand::PushColours => Function::Push { index: 0 },
         OperatingSystemCommand::PopColours => Function::Pop { index: 0 },
@@ -109,7 +111,7 @@ pub fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'static>>
     };
     Some(Command {
         function,
-        syntax: Syntax::Osc { terminator },
+        syntax: Syntax::Osc { data, terminator },
     })
 }
 
@@ -139,7 +141,7 @@ mod tests {
 
     #[test]
     fn rejects_other_osc_numbers_and_extra_parameters() {
-        for data in [&b"30001;x"[..], b"030001", b"30101;", b"3000", b"30002"] {
+        for data in [&b"30001;x"[..], b"30101;", b"3000", b"30002"] {
             assert_eq!(from_osc(data, Terminator::Bel), None, "{data:?}");
         }
     }
@@ -170,7 +172,7 @@ mod tests {
                 .expect("色の積み上げの命令");
                 match c.syntax {
                     Syntax::Csi(params) => Read::Csi(c.function, params.to_groups()),
-                    Syntax::Osc { terminator } => Read::Osc(c.function, terminator),
+                    Syntax::Osc { terminator, .. } => Read::Osc(c.function, terminator),
                 }
             },
         );

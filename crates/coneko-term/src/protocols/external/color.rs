@@ -121,8 +121,7 @@ impl<'a> Command<'a> {
     }
 }
 
-/// OSC の中身を色の命令にする。Ps（最初の `;` の前）がちょうど `4`・`10`・`11`・`12`・`104`・`110`・
-/// `111`・`112`・`21` でなければ `None`（`0004` などは扱わない）。
+/// OSC の中身を色の命令にする。Ps（最初の `;` の前）が 4・10・11・12・104・110・111・112・21 でなければ `None`。
 #[inline]
 pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let number = crate::vt::osc::number(crate::vt::osc::split(data).0)?;
@@ -272,14 +271,10 @@ mod tests {
     #[test]
     fn other_numbers_are_not_colours() {
         for data in [
-            &b"0004;?"[..],
-            b"04;1;?",
-            b"4?",
+            &b"4?"[..],
             b"40;?",
-            b"013;?",
             b"13;?",
             b"113",
-            b"021;x",
             b"22;x",
             b"30001",
             b"133;A",
@@ -364,14 +359,6 @@ mod tests {
                 ]
             )]
         );
-    }
-
-    /// 色の番号に似ていても、先頭のゼロや不正な区切りがある OSC は色の命令にしない。
-    #[test]
-    fn other_colour_like_osc_stay_raw() {
-        for data in [&b"0004;1;?"[..], b"04;?", b"4?", b"0104", b"13;?"] {
-            assert!(from_osc(data, Terminator::Bel).is_none(), "{data:?}");
-        }
     }
 
     /// パレットと前景・背景・カーソルの色を読み戻し、変更先と RGB 値を確認する。

@@ -6,18 +6,10 @@ pub use terminal_specs::spec::xterm::OscTerminator as Terminator;
 
 pub(crate) use terminal_specs::spec::xterm::split_osc as split;
 
-/// OSC の Ps を数にする。先頭が `0` で 2 桁以上のものは、別の書き方として `None` にする
-/// （`0133` は 133 として扱わない）。空・数字以外を含む・`u32` に収まらないものも `None`。
+use crate::support::decimal;
+
+/// OSC の Ps を数にする。xterm の仕様は、Ps を 1 つ以上の数字と決めている（先頭の `0` もよい）。数字でないものと、
+/// `u32` に収まらない数は `None`。
 pub(crate) fn number(ps: &[u8]) -> Option<u32> {
-    if ps.is_empty() || (ps.len() > 1 && ps[0] == b'0') {
-        return None;
-    }
-    let mut n: u32 = 0;
-    for &b in ps {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        n = n.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
-    }
-    Some(n)
+    decimal::unsigned(std::str::from_utf8(ps).ok()?)
 }

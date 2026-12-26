@@ -10,7 +10,7 @@
 //! 上限は仕様が決めたもので、上限を超えた報告は全体を捨てる。端末はこれより低い上限を選んでよいが、
 //! 記録の数は [`MIN_RECORDS`] 以上を持つ。
 
-use crate::spec::xterm::{write_osc, OscTerminator};
+use crate::spec::xterm::{split_osc, write_osc, OscTerminator};
 use crate::support::WriteSequence;
 
 number_enum! {
@@ -136,7 +136,8 @@ pub struct Report<'a, T> {
 }
 
 impl<'a, T: AsRef<str>> Request<'a, T> {
-    /// OSC の本文（`7501;` の後から終わりの前まで）を読む。仕様が捨てると決めている報告は `None`。
+    /// OSC の中身（番号の `7501` から終わりの前まで）を読む。番号は確かめない。`;` が無いものと、仕様が捨てると決めて
+    /// いる報告は `None`。
     ///
     /// 仕様の形でない項目（`=` が無い・キーが英小文字でない・値に使えない字がある）と、知らないキーは読み飛ばす。
     /// 同じキーは最後のものを使う。次の報告は、全体を捨てる。
@@ -150,14 +151,15 @@ impl<'a, T: AsRef<str>> Request<'a, T> {
     /// `read_integer` は 10 進の整数を読み、`decode` は base64（詰め物は省いてよい）の UTF-8 を戻す。どちらも、
     /// 読めなければ `None` を返す。`decode` には、base64 のままの長さを確かめた値だけを渡す。
     pub fn read(
-        body: &'a [u8],
+        data: &'a [u8],
         terminator: OscTerminator,
         read_integer: impl Fn(&str) -> Option<u32>,
         decode: impl Fn(&str) -> Option<T>,
     ) -> Option<Self> {
-        if SEQUENCE_START.len() + body.len() + terminator.bytes().len() > MAX_SEQUENCE_BYTES {
+        if INTRODUCER_BYTES + data.len() + terminator.bytes().len() > MAX_SEQUENCE_BYTES {
             return None;
         }
+        let body = split_osc(data).1?;
         if body == [QUERY] {
             return Some(Self::Query);
         }
@@ -249,8 +251,8 @@ impl<'a, T: AsRef<str>> Request<'a, T> {
     }
 }
 
-/// OSC 7501 の、本文の前にある部分。
-const SEQUENCE_START: &[u8] = b"\x1b]7501;";
+/// OSC の始まり（`ESC ]`）の長さ。
+const INTRODUCER_BYTES: usize = 2;
 
 fn id_fits(id: &str) -> bool {
     let segments = || id.split(char::from(ID_SEGMENT_SEPARATOR));
@@ -394,9 +396,10 @@ mod tests {
         }
     }
 
-    fn read(body: &str) -> Option<Request<'_, &'static str>> {
+    fn read(body: &str) -> Option<Request<'static, &'static str>> {
+        let data = std::format!("7501;{body}").leak();
         Request::read(
-            body.as_bytes(),
+            data.as_bytes(),
             OscTerminator::Bel,
             |n| n.parse().ok(),
             decode,
@@ -471,7 +474,12 @@ mod tests {
         }
         // UTF-8 でないバイトがあっても、読み飛ばすのはその項目だけ
         assert_eq!(
-            Request::read(b"state=idle:x=\xff", OscTerminator::Bel, |_| None, decode),
+            Request::read(
+                b"7501;state=idle:x=\xff",
+                OscTerminator::Bel,
+                |_| None,
+                decode
+            ),
             Some(Request::Report(idle))
         );
     }
@@ -508,8 +516,9 @@ mod tests {
     fn limits() {
         use std::{format, string::String};
         let accepted = |body: String, decoded_len: usize| {
+            let data = format!("7501;{body}");
             Request::read(
-                body.as_bytes(),
+                data.as_bytes(),
                 OscTerminator::Bel,
                 |_| None,
                 |_| Some("a".repeat(decoded_len)),
@@ -532,8 +541,8 @@ mod tests {
         // 列全体は、始まり（`ESC ] 7501 ;`）と終わりを含めて 4096 バイトまで
         for (terminator, framing) in [(OscTerminator::Bel, 8), (OscTerminator::St, 9)] {
             let accepted = |len: usize| {
-                let body = format!("state=done:{}", "x".repeat(len - 11));
-                Request::read(body.as_bytes(), terminator, |_| None, decode).is_some()
+                let data = format!("7501;state=done:{}", "x".repeat(len - 11));
+                Request::read(data.as_bytes(), terminator, |_| None, decode).is_some()
             };
             assert!(accepted(4096 - framing));
             assert!(!accepted(4096 - framing + 1));

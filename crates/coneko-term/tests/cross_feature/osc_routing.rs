@@ -14,12 +14,20 @@ fn unknown_numbers_do_nothing() {
     let before = format!("{:?}", t.screen());
     let ev = events(
         &mut t,
-        b"\x1b]3;x\x07\x1b]9999;x\x07\x1b];x\x07\x1b]02;x\x07\x1b]022;?text\x07\x1b]066;s=2;a\x07\x1b]07501;?\x07\x1b]x;y\x07",
+        b"\x1b]3;x\x07\x1b]9999;x\x07\x1b];x\x07\x1b]4294967298;x\x07\x1b]+2;x\x07\x1b]x;y\x07",
     );
     assert_eq!(ev, vec![]);
     assert!(t.take_output().is_empty());
     assert_eq!(format!("{:?}", t.screen()), before);
     assert_eq!(t.pointer_shape(), None);
+}
+
+/// 番号は 10 進の数として読むので、先頭に 0 があっても同じ機能に届く。
+#[test]
+fn leading_zeros_do_not_change_the_number() {
+    let mut t = term(5, 20);
+    t.write(b"\x1b]022;?text\x07");
+    assert_eq!(t.take_output(), b"\x1b]22;1\x07");
 }
 
 #[test]

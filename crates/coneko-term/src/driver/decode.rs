@@ -162,21 +162,13 @@ impl<'a> Raw<'a> {
     /// [`Raw::Osc`] の番号（最初の `;` の前）と、その後ろ（`;` が無ければ空）。ほかの variant と、番号が
     /// 読めないもの（空・数字以外を含む・`u32` に収まらない）は `None`。
     ///
-    /// 振り分けが、型の無い OSC を呼ぶ側の登録した番号へ渡すとき（coneko-term の `Terminal::register_osc`）の
-    /// 読み方。型を割り当てる OSC の読み方とは違い、先頭の `0` を許す（`07` は 7）。
+    /// 振り分けが、型の無い OSC を呼ぶ側の登録した番号へ渡すとき（coneko-term の `Terminal::register_osc`）に使う。
     pub fn osc_ident(self) -> Option<(u32, &'a [u8])> {
         let Raw::Osc { data, .. } = self else {
             return None;
         };
         let (ps, pt) = crate::vt::osc::split(data);
-        if ps.is_empty() || !ps.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        let mut n: u32 = 0;
-        for &b in ps {
-            n = n.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
-        }
-        Some((n, pt.unwrap_or_default()))
+        Some((crate::vt::osc::number(ps)?, pt.unwrap_or_default()))
     }
 }
 
@@ -694,7 +686,6 @@ mod tests {
         assert_eq!(osc(b"777;a;b").osc_ident(), Some((777, &b"a;b"[..])));
         assert_eq!(osc(b"777").osc_ident(), Some((777, &b""[..])));
         assert_eq!(osc(b"777;").osc_ident(), Some((777, &b""[..])));
-        // 型を割り当てる OSC と違い、先頭の 0 を許す
         assert_eq!(osc(b"07;x").osc_ident(), Some((7, &b"x"[..])));
         assert_eq!(
             osc(b"4294967295;x").osc_ident(),
@@ -1215,10 +1206,7 @@ mod tests {
             Command::Report(c) => csi_syntax(c.query.key(), c.params),
             Command::ColourStack(c) => match c.syntax {
                 color::stack::Syntax::Csi(params) => csi_syntax(c.function.csi_key(), params),
-                color::stack::Syntax::Osc { terminator } => {
-                    let number = c.function.osc_number().expect("OSC の形のある操作");
-                    Syntax::Osc(number.to_string().into_bytes(), terminator)
-                }
+                color::stack::Syntax::Osc { data, terminator } => osc_syntax(data, terminator),
             },
             Command::Rendition(c) => csi_syntax(ControlSequence::Sgr.key(), c.params),
             Command::Rect(c) => csi_syntax(

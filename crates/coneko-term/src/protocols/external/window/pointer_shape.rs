@@ -148,8 +148,8 @@ impl Iterator for QueryIter<'_> {
     }
 }
 
-/// OSC の中身をポインターの形の命令にする。Ps（最初の `;` の前）がちょうど 22 でなければ `None`
-/// （`022` のような先頭が `0` の 2 桁以上のものも `None`）。中身が読めない形でも `Some` を返す
+/// OSC の中身をポインターの形の命令にする。Ps（最初の `;` の前）が 22 でなければ `None`。
+/// 中身が読めない形でも `Some` を返す
 /// （読めないことは [`Command::request`] が表す）。
 #[inline]
 pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
@@ -251,10 +251,10 @@ mod tests {
     }
 
     #[test]
-    fn number_must_be_exactly_22() {
+    fn number_must_be_22() {
         assert!(from_osc(b"22;text", Terminator::Bel).is_some());
         assert!(from_osc(b"22", Terminator::Bel).is_some());
-        for data in [&b"022;text"[..], b"2;text", b"222;x", b"", b";22"] {
+        for data in [&b"2;text"[..], b"222;x", b"", b";22"] {
             assert_eq!(from_osc(data, Terminator::Bel), None, "{data:?}");
         }
         let c = from_osc(b"22;>wait", Terminator::St).unwrap();
@@ -326,10 +326,10 @@ mod tests {
         );
     }
 
-    /// ポインターの形の OSC が型付きの命令になり、先頭にゼロのある番号は未解釈のまま届く。
+    /// ポインターの形の OSC が型付きの命令になる。
     #[test]
     fn pointer_shape_osc_is_typed() {
-        let kinds = read_osc(b"\x1b]22;>wait\x07\x1b]022;x\x07", |d, terminator| {
+        let kinds = read_osc(b"\x1b]22;>wait\x07", |d, terminator| {
             from_osc(d, terminator).map(|c| {
                 let value = format!("{:?}", c.request());
                 (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
@@ -337,14 +337,11 @@ mod tests {
         });
         assert_eq!(
             kinds,
-            [
-                Some((
-                    b"22;>wait".to_vec(),
-                    true,
-                    "Some(Push(Names { rest: \"wait\" }))".to_string()
-                )),
-                None,
-            ]
+            [Some((
+                b"22;>wait".to_vec(),
+                true,
+                "Some(Push(Names { rest: \"wait\" }))".to_string()
+            )),]
         );
     }
 }

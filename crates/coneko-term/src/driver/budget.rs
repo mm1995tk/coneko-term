@@ -1151,6 +1151,12 @@ fn colour_stack_osc_work_counts_its_number_like_other_oscs() {
     // 39999 は型の無い OSC（何もしない）。中身の長さは同じ 5
     assert_eq!(spent(b"\x1b]30001\x07"), spent(b"\x1b]39999\x07"));
     assert_eq!(spent(b"\x1b]30101\x1b\\"), spent(b"\x1b]39999\x1b\\"));
+    // 先頭の 0 も中身の長さに入る
+    let zeros = "0".repeat(100_000);
+    assert_eq!(
+        spent(format!("\x1b]{zeros}30001\x07").as_bytes()),
+        spent(format!("\x1b]{zeros}39999\x07").as_bytes())
+    );
 }
 
 #[test]

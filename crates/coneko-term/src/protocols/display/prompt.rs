@@ -38,10 +38,7 @@ impl<'a> Command<'a> {
     }
 }
 
-/// OSC の中身を OSC 133 の命令にする。Ps（最初の `;` の前）がちょうど 133 でなければ `None`。
-///
-/// Ps は 10 進の数として読む。空・数字以外を含む・`u32` に収まらない・先頭が `0` で 2 桁以上のものは `None`
-/// （`0133` は 133 として扱わない）。
+/// OSC の中身を OSC 133 の命令にする。Ps（最初の `;` の前）が 133 でなければ `None`。
 #[inline]
 pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let (ps, pt) = osc::split(data);
@@ -165,14 +162,12 @@ mod tests {
     #[test]
     fn other_osc_numbers_stay_raw() {
         for data in [
-            &b"0133;A"[..],
-            b"00133;A",
-            b"1330;A",
+            &b"1330;A"[..],
             b"13;A",
             b"133A",
             b"4294967296133;A",
             b";133;A",
-            b"02;t",
+            b"2;t",
             b"",
         ] {
             assert_eq!(super::from_osc(data, Terminator::Bel), None, "{data:?}");

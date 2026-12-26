@@ -73,8 +73,7 @@ impl<'a> Command<'a> {
     }
 }
 
-/// OSC の中身を題名の命令にする。Ps（最初の `;` の前）がちょうど 0・1・2 でなければ `None`
-/// （`02` のような先頭が `0` の 2 桁以上のものも `None`）。
+/// OSC の中身を題名の命令にする。Ps（最初の `;` の前）が 0・1・2 でなければ `None`。
 #[inline]
 pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
     let function = match XtermOsc::try_from(osc::number(osc::split(data).0)?).ok()? {
@@ -144,7 +143,7 @@ mod tests {
             from_osc(b"2;a", Terminator::St).unwrap().terminator(),
             Terminator::St
         );
-        for data in [&b"02;a"[..], b"3;a", b"4;1;?", b"", b";a", b"20;a", b"2a;x"] {
+        for data in [&b"3;a"[..], b"4;1;?", b"", b";a", b"20;a", b"2a;x"] {
             assert_eq!(from_osc(data, Terminator::Bel), None, "{data:?}");
         }
     }
@@ -160,18 +159,15 @@ mod tests {
         assert_eq!(from_osc(b"0;x;y", Terminator::Bel).unwrap().text(), b"x;y");
     }
 
-    /// 題名の OSC を続けて送り、振り分けと入力順を確かめる。先頭にゼロのある番号は未解釈のまま届く。
+    /// 題名の OSC を続けて送り、振り分けと入力順を確かめる。
     #[test]
     fn title_osc_is_typed() {
-        let kinds = read_osc(
-            b"\x1b]0;a\x07\x1b]1;b\x1b\\\x1b]2\x07\x1b]02;x\x07",
-            |d, terminator| {
-                from_osc(d, terminator).map(|c| {
-                    let value = format!("{:?} {:?}", c.function(), c.title());
-                    (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
-                })
-            },
-        );
+        let kinds = read_osc(b"\x1b]0;a\x07\x1b]1;b\x1b\\\x1b]2\x07", |d, terminator| {
+            from_osc(d, terminator).map(|c| {
+                let value = format!("{:?} {:?}", c.function(), c.title());
+                (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
+            })
+        });
         let s = |v: &str| v.to_string();
         assert_eq!(
             kinds,
@@ -183,8 +179,6 @@ mod tests {
                 )),
                 Some((b"1;b".to_vec(), false, s("IconName Some([98])"))),
                 Some((b"2".to_vec(), true, s("WindowTitle None"))),
-                // 先頭が `0` の Ps は型を割り当てない
-                None,
             ]
         );
     }
