@@ -161,6 +161,13 @@ impl Keys<'_, DeleteKey> {
         let delete = self.letter(DeleteKey::Target).ok()?;
         Some(delete.unwrap_or_default())
     }
+
+    /// `r`。`d=f` で消すコマの番号（1 始まり）。規格には無く、kitty と同じ読み方。無ければ `Ok(None)`。
+    pub fn frame(self) -> Result<Option<u32>, InvalidValue> {
+        last(self.control, b'r')
+            .map(|v| number(v).ok_or(InvalidValue))
+            .transpose()
+    }
 }
 
 /// キー `key` の最後の値。`key=value` の形でない欄は飛ばす。

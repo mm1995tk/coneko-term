@@ -91,7 +91,9 @@ Relative placements (`P=`, `Q=`, `H=`, `V=`) are supported: they move with their
 
 Animation is in place: the core keeps the frames (`a=f`, with `x`/`y`/`s`/`v`, the base frame `c`, the edited frame `r`, `X`, `Y` and the gap `z`), the playback state (`a=a`: `s` stop/wait/run, `c` current frame, `v` loops, `r` and `z` gaps) and frame composition (`a=c`), and the renderer composes the frames in the browser and switches them on `requestAnimationFrame` after each frame's gap. The core has no clock.
 
-Frame data counts toward the same storage quota as images. The core keeps at most 4096 images, 4096 placements on each screen and 4096 Unicode placeholder placements, dropping the oldest. Not done: deleting only the frames (`a=d` with `d=f`).
+Frame data counts toward the same storage quota as images. The core keeps at most 4096 images, 4096 placements on each screen and 4096 Unicode placeholder placements, dropping the oldest.
+
+Deleting frames (`a=d` with `d=f` or `d=F`) works as in kitty: it deletes the one frame numbered `r` (the first frame without `r`), and `d=F` deletes the whole image when it has only one frame. The data of a deleted frame counts toward the quota until the image is deleted.
 
 ### Decoded pixels and memory
 

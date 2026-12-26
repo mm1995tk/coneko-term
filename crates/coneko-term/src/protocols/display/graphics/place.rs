@@ -1,6 +1,7 @@
 //! `a=p`・`a=T` の置き方の読み取りと、`a=d` の読み取り。読み取った仕事（置く・消す）を画面に当てる所と、
 //! 画面に置いた配置を読む所（[`placements`]）もここに置く。
 
+use super::animation::reference_error;
 use super::keys::{Keys, Numbered};
 use super::protocol::Exec;
 use super::protocol::{send, Fail, Target, EINVAL};
@@ -12,8 +13,8 @@ use crate::terminal::screen::{
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use terminal_specs::spec::kitty::graphics::{
-    CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey, PlacementKind,
-    MIN_RELATIVE_CHAIN, PARENT_CYCLE, PARENT_NOT_FOUND, PARENT_TOO_DEEP,
+    delete_frames, CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey,
+    PlacementKind, MIN_RELATIVE_CHAIN, PARENT_CYCLE, PARENT_NOT_FOUND, PARENT_TOO_DEEP,
 };
 
 /// 1 つの配置が使うセルの数の上限（行も列も）。
@@ -461,8 +462,13 @@ impl Exec<'_> {
             Delete::Row => DeleteTarget::Row(key(DeleteKey::Y)?),
             Delete::ZIndex => DeleteTarget::Z(signed_z()?),
             Delete::IdRange => DeleteTarget::IdRange(key(DeleteKey::X)?..=key(DeleteKey::Y)?),
-            // コマだけを消すこと（`f`）は扱わない。
-            Delete::Frames => return Ok(()),
+            Delete::Frames => {
+                let frame = keys.frame().map_err(|_| INVALID)?.unwrap_or(1);
+                return delete_frames(image.id, image.number, delete.free, |image, free| {
+                    self.delete_frame(image, frame, free)
+                })
+                .map_err(|e| (EINVAL, reference_error(e)))?;
+            }
         };
         self.effects.push(Effect::Delete(DeleteSpec {
             target,

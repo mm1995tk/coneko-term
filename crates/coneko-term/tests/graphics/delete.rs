@@ -134,7 +134,7 @@ fn delete_only_touches_visible_placements() {
 }
 
 #[test]
-fn unknown_and_frame_deletes_do_nothing() {
+fn unknown_deletes_and_frame_deletes_without_an_image_do_nothing() {
     let mut t = Terminal::new(8, 20);
     three(&mut t);
     apc(&mut t, "a=d,d=f");

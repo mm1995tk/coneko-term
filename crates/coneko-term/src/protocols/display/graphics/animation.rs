@@ -10,7 +10,8 @@ use crate::terminal::images::{
     FrameBase, FrameOp, Image, PlayState, DEFAULT_GAP, MAX_FRAMES, MAX_OPS,
 };
 use terminal_specs::spec::kitty::graphics::{
-    AnimationKey, AnimationState, CompositionKey, CompositionMode, FrameKey,
+    AnimationKey, AnimationState, CompositionKey, CompositionMode, FrameKey, ImageReference,
+    ImageReferenceError,
 };
 
 /// `a=f` の、画像の送り方以外のキー。
@@ -48,20 +49,27 @@ pub(super) fn parse_frame_keys(keys: Keys<'_, FrameKey>) -> Result<FrameKeys, Fa
 
 const ENOENT: Fail = ("ENOENT", "image or frame not found");
 
+/// 画像を指していない命令への、誤りの文言。
+pub(super) fn reference_error(error: ImageReferenceError) -> &'static str {
+    match error {
+        ImageReferenceError::Both => "cannot specify both i and I",
+        ImageReferenceError::Missing => "image id or number is required",
+    }
+}
+
 impl Exec<'_> {
     /// `i=` か `I=` で画像を引く。
     fn target_image(&self, reply: &Target) -> Result<u32, Fail> {
-        if reply.id != 0 && reply.number != 0 {
-            return Err((EINVAL, "cannot specify both i and I"));
+        let image = ImageReference::new(reply.id, reply.number)
+            .map_err(|e| (EINVAL, reference_error(e)))?;
+        self.referenced_image(image).map(|i| i.id).ok_or(ENOENT)
+    }
+
+    fn referenced_image(&self, image: ImageReference) -> Option<&Image> {
+        match image {
+            ImageReference::Id(id) => self.images.get(id),
+            ImageReference::Number(number) => self.images.get_by_number(number),
         }
-        let image = if reply.id != 0 {
-            self.images.get(reply.id)
-        } else if reply.number != 0 {
-            self.images.get_by_number(reply.number)
-        } else {
-            return Err((EINVAL, "image id or number is required"));
-        };
-        image.map(|i| i.id).ok_or(ENOENT)
     }
 
     /// [`Exec::target_image`] が画像を番号で探すなら、その分の仕事量を足す。
@@ -133,6 +141,43 @@ impl Exec<'_> {
             }
         }
         Ok(id)
+    }
+
+    /// 画像のコマ `frame`（1 始まり）を 1 つ消す（`d=f`・`d=F`）。後ろのコマの番号は 1 つずつ減る。
+    ///
+    /// 仕様が決めていない所は kitty に合わせる: 0 は 1 コマ目、コマの数より大きい番号は最後のコマ。コマが 1 つしか無い
+    /// 画像は、`free` なら画像ごと捨て、そうでなければ変えない。画像が無ければ何もしない。
+    pub(super) fn delete_frame(
+        &mut self,
+        image: ImageReference,
+        frame: u32,
+        free: bool,
+    ) -> Result<(), Fail> {
+        match image {
+            ImageReference::Id(_) => {}
+            ImageReference::Number(_) => self.images.charge_number_lookup(),
+        }
+        let Some(img) = self.referenced_image(image) else {
+            return Ok(());
+        };
+        let (id, count) = (img.id, img.animation.frame_count() as u32);
+        if count == 1 {
+            if free {
+                self.images.remove(id);
+            }
+            return Ok(());
+        }
+        if img.animation.ops.len() >= MAX_OPS {
+            return Err(("ENOSPC", "too many frames"));
+        }
+        let target = frame.clamp(1, count);
+        if !self.images.push_op(id, FrameOp::Delete { target }) {
+            return Err(too_big());
+        }
+        if let Some(img) = self.images.image_mut(id) {
+            img.animation.remove_frame(target);
+        }
+        Ok(())
     }
 
     /// `a=a`。

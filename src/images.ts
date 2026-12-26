@@ -1061,13 +1061,15 @@ async function pump(c: ImageCache, id: number, entry: Entry, a: AnimState): Prom
       }
       a.work += a.frames[0].width * a.frames[0].height;
       if (!checkAnimation(c, entry, a)) return;
-      const touched = await applyFrameOp(c, id, a, op, a.applied);
-      if (!alive()) return;
+      if (op[0] === 2) {
+        deleteFrame(a, op[1]);
+      } else {
+        const touched = await applyFrameOp(c, id, a, op, a.applied);
+        if (!alive()) return;
+        // 変わったコマの絵は作り直す
+        dropBitmap(a, touched);
+      }
       a.applied++;
-      // 変わったコマの絵は作り直す
-      const old = a.bitmaps.get(touched);
-      a.bitmaps.delete(touched);
-      if (old && old !== a.shown) old.close?.();
       if (!checkAnimation(c, entry, a)) return;
     }
   } catch {
@@ -1085,7 +1087,23 @@ async function pump(c: ImageCache, id: number, entry: Entry, a: AnimState): Prom
   }
 }
 
-/** 操作 1 つを当てる。変わったコマの番号（1 始まり）を返す。 */
+/** コマ `frame`（1 始まり）の絵を捨てる。見せている絵は、次の絵ができるまで見せるので閉じない。 */
+function dropBitmap(a: AnimState, frame: number): void {
+  const old = a.bitmaps.get(frame);
+  a.bitmaps.delete(frame);
+  if (old && old !== a.shown) old.close?.();
+}
+
+/** コマ `frame`（1 始まり）を消し、後ろのコマの画素と絵の番号を 1 つずつ減らす。 */
+function deleteFrame(a: AnimState, frame: number): void {
+  dropBitmap(a, frame);
+  a.frames.splice(frame - 1, 1);
+  const kept = [...a.bitmaps];
+  a.bitmaps.clear();
+  for (const [n, image] of kept) a.bitmaps.set(n > frame ? n - 1 : n, image);
+}
+
+/** コマを作る・合成する操作 1 つを当てる。変わったコマの番号（1 始まり）を返す。 */
 async function applyFrameOp(
   c: ImageCache,
   id: number,

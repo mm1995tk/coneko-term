@@ -644,3 +644,25 @@ test("animation: a=c within one frame composes rectangles that do not overlap", 
   await showing([...GREEN, ...GREEN, ...RED, ...RED]);
   t.dispose();
 });
+
+test("animation: a deleted frame is not shown, and the frames after it move up", async () => {
+  const t = createTerminal({ cols: 10, rows: 4 });
+  const { showing, advance } = playback(t);
+  const BLUE = [0, 0, 255, 255];
+  await sendRoot(t);
+  await write(t, apc("a=f,f=32,s=2,v=2,i=1,z=10", rep(GREEN, 4)));
+  await write(t, apc("a=f,f=32,s=2,v=2,i=1,z=10", rep(BLUE, 4)));
+  await write(t, apc("a=a,i=1,r=1,z=10,s=3"));
+  await showing(rep(RED, 4));
+  await advance(10);
+  await showing(rep(GREEN, 4));
+  // 見せているコマ 2 を消すと、次のコマがその番号になる
+  await write(t, apc("a=d,d=f,i=1,r=2"));
+  await showing(rep(BLUE, 4));
+  await advance(10);
+  await showing(rep(RED, 4));
+  // 根を消しても、残ったコマを見せる
+  await write(t, apc("a=d,d=f,i=1,r=1"));
+  await showing(rep(BLUE, 4));
+  t.dispose();
+});

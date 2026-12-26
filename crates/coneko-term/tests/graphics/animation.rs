@@ -300,3 +300,55 @@ fn resending_the_image_drops_its_animation() {
     anim_root(&mut t, 1);
     assert_eq!(t.image(1).unwrap().animation.frame_count(), 1);
 }
+
+/// `d=f` は `r` のコマを 1 つ消し、後ろのコマといまのコマの番号を詰める。
+#[test]
+fn delete_one_frame() {
+    // 表示時間が 0・10・20 の 3 コマで、いまのコマが `current` のとき
+    let after = |current: u32, keys: &str| {
+        let mut t = Terminal::new(5, 20);
+        three_frames(&mut t);
+        apc(&mut t, &format!("a=a,i=1,c={current},q=2"));
+        apc(&mut t, &format!("a=d,{keys}"));
+        assert_eq!(reply(&mut t), "");
+        let a = &t.image(1).unwrap().animation;
+        (a.gaps.clone(), a.current, a.ops.last().cloned())
+    };
+    let deleted = |target| Some(FrameOp::Delete { target });
+    assert_eq!(after(3, "d=f,i=1,r=2"), (vec![0, 20], 2, deleted(2)));
+    assert_eq!(after(2, "d=f,i=1,r=2"), (vec![0, 20], 2, deleted(2)));
+    assert_eq!(after(1, "d=f,i=1,r=2"), (vec![0, 20], 1, deleted(2)));
+    // 番号が無いか 0 なら 1 コマ目、大きすぎれば最後のコマ
+    assert_eq!(after(1, "d=f,i=1"), (vec![10, 20], 1, deleted(1)));
+    assert_eq!(after(2, "d=f,i=1,r=0"), (vec![10, 20], 1, deleted(1)));
+    assert_eq!(after(3, "d=F,i=1,r=9"), (vec![0, 10], 2, deleted(3)));
+}
+
+/// コマが 1 つしか無い画像は、`d=f` では変わらず、`d=F` では配置と一緒に消える。
+#[test]
+fn deleting_the_only_frame() {
+    let mut t = Terminal::new(5, 20);
+    three_frames(&mut t);
+    apc(&mut t, "a=p,i=1,q=2");
+    apc(&mut t, "a=d,d=F,i=1");
+    apc(&mut t, "a=d,d=F,i=1");
+    assert_eq!(t.image(1).unwrap().animation.gaps, vec![20]);
+    apc(&mut t, "a=d,d=f,i=1");
+    assert_eq!(t.image(1).unwrap().animation.frame_count(), 1);
+    assert_eq!(t.placements().len(), 1);
+    apc(&mut t, "a=d,d=F,i=1");
+    assert!(t.image(1).is_none());
+    assert!(t.placements().is_empty());
+}
+
+#[test]
+fn deleting_a_frame_needs_a_readable_target() {
+    let mut t = Terminal::new(5, 20);
+    three_frames(&mut t);
+    apc(&mut t, "a=d,d=f,i=9,r=2");
+    apc(&mut t, "a=d,d=f,r=2");
+    assert_eq!(reply(&mut t), "");
+    apc(&mut t, "a=d,d=f,i=1,r=x");
+    assert!(reply(&mut t).contains("EINVAL"));
+    assert_eq!(t.image(1).unwrap().animation.frame_count(), 3);
+}

@@ -475,6 +475,12 @@ pub enum FrameOp {
         /// 置き換え（`C=1`）か。
         overwrite: bool,
     },
+
+    /// コマ `target` を消す（`a=d` の `d=f`）。後ろのコマの番号は 1 つずつ減る。
+    Delete {
+        /// 消すコマ。
+        target: u32,
+    },
 }
 
 impl FrameOp {
@@ -482,7 +488,7 @@ impl FrameOp {
         OP_COST
             + match self {
                 FrameOp::Load { data, .. } => data.len(),
-                FrameOp::Compose { .. } => 0,
+                FrameOp::Compose { .. } | FrameOp::Delete { .. } => 0,
             }
     }
 }
@@ -545,6 +551,15 @@ impl Animation {
     /// 操作が使うバイト数（画像の上限に数える）。
     pub(crate) fn bytes(&self) -> usize {
         self.ops.iter().map(FrameOp::cost).sum()
+    }
+
+    /// コマ `target`（1 始まり。2 つ以上あるコマの 1 つ）の表示時間を除き、いまのコマの番号を合わせる。消したのが
+    /// いまのコマなら、次のコマ（最後のコマだったなら、その前のコマ）がいまのコマになる。
+    pub(crate) fn remove_frame(&mut self, target: u32) {
+        self.gaps.remove(target as usize - 1);
+        if self.current > target || self.current as usize > self.gaps.len() {
+            self.current -= 1;
+        }
     }
 
     /// いまのコマの表示時間が過ぎたと知らされたとき、次のコマへ進める。進んだら `true`。

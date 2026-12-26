@@ -134,6 +134,7 @@ impl WasmTerminal {
     ///   （コマの番号、または 0xRRGGBBAA）, x, y, 幅, 高さ, 置き換えか, 形式（0 RGB、1 RGBA、2 PNG）,
     ///   圧縮されているか]`
     /// - 四角を重ねる: `[1, 元のコマ, 先のコマ, 元の x, 元の y, 先の x, 先の y, 幅, 高さ, 置き換えか]`
+    /// - コマを消す: `[2, 消すコマ]`。後ろのコマの番号は 1 つずつ減る
     pub fn frame_op(&self, id: u32, index: usize) -> Vec<f64> {
         use coneko_term::graphics::{FrameBase, FrameOp, ImageFormat};
         let Some(op) = self.term.image(id).and_then(|i| i.animation.ops.get(index)) else {
@@ -197,6 +198,7 @@ impl WasmTerminal {
                 f64::from(*height),
                 f64::from(u8::from(*overwrite)),
             ],
+            FrameOp::Delete { target } => vec![2.0, f64::from(*target)],
         }
     }
 

@@ -550,7 +550,7 @@ byte_enum! {
         Number = b'n',
         /// `c`。カーソルのセルにかかる配置。
         Cursor = b'c',
-        /// `f`。アニメーションのコマ。
+        /// `f`。アニメーションのコマ（[`delete_frames`]）。
         Frames = b'f',
         /// `p`。`x`・`y` のセルにかかる配置。
         Cell = b'p',
@@ -601,6 +601,51 @@ impl TryFrom<u8> for Delete {
             free: byte.is_ascii_uppercase(),
         })
     }
+}
+
+/// 命令が指す画像。`i` か `I` のどちらか片方で指す。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ImageReference {
+    /// `i`。画像の ID。
+    Id(u32),
+
+    /// `I`。画像の番号。その番号の、いちばん新しい画像を指す。
+    Number(u32),
+}
+
+/// 画像を指していない命令の誤り。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ImageReferenceError {
+    /// `i` と `I` の両方がある。
+    Both,
+
+    /// `i` も `I` も無い。
+    Missing,
+}
+
+impl ImageReference {
+    /// `i` の値 `id` と `I` の値 `number` から読む。0 は、キーが無いのと同じ。
+    pub fn new(id: u32, number: u32) -> Result<Self, ImageReferenceError> {
+        match (id, number) {
+            (0, 0) => Err(ImageReferenceError::Missing),
+            (id, 0) => Ok(Self::Id(id)),
+            (0, number) => Ok(Self::Number(number)),
+            (_, _) => Err(ImageReferenceError::Both),
+        }
+    }
+}
+
+/// アニメーションのコマを消す（`d=f`・`d=F`）。`id` は `i`、`number` は `I` の値（無ければ 0）、`free` は大文字か。
+///
+/// 仕様は「アニメーションのコマを消す」とだけ書き、どのコマを消すか、コマが残らない画像をどうするかを決めていない。
+/// それは、画像と `free` を受け取る `delete` が決める。画像を指していなければ、`delete` を呼ばずに誤りを返す。
+pub fn delete_frames<T>(
+    id: u32,
+    number: u32,
+    free: bool,
+    delete: impl FnOnce(ImageReference, bool) -> T,
+) -> Result<T, ImageReferenceError> {
+    ImageReference::new(id, number).map(|image| delete(image, free))
 }
 
 /// Unicode placeholder の行・列・画像の ID の上位 8 ビットを表す結合文字（kitty の `rowcolumn-diacritics.txt`）。
