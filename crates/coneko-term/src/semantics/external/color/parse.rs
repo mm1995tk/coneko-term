@@ -1,6 +1,7 @@
-//! 色の文字列表現を RGB に変換する。
+//! 色の値の書き方（`rgb:`・`#`・`rgbi:`・名前・`oklch(…)`・`lab(…)`）を読んで RGB にする。仕様より緩い書き方も、kitty に合わせて受ける。
 
-use super::{oklch, Rgb};
+use super::Rgb;
+use crate::support::color_space;
 use terminal_specs::spec::kitty::colour::{ColourValue, EncodedColour, ScaledComponent};
 
 /// 色の指定（`rgb:`・`#`・`rgbi:`・名前）を、1 つの値が 8 ビットの RGB にする。読めなければ `None`。
@@ -47,11 +48,11 @@ fn lenient(spec: &[u8]) -> Option<Rgb> {
     let spec = std::str::from_utf8(spec).ok()?.to_ascii_lowercase();
     if let Some(values) = arguments(&spec, "oklch") {
         let [lightness, chroma, hue] = numbers(values, 100.0)?;
-        return Some(oklch::to_rgb(lightness, chroma, hue));
+        return Some(color_space::oklch_to_rgb(lightness, chroma, hue));
     }
     if let Some(values) = arguments(&spec, "lab") {
         let [lightness, a, b] = numbers(values, 1.0)?;
-        return Some(oklch::lab_to_rgb(lightness, a, b));
+        return Some(color_space::lab_to_rgb(lightness, a, b));
     }
     let (kind, components) = spec.split_once(':')?;
     let read = match kind {

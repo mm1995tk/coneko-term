@@ -1,6 +1,6 @@
 //! kitty keyboard protocol のモードのフラグ（<https://sw.kovidgoyal.net/kitty/keyboard-protocol/>）の命令
 //! （`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）の読み取りと、命令の実行（[`apply`]）、問い合わせへの返答
-//! （[`Reply`]）やフラグの保存用の命令の書き出し。フラグの積み重ね（[`KeyboardFlagStack`]）は端末の状態
+//! （[`FlagsReport`]）。フラグの積み重ね（[`KeyboardFlagStack`]）は端末の状態
 //! （[`crate::terminal::keyboard_flags`]）が持つ。
 //!
 //! 値の定義は `terminal-specs` の `kitty::keyboard` と `kitty::ControlSequence` を使う。

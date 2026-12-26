@@ -21,7 +21,7 @@ use std::num::NonZeroU32;
 
 use super::animation::{self, FrameKeys};
 use super::keys::{last, lenient, number, signed, Keys, Numbered};
-use super::place::{self, Effect, PlaceKeys};
+use super::placement::{self, Effect, PlaceKeys};
 use crate::support::base64::Base64Decoder;
 use crate::terminal::images::{Image, ImageFormat, Images, AUTO_ID_BASE};
 use crate::terminal::screen::{Feed, Screen};
@@ -361,7 +361,7 @@ fn parse_command(
     let height = size(TransmissionKey::Height)?.unwrap_or(0);
     let place = match t.display {
         Some(display) => {
-            let keys = place::parse_keys(image, display).map_err(fail)?;
+            let keys = placement::parse_keys(image, display).map_err(fail)?;
             // ID の無い画像の配置に付けた `p` は、無視する（仕様）。
             if target.id == 0 && target.number == 0 {
                 keys.without_placement_id()
@@ -667,7 +667,7 @@ impl Exec<'_> {
                     let Some(image) = self.images.get(assigned) else {
                         return;
                     };
-                    let placed = place::resolve(image, &place_keys, self.images.cell_size())
+                    let placed = placement::resolve(image, &place_keys, self.images.cell_size())
                         .and_then(|placement| self.put(placement, &place_keys));
                     if let Err(f) = placed {
                         send(&reply, assigned, Err(f), out);
@@ -749,7 +749,7 @@ pub(crate) fn apply(
     screen: &mut Screen,
     command: Command<'_>,
 ) -> Output {
-    place::settle(images, screen);
+    placement::settle(images, screen);
     let mut reply = Vec::new();
     let mut exec = Exec {
         images,
@@ -764,7 +764,7 @@ pub(crate) fn apply(
         effects,
         ..
     } = exec;
-    let feed = place::apply_effects(images, screen, effects);
+    let feed = placement::apply_effects(images, screen, effects);
     Output {
         reply,
         feed,

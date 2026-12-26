@@ -1,12 +1,10 @@
 //! OKLCH と CIE Lab の色を RGB にする計算。式と、RGB で表せない色の切り詰め方は kitty と同じ。
 
-use super::Rgb;
-
 /// これより小さい彩度は、無彩色として扱う。
 const ACHROMATIC: f64 = 0.00001;
 
-/// OKLCH の色を RGB にする。`lightness` は 0〜1、`hue` は度。RGB で表せない色は、いちばん近い端の値に切り詰める。
-pub(super) fn to_rgb(lightness: f64, chroma: f64, hue: f64) -> Rgb {
+/// OKLCH の色を、1 つの値が 8 ビットの RGB にする。`lightness` は 0〜1、`hue` は度。RGB で表せない色は、いちばん近い端の値に切り詰める。
+pub(crate) fn oklch_to_rgb(lightness: f64, chroma: f64, hue: f64) -> [u8; 3] {
     let lightness = unit(lightness);
     let chroma = chroma.max(0.0);
     if !chroma.is_finite() || !hue.is_finite() || lightness <= 0.0 {
@@ -32,7 +30,7 @@ pub(super) fn to_rgb(lightness: f64, chroma: f64, hue: f64) -> Rgb {
 }
 
 /// CIE Lab（白は D65）の色を RGB にする。`lightness` は 0〜100。
-pub(super) fn lab_to_rgb(lightness: f64, a: f64, b: f64) -> Rgb {
+pub(crate) fn lab_to_rgb(lightness: f64, a: f64, b: f64) -> [u8; 3] {
     const DELTA: f64 = 6.0 / 29.0;
     let linear = |t: f64| {
         if t > DELTA {
@@ -59,7 +57,7 @@ pub(super) fn lab_to_rgb(lightness: f64, a: f64, b: f64) -> Rgb {
     let lightness = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
     let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
     let b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
-    to_rgb(lightness, a.hypot(b), b.atan2(a).to_degrees())
+    oklch_to_rgb(lightness, a.hypot(b), b.atan2(a).to_degrees())
 }
 
 /// 0〜1 に切り詰める。
@@ -96,7 +94,7 @@ mod tests {
             ([0.5, f64::INFINITY, 0.0], [0, 0, 0]),
         ] {
             let [lightness, chroma, hue] = oklch;
-            assert_eq!(to_rgb(lightness, chroma, hue), rgb, "{oklch:?}");
+            assert_eq!(oklch_to_rgb(lightness, chroma, hue), rgb, "{oklch:?}");
         }
     }
 

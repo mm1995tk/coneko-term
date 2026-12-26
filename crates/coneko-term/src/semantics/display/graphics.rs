@@ -1,12 +1,12 @@
-//! kitty graphics protocol の最初の段。APC で送られた画像を受け取り、持つ。
+//! kitty graphics protocol。APC で送られた画像を受け取って持ち、画面に置く。
 //! 命令（APC `G`）の読み取りと実行と返事は `command`、キーの値の読み方は `keys`、置き方と消し方の読み取りと
-//! 画面への当て方は `place`、画面の復元に使う画像と配置の書き出しは `restore` に置く。実行
+//! 画面への当て方と配置の一覧は `placement`、アニメーションは `animation`、placeholder の字の読み取りは `placeholder`、画面の復元に使う画像と配置の書き出しは `restore` に置く。実行
 //! （`apply`）は画像の表と画面だけを書き、返事と残った行送りを返す。それを出口に書くのは
 //! ターミナルの側。
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/graphics-protocol/>
 //!
-//! # この段で扱うもの
+//! # 扱うもの
 //!
 //! - 動作 `a=t`（送るだけ）と `a=q`（問い合わせ）。分割送信（`m=1` / `m=0`）、画像の番号
 //!   （`i=`、`I=`）、返事の抑制（`q=1`、`q=2`）。`i=` と `I=` の両方は `EINVAL`。ただし `i=` が
@@ -20,7 +20,7 @@
 //!   coneko-term は OS のファイルにも共有メモリにも触らない。
 //! - 置く（`a=T`・`a=p`）と消す（`a=d`）は、次の「置く」「消す」の節。
 //! - `U=1` の配置は画面に置かず、仮の配置として持つ。字（[`PLACEHOLDER`]）が引く。次の「Unicode placeholder」の節。
-//! - アニメーション（`a=f`・`a=a`・`a=c`）は次の「アニメーション」の節。
+//! - アニメーション（`a=f`・`a=a`・`a=c`）の読み取りと実行は `animation`。コマと再生の状態は、画像の表が持つ（[`Animation`]）。
 //! - 規格に無い動作は捨てる。
 //!
 //! # 置く（配置）
@@ -100,8 +100,8 @@
 mod animation;
 pub(crate) mod command;
 mod keys;
-mod place;
 mod placeholder;
+mod placement;
 pub(crate) mod restore;
 
 pub use crate::terminal::images::{
@@ -109,8 +109,8 @@ pub use crate::terminal::images::{
     DEFAULT_GAP, DEFAULT_QUOTA, MAX_FRAMES, MAX_IMAGES, MAX_OPS, MAX_VIRTUALS,
 };
 pub(crate) use command::{apply, Output, Upload};
-pub(crate) use place::{feed_step, placements, set_quota, virtual_name, visible_placements};
 pub use placeholder::PLACEHOLDER;
+pub(crate) use placement::{feed_step, placements, set_quota, virtual_name, visible_placements};
 
 use crate::terminal::screen::Placement;
 

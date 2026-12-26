@@ -1,11 +1,11 @@
-//! プログラムの状態の報告（Program Status Protocol、OSC 7501、改訂 0.4）: 報告の読み取りと問い合わせへの返答、
-//! 記録とイベント。プログラムが「いま何をしているか」（idle・working・done・blocked・error）を端末へ伝える。
+//! プログラムの状態の報告（Program Status Protocol、OSC 7501、改訂 0.4）: 報告の読み取りと実行、
+//! 問い合わせへの返答。プログラムが「いま何をしているか」（idle・working・done・blocked・error）を端末へ伝える。
 //!
 //! キー・値・区切り・上限の定義と、報告を読んで上限と文法を確かめることは、`terminal-specs` の `rex` がする。
 //!
 //! ここは、報告を読むこと（[`Command::request`]）と、問い合わせに
-//! 答えること（[`QueryReply`]）に加えて、記録（id ごとに 1 つ）を持ち、記録が変わったら [`ProgramStatusChange`] を
-//! 返すところまで受け持つ。変化をイベント（[`crate::Event::ProgramStatus`]）にすることと、返答を出口に入れる
+//! 答えること（[`QueryReply`]）に加えて、報告を記録（id ごとに 1 つ。[`Records`]）に当て、記録が変わったら
+//! [`ProgramStatusChange`] を返すところまで受け持つ。記録は端末の状態（[`crate::terminal::program_status`]）が持つ。変化をイベント（[`crate::Event::ProgramStatus`]）にすることと、返答を出口に入れる
 //! ことは入出力の係（`crate::driver`）がする。何をどう見せるか（タブの印、通知など）は呼ぶ側が決める。
 //!
 //! 記録の寿命:

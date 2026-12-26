@@ -2,6 +2,7 @@
 //!
 //! - [`base64`] は、base64 の読み書き。
 //! - [`blocks`] は、伸ばさずに溜めるバイト列と、それを 1 つにまとめる手続き。
+//! - [`color_space`] は、OKLCH と CIE Lab の色を RGB にする計算。
 //! - [`decimal`] は、字で書いた 10 進の整数の読み取り。
 //! - [`utf8`] は、分けて届くバイト列が UTF-8 かを、続きから確かめる道具。
 //! - [`work`] は、予算つきの書き込みが使う仕事量の数え方と計器、その検査の道具。
@@ -12,6 +13,7 @@
 
 pub(crate) mod base64;
 pub(crate) mod blocks;
+pub(crate) mod color_space;
 pub(crate) mod decimal;
 pub(crate) mod utf8;
 pub(crate) mod work;

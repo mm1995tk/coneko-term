@@ -10,11 +10,11 @@
 //! 書き出しは形ごとに、書き方の設定と書き出しの関数を 1 組ずつ子のモジュールに置く。
 //!
 //! - `key`: キー入力 1 つを表す型（[`KeyEvent`] など）。DOM や GUI に依らない。ここで再公開する。
-//! - `legacy`: 従来の形式（xterm と同じ。US 配列では xterm.js 6.0.0 と同じバイト列）。`write_legacy` と
+//! - `legacy`: 従来の形式（kitty の仕様の「Legacy key event encoding」）。`write_legacy` と
 //!   `LegacyOptions`。
 //! - `kitty`: kitty の形式（`CSI ... u` と、従来の終端を使う `CSI ... ~` など）。`write_kitty` と `KittyFields`。
-//! - `flags`: kitty のフラグの命令（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）の読み取りと書き出し、フラグの
-//!   積み重ね（`KeyboardFlagStack`）と命令の実行。積み重ねは端末本体が画面ごとに持ち、いまの画面のフラグを
+//! - `flags`: kitty のフラグの命令（`CSI > u`・`CSI < u`・`CSI = u`・`CSI ? u`）の読み取りと実行。フラグの
+//!   積み重ね（`KeyboardFlagStack`）は端末の状態が画面ごとに持ち、いまの画面のフラグを
 //!   [`KeyModes::kitty_flags`] で渡す。
 //!
 //! 書き出しの関数は、決まった形のとおりに書くだけで、端末の状態を持たない。どれも `out` の後ろに足し、書いたかどうかを

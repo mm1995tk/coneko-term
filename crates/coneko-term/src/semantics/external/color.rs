@@ -1,10 +1,10 @@
 //! 色: 色の設定・問い合わせ・既定に戻す命令（xterm の OSC 4・10〜12・104・110〜112、kitty の OSC 21）の
-//! 型と読み取り（`from_osc`）と書き出し（`write_colour`、画面の復元に使う）、色の表（[`Colors`]）と色の状態
-//! （テーマ・色の積み重ね・変わった印）、色の OSC の実行（`apply`）。
+//! 型と読み取り（`from_osc`）と書き出し（`write_colour`、画面の復元に使う）、色の OSC の実行（`apply`）。色の表（[`Colors`]）と
+//! 色の状態（テーマ・色の積み重ね・変わった印）は端末の状態（[`crate::terminal::colors`]）が持つ。
 //!
 //! 番号とキーの値の定義は `terminal-specs` の `xterm` と `kitty::colour` のものを使う。
-//! セルに付く色（パレットの番号や RGB）は [`crate::screen`] の字の属性が持つ。ここは、その番号や
-//! 既定の色が実際にどの色になるかの表と、その変更・リセット・積み重ねを持つ。
+//! セルに付く色（パレットの番号や RGB）は [`crate::screen`] の字の属性が持つ。その番号や
+//! 既定の色が実際にどの色になるかは、色の表が決める。ここは、命令を読んで、表の変更・リセット・積み重ねをさせる。
 //!
 //! 色の表（[`Colors`]）は 1 つで、OSC 4・10・11・12 と OSC 21 のどちらで書いても、もう一方から読める。
 //! 既定の色は [`Theme`] が持つ。
@@ -13,25 +13,23 @@
 //! 呼ぶ側への公開のメソッド（[`crate::Terminal::colors`] など）は入出力の係（`crate::driver`）がする。
 //!
 //! - `request` は、OSC の中身を設定・問い合わせ・リセットの要求（`Request`）に分ける。
-//! - `oklch` は、`oklch(…)`・`lab(…)` の値を RGB にする計算。
 //! - `reply` は、問い合わせへの返答（`Reply`・`ControlAnswer`）の型と、仕様の書き方へ渡す値。
-//! - `spec` は、色の値の書き方（`rgb:`・`#`・`rgbi:`・名前と、`@` の不透明度）を読む（`parse_spec`）。
+//! - `parse` は、色の値の書き方（`rgb:`・`#`・`rgbi:`・名前と、`@` の不透明度）を読む（`parse_spec`）。`oklch(…)`・`lab(…)` を
+//!   RGB にする計算は [`crate::support::color_space`]。
 //! - `stack` は、色の積み重ね（`CSI # P`・`CSI # Q`・`CSI # R`、OSC 30001・30101）の読み書きと実行。
-//! - `theme` は、呼ぶ側が与える既定の色（[`Theme`]）。
 
-mod oklch;
+mod parse;
 mod reply;
 mod request;
-mod spec;
 pub(crate) mod stack;
 
 use crate::terminal::colors::ColorEdit;
 pub use crate::terminal::colors::{ColorChanges, Colors, Rgb, Theme};
 pub(crate) use crate::terminal::colors::{ColorState, Target};
+use parse::parse_spec;
 use reply::ControlAnswer;
 pub(crate) use reply::Reply;
 use request::{Query, Request};
-use spec::parse_spec;
 
 use crate::vt::osc::Terminator;
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
