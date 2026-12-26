@@ -47,6 +47,7 @@
 //! 4. キーごとに、kitty の形式で送るかを決める。
 //!    - 修飾キー単独・ロックのキー: フラグ 8 のときだけ。
 //!    - Print Screen・Pause・メニュー・F13 以降・メディアキー・テンキーの移動のキーと Enter: フラグ 1 か 8。
+//!    - テンキーの真ん中のキー: フラグ 1 か 8。繰り返しと解放は、フラグ 2 だけでも。
 //!    - テンキーの数字と記号: 字のキーと同じ。
 //!    - Esc: フラグ 1 か 8。
 //!    - Enter・Tab・Backspace: フラグ 8、またはフラグ 1 で修飾キーがあるとき。離したときはフラグ 8 のときだけ
@@ -246,10 +247,12 @@ pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEn
         }
         Key::Char(_) => all || (disambiguate && command) || release,
         Key::Unidentified => all || (disambiguate && command),
-        // 字を打つテンキーのキーは、字のキーと同じ。ほか（移動のキー・Enter・真ん中のキー）は、フラグ 1 でも送る。
+        // 字を打つテンキーのキーは、字のキーと同じ。ほか（移動のキー・Enter・真ん中のキー）は、フラグ 1 でも送る。真ん中の
+        // キーの繰り返しは、矢印と同じくフラグ 2 で区別する。
         Key::Keypad(key) => {
             all || (disambiguate && (command || !types_text(key)))
-                || (release && key != KeypadKey::Begin)
+                || release
+                || (key == KeypadKey::Begin && !press)
         }
         // 修飾キー単独とロックのキーは、フラグ 8 のときだけ。
         Key::Modifier(_) | Key::CapsLock | Key::ScrollLock | Key::NumLock => {

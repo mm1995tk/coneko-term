@@ -37,8 +37,7 @@ pub(crate) struct LegacyOptions {
 /// - 離したとき。繰り返しは押したときと同じに書く。
 /// - Super つきの矢印、Shift か Control つきの Insert、Shift つきの Page Up・Page Down（画面のスクロールは
 ///   呼ぶ側が受け持つ）。
-/// - F13〜F35、Caps Lock などのロックのキー・Print Screen・Pause・メニューキー・メディアキー、修飾キー単独、
-///   テンキーの真ん中のキー。
+/// - F13〜F35、Caps Lock などのロックのキー・Print Screen・Pause・メニューキー・メディアキー、修飾キー単独。
 /// - 字のキーで、従来の形式に書き方が無い組み合わせ（Super・Hyper・Meta つき、Control+Shift+英字 など）。呼ぶ側が kitty の
 ///   形式で送る。
 /// - 字を書く場面で [`KeyEvent::text`] が空のとき。
@@ -101,6 +100,10 @@ pub(crate) fn write_legacy(
         }
         Key::End | Key::Keypad(KeypadKey::End) => {
             write_cursor_key(out, CursorKey::End, value, app);
+            true
+        }
+        Key::Keypad(KeypadKey::Begin) => {
+            write_cursor_key(out, CursorKey::KeypadBegin, value, app);
             true
         }
         Key::Insert | Key::Keypad(KeypadKey::Insert) => {
@@ -644,7 +647,10 @@ mod tests {
             key(KeyEvent::press(Key::Keypad(KeypadKey::End))),
             bytes("\x1b[F")
         );
-        assert_eq!(key(KeyEvent::press(Key::Keypad(KeypadKey::Begin))), None);
+        let begin = KeyEvent::press(Key::Keypad(KeypadKey::Begin));
+        assert_eq!(key(begin), bytes("\x1b[E"));
+        assert_eq!(legacy(begin, true), bytes("\x1bOE"));
+        assert_eq!(key(begin.with_modifiers(CTRL)), bytes("\x1b[1;5E"));
     }
 
     /// 押す・繰り返し・離す。

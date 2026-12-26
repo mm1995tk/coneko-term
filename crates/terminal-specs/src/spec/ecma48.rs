@@ -40,7 +40,7 @@ pub const DEL: u8 = 0x7F;
 /// SS3（SINGLE-SHIFT THREE、08/15 または `ESC O`、ECMA-48 8.3.142）。
 ///
 /// 端末が受け取る制御機能としては扱わないので [`C1`] には入れない。xterm は、アプリケーションカーソルキーの
-/// 矢印・Home・End と、修飾キーの無い F1〜F4 の前に送る（[`crate::spec::xterm::CursorKey`]）。
+/// 矢印・Home・End・テンキーの真ん中のキーと、修飾キーの無い F1〜F4 の前に送る（[`crate::spec::xterm::CursorKey`]）。
 pub const SS3: u8 = 0x8F;
 
 byte_enum! {

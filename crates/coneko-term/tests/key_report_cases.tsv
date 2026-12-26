@@ -202,7 +202,9 @@
 -	press	keypad:separator	ctrl	-	-	,	kitty	\e[57416;5u
 -	press	keypad:enter	-	-	-	-	legacy	\r
 \e[?1h	press	keypad:left	-	-	-	-	legacy	\eOD
--	press	keypad:begin	-	-	-	-	none	-
+-	press	keypad:begin	-	-	-	-	legacy	\e[E
+\e[?1h	press	keypad:begin	-	-	-	-	legacy	\eOE
+-	press	keypad:begin	ctrl	-	-	-	legacy	\e[1;5E
 # フラグ 1 では、字を打たないテンキーのキーと、修飾キーと一緒のテンキーを、本体側と別のキーとして送る
 \e[>1u	press	keypad:enter	-	-	-	-	kitty	\e[57414u
 \e[>1u	press	keypad:enter	ctrl	-	-	-	kitty	\e[57414;5u
@@ -215,7 +217,9 @@
 \e[>2u	press	keypad:up	-	-	-	-	legacy	\e[A
 \e[>2u	release	keypad:left	-	-	-	-	kitty	\e[1;1:3D
 \e[>2u	release	keypad:5	-	-	-	-	kitty	\e[53;1:3u
-\e[>2u	release	keypad:begin	-	-	-	-	none	-
+\e[>2u	press	keypad:begin	-	-	-	-	legacy	\e[E
+\e[>2u	repeat	keypad:begin	-	-	-	-	kitty	\e[1;1:2E
+\e[>2u	release	keypad:begin	-	-	-	-	kitty	\e[1;1:3E
 \e[>2u	release	keypad:enter	-	-	-	-	none	-
 \e[>8u	press	keypad:enter	-	-	-	-	kitty	\e[57414u
 \e[>8u	press	keypad:5	-	-	-	5	kitty	\e[57404u

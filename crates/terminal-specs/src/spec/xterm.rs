@@ -859,7 +859,7 @@ impl WriteSequence for SgrMouseReport {
 byte_enum! {
     /// キーの送り方（ctlseqs の「PC-Style Function Keys」）のうち、`SS3 final` か `CSI 1 ; m final` で送るキーの終端。
     ///
-    /// 矢印・Home・End は、修飾キーが無ければアプリケーションカーソルキー（DECCKM）で `SS3 final`、
+    /// 矢印・Home・End・テンキーの真ん中のキーは、修飾キーが無ければアプリケーションカーソルキー（DECCKM）で `SS3 final`、
     /// そうでなければ `CSI final`。F1〜F4 は、修飾キーが無ければ `SS3 final`。修飾キーがあれば、どれも
     /// `CSI 1 ; m final`（m は [`KEY_MODIFIER_OFFSET`] と修飾キーの値の和）。SS3 は [`crate::spec::ecma48::SS3`]。
     pub enum CursorKey {
@@ -880,6 +880,9 @@ byte_enum! {
 
         /// `F`。End。
         End = b'F',
+
+        /// `E`。テンキーの真ん中のキー（Num Lock が切れているときの 5）。
+        KeypadBegin = b'E',
 
         /// `P`。F1。
         F1 = b'P',
@@ -984,7 +987,7 @@ pub const KEY_MODIFIER_OFFSET: u32 = 1;
 /// [`CursorKey`] を書く。
 ///
 /// `modifiers` は、修飾キーの値（[`KEY_MODIFIER_SHIFT`] など）の和。0 でなければ `CSI 1 ; m 終端` にする。0 なら、F1〜F4 は
-/// `SS3 終端`、矢印・Home・End は、`application`（DECCKM が立っているか）なら `SS3 終端`、そうでなければ `CSI 終端` にする。
+/// `SS3 終端`、ほかは、`application`（DECCKM が立っているか）なら `SS3 終端`、そうでなければ `CSI 終端` にする。
 pub fn write_cursor_key(
     out: &mut impl Extend<u8>,
     key: CursorKey,
@@ -1005,7 +1008,8 @@ pub fn write_cursor_key(
         | CursorKey::Right
         | CursorKey::Left
         | CursorKey::Home
-        | CursorKey::End => application,
+        | CursorKey::End
+        | CursorKey::KeypadBegin => application,
     };
     if ss3 {
         out.extend([C0::Esc.into(), SS3 - 0x40, key.into()]);
@@ -1286,6 +1290,7 @@ mod tests {
             (CursorKey::Left, b'D'),
             (CursorKey::Home, b'H'),
             (CursorKey::End, b'F'),
+            (CursorKey::KeypadBegin, b'E'),
             (CursorKey::F1, b'P'),
             (CursorKey::F2, b'Q'),
             (CursorKey::F3, b'R'),
@@ -1296,7 +1301,7 @@ mod tests {
             assert_eq!(CursorKey::try_from(byte), Ok(key));
         }
         for b in 0u8..=255 {
-            assert_eq!(CursorKey::try_from(b).is_ok(), b"ABCDHFPQRS".contains(&b));
+            assert_eq!(CursorKey::try_from(b).is_ok(), b"ABCDHFEPQRS".contains(&b));
         }
         check_numbers::<TildeKey>(&[2, 3, 5, 6, 15, 17, 18, 19, 20, 21, 23, 24]);
         assert_eq!(u32::from(TildeKey::F5), 15);
