@@ -269,7 +269,9 @@ fn char_key(out: &mut Vec<u8>, event: &KeyEvent<'_>, c: char, held: Held) -> boo
 ///
 /// - Shift なし: キーの字。ASCII でなければ、標準の配列で同じ位置にある字（ロシア語配列の `с` のキーは `c`、ドイツ語配列の
 ///   `ü` のキーは `[`）。
-/// - Shift あり: いまの配列で Shift をかけた字。分からなければ US 配列の Shift の字。キーの字と変わらなければ `None`。
+/// - Shift あり: いまの配列で Shift をかけた字。分からなければ US 配列の Shift の字。キーの字と変わらなければ（テンキー
+///   の数字など）`None`。ただし US 配列でない配列では、呼ぶ側が Shift なしの字を知らず、キーの字に Shift をかけた字を入れる
+///   ことがある（ブラウザーでは、ドイツ語配列の Shift+`#` は、キーの字も `'`）ので、その字にする。
 ///   Control+Shift+英字は `None`。文書は Control+Shift を全部 `CSI u` で送るとしているが、kitty 本体は英字のほかを
 ///   Shift をかけた字で送る（Control+Shift+`-` は `_` の US）。
 /// - 空白: Control と Alt の両方に Shift を足したときだけ `None`。
@@ -285,7 +287,7 @@ fn legacy_ascii(c: char, alternates: AlternateKeys, held: Held) -> Option<u8> {
         _ => alternates
             .shifted
             .map_or_else(|| key.and_then(us_shifted), printable)
-            .filter(|&shifted| Some(shifted) != key),
+            .filter(|&shifted| Some(shifted) != key || alternates.base_layout.is_some()),
     }
 }
 

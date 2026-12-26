@@ -307,7 +307,7 @@ impl Screen {
     /// 今の画面の配置 `parent` の下に配置 `name` を置くと、親をたどって自分に戻るか。
     pub(crate) fn makes_cycle(&mut self, name: PlacementName, parent: PlacementName) -> bool {
         self.charge_chain();
-        name == parent || chain(&self.buf().relatives, parent).any(|r| r.placement.name() == name)
+        name == parent || chain(&self.buf().relatives, parent).any(|r| r.parent == name)
     }
 
     /// 今の画面の配置 `parent` の下に配置 `name` を置いたときの、相対の配置が連なる長さ。すでに `name` の下に
