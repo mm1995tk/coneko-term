@@ -754,6 +754,83 @@ pub const fn diacritic_number(c: char) -> Option<u32> {
     None
 }
 
+/// Unicode placeholder のセル 1 つに書かれている値。省かれた値は `None`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaceholderCell {
+    /// 前景色が表す、画像の ID の下位の桁（256 色なら 8 ビット、24 ビット色なら 24 ビット）。
+    pub foreground: u32,
+
+    /// 下線の色が表す、配置の ID。色が無ければ 0。
+    pub underline: u32,
+
+    /// 1 つ目の結合文字が表す、画像の中の行。
+    pub row: Option<u32>,
+
+    /// 2 つ目の結合文字が表す、画像の中の列。
+    pub column: Option<u32>,
+
+    /// 3 つ目の結合文字が表す、画像の ID の上位 8 ビット。
+    pub image_id_high: Option<u32>,
+}
+
+/// 省かれた値も決まった Unicode placeholder。値の意味は [`PlaceholderCell`] と同じ。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placeholder {
+    /// 画像の ID の下位の桁。
+    pub foreground: u32,
+
+    /// 配置の ID。
+    pub underline: u32,
+
+    /// 画像の中の行。
+    pub row: u32,
+
+    /// 画像の中の列。
+    pub column: u32,
+
+    /// 画像の ID の上位 8 ビット。
+    pub image_id_high: u32,
+}
+
+impl PlaceholderCell {
+    /// 省かれた値を、左隣のセルから決める。`left` は、左隣が placeholder のときの、決まった値。
+    ///
+    /// 仕様の 3 つの規則で決まらない値だけを、その値の `infer_*` で決める。仕様は、そのとき端末がほかの推測を
+    /// してもよいとする。
+    pub fn resolve(
+        self,
+        left: Option<Placeholder>,
+        infer_row: impl FnOnce() -> u32,
+        infer_column: impl FnOnce() -> u32,
+        infer_image_id_high: impl FnOnce() -> u32,
+    ) -> Placeholder {
+        let left =
+            left.filter(|l| (l.foreground, l.underline) == (self.foreground, self.underline));
+        let (row, column, image_id_high) = match (self.row, self.column, self.image_id_high, left) {
+            (None, None, None, Some(l)) => {
+                (Some(l.row), l.column.checked_add(1), Some(l.image_id_high))
+            }
+
+            (Some(row), None, None, Some(l)) if row == l.row => {
+                (Some(row), l.column.checked_add(1), Some(l.image_id_high))
+            }
+            (Some(row), Some(column), None, Some(l))
+                if row == l.row && Some(column) == l.column.checked_add(1) =>
+            {
+                (Some(row), Some(column), Some(l.image_id_high))
+            }
+            (row, column, image_id_high, _) => (row, column, image_id_high),
+        };
+        Placeholder {
+            foreground: self.foreground,
+            underline: self.underline,
+            row: row.unwrap_or_else(infer_row),
+            column: column.unwrap_or_else(infer_column),
+            image_id_high: image_id_high.unwrap_or_else(infer_image_id_high),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1016,5 +1093,54 @@ mod tests {
         assert_eq!(diacritic_number('a'), None);
         assert_eq!(diacritic_number(PLACEHOLDER), None);
         assert_eq!(diacritic_number('\u{0306}'), None);
+    }
+
+    #[test]
+    fn placeholder_takes_omitted_values_from_the_left_cell() {
+        let cell = |row, column, image_id_high| PlaceholderCell {
+            foreground: 42,
+            underline: 7,
+            row,
+            column,
+            image_id_high,
+        };
+        let placeholder = |row, column, image_id_high| Placeholder {
+            foreground: 42,
+            underline: 7,
+            row,
+            column,
+            image_id_high,
+        };
+        // 規則で決まらない値だけが 100・101・102 になる
+        let resolve = |cell: PlaceholderCell, left| cell.resolve(left, || 100, || 101, || 102);
+        let left = placeholder(3, 5, 2);
+        let other_foreground = Placeholder {
+            foreground: 43,
+            ..left
+        };
+        let other_underline = Placeholder {
+            underline: 0,
+            ..left
+        };
+        for (omitted, inferred) in [
+            (cell(None, None, None), placeholder(100, 101, 102)),
+            (cell(Some(3), None, None), placeholder(3, 101, 102)),
+            (cell(Some(3), Some(6), None), placeholder(3, 6, 102)),
+        ] {
+            assert_eq!(resolve(omitted, Some(left)), placeholder(3, 6, 2));
+            // 左隣が placeholder でないか、色が違う
+            for left in [None, Some(other_foreground), Some(other_underline)] {
+                assert_eq!(resolve(omitted, left), inferred);
+            }
+        }
+        // 行が違う、列が続いていない、値が全部書かれている
+        for (given, resolved) in [
+            (cell(Some(4), None, None), placeholder(4, 101, 102)),
+            (cell(Some(4), Some(6), None), placeholder(4, 6, 102)),
+            (cell(Some(3), Some(5), None), placeholder(3, 5, 102)),
+            (cell(Some(3), Some(6), Some(9)), placeholder(3, 6, 9)),
+        ] {
+            assert_eq!(resolve(given, Some(left)), resolved);
+        }
     }
 }

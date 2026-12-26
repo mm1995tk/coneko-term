@@ -12,9 +12,9 @@ use super::PlacedImage;
 use crate::terminal::images::Images;
 use crate::terminal::screen::{Cell, Color, Content, Placement};
 
-use terminal_specs::spec::kitty::graphics::diacritic_number;
 /// placeholder の字。値は外部規格の定義（kitty graphics）のものを再公開する。
 pub use terminal_specs::spec::kitty::graphics::PLACEHOLDER;
+use terminal_specs::spec::kitty::graphics::{diacritic_number, Placeholder, PlaceholderCell};
 
 /// 色が表す番号。既定の色は番号を持たない。
 fn color_number(c: Color) -> Option<u32> {
@@ -25,62 +25,22 @@ fn color_number(c: Color) -> Option<u32> {
     }
 }
 
-/// 読み取ったセル 1 つ。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Holder {
-    /// 前景色の番号（上位 8 ビットを足す前）。
-    fg: u32,
-    /// 下線の色の番号（0 は無い）。
-    underline: u32,
-    row: u32,
-    col: u32,
-    /// 画像の ID の上位 8 ビット。
-    msb: u32,
-}
-
-/// セルが placeholder なら、結合文字から取れた値（行・列・上位 8 ビット。無ければ `None`）と色。
-fn read_cell(cell: &Cell) -> Option<(u32, u32, [Option<u32>; 3])> {
+/// セルが placeholder なら、色と結合文字から読んだ値。省かれた値は `None`。
+fn read_cell(cell: &Cell) -> Option<PlaceholderCell> {
     let text: &str = match &cell.content {
         Content::Char(c) if *c == PLACEHOLDER => "",
         Content::Cluster(s) if s.starts_with(PLACEHOLDER) => &s[PLACEHOLDER.len_utf8()..],
         _ => return None,
     };
-    let fg = color_number(cell.attrs.fg)?;
-    let underline = color_number(cell.attrs.underline.color).unwrap_or(0);
-    let mut marks = [None; 3];
     // 表にある字だけを数える（知らない結合文字は捨てる）。4 つ目以降も捨てる。
-    for (slot, n) in marks
-        .iter_mut()
-        .zip(text.chars().filter_map(diacritic_number))
-    {
-        *slot = Some(n);
-    }
-    Some((fg, underline, marks))
-}
-
-/// 左のセル `left` を踏まえて、省かれた値を埋める（仕様の 3 つの規則を左から順に当てる）。
-fn resolve(fg: u32, underline: u32, marks: [Option<u32>; 3], left: Option<Holder>) -> Holder {
-    let same = |l: &Holder| l.fg == fg && l.underline == underline;
-    let (row, col, msb) = match (marks, left) {
-        // 結合文字が無い: 左のセルの行、1 つ右の列。
-        ([None, ..], Some(l)) if same(&l) => (l.row, l.col + 1, l.msb),
-        ([None, ..], _) => (0, 0, 0),
-        // 行だけ: 左のセルと同じ行なら 1 つ右の列。
-        ([Some(r), None, _], Some(l)) if same(&l) && l.row == r => (r, l.col + 1, l.msb),
-        ([Some(r), None, m], _) => (r, 0, m.unwrap_or(0)),
-        // 行と列: 左のセルと同じ行で列が 1 つ違うなら、上位 8 ビットを引き継ぐ。
-        ([Some(r), Some(c), None], Some(l)) if same(&l) && l.row == r && l.col + 1 == c => {
-            (r, c, l.msb)
-        }
-        ([Some(r), Some(c), m], _) => (r, c, m.unwrap_or(0)),
-    };
-    Holder {
-        fg,
-        underline,
-        row,
-        col,
-        msb,
-    }
+    let mut marks = text.chars().filter_map(diacritic_number);
+    Some(PlaceholderCell {
+        foreground: color_number(cell.attrs.fg)?,
+        underline: color_number(cell.attrs.underline.color).unwrap_or(0),
+        row: marks.next(),
+        column: marks.next(),
+        image_id_high: marks.next(),
+    })
 }
 
 /// 同じ行で続く、同じ画像・同じ配置の、列が 1 つずつ増える placeholder の連なり。
@@ -103,12 +63,16 @@ pub(crate) fn derive<'a>(
         return out;
     }
     for (row, cells) in rows {
-        let mut left: Option<Holder> = None;
+        let mut left: Option<Placeholder> = None;
         let mut run: Option<Run> = None;
         for (x, cell) in cells.iter().enumerate() {
-            let holder = read_cell(cell).map(|(fg, ul, marks)| resolve(fg, ul, marks, left));
+            // 左のセルから決まらない値は 0 にする
+            let holder = read_cell(cell).map(|c| c.resolve(left, || 0, || 0, || 0));
             left = holder;
-            let next = holder.map(|h| (h.msb << 24 | h.fg, h.underline, h.row, h.col));
+            let next = holder.map(|h| {
+                let image_id = h.image_id_high << 24 | h.foreground;
+                (image_id, h.underline, h.row, h.column)
+            });
             if let (Some(r), Some((image_id, placement_id, hr, hc))) = (&mut run, next) {
                 if r.image_id == image_id
                     && r.placement_id == placement_id
