@@ -2,7 +2,7 @@
 //! （折り返し待ちを含む）を書く。
 
 use super::{num, Out, Target};
-use crate::protocols::display::editing::{cursor, erase, lines, tab};
+use crate::semantics::display::editing::{cursor, erase, lines, tab};
 use crate::terminal::screen::{Attrs, Buffer, Content, CursorPos, Line};
 
 impl Out {

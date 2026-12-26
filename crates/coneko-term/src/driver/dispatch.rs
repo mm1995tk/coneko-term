@@ -50,27 +50,30 @@ use super::outbox::{forward_osc, push_dnd_events, push_program_status, sink, Out
 use super::pending::Pending;
 use super::state::State;
 use super::{Event, Terminal};
-use crate::protocols::device;
-use crate::protocols::display::editing;
-use crate::protocols::display::graphics::{self, protocol as graphics_protocol};
-use crate::protocols::display::multi_cursor;
-use crate::protocols::display::prompt::{self, Command as Prompt, PromptMark};
-use crate::protocols::display::text::text_sizing;
-use crate::protocols::display::text::{charsets, print, rect, sgr};
-use crate::protocols::external::clipboard::{self, Clipboard};
-use crate::protocols::external::color::{self, stack::Syntax};
-use crate::protocols::external::dnd::{self, Dnd};
-use crate::protocols::external::file_transfer;
-use crate::protocols::external::notification::{self, Notifications};
-use crate::protocols::external::program_status::{self, Output as ProgramStatusOutput};
-use crate::protocols::external::report;
-use crate::protocols::external::window::{pointer_shape, title};
-use crate::protocols::input::keyboard::{
+use terminal_specs::spec::xterm::FocusReport;
+use terminal_specs::WriteSequence;
+
+use crate::semantics::device;
+use crate::semantics::display::editing;
+use crate::semantics::display::graphics::{self, command};
+use crate::semantics::display::multi_cursor;
+use crate::semantics::display::prompt::{self, Command as Prompt, PromptMark};
+use crate::semantics::display::text::text_sizing;
+use crate::semantics::display::text::{charsets, print, rect, sgr};
+use crate::semantics::external::clipboard::{self, Clipboard};
+use crate::semantics::external::color::{self, stack::Syntax};
+use crate::semantics::external::dnd::{self, Dnd};
+use crate::semantics::external::file_transfer;
+use crate::semantics::external::notification::{self, Notifications};
+use crate::semantics::external::program_status::{self, Output as ProgramStatusOutput};
+use crate::semantics::external::report;
+use crate::semantics::external::window::{pointer_shape, title};
+use crate::semantics::input::keyboard::{
     self, write_legacy, Key, KeyEncoding, KeyEvent, LegacyOptions,
 };
-use crate::protocols::input::mouse::{self, AltScroll, ScrollDir, WheelAction};
-use crate::protocols::input::paste;
-use crate::protocols::modes;
+use crate::semantics::input::mouse::{self, AltScroll, ScrollDir, WheelAction};
+use crate::semantics::input::paste;
+use crate::semantics::modes;
 use crate::support::work;
 use crate::terminal;
 use crate::terminal::drag_and_drop::DragAndDrop;
@@ -156,10 +159,11 @@ impl Handler for State {
                     match report::apply(&self.terminal.screen, self.terminal.modes.origin, c) {
                         report::Output::Reply(reply) => reply,
                         report::Output::ModeAsked(query) => {
-                            query.reply(mode_status(&self.terminal, query))
+                            let status = mode_status(&self.terminal, query);
+                            report::Reply::Mode(report::ModeReport { query, status })
                         }
                     };
-                sink!(self).reply_with(|out| reply.write(out));
+                sink!(self).reply(&reply);
             }
             Command::Rendition(c) => {
                 self.charge(work::DISPATCH);
@@ -189,7 +193,7 @@ impl Handler for State {
             Command::MultiCursor(c) => {
                 self.charge(work::DISPATCH);
                 if let Some(reply) = multi_cursor::apply(&mut self.terminal.screen, c) {
-                    sink!(self).reply_with(|out| reply.write(out));
+                    sink!(self).reply(&reply);
                 }
             }
             Command::Keyboard(c) => {
@@ -199,30 +203,29 @@ impl Handler for State {
                     .keyboard_flags
                     .get_mut(self.terminal.screen.is_alt_screen());
                 if let Some(reply) = keyboard::flags::apply(stack, c) {
-                    sink!(self).reply_with(|out| reply.write(out));
+                    sink!(self).reply(&reply);
                 }
             }
             Command::Graphics(c) => {
                 self.charge(work::DISPATCH + work::cells(c.body_len()));
                 self.graphics_command(c);
             }
-            // 色の積み上げは、1 つの命令が CSI の形と OSC の形を持つ。OSC の形（30001・30101）の中身は番号だけ
-            // （`;` も先頭の `0` も無いときだけ、読み取り（`Decoder`）がこの命令にする）なので、中身の長さは番号の桁数。
-            // 転送するのは `;` の後ろで、空。
+            // 色の積み上げは、1 つの命令が CSI の形と OSC の形を持つ。OSC の形（30001・30101）の中身は番号だけなので、
+            // 転送するのは空。
             Command::ColourStack(c) => {
                 let go = match c.syntax {
                     Syntax::Csi(_) => {
                         self.charge(work::DISPATCH);
                         true
                     }
-                    Syntax::Osc { .. } => {
+                    Syntax::Osc { data, .. } => {
                         let number = c.function.osc_number().unwrap_or(0);
-                        self.osc_gate(decimal_len(number), number, &[])
+                        self.osc_gate(data.len(), number, &[])
                     }
                 };
                 if go {
                     if let Some(reply) = color::stack::apply(&mut self.terminal.colours, c) {
-                        sink!(self).reply_with(|out| reply.write(out));
+                        sink!(self).reply(&reply);
                     }
                 }
             }
@@ -245,7 +248,7 @@ impl Handler for State {
                     let mut sink = sink!(self);
                     // xterm の問い合わせは、返事 1 つずつ返答の残り枠を判定する
                     for reply in color::apply(&mut self.terminal.colours, c) {
-                        sink.reply_with(|out| reply.write(out));
+                        sink.reply(&reply);
                     }
                 }
             }
@@ -272,7 +275,7 @@ impl Handler for State {
                     if let Some(reply) =
                         pointer_shape::apply(self.terminal.pointer_shapes.get_mut(alt), c)
                     {
-                        sink!(self).reply_with(|out| reply.write(out));
+                        sink!(self).reply(&reply);
                     }
                 }
             }
@@ -285,9 +288,7 @@ impl Handler for State {
             Command::ProgramStatus(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
                     match program_status::apply(&mut self.terminal.program_status, c) {
-                        Some(ProgramStatusOutput::Reply(reply)) => {
-                            sink!(self).reply_with(|out| reply.write(out))
-                        }
+                        Some(ProgramStatusOutput::Reply(reply)) => sink!(self).reply(&reply),
                         Some(ProgramStatusOutput::Changes(changes)) => {
                             push_program_status(&mut self.outbox, changes)
                         }
@@ -351,7 +352,7 @@ impl State {
 
     /// kitty graphics の命令（APC `G`）。画像の側に実行させ、仕事量を計器に足し、返事を出口に入れ、
     /// 残った行送りを持ち越す。
-    fn graphics_command(&mut self, command: graphics_protocol::Command<'_>) {
+    fn graphics_command(&mut self, command: command::Command<'_>) {
         let graphics::Output { reply, feed, work } = graphics::apply(
             &mut self.terminal.images,
             &mut self.graphics_upload,
@@ -388,16 +389,6 @@ fn mode_status(terminal: &terminal::State, query: report::ModeQuery) -> report::
     modes::mode_status(&terminal.screen, &terminal.modes, mode)
 }
 
-/// 10 進で書いたときの桁数。
-fn decimal_len(mut n: u32) -> usize {
-    let mut len = 1;
-    while n >= 10 {
-        n /= 10;
-        len += 1;
-    }
-    len
-}
-
 // ---- PTY からの命令の、機能ごとの出口 ----
 
 /// OSC 52・5522。出力は [`clipboard_output`] で出す。5522 の組み立ての残りがあれば返す（呼ぶ側が持ち越す）。
@@ -427,7 +418,7 @@ pub(super) fn clipboard_output(
             location,
             request,
         }),
-        clipboard::Output::Reply(reply) => sink.reply_with(|out| reply.write(out)),
+        clipboard::Output::Reply(reply) => sink.reply(&reply),
     }
     None
 }
@@ -443,7 +434,7 @@ fn dnd_osc(
     let dnd::Output { reply, events } = dnd::apply(state, lasting, command);
     push_dnd_events(sink.outbox, events);
     if let Some(reply) = reply {
-        sink.reply_with(|out| reply.write(out));
+        sink.reply(&reply);
     }
 }
 
@@ -554,14 +545,14 @@ impl Terminal {
                 let report = self
                     .mouse_reporter
                     .report(m.mouse_protocol, m.mouse_encoding, event);
-                Outcome::Sent(send(&mut state.outbox, report, |r, out| r.write(out)))
+                Outcome::Sent(send(&mut state.outbox, report))
             }
             Input::MouseLeave => {
                 let m = &state.terminal.modes;
                 let report = self
                     .mouse_reporter
                     .report_leave(m.mouse_protocol, m.mouse_encoding);
-                Outcome::Sent(send(&mut state.outbox, report, |r, out| r.write(out)))
+                Outcome::Sent(send(&mut state.outbox, report))
             }
             Input::Wheel { event, count } => {
                 let m = &state.terminal.modes;
@@ -575,7 +566,7 @@ impl Terminal {
                 match wheel {
                     mouse::Wheel::Report(Some(report), count) => {
                         for _ in 0..count {
-                            state.outbox.send_with(|out| report.write(out));
+                            state.outbox.send(&report);
                         }
                     }
                     // 代替画面のホイールは、矢印キーとしてキー入力の形で書く
@@ -591,10 +582,10 @@ impl Terminal {
             }
             Input::Paste(text) => {
                 let pasted = paste::apply(state.terminal.modes.bracketed_paste, text);
-                Outcome::Sent(send(&mut state.outbox, pasted, |p, out| p.write(out)))
+                Outcome::Sent(send(&mut state.outbox, pasted))
             }
             Input::Bytes(bytes) => {
-                state.outbox.send(bytes);
+                state.outbox.send_bytes(bytes);
                 Outcome::Nothing
             }
             Input::Focus(focused) => {
@@ -602,9 +593,7 @@ impl Terminal {
                     state.drop_finished_program_status();
                 }
                 if state.terminal.modes.send_focus {
-                    state
-                        .outbox
-                        .send(if focused { b"\x1b[I" } else { b"\x1b[O" });
+                    state.outbox.send(&FocusReport(focused));
                 }
                 Outcome::Nothing
             }
@@ -657,21 +646,22 @@ impl Terminal {
             Input::AnimationStep(id) => Outcome::Stepped(state.terminal.images.step_animation(id)),
             Input::Clipboard(answer) => {
                 let reply = state.clipboard.answer(answer);
-                send(&mut state.outbox, reply, |r, out| r.write(out));
+                send(&mut state.outbox, reply);
                 Outcome::Nothing
             }
             Input::Dnd(answer) => {
-                let packet = state.dnd.answer(&state.terminal.drag_and_drop, answer);
-                Outcome::Sent(send(&mut state.outbox, packet, |p, out| p.write(out)))
+                let answered = state.dnd.answer(&state.terminal.drag_and_drop, answer);
+                push_dnd_events(&mut state.outbox, answered.event);
+                Outcome::Sent(send(&mut state.outbox, answered.reply))
             }
             Input::FileTransfer(reply) => {
                 // セッションの段階と quiet に従って省くかは、機能の状態が決める
                 let reply = file_transfer::reply(&mut state.terminal.file_transfer, reply);
-                send(&mut state.outbox, reply, |r, out| r.write(out));
+                send(&mut state.outbox, reply);
                 Outcome::Nothing
             }
             Input::Notification(reply) => {
-                state.outbox.send_with(|out| reply.write(out));
+                state.outbox.send(&reply);
                 Outcome::Nothing
             }
             // 既定の応答は、機能の答えの命令に変えて当てる
@@ -690,11 +680,11 @@ impl Terminal {
 }
 
 /// 書き方を持つ値（あれば）を、返答の残り枠を通さずに出口へ入れる。入れたかを返す。
-fn send<T>(outbox: &mut Outbox, value: Option<T>, write: impl FnOnce(&T, &mut Vec<u8>)) -> bool {
+fn send(outbox: &mut Outbox, value: Option<impl WriteSequence>) -> bool {
     let Some(value) = value else {
         return false;
     };
-    outbox.send_with(|out| write(&value, out));
+    outbox.send(&value);
     true
 }
 
@@ -726,7 +716,7 @@ fn write_alt_scroll(
 mod tests {
     //! kitty のキーボードのフラグの命令（積む・降ろす・置き換え・問い合わせ・画面ごとの持ち方・RIS）を、
     //! 端末への書き込みから通すテスト。1 つの命令の読み方と、積める数の上限は
-    //! `crate::protocols::input::keyboard::flags` のテストにある。
+    //! `crate::semantics::input::keyboard::flags` のテストにある。
 
     use crate::driver::*;
 

@@ -218,6 +218,7 @@ fn response_to_a_move_becomes_an_event() {
     t.send("t=m:o=1", "text/uri-list text/plain");
     t.send("t=m:o=2", "");
     t.send("t=m:o=0", "");
+    // 知らない値は、受けないものとして扱う
     t.send("t=m:o=9", "");
     assert_eq!(
         t.dnd(),
@@ -228,6 +229,10 @@ fn response_to_a_move_becomes_an_event() {
             },
             DndEvent::DropResponse {
                 operation: Some(DndOperation::Move),
+                mimes: None
+            },
+            DndEvent::DropResponse {
+                operation: None,
                 mimes: None
             },
             DndEvent::DropResponse {
@@ -301,12 +306,14 @@ fn requests_point_into_the_list_of_the_host() {
         ]
     );
     t.drop_data_reply(&reqs[0], DropForm::Mime { remote: false }, b"");
-    t.drop_error_reply(&reqs[1], DndError::Eio, "");
     t.drop_data_reply(&reqs[2], DropForm::File, b"");
+    t.drop_error_reply(&reqs[1], DndError::Eio, "");
     assert_eq!(
         t.out(),
-        "\x1b]72;t=r:x=1:m=0\x1b\\\x1b]72;t=R:x=2;EIO\x1b\\\x1b]72;t=r:x=2:y=1:m=0\x1b\\"
+        "\x1b]72;t=r:x=1:m=0\x1b\\\x1b]72;t=r:x=2:y=1:m=0\x1b\\\x1b]72;t=R:x=2;EIO\x1b\\"
     );
+    assert!(t.drop_drop(loc(0, 0), &s(&list), BOTH, false));
+    t.out();
     t.send("t=r:x=3", "");
     assert_eq!(t.out(), "\x1b]72;t=R:x=3;ENOENT\x1b\\");
 }
@@ -328,14 +335,27 @@ fn data_before_the_drop_is_refused_with_eperm() {
     assert_eq!(t.dnd().len(), 1);
 }
 
+/// 頼みを断ると、ドロップはそこで終わる。
 #[test]
-fn out_of_range_index_is_enoent() {
-    let mut t = H::default();
-    dropped(&mut t, &["text/plain"], false);
-    t.send("t=r:x=2", "");
-    assert_eq!(t.out(), "\x1b]72;t=R:x=2;ENOENT\x1b\\");
-    t.send("t=r:x=0", "");
-    assert_eq!(t.out(), "\x1b]72;t=R:x=0;ENOENT\x1b\\");
+fn refused_requests_end_the_drop() {
+    for (request, error) in [
+        ("x=2", "ENOENT"),
+        ("x=0", "ENOENT"),
+        ("Y=-1", "EINVAL"),
+        ("x=0:Y=9", "EINVAL"),
+        ("Y=9", "EINVAL"),
+        // text/uri-list を先に頼んでいない
+        ("x=1:y=1", "EINVAL"),
+    ] {
+        let mut t = H::default();
+        dropped(&mut t, &["text/plain"], false);
+        t.send(&format!("t=r:{request}"), "");
+        assert_eq!(t.out(), format!("\x1b]72;t=R:{request};{error}\x1b\\"));
+        assert_eq!(t.dnd(), vec![DndEvent::DropFinished { operation: None }]);
+        t.send("t=r:x=1", "");
+        assert_eq!(t.out(), "\x1b]72;t=R:x=1;EPERM\x1b\\");
+        assert!(t.dnd().is_empty());
+    }
 }
 
 #[test]
@@ -367,13 +387,18 @@ fn data_reply_is_chunked_and_ends_with_an_empty_packet() {
 }
 
 #[test]
-fn error_reply_has_a_posix_name_and_a_description() {
+fn error_reply_has_a_posix_name_and_ends_the_drop() {
     let mut t = H::default();
     dropped(&mut t, &["text/plain"], false);
     t.send("t=r:x=1", "");
-    let req = t.requests().next().unwrap();
-    t.drop_error_reply(&req, DndError::Eio, "disk\x1b gone");
+    t.send("t=r:x=1", "");
+    let reqs: Vec<_> = t.requests().collect();
+    t.drop_error_reply(&reqs[0], DndError::Eio, "disk\x1b gone");
     assert_eq!(t.out(), "\x1b]72;t=R:x=1;EIO:disk gone\x1b\\");
+    // ドロップが終わるので、残りの頼みには答えない。
+    assert_eq!(t.dnd(), vec![DndEvent::DropFinished { operation: None }]);
+    t.drop_data_reply(&reqs[1], DropForm::Mime { remote: false }, b"late");
+    assert_eq!(t.out(), "");
 }
 
 /// 終わったドロップへの遅い答えは出さない。次のドロップが始まっていても、同じ番号のデータを頼んでいても、
@@ -456,9 +481,6 @@ fn machine_id_is_kept() {
 fn remote_drop_of_files_and_directories() {
     let mut t = H::default();
     dropped(&mut t, &["text/plain", "text/uri-list"], false);
-    // text/uri-list を先に頼まないと EINVAL。
-    t.send("t=r:x=2:y=1", "");
-    assert_eq!(t.out(), "\x1b]72;t=R:x=2:y=1;EINVAL\x1b\\");
     t.send("t=r:x=2", "");
     let list = t.requests().next().unwrap();
     t.drop_data_reply(
@@ -467,9 +489,6 @@ fn remote_drop_of_files_and_directories() {
         b"file:///a\r\nfile:///d/\r\n",
     );
     assert!(t.out().starts_with("\x1b]72;t=r:x=2:X=1:m=1;"));
-    // text/plain の項目は指せない。
-    t.send("t=r:x=1:y=1", "");
-    assert_eq!(t.out(), "\x1b]72;t=R:x=1:y=1;EINVAL\x1b\\");
     // ファイル、シンボリックリンク。
     t.send("t=r:x=2:y=1", "");
     t.send("t=r:x=2:y=2", "");
@@ -516,8 +535,6 @@ fn remote_drop_of_files_and_directories() {
     );
     t.drop_data_reply(&reqs[0], DropForm::Symlink, b"../target");
     assert!(t.out().starts_with("\x1b]72;t=r:Y=5:x=1:X=1:m=1;"));
-    t.drop_error_reply(&reqs[1], DndError::Enoent, "");
-    assert_eq!(t.out(), "\x1b]72;t=R:Y=5:x=2;ENOENT\x1b\\");
     // ディレクトリを閉じると handle は無効になる。
     t.send("t=r:Y=5", "");
     assert_eq!(
@@ -526,16 +543,24 @@ fn remote_drop_of_files_and_directories() {
     );
     t.send("t=r:Y=5:x=1", "");
     assert_eq!(t.out(), "\x1b]72;t=R:Y=5:x=1;EINVAL\x1b\\");
-    t.send("t=r:Y=9", "");
-    assert_eq!(t.out(), "\x1b]72;t=R:Y=9;EINVAL\x1b\\");
 }
 
-/// 送ったディレクトリの handle は、プログラムが必ず頼みに書ける。書けない大きさの handle は、エラーで答える。
+/// 一覧を頼んだ後でも、`text/uri-list` でない種類の項目は指せない。
+#[test]
+fn entries_belong_to_the_uri_list() {
+    let mut t = H::default();
+    dropped(&mut t, &["text/plain", "text/uri-list"], false);
+    t.send("t=r:x=2", "");
+    t.send("t=r:x=1:y=1", "");
+    assert_eq!(t.out(), "\x1b]72;t=R:x=1:y=1;EINVAL\x1b\\");
+}
+
+/// 送ったディレクトリの handle は、符号付きの 32 ビットに収まる。収まらない handle は、エラーで答える。
 #[test]
 fn directory_handles_fit_in_a_request() {
     let mut t = H::default();
-    dropped(&mut t, &["text/uri-list"], false);
     for (handle, accepted) in [(0x7fff_ffff, true), (0x8000_0000, false), (1, false)] {
+        dropped(&mut t, &["text/uri-list"], false);
         t.send("t=r:x=1", "");
         let req = t.requests().last().unwrap();
         t.drop_data_reply(&req, DropForm::Directory(handle), b"a\0");
@@ -544,7 +569,8 @@ fn directory_handles_fit_in_a_request() {
         assert_eq!(o.contains(";EIO:"), !accepted, "{o:?}");
         t.send(&format!("t=r:Y={handle}:x=1"), "");
         let kind = DropRequestKind::DirEntry { handle, index: 1 };
-        assert_eq!(t.requests().any(|r| r.kind == kind), accepted);
+        let requested = |e: &DndEvent| matches!(e, DndEvent::DropRequest(r) if r.kind == kind);
+        assert_eq!(t.dnd().iter().any(requested), accepted);
         t.out();
     }
 }

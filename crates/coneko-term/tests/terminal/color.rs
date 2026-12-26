@@ -275,7 +275,7 @@ fn osc_104_with_unreadable_numbers_changes_nothing() {
 fn osc_104_resets_each_number() {
     let mut t = term();
     w(&mut t, "\x1b]4;1;#010203;2;#010203;3;#010203\x07");
-    w(&mut t, "\x1b]104;1;+2\x07");
+    w(&mut t, "\x1b]104;1;2\x07");
     assert_eq!(t.colors(), &defaults_with(|c| c.palette[3] = [1, 2, 3]));
 }
 
@@ -299,18 +299,17 @@ fn osc_110_to_112_reset_whatever_follows() {
 }
 
 #[test]
-fn numbers_may_have_a_plus_sign() {
+fn numbers_with_a_plus_sign_are_not_read() {
     let mut t = term();
     w(&mut t, "\x1b]4;+1;#010203;+1;?\x07");
-    assert_eq!(out(&mut t), "\x1b]4;1;rgb:0101/0202/0303\x07");
     w(
         &mut t,
-        "\x1b]21;transparent_background_color+2=#040506;transparent_background_color+2=?;+3=?\x07",
+        "\x1b]21;transparent_background_color+2=#040506;+3=?\x07",
     );
-    assert_eq!(t.colors().transparent[1], Some([4, 5, 6]));
+    assert_eq!(t.colors(), &Colors::from_theme(&Theme::default()));
     assert_eq!(
         out(&mut t),
-        "\x1b]21;transparent_background_color+2=rgb:04/05/06;unknown=KzM\x07"
+        "\x1b]21;unknown=dHJhbnNwYXJlbnRfYmFja2dyb3VuZF9jb2xvcisy;unknown=KzM\x07"
     );
 }
 
@@ -369,11 +368,10 @@ fn registered_color_osc_goes_to_the_host() {
             },
         ]
     );
-    // 登録していなければ、0 の付いた番号は色として扱わない
+    // 登録していなければ、先頭に 0 の付いた番号も色として扱う
     t.unregister_osc(4);
     w(&mut t, "\x1b]0004;2;#010203\x07\x1b]04;2;?\x07");
-    assert_eq!(t.colors(), &Colors::from_theme(&Theme::default()));
-    assert!(out(&mut t).is_empty());
+    assert_eq!(out(&mut t), "\x1b]4;2;rgb:0101/0202/0303\x07");
 }
 
 #[test]
@@ -626,9 +624,11 @@ fn colour_stack_osc_forms() {
     assert_eq!(t.take_output(), b"\x1b[2;2#Q");
     t.write(b"\x1b]10;#020202\x07\x1b]30101\x1b\\");
     assert_eq!(t.colors().foreground, [1, 1, 1]);
-    // `;` の付いたもの・先頭に 0 の付いたものは扱わない。
-    t.write(b"\x1b]30001;x\x07\x1b]030001\x07\x1b]30101;\x07\x1b[#R");
+    // `;` の付いたものは扱わない。先頭に 0 の付いた番号は扱う。
+    t.write(b"\x1b]30001;x\x07\x1b]30101;\x07\x1b[#R");
     assert_eq!(t.take_output(), b"\x1b[1;1#Q");
+    t.write(b"\x1b]030001\x07\x1b[#R");
+    assert_eq!(t.take_output(), b"\x1b[2;2#Q");
     assert!(t.take_events().is_empty());
 }
 

@@ -1,5 +1,5 @@
 //! 通知（kitty の desktop notifications、OSC 99）の検査。塊の組み立てと通知のイベント、上限、登録した OSC への
-//! 転送、呼ぶ側の答えのバイト列を見る。命令の読み取りと返答の書き出しは `src/protocols/external/notification.rs` の
+//! 転送、呼ぶ側の答えのバイト列を見る。命令の読み取りと返答の書き出しは `src/semantics/external/notification.rs` の
 //! 単体テストが確かめる。
 
 use super::*;
@@ -175,7 +175,7 @@ fn query_reply_defaults_when() {
     t.notification_query_reply("", &NotificationSupport::default());
     assert_eq!(
         String::from_utf8(t.take_output()).unwrap(),
-        "\x1b]99;p=?;o=always\x1b\\"
+        "\x1b]99;p=?;o=always:p=title\x1b\\"
     );
 }
 
@@ -193,17 +193,23 @@ fn buttons_are_read() {
     assert_eq!(n.buttons, ["Yes", "No"]);
 }
 
-/// 空の通知と読めない塊は捨てる。範囲の外の値は無視して、通知は出す。
+/// 空の通知と読めない塊は捨てる。`i` の使えない字は取り除き、読めない値は無視して、通知は出す。
 #[test]
 fn empty_and_invalid_are_dropped() {
     assert!(events("\x1b]99;;\x1b\\").1.is_empty());
-    assert!(events("\x1b]99;i=a b;x\x1b\\").1.is_empty());
-    assert!(events("\x1b]99;i=\x1b;x\x1b\\").1.is_empty());
     assert!(events("\x1b]99;p=bogus;x\x1b\\").1.is_empty());
     assert!(events("\x1b]99\x1b\\").1.is_empty());
     // 読めない値は無視して通知は出す。
-    let n = one("\x1b]99;u=9:o=never:w=-5;x\x1b\\");
+    let n = one("\x1b]99;i=a b:u=9:o=never:w=x;x\x1b\\");
+    assert_eq!(n.id, "ab");
     assert_eq!((n.urgency, n.when, n.timeout), (None, When::Always, None));
+}
+
+/// 題名の無い通知は、本文を題名にする。
+#[test]
+fn a_body_without_a_title_becomes_the_title() {
+    let n = one("\x1b]99;p=body;text\x1b\\");
+    assert_eq!((n.title.as_str(), n.body.as_str()), ("text", ""));
 }
 
 /// `p=icon` の塊は無視する。
@@ -361,7 +367,7 @@ fn notifications_being_assembled_are_capped_at_16() {
     };
     // 新しいものは残り、いちばん古いもの（n0）は捨てた
     assert_eq!(title(&mut t, 16), "t16");
-    assert_eq!(title(&mut t, 0), "");
+    assert_eq!(title(&mut t, 0), "b");
 }
 
 /// 中身はちょうど 256 KiB まで受け、1 バイトでも超えたら捨てる。

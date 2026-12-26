@@ -15,9 +15,18 @@ This guide covers the `main` branch. For the JavaScript API, see [browser integr
 
 ### Keyboard flags
 
-The kitty keyboard protocol is partly in place: the mode flags (`CSI > u`, `CSI < u`, `CSI = u`, `CSI ? u`) and all five encoding flags (1 disambiguate escape codes, 2 report event types, 4 report alternate keys, 8 report all keys as escape codes, 16 report associated text).
+The kitty keyboard protocol is in place: the mode flags (`CSI > u`, `CSI < u`, `CSI = u`, `CSI ? u`) and all five encoding flags (1 disambiguate escape codes, 2 report event types, 4 report alternate keys, 8 report all keys as escape codes, 16 report associated text).
 
-Not done: the lock modifiers (Caps Lock and Num Lock bits), Hyper and Meta, and media keys.
+The state of Caps Lock and Num Lock is reported as the protocol says: for every key with flag 8, and only for keys that do not produce text with flag 1.
+
+Hyper, Meta and the media keys are reported. In a browser, two things cannot be told apart or read: the DOM calls the Windows and Command keys Meta, so they are reported as Super, and it has no name for the media reverse key.
+
+#### Keys that differ from kitty on purpose
+
+These keys are known to differ from kitty, and stay that way:
+
+- Super with an arrow key, Shift+Page Up, Shift+Page Down, and Insert with Shift or Control are not sent, whatever the flags. kitty sends them unless they are mapped to a shortcut. coneko-term leaves them to the application, for scrolling, copying and pasting. With flag 1 or 8, Page Up, Page Down, Insert and the arrows of the numeric keypad are separate keys and are sent.
+- F13 and above, Print Screen, Pause and the media keys are sent only with flag 1 or 8. The legacy encoding has no form for them. kitty sends them as `CSI u` even without flags, but the specification lets a terminal ignore them.
 
 ### Extra cursors
 
@@ -41,7 +50,7 @@ On the alternate screen, which has no scrollback, it is the same as `CSI n T`. W
 
 The kitty text sizing protocol (OSC 66) is in place: `s`, `w`, `n`/`d` and `v`/`h` are read, and a character that spans several cells (`w * s` wide, `s` tall, growing right and down from the cursor) is kept in the screen model and drawn on the Canvas by its size and alignment. Overwriting or erasing any part of it removes the whole character, as the spec says.
 
-A value out of range, or text over 4096 bytes or with control characters, discards the whole sequence. When the number of columns changes, such characters go back to normal-sized text.
+A value out of range is brought into range, as kitty does. Text over 4096 bytes or with control characters discards the whole sequence. When the number of columns changes, such characters go back to normal-sized text.
 
 The cells exported to TypeScript are now 7 values each (`CELL_STRIDE`), and the new one marks these cells (`RowView.sized`). Not done: adding a combining character to a character that is already placed (it is dropped).
 
@@ -55,7 +64,7 @@ DECSACE (`CSI Ps * x`) chooses the extent: `2` is a rectangle, and `0`, `1` or n
 
 kitty color control (OSC 21) is in place: every key in the spec (`foreground`, `background`, `selection_background`, `selection_foreground`, `cursor`, `cursor_text`, `visual_bell`, `transparent_background_color1` to `7`, and 0 to 255 for the color table) can be read (`key=?`), set (`key=color`), made dynamic (`key=`) and reset to the default (the key alone), and the reply has the spec's form (`rgb:rr/gg/bb`, empty for an undefined color, `unknown=` plus unpadded base64 for an unknown key).
 
-Colors are written as `rgb:`, `#`, `rgbi:` or a name; the opacity after `@` is read and dropped, and only a short list of X11 color names is known (red, green, blue, and a few more). A value that cannot be read is dropped. OSC 4, 10, 11 and 12 now set colors too (and OSC 104, 110, 111 and 112 reset them), on the same color table as OSC 21, so either can read what the other wrote.
+Colors are written as `rgb:`, `#`, `rgbi:` or an X11 color name; the opacity after `@` is not used. Forms that kitty accepts beyond the spec (spaces around the value, a comment starting with `#`, extra components, `oklch()` and `lab()`) are accepted too. A value that cannot be read is dropped. OSC 4, 10, 11 and 12 now set colors too (and OSC 104, 110, 111 and 112 reset them), on the same color table as OSC 21, so either can read what the other wrote.
 
 The renderer draws the changed foreground, background, cursor, cursor text, selection background and the color table; `Terminal` checks for changes after each `write`. The core exposes them as `Terminal::colors`. Not drawn: `selection_foreground`, `visual_bell` and the transparent background colors (they are kept and can be read), and the selection background keeps the translucency of `theme.selectionBackground` (alpha `4d` when set by OSC 21) so the text stays visible.
 
@@ -83,11 +92,17 @@ The core receives images sent with the kitty graphics protocol (APC `a=t`, `a=T`
 
 With `z` below 0 they go under the text, and with `z` below -1073741824 under the cell background colors. Unicode placeholders (`U=1` virtual placements and U+10EEEE, with the row and column diacritics) are drawn too, including the rules for omitted diacritics.
 
+Feature queries (`a=q` with `e=`) are answered with the keys and values that are supported for that action. Keys that are only skipped, such as `N=` (usage hints), are not listed.
+
+Relative placements (`P=`, `Q=`, `H=`, `V=`) are supported: they move with their parent and are deleted with it, and a virtual placement can be the parent. The parent is named by `P` and `Q`; with `P` alone, it is the oldest placement of that image. A chain can have up to 8 relative placements, and each screen up to 4096.
+
 ### Animation frames
 
 Animation is in place: the core keeps the frames (`a=f`, with `x`/`y`/`s`/`v`, the base frame `c`, the edited frame `r`, `X`, `Y` and the gap `z`), the playback state (`a=a`: `s` stop/wait/run, `c` current frame, `v` loops, `r` and `z` gaps) and frame composition (`a=c`), and the renderer composes the frames in the browser and switches them on `requestAnimationFrame` after each frame's gap. The core has no clock.
 
-Frame data counts toward the same storage quota as images. The core keeps at most 4096 images, 4096 placements on each screen and 4096 Unicode placeholder placements, dropping the oldest. Not done: deleting only the frames (`a=d` with `d=f`).
+Frame data counts toward the same storage quota as images. The core keeps at most 4096 images, 4096 placements on each screen and 4096 Unicode placeholder placements, dropping the oldest.
+
+Deleting frames (`a=d` with `d=f` or `d=F`) works as in kitty: it deletes the one frame numbered `r` (the first frame without `r`), and `d=F` deletes the whole image when it has only one frame. The data of a deleted frame counts toward the quota until the image is deleted.
 
 ### Decoded pixels and memory
 

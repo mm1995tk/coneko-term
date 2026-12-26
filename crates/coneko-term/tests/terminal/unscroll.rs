@@ -134,7 +134,7 @@ fn unscroll_zero_and_extra_params() {
     w(&mut t, "\x1b[0+T");
     let after: Vec<String> = (0..3).map(|y| row_text_raw(&t, y)).collect();
     assert_eq!(after[0].trim_end(), "b");
-    w(&mut t, "\x1b[1:5+T");
+    w(&mut t, "\x1b[1+T");
     let after: Vec<String> = (0..3).map(|y| row_text_raw(&t, y)).collect();
     assert_eq!(after[0].trim_end(), "a");
 }

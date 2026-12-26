@@ -4,8 +4,8 @@
 //! 1 列に収まる字）を見分けて、書き方を変えるのもここ。
 
 use super::{num, Out, Target};
-use crate::protocols::display::editing::{erase, lines};
-use crate::protocols::display::text::text_sizing::{
+use crate::semantics::display::editing::{erase, lines};
+use crate::semantics::display::text::text_sizing::{
     self, HorizontalAlignment, SizedText, VerticalAlignment,
 };
 use crate::terminal::screen::{

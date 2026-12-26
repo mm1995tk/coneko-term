@@ -434,6 +434,7 @@ pub(super) mod tests {
             native_size: false,
             dest_size: None,
             auto_side: None,
+            order: 0,
         }
     }
 

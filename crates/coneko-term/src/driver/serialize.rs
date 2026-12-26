@@ -47,7 +47,7 @@
 //!   （とその配置）は書かない。
 //! - ID と番号は保つ（書き戻したあとに、シェルの側のプログラムが同じ ID・番号で置き直したり
 //!   消したりできるように）。`I=` で送った画像の ID はターミナルが決めた ID なので、`i=` と `I=` を
-//!   両方付けて送る（[`crate::protocols::display::graphics`] はこの組み合わせを、ID がターミナルの決める範囲のときだけ
+//!   両方付けて送る（[`crate::semantics::display::graphics`] はこの組み合わせを、ID がターミナルの決める範囲のときだけ
 //!   受け入れる）。ID が 0 の画像は名指しできないので送らない。
 //! - 配置は、その配置を持つ行を書いたあとに置く（折り返しでつながる行は、つながりを書き終えてから、
 //!   カーソルを上に戻して置く）。行と一緒に scrollback へ押し出されるので、scrollback の中の配置も
@@ -82,17 +82,18 @@ mod images;
 mod lines;
 mod repeat;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::Terminal;
-use crate::protocols::device;
-use crate::protocols::display::editing::cursor::{self, Appearance, RestoreMotion};
-use crate::protocols::display::prompt::{self, PromptMark};
-use crate::protocols::input::keyboard::flags::write_keyboard_push;
-use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
+use crate::semantics::device;
+use crate::semantics::display::editing::cursor::{self, Appearance, RestoreMotion};
+use crate::semantics::display::prompt::{self, PromptMark};
+use crate::semantics::modes::{self, AnsiMode, Mode, PrivateMode};
 use crate::terminal::last_char::LastChar;
-use crate::terminal::screen::{Attrs, PerScreen, Screen};
-use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
+use crate::terminal::screen::{Attrs, PerScreen, PlacementName, Screen};
+use terminal_specs::spec::kitty::keyboard::PushFlags;
+use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
+use terminal_specs::WriteSequence;
 use unicode_width::UnicodeWidthChar;
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;
@@ -110,6 +111,7 @@ impl Terminal {
         let alt_active = screen.is_alt_screen();
         let mut out = Out {
             images: images::select(screen, &st.images, max_scrollback, image_base64_limit),
+            parent_numbers: images::parent_numbers(screen, &st.images),
             ..Out::default()
         };
 
@@ -142,11 +144,13 @@ impl Terminal {
 
         // 主画面。
         out.buffer(primary, max_scrollback, true);
+        out.place_relatives(primary);
         out.keyboard_stack(st.keyboard_flags.main.entries());
         if alt_active {
             // 1047 は保存のカーソルを動かさず、主画面のカーソルを代替画面へ引き継ぐだけ。
             out.mode(PrivateMode::AlternateScreenClear, true);
             out.buffer(alt, 0, false);
+            out.place_relatives(alt);
             out.keyboard_stack(st.keyboard_flags.alt.entries());
         }
 
@@ -212,6 +216,8 @@ struct Out {
     last_char: LastChar,
     /// 書き出す画像の ID。この画像の配置だけを置く。
     images: HashSet<u32>,
+    /// 番号の無い配置のうち、親として名指しするものに付ける番号。
+    parent_numbers: HashMap<PlacementName, u32>,
 }
 
 /// 行を書く先。
@@ -319,7 +325,7 @@ impl Out {
 
     fn keyboard_stack(&mut self, entries: &[u32]) {
         for &f in entries {
-            write_keyboard_push(&mut self.buf, f);
+            PushFlags(f).write(&mut self.buf);
         }
     }
 }
@@ -337,7 +343,7 @@ mod tests {
 
     use crate::driver::*;
     use crate::terminal::screen::Buffer;
-    use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
+    use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
 
     pub(super) const ROWS: usize = 6;
 

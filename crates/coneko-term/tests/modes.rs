@@ -2,7 +2,7 @@
 //!
 //! 端末にモードの命令を書き、[`Modes`] と画面のモード、モードで変わる動き（折り返し・挿入・代替画面・
 //! 原点モードでの位置・フォーカスとマウスの報告）を見る。命令の読み分けとモードの番号の表は本体のモードのファイル
-//! （`src/protocols/modes.rs`）の単体テストが確かめる。ここでは、番号の名前空間・印・中間バイト・
+//! （`src/semantics/modes.rs`）の単体テストが確かめる。ここでは、番号の名前空間・印・中間バイト・
 //! 複数の指定といった境目の入力を、端末がどのモードに当てるかを見る。
 
 use coneko_term::{Modes, Terminal};
@@ -298,8 +298,10 @@ fn several_modes_in_one_and_sub_params() {
     w(&mut t, "\x1b[?25l\x1b[?1;25;9999;4294967295h");
     assert!(t.modes().application_cursor_keys);
     assert!(t.screen().cursor_visible);
+    // `:` で区切った値も、`;` で区切った値と同じに読む
     w(&mut t, "\x1b[?25:1l");
     assert!(!t.screen().cursor_visible);
+    assert!(!t.modes().application_cursor_keys);
     w(&mut t, "\x1b[4;20h");
     assert!(t.screen().insert_mode);
     assert!(t.modes().linefeed_newline);
@@ -496,7 +498,7 @@ fn xtsave_without_numbers_and_restore_order() {
 #[test]
 fn xtsave_skips_screen_modes_and_unknown_numbers() {
     let mut t = term(3, 10);
-    w(&mut t, "\x1b[?1049;1048;47;1047;9999;7;12:1s");
+    w(&mut t, "\x1b[?1049;1048;47;1047;9999;7;12s");
     w(&mut t, "\x1b[?1049h\x1b[?7l\x1b[?12h");
     w(&mut t, "\x1b[?1049;9999;7;12r");
     assert!(t.screen().is_alt_screen());

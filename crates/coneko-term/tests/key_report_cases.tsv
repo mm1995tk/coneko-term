@@ -4,7 +4,7 @@
 #   端末に先に書く命令 / 動き / キー / 修飾キーとロック / Shift をかけた字 / 標準の配列の字 / 確定した字 / 形 / バイト列
 #
 # - 動き: press・repeat・release。形: none・text・legacy・kitty（KeyEncoding）。
-# - キー: char:<字>、f:<番号>、keypad:<名前>、modifier:<名前>、ほかはキーの名前（npm の型 Key と同じ名前）。
+# - キー: char:<字>、f:<番号>、keypad:<名前>、modifier:<名前>、media:<名前>、ほかはキーの名前（npm の型 Key と同じ名前）。
 # - 修飾キーとロック: shift・alt・ctrl・super・hyper・meta・capsLock・numLock を + でつなぐ。
 # - 空の欄は - と書く。\e は ESC、\s は空白、\r \t \0 \\ はそのまま、\xHH は 16 進のバイト（\x2d は -）。
 # - # で始まる行と空の行は読み飛ばす。
@@ -70,6 +70,8 @@
 -	press	enter	alt	-	-	-	legacy	\e\r
 -	press	tab	-	-	-	-	legacy	\t
 -	press	tab	shift	-	-	-	legacy	\e[Z
+-	press	tab	alt	-	-	-	legacy	\e\t
+-	press	tab	alt+shift	-	-	-	legacy	\e\e[Z
 -	press	backspace	-	-	-	-	legacy	\x7f
 -	press	backspace	ctrl	-	-	-	legacy	\x08
 \e[>1u	press	enter	-	-	-	-	legacy	\r
@@ -92,6 +94,7 @@
 \e[?1h	press	home	-	-	-	-	legacy	\eOH
 \e[?1h	press	end	shift	-	-	-	legacy	\e[1;2F
 -	press	insert	-	-	-	-	legacy	\e[2~
+-	press	insert	alt	-	-	-	legacy	\e[2;3~
 -	press	insert	shift	-	-	-	none	-
 \e[>31u	press	insert	ctrl	-	-	-	none	-
 \e[>2u	release	insert	ctrl	-	-	-	none	-
@@ -99,11 +102,14 @@
 \e[>2u	repeat	delete	-	-	-	-	kitty	\e[3;1:2~
 -	press	pageUp	-	-	-	-	legacy	\e[5~
 -	press	pageDown	ctrl	-	-	-	legacy	\e[6;5~
+-	press	pageUp	alt	-	-	-	legacy	\e[5;3~
+-	press	pageDown	super	-	-	-	legacy	\e[6;9~
 -	press	pageUp	shift	-	-	-	none	-
 \e[>2u	repeat	pageUp	shift	-	-	-	none	-
 \e[>31u	press	pageDown	shift	-	-	-	none	-
 -	press	f:1	-	-	-	-	legacy	\eOP
 -	press	f:3	-	-	-	-	legacy	\eOR
+-	press	f:3	shift	-	-	-	legacy	\e[13;2~
 -	press	f:5	ctrl	-	-	-	legacy	\e[15;5~
 -	press	f:12	shift	-	-	-	legacy	\e[24;2~
 -	press	f:13	-	-	-	-	none	-
@@ -128,11 +134,23 @@
 -	press	char:[	ctrl	-	-	[	legacy	\e
 -	press	char:2	ctrl+shift	@	-	@	legacy	\0
 -	press	char:\x2d	ctrl+shift	_	-	_	legacy	\x1f
+-	press	char:3	ctrl+shift	#	-	#	legacy	#
+-	press	char:\s	ctrl+shift	-	-	\s	legacy	\0
+-	press	char:;	ctrl	-	-	;	legacy	;
+-	press	char:/	ctrl	-	-	/	legacy	\x1f
+-	press	char:3	ctrl+alt	-	-	3	legacy	\e\e
+-	press	char:a	ctrl+shift	A	-	A	kitty	\e[97;6u
+-	press	char:a	ctrl+alt+shift	A	-	A	kitty	\e[97;8u
+-	release	char:a	ctrl+shift	A	-	-	none	-
+\e[>2u	repeat	char:a	ctrl+shift	A	-	A	kitty	\e[97;6:2u
 -	press	char:a	alt	-	-	a	legacy	\ea
 -	press	char:a	alt+shift	A	-	A	legacy	\eA
 -	press	char:a	ctrl+alt	-	-	a	legacy	\e\x01
 -	press	char:1	alt+shift	!	-	!	legacy	\e!
--	press	char:a	super	-	-	a	none	-
+-	press	char:a	super	-	-	a	kitty	\e[97;9u
+-	press	char:a	hyper	-	-	a	kitty	\e[97;17u
+-	press	up	hyper	-	-	-	legacy	\e[1;17A
+\e[>1u	press	up	meta	-	-	-	legacy	\e[1;33A
 \e[>1u	press	char:a	-	-	-	a	text	a
 \e[>1u	press	char:a	shift	A	-	A	text	A
 \e[>1u	press	char:a	ctrl	-	-	a	kitty	\e[97;5u
@@ -182,30 +200,39 @@
 \e[>30u	press	unidentified	-	-	-	-	none	-
 # テンキー
 -	press	keypad:5	-	-	-	5	text	5
--	press	keypad:5	ctrl	-	-	5	none	-
+-	press	keypad:5	ctrl	-	-	5	legacy	\x1d
+-	press	keypad:5	alt	-	-	5	legacy	\e5
+-	press	keypad:5	ctrl+shift	-	-	5	kitty	\e[53;6u
+-	press	keypad:add	ctrl	-	-	+	legacy	+
+-	press	keypad:add	super	-	-	+	kitty	\e[43;9u
+-	press	keypad:separator	ctrl	-	-	,	kitty	\e[57416;5u
 -	press	keypad:enter	-	-	-	-	legacy	\r
 \e[?1h	press	keypad:left	-	-	-	-	legacy	\eOD
--	press	keypad:begin	-	-	-	-	none	-
+-	press	keypad:begin	-	-	-	-	legacy	\e[E
+\e[?1h	press	keypad:begin	-	-	-	-	legacy	\eOE
+-	press	keypad:begin	ctrl	-	-	-	legacy	\e[1;5E
 # フラグ 1 では、字を打たないテンキーのキーと、修飾キーと一緒のテンキーを、本体側と別のキーとして送る
 \e[>1u	press	keypad:enter	-	-	-	-	kitty	\e[57414u
 \e[>1u	press	keypad:enter	ctrl	-	-	-	kitty	\e[57414;5u
 \e[>1u	press	keypad:up	-	-	-	-	kitty	\e[57419u
-\e[>1u	press	keypad:begin	-	-	-	-	kitty	\e[57427u
+\e[>1u	press	keypad:begin	-	-	-	-	kitty	\e[E
 \e[>1u	press	keypad:5	-	-	-	5	text	5
 \e[>1u	press	keypad:add	-	-	-	+	text	+
 \e[>1u	press	keypad:add	ctrl	-	-	+	kitty	\e[57413;5u
 \e[>3u	release	keypad:up	-	-	-	-	kitty	\e[57419;1:3u
 \e[>2u	press	keypad:up	-	-	-	-	legacy	\e[A
 \e[>2u	release	keypad:left	-	-	-	-	kitty	\e[1;1:3D
-\e[>2u	release	keypad:5	-	-	-	-	kitty	\e[57404;1:3u
-\e[>2u	release	keypad:begin	-	-	-	-	none	-
+\e[>2u	release	keypad:5	-	-	-	-	kitty	\e[53;1:3u
+\e[>2u	press	keypad:begin	-	-	-	-	legacy	\e[E
+\e[>2u	repeat	keypad:begin	-	-	-	-	kitty	\e[1;1:2E
+\e[>2u	release	keypad:begin	-	-	-	-	kitty	\e[1;1:3E
 \e[>2u	release	keypad:enter	-	-	-	-	none	-
 \e[>8u	press	keypad:enter	-	-	-	-	kitty	\e[57414u
 \e[>8u	press	keypad:5	-	-	-	5	kitty	\e[57404u
 \e[>8u	press	keypad:add	-	-	-	+	kitty	\e[57413u
 \e[>8u	press	keypad:left	-	-	-	-	kitty	\e[57417u
 \e[>8u	press	keypad:pageUp	shift	-	-	-	kitty	\e[57421;2u
-\e[>8u	press	keypad:begin	-	-	-	-	kitty	\e[57427u
+\e[>8u	press	keypad:begin	-	-	-	-	kitty	\e[E
 \e[>24u	press	keypad:5	-	-	-	5	kitty	\e[57404;;53u
 # F13 以降・Print Screen・Pause・メニュー。従来の形式が無く、フラグ 1 か 8 のとき送る
 \e[>2u	press	f:13	-	-	-	-	none	-
@@ -214,6 +241,10 @@
 \e[>3u	release	f:13	-	-	-	-	kitty	\e[57376;1:3u
 \e[>1u	press	printScreen	-	-	-	-	kitty	\e[57361u
 \e[>1u	press	pause	-	-	-	-	kitty	\e[57362u
+-	press	menu	-	-	-	-	legacy	\e[29~
+-	press	menu	ctrl	-	-	-	legacy	\e[29;5~
+-	release	menu	-	-	-	-	none	-
+\e[>2u	release	menu	-	-	-	-	kitty	\e[57363;1:3u
 \e[>1u	press	menu	-	-	-	-	kitty	\e[57363u
 # 修飾キー単独・ロックのキー。フラグ 8 のときだけ
 -	press	modifier:leftShift	shift	-	-	-	none	-
@@ -233,50 +264,61 @@
 \e[>8u	press	pause	-	-	-	-	kitty	\e[57362u
 \e[>8u	press	menu	-	-	-	-	kitty	\e[57363u
 \e[>1u	press	capsLock	ctrl	-	-	-	none	-
-# Caps Lock・Num Lock の状態。kitty の形式の修飾キーの値に書かず、形の選択にも数えない
+# Caps Lock・Num Lock の状態。フラグ 8 ならどのキーでも、フラグ 1 なら字を作らないキーでだけ、修飾キーの値に書く
 \e[>1u	press	char:a	ctrl+capsLock	-	-	a	kitty	\e[97;5u
 \e[>1u	press	char:a	ctrl+capsLock+numLock	-	-	a	kitty	\e[97;5u
 \e[>1u	press	char:a	capsLock	-	-	A	text	A
-\e[>8u	press	char:a	capsLock	-	-	A	kitty	\e[97u
-\e[>8u	press	char:a	numLock	-	-	a	kitty	\e[97u
-\e[>24u	press	char:a	capsLock	-	-	A	kitty	\e[97;;65u
+\e[>8u	press	char:a	capsLock	-	-	A	kitty	\e[97;65u
+\e[>8u	press	char:a	numLock	-	-	a	kitty	\e[97;129u
+\e[>24u	press	char:a	capsLock	-	-	A	kitty	\e[97;65;65u
 \e[>1u	press	enter	numLock	-	-	-	legacy	\r
-\e[>8u	press	keypad:5	numLock	-	-	5	kitty	\e[57404u
+\e[>8u	press	keypad:5	numLock	-	-	5	kitty	\e[57404;129u
+\e[>1u	press	up	numLock	-	-	-	kitty	\e[1;129A
+\e[>1u	press	f:5	shift+capsLock	-	-	-	kitty	\e[15;66~
+\e[>1u	press	escape	capsLock	-	-	-	kitty	\e[27;65u
+\e[>1u	press	enter	ctrl+numLock	-	-	-	kitty	\e[13;133u
+\e[>1u	press	keypad:up	capsLock	-	-	-	kitty	\e[57419;65u
+\e[>1u	press	keypad:5	ctrl+numLock	-	-	-	kitty	\e[57404;5u
+\e[>3u	release	up	numLock	-	-	-	kitty	\e[1;129:3A
+\e[>2u	press	up	numLock	-	-	-	legacy	\e[A
+\e[>2u	release	up	numLock	-	-	-	kitty	\e[1;1:3A
 -	press	up	numLock+capsLock	-	-	-	legacy	\e[A
 # US 配列でない配列の記号のキー（従来の形式）。ドイツ語配列の # は US 配列の \ の位置、+ は ] の位置
 -	press	char:#	alt	'	\\	-	legacy	\e#
--	press	char:#	ctrl	'	\\	-	none	-
+-	press	char:#	ctrl	'	\\	-	legacy	#
 -	press	char:#	alt+shift	'	\\	-	legacy	\e'
 -	press	char:+	alt	*	]	-	legacy	\e+
--	press	char:+	ctrl	*	]	-	none	-
+-	press	char:+	ctrl	*	]	-	legacy	+
 # 日本語（JIS）配列の @ は [ の位置、: は ' の位置、^ は = の位置、[ は ] の位置
 -	press	char:@	alt	-	[	-	legacy	\e@
--	press	char:@	ctrl	-	[	-	none	-
+-	press	char:@	ctrl	-	[	-	legacy	\0
 -	press	char::	alt	-	'	-	legacy	\e:
--	press	char::	ctrl	-	'	-	none	-
+-	press	char::	ctrl	-	'	-	legacy	:
 -	press	char:^	alt	-	=	-	legacy	\e^
 -	press	char:[	ctrl	-	]	-	legacy	\e
 -	press	char:[	alt	-	]	-	legacy	\e[
-# AZERTY の & は 1 の位置（数字の段は US 配列の数字で決める）、) は - の位置、! は / の位置、, は m の位置
--	press	char:&	alt	-	1	-	legacy	\e1
--	press	char:&	ctrl	-	1	-	none	-
+# AZERTY の & は 1 の位置（数字は Shift を押して打つ）、) は - の位置、! は / の位置、, は m の位置
+-	press	char:&	alt	-	1	-	legacy	\e&
+-	press	char:&	ctrl	-	1	-	legacy	&
+-	press	char:&	ctrl+shift	1	1	-	legacy	1
+-	press	char:\x2d	ctrl+shift	6	6	-	legacy	\x1e
 -	press	char:è	ctrl	-	7	-	legacy	\x1f
 -	press	char:)	alt	-	\x2d	-	legacy	\e)
--	press	char:)	ctrl	-	\x2d	-	none	-
+-	press	char:)	ctrl	-	\x2d	-	legacy	)
 -	press	char:!	alt	-	/	-	legacy	\e!
 -	press	char:,	alt	-	m	-	legacy	\e,
--	press	char:,	ctrl	-	m	-	none	-
+-	press	char:,	ctrl	-	m	-	legacy	,
 -	press	char:a	ctrl	-	q	a	legacy	\x01
-# ラテン文字の配列にある ASCII でない字。ドイツ語配列の ü は [、ö は ;、ß は - の位置。スウェーデン語配列の å は [ の位置
--	press	char:ü	ctrl	-	[	-	none	-
--	press	char:ü	alt	-	[	-	legacy	\eü
--	press	char:ö	ctrl	-	;	-	none	-
--	press	char:ö	alt	-	;	-	legacy	\eö
--	press	char:ß	ctrl	-	\x2d	-	none	-
--	press	char:ß	alt	-	\x2d	-	legacy	\eß
--	press	char:å	ctrl	-	[	-	none	-
--	press	char:å	alt	-	[	-	legacy	\eå
--	press	char:ü	alt+shift	Ü	[	-	legacy	\eÜ
+# ラテン文字の配列にある ASCII でない字も、標準の配列の字で決める。ドイツ語配列の ü は [、ö は ;、ß は - の位置。スウェーデン語配列の å は [ の位置
+-	press	char:ü	ctrl	-	[	-	legacy	\e
+-	press	char:ü	alt	-	[	-	legacy	\e[
+-	press	char:ö	ctrl	-	;	-	legacy	;
+-	press	char:ö	alt	-	;	-	legacy	\e;
+-	press	char:ß	ctrl	-	\x2d	-	legacy	\x2d
+-	press	char:ß	alt	-	\x2d	-	legacy	\e\x2d
+-	press	char:å	ctrl	-	[	-	legacy	\e
+-	press	char:å	alt	-	[	-	legacy	\e[
+-	press	char:ü	alt+shift	Ü	[	-	kitty	\e[252;4u
 -	press	char:ü	-	-	[	ü	text	ü
 \e[>5u	press	char:ü	ctrl	-	[	-	kitty	\e[252::91;5u
 # ラテン文字でない配列は、標準の配列の字で決める。ロシア語配列の с は c、х は [ の位置。ギリシャ語配列の α は a の位置
@@ -284,3 +326,21 @@
 -	press	char:с	alt	-	c	-	legacy	\ec
 -	press	char:х	ctrl	-	[	-	legacy	\e
 -	press	char:α	ctrl	-	a	-	legacy	\x01
+# メディアキー。従来の形式には無く、フラグ 1 か 8 で kitty の形式
+-	press	media:playPause	-	-	-	-	none	-
+\e[>2u	press	media:playPause	-	-	-	-	none	-
+\e[>1u	press	media:play	-	-	-	-	kitty	\e[57428u
+\e[>1u	press	media:pause	-	-	-	-	kitty	\e[57429u
+\e[>1u	press	media:playPause	-	-	-	-	kitty	\e[57430u
+\e[>1u	press	media:reverse	-	-	-	-	kitty	\e[57431u
+\e[>1u	press	media:stop	-	-	-	-	kitty	\e[57432u
+\e[>1u	press	media:fastForward	-	-	-	-	kitty	\e[57433u
+\e[>1u	press	media:rewind	-	-	-	-	kitty	\e[57434u
+\e[>1u	press	media:trackNext	-	-	-	-	kitty	\e[57435u
+\e[>1u	press	media:trackPrevious	-	-	-	-	kitty	\e[57436u
+\e[>1u	press	media:record	-	-	-	-	kitty	\e[57437u
+\e[>1u	press	media:lowerVolume	-	-	-	-	kitty	\e[57438u
+\e[>1u	press	media:raiseVolume	-	-	-	-	kitty	\e[57439u
+\e[>1u	press	media:muteVolume	-	-	-	-	kitty	\e[57440u
+\e[>8u	press	media:muteVolume	shift	-	-	-	kitty	\e[57440;2u
+\e[>3u	release	media:raiseVolume	-	-	-	-	kitty	\e[57439;1:3u

@@ -2,15 +2,13 @@
 //! （[`ProgramStatus`]）、id ごとに 1 つの記録の入れ物（[`Records`]）と、記録を変えたら変化
 //! （[`ProgramStatusChange`]）を返すこと。
 //!
-//! 報告の読み取りと問い合わせへの返答は、プロトコル（`crate::protocols::external::program_status`）がする。
+//! 報告の読み取りと問い合わせへの返答は、プロトコル（`crate::semantics::external::program_status`）がする。
 //! 記録の寿命（RIS・新しいシェルのプロンプト・フォーカス）の決め事は、そちらの説明にある。
 
-use terminal_control_functions::rex;
-/// `id` の部分どうしの区切り。
-use terminal_control_functions::rex::ID_SEGMENT_SEPARATOR;
+use terminal_specs::spec::rex;
 /// 端末ごとの記録の数の上限（規格の上限。規格の下限 `MIN_RECORDS` より多い）。あふれたら、最後に変わったのが
 /// 一番古い記録を消す。
-use terminal_control_functions::rex::MAX_RECORDS;
+use terminal_specs::spec::rex::MAX_RECORDS;
 
 /// プログラムの状態。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,12 +85,12 @@ impl ProgramKind {
         self.value().name()
     }
 
-    pub(crate) fn parse(s: &str) -> Option<ProgramKind> {
-        Some(match rex::Kind::try_from(s.as_bytes()).ok()? {
+    pub(crate) fn from_value(kind: rex::Kind) -> ProgramKind {
+        match kind {
             rex::Kind::Permission => ProgramKind::Permission,
             rex::Kind::Question => ProgramKind::Question,
             rex::Kind::Auth => ProgramKind::Auth,
-        })
+        }
     }
 }
 
@@ -128,25 +126,11 @@ pub(crate) struct Records {
     list: Vec<(String, ProgramStatus)>,
 }
 
-fn is_descendant(id: &str, of: &str) -> bool {
-    id.len() > of.len() && id.starts_with(of) && id.as_bytes()[of.len()] == ID_SEGMENT_SEPARATOR
-}
-
 impl Records {
     /// 親をたどって、`app` の無い記録に引き継ぐ。
     fn resolve(&self, id: &str, mut status: ProgramStatus) -> ProgramStatus {
         if status.app.is_none() {
-            let mut cur = id;
-            while let Some((parent, _)) = cur.rsplit_once(char::from(ID_SEGMENT_SEPARATOR)) {
-                cur = parent;
-                if let Some(app) = self.find(cur).and_then(|s| s.app.clone()) {
-                    status.app = Some(app);
-                    return status;
-                }
-            }
-            if !id.is_empty() {
-                status.app = self.find("").and_then(|s| s.app.clone());
-            }
+            status.app = rex::ancestors(id).find_map(|id| self.find(id)?.app.clone());
         }
         status
     }
@@ -182,7 +166,7 @@ impl Records {
     pub(crate) fn clear(&mut self, id: Option<&str>) -> Vec<ProgramStatusChange> {
         self.remove_where(|i, _| match id {
             None => true,
-            Some(id) => i == id || is_descendant(i, id),
+            Some(id) => i == id || rex::ancestors(i).any(|ancestor| ancestor == id),
         })
     }
 
@@ -207,8 +191,7 @@ impl Records {
 
     /// 動いている・待っている状態の記録を消す（新しいシェルのプロンプト、プロセスの終了）。消えた記録を返す。
     pub(crate) fn drop_running(&mut self) -> Vec<ProgramStatusChange> {
-        use ProgramState::*;
-        self.remove_where(|_, s| matches!(s.state, Idle | Working | Blocked))
+        self.remove_where(|_, s| s.state.value().is_dropped_at_prompt(true))
     }
 
     /// 終わった状態の記録を消す（フォーカスを得た、キーを押した）。消えた記録を返す。

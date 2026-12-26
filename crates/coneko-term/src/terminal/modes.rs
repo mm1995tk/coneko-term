@@ -2,10 +2,10 @@
 //! XTSAVE で保存したモード（[`SavedModes`]）。
 //!
 //! 画面の中のモード（自動折り返し、カーソルの表示と点滅、挿入モード）は [`Screen`](crate::screen::Screen) が持つ。
-//! 命令の読み取りと実行、モードの番号の表、DECRQM の引き当ては、プロトコル（`crate::protocols::modes`）がする。
+//! 命令の読み取りと実行、モードの番号の表、DECRQM の引き当ては、プロトコル（`crate::semantics::modes`）がする。
 
 use std::collections::BTreeMap;
-use terminal_control_functions::xterm::{MouseEncoding, MouseProtocol};
+use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
 
 /// モードの状態。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

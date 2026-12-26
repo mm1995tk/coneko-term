@@ -365,14 +365,18 @@ test("drag and drop (OSC 72): accepting a drop and reading its data", async () =
   t.replyDropError({ drop: 1, type: "data", index: 1 }, "EIO", "oops");
   assert.deepEqual(out, ["\x1b]72;t=R:x=1;EIO:oops\x1b\\"]);
 
+  // エラーで答えると、ドロップは終わる
+  assert.deepEqual(events[4], { type: "dropFinished", operation: null });
+
+  t.dropDrop(loc, ["text/plain"]);
   await write(t, osc72("t=r:o=2"));
-  assert.deepEqual(events[4], { type: "dropFinished", operation: "move" });
+  assert.deepEqual(events[5], { type: "dropFinished", operation: "move" });
 
   // 次のドロップが同じ番号のデータを頼んでいても、終わったドロップの頼みへの答えは送らない
   t.dropDrop(loc, ["text/plain"]);
   await write(t, osc72("t=r:x=1"));
-  const next = { drop: 2, type: "data", index: 1 } as const;
-  assert.deepEqual(events[5], { type: "dropRequest", request: next });
+  const next = { drop: 3, type: "data", index: 1 } as const;
+  assert.deepEqual(events[6], { type: "dropRequest", request: next });
   out.length = 0;
   t.replyDropError({ ...next, drop: 1 }, "EIO", "late");
   assert.deepEqual(out, []);

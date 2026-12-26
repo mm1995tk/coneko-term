@@ -8,7 +8,8 @@ use crate::WasmTerminal;
 /// 画像の配置 1 つが使う数（`WasmTerminal::placements` の並び）の数。並びは次のとおり:
 ///
 /// - 0: 左上のセルの行（見えている画面の一番上を 0 とする。スクロールバックの中は負）。
-/// - 1: 画像の ID。2: 配置の番号（0 は無い）。3: 左上のセルの列。
+/// - 1: 画像の ID。2: 配置の番号（0 は無い）。3: 左上のセルの列（ほかの配置を基準にした
+///   配置では、画面の外になることがある。左なら負）。
 /// - 4 から 7: 元の画像の使う部分の左端・上端・幅・高さ（画素。幅と高さが 0 なら端まで）。
 /// - 8, 9: 左上のセルの中でのずれ（横・縦、画素）。10, 11: 使うセルの列数・行数。
 /// - 12: 重ねる順（`z`）。13: 画素のまま置くなら 1、セルいっぱいに引き伸ばすなら 0。
@@ -25,7 +26,7 @@ fn flatten(placements: Vec<PlacedImage>) -> Vec<f64> {
             p.row as f64,
             q.image_id as f64,
             q.placement_id as f64,
-            q.col as f64,
+            p.col as f64,
             q.src_x as f64,
             q.src_y as f64,
             q.src_w as f64,
@@ -133,6 +134,7 @@ impl WasmTerminal {
     ///   （コマの番号、または 0xRRGGBBAA）, x, y, 幅, 高さ, 置き換えか, 形式（0 RGB、1 RGBA、2 PNG）,
     ///   圧縮されているか]`
     /// - 四角を重ねる: `[1, 元のコマ, 先のコマ, 元の x, 元の y, 先の x, 先の y, 幅, 高さ, 置き換えか]`
+    /// - コマを消す: `[2, 消すコマ]`。後ろのコマの番号は 1 つずつ減る
     pub fn frame_op(&self, id: u32, index: usize) -> Vec<f64> {
         use coneko_term::graphics::{FrameBase, FrameOp, ImageFormat};
         let Some(op) = self.term.image(id).and_then(|i| i.animation.ops.get(index)) else {
@@ -196,6 +198,7 @@ impl WasmTerminal {
                 f64::from(*height),
                 f64::from(u8::from(*overwrite)),
             ],
+            FrameOp::Delete { target } => vec![2.0, f64::from(*target)],
         }
     }
 

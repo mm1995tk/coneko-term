@@ -3,6 +3,7 @@ import {
   WasmKeyEventKind,
   WasmKeyKind,
   WasmKeypadKey,
+  WasmMediaKey,
   WasmModifierKey,
 } from "./wasm/coneko_term_wasm.js";
 
@@ -23,6 +24,11 @@ export interface KeyEventLike {
   readonly metaKey: boolean;
   /** 押しっぱなしの繰り返しか（`KeyboardEvent.repeat`）。 */
   readonly repeat?: boolean;
+  /**
+   * Caps Lock・Num Lock の状態と、Super・Hyper を押しているかを調べる（DOM の `KeyboardEvent.getModifierState`）。
+   * 無ければ、どれも切れているとみなす。
+   */
+  getModifierState?(key: string): boolean;
 }
 
 /** kitty keyboard protocol のフラグ 1。disambiguate escape codes。 */
@@ -48,9 +54,9 @@ export const KEY_MODIFIER_SUPER = 8;
 export const KEY_MODIFIER_HYPER = 16;
 /** `KeyEvent.modifiers` のビット。Meta。 */
 export const KEY_MODIFIER_META = 32;
-/** `KeyEvent.modifiers` のビット。Caps Lock が入っている。`keyEventFromDom` は入れない。 */
+/** `KeyEvent.modifiers` のビット。Caps Lock が入っている。 */
 export const KEY_MODIFIER_CAPS_LOCK = 64;
-/** `KeyEvent.modifiers` のビット。Num Lock が入っている。`keyEventFromDom` は入れない。 */
+/** `KeyEvent.modifiers` のビット。Num Lock が入っている。 */
 export const KEY_MODIFIER_NUM_LOCK = 128;
 
 /**
@@ -156,6 +162,39 @@ const MODIFIER_KEYS: Record<ModifierKey, WasmModifierKey> = {
   isoLevel5Shift: WasmModifierKey.IsoLevel5Shift,
 };
 
+/** メディアキー。 */
+export type MediaKey =
+  | "play"
+  | "pause"
+  | "playPause"
+  | "reverse"
+  | "stop"
+  | "fastForward"
+  | "rewind"
+  | "trackNext"
+  | "trackPrevious"
+  | "record"
+  | "lowerVolume"
+  | "raiseVolume"
+  | "muteVolume";
+
+/** メディアキーの、WASM の `encode_key` に渡す値。 */
+const MEDIA_KEYS: Record<MediaKey, WasmMediaKey> = {
+  play: WasmMediaKey.Play,
+  pause: WasmMediaKey.Pause,
+  playPause: WasmMediaKey.PlayPause,
+  reverse: WasmMediaKey.Reverse,
+  stop: WasmMediaKey.Stop,
+  fastForward: WasmMediaKey.FastForward,
+  rewind: WasmMediaKey.Rewind,
+  trackNext: WasmMediaKey.TrackNext,
+  trackPrevious: WasmMediaKey.TrackPrevious,
+  record: WasmMediaKey.Record,
+  lowerVolume: WasmMediaKey.LowerVolume,
+  raiseVolume: WasmMediaKey.RaiseVolume,
+  muteVolume: WasmMediaKey.MuteVolume,
+};
+
 // 値を持たないキー
 type NamedKey =
   | "escape"
@@ -211,6 +250,8 @@ export type Key =
   | { readonly type: "function"; readonly number: number }
   /** テンキー。 */
   | { readonly type: "keypad"; readonly key: KeypadKey }
+  /** メディアキー（再生・音量など）。 */
+  | { readonly type: "media"; readonly key: MediaKey }
   /** 修飾キーだけを押した・離した。 */
   | { readonly type: "modifier"; readonly key: ModifierKey }
   /** `unidentified` は、どのキーか分からない入力（確定した字だけが届いたとき）。 */
@@ -234,7 +275,8 @@ export interface KeyEvent {
 /**
  * `Terminal.encodeKey` の結果。`form` は送る形で、`none` は何も送らない、`text` は確定した字そのまま
  * （修飾キーが無いか Shift だけの字）、`legacy` は従来の形式のほか（制御文字、ESC つきの字、CSI・SS3 の列）、
- * `kitty` は kitty keyboard protocol の形式。`data` は PTY へ送るバイト列（`none` なら空）。
+ * `kitty` は kitty keyboard protocol の形式（フラグが無くても、Ctrl+Shift+英字のように従来の形式に書き方が無い字のキーで
+ * 使う）。`data` は PTY へ送るバイト列（`none` なら空）。
  */
 export interface KeyEncoding {
   readonly form: "none" | "text" | "legacy" | "kitty";
@@ -437,6 +479,22 @@ const MODIFIER_BY_KEYCODE: Record<number, ModifierKey> = {
   92: "rightSuper",
 };
 
+// メディアキー。`key` から。逆再生は、DOM に名前が無い
+const MEDIA_BY_KEY: Record<string, MediaKey> = {
+  MediaPlay: "play",
+  MediaPause: "pause",
+  MediaPlayPause: "playPause",
+  MediaStop: "stop",
+  MediaFastForward: "fastForward",
+  MediaRewind: "rewind",
+  MediaTrackNext: "trackNext",
+  MediaTrackPrevious: "trackPrevious",
+  MediaRecord: "record",
+  AudioVolumeDown: "lowerVolume",
+  AudioVolumeUp: "raiseVolume",
+  AudioVolumeMute: "muteVolume",
+};
+
 // テンキーの記号。`code` から
 const KEYPAD_BY_CODE: Record<string, KeypadKey> = {
   NumpadDecimal: "decimal",
@@ -483,7 +541,9 @@ function keypadKey(ev: KeyEventLike): KeypadKey | undefined {
  *
  * - キーは `keyCode` と `code` から決める。字のキーは、いまの配列で Shift なしで出す字。US 配列での位置
  *   （`baseLayout`）は `KeyboardEvent.code` から決める。
- * - 修飾キーは Shift・Alt・Control・Super（`metaKey`）だけを入れる。Caps Lock・Num Lock の状態は入れない。
+ * - 修飾キーは Shift・Alt・Control・Super（`metaKey`）と、`getModifierState` で分かる Super・Hyper・Caps Lock・
+ *   Num Lock の状態を入れる。DOM は Windows キーと Command を Meta と呼ぶので、kitty の Meta は見分けられず、
+ *   Super になる。
  * - iOS の矢印（`keyCode` が 0 で `key` が `UIKeyInputUpArrow` など）は、修飾キーなしの矢印にする。
  * - 確定した字（`text`）は、印字できる 1 コードポイントの `ev.key`。離したときと、Option を Alt として
  *   使うときは空。
@@ -498,15 +558,25 @@ export function keyEventFromDom(
     (ev.shiftKey ? KEY_MODIFIER_SHIFT : 0) |
     (ev.altKey ? KEY_MODIFIER_ALT : 0) |
     (ev.ctrlKey ? KEY_MODIFIER_CTRL : 0) |
-    (ev.metaKey ? KEY_MODIFIER_SUPER : 0);
+    (ev.metaKey || ev.getModifierState?.("Super") ? KEY_MODIFIER_SUPER : 0) |
+    (ev.getModifierState?.("Hyper") ? KEY_MODIFIER_HYPER : 0) |
+    (ev.getModifierState?.("CapsLock") ? KEY_MODIFIER_CAPS_LOCK : 0) |
+    (ev.getModifierState?.("NumLock") ? KEY_MODIFIER_NUM_LOCK : 0);
   const of = (key: Key): KeyEvent => ({ key, kind, modifiers, text: "" });
 
   // 修飾キーそのもの
   if (ev.key === "AltGraph") return of({ type: "modifier", key: "isoLevel3Shift" });
+  // 配列の設定で決まるキーなので、位置（`code`）は左右を決めるのにだけ使う
+  if (ev.key === "Hyper") {
+    return of({ type: "modifier", key: ev.code.endsWith("Right") ? "rightHyper" : "leftHyper" });
+  }
   const modifier =
     MODIFIER_BY_CODE[ev.code] ?? (ev.code ? undefined : MODIFIER_BY_KEYCODE[ev.keyCode]);
   if (modifier !== undefined) return of({ type: "modifier", key: modifier });
   if (ev.code === "ContextMenu") return of({ type: "menu" });
+
+  const media = MEDIA_BY_KEY[ev.key];
+  if (media !== undefined) return of({ type: "media", key: media });
 
   // テンキー
   const keypad = keypadKey(ev);
@@ -559,7 +629,7 @@ const FORMS: Record<WasmKeyEncoding, KeyEncoding["form"]> = {
   [WasmKeyEncoding.Kitty]: "kitty",
 };
 
-/** WASM の `encode_key` に渡すキーの種類と、その中の値・テンキー・修飾キー。 */
+/** WASM の `encode_key` に渡すキーの種類と、その中の値・テンキー・修飾キー・メディアキー。 */
 function keyArgs(
   key: Key,
 ): [
@@ -567,6 +637,7 @@ function keyArgs(
   number,
   WasmKeypadKey | undefined,
   WasmModifierKey | undefined,
+  WasmMediaKey | undefined,
 ] {
   switch (key.type) {
     case "char":
@@ -575,17 +646,20 @@ function keyArgs(
         key.char.codePointAt(0) ?? 0,
         undefined,
         undefined,
+        undefined,
       ];
     case "unidentified":
-      return [WasmKeyKind.Unidentified, 0, undefined, undefined];
+      return [WasmKeyKind.Unidentified, 0, undefined, undefined, undefined];
     case "function":
-      return [WasmKeyKind.Function, key.number, undefined, undefined];
+      return [WasmKeyKind.Function, key.number, undefined, undefined, undefined];
     case "keypad":
-      return [WasmKeyKind.Keypad, 0, KEYPAD_KEYS[key.key], undefined];
+      return [WasmKeyKind.Keypad, 0, KEYPAD_KEYS[key.key], undefined, undefined];
     case "modifier":
-      return [WasmKeyKind.Modifier, 0, undefined, MODIFIER_KEYS[key.key]];
+      return [WasmKeyKind.Modifier, 0, undefined, MODIFIER_KEYS[key.key], undefined];
+    case "media":
+      return [WasmKeyKind.Media, 0, undefined, undefined, MEDIA_KEYS[key.key]];
     default:
-      return [NAMED_KEYS[key.type], 0, undefined, undefined];
+      return [NAMED_KEYS[key.type], 0, undefined, undefined, undefined];
   }
 }
 
@@ -597,6 +671,7 @@ interface KeyEncoder {
     value: number,
     keypad: WasmKeypadKey | undefined,
     modifier: WasmModifierKey | undefined,
+    media: WasmMediaKey | undefined,
     modifiers: number,
     shifted: number,
     baseLayout: number,

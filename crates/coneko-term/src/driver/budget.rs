@@ -18,8 +18,8 @@ mod before_after;
 mod bench;
 
 use crate::driver::{Event, Terminal, MAX_REPLY_BUDGET, REPLY_BUDGET_PER_BYTE};
-use crate::protocols::display::graphics::{MAX_IMAGES, MAX_VIRTUALS};
-use crate::protocols::external::dnd::{DndEvent, DndLocation};
+use crate::semantics::display::graphics::{MAX_IMAGES, MAX_VIRTUALS};
+use crate::semantics::external::dnd::{DndEvent, DndLocation};
 use crate::support::base64;
 use crate::support::blocks::BLOCK;
 use crate::terminal::screen::{Screen, MAX_EXTRA_CURSORS, MAX_PLACEMENTS};
@@ -1127,8 +1127,8 @@ fn replies_are_counted_as_work() {
 
 #[test]
 fn replies_written_whole_are_counted_as_work() {
-    // `replies_are_counted_as_work` の DSR は `State::reply_with` を通る。こちらは `State::reply_bytes` を
-    // 通る返答（マウスポインターの形の問い合わせ）。同じ長さで答えを出さない、形を積む命令との差が、答えの長さ
+    // `replies_are_counted_as_work` は CSI への返答（DSR）で確かめる。こちらは OSC への返答（マウスポインターの
+    // 形の問い合わせ）。同じ長さで答えを出さない、形を積む命令との差が、答えの長さ
     let mut term = Terminal::new(3, 10);
     assert_eq!(term.write_budgeted(b"\x1b]22;>text\x07", u64::MAX), 11);
     assert!(term.take_output().is_empty());
@@ -1151,11 +1151,17 @@ fn colour_stack_osc_work_counts_its_number_like_other_oscs() {
     // 39999 は型の無い OSC（何もしない）。中身の長さは同じ 5
     assert_eq!(spent(b"\x1b]30001\x07"), spent(b"\x1b]39999\x07"));
     assert_eq!(spent(b"\x1b]30101\x1b\\"), spent(b"\x1b]39999\x1b\\"));
+    // 先頭の 0 も中身の長さに入る
+    let zeros = "0".repeat(100_000);
+    assert_eq!(
+        spent(format!("\x1b]{zeros}30001\x07").as_bytes()),
+        spent(format!("\x1b]{zeros}39999\x07").as_bytes())
+    );
 }
 
 #[test]
 fn list_replies_follow_the_reply_budget() {
-    // 追加のカーソルの一覧の返事（[`crate::protocols::display::multi_cursor`]）が、返答の残り枠に収まる。枠の大きさは
+    // 追加のカーソルの一覧の返事（[`crate::semantics::display::multi_cursor`]）が、返答の残り枠に収まる。枠の大きさは
     // 公開しないため、ここで確かめる
     let mut t = Terminal::new(50, 200);
     let fill = "\x1b[>1;4 q";

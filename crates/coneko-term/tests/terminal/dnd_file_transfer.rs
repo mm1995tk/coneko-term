@@ -1,8 +1,8 @@
 //! drag and drop（OSC 72）と file transfer（OSC 5113）の、`;` の有無・数の読み方・分けた入力・登録した OSC への
 //! 転送・自動の返事と呼ぶ側の出力の区別のテスト。後半は、file transfer の命令がイベントになることと、
 //! `Terminal::file_transfer_*` の答えのバイト列（期待値はバイトのリテラルで書き、テストする側のコードから
-//! 作らない）。1 つの OSC の読み方・パケットのバイト列・quiet の数の上限は、`src/protocols/external/dnd/packet.rs`・
-//! `dnd/send.rs` と `src/protocols/external/file_transfer.rs` の単体テストが確かめる。
+//! 作らない）。1 つの OSC の読み方・パケットのバイト列・quiet の数の上限は、`src/semantics/external/dnd/packet.rs`・
+//! `dnd/send.rs` と `src/semantics/external/file_transfer.rs` の単体テストが確かめる。
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
@@ -65,7 +65,7 @@ fn split_input_gives_the_same_events_and_replies() {
     assert_eq!(
         String::from_utf8(whole.1.clone()).unwrap(),
         "\x1b]72;t=q:i=7\x1b\\\x1b]72;t=q\x1b\\\
-\x1b]72;t=R:x=1;EPERM\x1b\\\x1b]72;t=R:x=0:y=-1;ENOENT\x1b\\\x1b]72;t=R;EPERM\x1b\\\
+\x1b]72;t=R:x=1;EPERM\x1b\\\x1b]72;t=R:x=0:y=-1;EPERM\x1b\\\x1b]72;t=R;EPERM\x1b\\\
 \x1b]72;t=E:i=9;EPERM\x1b\\\x1b]72;t=E:i=9;EINVAL\x1b\\"
     );
     // 1 バイトずつ
@@ -99,34 +99,39 @@ fn osc_5113_without_semicolon_does_nothing() {
 }
 
 #[test]
-fn more_other_than_exactly_one_ends_the_chunks() {
+fn more_other_than_zero_continues_the_chunks() {
     let mut t = Terminal::new(5, 20);
-    // `m=01` は続きなし: その場で受け付ける
-    t.write(b"\x1b]72;t=a:m=01;a/b\x1b\\");
+    // `m=2` も続きあり
+    t.write(b"\x1b]72;t=a:m=2;a/\x1b\\");
+    assert!(dnd(&mut t).is_empty());
+    t.write(b"\x1b]72;m=0;b\x1b\\");
     assert_eq!(
         dnd(&mut t),
         vec![DndEvent::DropEnabled {
             mimes: vec!["a/b".into()]
         }]
     );
-    // `m=1` の後の `m=2` は、続きのうちの最後
-    t.write(b"\x1b]72;t=a:m=1;c/\x1b\\\x1b]72;m=2;d\x1b\\");
+    // 数でない `m` は続きなし
+    t.write(b"\x1b]72;t=a:m=1;c/\x1b\\\x1b]72;m=x;d\x1b\\");
     assert_eq!(
         dnd(&mut t),
         vec![DndEvent::DropEnabled {
             mimes: vec!["c/d".into()]
         }]
     );
-    // `x=+5` は 5 として読む（ドロップの前の頼みなので、キーを付けて断る）
+    // `+` の付いた数は読まない
     t.write(b"\x1b]72;t=r:x=+5\x1b\\");
+    assert_eq!(t.take_output(), b"");
+    // ドロップの前の頼みなので、キーを付けて断る
+    t.write(b"\x1b]72;t=r:x=5\x1b\\");
     assert_eq!(t.take_output(), b"\x1b]72;t=R:x=5;EPERM\x1b\\");
 }
 
 #[test]
-fn file_transfer_quiet_and_numbers_are_read_as_strings() {
+fn file_transfer_commands_with_unreadable_numbers_are_ignored() {
     let mut t = Terminal::new(5, 20);
     t.write(
-        b"\x1b]5113;ac=send;id=a;q=01\x1b\\\x1b]5113;ac=send;id=b;q=+1\x1b\\\x1b]5113;ac=receive;id=c;sz=+3\x1b\\",
+        b"\x1b]5113;ac=send;id=a;q=x\x1b\\\x1b]5113;ac=send;id=b;q=\x1b\\\x1b]5113;ac=receive;id=c;sz=--3\x1b\\",
     );
     assert!(file_transfer(&mut t).is_empty());
     t.write(b"\x1b]5113;ac=receive;id=c;sz=03;q=2\x1b\\");
@@ -456,8 +461,8 @@ fn unknown_and_malformed_packets_are_dropped() {
         "ac=bogus;id=a",
         "id=a",
         "ac=send",
-        "ac=send;id=a b",
-        "ac=send;id=a;q=3",
+        "ac=send;id= ",
+        "ac=send;id=a;q=x",
         "ac=send;id=a;pw=!!!",
         "ac=send;id=a;sz=x",
         "ac=file;id=a;n=Zg==",
@@ -513,7 +518,13 @@ fn answers_go_only_to_open_sessions() {
             reset(&mut t);
             t.file_transfer_ok("a", None, None, None);
             t.file_transfer_error("a", Some("f"), FileTransferError::Eio, "");
-            t.file_transfer_listing("a", &FileTransferListing::default());
+            t.file_transfer_listing(
+                "a",
+                &FileTransferListing {
+                    request_id: "f".into(),
+                    ..FileTransferListing::default()
+                },
+            );
             t.file_transfer_data("a", "f", b"x", true);
             assert_eq!(out(&mut t), "");
         }

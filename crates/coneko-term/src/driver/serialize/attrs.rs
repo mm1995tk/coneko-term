@@ -1,10 +1,10 @@
 //! 色と字の属性: ペン（SGR）の差分と、テーマから変わった色だけを書く。
 
 use super::Out;
-use crate::protocols::display::editing::erase;
-use crate::protocols::display::text::sgr::{self, Attribute};
-use crate::protocols::external::color::{self, Dynamic, XtermTarget};
-use crate::protocols::external::color::{Colors, Theme};
+use crate::semantics::display::editing::erase;
+use crate::semantics::display::text::sgr::{self, Attribute};
+use crate::semantics::external::color::{self, ColourTarget, DynamicColour};
+use crate::semantics::external::color::{Colors, Theme};
 use crate::terminal::screen::{AttrFlags, Attrs, Color, UnderlineStyle};
 
 impl Out {
@@ -52,17 +52,17 @@ impl Out {
     pub(super) fn colors(&mut self, cur: &Colors, theme: &Theme) {
         let base = Colors::from_theme(theme);
         for (d, a, b) in [
-            (Dynamic::Foreground, cur.foreground, base.foreground),
-            (Dynamic::Background, cur.background, base.background),
-            (Dynamic::Cursor, cur.cursor, base.cursor),
+            (DynamicColour::Foreground, cur.foreground, base.foreground),
+            (DynamicColour::Background, cur.background, base.background),
+            (DynamicColour::Cursor, cur.cursor, base.cursor),
         ] {
             if a != b {
-                color::write_colour(&mut self.buf, XtermTarget::Dynamic(d), a);
+                color::write_colour(&mut self.buf, ColourTarget::Dynamic(d), a);
             }
         }
         for ((i, a), b) in (0..=u8::MAX).zip(&cur.palette).zip(&base.palette) {
             if a != b {
-                color::write_colour(&mut self.buf, XtermTarget::Palette(i), *a);
+                color::write_colour(&mut self.buf, ColourTarget::Palette(i), *a);
             }
         }
     }

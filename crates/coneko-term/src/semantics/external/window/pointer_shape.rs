@@ -1,0 +1,347 @@
+//! kitty の mouse pointer shapes（OSC 22）: 命令の読み取りと実行、問い合わせへの返答。
+//! <https://sw.kovidgoyal.net/kitty/pointer-shapes/>
+//!
+//! 操作・形の名前・問い合わせの名前・返答の値の定義は `terminal-specs` の `kitty::pointer_shape` の
+//! ものを使い、返答のバイト列もそこの `QueryReply` が書く。ここでは本文を読み、命令を形の積み重ねに当て、
+//! 問い合わせに何を答えるかを決める。積み重ね（主画面と代替画面で別々）は端末の状態（[`crate::terminal::pointer_shapes`]）
+//! が持つ。空なら、使う形は呼ぶ側（ブラウザー）の自由。マウスの報告が有効かどうかには関わらない。
+
+use terminal_specs::spec::kitty::pointer_shape::{Operation, NAME_SEPARATOR};
+use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
+
+use crate::terminal::pointer_shapes::PointerShapeStack;
+use crate::vt::osc;
+use crate::vt::osc::Terminator;
+/// 形の名前・問い合わせの名前・対応の有無（[`Names`]・[`QueryItem`]・[`Answer`]）。
+use terminal_specs::spec::kitty::pointer_shape::{
+    Answer, QueryItem, QueryName, QueryReply, Shape, Support,
+};
+use terminal_specs::WriteSequence;
+
+/// ポインターの形の OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Command<'a> {
+    data: &'a [u8],
+    terminator: Terminator,
+}
+
+impl<'a> Command<'a> {
+    /// OSC の番号（Ps）。22。
+    pub const NUMBER: u32 = KittyOsc::PointerShape as u32;
+
+    /// OSC の番号（Ps）。呼ぶ側の登録の判定に使う。
+    pub fn number(self) -> u32 {
+        Self::NUMBER
+    }
+
+    /// OSC の中身全部（`ESC ]` の後から終端の前まで。`22;>wait` など）。
+    pub fn data(self) -> &'a [u8] {
+        self.data
+    }
+
+    /// 最初の `;` の後ろ全部（`;` が無ければ空）。呼ぶ側への通知に渡すもの。
+    pub fn text(self) -> &'a [u8] {
+        osc::split(self.data).1.unwrap_or_default()
+    }
+
+    /// OSC の終わり。
+    pub fn terminator(self) -> Terminator {
+        self.terminator
+    }
+
+    /// 本文を読む。次のときは `None`（何もしない）。
+    ///
+    /// - Ps の後に `;` が無い。
+    /// - 本文が UTF-8 でない。
+    /// - 問い合わせ（`?`）で、名前が 1 つも無い（本文が `?` だけ）。
+    pub fn request(self) -> Option<Request<'a>> {
+        let text = std::str::from_utf8(osc::split(self.data).1?).ok()?;
+        let (op, rest) = Operation::split(text);
+        Some(match op {
+            Operation::Set => Request::Set(Names { rest }),
+            Operation::Push => Request::Push(Names { rest }),
+            Operation::Pop => Request::Pop,
+            Operation::Query => {
+                if rest.is_empty() {
+                    return None;
+                }
+                Request::Query(QueryNames { rest })
+            }
+        })
+    }
+}
+
+/// 読んだ本文。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request<'a> {
+    /// `=`（または操作の字が無い）。いまの形を変える。名前が空（空白だけを含む）なら積み重ねを空にする
+    /// （[`Names::is_blank`]）。そうでなければ、最初の知っている名前で一番上を置き換える（空なら積む）。
+    Set(Names<'a>),
+    /// `>`。知っている名前を順に積む。
+    Push(Names<'a>),
+    /// `<`。一番上を降ろす。
+    Pop,
+    /// `?`。名前ごとに答える。
+    Query(QueryNames<'a>),
+}
+
+/// `,` で区切った形の名前。前後の空白を除いて読み、知らない名前は飛ばす。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Names<'a> {
+    rest: &'a str,
+}
+
+impl<'a> Names<'a> {
+    /// 名前が空か（空白だけを含む）。
+    pub fn is_blank(self) -> bool {
+        self.rest.trim().is_empty()
+    }
+}
+
+impl<'a> IntoIterator for Names<'a> {
+    type Item = Shape;
+    type IntoIter = ShapeIter<'a>;
+
+    fn into_iter(self) -> ShapeIter<'a> {
+        ShapeIter(self.rest.split(char::from(NAME_SEPARATOR)))
+    }
+}
+
+/// [`Names`] の知っている形を順に返す。
+#[derive(Debug, Clone)]
+pub struct ShapeIter<'a>(std::str::Split<'a, char>);
+
+impl Iterator for ShapeIter<'_> {
+    type Item = Shape;
+
+    fn next(&mut self) -> Option<Shape> {
+        self.0
+            .by_ref()
+            .find_map(|n| Shape::try_from(n.trim().as_bytes()).ok())
+    }
+}
+
+/// 問い合わせの `,` で区切った名前。空白は除かない（` text` は知らない名前）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueryNames<'a> {
+    rest: &'a str,
+}
+
+impl<'a> IntoIterator for QueryNames<'a> {
+    type Item = QueryItem;
+    type IntoIter = QueryIter<'a>;
+
+    fn into_iter(self) -> QueryIter<'a> {
+        QueryIter(self.rest.split(char::from(NAME_SEPARATOR)))
+    }
+}
+
+/// [`QueryNames`] の名前を 1 つずつ返す。
+#[derive(Debug, Clone)]
+pub struct QueryIter<'a>(std::str::Split<'a, char>);
+
+impl Iterator for QueryIter<'_> {
+    type Item = QueryItem;
+
+    fn next(&mut self) -> Option<QueryItem> {
+        self.0.next().map(QueryItem::parse)
+    }
+}
+
+/// OSC の中身をポインターの形の命令にする。Ps（最初の `;` の前）が 22 でなければ `None`。
+/// 中身が読めない形でも `Some` を返す
+/// （読めないことは [`Command::request`] が表す）。
+#[inline]
+pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_>> {
+    match KittyOsc::try_from(osc::number(osc::split(data).0)?) {
+        Ok(KittyOsc::PointerShape) => Some(Command { data, terminator }),
+        _ => None,
+    }
+}
+
+// ---- 問い合わせへの答え ----
+
+/// `__default__` に答える形。
+const DEFAULT_SHAPE: Shape = Shape::Text;
+/// `__grabbed__` に答える形。
+const GRABBED_SHAPE: Shape = Shape::Default;
+
+/// 画面 1 つの積み重ねに、読んだ本文を当てる。問い合わせなら、名前ごとの答えを同じ順に返す。
+fn request(stack: &mut PointerShapeStack, request: Request<'_>) -> Option<Vec<Answer>> {
+    match request {
+        Request::Set(names) => {
+            if names.is_blank() {
+                stack.clear();
+            } else if let Some(shape) = names.into_iter().next() {
+                stack.replace_top(shape);
+            }
+            None
+        }
+        Request::Push(names) => {
+            for shape in names {
+                stack.push(shape);
+            }
+            None
+        }
+        Request::Pop => {
+            stack.pop();
+            None
+        }
+        Request::Query(names) => {
+            let current = stack.top();
+            let answers = names
+                .into_iter()
+                .map(|item| match item {
+                    QueryItem::Name(QueryName::Current) => {
+                        current.map_or(Answer::NoShape, Answer::Shape)
+                    }
+                    QueryItem::Name(QueryName::Default) => Answer::Shape(DEFAULT_SHAPE),
+                    QueryItem::Name(QueryName::Grabbed) => Answer::Shape(GRABBED_SHAPE),
+                    QueryItem::Shape(Some(_)) => Answer::Support(Support::Supported),
+                    QueryItem::Shape(None) => Answer::Support(Support::Unsupported),
+                })
+                .collect();
+            Some(answers)
+        }
+    }
+}
+
+/// OSC 22。今の画面の積み重ね（`stack`）に命令を当てる。問い合わせには返答を返す。
+pub(crate) fn apply(stack: &mut PointerShapeStack, command: Command<'_>) -> Option<Reply> {
+    let answers = request(stack, command.request()?)?;
+    Some(Reply {
+        answers,
+        terminator: command.terminator(),
+    })
+}
+
+/// 問い合わせへの返答（[`apply`] の出力）。書き方を持つ（[`Reply::write`]）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Reply {
+    /// 名前ごとの答え（名前と同じ順）。
+    answers: Vec<Answer>,
+    /// 問い合わせと同じ終わり。
+    terminator: Terminator,
+}
+
+impl WriteSequence for Reply {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        QueryReply {
+            answers: &self.answers,
+            terminator: self.terminator,
+        }
+        .write(out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! ポインターの形の命令の読み取りと返答のバイト列（期待値はバイトのリテラルで書く）。端末に書いたときの
+    //! 仕様の例どおりの積み重ねの動きは `tests/terminal/pointer_shape.rs` にある。
+
+    use super::*;
+    use crate::vt::parser::read_osc;
+
+    fn request(data: &'static [u8]) -> Option<Request<'static>> {
+        from_osc(data, Terminator::Bel).expect("OSC 22").request()
+    }
+
+    fn shapes(names: Names<'_>) -> Vec<&'static str> {
+        names.into_iter().map(Shape::name).collect()
+    }
+
+    #[test]
+    fn number_must_be_22() {
+        assert!(from_osc(b"22;text", Terminator::Bel).is_some());
+        assert!(from_osc(b"22", Terminator::Bel).is_some());
+        for data in [&b"2;text"[..], b"222;x", b"", b";22"] {
+            assert_eq!(from_osc(data, Terminator::Bel), None, "{data:?}");
+        }
+        let c = from_osc(b"22;>wait", Terminator::St).unwrap();
+        assert_eq!(c.number(), 22);
+        assert_eq!(c.data(), b"22;>wait");
+        assert_eq!(c.text(), b">wait");
+        assert_eq!(c.terminator(), Terminator::St);
+    }
+
+    #[test]
+    fn operations() {
+        match request(b"22;pointer") {
+            Some(Request::Set(n)) => assert_eq!(shapes(n), ["pointer"]),
+            other => panic!("{other:?}"),
+        }
+        match request(b"22;=bogus, help ,wait") {
+            Some(Request::Set(n)) => {
+                assert!(!n.is_blank());
+                assert_eq!(shapes(n), ["help", "wait"]);
+            }
+            other => panic!("{other:?}"),
+        }
+        match request(b"22;>wait,,text") {
+            Some(Request::Push(n)) => assert_eq!(shapes(n), ["wait", "text"]),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(request(b"22;<"), Some(Request::Pop));
+        assert_eq!(request(b"22;<text"), Some(Request::Pop));
+        for blank in [&b"22;"[..], b"22;=", b"22;= ", b"22;=\t"] {
+            match request(blank) {
+                Some(Request::Set(n)) => assert!(n.is_blank(), "{blank:?}"),
+                other => panic!("{blank:?} {other:?}"),
+            }
+        }
+        match request(b"22;=bogus") {
+            Some(Request::Set(n)) => {
+                assert!(!n.is_blank());
+                assert!(shapes(n).is_empty());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn unreadable_requests() {
+        assert_eq!(request(b"22"), None);
+        assert_eq!(request(b"22;\xff"), None);
+        assert_eq!(request(b"22;?"), None);
+    }
+
+    #[test]
+    fn query_names_are_not_trimmed() {
+        let Some(Request::Query(q)) =
+            request(b"22;?__current__,__default__,__grabbed__,text, text,bogus,")
+        else {
+            panic!()
+        };
+        assert_eq!(
+            q.into_iter().collect::<Vec<_>>(),
+            vec![
+                QueryItem::Name(QueryName::Current),
+                QueryItem::Name(QueryName::Default),
+                QueryItem::Name(QueryName::Grabbed),
+                QueryItem::Shape(Some(Shape::Text)),
+                QueryItem::Shape(None),
+                QueryItem::Shape(None),
+                QueryItem::Shape(None),
+            ]
+        );
+    }
+
+    /// ポインターの形の OSC が型付きの命令になる。
+    #[test]
+    fn pointer_shape_osc_is_typed() {
+        let kinds = read_osc(b"\x1b]22;>wait\x07", |d, terminator| {
+            from_osc(d, terminator).map(|c| {
+                let value = format!("{:?}", c.request());
+                (c.data().to_vec(), c.terminator() == Terminator::Bel, value)
+            })
+        });
+        assert_eq!(
+            kinds,
+            [Some((
+                b"22;>wait".to_vec(),
+                true,
+                "Some(Push(Names { rest: \"wait\" }))".to_string()
+            )),]
+        );
+    }
+}

@@ -2,13 +2,14 @@
 //! 持つ量の上限と古いものから捨てること、ターミナルが決める ID、セルの画素の大きさ、仮の配置（`U=1`）。
 //!
 //! 命令（APC `G`）の読み取りと返事、どこに置くかを決めて画面に当てることは、プロトコル
-//! （`crate::protocols::display::graphics`）がする。仕様と決め事の説明もそちらにある。
+//! （`crate::semantics::display::graphics`）がする。仕様と決め事の説明もそちらにある。
 //!
 //! 仮の配置は、画面の行に付ける配置（`crate::terminal::screen::Placement`）とは別の、自分の型
 //! （[`VirtualPlacement`]）で持つ。画面には置かないので、位置（列）と、描く大きさの決め方を持たない。
 
 use crate::support::work;
 use std::collections::{HashMap, VecDeque};
+use std::ops::RangeInclusive;
 
 /// 持つ画像の合計の大きさの既定の上限（バイト）。kitty の既定と同じ 320 MiB。
 pub const DEFAULT_QUOTA: usize = 320 * 1024 * 1024;
@@ -45,6 +46,8 @@ pub(crate) struct VirtualPlacement {
     pub(crate) rows: u32,
     /// 重ねる順（`z=`）。
     pub(crate) z: i32,
+    /// 置いた順番（大きいほど新しい）。画面に置いた配置とも比べられる。
+    pub(crate) order: u64,
 }
 
 /// 仮の配置（`U=1`）の数の上限。超えたら古いものから捨てる。
@@ -109,6 +112,8 @@ pub(crate) struct Images {
     next_auto_id: u32,
     /// 次に画像へ付ける通し番号（[`Image::serial`]）。
     next_serial: u64,
+    /// 次の配置の順番（[`Images::next_order`]）。
+    next_order: u64,
     /// セルの大きさ（画素。幅, 高さ）。`c`・`r` が無い配置の大きさを決めるのに使う。
     cell_size: (u32, u32),
     /// 捨てた（または送り直して置き換えた）画像の ID。配置を消すために取り出す。
@@ -135,6 +140,7 @@ impl Default for Images {
             quota: DEFAULT_QUOTA,
             next_auto_id: AUTO_ID_BASE,
             next_serial: 1,
+            next_order: 1,
             cell_size: DEFAULT_CELL_SIZE,
             removed: Vec::new(),
             virtuals: Vec::new(),
@@ -198,6 +204,13 @@ impl Images {
         if w > 0 && h > 0 {
             self.cell_size = (w, h);
         }
+    }
+
+    /// 新しい配置に付ける、置いた順番。1 から始まり、呼ぶたびに増える。
+    pub(crate) fn next_order(&mut self) -> u64 {
+        let order = self.next_order;
+        self.next_order += 1;
+        order
     }
 
     /// 仮の配置を足す。同じ画像の同じ番号のものは置き換える。数が上限を超えたら古いものから捨てる。
@@ -369,6 +382,22 @@ impl Images {
         self.virtuals.len() != before
     }
 
+    /// ID が `ids` にある画像の仮の配置を、すべて消す。
+    pub(crate) fn remove_virtuals_of(&mut self, ids: &RangeInclusive<u32>) {
+        self.charge(self.virtuals.len());
+        self.virtuals.retain(|v| !ids.contains(&v.image_id));
+    }
+
+    /// ID が `ids` にある画像の ID。古い順。
+    pub(crate) fn ids_in(&mut self, ids: &RangeInclusive<u32>) -> Vec<u32> {
+        self.charge(self.order.len());
+        self.order
+            .iter()
+            .copied()
+            .filter(|id| ids.contains(id))
+            .collect()
+    }
+
     /// 画像 `id` の仮の配置があるか。
     pub(crate) fn has_virtual_of(&mut self, id: u32) -> bool {
         self.charge(self.virtuals.len());
@@ -458,6 +487,12 @@ pub enum FrameOp {
         /// 置き換え（`C=1`）か。
         overwrite: bool,
     },
+
+    /// コマ `target` を消す（`a=d` の `d=f`）。後ろのコマの番号は 1 つずつ減る。
+    Delete {
+        /// 消すコマ。
+        target: u32,
+    },
 }
 
 impl FrameOp {
@@ -465,7 +500,7 @@ impl FrameOp {
         OP_COST
             + match self {
                 FrameOp::Load { data, .. } => data.len(),
-                FrameOp::Compose { .. } => 0,
+                FrameOp::Compose { .. } | FrameOp::Delete { .. } => 0,
             }
     }
 }
@@ -530,6 +565,15 @@ impl Animation {
         self.ops.iter().map(FrameOp::cost).sum()
     }
 
+    /// コマ `target`（1 始まり。2 つ以上あるコマの 1 つ）の表示時間を除き、いまのコマの番号を合わせる。消したのが
+    /// いまのコマなら、次のコマ（最後のコマだったなら、その前のコマ）がいまのコマになる。
+    pub(crate) fn remove_frame(&mut self, target: u32) {
+        self.gaps.remove(target as usize - 1);
+        if self.current > target || self.current as usize > self.gaps.len() {
+            self.current -= 1;
+        }
+    }
+
     /// いまのコマの表示時間が過ぎたと知らされたとき、次のコマへ進める。進んだら `true`。
     ///
     /// 表示時間が負のコマは飛ばす。最後のコマの次は、`Running` なら最初に戻る（決めた回数を
@@ -587,6 +631,7 @@ mod tests {
             cols: 1,
             rows: 1,
             z: 0,
+            order: 0,
         };
         let n = MAX_VIRTUALS as u32 + 5;
         for p in 1..=n {

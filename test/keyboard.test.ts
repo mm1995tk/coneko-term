@@ -165,7 +165,7 @@ test("keys: F1 to F12, with and without modifiers", async () => {
   ];
   plain.forEach((s, i) => assert.equal(key(ev(112 + i)), ESC + s));
   const shifted = [
-    "[1;2P", "[1;2Q", "[1;2R", "[1;2S", "[15;2~", "[17;2~", "[18;2~", "[19;2~", "[20;2~", "[21;2~", "[23;2~", "[24;2~",
+    "[1;2P", "[1;2Q", "[13;2~", "[1;2S", "[15;2~", "[17;2~", "[18;2~", "[19;2~", "[20;2~", "[21;2~", "[23;2~", "[24;2~",
   ];
   shifted.forEach((s, i) =>
     assert.equal(key(ev(112 + i, { shiftKey: true })), ESC + s),
@@ -205,13 +205,13 @@ test("keys: Ctrl + letter, Alt as an ESC prefix, plain characters", async () => 
   assert.equal(key(ev(16, { key: "Shift", shiftKey: true })), undefined);
 });
 
-test("keys: on macOS, Option types a character unless macOptionIsMeta; Cmd is not sent", async () => {
+test("keys: on macOS, Option types a character unless macOptionIsMeta", async () => {
   // 既定: Option は字を打つキー。ESC の前置きにしない
   assert.equal(key(ev(65, { altKey: true }), false, true, false), undefined);
   // macOptionIsMeta: ESC の前置き
   assert.equal(key(ev(65, { altKey: true }), false, true, true), ESC + "a");
-  assert.equal(key(ev(65, { metaKey: true, key: "a" }), false, true), undefined);
-  assert.equal(key(ev(67, { metaKey: true, key: "c" }), false, true), undefined);
+  // 端末は Cmd つきの字も書く。送らないのは `KeyHandler`
+  assert.equal(key(ev(65, { metaKey: true, key: "a" }), false, true), `${ESC}[97;9u`);
   assert.equal(key(ev(37, { metaKey: true }), false, true), undefined);
   // Alt+N などの dead key は、キー入力にしない（`KeyHandler` が既定の動きだけ止める）
   assert.equal(
@@ -237,28 +237,28 @@ test("keys: iOS arrows are the same keys as the other arrows, without modifiers"
 
 // ---- US 配列でない配列（Windows の Chrome が出す keyCode・key・code） ----
 
-test("keys: symbols of non-US layouts keep their character with Alt; Control alone sends nothing", async () => {
+test("keys: symbols of non-US layouts keep their character with Alt and Control", async () => {
   const alt = (keyCode: number, k: string, code: string) => key(ev(keyCode, { key: k, code, altKey: true }));
   const ctrl = (keyCode: number, k: string, code: string) => key(ev(keyCode, { key: k, code, ctrlKey: true }));
   // ドイツ語配列の `#`・`+`
   assert.equal(alt(191, "#", "Backslash"), `${ESC}#`);
-  assert.equal(ctrl(191, "#", "Backslash"), undefined);
+  assert.equal(ctrl(191, "#", "Backslash"), "#");
   assert.equal(alt(187, "+", "BracketRight"), `${ESC}+`);
-  assert.equal(ctrl(187, "+", "BracketRight"), undefined);
+  assert.equal(ctrl(187, "+", "BracketRight"), "+");
   // 日本語（JIS）配列の `@`・`:`・`[`
   assert.equal(alt(192, "@", "BracketLeft"), `${ESC}@`);
-  assert.equal(ctrl(192, "@", "BracketLeft"), undefined);
+  assert.equal(ctrl(192, "@", "BracketLeft"), "\0");
   assert.equal(alt(186, ":", "Quote"), `${ESC}:`);
-  assert.equal(ctrl(186, ":", "Quote"), undefined);
+  assert.equal(ctrl(186, ":", "Quote"), ":");
   assert.equal(ctrl(219, "[", "BracketRight"), ESC);
-  // AZERTY の `)`・`!`・`,` と、数字の段の `&`（数字の段は US 配列の数字で決める）
+  // AZERTY の `)`・`!`・`,` と、数字の段の `&`
   assert.equal(alt(219, ")", "Minus"), `${ESC})`);
-  assert.equal(ctrl(219, ")", "Minus"), undefined);
+  assert.equal(ctrl(219, ")", "Minus"), ")");
   assert.equal(alt(223, "!", "Slash"), `${ESC}!`);
   assert.equal(alt(188, ",", "KeyM"), `${ESC},`);
-  assert.equal(ctrl(188, ",", "KeyM"), undefined);
-  assert.equal(alt(49, "&", "Digit1"), `${ESC}1`);
-  assert.equal(ctrl(49, "&", "Digit1"), undefined);
+  assert.equal(ctrl(188, ",", "KeyM"), ",");
+  assert.equal(alt(49, "&", "Digit1"), `${ESC}&`);
+  assert.equal(ctrl(49, "&", "Digit1"), "&");
   // Shift つきは、Shift を押して出た字（ドイツ語配列の Shift+# は `'`、Shift+, は `;`、Shift+- は `_`）
   const shifted = (keyCode: number, k: string, code: string, mods: Partial<KeyEventLike>) =>
     key(ev(keyCode, { key: k, code, shiftKey: true, ...mods }));
@@ -267,26 +267,73 @@ test("keys: symbols of non-US layouts keep their character with Alt; Control alo
   assert.equal(shifted(189, "_", "Slash", { ctrlKey: true }), "\x1f");
 });
 
-test("keys: non-ASCII letters of Latin layouts are sent after ESC with Alt; Control alone sends nothing", async () => {
+test("keys: non-ASCII letters use the US-layout character at the same position with Alt and Control", async () => {
   // ドイツ語配列の `ü`・`ö`・`ß`、スウェーデン語配列の `å`
-  for (const [keyCode, k, code] of [
-    [186, "ü", "BracketLeft"],
-    [192, "ö", "Semicolon"],
-    [219, "ß", "Minus"],
-    [221, "å", "BracketLeft"],
+  for (const [keyCode, k, code, base, control] of [
+    [186, "ü", "BracketLeft", "[", ESC],
+    [192, "ö", "Semicolon", ";", ";"],
+    [219, "ß", "Minus", "-", "-"],
+    [221, "å", "BracketLeft", "[", ESC],
   ] as const) {
-    assert.equal(key(ev(keyCode, { key: k, code, ctrlKey: true })), undefined, k);
-    assert.equal(key(ev(keyCode, { key: k, code, altKey: true })), ESC + k, k);
+    assert.equal(key(ev(keyCode, { key: k, code, ctrlKey: true })), control, k);
+    assert.equal(key(ev(keyCode, { key: k, code, altKey: true })), ESC + base, k);
     assert.equal(key(ev(keyCode, { key: k, code })), k, k);
   }
-  assert.equal(key(ev(186, { key: "Ü", code: "BracketLeft", altKey: true, shiftKey: true })), `${ESC}Ü`);
-  // ラテン文字でない配列（ロシア語配列の `с`・`х`）は、US 配列の同じ位置の字で決める
+  assert.equal(key(ev(186, { key: "Ü", code: "BracketLeft", altKey: true, shiftKey: true })), `${ESC}[252;4u`);
+  // ロシア語配列の `с`・`х`
   assert.equal(key(ev(67, { key: "с", code: "KeyC", ctrlKey: true })), "\x03");
   assert.equal(key(ev(67, { key: "с", code: "KeyC", altKey: true })), `${ESC}c`);
   assert.equal(key(ev(219, { key: "х", code: "BracketLeft", ctrlKey: true })), ESC);
 });
 
-test("keyEventFromDom does not put Caps Lock or Num Lock into the modifiers", async () => {
+test("keyEventFromDom reads media keys, Hyper and Super", async () => {
+  const platform = { isMac: false, macOptionIsMeta: false };
+  const read = (e: KeyEventLike) => {
+    const event = keyEventFromDom(e, "press", platform);
+    return event && [event.key, event.modifiers];
+  };
+  assert.deepEqual(read(ev(179, { key: "MediaPlayPause", code: "MediaPlayPause" })), [
+    { type: "media", key: "playPause" },
+    0,
+  ]);
+  assert.deepEqual(read(ev(174, { key: "AudioVolumeDown", code: "VolumeDown" })), [
+    { type: "media", key: "lowerVolume" },
+    0,
+  ]);
+  // Caps Lock の位置を Hyper にした配列
+  assert.deepEqual(read(ev(20, { key: "Hyper", code: "CapsLock" })), [
+    { type: "modifier", key: "leftHyper" },
+    0,
+  ]);
+  assert.deepEqual(read(ev(92, { key: "Hyper", code: "MetaRight" })), [
+    { type: "modifier", key: "rightHyper" },
+    0,
+  ]);
+  const held = (held: string) => ({
+    ...ev(65, { key: "a", code: "KeyA" }),
+    getModifierState: (name: string) => name === held,
+  });
+  assert.deepEqual(read(held("Hyper")), [{ type: "char", char: "a" }, 16]);
+  assert.deepEqual(read(held("Super")), [{ type: "char", char: "a" }, 8]);
+});
+
+test("KeyHandler sends a letter pressed with Hyper or Super once, in the kitty form", async () => {
+  for (const [held, sent] of [
+    ["Hyper", `${ESC}[97;17u`],
+    ["Super", `${ESC}[97;9u`],
+  ]) {
+    const h = await makeHandler();
+    const e = {
+      ...domEvent(65, { key: "a", code: "KeyA" }),
+      getModifierState: (name: string) => name === held,
+    };
+    keyDown(h.handler, e);
+    keyPress(h.handler, { ...e, charCode: 97 });
+    assert.deepEqual(h.sent, [sent], held);
+  }
+});
+
+test("keyEventFromDom puts Caps Lock and Num Lock into the modifiers", async () => {
   const locked = {
     ...ev(65, { key: "A", code: "KeyA", ctrlKey: true }),
     getModifierState: (name: string) => name === "CapsLock" || name === "NumLock",
@@ -295,13 +342,13 @@ test("keyEventFromDom does not put Caps Lock or Num Lock into the modifiers", as
   assert.deepEqual(event, {
     key: { type: "char", char: "a" },
     kind: "press",
-    modifiers: 4,
+    modifiers: 4 + 64 + 128,
     shifted: undefined,
     baseLayout: undefined,
     text: "A",
   });
   assert.equal(kkey(locked, 1), `${ESC}[97;5u`);
-  assert.equal(kkey({ ...locked, ctrlKey: false }, 8), `${ESC}[97u`);
+  assert.equal(kkey({ ...locked, ctrlKey: false }, 8), `${ESC}[97;193u`);
 });
 
 // ---- KeyHandler と CompositionHelper（DOM の代わりに偽物を使う）

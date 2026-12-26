@@ -102,8 +102,10 @@ impl WasmTerminal {
         !self.events.is_empty()
     }
 
-    /// 次のイベントを取り出す。無ければ `undefined`。
+    /// 次のイベントを取り出す。無ければ `undefined`。ホストの答えで起きたイベント（ドロップの頼みにエラーで答えたときの
+    /// `DropFinished` など）も含む。
     pub fn next_event(&mut self) -> Option<WasmEvent> {
+        self.events.extend(self.term.take_events());
         self.events.pop_front().map(|event| WasmEvent { event })
     }
 

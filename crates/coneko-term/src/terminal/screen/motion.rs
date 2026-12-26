@@ -7,10 +7,13 @@
 //! 折り返し待ちは、移動先へ動かすと解ける（[`Screen::set_cursor`]・[`Screen::carriage_return`]）。解けないのは、
 //! 右端からは動かない、次のタブ位置への移動だけ（[`Screen::tab`]）。
 //!
+//! 上下の移動が止まる行と、原点モードの行の数え方は、`terminal-specs` の [`VerticalMargins`] が持つ。
+//!
 //! 命令の書き方（パラメーターの省略値・1 から数える位置）は知らない。数は 1 以上、位置は 0 から数えて受け取る。
 //! CR・BS・カーソルの移動は熱い経路なので、どれも呼ぶ所に展開させる。
 
 use super::Screen;
+use terminal_specs::spec::dec::VerticalMargins;
 
 /// カーソルの移動。数は 1 以上、位置は 0 から数える。行の位置は、原点モードではスクロール範囲の上端から数える。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,10 +51,8 @@ pub(crate) enum Motion {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Limits {
     rows: usize,
-    /// スクロール範囲の上端の行（0 始まり）。
-    top: usize,
-    /// スクロール範囲の下端の行（0 始まり）。
-    bottom: usize,
+    /// スクロール範囲の上端と下端の行（0 始まり）。
+    margins: VerticalMargins,
     /// 原点モード（6）。
     origin: bool,
 }
@@ -62,8 +63,7 @@ impl Limits {
         let (top, bottom) = screen.scroll_region();
         Self {
             rows: screen.rows(),
-            top,
-            bottom,
+            margins: VerticalMargins { top, bottom },
             origin,
         }
     }
@@ -72,7 +72,7 @@ impl Limits {
     #[inline]
     fn row(&self, y: usize) -> usize {
         if self.origin {
-            self.top.saturating_add(y).min(self.bottom)
+            self.margins.origin_row(y)
         } else {
             y
         }
@@ -94,24 +94,6 @@ struct Dest {
     to_line_start: bool,
 }
 
-/// `n` 行上へ。範囲の中にいれば範囲の上端で、範囲より上にいれば画面の上端で止まる。
-#[inline]
-fn up(y: usize, n: usize, limits: Limits) -> usize {
-    let limit = if y >= limits.top { limits.top } else { 0 };
-    y.saturating_sub(n).max(limit)
-}
-
-/// `n` 行下へ。範囲の中にいれば範囲の下端で、範囲より下にいれば画面の下端で止まる。
-#[inline]
-fn down(y: usize, n: usize, limits: Limits) -> usize {
-    let limit = if y <= limits.bottom {
-        limits.bottom
-    } else {
-        limits.rows - 1
-    };
-    y.saturating_add(n).min(limit)
-}
-
 /// 移動の移動先。タブ位置が要る移動は、ここでは決められないので `None`。
 /// 右端・下端を越える分は、画面が収める（[`Screen::set_cursor`]）。
 #[inline]
@@ -120,18 +102,20 @@ fn destination(motion: Motion, from: Pos, limits: Limits) -> Option<Dest> {
         pos: Pos { x, y },
         to_line_start: false,
     };
+    let up = |n| limits.margins.up(from.y, n, 0);
+    let down = |n| limits.margins.down(from.y, n, limits.rows - 1);
     Some(match motion {
-        Motion::Up(n) => at(from.x, up(from.y, n, limits)),
-        Motion::Down(n) => at(from.x, down(from.y, n, limits)),
+        Motion::Up(n) => at(from.x, up(n)),
+        Motion::Down(n) => at(from.x, down(n)),
         Motion::Forward(n) => at(from.x.saturating_add(n), from.y),
         Motion::Backward(n) => at(from.x.saturating_sub(n), from.y),
         Motion::NextLine(n) => Dest {
             to_line_start: true,
-            ..at(from.x, down(from.y, n, limits))
+            ..at(from.x, down(n))
         },
         Motion::PrecedingLine(n) => Dest {
             to_line_start: true,
-            ..at(from.x, up(from.y, n, limits))
+            ..at(from.x, up(n))
         },
         Motion::Column(x) => at(x, from.y),
         Motion::Row(y) => at(from.x, limits.row(y)),
@@ -167,7 +151,7 @@ fn backspace_destination(
 #[inline]
 fn restrict_to_region(y: usize, limits: Limits) -> usize {
     if limits.origin {
-        y.clamp(limits.top, limits.bottom)
+        y.clamp(limits.margins.top, limits.margins.bottom)
     } else {
         y
     }
@@ -236,26 +220,13 @@ mod tests {
 
     const LIMITS: Limits = Limits {
         rows: 10,
-        top: 2,
-        bottom: 6,
+        margins: VerticalMargins { top: 2, bottom: 6 },
         origin: false,
     };
     const AT: fn(usize, usize) -> Pos = |x, y| Pos { x, y };
 
     fn to(motion: Motion, from: Pos, limits: Limits) -> Option<(usize, usize, bool)> {
         destination(motion, from, limits).map(|d| (d.pos.x, d.pos.y, d.to_line_start))
-    }
-
-    #[test]
-    fn up_stops_at_region_top_inside_and_screen_top_above() {
-        assert_eq!(to(Motion::Up(9), AT(3, 4), LIMITS), Some((3, 2, false)));
-        assert_eq!(to(Motion::Up(9), AT(3, 1), LIMITS), Some((3, 0, false)));
-    }
-
-    #[test]
-    fn down_stops_at_region_bottom_inside_and_screen_bottom_below() {
-        assert_eq!(to(Motion::Down(9), AT(3, 4), LIMITS), Some((3, 6, false)));
-        assert_eq!(to(Motion::Down(9), AT(3, 8), LIMITS), Some((3, 9, false)));
     }
 
     #[test]
@@ -296,16 +267,6 @@ mod tests {
             Some((3, 3, false))
         );
         assert_eq!(to(Motion::Row(98), AT(3, 4), LIMITS), Some((3, 98, false)));
-    }
-
-    /// 原点モードで、どれだけ大きな行の位置も範囲の下端に収まる（足し算があふれない）。
-    #[test]
-    fn origin_mode_huge_row_stays_in_region() {
-        let origin = Limits {
-            origin: true,
-            ..LIMITS
-        };
-        assert_eq!(origin.row(usize::MAX), 6);
     }
 
     #[test]

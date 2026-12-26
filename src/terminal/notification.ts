@@ -10,9 +10,9 @@ import {
 export interface TerminalNotification {
   /** `i`。無ければ空文字列。 */
   id: string;
-  /** 題名（`p=title`）。 */
+  /** 題名（`p=title`）。題名が無い通知では、本文が入る。 */
   title: string;
-  /** 本文（`p=body`）。 */
+  /** 本文（`p=body`）。題名が無い通知では空文字列。 */
   body: string;
   /** 緊急度（`u`）。指定が無ければ `undefined`。 */
   urgency?: 0 | 1 | 2;

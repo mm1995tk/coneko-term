@@ -1,17 +1,56 @@
 //! 文字集合の状態: G0〜G3 に指定した文字集合と、GL に呼び出している枠。それと、書く字の置き換え。
 //!
-//! 値の定義は `terminal-control-functions` のもの（ECMA-35 の枠、文字集合の終端バイト）を使う。命令の読み取りは
-//! プロトコル（`crate::protocols::display::text::charsets`）がする。置き換えは読み取り専用で、画面を用意せずに確かめられる。
+//! 値の定義は `terminal-specs` のもの（ECMA-35 の枠、ISO/IEC 646 と DEC の文字集合、登録簿の終端バイト）を使う。命令の読み取りは
+//! プロトコル（`crate::semantics::display::text::charsets`）がする。置き換えは読み取り専用で、画面を用意せずに確かめられる。
 
-use terminal_control_functions::charset::Charset94;
-use terminal_control_functions::ecma35::GraphicSet;
+use terminal_specs::registry;
+use terminal_specs::spec::dec;
+use terminal_specs::spec::ecma35::GraphicSet;
+use terminal_specs::spec::iso646::{self, Byte94};
+
+/// この端末が使い分ける 94 文字集合。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Charset {
+    /// DEC Special Graphics。
+    DecSpecialGraphics,
+
+    /// イギリスの文字集合。
+    Uk,
+
+    /// ASCII。
+    Ascii,
+}
+
+/// 指定の終端バイトを、それに当たる文字集合にする。使わない文字集合なら、元のバイトを返す。
+impl TryFrom<u8> for Charset {
+    type Error = u8;
+
+    fn try_from(final_byte: u8) -> Result<Charset, u8> {
+        match final_byte {
+            dec::SPECIAL_GRAPHICS => Ok(Charset::DecSpecialGraphics),
+            registry::UK => Ok(Charset::Uk),
+            registry::ASCII => Ok(Charset::Ascii),
+            _ => Err(final_byte),
+        }
+    }
+}
 
 /// 文字集合の指定と選択。既定値は G0〜G3 がすべて ASCII、GL は G0。DECSC は、この値をそのまま画面ごとに保存する
 /// （端末の状態の `saved_charsets`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Charsets {
-    /// G0〜G3 に指定した文字集合。
-    sets: [Charset; 4],
+    /// G0 に指定した文字集合。
+    g0: Charset,
+
+    /// G1 に指定した文字集合。
+    g1: Charset,
+
+    /// G2 に指定した文字集合。
+    g2: Charset,
+
+    /// G3 に指定した文字集合。
+    g3: Charset,
+
     /// GL に呼び出している枠。
     gl: GraphicSet,
 }
@@ -19,7 +58,10 @@ pub(crate) struct Charsets {
 impl Default for Charsets {
     fn default() -> Charsets {
         Charsets {
-            sets: [Charset::Ascii; 4],
+            g0: Charset::Ascii,
+            g1: Charset::Ascii,
+            g2: Charset::Ascii,
+            g3: Charset::Ascii,
             gl: GraphicSet::G0,
         }
     }
@@ -27,8 +69,14 @@ impl Default for Charsets {
 
 impl Charsets {
     /// 枠 `set` に 94 文字集合 `charset` を指定する。定義に無い文字集合（`None`）は ASCII として扱う。
-    pub(crate) fn designate(&mut self, set: GraphicSet, charset: Option<Charset94>) {
-        self.sets[graphic_set_index(set)] = Charset::from_designated(charset);
+    pub(crate) fn designate(&mut self, set: GraphicSet, charset: Option<Charset>) {
+        let designated = match set {
+            GraphicSet::G0 => &mut self.g0,
+            GraphicSet::G1 => &mut self.g1,
+            GraphicSet::G2 => &mut self.g2,
+            GraphicSet::G3 => &mut self.g3,
+        };
+        *designated = charset.unwrap_or(Charset::Ascii);
     }
 
     /// GL に枠 `set` を呼び出す。
@@ -36,157 +84,21 @@ impl Charsets {
         self.gl = set;
     }
 
-    /// 書く字を GL の文字集合で変換する。ASCII でない字は変換しない。
+    /// 書く字を GL の文字集合で変換する。94 文字集合のバイトに当たらない字（空白、ASCII でない字など）は変換しない。
     pub(crate) fn map(&self, c: char) -> char {
-        if c.is_ascii() {
-            self.sets[graphic_set_index(self.gl)].map(c)
-        } else {
-            c
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Charset {
-    Ascii,
-    Uk,
-    DecSpecial,
-}
-
-/// 枠 G0〜G3 の、`Shifts::sets` の添字。
-fn graphic_set_index(set: GraphicSet) -> usize {
-    match set {
-        GraphicSet::G0 => 0,
-        GraphicSet::G1 => 1,
-        GraphicSet::G2 => 2,
-        GraphicSet::G3 => 3,
-    }
-}
-
-impl Charset {
-    /// 定義にない文字集合を指定されたときは ASCII として扱う。
-    fn from_designated(charset: Option<Charset94>) -> Charset {
+        let Some(byte) = u8::try_from(c).ok().and_then(|b| Byte94::try_from(b).ok()) else {
+            return c;
+        };
+        let charset = match self.gl {
+            GraphicSet::G0 => self.g0,
+            GraphicSet::G1 => self.g1,
+            GraphicSet::G2 => self.g2,
+            GraphicSet::G3 => self.g3,
+        };
         match charset {
-            Some(Charset94::DecSpecialGraphics) => Charset::DecSpecial,
-            Some(Charset94::Uk) => Charset::Uk,
-            Some(Charset94::Ascii) | None => Charset::Ascii,
+            Charset::DecSpecialGraphics => dec::special_graphics(byte),
+            Charset::Uk => iso646::uk(byte),
+            Charset::Ascii => iso646::ascii(byte),
         }
-    }
-
-    fn map(self, c: char) -> char {
-        match self {
-            Charset::Ascii => c,
-            Charset::Uk => {
-                if c == '#' {
-                    '£'
-                } else {
-                    c
-                }
-            }
-            Charset::DecSpecial => match c {
-                '_' => ' ',
-                '`' => '◆',
-                'a' => '▒',
-                'b' => '␉',
-                'c' => '␌',
-                'd' => '␍',
-                'e' => '␊',
-                'f' => '°',
-                'g' => '±',
-                'h' => '␤',
-                'i' => '␋',
-                'j' => '┘',
-                'k' => '┐',
-                'l' => '┌',
-                'm' => '└',
-                'n' => '┼',
-                'o' => '⎺',
-                'p' => '⎻',
-                'q' => '─',
-                'r' => '⎼',
-                's' => '⎽',
-                't' => '├',
-                'u' => '┤',
-                'v' => '┴',
-                'w' => '┬',
-                'x' => '│',
-                'y' => '≤',
-                'z' => '≥',
-                '{' => 'π',
-                '|' => '≠',
-                '}' => '£',
-                '~' => '·',
-                _ => c,
-            },
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use terminal_control_functions::ecma48::LockingShift;
-
-    /// 終端バイト `final_byte` の指定（定義に無い値は `None`）。
-    fn charset(final_byte: u8) -> Option<Charset94> {
-        Charset94::try_from(final_byte).ok()
-    }
-
-    #[test]
-    fn default_is_ascii() {
-        let c = Charsets::default();
-        assert_eq!(c.map('#'), '#');
-        assert_eq!(c.map('q'), 'q');
-    }
-
-    #[test]
-    fn uk_maps_only_hash() {
-        let mut c = Charsets::default();
-        c.designate(GraphicSet::G0, charset(b'A'));
-        assert_eq!(c.map('#'), '£');
-        assert_eq!(c.map('q'), 'q');
-    }
-
-    #[test]
-    fn dec_special_graphics() {
-        let mut c = Charsets::default();
-        c.designate(GraphicSet::G0, charset(b'0'));
-        assert_eq!(c.map('q'), '─');
-        assert_eq!(c.map('x'), '│');
-        assert_eq!(c.map('A'), 'A');
-    }
-
-    #[test]
-    fn unknown_final_byte_is_ascii() {
-        let mut c = Charsets::default();
-        c.designate(GraphicSet::G0, charset(b'A'));
-        c.designate(GraphicSet::G0, charset(b'C'));
-        assert_eq!(c.map('#'), '#');
-    }
-
-    #[test]
-    fn select_g1_to_g3() {
-        let mut c = Charsets::default();
-        c.designate(GraphicSet::G1, charset(b'A'));
-        c.designate(GraphicSet::G2, charset(b'0'));
-        c.designate(GraphicSet::G3, charset(b'A'));
-        // 指定しただけでは GL（G0）は変わらない
-        assert_eq!(c.map('#'), '#');
-        c.select(LockingShift::Ls1.invokes());
-        assert_eq!(c.map('#'), '£');
-        c.select(LockingShift::Ls2.invokes());
-        assert_eq!(c.map('q'), '─');
-        c.select(LockingShift::Ls3.invokes());
-        assert_eq!(c.map('#'), '£');
-        c.select(LockingShift::Ls0.invokes());
-        assert_eq!(c.map('#'), '#');
-    }
-
-    #[test]
-    fn non_ascii_is_not_mapped() {
-        let mut c = Charsets::default();
-        c.designate(GraphicSet::G0, charset(b'0'));
-        assert_eq!(c.map('あ'), 'あ');
-        assert_eq!(c.map('£'), '£');
     }
 }

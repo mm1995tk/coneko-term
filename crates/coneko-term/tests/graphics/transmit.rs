@@ -75,6 +75,25 @@ fn image_number_assigns_id() {
     assert_ne!(second, first);
 }
 
+/// `i` か `I` が数として読めない命令は断り、名前の無い画像にもしない。続きの塊も読み捨てる。
+#[test]
+fn an_unreadable_id_or_number_is_an_error() {
+    let mut t = Terminal::new(5, 20);
+    let invalid = "EINVAL:invalid image id or number\x1b\\";
+    for (keys, expected) in [
+        ("i=abc", String::new()),
+        ("i=4294967296,I=2", format!("\x1b_GI=2;{invalid}")),
+        ("i=3,I=x", format!("\x1b_Gi=3;{invalid}")),
+    ] {
+        apc(&mut t, &format!("a=T,f=24,s=1,v=2,{keys};{RGB_1X2}"));
+        assert_eq!(reply(&mut t), expected, "{keys}");
+    }
+    apc(&mut t, "f=24,s=1,v=2,i=abc,m=1;AAAA");
+    apc(&mut t, "m=0;AAAA");
+    assert_eq!(reply(&mut t), "");
+    assert_eq!(t.images().count(), 0);
+}
+
 #[test]
 fn i_and_big_i_together_is_error() {
     let mut t = Terminal::new(5, 20);
@@ -229,6 +248,11 @@ fn png_is_kept_as_is_with_ihdr_size() {
     // PNG でないデータ。
     apc(&mut t, "f=100,i=10;AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
     assert!(reply(&mut t).starts_with("\x1b_Gi=10;EINVAL:"));
+    // 幅が 0 の PNG は無い。
+    let mut empty = png_1x1();
+    empty[16..20].fill(0);
+    apc(&mut t, &format!("f=100,i=11;{}", b64(&empty)));
+    assert!(reply(&mut t).starts_with("\x1b_Gi=11;EINVAL:"));
 }
 
 #[test]
@@ -320,4 +344,71 @@ fn missing_padding_is_accepted() {
     apc(&mut t, "f=24,s=1,v=1,i=1;AAAA");
     apc(&mut t, "f=32,s=1,v=1,i=2;/wAA/w");
     assert_eq!(t.image(2).unwrap().data, vec![0xff, 0, 0, 0xff]);
+}
+
+// ---- 機能の問い合わせ（`a=q` に `e=`） ----
+
+/// 対応しているキーと値だけを、`e` と一緒に返す。
+#[test]
+fn feature_query_reports_supported_keys() {
+    let mut t = Terminal::new(5, 20);
+    // 返事のキーは順番が決まっていないので、並べ替えて比べる
+    let mut query = |keys: &str| {
+        apc(&mut t, &format!("a=q,i=31,{keys}"));
+        let r = reply(&mut t);
+        let control = r
+            .strip_prefix("\x1b_G")
+            .and_then(|r| r.strip_suffix(";OK\x1b\\"))
+            .expect("成功の返事");
+        let mut items: Vec<_> = control.split(',').map(str::to_string).collect();
+        items.sort_unstable();
+        items.join(",")
+    };
+    assert_eq!(query("e=T,U=1,C=1"), "C=1,U=1,e=T,i=31");
+    assert_eq!(query("e=T,U=2,C=9,z=-3,p=4"), "e=T,i=31,p=4,z=-3");
+    assert_eq!(query("e=f,r=1,X=1"), "X=1,e=f,i=31,r=1");
+    assert_eq!(query("e=p,P=1,Q=2,H=-1,V=3"), "H=-1,P=1,Q=2,V=3,e=p,i=31");
+    assert_eq!(
+        query("e=t,f=100,o=z,s=10000,v=10001"),
+        "e=t,f=100,i=31,o=z,s=10000"
+    );
+    // 送り方は直接だけ。読み飛ばすキーも並べない
+    assert_eq!(query("e=t,t=f,S=1,O=1,N=1,f=8"), "e=t,i=31");
+    assert_eq!(query("e=d,d=R,x=1,y=5"), "d=R,e=d,i=31,x=1,y=5");
+    assert_eq!(query("e=a,s=3,v=1"), "e=a,i=31,s=3,v=1");
+    assert_eq!(query("e=a,s=4"), "e=a,i=31");
+    assert_eq!(query("e=c,C=1,r=1,c=2"), "C=1,c=2,e=c,i=31,r=1");
+    assert_eq!(query("e=q,f=24"), "e=q,f=24,i=31");
+    // 同じキーは最後のもの
+    assert_eq!(query("e=p,c=1,c=2"), "c=2,e=p,i=31");
+    // 規格に無い動作には、`e` もほかのキーも付けない
+    assert_eq!(query("e=Z,U=1"), "i=31");
+}
+
+/// 問い合わせは `i` で指す。`q=1` は成功の返事を抑える。
+#[test]
+fn feature_query_needs_an_image_id() {
+    let mut t = Terminal::new(5, 20);
+    apc(&mut t, "a=q,e=T,U=1");
+    assert_eq!(reply(&mut t), "");
+    apc(&mut t, "a=q,i=1,I=2,e=T,p=3");
+    assert!(reply(&mut t).starts_with("\x1b_Gi=1,I=2;EINVAL:"));
+    apc(&mut t, "a=q,i=1,e=T,q=1");
+    assert_eq!(reply(&mut t), "");
+    // 問い合わせのほかに付いていたら読み飛ばす
+    apc(&mut t, "a=T,f=24,s=1,v=2,i=1,e=T;AAAAAAAA");
+    assert_eq!(reply(&mut t), ok("i=1"));
+    assert_eq!(t.placements().len(), 1);
+}
+
+/// 機能の問い合わせは、分割送信の途中に来ても、続きの塊として扱わない。
+#[test]
+fn feature_query_during_a_chunked_transmission() {
+    let mut t = Terminal::new(5, 20);
+    apc(&mut t, "a=t,f=24,s=1,v=2,i=7,m=1;AAAA");
+    apc(&mut t, "a=q,i=31,e=T;AAAA");
+    assert_eq!(reply(&mut t), "\x1b_Gi=31,e=T;OK\x1b\\");
+    apc(&mut t, "m=0;AAAA");
+    assert_eq!(reply(&mut t), ok("i=7"));
+    assert_eq!(t.image(7).unwrap().data, vec![0; 6]);
 }

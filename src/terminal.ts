@@ -487,7 +487,11 @@ export interface Terminal {
     data: Uint8Array,
   ): void;
 
-  /** `dropRequest` に、エラーで答える。`request` は、受け取ったものをそのまま渡す。`error` は POSIX の記号名。 */
+  /**
+   * `dropRequest` に、エラーで答える。`request` は、受け取ったものをそのまま渡す。`error` は POSIX の記号名。
+   * ドロップはここで終わり、`operation` が null の `dropFinished` が来る。答えを待っていたほかの頼みにも、もう
+   * 答えられない。
+   */
   replyDropError(
     request: DropRequest,
     error: DndErrorName,

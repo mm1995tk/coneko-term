@@ -16,7 +16,7 @@ import { check } from "./check-crate-deps.mjs";
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const script = path.join(repo, "scripts", "check-crate-deps.mjs");
 
-const SPEC = "crates/terminal-control-functions";
+const SPEC = "crates/terminal-specs";
 const CORE = "crates/coneko-term";
 
 function workspace() {
@@ -100,23 +100,23 @@ test("このリポジトリそのものも通る", () => {
 
 // 規格定義: どの crate にも、どの種類でも依存しない（dependencies が空であることを見る）
 test("規格定義 → 依存が空なら通る（crate が無ければ失敗する）", () => {
-  assert.deepEqual(check({ packages: [{ name: "terminal-control-functions", dependencies: [] }] }), []);
+  assert.deepEqual(check({ packages: [{ name: "terminal-specs", dependencies: [] }] }), []);
   assert.equal(check({ packages: [] }).length, 1);
 });
 
 test("規格定義 → 外部の crate（通常）", () => {
   const dir = workspace();
   addDep(dir, SPEC, "dependencies", 'memchr = "2"');
-  assertFails(dir, "terminal-control-functions -> memchr");
+  assertFails(dir, "terminal-specs -> memchr");
 });
 
 test("規格定義 → 外部の crate（開発用）", () => {
   const dir = workspace();
   addDep(dir, SPEC, "dev-dependencies", 'memchr = "2"');
-  assertFails(dir, "terminal-control-functions -> memchr (dev)");
+  assertFails(dir, "terminal-specs -> memchr (dev)");
 });
 
-// 本体の中のモジュール（依存の向きは support ← vt・terminal ← protocols ← driver。terminal の子（画面 terminal::screen など）は使い合わない）
+// 本体の中のモジュール（依存の向きは support ← vt・terminal ← semantics ← driver。terminal の子（画面 terminal::screen など）は使い合わない）
 // 試しのファイルは src/<モジュール>/probe/extra.rs に足して調べる（3 段目: <モジュール>::probe::extra）
 const probeFile = (module) => `src/${module}/probe/extra.rs`;
 const probeAt = (module) => `${CORE}/${probeFile(module)}:`;
@@ -242,10 +242,10 @@ test("vt → 入出力の係（crate::driver、今あるファイル）", () => 
   assertModuleFails(dir, `${CORE}/src/vt/sequence.rs:`, "crate::driver を使っている");
 });
 
-test("vt → プロトコル（crate::protocols）", () => {
+test("vt → プロトコル（crate::semantics）", () => {
   const dir = workspace();
-  writeProbe(dir, "vt", "\nuse crate::protocols::input::keyboard::KeyEvent;\n");
-  assertModuleFails(dir, probeAt("vt"), "crate::protocols を使っている");
+  writeProbe(dir, "vt", "\nuse crate::semantics::input::keyboard::KeyEvent;\n");
+  assertModuleFails(dir, probeAt("vt"), "crate::semantics を使っている");
 });
 
 test("vt → 端末（super:: で上がる、今あるファイル）", () => {
@@ -283,17 +283,17 @@ test("画面 → VT の構文（crate::vt）", () => {
   assertModuleFails(dir, `${CORE}/src/terminal/screen/buffer.rs:`, "crate::vt を使っている（terminal は support・terminal だけを使う）");
 });
 
-// プロトコル（src/protocols の下）は、support・VT の構文・画面・自分のプロトコルだけを使い、入出力の係（driver）を使わない
+// プロトコル（src/semantics の下）は、support・VT の構文・画面・自分のプロトコルだけを使い、入出力の係（driver）を使わない
 test("プロトコル → 入出力の係（crate::driver）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/external/clipboard.rs", "\nuse crate::driver::Event;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/external/clipboard.rs:`, "crate::driver を使っている（protocols は support・vt・terminal・protocols だけを使う）");
+  appendCore(dir, "src/semantics/external/clipboard.rs", "\nuse crate::driver::Event;\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/external/clipboard.rs:`, "crate::driver を使っている（semantics は support・vt・terminal・semantics だけを使う）");
 });
 
 test("プロトコル → 端末の状態（crate::terminal）は通る", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/display/prompt.rs", "\nuse crate::terminal::screen::Screen as _Screen;\n");
-  appendCore(dir, "src/protocols/input/paste.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::screen::Cell as _Cell;\n}\n");
+  appendCore(dir, "src/semantics/display/prompt.rs", "\nuse crate::terminal::screen::Screen as _Screen;\n");
+  appendCore(dir, "src/semantics/input/paste.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::terminal::screen::Cell as _Cell;\n}\n");
   assertPasses(dir);
 });
 
@@ -305,10 +305,10 @@ test("端末の状態 → 自分の子と support は通る", () => {
   assertPasses(dir);
 });
 
-test("端末の状態 → プロトコル（crate::protocols）", () => {
+test("端末の状態 → プロトコル（crate::semantics）", () => {
   const dir = workspace();
-  appendCore(dir, "src/terminal.rs", "\nuse crate::protocols::input::paste as _paste;\n");
-  assertModuleFails(dir, `${CORE}/src/terminal.rs:`, "crate::protocols を使っている（terminal は support・terminal だけを使う）");
+  appendCore(dir, "src/terminal.rs", "\nuse crate::semantics::input::paste as _paste;\n");
+  assertModuleFails(dir, `${CORE}/src/terminal.rs:`, "crate::semantics を使っている（terminal は support・terminal だけを使う）");
 });
 
 test("端末の状態 → VT の構文（crate::vt、テストの中）", () => {
@@ -347,10 +347,10 @@ test("画面 → 端末（crate::Terminal、根の再公開）", () => {
   assertModuleFails(dir, `${CORE}/src/terminal/screen/selection.rs:`, "crate::Terminal を使っている");
 });
 
-test("画面 → プロトコル（crate::protocols）", () => {
+test("画面 → プロトコル（crate::semantics）", () => {
   const dir = workspace();
-  appendCore(dir, "src/terminal/screen/buffer.rs", "\nuse crate::protocols::display::graphics::Image as _Image;\n");
-  assertModuleFails(dir, `${CORE}/src/terminal/screen/buffer.rs:`, "crate::protocols を使っている（terminal は support・terminal だけを使う）");
+  appendCore(dir, "src/terminal/screen/buffer.rs", "\nuse crate::semantics::display::graphics::Image as _Image;\n");
+  assertModuleFails(dir, `${CORE}/src/terminal/screen/buffer.rs:`, "crate::semantics を使っている（terminal は support・terminal だけを使う）");
 });
 
 // 画面はテストの中でも support・screen だけを使う（テストは画面の公開メソッドで字を書く）
@@ -368,8 +368,8 @@ test("画面 → #[cfg(test)] の mod の中の端末の中身（crate::driver�
 
 test("画面 → #[cfg(test)] の mod の中のプロトコル・VT の構文は失敗する", () => {
   const dir = workspace();
-  appendCore(dir, "src/terminal/screen.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::protocols::display::graphics::Image as _Image;\n}\n");
-  assertModuleFails(dir, `${CORE}/src/terminal/screen.rs:`, "crate::protocols を使っている（terminal は support・terminal だけを使う）");
+  appendCore(dir, "src/terminal/screen.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::semantics::display::graphics::Image as _Image;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/terminal/screen.rs:`, "crate::semantics を使っている（terminal は support・terminal だけを使う）");
   const vt = workspace();
   appendCore(vt, "src/terminal/screen/selection.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::vt::parser::Params as _Params;\n}\n");
   assertModuleFails(vt, `${CORE}/src/terminal/screen/selection.rs:`, "crate::vt を使っている（terminal は support・terminal だけを使う）");
@@ -444,83 +444,83 @@ test("プロトコル → 画面・自分のプロトコル・support は通る"
   const dir = workspace();
   appendCore(
     dir,
-    "src/protocols/external/notification.rs",
-    "\nuse crate::terminal::screen::Screen as _Screen;\nuse crate::protocols::external::notification as _notification;\nuse crate::support::base64 as _base64;\n",
+    "src/semantics/external/notification.rs",
+    "\nuse crate::terminal::screen::Screen as _Screen;\nuse crate::semantics::external::notification as _notification;\nuse crate::support::base64 as _base64;\n",
   );
   assertPasses(dir);
 });
 
 test("プロトコル → VT の構文（crate::vt）は通る", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/input/mouse.rs", "\nuse crate::vt::parser::Params as _Params;\nuse crate::vt::osc as _osc;\n");
+  appendCore(dir, "src/semantics/input/mouse.rs", "\nuse crate::vt::parser::Params as _Params;\nuse crate::vt::osc as _osc;\n");
   assertPasses(dir);
 });
 
 // プロトコルどうしは使い合わない。組み合わせは入出力の係（driver）がする
-test("プロトコル → ほかのプロトコル（crate::protocols）", () => {
+test("プロトコル → ほかのプロトコル（crate::semantics）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/external/notification.rs", "\nuse crate::protocols::input::keyboard::KeyEvent as _KeyEvent;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "ほかのプロトコル（input/keyboard）を使っている");
+  appendCore(dir, "src/semantics/external/notification.rs", "\nuse crate::semantics::input::keyboard::KeyEvent as _KeyEvent;\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/external/notification.rs:`, "ほかのプロトコル（input/keyboard）を使っている");
 });
 
-test("プロトコル → 同じ組のほかのプロトコル（crate::protocols）", () => {
+test("プロトコル → 同じ組のほかのプロトコル（crate::semantics）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/external/notification.rs", "\nuse crate::protocols::external::clipboard as _clipboard;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "ほかのプロトコル（external/clipboard）を使っている");
+  appendCore(dir, "src/semantics/external/notification.rs", "\nuse crate::semantics::external::clipboard as _clipboard;\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/external/notification.rs:`, "ほかのプロトコル（external/clipboard）を使っている");
 });
 
 test("プロトコル → 同じ組のほかのプロトコル（super:: で組のフォルダーまで上がる）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/external/notification.rs", "\nuse super::clipboard as _clipboard;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "ほかのプロトコル（external/clipboard）を使っている");
+  appendCore(dir, "src/semantics/external/notification.rs", "\nuse super::clipboard as _clipboard;\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/external/notification.rs:`, "ほかのプロトコル（external/clipboard）を使っている");
 });
 
-test("プロトコル → ほかの組のプロトコル（super:: で src/protocols まで上がる）", () => {
+test("プロトコル → ほかの組のプロトコル（super:: で src/semantics まで上がる）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/external/notification.rs", "\nuse super::super::input::keyboard::KeyEvent as _KeyEvent;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "ほかのプロトコル（input/keyboard）を使っている");
+  appendCore(dir, "src/semantics/external/notification.rs", "\nuse super::super::input::keyboard::KeyEvent as _KeyEvent;\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/external/notification.rs:`, "ほかのプロトコル（input/keyboard）を使っている");
 });
 
-test("プロトコル → 組に入らないプロトコル（super:: で src/protocols まで上がる）", () => {
+test("プロトコル → 組に入らないプロトコル（super:: で src/semantics まで上がる）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/input/mouse.rs", "\nuse super::super::modes::Modes as _Modes;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse.rs:`, "ほかのプロトコル（modes）を使っている");
+  appendCore(dir, "src/semantics/input/mouse.rs", "\nuse super::super::modes::Modes as _Modes;\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/input/mouse.rs:`, "ほかのプロトコル（modes）を使っている");
 });
 
 test("プロトコル → ほかのプロトコル（深いファイルから super:: で上がる）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/external/clipboard/osc52.rs", "\nuse super::super::notification as _notification;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/external/clipboard/osc52.rs:`, "ほかのプロトコル（external/notification）を使っている");
+  appendCore(dir, "src/semantics/external/clipboard/osc52.rs", "\nuse super::super::notification as _notification;\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/external/clipboard/osc52.rs:`, "ほかのプロトコル（external/notification）を使っている");
 });
 
 test("プロトコル → 組の {...} のまとめた書き方（super:: で組のフォルダーまで上がる）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/external/notification.rs", "\nuse super::{clipboard as _c, notification as _n};\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "protocols の {...} でまとめて使っている");
+  appendCore(dir, "src/semantics/external/notification.rs", "\nuse super::{clipboard as _c, notification as _n};\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/external/notification.rs:`, "semantics の {...} でまとめて使っている");
 });
 
-test("プロトコル → protocols の {...} のまとめた書き方", () => {
+test("プロトコル → semantics の {...} のまとめた書き方", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/external/notification.rs", "\nuse crate::protocols::external::{clipboard as _c, notification as _n};\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "protocols の {...} でまとめて使っている");
+  appendCore(dir, "src/semantics/external/notification.rs", "\nuse crate::semantics::external::{clipboard as _c, notification as _n};\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/external/notification.rs:`, "semantics の {...} でまとめて使っている");
 });
 
 test("プロトコル → 自分の子（super:: で自分の中）は通る", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/external/clipboard/osc52.rs", "\nuse super::osc5522 as _osc5522;\n");
+  appendCore(dir, "src/semantics/external/clipboard/osc52.rs", "\nuse super::osc5522 as _osc5522;\n");
   assertPasses(dir);
 });
 
 test("プロトコル → modes が mouse を使うのも違反（例外なし）", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/modes.rs", "\nuse crate::protocols::input::mouse::MouseEvent as _MouseEvent;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/modes.rs:`, "ほかのプロトコル（input/mouse）を使っている");
+  appendCore(dir, "src/semantics/modes.rs", "\nuse crate::semantics::input::mouse::MouseEvent as _MouseEvent;\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/modes.rs:`, "ほかのプロトコル（input/mouse）を使っている");
 });
 
 test("プロトコル → mouse が modes を使うのも違反", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/input/mouse.rs", "\nuse crate::protocols::modes::Modes as _Modes;\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse.rs:`, "ほかのプロトコル（modes）を使っている");
+  appendCore(dir, "src/semantics/input/mouse.rs", "\nuse crate::semantics::modes::Modes as _Modes;\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/input/mouse.rs:`, "ほかのプロトコル（modes）を使っている");
 });
 
 // プロトコルのテストも、ほかのプロトコルと端末の中身を使わない（自分の from_*・write_*・apply を直接呼ぶ）
@@ -528,28 +528,28 @@ test("プロトコル → #[cfg(test)] の mod の中のほかのプロトコル
   const dir = workspace();
   appendCore(
     dir,
-    "src/protocols/external/notification.rs",
-    "\n#[cfg(test)]\nmod more_tests {\n    use crate::protocols::input::keyboard::KeyEvent as _KeyEvent;\n}\n",
+    "src/semantics/external/notification.rs",
+    "\n#[cfg(test)]\nmod more_tests {\n    use crate::semantics::input::keyboard::KeyEvent as _KeyEvent;\n}\n",
   );
-  assertModuleFails(dir, `${CORE}/src/protocols/external/notification.rs:`, "ほかのプロトコル（input/keyboard）を使っている");
+  assertModuleFails(dir, `${CORE}/src/semantics/external/notification.rs:`, "ほかのプロトコル（input/keyboard）を使っている");
 });
 
 test("プロトコル → #[cfg(test)] の mod の中から super:: でほかのプロトコル は失敗する", () => {
   const dir = workspace();
-  // src/protocols/external/clipboard/osc52.rs の mod の中では、super:: を 4 回たどると src/protocols に着く
+  // src/semantics/external/clipboard/osc52.rs の mod の中では、super:: を 4 回たどると src/semantics に着く
   appendCore(
     dir,
-    "src/protocols/external/clipboard/osc52.rs",
+    "src/semantics/external/clipboard/osc52.rs",
     "\n#[cfg(test)]\nmod more_tests {\n    use super::super::super::super::input::mouse as _mouse;\n}\n",
   );
-  assertModuleFails(dir, `${CORE}/src/protocols/external/clipboard/osc52.rs:`, "ほかのプロトコル（input/mouse）を使っている");
+  assertModuleFails(dir, `${CORE}/src/semantics/external/clipboard/osc52.rs:`, "ほかのプロトコル（input/mouse）を使っている");
 });
 
 test("プロトコル → #[cfg(test)] の mod の中から super:: で自分の中 は通る", () => {
   const dir = workspace();
   appendCore(
     dir,
-    "src/protocols/external/clipboard/osc52.rs",
+    "src/semantics/external/clipboard/osc52.rs",
     "\n#[cfg(test)]\nmod more_tests {\n    use super::super::osc5522 as _osc5522;\n    use super::super::super::clipboard as _clipboard;\n}\n",
   );
   assertPasses(dir);
@@ -557,16 +557,16 @@ test("プロトコル → #[cfg(test)] の mod の中から super:: で自分の
 
 test("プロトコル → #[cfg(test)] の mod の中の端末 は失敗する", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/input/mouse.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::driver::decode::Decoder;\n}\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse.rs:`, "crate::driver を使っている（protocols は support・vt・terminal・protocols だけを使う）");
+  appendCore(dir, "src/semantics/input/mouse.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::driver::decode::Decoder;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/input/mouse.rs:`, "crate::driver を使っている（semantics は support・vt・terminal・semantics だけを使う）");
 });
 
 test("プロトコル → #[cfg(test)] の mod で読み込むファイルの中の端末 は失敗する", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/input/mouse.rs", "\n#[cfg(test)]\nmod probe;\n");
-  writeCore(dir, "src/protocols/input/mouse/probe.rs", "\nuse crate::driver::Terminal;\n");
-  writeCore(dir, "src/protocols/input/mouse/other.rs", "");
-  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse/probe.rs:`, "crate::driver を使っている");
+  appendCore(dir, "src/semantics/input/mouse.rs", "\n#[cfg(test)]\nmod probe;\n");
+  writeCore(dir, "src/semantics/input/mouse/probe.rs", "\nuse crate::driver::Terminal;\n");
+  writeCore(dir, "src/semantics/input/mouse/other.rs", "");
+  assertModuleFails(dir, `${CORE}/src/semantics/input/mouse/probe.rs:`, "crate::driver を使っている");
 });
 
 // 根が公開する端末（crate::Terminal・crate::Event）を書き込みから動かすテストは、プロトコルのテストに置かない
@@ -575,22 +575,22 @@ test("プロトコル → #[cfg(test)] の mod の中の crate::Terminal は失�
   const dir = workspace();
   appendCore(
     dir,
-    "src/protocols/input/mouse.rs",
+    "src/semantics/input/mouse.rs",
     "\n#[cfg(test)]\nmod more_tests {\n    fn f() {\n        let _ = crate::Terminal::new(1, 1);\n    }\n}\n",
   );
-  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse.rs:`, "crate::Terminal を使っている（protocols は support・vt・terminal・protocols だけを使う）");
+  assertModuleFails(dir, `${CORE}/src/semantics/input/mouse.rs:`, "crate::Terminal を使っている（semantics は support・vt・terminal・semantics だけを使う）");
 });
 
 test("プロトコル → #[cfg(test)] の mod の中の crate::Event は失敗する", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/input/mouse.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::Event as _Event;\n}\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse.rs:`, "crate::Event を使っている");
+  appendCore(dir, "src/semantics/input/mouse.rs", "\n#[cfg(test)]\nmod more_tests {\n    use crate::Event as _Event;\n}\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/input/mouse.rs:`, "crate::Event を使っている");
 });
 
 test("プロトコル → テストの外の crate::Terminal は失敗する", () => {
   const dir = workspace();
-  appendCore(dir, "src/protocols/input/mouse.rs", "\nfn f(t: &crate::Terminal) {}\n");
-  assertModuleFails(dir, `${CORE}/src/protocols/input/mouse.rs:`, "crate::Terminal を使っている");
+  appendCore(dir, "src/semantics/input/mouse.rs", "\nfn f(t: &crate::Terminal) {}\n");
+  assertModuleFails(dir, `${CORE}/src/semantics/input/mouse.rs:`, "crate::Terminal を使っている");
 });
 
 test("src の直下の、規則の無いモジュール", () => {
@@ -600,7 +600,7 @@ test("src の直下の、規則の無いモジュール", () => {
   assertModuleFails(
     dir,
     `${CORE}/src/extra:`,
-    "src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・terminal・protocols・driver だけ）",
+    "src の直下のモジュールに規則が無い（src の直下に置けるのは support・vt・terminal・semantics・driver だけ）",
   );
 });
 
@@ -610,11 +610,11 @@ test("src の直下の、宣言を忘れたファイルも規則が要る", () =
   assertModuleFails(dir, `${CORE}/src/extra:`, "src の直下のモジュールに規則が無い");
 });
 
-test("規則に出てくるモジュール（protocols）が無ければ失敗する", () => {
+test("規則に出てくるモジュール（semantics）が無ければ失敗する", () => {
   const dir = workspace();
-  fs.rmSync(path.join(dir, CORE, "src", "protocols"), { recursive: true });
-  fs.rmSync(path.join(dir, CORE, "src", "protocols.rs"));
-  assertModuleFails(dir, `${CORE}/src/protocols:`, "無い");
+  fs.rmSync(path.join(dir, CORE, "src", "semantics"), { recursive: true });
+  fs.rmSync(path.join(dir, CORE, "src", "semantics.rs"));
+  assertModuleFails(dir, `${CORE}/src/semantics:`, "無い");
 });
 
 // 入出力の係が端末の状態を直に変えるのは、決めた操作だけ
@@ -657,13 +657,13 @@ test("driver → 決めた操作・読むこと・貸すこと・テストの中
 // 結合テストは規格定義を使わない
 test("結合テスト → 規格定義", () => {
   const dir = workspace();
-  writeCore(dir, "tests/extra.rs", "use terminal_control_functions::ecma48::C0;\n");
+  writeCore(dir, "tests/extra.rs", "use terminal_specs::spec::ecma48::C0;\n");
   assertModuleFails(dir, `${CORE}/tests/extra.rs:1:`, "結合テストが外部規格の定義を使っている");
 });
 
 test("結合テスト → 規格定義（コメントの中）は通る", () => {
   const dir = workspace();
-  writeCore(dir, "tests/extra.rs", "// terminal_control_functions の値を固定のバイト列で確かめる\n");
+  writeCore(dir, "tests/extra.rs", "// terminal_specs の値を固定のバイト列で確かめる\n");
   assertPasses(dir);
 });
 
@@ -682,8 +682,8 @@ test("置き方 → 層の名前のファイル", () => {
 
 test("置き方 → テストだけのファイル", () => {
   const dir = workspace();
-  writeCore(dir, "src/protocols/display/editing/cursor_tests.rs", "");
-  assertModuleFails(dir, `${CORE}/src/protocols/display/editing/cursor_tests.rs:`, "テストだけのファイル");
+  writeCore(dir, "src/semantics/display/editing/cursor_tests.rs", "");
+  assertModuleFails(dir, `${CORE}/src/semantics/display/editing/cursor_tests.rs:`, "テストだけのファイル");
 });
 
 test("置き方 → ファイルが 2 つのフォルダーと、中身で名付けた子は通る", () => {

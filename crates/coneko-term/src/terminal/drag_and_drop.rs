@@ -2,7 +2,7 @@
 //! （[`DropAcceptance`]）と、ドラッグを始められるか（[`DragOffering`]）。どちらも、取り消されるか RIS まで残る。
 //!
 //! パケットの読み書き、ドラッグとドロップの途中の状態（窓の上のドラッグ・答え待ちの頼み・溜めている申し出など）と、
-//! この状態との組み合わせはプロトコル（`crate::protocols::external::dnd`）。
+//! この状態との組み合わせはプロトコル（`crate::semantics::external::dnd`）。
 
 /// プログラムが言ったまま続く drag and drop の状態。受ける側と始める側は、互いを読まない。
 #[derive(Debug, Default)]

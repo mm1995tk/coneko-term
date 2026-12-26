@@ -1,8 +1,8 @@
 //! kitty keyboard protocol のフラグの積み重ね（[`KeyboardFlagStack`]）。いまのフラグは一番上の値で、空なら 0。
 //! 対応しないビットは積むときに捨てる。主画面と代替画面で別々のスタックを持つ（仕様どおり）のは、組み合わせた
-//! 端末の状態（`crate::terminal::State`）。命令の読み取りと実行はプロトコル（`crate::protocols::input::keyboard::flags`）。
+//! 端末の状態（`crate::terminal::State`）。命令の読み取りと実行はプロトコル（`crate::semantics::input::keyboard::flags`）。
 
-use terminal_control_functions::kitty::keyboard::{
+use terminal_specs::spec::kitty::keyboard::{
     SetMode, DISAMBIGUATE_ESCAPE_CODES, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_ALTERNATE_KEYS,
     REPORT_ASSOCIATED_TEXT, REPORT_EVENT_TYPES,
 };
@@ -53,13 +53,7 @@ impl KeyboardFlagStack {
     /// `CSI = flags ; mode u`。一番上を置き換える（1）・足す（2）・引く（3）。
     /// 空なら、0 を積んだものとして変える。
     pub(crate) fn modify(&mut self, flags: u32, mode: SetMode) {
-        let flags = flags & SUPPORTED;
-        let cur = self.flags();
-        let new = match mode {
-            SetMode::Replace => flags,
-            SetMode::Set => cur | flags,
-            SetMode::Reset => cur & !flags,
-        };
+        let new = mode.apply(self.flags(), flags & SUPPORTED);
         match self.stack.last_mut() {
             Some(top) => *top = new,
             None => self.stack.push(new),

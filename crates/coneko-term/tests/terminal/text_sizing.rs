@@ -105,7 +105,7 @@ fn invalid_sequences_are_dropped() {
     let mut t = term(3, 10);
     w(
         &mut t,
-        "\x1b]66;s=9;a\x07\x1b]66;s=2\x07\x1b]66;s=2;\x07\x1b]66;n=2:d=1;a\x07",
+        "\x1b]66;s=x;a\x07\x1b]66;s=2\x07\x1b]66;s=2;\x07\x1b]66;s;a\x07",
     );
     assert_eq!(pos(&t), (0, 0));
     assert!(t.screen().row(0).cells().iter().all(|c| c.is_empty()));

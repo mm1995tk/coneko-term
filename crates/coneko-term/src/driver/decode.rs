@@ -26,18 +26,18 @@
 //! [`Command`] には `#[non_exhaustive]` を付けない。variant を足したとき、振り分けの `match` の
 //! 扱い忘れをコンパイラーが見つけられるようにするため。
 
-use crate::protocols::device;
-use crate::protocols::display::editing::{cursor, erase, lines, tab};
-use crate::protocols::display::graphics::protocol as graphics;
-use crate::protocols::display::multi_cursor;
-use crate::protocols::display::prompt;
-use crate::protocols::display::text::{charsets, print, rect, sgr, text_sizing};
-use crate::protocols::external::color;
-use crate::protocols::external::notification;
-use crate::protocols::external::window::{pointer_shape, title};
-use crate::protocols::external::{program_status, report};
-use crate::protocols::input::keyboard;
-use crate::protocols::modes;
+use crate::semantics::device;
+use crate::semantics::display::editing::{cursor, erase, lines, tab};
+use crate::semantics::display::graphics::command as graphics;
+use crate::semantics::display::multi_cursor;
+use crate::semantics::display::prompt;
+use crate::semantics::display::text::{charsets, print, rect, sgr, text_sizing};
+use crate::semantics::external::color;
+use crate::semantics::external::notification;
+use crate::semantics::external::window::{pointer_shape, title};
+use crate::semantics::external::{program_status, report};
+use crate::semantics::input::keyboard;
+use crate::semantics::modes;
 use crate::vt::osc::Terminator;
 use crate::vt::parser::{Params, Parser, Perform};
 use crate::{clipboard, dnd, file_transfer};
@@ -162,22 +162,13 @@ impl<'a> Raw<'a> {
     /// [`Raw::Osc`] の番号（最初の `;` の前）と、その後ろ（`;` が無ければ空）。ほかの variant と、番号が
     /// 読めないもの（空・数字以外を含む・`u32` に収まらない）は `None`。
     ///
-    /// 振り分けが、型の無い OSC を呼ぶ側の登録した番号へ渡すとき（coneko-term の `Terminal::register_osc`）の
-    /// 読み方。型を割り当てる OSC の読み方とは違い、先頭の `0` を許す（`07` は 7）。
+    /// 振り分けが、型の無い OSC を呼ぶ側の登録した番号へ渡すとき（coneko-term の `Terminal::register_osc`）に使う。
     pub fn osc_ident(self) -> Option<(u32, &'a [u8])> {
         let Raw::Osc { data, .. } = self else {
             return None;
         };
-        let end = data.iter().position(|&b| b == b';').unwrap_or(data.len());
-        let ps = &data[..end];
-        if ps.is_empty() || !ps.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        let mut n: u32 = 0;
-        for &b in ps {
-            n = n.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
-        }
-        Some((n, data.get(end + 1..).unwrap_or(&[])))
+        let (ps, pt) = crate::vt::osc::split(data);
+        Some((crate::vt::osc::number(ps)?, pt.unwrap_or_default()))
     }
 }
 
@@ -478,11 +469,12 @@ mod tests {
     //! - どの機能のものでもない制御と、型の無いシーケンス（[`Raw`]）の扱い。
 
     use super::*;
-    use crate::protocols::display::text::charsets::{Designation, GraphicSet, LockingShift};
-    use crate::protocols::modes::{Keypad, Kind, Selection};
-    use terminal_control_functions::dec::{self, EscFinal};
-    use terminal_control_functions::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
-    use terminal_control_functions::{kitty, xterm};
+    use crate::semantics::display::text::charsets::{Designation, GraphicSet, LockingShift};
+    use crate::semantics::modes::{Keypad, Kind, Selection};
+    use terminal_specs::spec::dec::{self, EscFinal};
+    use terminal_specs::spec::ecma35::Designator94;
+    use terminal_specs::spec::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
+    use terminal_specs::spec::{kitty, xterm};
 
     /// 命令を、比べられる形（`Debug` の書き方）にしたもの。命令が借りている引数や本文を写し、次の入力を処理した後でも
     /// 命令の並びを比べられるようにする。
@@ -694,7 +686,6 @@ mod tests {
         assert_eq!(osc(b"777;a;b").osc_ident(), Some((777, &b"a;b"[..])));
         assert_eq!(osc(b"777").osc_ident(), Some((777, &b""[..])));
         assert_eq!(osc(b"777;").osc_ident(), Some((777, &b""[..])));
-        // 型を割り当てる OSC と違い、先頭の 0 を許す
         assert_eq!(osc(b"07;x").osc_ident(), Some((7, &b"x"[..])));
         assert_eq!(
             osc(b"4294967295;x").osc_ident(),
@@ -1138,7 +1129,13 @@ mod tests {
             Command::Print(c) => Syntax::Print(c),
             Command::Control(byte) => Syntax::Control(byte),
             Command::Charset(charsets::Command::Designate(d)) => {
-                Syntax::Esc(vec![d.set.designator_94()], d.final_byte)
+                let designator = match d.set {
+                    GraphicSet::G0 => Designator94::Gzd4,
+                    GraphicSet::G1 => Designator94::G1d4,
+                    GraphicSet::G2 => Designator94::G2d4,
+                    GraphicSet::G3 => Designator94::G3d4,
+                };
+                Syntax::Esc(vec![u8::from(designator)], d.final_byte)
             }
             Command::Charset(charsets::Command::Select(shift)) => match shift {
                 LockingShift::Ls0 => Syntax::Control(u8::from(C0::Si)),
@@ -1209,10 +1206,7 @@ mod tests {
             Command::Report(c) => csi_syntax(c.query.key(), c.params),
             Command::ColourStack(c) => match c.syntax {
                 color::stack::Syntax::Csi(params) => csi_syntax(c.function.csi_key(), params),
-                color::stack::Syntax::Osc { terminator } => {
-                    let number = c.function.osc_number().expect("OSC の形のある操作");
-                    Syntax::Osc(number.to_string().into_bytes(), terminator)
-                }
+                color::stack::Syntax::Osc { data, terminator } => osc_syntax(data, terminator),
             },
             Command::Rendition(c) => csi_syntax(ControlSequence::Sgr.key(), c.params),
             Command::Rect(c) => csi_syntax(
@@ -1426,13 +1420,13 @@ mod tests {
         //! 動きは変えない。
 
         use crate::driver::decode::{Command, Decoder, Handler};
-        use crate::protocols::display::graphics::protocol::Request;
-        use crate::protocols::display::text::rect;
-        use crate::protocols::external::window::pointer_shape;
-        use crate::protocols::modes;
+        use crate::semantics::display::graphics::command::Request;
+        use crate::semantics::display::text::rect;
+        use crate::semantics::external::window::pointer_shape;
+        use crate::semantics::modes;
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
-        use terminal_control_functions::kitty::graphics::DisplayKey;
+        use terminal_specs::spec::kitty::graphics::DisplayKey;
 
         struct Counting;
 
@@ -1566,7 +1560,7 @@ mod tests {
                     }
                     Command::ProgramStatus(c) => {
                         self.sequences += 1;
-                        self.items += usize::from(c.report().is_some());
+                        self.items += usize::from(c.request().is_some());
                     }
                     // ドラッグとドロップ・ファイルの転送も、中身を最後まで読む
                     Command::DragAndDrop(c) => {
@@ -1659,7 +1653,7 @@ mod tests {
                     b"\x1b]7501;?\x07\x1b]7501;id=a/b:state=blocked:kind=auth:progress=5:app=x\x07\x1b]7501;id=a:state=clear\x07",
                 );
                 input.extend_from_slice(
-                    b"\x1b]72;t=m:o=1:x=+5:m=1:i=2;text/plain\x07\x1b]72\x1b\\\x1b]5113;ac=file;id=s;fid=f;n=YQ==;sz=3;q=01\x07",
+                    b"\x1b]72;t=m:o=1:x=5:m=1:i=2;text/plain\x07\x1b]72\x1b\\\x1b]5113;ac=file;id=s;fid=f;n=YQ==;sz=3;q=01\x07",
                 );
                 input.extend_from_slice(
                     b"\x1b_Ga=T,i=1,f=100,z=-1,m=1;iVBORw0KGgo=\x1b\\\x1b_Gm=0;AAAA\x1b\\",

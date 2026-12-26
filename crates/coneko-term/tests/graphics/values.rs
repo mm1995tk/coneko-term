@@ -1,26 +1,31 @@
 //! キーの値の解釈の検査。
 //!
-//! 配置・コマ・合成・再生の制御のどの命令でも、規格に無い数は既定と同じに扱い、
+//! 配置・コマ・合成・再生の制御のどの命令でも、規格に無い数は kitty と同じに読み、
 //! 数でない値は決まった文言の誤りを返すかを確かめる。
 
 use super::*;
 use coneko_term::graphics::{FrameOp, PlayState};
 
-/// 規格に無い数（`C=2`・`U=2`・コマの `X=2`・合成の `C=2`・`s=0`・`s=7`）は誤りにせず、既定と同じに扱う。
+/// 規格に無い数（`C=2`・`U=2`・コマの `X=2`・合成の `C=2`・`s=0`・`s=7`）は誤りにせず、kitty と同じに読む。
 #[test]
-fn numbers_outside_the_standard_keep_the_default() {
-    // C=2 は動かす、U=2 は画面に置く
+fn numbers_outside_the_standard_are_read_like_kitty() {
+    // C=2 は動かす
     let mut t = Terminal::new(5, 20);
-    send_big(&mut t, "a=T,i=1,C=2,U=2");
+    send_big(&mut t, "a=T,i=1,C=2");
     assert_eq!(reply(&mut t), ok("i=1"));
     assert_eq!(t.placements().len(), 1);
     assert_eq!(cursor(&t), (2, 1));
-    apc(&mut t, "a=p,i=1,p=4,C=2,U=2");
+    apc(&mut t, "a=p,i=1,p=4,C=2");
     assert_eq!(reply(&mut t), ok("i=1,p=4"));
     assert_eq!(t.placements().len(), 2);
     assert_eq!(cursor(&t), (4, 2));
+    // U=2 は仮の配置
+    apc(&mut t, "a=p,i=1,p=5,U=2");
+    assert_eq!(reply(&mut t), ok("i=1,p=5"));
+    assert_eq!(t.placements().len(), 2);
+    assert_eq!(cursor(&t), (4, 2));
 
-    // コマの X=2 と、合成の C=2 は、アルファで合成
+    // コマの X=2 はアルファで合成、合成の C=2 は上書き
     let mut t = Terminal::new(5, 20);
     three_frames(&mut t);
     assert_eq!(frame(&mut t, "i=1,X=2", [0; 4]), ok("i=1"));
@@ -37,7 +42,7 @@ fn numbers_outside_the_standard_keep_the_default() {
     assert!(matches!(
         ops[3],
         FrameOp::Compose {
-            overwrite: false,
+            overwrite: true,
             ..
         }
     ));

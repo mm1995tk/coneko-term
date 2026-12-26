@@ -394,15 +394,22 @@ fn data_before_the_drag_started_is_einval_and_aborts() {
     assert!(!t.drag_started());
 }
 
+/// 申し出た種類の数の外の番号には、エラーを返してドラッグを捨てる。端末の `t=E` には番号を付けられず、
+/// プログラムはドラッグ全体の失敗と読むため。
 #[test]
-fn data_with_a_bad_index_is_refused() {
-    let mut t = H::default();
-    start_drag(&mut t);
-    t.drag_started();
-    t.out();
-    t.send("t=e:y=5:m=0", &b64(b"x"));
-    assert_eq!(t.out(), "\x1b]72;t=E:y=5;EINVAL\x1b\\");
-    assert!(t.dnd().is_empty());
+fn a_bad_index_ends_the_drag() {
+    for (meta, payload) in [
+        ("t=e:y=5:m=0", b64(b"x")),
+        ("t=E:y=5", "ENOENT".to_string()),
+    ] {
+        let mut t = H::default();
+        start_drag(&mut t);
+        t.drag_started();
+        t.out();
+        t.send(meta, &payload);
+        assert_eq!(t.out(), "\x1b]72;t=E;EINVAL\x1b\\", "{meta}");
+        assert_eq!(t.dnd(), [DndEvent::DragCanceled], "{meta}");
+    }
 }
 
 #[test]

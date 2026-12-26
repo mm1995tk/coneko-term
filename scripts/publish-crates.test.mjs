@@ -85,7 +85,7 @@ test("実際の公開対象に本体・外部規格の定義が含まれ、WASM 
   assert.doesNotThrow(() => {
     result = cratesToPublish(meta);
   });
-  for (const name of ["coneko-term", "terminal-control-functions"]) {
+  for (const name of ["coneko-term", "terminal-specs"]) {
     assert.ok(result.some((c) => c.name === name), name);
   }
   assert.ok(!result.some((c) => c.name === "coneko-term-wasm"));

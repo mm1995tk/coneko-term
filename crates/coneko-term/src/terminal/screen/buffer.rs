@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 
 use super::cell::{Attrs, Cell, Content};
 use crate::support::work;
-use crate::terminal::screen::Placement;
+use crate::terminal::screen::{Placement, RelativePlacement};
 
 mod feed;
 mod gaps;
@@ -211,6 +211,8 @@ pub(crate) struct Buffer {
     pub trimmed: u64,
     /// 下に動かない行を残した行送りの記録。その行送りでは、動かない行の通し番号が増える。
     pub pushes: Pushes,
+    /// ほかの配置を親にして、親からのずれで位置が決まる配置。足した順。
+    pub relatives: Vec<RelativePlacement>,
     /// 画像の配置の数の見積もり。足すたびに増やし、数え直すまで減らさないので、本当の数以上。
     placements_bound: usize,
     /// まだ回収していない仕事量（[`crate::support::work`]）。操作が足し、書き込みの繰り返しが取り出す。
@@ -249,6 +251,7 @@ impl Buffer {
             reflow_enabled: true,
             trimmed: 0,
             pushes: Pushes::default(),
+            relatives: Vec::new(),
             placements_bound: 0,
             work: 0,
             gaps: VecDeque::new(),
@@ -308,9 +311,7 @@ impl Buffer {
     /// 配置を足す。同じ画像の同じ（0 でない）配置の番号があれば、置き換える。
     pub fn add_placement(&mut self, y: usize, p: Placement) {
         if p.placement_id != 0 {
-            self.retain_placements(|_, q| {
-                !(q.image_id == p.image_id && q.placement_id == p.placement_id)
-            });
+            self.remove_named(p.name());
         }
         self.line_mut(y).placements.push(p);
         self.placements_bound += 1;

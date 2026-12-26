@@ -21,7 +21,7 @@
 //! - SOS と PM は読み捨てる。
 
 use super::osc::Terminator;
-use terminal_control_functions::ecma48::{
+use terminal_specs::spec::ecma48::{
     sequence_byte::{
         DIGIT_FIRST, DIGIT_LAST, FINAL_FIRST, FINAL_LAST, INTERMEDIATE_FIRST, INTERMEDIATE_LAST,
         PARAMETER_FIRST, PARAMETER_LAST, PRIVATE_FIRST, PRIVATE_LAST, SEPARATOR, SUB_SEPARATOR,
@@ -29,7 +29,7 @@ use terminal_control_functions::ecma48::{
     C0, C1, DEL,
 };
 
-// 状態機械が使う、規格で決まるバイト。値は `terminal-control-functions` が持つ。
+// 状態機械が使う、規格で決まるバイト。値は `terminal-specs` が持つ。
 const ESC: u8 = C0::Esc as u8;
 const CAN: u8 = C0::Can as u8;
 const SUB: u8 = C0::Sub as u8;
@@ -96,12 +96,28 @@ impl Params {
         self.values.is_empty()
     }
 
+    /// 値の並び。`:` で区切った値も `;` で区切った値も、1 つずつ数える。
+    pub fn values(&self) -> &[u32] {
+        &self.values
+    }
+
+    /// 値の並び（[`Params::values`]）の `index` 番目が、`:` で前の値につながっているか。
+    pub fn is_subparameter(&self, index: usize) -> bool {
+        self.sub.get(index).copied().unwrap_or(false)
+    }
+
     /// パラメーターを順に返す。各要素は、先頭が値で、残りがサブパラメーター。
     pub fn iter(&self) -> ParamsIter<'_> {
+        self.iter_from(0)
+    }
+
+    /// 値の並び（[`Params::values`]）の `index` 番目から後ろのパラメーターを順に返す。`index` 番目の値は、前の値と
+    /// `:` でつながっていても、パラメーターの先頭として扱う。
+    pub fn iter_from(&self, index: usize) -> ParamsIter<'_> {
         ParamsIter {
             values: &self.values,
             sub: &self.sub,
-            pos: 0,
+            pos: index,
         }
     }
 

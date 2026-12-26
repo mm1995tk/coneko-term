@@ -118,7 +118,7 @@ export interface DragImage {
  * - `dropEnabled` / `dropDisabled`: プログラムがドロップを受け付ける・やめた。ドロップの途中でやめたら、先に `dropFinished`（`operation` が null）が来る。
  * - `dropResponse`: ドラッグが窓の上にある間のプログラムの答え。OS に、受けるか・どの操作かを伝える。
  * - `dropRequest`: ドロップされたデータの頼み。`replyDropData` か `replyDropError` で答える。
- * - `dropFinished`: プログラムがドロップを読み終えた。OS にドロップの完了を伝える。`operation` が null なら取り消し。
+ * - `dropFinished`: プログラムがドロップを読み終えた。OS にドロップの完了を伝える。`operation` が null なら取り消し（ターミナルかホストが頼みをエラーで断って、ドロップが終わったときも）。
  *
  * ドラッグを始める側:
  * - `dragEnabled` / `dragDisabled`: プログラムがドラッグを始められると言った・やめた。
@@ -174,7 +174,7 @@ export type DndEvent =
       /** 親のディレクトリの handle。トップの項目なら 0。 */
       parent: number;
       form: "file" | "symlink" | "directory";
-      /** `form` が `directory` のときの handle。 */
+      /** `form` が `directory` のときの handle（0 と 1 のほかの 32 ビットの整数。負のこともある）。 */
       handle: number;
       data: Uint8Array;
     }

@@ -1,19 +1,15 @@
 //! base64（標準の字。RFC 4648 の 4 章）の読み書き。
 //!
-//! 一括復号は、各機能が許す詰め物の位置と数に合わせて 4 種類を使い分ける。
+//! 一括復号は、各機能が許す詰め物の位置と数に合わせて 3 種類を使い分ける。
 //!
 //! - [`decode`]: 厳密な読み方（kitty の OSC 5522 など）。詰め物（`=`）は必須、字の間の空白や途中の `=` は読まない。
-//! - [`decode_unpadded`]: 詰め物を省いたものも受ける読み方（xterm の OSC 52）。
+//! - [`decode_unpadded`]: 詰め物を省いたものも受ける読み方（xterm の OSC 52・kitty の OSC 72）。
 //! - [`decode_chunked`]: 塊ごとの詰め物（途中の `=`）を受け、最後の詰め物を省いてもよい読み方（kitty の OSC 99）。
-//! - `decode_trailing_padding`: 詰め物を省いてよく、末尾の `=` が多くても受ける読み方（kitty の OSC 72）。
 //!
 //! 分けて届く base64（画像の分割送信・kitty の OSC 5522 と OSC 72 の分けて送られるデータ）には [`Base64Decoder`] を使い、
 //! 届いた塊ごとに復号する。詰め物の読み方は、上の 1 度に戻す関数のどれかと同じものを選ぶ（[`Padding`]）。
 
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// 詰め物の字。
-const PAD: u8 = b'=';
+use terminal_specs::spec::rfc4648::{ALPHABET, PAD};
 
 /// 字 1 つの値（0〜63）。base64 の字でなければ `None`。
 #[inline]
@@ -28,22 +24,12 @@ fn value(c: u8) -> Option<u32> {
     } as u32)
 }
 
-/// base64 にする。詰め物を付ける。
+/// base64 にする。詰め物を付ける。テストの入力を作るのに使う。
+#[cfg(test)]
 pub fn encode(src: &[u8]) -> String {
-    let mut out = String::with_capacity(src.len().div_ceil(3) * 4);
-    for c in src.chunks(3) {
-        let n = (c[0] as u32) << 16
-            | (*c.get(1).unwrap_or(&0) as u32) << 8
-            | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            if i <= c.len() {
-                out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push(PAD as char);
-            }
-        }
-    }
-    out
+    let mut out = Vec::with_capacity(src.len().div_ceil(3) * 4);
+    terminal_specs::spec::rfc4648::write_base64(&mut out, src);
+    String::from_utf8(out).expect("base64 の字は ASCII")
 }
 
 /// 厳密な base64（標準の字、詰め物は必須、字の間の空白や途中の `=` は不可）を戻す。読めなければ `None`。
@@ -78,8 +64,8 @@ pub fn decode(src: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// [`decode`] と同じだが、詰め物を省いたもの（長さが 4 の倍数でないもの）も受ける。xterm の OSC 52 で、
-/// 詰め物を省いて送るプログラムがあるため。
+/// [`decode`] と同じだが、詰め物を省いたもの（長さが 4 の倍数でないもの）も受ける。xterm の OSC 52 で
+/// 詰め物を省いて送るプログラムがあり、kitty の OSC 72 は詰め物を省いてよいと決めているため。
 pub fn decode_unpadded(src: &[u8]) -> Option<Vec<u8>> {
     match src.len() % 4 {
         0 => decode(src),
@@ -90,13 +76,6 @@ pub fn decode_unpadded(src: &[u8]) -> Option<Vec<u8>> {
             decode(&padded)
         }
     }
-}
-
-/// [`decode_unpadded`] と同じだが、末尾の `=` をいくつ付けても受ける（末尾の `=` を全部取ってから読む）。
-/// kitty の OSC 72 で、変更の前の読み方（詰め物は省いてよく、多く付いていても読む）を保つため。
-pub(crate) fn decode_trailing_padding(src: &[u8]) -> Option<Vec<u8>> {
-    let end = src.iter().rposition(|&c| c != PAD).map_or(0, |i| i + 1);
-    decode_unpadded(&src[..end])
 }
 
 /// base64（標準の字、`=` は有っても無くてもよい）を戻す。途中の `=`（塊ごとの詰め物）は、そこで並びが
@@ -156,9 +135,9 @@ pub enum Padding {
     /// [`decode`] と同じ: 詰め物は必須（全体の長さが 4 の倍数）で、2 つまで。詰め物に隠れたビットは 0
     /// （kitty の OSC 5522）。
     Required,
-    /// [`decode_trailing_padding`] と同じ: 終わりの `=` は何個でも無視し、`=` を除いた長さを 4 で割って 1 余る
-    /// ものは誤り。詰め物に隠れたビットは 0（kitty の OSC 72）。
-    Trailing,
+    /// [`decode_unpadded`] と同じ: 詰め物は省いてよいが、要る数より多いものは誤り。詰め物に隠れたビットは 0
+    /// （kitty の OSC 72）。
+    Optional,
 }
 
 /// base64 を、届いた順に少しずつ戻す。塊を分けて渡しても、全部をつなげて 1 度に戻したのと同じ結果に
@@ -305,7 +284,7 @@ impl<O: ByteSink> Base64Decoder<O> {
         let clean = self.acc == 0;
         match self.padding {
             Padding::Ignored => true,
-            Padding::Trailing => clean,
+            Padding::Optional => clean && self.pads <= (4 - self.symbols % 4) % 4,
             Padding::Required => {
                 clean && self.pads <= 2 && (self.symbols + self.pads).is_multiple_of(4)
             }
@@ -362,18 +341,10 @@ mod tests {
     }
 
     #[test]
-    fn trailing_padding_accepts_any_number_of_trailing_pads() {
-        assert_eq!(decode_trailing_padding(b"YWJj=").unwrap(), b"abc");
-        assert_eq!(decode_trailing_padding(b"YQ").unwrap(), b"a");
-        assert_eq!(decode_trailing_padding(b"YQ=").unwrap(), b"a");
-        assert_eq!(decode_trailing_padding(b"YQ====").unwrap(), b"a");
-        assert_eq!(decode_trailing_padding(b"").unwrap(), b"");
-        assert_eq!(decode_trailing_padding(b"====").unwrap(), b"");
-        assert_eq!(decode_trailing_padding(b"Y"), None);
-        assert_eq!(decode_trailing_padding(b"YQ=a"), None);
-        assert_eq!(decode_trailing_padding(b"Y?"), None);
-        // ほかの読み方との違い
-        assert_eq!(decode_unpadded(b"YWJj="), None);
+    fn unpadded_rejects_too_much_padding() {
+        for bad in [&b"YWJj="[..], b"YQ===", b"YWI==", b"====", b"YQ=a"] {
+            assert_eq!(decode_unpadded(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
@@ -530,7 +501,7 @@ mod tests {
         for input in inputs {
             for (padding, whole) in [
                 (Padding::Required, decode(input)),
-                (Padding::Trailing, decode_trailing_padding(input)),
+                (Padding::Optional, decode_unpadded(input)),
             ] {
                 for a in 0..=input.len() {
                     for b in a..=input.len() {

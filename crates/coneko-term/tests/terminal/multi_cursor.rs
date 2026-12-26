@@ -174,11 +174,8 @@ fn colors_default_set_query_and_reject() {
     w(&mut t, "\x1b[>40;1 q");
     w(&mut t, "\x1b[>101 q");
     assert_eq!(out(&mut t), "\x1b[>101;30:5:7;40:1 q");
-    // 範囲の外・足りない・知らない種類は何も変えない
-    w(
-        &mut t,
-        "\x1b[>40;2:256:0:0 q\x1b[>40;2:1:2 q\x1b[>40;5:256 q\x1b[>40;9 q\x1b[>40 q",
-    );
+    // 足りない・知らない種類は何も変えない
+    w(&mut t, "\x1b[>40;2:1:2 q\x1b[>40;5 q\x1b[>40;9 q\x1b[>40 q");
     w(&mut t, "\x1b[>101 q");
     assert_eq!(out(&mut t), "\x1b[>101;30:5:7;40:1 q");
     // 0 で主のカーソルと同じに戻す
@@ -317,8 +314,8 @@ fn multi_cursor_edge_inputs() {
     assert_eq!(t.screen().extra_cursors.len(), 24);
     w(&mut t, "\x1b[>0;4 q");
     assert_eq!(t.screen().extra_cursors.len(), 0);
-    // サブパラメーターの付いた最初の値は、先頭の値で読む
-    w(&mut t, "\x1b[>29:5;2:2:2 q");
+    // 最初の値の後が `:` でも読む
+    w(&mut t, "\x1b[>29:2:2:2 q");
     let got: Vec<_> = t.screen().extra_cursors.iter().collect();
     assert_eq!(got, vec![(1, 1, ExtraCursorShape::Follow)]);
 }
@@ -328,10 +325,7 @@ fn multi_cursor_colours_and_queries() {
     let mut t = term(4, 6);
     w(&mut t, "\x1b[>30;2:1:2:3 q\x1b[>40;5:9 q");
     // 読めない色は捨てる
-    w(
-        &mut t,
-        "\x1b[>30;9 q\x1b[>40;2:1:2 q\x1b[>40;5:256 q\x1b[>30 q",
-    );
+    w(&mut t, "\x1b[>30;9 q\x1b[>40;2:1:2 q\x1b[>40;5 q\x1b[>30 q");
     assert_eq!(
         t.screen().extra_cursors.text_color,
         ExtraCursorColor::Rgb(1, 2, 3)
@@ -349,10 +343,7 @@ fn multi_cursor_colours_and_queries() {
         &mut t,
         "\x1b[>2;2:3:4 q\x1b[>29;2:1:1 q\x1b[>100 q\x1b[>100:1 q",
     );
-    assert_eq!(
-        out(&mut t),
-        "\x1b[>100;29:2:1:1;2:2:3:4 q\x1b[>100;29:2:1:1;2:2:3:4 q"
-    );
+    assert_eq!(out(&mut t), "\x1b[>100;29:2:1:1;2:2:3:4 q");
     // 印が無いもの・中間バイトが 2 つのものは別の命令
     w(&mut t, "\x1b[>1;2:1:1!  q\x1b[>  q");
     assert_eq!(out(&mut t), "");

@@ -121,11 +121,11 @@ pub enum WasmDragEntryForm {
 }
 
 /// 操作を数の並びに入れる値。無ければ 0。
-fn op_code(op: Option<DndOperation>) -> i32 {
+fn op_code(op: Option<DndOperation>) -> i64 {
     match op {
         None => 0,
-        Some(DndOperation::Copy) => WasmDndOperation::Copy as i32,
-        Some(DndOperation::Move) => WasmDndOperation::Move as i32,
+        Some(DndOperation::Copy) => WasmDndOperation::Copy as i64,
+        Some(DndOperation::Move) => WasmDndOperation::Move as i64,
     }
 }
 
@@ -149,10 +149,10 @@ fn kind_of(ev: &DndEvent) -> WasmDndKind {
     }
 }
 
-fn ints_of(ev: &DndEvent) -> Vec<i32> {
+fn ints_of(ev: &DndEvent) -> Vec<i64> {
     match ev {
         DndEvent::DropResponse { operation, mimes } => {
-            vec![op_code(*operation), mimes.is_some() as i32]
+            vec![op_code(*operation), mimes.is_some() as i64]
         }
         DndEvent::DropRequest(r) => {
             let (kind, a, b) = match r.kind {
@@ -165,21 +165,21 @@ fn ints_of(ev: &DndEvent) -> Vec<i32> {
                 }
                 DropRequestKind::DirClose { handle } => (WasmDropRequestKind::DirClose, handle, 0),
             };
-            vec![kind as i32, a as i32, b as i32, r.drop as i32]
+            vec![kind as i64, a as i64, b as i64, r.drop as i64]
         }
         DndEvent::DropFinished { operation } => vec![op_code(*operation)],
-        DndEvent::DragEnabled { machine_id } => vec![machine_id.is_some() as i32],
+        DndEvent::DragEnabled { machine_id } => vec![machine_id.is_some() as i64],
         DndEvent::DragStart(o) => {
-            let bit = |on: bool, op: WasmDndOperation| if on { op as i32 } else { 0 };
+            let bit = |on: bool, op: WasmDndOperation| if on { op as i64 } else { 0 };
             let ops = bit(o.operations.copy, WasmDndOperation::Copy)
                 | bit(o.operations.r#move, WasmDndOperation::Move);
             let mut ints = vec![
                 ops,
-                o.image.map_or(-1, |i| i as i32),
-                o.mimes.len() as i32,
-                o.images.len() as i32,
+                o.image.map_or(-1, |i| i as i64),
+                o.mimes.len() as i64,
+                o.images.len() as i64,
             ];
-            ints.extend(o.data.iter().map(|d| d.is_some() as i32));
+            ints.extend(o.data.iter().map(|d| d.is_some() as i64));
             for img in &o.images {
                 let format = match img.format {
                     DragImageFormat::Rgb => WasmDragImageFormat::Rgb,
@@ -187,30 +187,30 @@ fn ints_of(ev: &DndEvent) -> Vec<i32> {
                     DragImageFormat::Png => WasmDragImageFormat::Png,
                     DragImageFormat::Text => WasmDragImageFormat::Text,
                 };
-                ints.push(format as i32);
-                ints.push(img.width as i32);
-                ints.push(img.height as i32);
-                ints.push(img.opacity as i32);
+                ints.push(format as i64);
+                ints.push(img.width as i64);
+                ints.push(img.height as i64);
+                ints.push(img.opacity as i64);
             }
-            ints.push(o.machine_id.is_some() as i32);
-            ints.push(o.drag as i32);
+            ints.push(o.machine_id.is_some() as i64);
+            ints.push(o.drag as i64);
             ints
         }
-        DndEvent::DragImage { index } => vec![index.map_or(-1, |i| i as i32)],
+        DndEvent::DragImage { index } => vec![index.map_or(-1, |i| i as i64)],
         DndEvent::DragData { index, .. } | DndEvent::DragDataError { index, .. } => {
-            vec![*index as i32]
+            vec![*index as i64]
         }
         DndEvent::DragEntry { key, form, .. } => {
             let (form, handle) = match form {
                 DragEntryForm::File => (WasmDragEntryForm::File, 0),
                 DragEntryForm::Symlink => (WasmDragEntryForm::Symlink, 0),
-                DragEntryForm::Directory(h) => (WasmDragEntryForm::Directory, *h as i32),
+                DragEntryForm::Directory(h) => (WasmDragEntryForm::Directory, *h),
             };
             vec![
-                key.index as i32,
-                key.sub_index as i32,
-                key.parent as i32,
-                form as i32,
+                key.index as i64,
+                key.sub_index as i64,
+                key.parent,
+                form as i64,
                 handle,
             ]
         }
@@ -263,10 +263,11 @@ impl WasmEvent {
     pub fn dnd_kind(&self) -> WasmDndKind {
         self.dnd().map_or(WasmDndKind::Unknown, kind_of)
     }
-    /// OSC 72 のイベントの数の並び。
+    /// OSC 72 のイベントの数の並び。符号付きと符号無しのどちらの 32 ビットの整数も入る。
     #[wasm_bindgen(getter)]
-    pub fn dnd_ints(&self) -> Vec<i32> {
-        self.dnd().map(ints_of).unwrap_or_default()
+    pub fn dnd_ints(&self) -> Vec<f64> {
+        let ints = self.dnd().map(ints_of).unwrap_or_default();
+        ints.into_iter().map(|n| n as f64).collect()
     }
     /// OSC 72 のイベントの文字列の並び。
     #[wasm_bindgen(getter)]

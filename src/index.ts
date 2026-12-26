@@ -121,5 +121,6 @@ export {
   type KeyEventLike,
   type KeyPlatform,
   type KeypadKey,
+  type MediaKey,
   type ModifierKey,
 } from "./key-event.js";
