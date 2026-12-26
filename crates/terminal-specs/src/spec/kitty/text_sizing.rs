@@ -4,6 +4,10 @@
 //! 列は `OSC 66 ; メタデータ ; 字 ST`（[`super::OperatingSystemCommand::TextSizing`]）。メタデータは `キー=値` を
 //! `:` で区切った並び。省略時の値（`s` は 1、ほかは 0）は doc コメントに書くだけで、値としては持たない。
 
+use super::OperatingSystemCommand;
+use crate::spec::ecma48::write_decimal;
+use crate::spec::xterm::{write_osc, OscTerminator};
+
 /// メタデータと字の区切り。
 pub const METADATA_END: u8 = b';';
 
@@ -67,11 +71,46 @@ number_enum! {
 /// 1 つの列で書ける字のバイト数（UTF-8）の上限。長い字は列を分けて送る。
 pub const MAX_TEXT_BYTES: usize = 4096;
 
+/// 大きさを決めた字（`OSC 66 ; キー=値 … ; 字 終わり`）を書く。
+///
+/// `metadata` は渡した順に書く。省略時の値と同じキーを書くかは、呼ぶ側が決める。`text` は [`MAX_TEXT_BYTES`] 以下で、
+/// 制御文字を含まないものにする。
+pub fn write_sized_text(
+    out: &mut impl Extend<u8>,
+    metadata: impl IntoIterator<Item = (MetadataKey, u32)>,
+    text: &str,
+    terminator: OscTerminator,
+) {
+    let number = OperatingSystemCommand::TextSizing;
+    write_osc(out, number, terminator, |out| {
+        for (i, (key, value)) in metadata.into_iter().enumerate() {
+            if i > 0 {
+                out.extend([KEY_SEPARATOR]);
+            }
+            out.extend([key.into(), KEY_VALUE_SEPARATOR]);
+            write_decimal(out, value.into());
+        }
+        out.extend([METADATA_END]);
+        out.extend(text.bytes());
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::check_bytes;
-    use crate::test_support::check_numbers;
+    use crate::test_support::{check_bytes, check_numbers, written};
+
+    #[test]
+    fn sized_text_is_written() {
+        let write = |metadata: &[(MetadataKey, u32)]| {
+            written(|out| write_sized_text(out, metadata.iter().copied(), "あ", OscTerminator::St))
+        };
+        assert_eq!(write(&[]), "\x1b]66;;あ\x1b\\".as_bytes());
+        assert_eq!(
+            write(&[(MetadataKey::Scale, 2), (MetadataKey::Width, 1)]),
+            "\x1b]66;s=2:w=1;あ\x1b\\".as_bytes()
+        );
+    }
 
     #[test]
     fn bytes_match_the_fixed_lists() {

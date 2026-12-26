@@ -50,6 +50,7 @@ use super::outbox::{forward_osc, push_dnd_events, push_program_status, sink, Out
 use super::pending::Pending;
 use super::state::State;
 use super::{Event, Terminal};
+use terminal_specs::spec::xterm::FocusReport;
 use terminal_specs::WriteSequence;
 
 use crate::protocols::device;
@@ -603,9 +604,7 @@ impl Terminal {
                     state.drop_finished_program_status();
                 }
                 if state.terminal.modes.send_focus {
-                    state
-                        .outbox
-                        .send_bytes(if focused { b"\x1b[I" } else { b"\x1b[O" });
+                    state.outbox.send(&FocusReport(focused));
                 }
                 Outcome::Nothing
             }

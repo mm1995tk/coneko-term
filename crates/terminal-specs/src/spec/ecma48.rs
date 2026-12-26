@@ -86,6 +86,13 @@ impl C1 {
     }
 }
 
+/// 7 ビットの表し方（`ESC Fe`）で書く。
+impl WriteSequence for C1 {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        out.extend([C0::Esc.into(), self.esc_final()]);
+    }
+}
+
 /// 制御シーケンス `CSI P…P I…I F` の各バイトの範囲（ECMA-48 5.4）。
 ///
 /// 値は下限と上限の組で持つ。`match` の範囲パターン（`FIRST..=LAST`）にそのまま使える。

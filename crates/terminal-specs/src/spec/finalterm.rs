@@ -5,6 +5,8 @@
 //!
 //! シェルの状態（入力中かどうか）や行への印は持たない。
 
+use crate::spec::xterm::{write_osc, OscTerminator};
+
 number_enum! {
     /// OSC（`ESC ] Ps ; Pt ST`）の Ps のうち、FinalTerm が決めたもの。
     pub enum OperatingSystemCommand {
@@ -29,10 +31,25 @@ byte_enum! {
     }
 }
 
+/// プロンプトの印（`OSC 133 ; 印`）を、追加のパラメーター無しで書く。
+pub fn write_prompt_mark(out: &mut impl Extend<u8>, mark: PromptMark, terminator: OscTerminator) {
+    let number = OperatingSystemCommand::SemanticPrompt;
+    write_osc(out, number, terminator, |out| out.extend([mark.into()]));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::check_numbers;
+    use crate::test_support::{check_numbers, written};
+
+    #[test]
+    fn prompt_marks_are_written() {
+        let write = |terminator| {
+            written(|out| write_prompt_mark(out, PromptMark::CommandExecuted, terminator))
+        };
+        assert_eq!(write(OscTerminator::Bel), b"\x1b]133;C\x07");
+        assert_eq!(write(OscTerminator::St), b"\x1b]133;C\x1b\\");
+    }
 
     #[test]
     fn prompt_mark_bytes() {

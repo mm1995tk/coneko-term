@@ -10,7 +10,7 @@
 //! 分けて届く base64（画像の分割送信・kitty の OSC 5522 と OSC 72 の分けて送られるデータ）には [`Base64Decoder`] を使い、
 //! 届いた塊ごとに復号する。詰め物の読み方は、上の 1 度に戻す関数のどれかと同じものを選ぶ（[`Padding`]）。
 
-use terminal_specs::spec::rfc4648::{write_base64, ALPHABET, PAD};
+use terminal_specs::spec::rfc4648::{ALPHABET, PAD};
 
 /// 字 1 つの値（0〜63）。base64 の字でなければ `None`。
 #[inline]
@@ -25,10 +25,11 @@ fn value(c: u8) -> Option<u32> {
     } as u32)
 }
 
-/// base64 にする。詰め物を付ける。
+/// base64 にする。詰め物を付ける。テストの入力を作るのに使う。
+#[cfg(test)]
 pub fn encode(src: &[u8]) -> String {
     let mut out = Vec::with_capacity(src.len().div_ceil(3) * 4);
-    write_base64(&mut out, src);
+    terminal_specs::spec::rfc4648::write_base64(&mut out, src);
     String::from_utf8(out).expect("base64 の字は ASCII")
 }
 

@@ -263,6 +263,21 @@ pub fn sgr_colour_from_subparameters(subparameters: &[u32]) -> Option<SpecifiedC
     }
 }
 
+/// 色を、SGR 38・48・58 に続けて書くパラメーター（`2 ; Pr ; Pg ; Pb` か `5 ; Ps`）にする。[`sgr_colour`] の逆。
+pub fn sgr_colour_parameters(colour: SpecifiedColour) -> impl Iterator<Item = u32> {
+    let (specification, values) = match colour {
+        SpecifiedColour::Direct { red, green, blue } => (
+            ColourSpecification::Direct,
+            [Some(red), Some(green), Some(blue)],
+        ),
+        SpecifiedColour::Indexed(index) => {
+            (ColourSpecification::Indexed, [Some(index), None, None])
+        }
+    };
+    let values = values.into_iter().flatten().map(u32::from);
+    core::iter::once(specification.into()).chain(values)
+}
+
 /// OSC のデータ（始まりと終わりを除いたもの）を受け取り、Ps と Pt を返す。区切りが無ければ、全体を Ps として扱い、
 /// Pt は `None` になる。
 #[inline]
@@ -938,6 +953,12 @@ pub enum Report {
 
     /// `CSI < Pb ; Px ; Py m`。SGR の書き方で、離した。
     SgrMouseRelease,
+
+    /// `CSI I`。端末がフォーカスを得た（`CSI ? 1004 h`）。
+    FocusIn,
+
+    /// `CSI O`。端末がフォーカスを失った（`CSI ? 1004 h`）。
+    FocusOut,
 }
 
 impl Report {
@@ -947,8 +968,25 @@ impl Report {
             Self::Mouse => (None, b'M'),
             Self::SgrMousePress => (Some(b'<'), b'M'),
             Self::SgrMouseRelease => (Some(b'<'), b'm'),
+            Self::FocusIn => (None, b'I'),
+            Self::FocusOut => (None, b'O'),
         };
         CsiKey::new(marker, None, final_byte)
+    }
+}
+
+/// フォーカスの報告。値は、端末がフォーカスを得たか。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FocusReport(pub bool);
+
+impl WriteSequence for FocusReport {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        let report = if self.0 {
+            Report::FocusIn
+        } else {
+            Report::FocusOut
+        };
+        write_csi(out, report.key(), []);
     }
 }
 
@@ -956,6 +994,34 @@ impl Report {
 mod tests {
     use super::*;
     use crate::test_support::check_numbers;
+
+    #[test]
+    fn focus_reports_are_written() {
+        for (focused, expected) in [(true, b"\x1b[I"), (false, b"\x1b[O")] {
+            let report = FocusReport(focused);
+            assert_eq!(
+                crate::test_support::written(|out| report.write(out)),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn sgr_colour_parameters_read_back() {
+        let direct = SpecifiedColour::Direct {
+            red: 1,
+            green: 2,
+            blue: 255,
+        };
+        for (colour, expected) in [
+            (direct, &[2, 1, 2, 255][..]),
+            (SpecifiedColour::Indexed(7), &[5, 7]),
+        ] {
+            assert!(sgr_colour_parameters(colour).eq(expected.iter().copied()));
+            let read = sgr_colour(&mut sgr_colour_parameters(colour));
+            assert_eq!(read, Ok(colour));
+        }
+    }
 
     #[test]
     fn control_sequence_keys() {

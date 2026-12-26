@@ -6,7 +6,8 @@
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, write_csi};
-use terminal_specs::spec::ecma48::{self, ControlSequence, CsiKey, C0, C1};
+use terminal_specs::spec::ecma48::{self, ControlSequence, CsiKey, C1};
+use terminal_specs::WriteSequence;
 
 /// タブ位置の命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +96,7 @@ pub(crate) fn write_clear_all_tabs(out: &mut Vec<u8>) {
 
 /// HTS（`ESC H`）。いまの列をタブ位置にする。
 pub(crate) fn write_tab_set(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[u8::from(C0::Esc), C1::Hts.esc_final()]);
+    C1::Hts.write(out);
 }
 
 /// HTS・TBC。タブ位置は画面が持つ。

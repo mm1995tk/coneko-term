@@ -1,16 +1,13 @@
 //! 画面の復元（[`crate::Terminal::serialize`]）に使う、画像（[`write_image`]）と配置（[`write_placement`]）の
 //! 書き出し。どちらも返事を抑え（`q=2`）、配置ではカーソルを動かさない（`C=1`）。
 
-use crate::vt::sequence::write_decimal;
-use terminal_specs::spec::ecma48::{C0, C1};
 use terminal_specs::spec::kitty::graphics::{
-    Action, Compression, CursorMovement, DisplayKey, Format, GeneralKey, ImageKey, More,
-    PlacementKind, Quiet, TransmissionKey, APC_IDENTIFIER, CONTROL_DATA_END, KEY_SEPARATOR,
-    KEY_VALUE_SEPARATOR,
+    write_command, Action, Compression, ControlValue, CursorMovement, DisplayKey, Format,
+    GeneralKey, ImageKey, More, PlacementKind, Quiet, TransmissionKey,
 };
 
-/// 画像のデータを送るときの、1 つの APC に入れる base64 の字数（kitty の推奨と同じ）。
-const IMAGE_CHUNK: usize = 4096;
+/// 画像のデータを送るときの、1 つの APC に入れるデータの大きさ（base64 にすると 4096 字。kitty の推奨と同じ）。
+const IMAGE_CHUNK: usize = 4096 / 4 * 3;
 
 /// 送り直す画像（`a=t`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,126 +47,85 @@ pub(crate) struct Placement {
     pub virtual_placement: bool,
 }
 
-/// 画像のデータを送る（`a=t`、返事はさせない）。base64 を [`IMAGE_CHUNK`] 字ずつに分け、続きがあれば
-/// `m=1` でつなぐ。データが空なら何も書かない。
+/// 画像のデータを送る（`a=t`、返事はさせない）。[`IMAGE_CHUNK`] ずつに分け、続きがあれば `m=1` でつなぐ。
+/// データが空なら何も書かない。
 pub(crate) fn write_image(out: &mut Vec<u8>, image: &Image<'_>) {
-    let data = crate::support::base64::encode(image.data);
-    let chunks = data.as_bytes().chunks(IMAGE_CHUNK);
-    let count = chunks.len();
-    for (k, chunk) in chunks.enumerate() {
-        let more = k + 1 < count;
-        let mut apc = Apc::start(out);
-        if k == 0 {
-            apc.byte(u8::from(GeneralKey::Action), u8::from(Action::Transmit));
-            apc.number(u8::from(ImageKey::ImageId), image.id);
-            apc.number(u8::from(TransmissionKey::Format), u32::from(image.format));
-            if let Some(n) = image.number {
-                apc.number(u8::from(ImageKey::ImageNumber), n);
-            }
-            if image.compressed {
-                apc.byte(
-                    u8::from(TransmissionKey::Compression),
-                    u8::from(Compression::Zlib),
-                );
-            }
-            apc.nonzero(u8::from(TransmissionKey::Width), image.width);
-            apc.nonzero(u8::from(TransmissionKey::Height), image.height);
-            apc.number(u8::from(GeneralKey::Quiet), u32::from(Quiet::ReportNothing));
-            if more {
-                apc.number(u8::from(TransmissionKey::More), u32::from(More::Remaining));
-            }
+    let first = [
+        letter(GeneralKey::Action, Action::Transmit),
+        number(ImageKey::ImageId, image.id),
+        number(TransmissionKey::Format, u32::from(image.format)),
+    ]
+    .into_iter()
+    .chain(image.number.map(|n| number(ImageKey::ImageNumber, n)))
+    .chain(
+        image
+            .compressed
+            .then(|| letter(TransmissionKey::Compression, Compression::Zlib)),
+    )
+    .chain(nonzero(TransmissionKey::Width, image.width))
+    .chain(nonzero(TransmissionKey::Height, image.height))
+    .chain([number(GeneralKey::Quiet, u32::from(Quiet::ReportNothing))]);
+    let mut chunks = image.data.chunks(IMAGE_CHUNK).peekable();
+
+    let Some(chunk) = chunks.next() else {
+        return;
+    };
+    let more = chunks
+        .peek()
+        .map(|_| number(TransmissionKey::More, u32::from(More::Remaining)));
+    write_command(out, first.chain(more), chunk);
+
+    while let Some(chunk) = chunks.next() {
+        let more = if chunks.peek().is_some() {
+            More::Remaining
         } else {
-            let m = if more { More::Remaining } else { More::Last };
-            apc.number(u8::from(TransmissionKey::More), u32::from(m));
-        }
-        apc.payload().extend_from_slice(chunk);
-        apc.finish();
+            More::Last
+        };
+        write_command(out, [number(TransmissionKey::More, u32::from(more))], chunk);
     }
 }
 
 /// 配置を、いまのカーソルの位置に置く（`a=p`。カーソルは動かさず、返事はさせない）。
 pub(crate) fn write_placement(out: &mut Vec<u8>, p: &Placement) {
-    let mut apc = Apc::start(out);
-    apc.byte(u8::from(GeneralKey::Action), u8::from(Action::Put));
-    apc.number(u8::from(ImageKey::ImageId), p.image_id);
-    apc.nonzero(u8::from(ImageKey::PlacementId), p.placement_id);
-    for (key, v) in [
-        (DisplayKey::SourceLeft, p.source[0]),
-        (DisplayKey::SourceTop, p.source[1]),
-        (DisplayKey::SourceWidth, p.source[2]),
-        (DisplayKey::SourceHeight, p.source[3]),
-        (DisplayKey::CellOffsetX, p.offset[0]),
-        (DisplayKey::CellOffsetY, p.offset[1]),
-        (DisplayKey::Columns, p.cells[0]),
-        (DisplayKey::Rows, p.cells[1]),
-    ] {
-        apc.nonzero(u8::from(key), v);
-    }
-    if p.z != 0 {
-        apc.key(u8::from(DisplayKey::ZIndex));
-        if p.z < 0 {
-            apc.out.push(b'-');
-        }
-        write_decimal(apc.out, u64::from(p.z.unsigned_abs()));
-    }
-    if p.virtual_placement {
-        apc.number(
-            u8::from(DisplayKey::PlacementKind),
-            u32::from(PlacementKind::Virtual),
-        );
-    }
-    apc.number(
-        u8::from(DisplayKey::CursorMovement),
-        u32::from(CursorMovement::Stay),
-    );
-    apc.number(u8::from(GeneralKey::Quiet), u32::from(Quiet::ReportNothing));
-    apc.finish();
+    let [source_x, source_y, source_width, source_height] = p.source;
+    let [offset_x, offset_y] = p.offset;
+    let [columns, rows] = p.cells;
+    let control = [
+        Some(letter(GeneralKey::Action, Action::Put)),
+        Some(number(ImageKey::ImageId, p.image_id)),
+        nonzero(ImageKey::PlacementId, p.placement_id),
+        nonzero(DisplayKey::SourceLeft, source_x),
+        nonzero(DisplayKey::SourceTop, source_y),
+        nonzero(DisplayKey::SourceWidth, source_width),
+        nonzero(DisplayKey::SourceHeight, source_height),
+        nonzero(DisplayKey::CellOffsetX, offset_x),
+        nonzero(DisplayKey::CellOffsetY, offset_y),
+        nonzero(DisplayKey::Columns, columns),
+        nonzero(DisplayKey::Rows, rows),
+        nonzero(DisplayKey::ZIndex, p.z),
+        p.virtual_placement
+            .then(|| number(DisplayKey::PlacementKind, u32::from(PlacementKind::Virtual))),
+        Some(number(
+            DisplayKey::CursorMovement,
+            u32::from(CursorMovement::Stay),
+        )),
+        Some(number(GeneralKey::Quiet, u32::from(Quiet::ReportNothing))),
+    ];
+    write_command(out, control.into_iter().flatten(), b"");
 }
 
-/// APC の開始から終端まで、制御データの `キー=値` を `,` で区切って書く。
-struct Apc<'o, O> {
-    out: &'o mut O,
-    first: bool,
+fn letter(key: impl Into<u8>, value: impl Into<u8>) -> (u8, ControlValue) {
+    (key.into(), ControlValue::Letter(value.into()))
 }
 
-impl<'o, O: Extend<u8>> Apc<'o, O> {
-    fn start(out: &'o mut O) -> Self {
-        out.extend([u8::from(C0::Esc), C1::Apc.esc_final(), APC_IDENTIFIER]);
-        Self { out, first: true }
-    }
+fn number(key: impl Into<u8>, value: impl Into<i64>) -> (u8, ControlValue) {
+    (key.into(), ControlValue::Number(value.into()))
+}
 
-    fn payload(&mut self) -> &mut O {
-        self.out.extend([CONTROL_DATA_END]);
-        self.out
-    }
-
-    fn finish(self) {
-        self.out.extend([u8::from(C0::Esc), C1::St.esc_final()]);
-    }
-
-    fn key(&mut self, key: u8) {
-        if !self.first {
-            self.out.extend([KEY_SEPARATOR]);
-        }
-        self.first = false;
-        self.out.extend([key, KEY_VALUE_SEPARATOR]);
-    }
-
-    fn number(&mut self, key: u8, v: u32) {
-        self.key(key);
-        write_decimal(self.out, u64::from(v));
-    }
-
-    fn nonzero(&mut self, key: u8, v: u32) {
-        if v != 0 {
-            self.number(key, v);
-        }
-    }
-
-    fn byte(&mut self, key: u8, v: u8) {
-        self.key(key);
-        self.out.extend([v]);
-    }
+/// 0 なら `None`（キーを書かない）。
+fn nonzero(key: impl Into<u8>, value: impl Into<i64>) -> Option<(u8, ControlValue)> {
+    let value = value.into();
+    (value != 0).then(|| number(key, value))
 }
 
 #[cfg(test)]

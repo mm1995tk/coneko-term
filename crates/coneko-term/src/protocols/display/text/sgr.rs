@@ -10,13 +10,12 @@
 
 use crate::terminal::screen::{AttrFlags, Attrs, Color, Screen, UnderlineStyle};
 use crate::vt::parser::{Params, ParamsIter};
-use crate::vt::sequence::{single_intermediate, write_decimal};
-use terminal_specs::spec::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
-use terminal_specs::spec::ecma48::{self, ControlSequence, CsiKey, C0, C1};
+use crate::vt::sequence::single_intermediate;
+use terminal_specs::spec::ecma48::{self, write_csi_groups, ControlSequence, CsiKey};
 use terminal_specs::spec::kitty;
-use terminal_specs::spec::t416::{ColourSpecification, SpecifiedColour};
+use terminal_specs::spec::t416::SpecifiedColour;
 use terminal_specs::spec::xterm::{
-    self, sgr_colour, sgr_colour_from_subparameters, SgrColourError,
+    self, sgr_colour, sgr_colour_from_subparameters, sgr_colour_parameters, SgrColourError,
 };
 
 /// SGR 1 つ。
@@ -279,61 +278,71 @@ pub(crate) fn from_csi<'a>(
 /// 色は `38;5;n`・`48;2;r;g;b` のように `;` で区切り、下線の形は `4:n`（1 本線は `4`）で書く。
 pub(crate) fn write_rendition(out: &mut Vec<u8>, attributes: impl IntoIterator<Item = Attribute>) {
     use ecma48::Sgr as S;
-    let key = ControlSequence::Sgr.key();
-    out.extend_from_slice(&[u8::from(C0::Esc), C1::Csi.esc_final()]);
-    for (i, a) in attributes.into_iter().enumerate() {
-        if i > 0 {
-            out.push(SEPARATOR);
-        }
-        let n = |sgr: S| u64::from(sgr.param());
-        let simple = match a {
-            Attribute::Reset => n(S::Default),
-            Attribute::Bold => n(S::Bold),
-            Attribute::Faint => n(S::Faint),
-            Attribute::Italic => n(S::Italicized),
-            Attribute::SlowBlink => n(S::SlowlyBlinking),
-            Attribute::RapidBlink => n(S::RapidlyBlinking),
-            Attribute::Inverse => n(S::NegativeImage),
-            Attribute::Conceal => n(S::Concealed),
-            Attribute::CrossedOut => n(S::CrossedOut),
-            Attribute::NormalIntensity => n(S::NormalIntensity),
-            Attribute::NotBold => u64::from(u32::from(kitty::Sgr::NotBold)),
-            Attribute::NotFaint => u64::from(u32::from(kitty::Sgr::NotFaint)),
-            Attribute::NotItalic => n(S::NotItalicized),
-            Attribute::NotUnderlined => n(S::NotUnderlined),
-            Attribute::NotBlinking => n(S::Steady),
-            Attribute::NotInverse => n(S::PositiveImage),
-            Attribute::Reveal => n(S::Revealed),
-            Attribute::NotCrossedOut => n(S::NotCrossedOut),
-            Attribute::Underline(style) => {
-                write_decimal(out, n(S::SinglyUnderlined));
-                if let Some(v) = underline_number(style) {
-                    out.push(SUB_SEPARATOR);
-                    write_decimal(out, u64::from(v));
-                }
-                continue;
-            }
+    let n = |sgr: S| u32::from(sgr.param());
+    let parameters = attributes.into_iter().flat_map(|a| {
+        let (parameter, colour) = match a {
+            Attribute::Reset => (n(S::Default), None),
+            Attribute::Bold => (n(S::Bold), None),
+            Attribute::Faint => (n(S::Faint), None),
+            Attribute::Italic => (n(S::Italicized), None),
+            Attribute::SlowBlink => (n(S::SlowlyBlinking), None),
+            Attribute::RapidBlink => (n(S::RapidlyBlinking), None),
+            Attribute::Inverse => (n(S::NegativeImage), None),
+            Attribute::Conceal => (n(S::Concealed), None),
+            Attribute::CrossedOut => (n(S::CrossedOut), None),
+            Attribute::NormalIntensity => (n(S::NormalIntensity), None),
+            Attribute::NotBold => (kitty::Sgr::NotBold.into(), None),
+            Attribute::NotFaint => (kitty::Sgr::NotFaint.into(), None),
+            Attribute::NotItalic => (n(S::NotItalicized), None),
+            Attribute::NotUnderlined => (n(S::NotUnderlined), None),
+            Attribute::NotBlinking => (n(S::Steady), None),
+            Attribute::NotInverse => (n(S::PositiveImage), None),
+            Attribute::Reveal => (n(S::Revealed), None),
+            Attribute::NotCrossedOut => (n(S::NotCrossedOut), None),
+            Attribute::Underline(_) => (n(S::SinglyUnderlined), None),
             Attribute::Foreground(c) => {
-                write_colour_attribute(out, n(S::ForegroundT416), n(S::DefaultForeground), c);
-                continue;
+                colour_parameter(c, n(S::ForegroundT416), n(S::DefaultForeground))
             }
             Attribute::Background(c) => {
-                write_colour_attribute(out, n(S::BackgroundT416), n(S::DefaultBackground), c);
-                continue;
+                colour_parameter(c, n(S::BackgroundT416), n(S::DefaultBackground))
             }
-            Attribute::UnderlineColour(c) => {
-                write_colour_attribute(
-                    out,
-                    u64::from(u32::from(kitty::Sgr::UnderlineColour)),
-                    u64::from(u32::from(kitty::Sgr::DefaultUnderlineColour)),
-                    c,
-                );
-                continue;
-            }
+            Attribute::UnderlineColour(c) => colour_parameter(
+                c,
+                kitty::Sgr::UnderlineColour.into(),
+                kitty::Sgr::DefaultUnderlineColour.into(),
+            ),
         };
-        write_decimal(out, simple);
+        let subparameter = if let Attribute::Underline(style) = a {
+            underline_number(style)
+        } else {
+            None
+        };
+        let parameter = match subparameter {
+            Some(sub) => Parameter::WithSub([parameter.into(), sub.into()]),
+            None => Parameter::Single([parameter.into()]),
+        };
+        let colour = colour.into_iter().flat_map(sgr_colour_parameters);
+        std::iter::once(parameter).chain(colour.map(|v| Parameter::Single([v.into()])))
+    });
+    write_csi_groups(out, ControlSequence::Sgr.key(), parameters);
+}
+
+/// 書くパラメーター 1 つ。
+enum Parameter {
+    /// 値 1 つ。
+    Single([u64; 1]),
+
+    /// 値と、`:` に続くサブパラメーター 1 つ。
+    WithSub([u64; 2]),
+}
+
+impl AsRef<[u64]> for Parameter {
+    fn as_ref(&self) -> &[u64] {
+        match self {
+            Parameter::Single(values) => values,
+            Parameter::WithSub(values) => values,
+        }
     }
-    out.push(key.final_byte);
 }
 
 /// `4` に続けるサブパラメーター。1 本線は付けない（`4` だけ）。
@@ -349,34 +358,12 @@ fn underline_number(style: UnderlineStyle) -> Option<u32> {
     })
 }
 
-/// 色の属性（38・48・58 の `;` の形か、39・49・59）。
-fn write_colour_attribute(out: &mut Vec<u8>, set: u64, default: u64, colour: Color) {
+/// 色の属性の番号（`set` か、既定の色なら `default`）と、続けて書く色。
+fn colour_parameter(colour: Color, set: u32, default: u32) -> (u32, Option<SpecifiedColour>) {
     match colour {
-        Color::Default => write_decimal(out, default),
-        Color::Palette(i) => {
-            for v in [
-                set,
-                u64::from(u32::from(ColourSpecification::Indexed)),
-                u64::from(i),
-            ] {
-                write_decimal(out, v);
-                out.push(SEPARATOR);
-            }
-            out.pop();
-        }
-        Color::Rgb(r, g, b) => {
-            for v in [
-                set,
-                u64::from(u32::from(ColourSpecification::Direct)),
-                u64::from(r),
-                u64::from(g),
-                u64::from(b),
-            ] {
-                write_decimal(out, v);
-                out.push(SEPARATOR);
-            }
-            out.pop();
-        }
+        Color::Default => (default, None),
+        Color::Palette(index) => (set, Some(SpecifiedColour::Indexed(index))),
+        Color::Rgb(red, green, blue) => (set, Some(SpecifiedColour::Direct { red, green, blue })),
     }
 }
 

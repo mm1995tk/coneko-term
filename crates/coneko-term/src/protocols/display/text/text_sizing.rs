@@ -10,8 +10,7 @@
 //! 復元時は [`write_sized_text`] がメタデータと字を書き出す。
 
 use terminal_specs::spec::kitty::text_sizing::{
-    MetadataKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_FRACTION, MAX_TEXT_BYTES, MAX_WIDTH,
-    METADATA_END, MIN_SCALE,
+    self, MetadataKey, MAX_FRACTION, MAX_TEXT_BYTES, MAX_WIDTH, METADATA_END, MIN_SCALE,
 };
 use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
 
@@ -24,8 +23,6 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::vt::osc;
 pub use crate::vt::osc::Terminator;
-use crate::vt::sequence::write_decimal;
-use terminal_specs::spec::ecma48::sequence_byte::SEPARATOR;
 /// `v`・`h` の値（[`SizedText::vertical`]・[`SizedText::horizontal`]）。
 pub use terminal_specs::spec::kitty::text_sizing::{HorizontalAlignment, VerticalAlignment};
 
@@ -162,34 +159,19 @@ pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_
 /// kitty の字の大きさ（`OSC 66 ; s=…:w=…[:n=…:d=…:v=…:h=…] ; 字 ST`）。分母が 0 なら、分数の倍率の
 /// キーは書かない。
 pub(crate) fn write_sized_text(out: &mut Vec<u8>, text: &SizedText<'_>) {
-    osc::write_start(out);
-    write_decimal(out, u64::from(u32::from(KittyOsc::TextSizing)));
-    out.push(SEPARATOR);
+    let size = [
+        (MetadataKey::Scale, u32::from(text.scale)),
+        (MetadataKey::Width, u32::from(text.width)),
+    ];
     let fraction = [
         (MetadataKey::Numerator, u32::from(text.numerator)),
         (MetadataKey::Denominator, u32::from(text.denominator)),
         (MetadataKey::VerticalAlignment, u32::from(text.vertical)),
         (MetadataKey::HorizontalAlignment, u32::from(text.horizontal)),
     ];
-    let size = [
-        (MetadataKey::Scale, u32::from(text.scale)),
-        (MetadataKey::Width, u32::from(text.width)),
-    ];
-    let fraction = if text.denominator != 0 {
-        &fraction[..]
-    } else {
-        &[]
-    };
-    for (i, &(key, v)) in size.iter().chain(fraction).enumerate() {
-        if i > 0 {
-            out.push(KEY_SEPARATOR);
-        }
-        out.extend_from_slice(&[u8::from(key), KEY_VALUE_SEPARATOR]);
-        write_decimal(out, u64::from(v));
-    }
-    out.push(METADATA_END);
-    out.extend_from_slice(text.text.as_bytes());
-    out.extend_from_slice(Terminator::St.bytes());
+    let fraction = fraction.into_iter().filter(|_| text.denominator != 0);
+    let metadata = size.into_iter().chain(fraction);
+    text_sizing::write_sized_text(out, metadata, text.text, Terminator::St);
 }
 
 /// 置き方に分けた字（[`layout`]）の、まだ書いていない分（[`apply`] の出力）。入出力の係が持ち越しに置き、[`step`] で

@@ -13,9 +13,7 @@ pub(crate) use terminal_specs::spec::finalterm::PromptMark;
 use crate::terminal::screen::Screen;
 use crate::terminal::shell_input::ShellInput;
 use crate::vt::osc::{self, Terminator};
-use crate::vt::sequence::write_decimal;
-use terminal_specs::spec::ecma48::sequence_byte::SEPARATOR;
-use terminal_specs::spec::finalterm::OperatingSystemCommand;
+use terminal_specs::spec::finalterm::{self, OperatingSystemCommand};
 
 /// OSC 133 の命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,13 +62,7 @@ pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_
 
 /// シェル連携の印（`OSC 133 ; 印 BEL`）。
 pub(crate) fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
-    osc::write_start(out);
-    write_decimal(
-        out,
-        u64::from(u32::from(OperatingSystemCommand::SemanticPrompt)),
-    );
-    out.extend_from_slice(&[SEPARATOR, u8::from(mark)]);
-    out.extend_from_slice(Terminator::Bel.bytes());
+    finalterm::write_prompt_mark(out, mark, Terminator::Bel);
 }
 
 // ---- 実行 ----

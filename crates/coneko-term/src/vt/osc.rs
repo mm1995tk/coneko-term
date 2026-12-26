@@ -1,7 +1,5 @@
 //! OSC の中身を機能ごとの命令にするときと、返答を書くときに、どの機能でも使うもの。
 
-use terminal_specs::spec::ecma48::{C0, C1};
-
 /// OSC の終わり。パーサー（[`super::parser`]）が読んだ終わりの字を、そのまま各機能の読み取りへ渡す。
 /// 返答も、頼みと同じ終わりで出す。
 pub use terminal_specs::spec::xterm::OscTerminator as Terminator;
@@ -22,9 +20,4 @@ pub(crate) fn number(ps: &[u8]) -> Option<u32> {
         n = n.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
     }
     Some(n)
-}
-
-/// OSC の始まり（`ESC ]`）を `out` の後ろに書く。
-pub(crate) fn write_start(out: &mut impl Extend<u8>) {
-    out.extend([u8::from(C0::Esc), C1::Osc.esc_final()].iter().copied());
 }

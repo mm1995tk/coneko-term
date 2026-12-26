@@ -49,7 +49,8 @@
 
 use core::num::NonZeroU32;
 
-use crate::spec::ecma48::{write_decimal, C0, C1};
+use crate::spec::ecma48::{write_decimal, C1};
+use crate::spec::rfc4648::write_base64;
 use crate::support::WriteSequence;
 
 /// APC の本体の最初の字。これで始まる APC が kitty graphics の命令と返事。
@@ -286,6 +287,60 @@ impl Quiet {
     }
 }
 
+/// 制御データの値。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlValue {
+    /// 1 字（[`Action`] など）。
+    Letter(u8),
+
+    /// 数。符号のある 32 ビットの整数か、符号の無い 32 ビットの整数に収める。
+    Number(i64),
+}
+
+/// 命令 1 つ（`ESC _ G キー=値,… ; データ ESC \`）を書く。
+///
+/// `control` は、キーの字（[`GeneralKey`] など）と値で、渡した順に書く。`data` は base64 にして書く。空なら、区切りごと
+/// 書かない。大きいデータは、`m`（[`More`]）を使って呼ぶ側が分ける。
+pub fn write_command(
+    out: &mut impl Extend<u8>,
+    control: impl IntoIterator<Item = (u8, ControlValue)>,
+    data: &[u8],
+) {
+    write_graphics(out, control, |out| {
+        if !data.is_empty() {
+            out.extend([CONTROL_DATA_END]);
+            write_base64(out, data);
+        }
+    });
+}
+
+/// 制御データと、`payload` が書くもの（区切りを含む）を APC で囲む。
+fn write_graphics<O: Extend<u8>>(
+    out: &mut O,
+    control: impl IntoIterator<Item = (u8, ControlValue)>,
+    payload: impl FnOnce(&mut O),
+) {
+    C1::Apc.write(out);
+    out.extend([APC_IDENTIFIER]);
+    for (i, (key, value)) in control.into_iter().enumerate() {
+        if i > 0 {
+            out.extend([KEY_SEPARATOR]);
+        }
+        out.extend([key, KEY_VALUE_SEPARATOR]);
+        match value {
+            ControlValue::Letter(letter) => out.extend([letter]),
+            ControlValue::Number(number) => {
+                if number < 0 {
+                    out.extend(*b"-");
+                }
+                write_decimal(out, number.unsigned_abs());
+            }
+        }
+    }
+    payload(out);
+    C1::St.write(out);
+}
+
 /// 命令への返事（`ESC _ G i=…,I=…,p=… ; 本文 ESC \`）。
 ///
 /// 機能の問い合わせ（`a=q` に `e` を付けたもの）への返事に並べるキーは持たない。
@@ -316,32 +371,26 @@ pub struct Failure<'a> {
 
 impl WriteSequence for Reply<'_> {
     fn write(&self, out: &mut impl Extend<u8>) {
-        out.extend([u8::from(C0::Esc), C1::Apc.esc_final(), APC_IDENTIFIER]);
         let keys = [
             (ImageKey::ImageId, self.image_id),
             (ImageKey::ImageNumber, self.image_number),
             (ImageKey::PlacementId, self.placement_id),
         ];
-        let written = keys
-            .into_iter()
-            .filter_map(|(key, value)| Some((key, value?)));
-        for (i, (key, value)) in written.enumerate() {
-            if i > 0 {
-                out.extend([KEY_SEPARATOR]);
+        let control = keys.into_iter().filter_map(|(key, value)| {
+            let value = ControlValue::Number(value?.get().into());
+            Some((key.into(), value))
+        });
+        write_graphics(out, control, |out| {
+            out.extend([CONTROL_DATA_END]);
+            match self.result {
+                Ok(()) => out.extend(OK.iter().copied()),
+                Err(Failure { code, message }) => {
+                    out.extend(code.bytes());
+                    out.extend([ERROR_SEPARATOR]);
+                    out.extend(message.bytes());
+                }
             }
-            out.extend([u8::from(key), KEY_VALUE_SEPARATOR]);
-            write_decimal(out, value.get().into());
-        }
-        out.extend([CONTROL_DATA_END]);
-        match self.result {
-            Ok(()) => out.extend(OK.iter().copied()),
-            Err(Failure { code, message }) => {
-                out.extend(code.bytes());
-                out.extend([ERROR_SEPARATOR]);
-                out.extend(message.bytes());
-            }
-        }
-        out.extend([u8::from(C0::Esc), C1::St.esc_final()]);
+        });
     }
 }
 
@@ -910,6 +959,23 @@ impl PlaceholderCell {
 mod tests {
     use super::*;
     use crate::test_support::{bytes_of, check_numbers};
+
+    #[test]
+    fn commands_are_written() {
+        let action = (GeneralKey::Action.into(), ControlValue::Letter(b'p'));
+        let z = (DisplayKey::ZIndex.into(), ControlValue::Number(-3));
+        for (control, data, expected) in [
+            (&[action, z][..], &b""[..], &b"\x1b_Ga=p,z=-3\x1b\\"[..]),
+            (&[action], b"a", b"\x1b_Ga=p;YQ==\x1b\\"),
+        ] {
+            assert_eq!(
+                crate::test_support::written(|out| {
+                    write_command(out, control.iter().copied(), data)
+                }),
+                expected
+            );
+        }
+    }
 
     /// 字の集合を作る関数。
     type Group = fn() -> [bool; 256];
