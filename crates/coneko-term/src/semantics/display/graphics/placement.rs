@@ -652,7 +652,8 @@ fn relatives_to_delete(
     if !virtual_parents(images, screen).is_empty() {
         // 仮の配置を引く表を作り、全部の行の placeholder の字を読む
         images.charge_names(images.virtuals().len());
-        images.charge(screen.cols().saturating_mul(lines));
+        // placeholder の字 1 つごとに表を引くので、セル 1 つを 1 と数える
+        images.charge_names(screen.cols().saturating_mul(lines));
     }
     let doomed = relative_positions(images, screen)
         .into_iter()
