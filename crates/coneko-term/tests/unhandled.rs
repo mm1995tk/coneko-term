@@ -133,7 +133,7 @@ fn a_budgeted_write_returns_at_each_request_so_answers_keep_their_order() {
 }
 
 #[test]
-fn drop_requests_get_eperm_and_dir_close_gets_nothing() {
+fn the_first_drop_request_gets_eperm_and_ends_the_drop() {
     let mut t = term();
     dropped(&mut t);
     // ディレクトリの handle 5 を開いておく（ホストが 1 つ目の頼みに答えた）。
@@ -169,9 +169,13 @@ fn drop_requests_get_eperm_and_dir_close_gets_nothing() {
             request(DropRequestKind::Data { index: 1 }),
         ]
     );
+    // 1 つ目を断るとドロップが終わるので、ほかの頼みには何も送らない。
+    assert_eq!(reply, "\x1b]72;t=R:Y=5:x=1;EPERM\x1b\\");
     assert_eq!(
-        reply,
-        "\x1b]72;t=R:Y=5:x=1;EPERM\x1b\\\x1b]72;t=R:x=1;EPERM\x1b\\"
+        t.take_events(),
+        vec![Event::Dnd(Box::new(DndEvent::DropFinished {
+            operation: None
+        }))]
     );
 }
 

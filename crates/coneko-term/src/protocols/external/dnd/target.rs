@@ -8,17 +8,20 @@
 //! 移動・離脱・ドロップ・データとエラーの答えを受け持つ。分けて送られるパケットの組み立てと、
 //! `t` ごとの振り分けは共通側（[`super::Dnd`]）がする。
 //!
-//! プログラムからのパケットは、返事とイベントを [`Output`] で返す。GUI からの答えは、PTY へ出すパケット
-//! （[`Outgoing`]）を返す（何もしないときは `None`）。イベントは出さない。どちらも、出口には書かない。
+//! プログラムからのパケットは、返事とイベントを [`Output`] で返す。GUI からの働きかけは、PTY へ出すパケット
+//! （[`Outgoing`]）を返す（何もしないときは `None`）。頼みへの答えは、ドロップが終わることがあるので、イベントも合わせて
+//! [`Answered`] で返す。どちらも、出口には書かない。
+//!
+//! ドロップの途中に `t=R` を送ったら、ドロップはそこで終わる（仕様）。
 
 use std::collections::HashSet;
 
 use super::packet::{self, Meta};
 use super::send;
 use super::{
-    clean_text, parse_machine_id, parse_mimes, valid_mime, DndError, DndEvent, DndLocation,
-    DndOperations, DropForm, DropRequest, DropRequestKind, EventType, Outgoing, Output,
-    RejectedRequest, RequestKeys, MAX_DESCRIPTION, MAX_MIMES,
+    clean_text, parse_machine_id, parse_mimes, valid_mime, Answered, DndError, DndEvent,
+    DndLocation, DndOperations, DropForm, DropRequest, DropRequestKind, EventType, Outgoing,
+    Output, RejectedRequest, RequestKeys, MAX_DESCRIPTION, MAX_MIMES,
 };
 use crate::terminal::drag_and_drop::DropAcceptance;
 
@@ -79,6 +82,16 @@ impl DropTarget {
             drop: self.drop,
             ..DropTarget::default()
         };
+    }
+
+    /// 頼みを断る。ドロップの途中なら、ドロップを終わらせて、それを知らせる。
+    fn refuse(&mut self, reply: Outgoing<'static>) -> Output {
+        let output = Output::reply(reply);
+        if self.phase != Phase::Dropped {
+            return output;
+        }
+        self.clear();
+        output.with_event(DndEvent::DropFinished { operation: None })
     }
 
     /// 途中を全部捨てる（リセット）。ドロップの途中なら取り消しを、受け付けていた（`acceptance`）ならそれを知らせる
@@ -258,12 +271,12 @@ impl DropTarget {
             Some(Ok(kind)) => kind,
             Some(Err(rejected)) => {
                 let error = self.reject(acceptance.accepting(), &rejected);
-                return Output::reply(drop_error(id, RequestKeys::Rejected(rejected), error, ""));
+                return self.refuse(drop_error(id, RequestKeys::Rejected(rejected), error, ""));
             }
         };
         let keys = RequestKeys::Request(kind);
         if let Err(e) = self.check_request(acceptance.accepting(), &kind) {
-            return Output::reply(drop_error(id, keys, e, ""));
+            return self.refuse(drop_error(id, keys, e, ""));
         }
         let req = DropRequest {
             drop: self.drop,
@@ -273,10 +286,7 @@ impl DropTarget {
             return Output::event(DndEvent::DropRequest(req));
         }
         if self.pending.len() >= MAX_PENDING {
-            // 頼みが多すぎる: 断ってドロップを終わらせる（仕様）。
-            let reply = drop_error(id, keys, DndError::Emfile, "");
-            self.clear();
-            return Output::reply(reply).with_event(DndEvent::DropFinished { operation: None });
+            return self.refuse(drop_error(id, keys, DndError::Emfile, ""));
         }
         self.pending.push((req, kind));
         Output::event(DndEvent::DropRequest(req))
@@ -368,16 +378,16 @@ impl DropTarget {
         Some(self.pending.remove(i).1)
     }
 
-    /// データの答え。いまのドロップで答えを待っている頼みでなければ出さない（`None`）。
+    /// データの答え。いまのドロップで答えを待っている頼みでなければ、何もしない。
     pub(crate) fn drop_data_reply<'a>(
         &mut self,
         acceptance: &DropAcceptance,
         req: &DropRequest,
         form: DropForm,
         data: &'a [u8],
-    ) -> Option<Outgoing<'a>> {
+    ) -> Answered<'a> {
         if !self.pending.iter().any(|(p, _)| p == req) {
-            return None;
+            return Answered::default();
         }
         if let DropForm::Directory(h) = form {
             if DropForm::is_reserved_handle(h) {
@@ -390,25 +400,32 @@ impl DropTarget {
             }
             self.handles.insert(h);
         }
-        let keys = self.take_pending(req)?;
-        Some(send::drop_data(keys, form, acceptance.id(), data))
+        self.take_pending(req)
+            .map(|keys| send::drop_data(keys, form, acceptance.id(), data))
+            .into()
     }
 
-    /// エラーの答え（`t=R`）。いまのドロップで答えを待っている頼みでなければ出さない（`None`。
-    /// ディレクトリを閉じる知らせも、答えを待たない）。
+    /// エラーの答え（`t=R`）。ドロップを終わらせる。いまのドロップで答えを待っている頼みでなければ、何もしない
+    /// （ディレクトリを閉じる知らせも、答えを待たない）。
     pub(crate) fn drop_error_reply(
         &mut self,
         acceptance: &DropAcceptance,
         req: &DropRequest,
         e: DndError,
         description: &str,
-    ) -> Option<Outgoing<'static>> {
-        let keys = self.take_pending(req)?;
-        Some(drop_error(
-            acceptance.id(),
-            RequestKeys::Request(keys),
-            e,
-            description,
-        ))
+    ) -> Answered<'static> {
+        let Some(keys) = self.take_pending(req) else {
+            return Answered::default();
+        };
+        self.clear();
+        Answered {
+            reply: Some(drop_error(
+                acceptance.id(),
+                RequestKeys::Request(keys),
+                e,
+                description,
+            )),
+            event: Some(DndEvent::DropFinished { operation: None }),
+        }
     }
 }

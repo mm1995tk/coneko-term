@@ -18,7 +18,8 @@
 //! - プログラムの答え（`t=m:o=O`）は [`DndEvent::DropResponse`]、データの頼み（`t=r`）は
 //!   [`DndEvent::DropRequest`]（番号は、GUI が `Terminal::drop_drop` に渡した一覧の中のもの）、終わり（`t=r:o=O`）は [`DndEvent::DropFinished`] になる。
 //!   データの頼みのうち、ドロップの前・範囲外・`text/uri-list` を先に頼んでいない・頼みが多すぎる、
-//!   はここですぐ `t=R` で断る。答えは `Terminal::drop_data_reply` と `Terminal::drop_error_reply`。
+//!   はここですぐ `t=R` で断る。ドロップの途中に `t=R` を送ったら、ドロップはそこで終わり、
+//!   [`DndEvent::DropFinished`]（取り消し）になる（仕様）。答えは `Terminal::drop_data_reply` と `Terminal::drop_error_reply`。
 //!
 //! # ドラッグを始める（Starting drags）
 //!
@@ -48,9 +49,8 @@
 //!
 //! どこも出口には書かず、起きたことを値で返す。PTY へ送るものは、書き方を持つ値（`Outgoing`）にする。
 //! PTY からの入力は `apply` が、返事（問い合わせの返事・断り）とイベントを `Output` で返し、入出力の係が返事を
-//! 返答の残り枠を通して出し、イベントを [`crate::Event::Dnd`] にする。呼ぶ側の公開のメソッドへの答えは、
-//! 両側のメソッドが `Outgoing` で返し（何もしないときは `None`）、入出力の係が枠を通さずに出す。答えでイベントは
-//! 出ない。リセット（`Dnd::reset`）は、知らせるイベントを返す。
+//! 返答の残り枠を通して出し、イベントを [`crate::Event::Dnd`] にする。呼ぶ側の働きかけは、
+//! `Dnd::answer` が `Answered` で返し、入出力の係がパケットを枠を通さずに出し、イベントを同じ列に入れる。リセット（`Dnd::reset`）は、知らせるイベントを返す。
 //!
 //! # 作り
 //!
@@ -452,7 +452,7 @@ pub enum DndEvent {
     /// `Terminal::drop_error_reply` で答える。
     DropRequest(DropRequest),
     /// プログラムがドロップを読み終えた（`t=r:o=O`）。GUI は OS にドロップの完了を伝える。
-    /// `operation` が `None` なら取り消し。頼みが多すぎてターミナルが終わらせたときも、これが出る。
+    /// `operation` が `None` なら取り消し。ターミナルか GUI が頼みをエラーで断って、ドロップが終わったときも、これが出る。
     DropFinished {
         /// 最後に行った操作。
         operation: Option<DndOperation>,
@@ -852,22 +852,33 @@ pub(crate) enum DragReport<'a> {
     EntryRequest(u32),
 }
 
+/// 呼ぶ側の働きかけを処理して起きたこと（[`Dnd::answer`]）。
+#[derive(Debug, Default)]
+pub(crate) struct Answered<'a> {
+    /// PTY へ送るパケット。送らないとき（受け付けていない・申し出ていないなど）は `None`。
+    pub(crate) reply: Option<Outgoing<'a>>,
+
+    /// 呼ぶ側へ知らせること（エラーの答えで、ドロップが終わった）。
+    pub(crate) event: Option<DndEvent>,
+}
+
+impl<'a> From<Option<Outgoing<'a>>> for Answered<'a> {
+    fn from(reply: Option<Outgoing<'a>>) -> Self {
+        Answered { reply, event: None }
+    }
+}
+
 impl Dnd {
     /// いまのドラッグの番号（[`DragOffer::drag`]）。ドラッグの途中でなければ `None`。
     pub(crate) fn current_drag(&self) -> Option<u32> {
         self.source.current()
     }
 
-    /// 呼ぶ側の働きかけを、ドロップを受ける側かドラッグを始める側に渡し、PTY へ送るパケットを返す。送らないとき
-    /// （受け付けていない・申し出ていないなど）は `None`。答えでイベントは出ない。
-    pub(crate) fn answer<'a>(
-        &mut self,
-        lasting: &DragAndDrop,
-        answer: Answer<'a>,
-    ) -> Option<Outgoing<'a>> {
+    /// 呼ぶ側の働きかけを、ドロップを受ける側かドラッグを始める側に渡し、起きたことを返す。
+    pub(crate) fn answer<'a>(&mut self, lasting: &DragAndDrop, answer: Answer<'a>) -> Answered<'a> {
         let (target, source) = (&mut self.target, &mut self.source);
         let (drops, drags) = (&lasting.drops, &lasting.drags);
-        match answer {
+        let reply = match answer {
             Answer::DropMove {
                 location,
                 mimes,
@@ -884,12 +895,12 @@ impl Dnd {
                 request,
                 form,
                 data,
-            } => target.drop_data_reply(drops, request, form, data),
+            } => return target.drop_data_reply(drops, request, form, data),
             Answer::DropError {
                 request,
                 error,
                 description,
-            } => target.drop_error_reply(drops, request, error, description),
+            } => return target.drop_error_reply(drops, request, error, description),
             Answer::DragGesture(location) => source.drag_gesture(drags, location),
             // 終わったドラッグの知らせは、次のドラッグに当てない
             Answer::Drag { drag, .. } if source.current() != Some(drag) => None,
@@ -905,7 +916,8 @@ impl Dnd {
                 DragReport::DataRequest(index) => source.drag_data_request(drags, index),
                 DragReport::EntryRequest(index) => source.drag_entry_request(drags, index),
             },
-        }
+        };
+        reply.into()
     }
 }
 

@@ -632,7 +632,8 @@ impl Terminal {
     /// [`DndEvent::DropRequest`] に、データで答える。`request` は、受け取ったものをそのまま渡す。
     /// 終わったドロップの頼みと、答え終わった頼みには、何も送らない。データは全部を一度に渡す
     /// （4096 バイトのパケットに分けて、終わりの空のパケットまで出す）。ディレクトリの handle に使えない値
-    /// （[`DropForm::is_reserved_handle`]）なら、`EIO` で答える。
+    /// （[`DropForm::is_reserved_handle`]）なら、`EIO` で答え、
+    /// ドロップは [`Terminal::drop_error_reply`] と同じように終わる。
     pub fn drop_data_reply(&mut self, request: &DropRequest, form: DropForm, data: &[u8]) {
         self.input(Input::Dnd(dnd::Answer::DropData {
             request,
@@ -642,7 +643,8 @@ impl Terminal {
     }
 
     /// [`DndEvent::DropRequest`] に、エラーで答える（`t=R`）。`request` は、受け取ったものをそのまま渡す。
-    /// `description` は省いてよい。
+    /// `description` は省いてよい。ドロップはここで終わり（仕様）、[`DndEvent::DropFinished`]（取り消し）がイベントの列に入る。
+    /// 答えを待っていたほかの頼みにも、もう答えられない。
     pub fn drop_error_reply(&mut self, request: &DropRequest, error: DndError, description: &str) {
         self.input(Input::Dnd(dnd::Answer::DropError {
             request,

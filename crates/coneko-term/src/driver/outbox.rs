@@ -197,7 +197,7 @@ pub(super) fn push_program_status(outbox: &mut Outbox, changes: Vec<ProgramStatu
 }
 
 /// drag and drop（OSC 72）の状態が返したイベントを、イベントの列へ入れる。PTY からの入力のあとと、リセットのあとに呼ぶ。
-pub(super) fn push_dnd_events(outbox: &mut Outbox, events: Vec<DndEvent>) {
+pub(super) fn push_dnd_events(outbox: &mut Outbox, events: impl IntoIterator<Item = DndEvent>) {
     for ev in events {
         outbox.push_event(Event::Dnd(Box::new(ev)));
     }

@@ -661,8 +661,9 @@ impl Terminal {
                 Outcome::Nothing
             }
             Input::Dnd(answer) => {
-                let packet = state.dnd.answer(&state.terminal.drag_and_drop, answer);
-                Outcome::Sent(send(&mut state.outbox, packet))
+                let answered = state.dnd.answer(&state.terminal.drag_and_drop, answer);
+                push_dnd_events(&mut state.outbox, answered.event);
+                Outcome::Sent(send(&mut state.outbox, answered.reply))
             }
             Input::FileTransfer(reply) => {
                 // セッションの段階と quiet に従って省くかは、機能の状態が決める
