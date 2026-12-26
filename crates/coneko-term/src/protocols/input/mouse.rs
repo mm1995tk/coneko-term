@@ -10,7 +10,7 @@
 //! どのイベントを報告するか、どの書き方を使うか、位置をセルとピクセルのどちらで書くか、どのボタンをどの番号で
 //! 送るかを決め（[`encode`]）、決まった報告 1 つをバイト列に書く（ボタンの番号・修飾キーと動きのビット・書き方。
 //! xterm の ctlseqs の「Mouse Tracking」と、kitty の窓から出た報告）。値の定義は `terminal-specs` の
-//! `xterm::MouseButton`・`xterm::Report`・`kitty::MOUSE_LEAVE` を使う。
+//! `xterm::MouseReport`・`xterm::Report`・`kitty::MOUSE_LEAVE` を使う。
 //!
 //! 端末に渡すときの決め方もここに置く。同じ位置の動きを続けて送らないこと（`Reporter`）、窓から出たことを報告する
 //! モード、ホイールをマウスの報告にするか矢印キーにするか（`wheel_action`）と、ホイールを何回分か送るときに送るもの
@@ -32,7 +32,8 @@ use terminal_specs::spec::kitty::MOUSE_LEAVE;
 // 報告の Cb のボタンの番号。
 use terminal_specs::spec::xterm::MouseButton as Button;
 use terminal_specs::spec::xterm::{
-    Report as Key, MOUSE_CONTROL, MOUSE_META, MOUSE_MOTION, MOUSE_OFFSET, MOUSE_SHIFT,
+    MouseAction as Action, MouseModifiers as Modifiers, MouseReport, Report as Key, MOUSE_MOTION,
+    MOUSE_OFFSET,
 };
 
 /// マウスのボタン。ホイールもボタンの一種として扱う（xterm.js と同じ）。
@@ -216,17 +217,25 @@ fn encoded(
     } else {
         (e.col as u64 + 1, e.row as u64 + 1)
     };
-    let report = Report {
-        button: e.button.code(),
-        action: match e.action {
+    let action = if e.button.is_wheel() {
+        // ホイールは、離しても動かしても、押したときと同じ報告にする
+        Action::Press
+    } else {
+        match e.action {
             MouseAction::Press => Action::Press,
             MouseAction::Release => Action::Release,
             MouseAction::Move => Action::Motion,
-        },
-        modifiers: Modifiers {
-            shift: e.shift,
-            meta: e.alt,
-            control: e.ctrl,
+        }
+    };
+    let report = Report {
+        event: MouseReport {
+            button: e.button.code(),
+            action,
+            modifiers: Modifiers {
+                shift: e.shift,
+                meta: e.alt,
+                control: e.ctrl,
+            },
         },
         x,
         y,
@@ -243,71 +252,17 @@ enum Format {
     Sgr,
 }
 
-/// 起きたこと。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Action {
-    /// 押した（ホイールを回した）。
-    Press,
-    /// 離した。
-    Release,
-    /// 動かした。
-    Motion,
-}
-
-/// 押している修飾キー。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Modifiers {
-    /// shift。
-    pub shift: bool,
-    /// meta（Alt・Option）。
-    pub meta: bool,
-    /// control。
-    pub control: bool,
-}
-
 /// 報告 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Report {
-    /// ボタン。
-    pub button: Button,
-    /// 起きたこと。
-    pub action: Action,
-    /// 修飾キー。
-    pub modifiers: Modifiers,
+    /// ボタン・出来事・修飾キー。
+    pub event: MouseReport,
+
     /// 報告に書く横の位置（1 から数えたセル、またはピクセル）。
     pub x: u64,
+
     /// 報告に書く縦の位置（1 から数えたセル、またはピクセル）。
     pub y: u64,
-}
-
-/// ホイール（ボタン 4〜7）。離したことと動きを報告しない。
-fn is_wheel(button: Button) -> bool {
-    matches!(
-        button,
-        Button::Button4 | Button::Button5 | Button::Button6 | Button::Button7
-    )
-}
-
-impl Report {
-    /// Cb（SGR では Pb）。
-    fn code(&self, format: Format) -> u32 {
-        let m = self.modifiers;
-        let mut code = (u32::from(m.shift) * MOUSE_SHIFT)
-            | (u32::from(m.meta) * MOUSE_META)
-            | (u32::from(m.control) * MOUSE_CONTROL)
-            | u32::from(self.button);
-        // ホイールは、起きたことを見ない
-        if !is_wheel(self.button) {
-            match (self.action, format) {
-                (Action::Motion, _) => code |= MOUSE_MOTION,
-                // 既定の書き方では、離したときはどのボタンかを伝えない。下位の 2 ビットを 3 にする
-                // （ボタン 8〜11 の 128 は残す）
-                (Action::Release, Format::Normal) => code |= u32::from(Button::Release),
-                _ => {}
-            }
-        }
-        code
-    }
 }
 
 /// PTY へ送るマウスの報告 1 つ。書き方と値まで決めたもので、[`Encoded::write`] で書く（書くときに失敗しない）。
@@ -340,15 +295,15 @@ pub(crate) enum Encoded {
 }
 
 impl Encoded {
-    /// 報告 1 つを書き方 `format` で表す。既定の書き方で 1 バイトに収まらない値（足して 255 を超える）は `None`。
+    /// 報告 1 つを書き方 `format` で表す。報告しない出来事と、既定の書き方で 1 バイトに収まらない値（足して 255 を
+    /// 超える）は `None`。
     fn report(format: Format, report: &Report) -> Option<Encoded> {
-        let code = report.code(format);
         match format {
             Format::Sgr => {
-                let key = if report.action == Action::Release && !is_wheel(report.button) {
-                    Key::SgrMouseRelease
-                } else {
-                    Key::SgrMousePress
+                let code = report.event.code(MouseEncoding::Sgr)?;
+                let key = match report.event.action {
+                    Action::Release => Key::SgrMouseRelease,
+                    Action::Press | Action::Motion => Key::SgrMousePress,
                 };
                 Some(Encoded::Sgr {
                     key,
@@ -358,6 +313,7 @@ impl Encoded {
                 })
             }
             Format::Normal => {
+                let code = report.event.code(MouseEncoding::Default)?;
                 let byte = |v: u64| {
                     v.checked_add(u64::from(MOUSE_OFFSET))
                         .and_then(|v| u8::try_from(v).ok())
@@ -820,9 +776,11 @@ mod tests {
     fn mouse_reports() {
         use super::{Action, Button, Format, Modifiers, Report};
         let r = |button, action, x, y| Report {
-            button,
-            action,
-            modifiers: Modifiers::default(),
+            event: MouseReport {
+                button,
+                action,
+                modifiers: Modifiers::default(),
+            },
             x,
             y,
         };
@@ -835,7 +793,7 @@ mod tests {
             out
         };
         use Action::*;
-        use Button::{Button1, Button2, Button3, Button4, Button5, Button7, Button8, Button9};
+        use Button::{Button1, Button2, Button3, Button8, Button9};
         use Format::*;
         // 既定の書き方
         assert_eq!(write(Normal, r(Button1, Press, 1, 1)), b"\x1b[M !!");
@@ -849,7 +807,6 @@ mod tests {
             write(Normal, r(Button::Release, Motion, 4, 2)),
             b"\x1b[MC$\""
         );
-        assert_eq!(write(Normal, r(Button5, Release, 1, 1)), b"\x1b[Ma!!");
         // 1 バイトに収まる最後の位置は 223。あふれる値も書かない
         assert_eq!(
             write(Normal, r(Button1, Press, 223, 223)),
@@ -868,23 +825,20 @@ mod tests {
             write(Sgr, r(Button::Release, Motion, 4, 2)),
             b"\x1b[<35;4;2M"
         );
-        // ホイールは、起きたことを見ない
-        assert_eq!(write(Sgr, r(Button4, Release, 1, 1)), b"\x1b[<64;1;1M");
-        assert_eq!(write(Sgr, r(Button7, Motion, 1, 1)), b"\x1b[<67;1;1M");
         assert_eq!(
             write(Sgr, r(Button1, Press, 0, u64::MAX)),
             b"\x1b[<0;0;18446744073709551615M"
         );
         // 修飾キー
         let mut m = r(Button8, Motion, 3, 2);
-        m.modifiers = Modifiers {
+        m.event.modifiers = Modifiers {
             shift: true,
             meta: true,
             control: true,
         };
         assert_eq!(write(Sgr, m), b"\x1b[<188;3;2M");
         assert_eq!(write(Normal, m), b"\x1b[M\xdc#\"");
-        m.modifiers = Modifiers {
+        m.event.modifiers = Modifiers {
             shift: false,
             meta: true,
             control: false,

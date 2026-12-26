@@ -369,6 +369,23 @@ number_enum! {
     }
 }
 
+impl MouseButton {
+    /// ホイール（ボタン 4〜7）か。
+    pub const fn is_wheel(self) -> bool {
+        match self {
+            Self::Button4 | Self::Button5 | Self::Button6 | Self::Button7 => true,
+            Self::Button1
+            | Self::Button2
+            | Self::Button3
+            | Self::Release
+            | Self::Button8
+            | Self::Button9
+            | Self::Button10
+            | Self::Button11 => false,
+        }
+    }
+}
+
 /// Cb の修飾キーのビット shift。
 pub const MOUSE_SHIFT: u32 = 4;
 /// Cb の修飾キーのビット meta。
@@ -421,6 +438,78 @@ pub enum MouseEncoding {
 
     /// 1016。ピクセル単位の SGR。
     SgrPixels,
+}
+
+/// マウスの報告が表す出来事。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseAction {
+    /// 押した（ホイールを回した）。
+    Press,
+
+    /// 離した。
+    Release,
+
+    /// 動かした。ボタンを押していない動きは、ボタンを [`MouseButton::Release`] にする。
+    Motion,
+}
+
+/// マウスの報告に書く修飾キー。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MouseModifiers {
+    /// shift。
+    pub shift: bool,
+
+    /// meta。
+    pub meta: bool,
+
+    /// control。
+    pub control: bool,
+}
+
+/// マウスの報告のうち、Cb の 1 つの数にまとめて書くもの。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MouseReport {
+    /// ボタン。
+    pub button: MouseButton,
+
+    /// 出来事。
+    pub action: MouseAction,
+
+    /// 修飾キー。
+    pub modifiers: MouseModifiers,
+}
+
+impl MouseReport {
+    /// Cb の値。既定の書き方で足す [`MOUSE_OFFSET`] は含まない。
+    ///
+    /// ホイール（ボタン 4〜7）を離したことは報告しないので、`None`。
+    pub fn code(self, encoding: MouseEncoding) -> Option<u32> {
+        let action = match self.action {
+            MouseAction::Press => 0,
+            MouseAction::Motion => MOUSE_MOTION,
+            MouseAction::Release if self.button.is_wheel() => return None,
+            MouseAction::Release => match encoding {
+                // どのボタンを離したかを伝えない。下位 2 ビットだけを替え、ボタン 8〜11 の 128 は残す
+                MouseEncoding::Default | MouseEncoding::Utf8 | MouseEncoding::Urxvt => {
+                    u32::from(MouseButton::Release)
+                }
+                // 離したことは終端の字で伝えるので、ボタンを残す
+                MouseEncoding::Sgr | MouseEncoding::SgrPixels => 0,
+            },
+        };
+        let MouseModifiers {
+            shift,
+            meta,
+            control,
+        } = self.modifiers;
+        Some(
+            u32::from(self.button)
+                | action
+                | (u32::from(shift) * MOUSE_SHIFT)
+                | (u32::from(meta) * MOUSE_META)
+                | (u32::from(control) * MOUSE_CONTROL),
+        )
+    }
 }
 
 byte_enum! {
@@ -814,5 +903,45 @@ mod tests {
         assert_eq!((data.pc, data.pd), (&b""[..], SelectionData::Data(b"a;?")));
         assert_eq!(parse(b"c;").unwrap().pd, SelectionData::Data(b""));
         assert_eq!(parse(b"c"), None);
+    }
+
+    #[test]
+    fn mouse_report_code() {
+        use MouseAction::{Motion, Press, Release};
+        use MouseEncoding::{Default, Sgr, SgrPixels, Urxvt, Utf8};
+        let code = |button, action, encoding| {
+            MouseReport {
+                button,
+                action,
+                modifiers: MouseModifiers::default(),
+            }
+            .code(encoding)
+        };
+        for encoding in [Default, Utf8, Urxvt] {
+            assert_eq!(code(MouseButton::Button2, Release, encoding), Some(3));
+            assert_eq!(code(MouseButton::Button9, Release, encoding), Some(128 + 3));
+        }
+        for encoding in [Sgr, SgrPixels] {
+            assert_eq!(code(MouseButton::Button2, Release, encoding), Some(1));
+            assert_eq!(code(MouseButton::Button9, Release, encoding), Some(129));
+        }
+        for encoding in [Default, Utf8, Sgr, Urxvt, SgrPixels] {
+            // ctlseqs の例。ボタン 3 を押したままの動き
+            assert_eq!(code(MouseButton::Button3, Motion, encoding), Some(2 + 32));
+            assert_eq!(code(MouseButton::Release, Motion, encoding), Some(3 + 32));
+            assert_eq!(code(MouseButton::Button7, Press, encoding), Some(67));
+            assert_eq!(code(MouseButton::Button7, Release, encoding), None);
+        }
+
+        let report = MouseReport {
+            button: MouseButton::Button8,
+            action: Motion,
+            modifiers: MouseModifiers {
+                shift: true,
+                meta: true,
+                control: true,
+            },
+        };
+        assert_eq!(report.code(Sgr), Some(128 + 32 + 16 + 8 + 4));
     }
 }
