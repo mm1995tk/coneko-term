@@ -27,8 +27,8 @@ use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::single_intermediate;
 use terminal_specs::spec::ecma48::CsiKey;
 use terminal_specs::spec::kitty::multi_cursor::{
-    write_cursors_report, Colour, ColourSpace, ColoursReport, CoordinateType, PlacedCursor, Shape,
-    SupportReport,
+    write_cursors_report, Colour, ColourSpace, ColoursReport, CoordinateType, PlacedCursors,
+    Placement, Shape, SupportReport,
 };
 use terminal_specs::spec::kitty::ControlSequence;
 use terminal_specs::WriteSequence;
@@ -275,10 +275,12 @@ impl WriteSequence for Reply<'_> {
         match *self {
             Reply::Support => SupportReport(&SUPPORTED).write(out),
             Reply::Cursors(cursors) => {
-                let cursors = cursors.iter().map(|(x, y, shape)| PlacedCursor {
+                let cursors = cursors.iter().map(|(x, y, shape)| PlacedCursors {
                     shape: shape.into(),
-                    row: y as u64 + 1,
-                    column: x as u64 + 1,
+                    placement: Placement::Point {
+                        row: y as u64 + 1,
+                        column: x as u64 + 1,
+                    },
                 });
                 write_cursors_report(out, cursors)
             }

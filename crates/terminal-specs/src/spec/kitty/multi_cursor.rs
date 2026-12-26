@@ -111,17 +111,45 @@ pub enum Colour {
     Indexed(u8),
 }
 
-/// 置いてあるカーソル 1 つ。
+/// 追加のカーソルを置いてある所。行と列は 1 始まり。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PlacedCursor {
+pub enum Placement {
+    /// 主のカーソルの位置。
+    MainCursor,
+
+    /// セル 1 つ。
+    Point {
+        /// 行。
+        row: u64,
+
+        /// 列。
+        column: u64,
+    },
+
+    /// 四角の中のすべてのセル。端を含む。
+    Rectangle {
+        /// 上の行。
+        top: u64,
+
+        /// 左の列。
+        left: u64,
+
+        /// 下の行。
+        bottom: u64,
+
+        /// 右の列。
+        right: u64,
+    },
+}
+
+/// 置いてあるカーソル。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlacedCursors {
     /// 形。
     pub shape: Shape,
 
-    /// 行。1 始まり。
-    pub row: u64,
-
-    /// 列。1 始まり。
-    pub column: u64,
+    /// 置いてある所。
+    pub placement: Placement,
 }
 
 /// 対応の問い合わせへの返答（`CSI > Ps ; … SP q`）。値は、端末が対応する操作。
@@ -155,19 +183,35 @@ impl WriteSequence for ColoursReport {
     }
 }
 
-/// 置いたカーソルの問い合わせへの返答（`CSI > 100 ; 形:2:y:x ; … SP q`）を書く。
+/// 置いたカーソルの問い合わせへの返答（`CSI > 100 ; 形:座標の種類:座標 ; … SP q`）を書く。
 pub fn write_cursors_report(
     out: &mut impl Extend<u8>,
-    cursors: impl IntoIterator<Item = PlacedCursor>,
+    cursors: impl IntoIterator<Item = PlacedCursors>,
 ) {
-    let cursors = cursors.into_iter().map(|cursor| {
-        field([
-            number(Command::from(cursor.shape)),
-            number(CoordinateType::Points),
-            cursor.row,
-            cursor.column,
-        ])
-    });
+    let cursors = cursors
+        .into_iter()
+        .map(|PlacedCursors { shape, placement }| {
+            let shape = number(Command::from(shape));
+            match placement {
+                Placement::MainCursor => field([shape, number(CoordinateType::MainCursor)]),
+                Placement::Point { row, column } => {
+                    field([shape, number(CoordinateType::Points), row, column])
+                }
+                Placement::Rectangle {
+                    top,
+                    left,
+                    bottom,
+                    right,
+                } => field([
+                    shape,
+                    number(CoordinateType::Rectangles),
+                    top,
+                    left,
+                    bottom,
+                    right,
+                ]),
+            }
+        });
     let head = field([number(Command::QueryCursors)]);
     write_fields(out, core::iter::once(head).chain(cursors));
 }
@@ -176,9 +220,9 @@ fn write_fields(out: &mut impl Extend<u8>, fields: impl IntoIterator<Item = Fiel
     write_csi_groups(out, ControlSequence::MultipleCursors.key(), fields);
 }
 
-/// 返答の欄 1 つ。`:` で区切る値を 5 つまで持つ。
+/// 返答の欄 1 つ。`:` で区切る値を 6 つまで持つ。
 struct Field {
-    values: [u64; 5],
+    values: [u64; 6],
     len: usize,
 }
 
@@ -189,7 +233,7 @@ impl AsRef<[u64]> for Field {
 }
 
 fn field<const N: usize>(values: [u64; N]) -> Field {
-    let mut slots = [0; 5];
+    let mut slots = [0; 6];
     for (slot, value) in slots.iter_mut().zip(values) {
         *slot = value;
     }
@@ -238,13 +282,24 @@ mod tests {
             b"\x1b[>1;101 q"
         );
 
-        let cursor = |shape, row, column| PlacedCursor { shape, row, column };
+        let cursors = |shape, placement| PlacedCursors { shape, placement };
+        let point = Placement::Point { row: 1, column: 2 };
+        let rectangle = Placement::Rectangle {
+            top: 3,
+            left: 4,
+            bottom: 5,
+            right: 6,
+        };
         assert_eq!(
             written(|out| write_cursors_report(
                 out,
-                [cursor(Shape::Beam, 1, 2), cursor(Shape::FollowMain, 3, 4)]
+                [
+                    cursors(Shape::Beam, point),
+                    cursors(Shape::FollowMain, rectangle),
+                    cursors(Shape::Block, Placement::MainCursor),
+                ]
             )),
-            b"\x1b[>100;2:2:1:2;29:2:3:4 q"
+            b"\x1b[>100;2:2:1:2;29:4:3:4:5:6;1:0 q"
         );
         assert_eq!(written(|out| write_cursors_report(out, [])), b"\x1b[>100 q");
 
