@@ -2,7 +2,7 @@
 
 [README](../README.ja.md) · [English](migration.md)
 
-v0.3 から上げるときは、このページの終わりのほうの [v0.3 から v0.4 への移行](#v03-から-v04-への移行) を、v0.4 から上げるときは [v0.4 から v0.5 への移行](#v04-から-v05-への移行) を、v0.5 から上げるときは [v0.5 から v0.6 への移行](#v05-から-v06-への移行) を、v0.6 から上げるときは最後の [v0.6 から v0.7 への移行](#v06-から-v07-への移行) を見てください。
+v0.3 から上げるときは、このページの終わりのほうの [v0.3 から v0.4 への移行](#v03-から-v04-への移行) を、v0.4 から上げるときは [v0.4 から v0.5 への移行](#v04-から-v05-への移行) を、v0.5 から上げるときは [v0.5 から v0.6 への移行](#v05-から-v06-への移行) を、v0.6 から上げるときは [v0.6 から v0.7 への移行](#v06-から-v07-への移行) を、v0.7 から上げるときは最後の [v0.7 から v0.8 への移行](#v07-から-v08-への移行) を見てください。
 
 v0.2.5 から上げるときは、このページを最後まで順に読んでください。「v0.3 から v0.4 への移行」より前の節の「今」は v0.3 を指し、そこにある npm の例の `new Terminal()` は、v0.5 で `createTerminal()` に変わりました。
 
@@ -363,3 +363,69 @@ v0.7 は、不具合を直しただけです。型が変わるのは、OSC 72 �
 - ピクセル単位のマウスの報告（1016）は、列と行と同じく、右と下も画面の最後のピクセルに寄せます。`term.handleMouse()`・`term.handleWheel()` に渡した `x`・`y` も、`term.open()` をしていれば同じです。
 - OSC 66 の長い字がある行でも、画面が途中まで描かれたままになりません。
 - npm の `scrollback` に `Infinity` や大きな数を渡すと、メモリの許すかぎり残します。負の数や `NaN` は、既定の 1000 行にします（`scrollbarWidth` と同じ）。前は、どれもスクロールバックが 0 行になりました。0 行にするには、`0` を渡してください。Rust でも、`Screen::with_scrollback()` に `usize::MAX` を渡せます。
+
+## v0.7 から v0.8 への移行
+
+v0.8 は、プログラムとやり取りするバイト列を、仕様と kitty の動きに合わせました。規格の値の crate は、名前を `terminal-control-functions` から `terminal-specs` に変えました。直すことがあるのは、次のどれかに当たるときだけです。
+
+### キー
+
+- **Ctrl+Shift+C でコピー、Ctrl+Shift+V で貼り付けなど、Ctrl+Shift+英字や Super+字のキーをアプリで使っている**（npm）: `attachCustomKeyEventHandler` で先に処理し、`false` を返してください。これらのキーは、プログラムが kitty keyboard protocol を有効にしていなくても `CSI u` の形で送り、ブラウザーの既定の動きを止めます。前は、何も送りませんでした。Rust のアプリも、自分で使うキーは `encode_key`・`report_key` を呼ぶ前に処理してください。
+- **Menu キーで右クリックのメニューを開いている**（npm）: `attachCustomKeyEventHandler` で `ContextMenu` のキーに `false` を返してください。Menu キーは `CSI 29~` で送ります。前は、何も送りませんでした。
+- **修飾キー付きのキーのバイト列を、自分で読んでいる・テストで比べている**: 次のように変わりました。
+
+| キー（kitty keyboard protocol のフラグが無いとき） | v0.7 | v0.8 |
+| --- | --- | --- |
+| 修飾キー付きの F3（Shift+F3） | `CSI 1;2R` | `CSI 13;2~` |
+| Alt か Super だけを付けた Page Up・Page Down・Insert（Alt+Page Up） | `CSI 5~` | `CSI 5;3~` |
+| Alt+Tab・Alt+Shift+Tab | `\t`・`CSI Z` | `ESC \t`・`ESC CSI Z` |
+| Num Lock が切れているときのテンキーの 5 | 送らない | `CSI E`（DECCKM では `SS3 E`） |
+| Ctrl・Alt などを付けたテンキーの数字と記号 | 送らない | 本体側の同じ字のキーと同じ |
+| Hyper・Meta を付けた矢印・Home・F1 など | Hyper・Meta を落とす | 修飾キーの値に 16・32 を足す |
+| ドイツ語配列の Alt+ü | `ESC ü` | `ESC [`（US 配列で同じ位置の字） |
+| フランス語配列の Alt+& | `ESC 1` | `ESC &` |
+
+- **`KeyEvent` を自分で組み立てている**: Caps Lock・Num Lock を押した状態なら、`modifiers` に入れてください。kitty keyboard protocol のフラグ 8 ならどのキーでも、フラグ 1 なら字を作らないキーでだけ報告します（Num Lock が入っているときの ↑ は、フラグ 1 で `CSI 1;129A`）。npm の `keyEventFromDom()` は、自分で読みます。
+- **npm の型 `Key` を、全部の `type` を並べて `switch` している**: 足した `media`（再生・音量など 13 個のメディアキー）の分を足してください。Rust では `Key::Media(MediaKey)` です。フラグ 1 か 8 のときだけ送ります。
+
+kitty とわざと違えているキーは、[プロトコルの対応状況と制限](protocol-support.ja.md#kitty-と違うまま残しているキー)にあります。
+
+### 画像
+
+- **画像を自分で描いている**（Rust）: 配置の列は、`placed.placement.col` ではなく、`PlacedImage` に足した `placed.col` を読んでください。ほかの配置を基準に置いた画像では `placement.col` はいつも 0 で、`placed.col` は画面の左の外（負の数）にもなります。
+- **アニメーションのコマを自分で作っている**: `FrameOp` に `Delete { target }` を足しました。`target` のコマを消し、後ろのコマの番号を 1 つずつ減らしてください。WASM の `frame_op()` を直に読んでいるなら、`[2, コマの番号]` です。
+
+### 通知・クリップボード・ファイル転送・ドロップ
+
+- **OSC 72 のドロップの頼みに、エラーで答えている**（Rust の `drop_error_reply()`、npm の `replyDropError()`）: ドロップは、そこで終わります。`DropFinished`（`operation` は `None`、npm では `null`）が来たら、OS に取り消しを伝えてください。答えを待っていたほかの頼みには、もう答えられません。
+- **OSC 72 のドラッグのディレクトリを扱っている**（Rust）: プログラムが決めるディレクトリの番号は負にもなるので、`DragEntryForm::Directory` と `DragEntryKey::parent` を `i64` にしました。`from_code` の引数も `i64` です。`DragEntryForm::from_code` は、`Option` ではなく値を返します。npm の型は変わりません。
+- **OSC 5522 の読み取りに答えている**: 種類の一覧が空の頼みも届きます（Rust は `ClipboardReadRequest::Mimes` の空の一覧、npm は空の `mimes`）。答えないと、頼みが残り続けます。
+- **OSC 5113 のファイル転送に答えている**: `id` か `file_id` が空か、使えない字を含むときは、何も送りません。イベントで受け取った値をそのまま渡していれば、直すところはありません。
+- **OSC 99 の通知を出している**: 題名の無い通知は、本文を題名に入れて渡します。題名が空のときに代わりの題名を付ける処理は、要らなくなりました。
+
+### crate `terminal-control-functions`（今は `terminal-specs`）
+
+`Cargo.toml` の名前を `terminal-specs` に、`use terminal_control_functions::…` を `use terminal_specs::spec::…` に直してください。古い名前の crate は、もう新しい版を出しません。
+
+| v0.7（`terminal_control_functions::`） | v0.8（`terminal_specs::`） |
+| --- | --- |
+| `ecma48`・`dec`・`xterm`・`kitty` など | `spec::ecma48`・`spec::dec`・`spec::xterm`・`spec::kitty` など |
+| `charset::Charset94` | ASCII とイギリスの版は `registry` と `spec::iso646`、DEC の線画は `spec::dec::SPECIAL_GRAPHICS` |
+| `ecma35::GraphicSet::designator_94`・`from_designator_94` | `spec::ecma35::Designator94` |
+| `kitty::keyboard::FunctionalKey::KeypadBegin` | `spec::kitty::keyboard::LegacyFinalKey::KeypadBegin` |
+
+`xterm::CursorKey`・`xterm::TildeKey`・`xterm::Report`・`kitty::keyboard::FunctionalKey` に variant を足したので、全部を並べて `match` しているなら、その腕を足してください。
+
+### 動きの変わるもの
+
+次のものは、プログラムから見た動きを仕様と kitty に合わせた変更です。アプリのコードを直す必要はありません。
+
+- 画像を、ほかの配置を基準に置けます（`P=`・`Q=`・`H=`・`V=`）。ID の範囲で画像を消すこと（`d=r`・`d=R`）、アニメーションのコマを消すこと（`d=f`・`d=F`）、機能の問い合わせ（`a=q` の `e=`）にも対応しました。
+- 数として読めない ID や、削除（`a=d`）の数として読めない値は、`EINVAL` で断ります。前は、書いていないのと同じに扱い、違う画像を消すことがありました。幅か高さが 0 の PNG も断ります。
+- 色の名前は、X11 の 753 個を全部読みます。`oklch()`・`lab()` と、前後の空白、`#` からの注釈も読みます。
+- `:` で区切った値は、数だけを取る CSI では `;` で区切った値と同じに数えます。`4:n` の下線の種類は、5 を超えたら破線にします。
+- OSC の番号は、先頭に 0 が付いていても読みます（`OSC 02 ; 題名` は `OSC 2` と同じ）。
+- OSC 66 の範囲の外の値は、範囲に収めます。前は、字ごと捨てていました。
+- OSC 5522・5113・72・99 の値は、kitty と同じ範囲で受けます（知らないクリップボードの場所は主のクリップボード、`id` の使えない字は取り除く、など）。
+- OSC 72 のドラッグで、申し出た種類の数の外の番号が来たら、ドラッグを終わらせて `DragCanceled` を出します。ドロップの前のデータの頼みは `EPERM`、知らないディレクトリの番号は `EINVAL` で断ります。
+- プログラムの状態の報告（OSC 7501）に UTF-8 でない項目があっても、捨てるのはその項目だけです。

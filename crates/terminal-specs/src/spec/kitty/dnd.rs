@@ -1,13 +1,13 @@
 //! kitty のドラッグとドロップ（kitty の文書「Drag and drop protocol」、
-//! <https://sw.kovidgoyal.net/kitty/dnd-protocol/>）の値。
+//! <https://sw.kovidgoyal.net/kitty/dnd-protocol/>）の値と、パケットの読み書き。
 //!
 //! 列は `OSC 72 ; メタデータ ; ペイロード ST`（[`super::OperatingSystemCommand::DragAndDrop`]）。メタデータは
 //! `キー=値` を `:` で区切った並び。数は 10 進の 32 ビットの整数。バイナリのデータは base64（詰め物は省いて
 //! よい）、MIME の種類の並びは空白で区切る。
 //!
 //! 同じキーが出来事（`t`）ごとに違う意味を持つ（`o` は操作・申し出る操作・不透明度、`x`・`y`・`X`・`Y` は
-//! 位置・番号・大きさなど）。どれをどう読むかは端末の側が決め、ここではキーの字と、仕様が数や語を決めた値を持つ。
-//! 集合で決まる値は型（[`OfferEvent`] など）、1 つだけの値は定数（[`START_DRAG_X`]・[`CANCEL_DRAG_Y`] など）にする。
+//! 位置・番号・大きさなど）。集合で決まる値は型（[`OfferEvent`] など）、1 つだけの値は
+//! 定数（[`START_DRAG_X`]・[`CANCEL_DRAG_Y`] など）にする。
 //!
 //! 誤りは `名前:説明` の形（区切りは [`ERROR_SEPARATOR`]）。名前のうち POSIX の名前（`EPERM`・`EINVAL` など）は、
 //! 仕様が例として挙げるだけなので持たない。この仕様が決めた [`ERROR_UNKNOWN`] だけを持つ。

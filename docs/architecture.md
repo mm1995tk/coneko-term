@@ -13,7 +13,7 @@ Follow a single write, `term.write("A\x1b[2CB")`. On a blank line, it draws `A`,
 | 5. [Execution](../crates/coneko-term/src/driver/dispatch.rs) | `dispatch.rs` passes each command to its feature, which updates its own state (here the screen and cursor) and returns its output, a value that says what happened, such as a typed reply that writes itself or something to tell the host. The terminal writes the reply to the outlet for the PTY or turns the output into an `Event`. A cursor movement changes where the next character lands. |
 | 6. [Canvas](../src/renderer.ts) | The browser draws changed rows using system fonts. |
 
-The dependency order is `coneko-term-wasm → coneko-term → terminal-specs`. The leaf crate supplies protocol constants and types. It never sees terminal state. The Rust core has no browser dependency, so a native renderer such as one built on wgpu could use it, too.
+The dependency order is `coneko-term-wasm → coneko-term → terminal-specs`. The leaf crate supplies the constants and types of the standards, reads and writes the forms they define, and does the computations whose answer they decide (standards in `spec`, the registry of character sets in `registry`). It never sees terminal state. What a standard leaves to the terminal, and the looser values that kitty accepts, are decided by `semantics` in the core; when a computation of a standard needs such a choice, the core passes a value or a function. The Rust core has no browser dependency, so a native renderer such as one built on wgpu could use it, too.
 
 ## Inside the core
 

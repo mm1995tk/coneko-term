@@ -1,7 +1,8 @@
 # terminal-specs
 
 Look up identifiers and values defined by terminal specifications, including
-ECMA-48, DEC, xterm and kitty. This `no_std` crate has no dependencies.
+ECMA-48, DEC, xterm and kitty, and read and write the forms they define.
+This `no_std` crate has no dependencies.
 Definitions are grouped by the source that specifies them.
 
 ## Identify an erase-in-line command

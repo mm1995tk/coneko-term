@@ -2,7 +2,7 @@
 
 [README](../README.md) · [日本語](migration.ja.md)
 
-Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) near the end of this page. Upgrading from v0.4? See [Migrating from v0.4 to v0.5](#migrating-from-v04-to-v05). Upgrading from v0.5? See [Migrating from v0.5 to v0.6](#migrating-from-v05-to-v06). Upgrading from v0.6? See [Migrating from v0.6 to v0.7](#migrating-from-v06-to-v07) at the end.
+Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) near the end of this page. Upgrading from v0.4? See [Migrating from v0.4 to v0.5](#migrating-from-v04-to-v05). Upgrading from v0.5? See [Migrating from v0.5 to v0.6](#migrating-from-v05-to-v06). Upgrading from v0.6? See [Migrating from v0.6 to v0.7](#migrating-from-v06-to-v07). Upgrading from v0.7? See [Migrating from v0.7 to v0.8](#migrating-from-v07-to-v08) at the end.
 
 Upgrading from v0.2.5? Read this page in order to the end. In the sections before “Migrating from v0.3 to v0.4”, “now” means v0.3, and the `new Terminal()` in their npm examples became `createTerminal()` in v0.5.
 
@@ -363,3 +363,69 @@ The rest are fixes. Your code needs no change:
 - Mouse reports in pixels (1016) are clamped to the last pixel of the screen on the right and at the bottom, as columns and rows are. The same goes for the `x` and `y` you pass to `term.handleMouse()` and `term.handleWheel()`, once the terminal is opened with `term.open()`.
 - A row with a long OSC 66 text no longer leaves the screen half drawn.
 - In the npm package, `Infinity` or a huge number as `scrollback` keeps as many lines as memory allows. A negative number or `NaN` becomes the default of 1000 lines (as with `scrollbarWidth`). All of these used to give a scrollback of 0 lines. Pass `0` for no scrollback. In Rust, `Screen::with_scrollback()` takes `usize::MAX` too.
+
+## Migrating from v0.7 to v0.8
+
+v0.8 brings the bytes exchanged with programs in line with the specifications and with kitty. The crate that holds the values of the standards was renamed from `terminal-control-functions` to `terminal-specs`. You have something to change only if one of these applies.
+
+### Keys
+
+- **Your app uses Ctrl+Shift+letter or Super+character keys, such as Ctrl+Shift+C to copy and Ctrl+Shift+V to paste** (npm): handle them first in `attachCustomKeyEventHandler` and return `false`. These keys are now sent as `CSI u` even when the program has not enabled the kitty keyboard protocol, and the browser's default action is stopped. They used to send nothing. A Rust app should also handle its own keys before calling `encode_key` or `report_key`.
+- **You open the context menu with the Menu key** (npm): return `false` for the `ContextMenu` key in `attachCustomKeyEventHandler`. The Menu key now sends `CSI 29~`. It used to send nothing.
+- **You read the bytes of modified keys yourself, or compare them in tests**: they changed as follows.
+
+| Key (with no kitty keyboard protocol flags) | v0.7 | v0.8 |
+| --- | --- | --- |
+| F3 with modifiers (Shift+F3) | `CSI 1;2R` | `CSI 13;2~` |
+| Page Up, Page Down and Insert with only Alt or Super (Alt+Page Up) | `CSI 5~` | `CSI 5;3~` |
+| Alt+Tab, Alt+Shift+Tab | `\t`, `CSI Z` | `ESC \t`, `ESC CSI Z` |
+| Keypad 5 with Num Lock off | nothing | `CSI E` (`SS3 E` with DECCKM) |
+| Keypad digits and symbols with Ctrl, Alt and so on | nothing | the same as the main key with the same character |
+| Arrows, Home, F1 and so on with Hyper or Meta | Hyper and Meta dropped | 16 and 32 added to the modifier value |
+| Alt+ü on a German layout | `ESC ü` | `ESC [` (the character at the same position on a US layout) |
+| Alt+& on a French layout | `ESC 1` | `ESC &` |
+
+- **You build `KeyEvent` yourself**: put Caps Lock and Num Lock in `modifiers` while they are on. They are reported for every key with flag 8 of the kitty keyboard protocol, and only for keys that produce no text with flag 1 (↑ with Num Lock on is `CSI 1;129A` with flag 1). `keyEventFromDom()` of the npm package reads them for you.
+- **You `switch` on every `type` of the npm type `Key`**: add a case for the new `media` (13 media keys such as play and volume). In Rust it is `Key::Media(MediaKey)`. They are sent only with flag 1 or 8.
+
+The keys that differ from kitty on purpose are listed in [Protocol support and limits](protocol-support.md#keys-that-differ-from-kitty-on-purpose).
+
+### Images
+
+- **You draw images yourself** (Rust): read the column of a placement from the new `placed.col` of `PlacedImage`, not from `placed.placement.col`. For an image placed relative to another placement, `placement.col` is always 0, and `placed.col` can be off the left edge of the screen (negative).
+- **You build animation frames yourself**: `FrameOp` has a new variant `Delete { target }`. Remove the frame `target` and lower the numbers of the frames after it by one. If you read `frame_op()` of the WASM directly, it is `[2, frame number]`.
+
+### Notifications, clipboard, file transfer, drops
+
+- **You answer OSC 72 drop requests with an error** (`drop_error_reply()` in Rust, `replyDropError()` in npm): the drop ends there. When `DropFinished` arrives (with `operation` `None`, or `null` in npm), tell the OS that the drop was cancelled. Other requests that were waiting for an answer can no longer be answered.
+- **You handle directories of an OSC 72 drag** (Rust): the program chooses the directory number and it can be negative, so `DragEntryForm::Directory` and `DragEntryKey::parent` are now `i64`. The argument of `from_code` is `i64` too. `DragEntryForm::from_code` returns a value, not an `Option`. The npm types did not change.
+- **You answer OSC 5522 reads**: requests with an empty list of types now arrive too (an empty `ClipboardReadRequest::Mimes` in Rust, an empty `mimes` in npm). A request you do not answer stays pending.
+- **You answer OSC 5113 file transfers**: nothing is sent when `id` or `file_id` is empty or has characters that are not allowed. If you pass back the values from the event, you have nothing to change.
+- **You show OSC 99 notifications**: a notification without a title now arrives with its body as the title. You no longer need to make up a title when it is empty.
+
+### The crate `terminal-control-functions` (now `terminal-specs`)
+
+Change the name in `Cargo.toml` to `terminal-specs`, and `use terminal_control_functions::…` to `use terminal_specs::spec::…`. There will be no new versions under the old name.
+
+| v0.7 (`terminal_control_functions::`) | v0.8 (`terminal_specs::`) |
+| --- | --- |
+| `ecma48`, `dec`, `xterm`, `kitty` and so on | `spec::ecma48`, `spec::dec`, `spec::xterm`, `spec::kitty` and so on |
+| `charset::Charset94` | `registry` and `spec::iso646` for ASCII and the UK version, `spec::dec::SPECIAL_GRAPHICS` for the DEC line drawing set |
+| `ecma35::GraphicSet::designator_94`, `from_designator_94` | `spec::ecma35::Designator94` |
+| `kitty::keyboard::FunctionalKey::KeypadBegin` | `spec::kitty::keyboard::LegacyFinalKey::KeypadBegin` |
+
+`xterm::CursorKey`, `xterm::TildeKey`, `xterm::Report` and `kitty::keyboard::FunctionalKey` have new variants. If you `match` on every variant, add arms for them.
+
+### Changes in behavior
+
+These changes bring what programs see in line with the specifications and with kitty. Your code needs no change.
+
+- Images can be placed relative to another placement (`P=`, `Q=`, `H=`, `V=`). Deleting images by a range of IDs (`d=r`, `d=R`), deleting animation frames (`d=f`, `d=F`) and asking for the supported features (`e=` with `a=q`) work too.
+- An ID that is not a number, and values of a deletion (`a=d`) that are not numbers, are refused with `EINVAL`. They used to be treated as if they were not written, which could delete the wrong image. A PNG with a width or height of 0 is refused too.
+- All 753 X11 color names are read, and so are `oklch()`, `lab()`, spaces around a color and comments that start with `#`.
+- Values separated by `:` count the same as values separated by `;` in a CSI that only takes numbers. An underline style `4:n` above 5 becomes a dashed underline.
+- An OSC number may have leading zeros (`OSC 02 ; title` is the same as `OSC 2`).
+- Out-of-range values of OSC 66 are clamped to the range. The text used to be dropped with them.
+- The values of OSC 5522, 5113, 72 and 99 are accepted in the same range as kitty (for example an unknown clipboard location means the main clipboard, and characters that are not allowed in an `id` are removed).
+- When a program names a number outside the types it offered in an OSC 72 drag, the drag ends with `DragCanceled`. Data requests before the drop are refused with `EPERM`, and unknown directory numbers with `EINVAL`.
+- An item of a program status report (OSC 7501) that is not UTF-8 drops only that item.

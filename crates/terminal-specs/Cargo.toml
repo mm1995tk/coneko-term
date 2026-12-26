@@ -1,6 +1,6 @@
 [package]
 name = "terminal-specs"
-description = "Identifiers and values of the external terminal standards (ECMA-48, DEC, xterm, kitty) used by coneko-term."
+description = "Identifiers, values and wire formats of the external terminal standards (ECMA-48, DEC, xterm, kitty) used by coneko-term."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
