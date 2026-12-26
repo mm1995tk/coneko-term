@@ -1,6 +1,6 @@
 //! 色の OSC を設定・問い合わせ・リセットの要求に分ける。
 
-use super::{parse_spec, Command, Dynamic, Function, Rgb, Target, XtermTarget};
+use super::{parse_spec, ColourTarget, Command, DynamicColour, Function, Rgb, Target};
 use terminal_specs::spec::kitty::colour::{
     ColourKey, NamedColourKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, QUERY,
     TRANSPARENT_BACKGROUND_COUNT, TRANSPARENT_BACKGROUND_PREFIX,
@@ -60,8 +60,8 @@ pub enum Request<'a> {
 /// 色の問い合わせ。返答の形が xterm と kitty で違う。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Query<'a> {
-    /// xterm（OSC 4・10〜12）。問い合わせ 1 つに返答 1 つ（[`super::reply::write_query_reply`]）。
-    Xterm(XtermTarget),
+    /// xterm（OSC 4・10〜12）。問い合わせ 1 つに返答 1 つ（[`super::Reply::Xterm`]）。
+    Xterm(ColourTarget),
     /// kitty（OSC 21）。返答は 1 つの OSC 21 にまとめる（[`super::reply::ControlReply::colour`]）。
     Control {
         /// 問い合わせた色。
@@ -81,7 +81,7 @@ pub struct Requests<'a> {
 enum State<'a> {
     Palette(Items<'a>),
     /// 次の指定が当たる色。`None` なら終わり。
-    Dynamic(Items<'a>, Option<Dynamic>),
+    Dynamic(Items<'a>, Option<DynamicColour>),
     ResetPalette(Items<'a>),
     Control(Items<'a>),
     One(Option<Request<'static>>),
@@ -100,7 +100,7 @@ impl<'a> Iterator for Requests<'a> {
                     continue;
                 };
                 if spec == [xterm::QUERY] {
-                    return Some(Request::Query(Query::Xterm(XtermTarget::Palette(i))));
+                    return Some(Request::Query(Query::Xterm(ColourTarget::Palette(i))));
                 }
                 if let Some(colour) = parse_spec(spec) {
                     return Some(Request::Set {
@@ -112,9 +112,14 @@ impl<'a> Iterator for Requests<'a> {
             State::Dynamic(items, next) => loop {
                 let d = (*next)?;
                 let spec = items.next()?;
-                *next = d.next();
+                // 続く指定は次の色に当たる。カーソルの次の色（OSC 13 から）は扱わない
+                *next = match d {
+                    DynamicColour::Foreground => Some(DynamicColour::Background),
+                    DynamicColour::Background => Some(DynamicColour::Cursor),
+                    DynamicColour::Cursor => None,
+                };
                 if spec == [xterm::QUERY] {
-                    return Some(Request::Query(Query::Xterm(XtermTarget::Dynamic(d))));
+                    return Some(Request::Query(Query::Xterm(ColourTarget::Dynamic(d))));
                 }
                 if let Some(colour) = parse_spec(spec) {
                     return Some(Request::Set {
@@ -252,7 +257,7 @@ mod tests {
         Request::Set { target, colour }
     }
 
-    fn xterm_query(target: XtermTarget) -> Request<'static> {
+    fn xterm_query(target: ColourTarget) -> Request<'static> {
         Request::Query(Query::Xterm(target))
     }
 
@@ -304,18 +309,18 @@ mod tests {
         assert_eq!(
             requests(b"4;1;?;2;red"),
             vec![
-                xterm_query(XtermTarget::Palette(1)),
+                xterm_query(ColourTarget::Palette(1)),
                 set(Target::Palette(2), [255, 0, 0]),
             ]
         );
         // 読めない番号は組ごと飛ばし、読めない色は読み捨て、最後の余りは読み捨てる
         assert_eq!(
             requests(b"4;x;?;256;?;3;nonsense;+4;?;5"),
-            vec![xterm_query(XtermTarget::Palette(4))]
+            vec![xterm_query(ColourTarget::Palette(4))]
         );
         assert_eq!(
             requests(b"4;007;?"),
-            vec![xterm_query(XtermTarget::Palette(7))]
+            vec![xterm_query(ColourTarget::Palette(7))]
         );
         assert_eq!(requests(b"4;++1;?;-1;?;+;?"), vec![]);
     }
@@ -325,18 +330,18 @@ mod tests {
         assert_eq!(
             requests(b"10;?;red;?;?"),
             vec![
-                xterm_query(XtermTarget::Dynamic(Dynamic::Foreground)),
+                xterm_query(ColourTarget::Dynamic(DynamicColour::Foreground)),
                 set(Target::Background, [255, 0, 0]),
-                xterm_query(XtermTarget::Dynamic(Dynamic::Cursor)),
+                xterm_query(ColourTarget::Dynamic(DynamicColour::Cursor)),
             ]
         );
         assert_eq!(
             requests(b"11;nonsense;?;?"),
-            vec![xterm_query(XtermTarget::Dynamic(Dynamic::Cursor))]
+            vec![xterm_query(ColourTarget::Dynamic(DynamicColour::Cursor))]
         );
         assert_eq!(
             requests(b"12;?;?"),
-            vec![xterm_query(XtermTarget::Dynamic(Dynamic::Cursor))]
+            vec![xterm_query(ColourTarget::Dynamic(DynamicColour::Cursor))]
         );
     }
 

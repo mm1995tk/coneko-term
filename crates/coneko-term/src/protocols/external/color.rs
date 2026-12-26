@@ -13,7 +13,7 @@
 //! 呼ぶ側への公開のメソッド（[`crate::Terminal::colors`] など）は入出力の係（`crate::driver`）がする。
 //!
 //! - `request` は、OSC の中身を設定・問い合わせ・リセットの要求（`Request`）に分ける。
-//! - `reply` は、問い合わせへの返答（`Reply`・`write_query_reply`・`ControlReply`）を書き出す。
+//! - `reply` は、問い合わせへの返答（`Reply`・`ControlReply`）を書き出す。
 //! - `spec` は、色の値の書き方（`rgb:`・`#`・`rgbi:`・名前と、`@` の不透明度）を読む（`parse_spec`）。
 //! - `stack` は、色の積み重ね（`CSI # P`・`CSI # Q`・`CSI # R`、OSC 30001・30101）の読み書きと実行。
 //! - `theme` は、呼ぶ側が与える既定の色（[`Theme`]）。
@@ -32,10 +32,12 @@ use request::{Query, Request};
 use spec::parse_spec;
 
 use crate::vt::osc::Terminator;
-use crate::vt::sequence::write_decimal;
-use terminal_specs::spec::ecma48::sequence_byte::SEPARATOR;
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
-use terminal_specs::spec::xterm::OperatingSystemCommand as XtermOsc;
+use terminal_specs::spec::xterm::{
+    ChangeColour, OperatingSystemCommand as XtermOsc, RgbSpecification,
+};
+pub(crate) use terminal_specs::spec::xterm::{ColourTarget, DynamicColour};
+use terminal_specs::WriteSequence;
 
 /// 色の OSC の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,70 +45,30 @@ pub(crate) enum Function {
     /// OSC 4。色の番号の色を決める・問い合わせる。
     Palette,
     /// OSC 10・11・12。前景・背景・カーソルの色を決める・問い合わせる。値は最初の色。
-    Dynamic(Dynamic),
+    Dynamic(DynamicColour),
     /// OSC 104。色の番号の色を既定に戻す。
     ResetPalette,
     /// OSC 110・111・112。前景・背景・カーソルの色を既定に戻す。
-    ResetDynamic(Dynamic),
+    ResetDynamic(DynamicColour),
     /// OSC 21（kitty の color control）。
     Control,
 }
 
-/// xterm の OSC 10〜12 で決める色。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Dynamic {
-    /// 前景（OSC 10）。
-    Foreground,
-    /// 背景（OSC 11）。
-    Background,
-    /// カーソル（OSC 12）。
-    Cursor,
-}
-
-impl Dynamic {
-    /// 色を決める OSC の番号（10・11・12）。
-    pub(crate) fn number(self) -> u32 {
-        match self {
-            Dynamic::Foreground => u32::from(XtermOsc::ChangeForegroundColour),
-            Dynamic::Background => u32::from(XtermOsc::ChangeBackgroundColour),
-            Dynamic::Cursor => u32::from(XtermOsc::ChangeCursorColour),
-        }
-    }
-
-    /// OSC 10〜12 で、続く指定が当たる次の色。カーソルの次は無い（13 以降は扱わない）。
-    fn next(self) -> Option<Dynamic> {
-        match self {
-            Dynamic::Foreground => Some(Dynamic::Background),
-            Dynamic::Background => Some(Dynamic::Cursor),
-            Dynamic::Cursor => None,
-        }
-    }
-}
-
-/// xterm の問い合わせの返答の形がある色。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum XtermTarget {
-    /// 色の番号。返答は `4;番号;色`。
-    Palette(u8),
-    /// 前景・背景・カーソル。返答は `10;色`・`11;色`・`12;色`。
-    Dynamic(Dynamic),
-}
-
-impl From<Dynamic> for Target {
-    fn from(d: Dynamic) -> Target {
+impl From<DynamicColour> for Target {
+    fn from(d: DynamicColour) -> Target {
         match d {
-            Dynamic::Foreground => Target::Foreground,
-            Dynamic::Background => Target::Background,
-            Dynamic::Cursor => Target::Cursor,
+            DynamicColour::Foreground => Target::Foreground,
+            DynamicColour::Background => Target::Background,
+            DynamicColour::Cursor => Target::Cursor,
         }
     }
 }
 
-impl From<XtermTarget> for Target {
-    fn from(t: XtermTarget) -> Target {
+impl From<ColourTarget> for Target {
+    fn from(t: ColourTarget) -> Target {
         match t {
-            XtermTarget::Palette(i) => Target::Palette(i),
-            XtermTarget::Dynamic(d) => d.into(),
+            ColourTarget::Palette(i) => Target::Palette(i),
+            ColourTarget::Dynamic(d) => d.into(),
         }
     }
 }
@@ -130,15 +92,15 @@ impl<'a> Command<'a> {
     pub fn number(self) -> u32 {
         match self.function {
             Function::Palette => u32::from(XtermOsc::ChangeColourNumber),
-            Function::Dynamic(d) => d.number(),
+            Function::Dynamic(d) => u32::from(d.change_command()),
             Function::ResetPalette => u32::from(XtermOsc::ResetColourNumber),
-            Function::ResetDynamic(Dynamic::Foreground) => {
+            Function::ResetDynamic(DynamicColour::Foreground) => {
                 u32::from(XtermOsc::ResetForegroundColour)
             }
-            Function::ResetDynamic(Dynamic::Background) => {
+            Function::ResetDynamic(DynamicColour::Background) => {
                 u32::from(XtermOsc::ResetBackgroundColour)
             }
-            Function::ResetDynamic(Dynamic::Cursor) => u32::from(XtermOsc::ResetCursorColour),
+            Function::ResetDynamic(DynamicColour::Cursor) => u32::from(XtermOsc::ResetCursorColour),
             Function::Control => u32::from(KittyOsc::ColourControl),
         }
     }
@@ -166,13 +128,13 @@ pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_
     let number = crate::vt::osc::number(crate::vt::osc::split(data).0)?;
     let function = match XtermOsc::try_from(number) {
         Ok(XtermOsc::ChangeColourNumber) => Function::Palette,
-        Ok(XtermOsc::ChangeForegroundColour) => Function::Dynamic(Dynamic::Foreground),
-        Ok(XtermOsc::ChangeBackgroundColour) => Function::Dynamic(Dynamic::Background),
-        Ok(XtermOsc::ChangeCursorColour) => Function::Dynamic(Dynamic::Cursor),
+        Ok(XtermOsc::ChangeForegroundColour) => Function::Dynamic(DynamicColour::Foreground),
+        Ok(XtermOsc::ChangeBackgroundColour) => Function::Dynamic(DynamicColour::Background),
+        Ok(XtermOsc::ChangeCursorColour) => Function::Dynamic(DynamicColour::Cursor),
         Ok(XtermOsc::ResetColourNumber) => Function::ResetPalette,
-        Ok(XtermOsc::ResetForegroundColour) => Function::ResetDynamic(Dynamic::Foreground),
-        Ok(XtermOsc::ResetBackgroundColour) => Function::ResetDynamic(Dynamic::Background),
-        Ok(XtermOsc::ResetCursorColour) => Function::ResetDynamic(Dynamic::Cursor),
+        Ok(XtermOsc::ResetForegroundColour) => Function::ResetDynamic(DynamicColour::Foreground),
+        Ok(XtermOsc::ResetBackgroundColour) => Function::ResetDynamic(DynamicColour::Background),
+        Ok(XtermOsc::ResetCursorColour) => Function::ResetDynamic(DynamicColour::Cursor),
         _ => match KittyOsc::try_from(number) {
             Ok(KittyOsc::ColourControl) => Function::Control,
             _ => return None,
@@ -186,31 +148,13 @@ pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_
 }
 
 /// 色を決める（`OSC 4 ; 番号 ; rgb:rr/gg/bb ST`・`OSC 10 ; rgb:rr/gg/bb ST` など）。色は 8 ビットずつ書く。
-pub(crate) fn write_colour(out: &mut Vec<u8>, target: XtermTarget, colour: Rgb) {
-    crate::vt::osc::write_start(out);
-    match target {
-        XtermTarget::Palette(i) => {
-            write_decimal(out, u64::from(u32::from(XtermOsc::ChangeColourNumber)));
-            out.push(SEPARATOR);
-            write_decimal(out, u64::from(i));
-        }
-        XtermTarget::Dynamic(d) => write_decimal(out, u64::from(d.number())),
+pub(crate) fn write_colour(out: &mut Vec<u8>, target: ColourTarget, colour: Rgb) {
+    ChangeColour {
+        target,
+        colour: RgbSpecification::Bits8(colour),
+        terminator: Terminator::St,
     }
-    out.push(SEPARATOR);
-    out.extend_from_slice(b"rgb:");
-    for (i, c) in colour.into_iter().enumerate() {
-        if i > 0 {
-            out.push(b'/');
-        }
-        out.extend_from_slice(&hex2(c));
-    }
-    out.extend_from_slice(Terminator::St.bytes());
-}
-
-/// 2 桁の小文字の 16 進。
-fn hex2(v: u8) -> [u8; 2] {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    [DIGITS[usize::from(v >> 4)], DIGITS[usize::from(v & 15)]]
+    .write(out);
 }
 
 /// 色の OSC（4・10〜12・104・110〜112・21）を実行する。PTY へ返す返答（[`Reply`]）を、出す順に 1 つずつ出す
@@ -253,11 +197,13 @@ impl Iterator for Replies<'_, '_> {
                 Request::ResetPalette => colors.reset_palette(),
                 Request::Query(Query::Xterm(target)) => {
                     if let Some(colour) = colors.get(target.into()) {
-                        return Some(Reply::Xterm {
+                        // 16 ビットで答える（xterm.js と同じ）。8 ビットの値を 2 つ並べると、同じ色になる
+                        let colour = colour.map(|c| u16::from_be_bytes([c, c]));
+                        return Some(Reply::Xterm(ChangeColour {
                             target,
-                            colour,
+                            colour: RgbSpecification::Bits16(colour),
                             terminator: self.terminator,
-                        });
+                        }));
                     }
                 }
                 Request::Query(Query::Control { target, key }) => {
@@ -286,19 +232,26 @@ mod tests {
     use super::*;
     use crate::vt::parser::read_osc;
     use crate::vt::sequence::bytes;
-    use terminal_specs::WriteSequence;
 
     #[test]
     fn numbers_and_functions() {
         for (data, function, number) in [
             (&b"4;1;?"[..], Function::Palette, 4),
-            (b"10;?", Function::Dynamic(Dynamic::Foreground), 10),
-            (b"11;?", Function::Dynamic(Dynamic::Background), 11),
-            (b"12;?", Function::Dynamic(Dynamic::Cursor), 12),
+            (b"10;?", Function::Dynamic(DynamicColour::Foreground), 10),
+            (b"11;?", Function::Dynamic(DynamicColour::Background), 11),
+            (b"12;?", Function::Dynamic(DynamicColour::Cursor), 12),
             (b"104", Function::ResetPalette, 104),
-            (b"110", Function::ResetDynamic(Dynamic::Foreground), 110),
-            (b"111;", Function::ResetDynamic(Dynamic::Background), 111),
-            (b"112;x", Function::ResetDynamic(Dynamic::Cursor), 112),
+            (
+                b"110",
+                Function::ResetDynamic(DynamicColour::Foreground),
+                110,
+            ),
+            (
+                b"111;",
+                Function::ResetDynamic(DynamicColour::Background),
+                111,
+            ),
+            (b"112;x", Function::ResetDynamic(DynamicColour::Cursor), 112),
             (b"21;foreground=?", Function::Control, 21),
         ] {
             let c = from_osc(data, Terminator::St).expect("色の OSC");
@@ -345,7 +298,7 @@ mod tests {
     /// パレット、既定色、個別の色の OSC を続けて読み、色の要求の種類と終端が各命令に対応するかを見る。
     #[test]
     fn colour_osc_is_typed() {
-        use super::{Dynamic, Function, Query, Request, Target, XtermTarget};
+        use super::{ColourTarget, DynamicColour, Function, Query, Request, Target};
         let ev = |function, data: &[u8], bell, requests: Vec<Request<'_>>| {
             Some((function, data.to_vec(), bell, format!("{requests:?}")))
         };
@@ -369,14 +322,16 @@ mod tests {
                     Function::Palette,
                     b"4;1;?",
                     true,
-                    vec![Request::Query(Query::Xterm(XtermTarget::Palette(1)))]
+                    vec![Request::Query(Query::Xterm(ColourTarget::Palette(1)))]
                 ),
                 ev(
-                    Function::Dynamic(Dynamic::Foreground),
+                    Function::Dynamic(DynamicColour::Foreground),
                     b"10;?;red",
                     false,
                     vec![
-                        Request::Query(Query::Xterm(XtermTarget::Dynamic(Dynamic::Foreground))),
+                        Request::Query(Query::Xterm(ColourTarget::Dynamic(
+                            DynamicColour::Foreground
+                        ))),
                         Request::Set {
                             target: Target::Background,
                             colour: [255, 0, 0]
@@ -419,24 +374,24 @@ mod tests {
     /// パレットと前景・背景・カーソルの色を読み戻し、変更先と RGB 値を確認する。
     #[test]
     fn colours() {
-        let cases: [(XtermTarget, Target, &[u8]); 4] = [
+        let cases: [(ColourTarget, Target, &[u8]); 4] = [
             (
-                XtermTarget::Palette(200),
+                ColourTarget::Palette(200),
                 Target::Palette(200),
                 b"\x1b]4;200;rgb:12/34/ab\x1b\\",
             ),
             (
-                XtermTarget::Dynamic(Dynamic::Foreground),
+                ColourTarget::Dynamic(DynamicColour::Foreground),
                 Target::Foreground,
                 b"\x1b]10;rgb:12/34/ab\x1b\\",
             ),
             (
-                XtermTarget::Dynamic(Dynamic::Background),
+                ColourTarget::Dynamic(DynamicColour::Background),
                 Target::Background,
                 b"\x1b]11;rgb:12/34/ab\x1b\\",
             ),
             (
-                XtermTarget::Dynamic(Dynamic::Cursor),
+                ColourTarget::Dynamic(DynamicColour::Cursor),
                 Target::Cursor,
                 b"\x1b]12;rgb:12/34/ab\x1b\\",
             ),

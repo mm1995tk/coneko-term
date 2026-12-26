@@ -1,55 +1,18 @@
 //! xterm と kitty の色の問い合わせに対する返信を書き出す。
 
-use super::{Rgb, Terminator, XtermTarget};
-use crate::vt::sequence::write_decimal;
+use super::{Rgb, Terminator};
 use std::io::Write as _;
 use terminal_specs::spec::kitty::colour::{KEY_SEPARATOR, KEY_VALUE_SEPARATOR, UNKNOWN_KEY};
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
-use terminal_specs::spec::xterm::OperatingSystemCommand as XtermOsc;
+use terminal_specs::spec::xterm::{ChangeColour, RgbSpecification};
 use terminal_specs::WriteSequence;
-
-/// xterm の問い合わせ（OSC 4・10〜12）への返答 1 つを `out` の後ろに書く。
-///
-/// 形は `ESC ] 4 ; 番号 ; rgb:rrrr/gggg/bbbb` か `ESC ] 10 ; rgb:…`（11・12 も同じ）で、終わりは `terminator`。
-/// 色は 16 ビットずつ書く（xterm.js と同じ書き方）。
-pub fn write_query_reply(
-    out: &mut impl Extend<u8>,
-    target: XtermTarget,
-    colour: Rgb,
-    terminator: Terminator,
-) {
-    write_osc_start(out);
-    match target {
-        XtermTarget::Palette(i) => {
-            write_decimal(out, u32::from(XtermOsc::ChangeColourNumber).into());
-            out.extend(*b";");
-            write_decimal(out, i.into());
-        }
-        XtermTarget::Dynamic(d) => write_decimal(out, d.number().into()),
-    }
-    out.extend(*b";");
-    let [r, g, b] = colour.map(|c| u16::from(c) * 0x101);
-    out.extend(format!("rgb:{r:04x}/{g:04x}/{b:04x}").into_bytes());
-    out.extend(terminator.bytes().iter().copied());
-}
-
-fn write_osc_start(out: &mut impl Extend<u8>) {
-    crate::vt::osc::write_start(out);
-}
 
 /// 色の問い合わせへの返答 1 つ。色の OSC の実行（[`super::apply`]）が出す順に返し、入出力の係が
 /// [`Reply::write`] で PTY へ書く。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reply {
-    /// xterm の問い合わせ（OSC 4・10〜12）1 つへの返答（[`write_query_reply`]）。
-    Xterm {
-        /// 問い合わせた色。
-        target: XtermTarget,
-        /// 答える色。
-        colour: Rgb,
-        /// 頼みの終わり（返答も同じ終わりで書く）。
-        terminator: Terminator,
-    },
+    /// xterm の問い合わせ（OSC 4・10〜12）1 つへの返答。
+    Xterm(ChangeColour),
     /// OSC 21 の問い合わせ全部への返答。1 つの OSC 21 にまとめて書いたもの（[`ControlReply`]）。
     Control(Vec<u8>),
 }
@@ -57,11 +20,7 @@ pub(crate) enum Reply {
 impl WriteSequence for Reply {
     fn write(&self, out: &mut impl Extend<u8>) {
         match self {
-            Reply::Xterm {
-                target,
-                colour,
-                terminator,
-            } => write_query_reply(out, *target, *colour, *terminator),
+            Reply::Xterm(colour) => colour.write(out),
             Reply::Control(bytes) => out.extend(bytes.iter().copied()),
         }
     }
@@ -79,7 +38,7 @@ pub struct ControlReply {
 impl ControlReply {
     fn item(&mut self) {
         if self.items == 0 {
-            write_osc_start(&mut self.out);
+            crate::vt::osc::write_start(&mut self.out);
             let _ = write!(self.out, "{};", u32::from(KittyOsc::ColourControl));
         } else {
             self.out.push(KEY_SEPARATOR);
@@ -92,8 +51,8 @@ impl ControlReply {
         self.item();
         self.out.extend_from_slice(key);
         self.out.push(KEY_VALUE_SEPARATOR);
-        if let Some([r, g, b]) = colour {
-            let _ = write!(self.out, "rgb:{r:02x}/{g:02x}/{b:02x}");
+        if let Some(colour) = colour {
+            RgbSpecification::Bits8(colour).write(&mut self.out);
         }
     }
 
@@ -179,44 +138,6 @@ impl<'o> Base64<'o> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocols::external::color::Dynamic;
-
-    #[test]
-    fn xterm_replies() {
-        let mut out = Vec::new();
-        write_query_reply(
-            &mut out,
-            XtermTarget::Palette(1),
-            [0xcd, 0, 0],
-            Terminator::Bel,
-        );
-        assert_eq!(out, b"\x1b]4;1;rgb:cdcd/0000/0000\x07");
-        out.clear();
-        write_query_reply(
-            &mut out,
-            XtermTarget::Dynamic(Dynamic::Foreground),
-            [0xff, 0x01, 0x80],
-            Terminator::St,
-        );
-        assert_eq!(out, b"\x1b]10;rgb:ffff/0101/8080\x1b\\");
-        out.clear();
-        write_query_reply(
-            &mut out,
-            XtermTarget::Dynamic(Dynamic::Background),
-            [0; 3],
-            Terminator::Bel,
-        );
-        write_query_reply(
-            &mut out,
-            XtermTarget::Dynamic(Dynamic::Cursor),
-            [255; 3],
-            Terminator::Bel,
-        );
-        assert_eq!(
-            out,
-            b"\x1b]11;rgb:0000/0000/0000\x07\x1b]12;rgb:ffff/ffff/ffff\x07"
-        );
-    }
 
     #[test]
     fn control_replies() {

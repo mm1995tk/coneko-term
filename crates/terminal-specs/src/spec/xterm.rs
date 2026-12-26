@@ -6,8 +6,9 @@
 //! OSC の終わりには、ECMA-48 の ST（[`crate::spec::ecma48::C1::St`]）のほか、xterm の慣習で BEL
 //! （[`crate::spec::ecma48::C0::Bel`]）も使う。
 
-use crate::spec::ecma48::{write_csi, Colour, CsiKey, C0, C1};
+use crate::spec::ecma48::{write_csi, write_decimal, Colour, CsiKey, C0, C1};
 use crate::spec::t416::{ColourSpecification, SpecifiedColour};
+use crate::support::WriteSequence;
 
 /// xterm の制御シーケンス。
 ///
@@ -272,6 +273,122 @@ impl OscTerminator {
         match self {
             Self::Bel => BEL,
             Self::St => ST,
+        }
+    }
+}
+
+/// OSC を `Ps ; Pt` の形で書く。Pt は `text` が書く。
+pub fn write_osc<O: Extend<u8>>(
+    out: &mut O,
+    number: OperatingSystemCommand,
+    terminator: OscTerminator,
+    text: impl FnOnce(&mut O),
+) {
+    out.extend([u8::from(C0::Esc), C1::Osc.esc_final()]);
+    write_decimal(out, u32::from(number).into());
+    out.extend(*b";");
+    text(out);
+    out.extend(terminator.bytes().iter().copied());
+}
+
+/// OSC 10〜12 で決める色（dynamic colors）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DynamicColour {
+    /// OSC 10。文字の色。
+    Foreground,
+
+    /// OSC 11。背景の色。
+    Background,
+
+    /// OSC 12。カーソルの色。
+    Cursor,
+}
+
+impl DynamicColour {
+    /// 色を決める OSC。
+    pub const fn change_command(self) -> OperatingSystemCommand {
+        match self {
+            Self::Foreground => OperatingSystemCommand::ChangeForegroundColour,
+            Self::Background => OperatingSystemCommand::ChangeBackgroundColour,
+            Self::Cursor => OperatingSystemCommand::ChangeCursorColour,
+        }
+    }
+}
+
+/// OSC 4・10〜12 で決める色。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColourTarget {
+    /// OSC 4。色の番号の色。
+    Palette(u8),
+
+    /// OSC 10〜12。
+    Dynamic(DynamicColour),
+}
+
+/// 赤・緑・青の値による色の指定 `rgb:r/g/b`（XParseColor の書き方）。
+///
+/// XParseColor は 1 つの値を 1〜4 桁の 16 進で書けるので、書く桁数は使う側が選ぶ。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RgbSpecification {
+    /// 値を 2 桁で書く。
+    Bits8([u8; 3]),
+
+    /// 値を 4 桁で書く。
+    Bits16([u16; 3]),
+}
+
+impl WriteSequence for RgbSpecification {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        let (values, digits) = match *self {
+            Self::Bits8(values) => (values.map(u32::from), 2),
+            Self::Bits16(values) => (values.map(u32::from), 4),
+        };
+        out.extend(*b"rgb:");
+
+        for (i, value) in values.into_iter().enumerate() {
+            if i > 0 {
+                out.extend(*b"/");
+            }
+
+            let digits = (0..digits).rev().map(|place| value >> (4 * place) & 0xF);
+            out.extend(
+                digits
+                    .filter_map(|digit| char::from_digit(digit, 16))
+                    .map(|c| c as u8),
+            );
+        }
+    }
+}
+
+/// 色を決める OSC（`OSC 4 ; 番号 ; 色`・`OSC 10〜12 ; 色`）。xterm は、色の問い合わせにもこの形で答える。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChangeColour {
+    /// 決める色。
+    pub target: ColourTarget,
+
+    /// 色の値。
+    pub colour: RgbSpecification,
+
+    /// OSC の終わり。
+    pub terminator: OscTerminator,
+}
+
+impl WriteSequence for ChangeColour {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        match self.target {
+            ColourTarget::Palette(number) => {
+                let command = OperatingSystemCommand::ChangeColourNumber;
+                write_osc(out, command, self.terminator, |out| {
+                    write_decimal(out, number.into());
+                    out.extend(*b";");
+                    self.colour.write(out);
+                });
+            }
+            ColourTarget::Dynamic(colour) => {
+                write_osc(out, colour.change_command(), self.terminator, |out| {
+                    self.colour.write(out);
+                });
+            }
         }
     }
 }
@@ -1006,6 +1123,38 @@ mod tests {
         assert_eq!(split_osc(b"4;1;?"), (&b"4"[..], Some(&b"1;?"[..])));
         assert_eq!(split_osc(b"2;"), (&b"2"[..], Some(&b""[..])));
         assert_eq!(split_osc(b"104"), (&b"104"[..], None));
+    }
+
+    #[test]
+    fn colours_are_written() {
+        use crate::test_support::written;
+
+        let change = |target, colour, terminator| {
+            written(|out| {
+                ChangeColour {
+                    target,
+                    colour,
+                    terminator,
+                }
+                .write(out)
+            })
+        };
+        assert_eq!(
+            change(
+                ColourTarget::Palette(200),
+                RgbSpecification::Bits8([0x12, 0, 0xab]),
+                OscTerminator::St
+            ),
+            b"\x1b]4;200;rgb:12/00/ab\x1b\\"
+        );
+        assert_eq!(
+            change(
+                ColourTarget::Dynamic(DynamicColour::Background),
+                RgbSpecification::Bits16([0xffff, 0x0101, 0x80]),
+                OscTerminator::Bel
+            ),
+            b"\x1b]11;rgb:ffff/0101/0080\x07"
+        );
     }
 
     #[test]
