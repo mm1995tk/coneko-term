@@ -1,6 +1,6 @@
 //! DEC が決めた私用の制御機能の識別子と値（DEC STD 070、VT100・VT510 の手引き）。
 
-use crate::spec::ecma48::{write_csi, CsiKey};
+use crate::spec::ecma48::{write_csi, CsiKey, C0};
 use crate::spec::iso646::{ascii, Byte94};
 use crate::WriteSequence;
 
@@ -123,6 +123,13 @@ byte_enum! {
         Deckpam = 0x3D,
         /// DECKPNM（`ESC >`）。キーパッドを数字の形にする。
         Deckpnm = 0x3E,
+    }
+}
+
+/// `ESC Fp` の形で書く。
+impl WriteSequence for EscFinal {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        out.extend([C0::Esc.into(), (*self).into()]);
     }
 }
 

@@ -6,7 +6,7 @@
 //! OSC の終わりには、ECMA-48 の ST（[`crate::spec::ecma48::C1::St`]）のほか、xterm の慣習で BEL
 //! （[`crate::spec::ecma48::C0::Bel`]）も使う。
 
-use crate::spec::ecma48::{write_csi, write_decimal, Colour, CsiKey, C0, C1};
+use crate::spec::ecma48::{write_csi, write_decimal, Colour, CsiKey, C0, C1, SS3};
 use crate::spec::rfc4648::write_base64;
 use crate::spec::t416::{ColourSpecification, SpecifiedColour};
 use crate::support::WriteSequence;
@@ -939,6 +939,51 @@ pub const KEY_MODIFIER_META: u32 = 8;
 /// キーの修飾キーの値の和に足す数。
 pub const KEY_MODIFIER_OFFSET: u32 = 1;
 
+/// [`CursorKey`] を書く。
+///
+/// `modifiers` は、修飾キーの値（[`KEY_MODIFIER_SHIFT`] など）の和。0 でなければ `CSI 1 ; m 終端` にする。0 なら、F1〜F4 は
+/// `SS3 終端`、矢印・Home・End は、`application`（DECCKM が立っているか）なら `SS3 終端`、そうでなければ `CSI 終端` にする。
+pub fn write_cursor_key(
+    out: &mut impl Extend<u8>,
+    key: CursorKey,
+    modifiers: u32,
+    application: bool,
+) {
+    let csi = CsiKey::new(None, None, key.into());
+    if modifiers != 0 {
+        let modifiers = modifiers + KEY_MODIFIER_OFFSET;
+        write_csi(out, csi, [1, modifiers.into()]);
+        return;
+    }
+
+    let ss3 = match key {
+        CursorKey::F1 | CursorKey::F2 | CursorKey::F3 | CursorKey::F4 => true,
+        CursorKey::Up
+        | CursorKey::Down
+        | CursorKey::Right
+        | CursorKey::Left
+        | CursorKey::Home
+        | CursorKey::End => application,
+    };
+    if ss3 {
+        out.extend([C0::Esc.into(), SS3 - 0x40, key.into()]);
+    } else {
+        write_csi(out, csi, []);
+    }
+}
+
+/// [`TildeKey`] を書く。`modifiers` は、修飾キーの値（[`KEY_MODIFIER_SHIFT`] など）の和で、0 なら書かない。
+pub fn write_tilde_key(out: &mut impl Extend<u8>, key: TildeKey, modifiers: u32) {
+    let csi = CsiKey::new(None, None, TILDE_KEY_FINAL);
+    let number = u32::from(key).into();
+    if modifiers == 0 {
+        write_csi(out, csi, [number]);
+    } else {
+        let modifiers = modifiers + KEY_MODIFIER_OFFSET;
+        write_csi(out, csi, [number, modifiers.into()]);
+    }
+}
+
 /// 端末が送る、端末の外の入力の報告のうち、xterm の ctlseqs が決めたもの（ボタン番号は [`MouseButton`]）。
 ///
 /// 受け取る制御機能とキーが重なる（マウスの既定の報告の `CSI M` は DL）ので、`from_key` は持たない。
@@ -994,6 +1039,30 @@ impl WriteSequence for FocusReport {
 mod tests {
     use super::*;
     use crate::test_support::check_numbers;
+
+    #[test]
+    fn keys_are_written() {
+        use crate::test_support::written;
+        let cases = [
+            (CursorKey::Up, 0, false, &b"\x1b[A"[..]),
+            (CursorKey::Up, 0, true, b"\x1bOA"),
+            (CursorKey::Up, KEY_MODIFIER_CONTROL, true, b"\x1b[1;5A"),
+            (CursorKey::F1, 0, false, b"\x1bOP"),
+            (CursorKey::F1, KEY_MODIFIER_SHIFT, false, b"\x1b[1;2P"),
+        ];
+        for (key, modifiers, application, expected) in cases {
+            assert_eq!(
+                written(|out| write_cursor_key(out, key, modifiers, application)),
+                expected
+            );
+        }
+        for (modifiers, expected) in [(0, &b"\x1b[15~"[..]), (KEY_MODIFIER_SHIFT, b"\x1b[15;2~")] {
+            assert_eq!(
+                written(|out| write_tilde_key(out, TildeKey::F5, modifiers)),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn focus_reports_are_written() {

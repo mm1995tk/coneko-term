@@ -6,12 +6,10 @@
 
 use super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, Modifiers};
 use super::Held;
-use crate::vt::sequence::write_decimal;
-use terminal_specs::spec::ecma48::sequence_byte::SEPARATOR;
-use terminal_specs::spec::ecma48::{C0, C1, DEL, SS3};
+use terminal_specs::spec::ecma48::{write_csi, CsiKey, C0, DEL};
 use terminal_specs::spec::xterm::{
-    CursorKey, TildeKey, BACK_TAB_FINAL, KEY_MODIFIER_ALT, KEY_MODIFIER_CONTROL, KEY_MODIFIER_META,
-    KEY_MODIFIER_OFFSET, KEY_MODIFIER_SHIFT, TILDE_KEY_FINAL,
+    write_cursor_key, write_tilde_key, CursorKey, TildeKey, BACK_TAB_FINAL, KEY_MODIFIER_ALT,
+    KEY_MODIFIER_CONTROL, KEY_MODIFIER_META, KEY_MODIFIER_SHIFT,
 };
 
 const ESC: u8 = C0::Esc as u8;
@@ -78,7 +76,7 @@ pub(crate) fn write_legacy(
         }
         Key::Tab => {
             if held.shift {
-                write_csi_final(out, BACK_TAB_FINAL);
+                write_csi(out, CsiKey::new(None, None, BACK_TAB_FINAL), []);
             } else {
                 out.push(C0::Ht.into());
             }
@@ -121,7 +119,7 @@ pub(crate) fn write_legacy(
         Key::PageDown | Key::Keypad(KeypadKey::PageDown) => {
             page(out, TildeKey::PageDown, held, value)
         }
-        Key::Function(key) => function_key(out, key, value),
+        Key::Function(key) => function_key(out, key, value, app),
         Key::Char(c) => char_key(out, event, c, held),
         // テンキーの数字と記号・どのキーか分からない字は、Control・Alt・Super があると送らない。
         Key::Keypad(_)
@@ -180,10 +178,6 @@ fn modifier_value(modifiers: Modifiers) -> u32 {
         + u32::from(held.sup) * KEY_MODIFIER_META
 }
 
-fn write_csi_final(out: &mut Vec<u8>, final_byte: u8) {
-    out.extend_from_slice(&[ESC, C1::Csi.esc_final(), final_byte]);
-}
-
 /// 矢印。Super つきは送らない。
 fn arrow(out: &mut Vec<u8>, key: CursorKey, held: Held, value: u32, app: bool) -> bool {
     if held.sup {
@@ -191,32 +185,6 @@ fn arrow(out: &mut Vec<u8>, key: CursorKey, held: Held, value: u32, app: bool) -
     }
     write_cursor_key(out, key, value, app);
     true
-}
-
-/// 修飾キーが無ければ、DECCKM で `SS3 final` か `CSI final`。あれば `CSI 1 ; m final`。
-fn write_cursor_key(out: &mut Vec<u8>, key: CursorKey, value: u32, ss3: bool) {
-    if value == 0 {
-        if ss3 {
-            out.extend_from_slice(&[ESC, SS3 - 0x40, key.into()]);
-        } else {
-            write_csi_final(out, key.into());
-        }
-        return;
-    }
-    out.extend_from_slice(&[ESC, C1::Csi.esc_final(), b'1', SEPARATOR]);
-    write_decimal(out, u64::from(value + KEY_MODIFIER_OFFSET));
-    out.push(key.into());
-}
-
-/// `CSI n ~`、修飾キーがあれば `CSI n ; m ~`。
-fn write_tilde_key(out: &mut Vec<u8>, key: TildeKey, value: u32) {
-    out.extend_from_slice(&[ESC, C1::Csi.esc_final()]);
-    write_decimal(out, u64::from(u32::from(key)));
-    if value != 0 {
-        out.push(SEPARATOR);
-        write_decimal(out, u64::from(value + KEY_MODIFIER_OFFSET));
-    }
-    out.push(TILDE_KEY_FINAL);
 }
 
 /// Page Up・Page Down。Shift つきは送らない（画面のスクロール）。修飾キーの値は Control のときだけ付ける。
@@ -228,8 +196,8 @@ fn page(out: &mut Vec<u8>, key: TildeKey, held: Held, value: u32) -> bool {
     true
 }
 
-/// F1〜F4 は `SS3 P`〜`SS3 S`（修飾キーつきは `CSI 1 ; m P`〜`S`）、F5〜F12 は `CSI n ~`。F13 以降は送らない。
-fn function_key(out: &mut Vec<u8>, key: FunctionKey, value: u32) -> bool {
+/// F1〜F12。F13 以降は送らない。
+fn function_key(out: &mut Vec<u8>, key: FunctionKey, value: u32, app: bool) -> bool {
     let cursor = match key {
         FunctionKey::F1 => Some(CursorKey::F1),
         FunctionKey::F2 => Some(CursorKey::F2),
@@ -238,7 +206,7 @@ fn function_key(out: &mut Vec<u8>, key: FunctionKey, value: u32) -> bool {
         _ => None,
     };
     if let Some(cursor) = cursor {
-        write_cursor_key(out, cursor, value, true);
+        write_cursor_key(out, cursor, value, app);
         return true;
     }
     let tilde = match key {

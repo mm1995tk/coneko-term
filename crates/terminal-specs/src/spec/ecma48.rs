@@ -137,6 +137,13 @@ byte_enum! {
     }
 }
 
+/// `ESC Fs` の形で書く。
+impl WriteSequence for IndependentControl {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        out.extend([C0::Esc.into(), (*self).into()]);
+    }
+}
+
 /// GL に呼び出す文字集合を選ぶ使用枠の選択（locking shift）。
 ///
 /// 表し方は ECMA-48 8.3.75（LS0）・8.3.76（LS1）・8.3.78（LS2）・8.3.80（LS3）、

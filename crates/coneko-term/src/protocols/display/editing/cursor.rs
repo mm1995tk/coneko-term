@@ -14,6 +14,7 @@ use crate::vt::sequence::{first_param, single_intermediate, write_csi};
 use terminal_specs::spec::dec::{self, EscFinal};
 use terminal_specs::spec::ecma48::{ControlSequence, CsiKey, C0};
 use terminal_specs::spec::xterm;
+use terminal_specs::WriteSequence;
 
 /// カーソルの命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,12 +257,12 @@ pub(crate) fn write_motion(out: &mut Vec<u8>, motion: RestoreMotion) {
 
 /// DECSC（`ESC 7`）。
 pub(crate) fn write_save_cursor(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[u8::from(C0::Esc), u8::from(EscFinal::Decsc)]);
+    EscFinal::Decsc.write(out);
 }
 
 /// DECRC（`ESC 8`）。
 pub(crate) fn write_restore_cursor(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[u8::from(C0::Esc), u8::from(EscFinal::Decrc)]);
+    EscFinal::Decrc.write(out);
 }
 
 /// DECSCUSR（`CSI n SP q`、1〜6）。
