@@ -286,7 +286,7 @@ test("keys: non-ASCII letters of Latin layouts are sent after ESC with Alt; Cont
   assert.equal(key(ev(219, { key: "х", code: "BracketLeft", ctrlKey: true })), ESC);
 });
 
-test("keyEventFromDom does not put Caps Lock or Num Lock into the modifiers", async () => {
+test("keyEventFromDom puts Caps Lock and Num Lock into the modifiers", async () => {
   const locked = {
     ...ev(65, { key: "A", code: "KeyA", ctrlKey: true }),
     getModifierState: (name: string) => name === "CapsLock" || name === "NumLock",
@@ -295,13 +295,13 @@ test("keyEventFromDom does not put Caps Lock or Num Lock into the modifiers", as
   assert.deepEqual(event, {
     key: { type: "char", char: "a" },
     kind: "press",
-    modifiers: 4,
+    modifiers: 4 + 64 + 128,
     shifted: undefined,
     baseLayout: undefined,
     text: "A",
   });
   assert.equal(kkey(locked, 1), `${ESC}[97;5u`);
-  assert.equal(kkey({ ...locked, ctrlKey: false }, 8), `${ESC}[97u`);
+  assert.equal(kkey({ ...locked, ctrlKey: false }, 8), `${ESC}[97;193u`);
 });
 
 // ---- KeyHandler と CompositionHelper（DOM の代わりに偽物を使う）

@@ -233,15 +233,24 @@
 \e[>8u	press	pause	-	-	-	-	kitty	\e[57362u
 \e[>8u	press	menu	-	-	-	-	kitty	\e[57363u
 \e[>1u	press	capsLock	ctrl	-	-	-	none	-
-# Caps Lock・Num Lock の状態。kitty の形式の修飾キーの値に書かず、形の選択にも数えない
+# Caps Lock・Num Lock の状態。フラグ 8 ならどのキーでも、フラグ 1 なら字を作らないキーでだけ、修飾キーの値に書く
 \e[>1u	press	char:a	ctrl+capsLock	-	-	a	kitty	\e[97;5u
 \e[>1u	press	char:a	ctrl+capsLock+numLock	-	-	a	kitty	\e[97;5u
 \e[>1u	press	char:a	capsLock	-	-	A	text	A
-\e[>8u	press	char:a	capsLock	-	-	A	kitty	\e[97u
-\e[>8u	press	char:a	numLock	-	-	a	kitty	\e[97u
-\e[>24u	press	char:a	capsLock	-	-	A	kitty	\e[97;;65u
+\e[>8u	press	char:a	capsLock	-	-	A	kitty	\e[97;65u
+\e[>8u	press	char:a	numLock	-	-	a	kitty	\e[97;129u
+\e[>24u	press	char:a	capsLock	-	-	A	kitty	\e[97;65;65u
 \e[>1u	press	enter	numLock	-	-	-	legacy	\r
-\e[>8u	press	keypad:5	numLock	-	-	5	kitty	\e[57404u
+\e[>8u	press	keypad:5	numLock	-	-	5	kitty	\e[57404;129u
+\e[>1u	press	up	numLock	-	-	-	kitty	\e[1;129A
+\e[>1u	press	f:5	shift+capsLock	-	-	-	kitty	\e[15;66~
+\e[>1u	press	escape	capsLock	-	-	-	kitty	\e[27;65u
+\e[>1u	press	enter	ctrl+numLock	-	-	-	kitty	\e[13;133u
+\e[>1u	press	keypad:up	capsLock	-	-	-	kitty	\e[57419;65u
+\e[>1u	press	keypad:5	ctrl+numLock	-	-	-	kitty	\e[57404;5u
+\e[>3u	release	up	numLock	-	-	-	kitty	\e[1;129:3A
+\e[>2u	press	up	numLock	-	-	-	legacy	\e[A
+\e[>2u	release	up	numLock	-	-	-	kitty	\e[1;1:3A
 -	press	up	numLock+capsLock	-	-	-	legacy	\e[A
 # US 配列でない配列の記号のキー（従来の形式）。ドイツ語配列の # は US 配列の \ の位置、+ は ] の位置
 -	press	char:#	alt	'	\\	-	legacy	\e#

@@ -386,7 +386,6 @@ type KeyDownLike = KeyEventLike & {
   readonly timeStamp?: number;
   preventDefault(): void;
   stopPropagation(): void;
-  getModifierState?(key: string): boolean;
 };
 
 const NOT_ENCODED: KeyEncoding = { form: "none", data: new Uint8Array(0) };

@@ -17,7 +17,9 @@
 
 kitty keyboard protocol は一部できています。モードのフラグ（`CSI > u`、`CSI < u`、`CSI = u`、`CSI ? u`）と、エンコードのフラグ 5 つ（1 disambiguate escape codes、2 report event types、4 report alternate keys、8 report all keys as escape codes、16 report associated text）までできています。
 
-まだなのは、ロックの修飾キー（Caps Lock・Num Lock のビット）、Hyper と Meta、メディアキーです。
+Caps Lock・Num Lock の状態は、仕様のとおりに報告します。フラグ 8 ならどのキーでも、フラグ 1 なら字を作らないキーでだけ報告します。
+
+まだなのは、Hyper と Meta、メディアキーです。
 
 ### 追加カーソル
 

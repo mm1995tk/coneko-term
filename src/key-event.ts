@@ -23,6 +23,8 @@ export interface KeyEventLike {
   readonly metaKey: boolean;
   /** 押しっぱなしの繰り返しか（`KeyboardEvent.repeat`）。 */
   readonly repeat?: boolean;
+  /** Caps Lock・Num Lock の状態を調べる（DOM の `KeyboardEvent.getModifierState`）。無ければ、どちらも切れているとみなす。 */
+  getModifierState?(key: string): boolean;
 }
 
 /** kitty keyboard protocol のフラグ 1。disambiguate escape codes。 */
@@ -48,9 +50,9 @@ export const KEY_MODIFIER_SUPER = 8;
 export const KEY_MODIFIER_HYPER = 16;
 /** `KeyEvent.modifiers` のビット。Meta。 */
 export const KEY_MODIFIER_META = 32;
-/** `KeyEvent.modifiers` のビット。Caps Lock が入っている。`keyEventFromDom` は入れない。 */
+/** `KeyEvent.modifiers` のビット。Caps Lock が入っている。 */
 export const KEY_MODIFIER_CAPS_LOCK = 64;
-/** `KeyEvent.modifiers` のビット。Num Lock が入っている。`keyEventFromDom` は入れない。 */
+/** `KeyEvent.modifiers` のビット。Num Lock が入っている。 */
 export const KEY_MODIFIER_NUM_LOCK = 128;
 
 /**
@@ -483,7 +485,8 @@ function keypadKey(ev: KeyEventLike): KeypadKey | undefined {
  *
  * - キーは `keyCode` と `code` から決める。字のキーは、いまの配列で Shift なしで出す字。US 配列での位置
  *   （`baseLayout`）は `KeyboardEvent.code` から決める。
- * - 修飾キーは Shift・Alt・Control・Super（`metaKey`）だけを入れる。Caps Lock・Num Lock の状態は入れない。
+ * - 修飾キーは Shift・Alt・Control・Super（`metaKey`）と、`getModifierState` で分かる Caps Lock・Num Lock の
+ *   状態を入れる。
  * - iOS の矢印（`keyCode` が 0 で `key` が `UIKeyInputUpArrow` など）は、修飾キーなしの矢印にする。
  * - 確定した字（`text`）は、印字できる 1 コードポイントの `ev.key`。離したときと、Option を Alt として
  *   使うときは空。
@@ -498,7 +501,9 @@ export function keyEventFromDom(
     (ev.shiftKey ? KEY_MODIFIER_SHIFT : 0) |
     (ev.altKey ? KEY_MODIFIER_ALT : 0) |
     (ev.ctrlKey ? KEY_MODIFIER_CTRL : 0) |
-    (ev.metaKey ? KEY_MODIFIER_SUPER : 0);
+    (ev.metaKey ? KEY_MODIFIER_SUPER : 0) |
+    (ev.getModifierState?.("CapsLock") ? KEY_MODIFIER_CAPS_LOCK : 0) |
+    (ev.getModifierState?.("NumLock") ? KEY_MODIFIER_NUM_LOCK : 0);
   const of = (key: Key): KeyEvent => ({ key, kind, modifiers, text: "" });
 
   // 修飾キーそのもの

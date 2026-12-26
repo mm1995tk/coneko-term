@@ -35,12 +35,11 @@ pub(super) struct KittyFields {
     pub text: bool,
     /// 修飾キーの欄に、ロックの状態（[`Modifiers::CAPS_LOCK`]・[`Modifiers::NUM_LOCK`]）のビットを書く。
     ///
-    /// `false` なら、[`KeyEvent::modifiers`] にロックのビットがあっても落として書く。ブラウザーの入力
-    /// （npm パッケージの `keyEventFromDom`）は修飾キーを Shift・Alt・Control・Super からしか作らず、ロックのビットを渡さないので、
-    /// [`KittyFields::from_flags`] はいつも `false` にして、いまのバイト列を保つ。
+    /// `false` なら、[`KeyEvent::modifiers`] にロックのビットがあっても落として書く。
     ///
-    /// kitty の文書の「Modifiers」の節は、ロックの修飾キーを、字を作るキーには報告せず、全キーをエスケープコードで
-    /// 報告する（フラグ 8）ときだけ報告するとしている。文書に合わせるなら、呼ぶ側がフラグ 8 のときに `true` にする。
+    /// kitty の文書は、字を作るキーのロックの状態を、全キーをエスケープコードで報告する（フラグ 8）ときだけ報告すると
+    /// している。[`KittyFields::from_flags`] は、フラグ 8 のとき `true` にする。フラグ 1 だけのときに、字を作らない
+    /// キーで `true` にするのは呼ぶ側。
     pub lock_modifiers: bool,
 }
 
@@ -57,14 +56,14 @@ impl KittyFields {
     /// kitty のフラグ（`CSI > flags u` などで決まったもの）から欄を決める。
     ///
     /// 関連する字の欄は、フラグ 16 と 8 の両方があるときだけ付ける（[`KittyFields::text`]）。
-    /// ロックのビットは、フラグによらず書かない（[`KittyFields::lock_modifiers`]）。
+    /// ロックのビットは、フラグ 8 があるとき書く（[`KittyFields::lock_modifiers`]）。
     pub const fn from_flags(flags: u32) -> Self {
         Self {
             event_type: flags & REPORT_EVENT_TYPES != 0,
             alternates: flags & REPORT_ALTERNATE_KEYS != 0,
             text: flags & REPORT_ASSOCIATED_TEXT != 0
                 && flags & REPORT_ALL_KEYS_AS_ESCAPE_CODES != 0,
-            lock_modifiers: false,
+            lock_modifiers: flags & REPORT_ALL_KEYS_AS_ESCAPE_CODES != 0,
         }
     }
 }
@@ -286,7 +285,8 @@ mod tests {
     #[test]
     fn fields_from_flags() {
         assert_eq!(KittyFields::from_flags(0), KittyFields::NONE);
-        assert_eq!(KittyFields::from_flags(1 | 8), KittyFields::NONE);
+        assert_eq!(KittyFields::from_flags(1), KittyFields::NONE);
+        assert!(KittyFields::from_flags(8).lock_modifiers);
         assert!(KittyFields::from_flags(2).event_type);
         assert!(KittyFields::from_flags(4).alternates);
         // 関連する字の欄は、フラグ 16 と 8 の両方があるときだけ。
@@ -299,7 +299,7 @@ mod tests {
                 event_type: true,
                 alternates: true,
                 text: true,
-                lock_modifiers: false
+                lock_modifiers: true
             }
         );
     }
@@ -645,7 +645,7 @@ mod tests {
         );
     }
 
-    /// ロックの欄が無効なら（フラグから作ったときはいつも）、Caps Lock と Num Lock のビットを書かない。
+    /// ロックの欄が無効なら（フラグ 8 が無ければ）、Caps Lock と Num Lock のビットを書かない。
     #[test]
     fn lock_bits_are_dropped() {
         let caps = Modifiers::CAPS_LOCK;
@@ -653,7 +653,8 @@ mod tests {
         assert_eq!(kitty(letter('a', caps | CTRL), 1), s("ESC[97;5u"));
         assert_eq!(kitty(letter('a', caps | num), 1), s("ESC[97u"));
         assert_eq!(kitty(with(Key::Home, num), 1), s("ESC[H"));
-        assert_eq!(kitty(with(Key::Home, num | SHIFT), 31), s("ESC[1;2H"));
+        assert_eq!(kitty(with(Key::Home, num | SHIFT), 1), s("ESC[1;2H"));
+        assert_eq!(kitty(with(Key::Home, num | SHIFT), 31), s("ESC[1;130H"));
         // ロックのほかの 6 つのビットは書く。
         assert_eq!(
             kitty(letter('a', Modifiers::from_bits(u8::MAX)), 1),

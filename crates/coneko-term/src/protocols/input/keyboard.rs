@@ -51,14 +51,16 @@
 //!      （プログラムがフラグを戻さずに終わっても、シェルで `reset` と打てるように）。
 //!    - 矢印・Home・End・Insert・Delete・Page Up・Page Down・F1〜F12: 従来の形式でバイト列が無い組み合わせ
 //!      （Shift+Page Up、Control・Shift+Insert、Super+矢印）は、どのフラグでも送らない。押したときは、フラグ 8 か、
-//!      フラグ 1 の F3（従来の `CSI R` がカーソル位置の報告とぶつかる）のときだけ kitty の形式。繰り返しと解放は
+//!      フラグ 1 の F3（従来の `CSI R` がカーソル位置の報告とぶつかる）か、フラグ 1 で Caps Lock・Num Lock が
+//!      入っている（従来の形式では報告できない）ときだけ kitty の形式。繰り返しと解放は
 //!      kitty の形式。
 //!    - 字のキー（[`Key::Char`]）と、どのキーか分からない字（[`Key::Unidentified`]）: フラグ 8、またはフラグ 1 で
 //!      Alt・Control・Super・Hyper・Meta があるとき。字のキーを離したときは、フラグ 2 があれば kitty の形式
 //!      （押したときに字のまま送ったキーも、修飾キーを先に離したキーも、解放を送る）。
 //!    - どれにも当たらなければ、押下と繰り返しは従来の形式、解放は送らない。
 //! 5. kitty の形式に付ける欄は、フラグから決める（`KittyFields::from_flags`）。関連する字は、Alt・Control・
-//!    Super・Hyper・Meta があるときは付けない。Caps Lock・Num Lock の状態は、修飾キーの値に書かない。
+//!    Super・Hyper・Meta があるときは付けない。Caps Lock・Num Lock の状態は、フラグ 8 ならどのキーにも、
+//!    フラグ 1 なら字を作らないキーにだけ、修飾キーの値に書く。
 //!
 //! # 例
 //!
@@ -185,6 +187,13 @@ pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEn
     let release = event.kind == KeyEventKind::Release;
     let lock = Modifiers::CAPS_LOCK | Modifiers::NUM_LOCK;
     let modified = !event.modifiers.difference(lock).is_empty();
+    // ロックの状態を報告するか。字を作るキーでは、フラグ 8 のときだけ。
+    let produces_text = match event.key {
+        Key::Keypad(key) => types_text(key),
+        key => matches!(key, Key::Char(_) | Key::Unidentified),
+    };
+    let reports_locks = all || (disambiguate && !produces_text);
+    let locked = reports_locks && !(event.modifiers & lock).is_empty();
     // 字を作るのを妨げる修飾キー。
     let command = !event
         .modifiers
@@ -218,7 +227,7 @@ pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEn
                 return KeyEncoding::None;
             }
             let f3 = event.key == Key::Function(FunctionKey::F3);
-            if press && !all && !(f3 && disambiguate) {
+            if press && !all && !(f3 && disambiguate) && !locked {
                 return KeyEncoding::Legacy;
             }
             out.truncate(start);
@@ -251,6 +260,7 @@ pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEn
     }
     let mut fields = KittyFields::from_flags(flags);
     fields.text &= !command;
+    fields.lock_modifiers = reports_locks;
     if write_kitty(out, &event, fields) {
         KeyEncoding::Kitty
     } else {
