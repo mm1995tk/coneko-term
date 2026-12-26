@@ -61,7 +61,7 @@ pub(super) fn selection(rest: &[u8]) -> Option<Selection<'_>> {
     })
 }
 
-/// OSC 52 のイベントの `id` の頭。OSC 5522 の `id` には `:` が入らない（[`super::osc5522::clean_id`]）。
+/// OSC 52 のイベントの `id` の頭。OSC 5522 の `id` には `:` が入らない（`kitty::clipboard::sanitize_identifier`）。
 const OSC52_ID: &str = "osc52:";
 const TEXT_PLAIN: &str = "text/plain";
 
@@ -200,8 +200,8 @@ mod tests {
         }
         out
     }
-    use super::super::osc5522::clean_id;
     use super::super::*;
+    use terminal_specs::spec::kitty::clipboard::sanitize_identifier;
 
     /// `52;` に続く文字列を、終わりの字 `terminator` の 1 つのシーケンスとして渡す。
     fn send(c: &mut Osc52, body: &str, terminator: Terminator) -> Option<Output> {
@@ -269,7 +269,9 @@ mod tests {
         assert_ne!(a, b);
         assert!(osc52::is_osc52_id(&a) && osc52::is_osc52_id(&b));
         // OSC 5522 の `id` には `:` が入らないので、OSC 52 のものと見なさない。
-        assert!(!osc52::is_osc52_id(&clean_id("osc52:1")));
+        assert!(!osc52::is_osc52_id(
+            &sanitize_identifier("osc52:1").collect::<String>()
+        ));
     }
 
     #[test]

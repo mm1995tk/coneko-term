@@ -110,6 +110,84 @@ pub const MAX_CHUNK_BYTES: usize = 4096;
 /// 64 × 1024 × 1024 バイトにした（これだけ受ければ、どちらの読み方でも下限を満たす）。
 pub const MIN_WRITE_CAPACITY: usize = 64 * 1024 * 1024;
 
+/// メタデータの項目 1 つを、キーに合わせて読んだもの。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Metadata<'a> {
+    /// `type`。
+    Type(Type),
+
+    /// `status`。
+    Status(Status),
+
+    /// `mime`。base64 のまま。
+    Mime(&'a str),
+
+    /// `loc`。
+    Location(Location),
+
+    /// `pw`。base64 のまま。
+    Password(&'a str),
+
+    /// `name`。base64 のまま。
+    Name(&'a str),
+
+    /// `id`。書かれたままの値で、使えない字は [`sanitize_identifier`] で取り除く。
+    Identifier(&'a str),
+}
+
+impl<'a> Metadata<'a> {
+    /// 値をキーに合わせて読む。仕様に無い値なら `None`。base64 の値は確かめない。
+    pub fn new(key: MetadataKey, value: &'a str) -> Option<Self> {
+        Some(match key {
+            MetadataKey::Type => Self::Type(Type::try_from(value.as_bytes()).ok()?),
+            MetadataKey::Status => Self::Status(Status::try_from(value.as_bytes()).ok()?),
+            MetadataKey::Mime => Self::Mime(value),
+            MetadataKey::Location => Self::Location(Location::try_from(value.as_bytes()).ok()?),
+            MetadataKey::Password => Self::Password(value),
+            MetadataKey::Name => Self::Name(value),
+            MetadataKey::Identifier => Self::Identifier(value),
+        })
+    }
+}
+
+/// `type=wdata` のパケットの意味。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteData<'a> {
+    /// `mime` もデータも無い。書き込みの終わり。
+    End,
+
+    /// データの塊。
+    Chunk {
+        /// `mime`。base64 のまま。
+        mime: &'a str,
+
+        /// データの base64。同じ種類の塊をつなげたものが、正しい base64 になる。
+        data: &'a [u8],
+    },
+}
+
+impl<'a> WriteData<'a> {
+    /// `mime` とペイロードから読む。データがあるのに `mime` が無ければ `None`（[`Status::Invalid`] で断る誤り）。
+    pub fn new(mime: Option<&'a str>, data: &'a [u8]) -> Option<Self> {
+        match mime {
+            Some(mime) => Some(Self::Chunk { mime, data }),
+            None => data.is_empty().then_some(Self::End),
+        }
+    }
+}
+
+/// 読み取りと別名のペイロードを base64 から戻したものを、MIME の種類に分ける。種類として正しい字かは確かめない。
+pub fn split_mime_types(payload: &[u8]) -> impl Iterator<Item = &[u8]> {
+    payload.split(|&byte| byte == MIME_SEPARATOR)
+}
+
+/// `id` から、使えない字を取り除く。
+pub fn sanitize_identifier(id: &str) -> impl Iterator<Item = char> + '_ {
+    id.bytes()
+        .filter(|&byte| is_identifier_byte(byte))
+        .map(char::from)
+}
+
 /// `id` に使える字か。英字・数字と `-`・`_`・`+`・`.`。端末はほかの字を取り除いてから返答に書く。
 pub const fn is_identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'+' | b'.')
@@ -217,6 +295,23 @@ mod tests {
             &["ok", "ERROR", "ENOENT"],
             |b| Status::try_from(b).map(Status::name),
         );
+    }
+
+    #[test]
+    fn write_data_without_a_type_is_the_end() {
+        let chunk = |mime, data| Some(WriteData::Chunk { mime, data });
+        assert_eq!(WriteData::new(None, b""), Some(WriteData::End));
+        assert_eq!(WriteData::new(None, b"aGk="), None);
+        assert_eq!(WriteData::new(Some("YQ=="), b""), chunk("YQ==", &b""[..]));
+        assert_eq!(
+            WriteData::new(Some("YQ=="), b"aGk="),
+            chunk("YQ==", b"aGk=")
+        );
+    }
+
+    #[test]
+    fn identifiers_are_sanitized() {
+        assert!(sanitize_identifier("a b\x1b[c_+.-日").eq("abc_+.-".chars()));
     }
 
     #[test]

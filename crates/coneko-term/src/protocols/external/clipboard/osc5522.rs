@@ -1,8 +1,8 @@
 //! kitty の clipboard protocol（OSC 5522）: パケットの読み取りと返事の書き出し、書き込みの組み立てと
 //! 読み取りの頼み。
 //!
-//! パケットを読むこと（[`packet`]）と、`id`・`mime`・MIME の種類の並びを読むこと（[`clean_id`]・[`mime`]・
-//! [`mime_types`]）と、返事のバイト列を書くことは、バイト列と値だけを扱う関数でする。
+//! パケットを読むこと（[`packet`]）と、`mime`・MIME の種類の並びを読むこと（[`mime`]・[`mime_types`]）と、
+//! 返事のバイト列を書くことは、バイト列と値だけを扱う関数でする。
 //!
 //! 書き込みは、`type=write` で始まり、MIME の種類ごとの `type=wdata` と別名の `type=walias` を溜め、
 //! 終わりの `type=wdata` で 1 つの [`ClipboardWrite`] にする。組み立て中の書き込みは同時に 1 つ。
@@ -13,8 +13,8 @@
 use std::borrow::Cow;
 
 use terminal_specs::spec::kitty::clipboard::{
-    self as kitty, is_identifier_byte, MetadataKey, ReplyBody, Status, LIST_MIME_TYPES,
-    MAX_CHUNK_BYTES,
+    self as kitty, is_identifier_byte, sanitize_identifier, split_mime_types, Location, Metadata,
+    MetadataKey, ReplyBody, Status, WriteData, LIST_MIME_TYPES, MAX_CHUNK_BYTES,
 };
 use terminal_specs::spec::kitty::metadata_pairs;
 use terminal_specs::WriteSequence;
@@ -42,7 +42,7 @@ pub(super) const MAX_READ_MIMES: usize = 256;
 pub struct Packet<'a> {
     /// `type`。無い・知らない値なら `None`。
     pub kind: Option<Type>,
-    /// `id`（無ければ空）。使えない字を取り除く前のもの。[`clean_id`] で取り除く。
+    /// `id`（無ければ空）。使えない字を取り除く前のもの。[`sanitize_identifier`] で取り除く。
     pub id: &'a str,
     /// `loc`。無ければ主のクリップボード、`primary` なら primary selection、知らない値なら `None`。
     pub location: Option<ClipboardLocation>,
@@ -64,32 +64,30 @@ pub(super) fn packet(rest: &[u8]) -> Option<Packet<'_>> {
         payload,
     };
     for (k, v) in metadata_pairs(meta) {
-        let Some(v) = v else { continue };
-        match MetadataKey::try_from(k.as_bytes()) {
-            Ok(MetadataKey::Type) => p.kind = Type::try_from(v.as_bytes()).ok(),
-            Ok(MetadataKey::Identifier) => p.id = v,
-            Ok(MetadataKey::Location) => p.location = location(v),
-            Ok(MetadataKey::Mime) => p.mime = Some(v),
-            Ok(MetadataKey::Status | MetadataKey::Password | MetadataKey::Name) | Err(_) => {}
+        let (Ok(key), Some(value)) = (MetadataKey::try_from(k.as_bytes()), v) else {
+            continue;
+        };
+        match Metadata::new(key, value) {
+            Some(Metadata::Type(kind)) => p.kind = Some(kind),
+            Some(Metadata::Identifier(id)) => p.id = id,
+            Some(Metadata::Location(Location::Primary)) => {
+                p.location = Some(ClipboardLocation::Primary);
+            }
+            Some(Metadata::Mime(mime)) => p.mime = Some(mime),
+            Some(Metadata::Status(_) | Metadata::Password(_) | Metadata::Name(_)) => {}
+            // 知らない種類と場所は、前に書いてある値も使わない
+            None => match key {
+                MetadataKey::Type => p.kind = None,
+                MetadataKey::Location => p.location = None,
+                MetadataKey::Status
+                | MetadataKey::Mime
+                | MetadataKey::Password
+                | MetadataKey::Name
+                | MetadataKey::Identifier => {}
+            },
         }
     }
     Some(p)
-}
-
-fn location(loc: &str) -> Option<ClipboardLocation> {
-    use terminal_specs::spec::kitty::clipboard::Location;
-    match Location::try_from(loc.as_bytes()) {
-        Ok(Location::Primary) => Some(ClipboardLocation::Primary),
-        Err(_) => None,
-    }
-}
-
-/// OSC 5522 の `id` から、使えない字（英字・数字と `_` `+` `.` `-` 以外）を取り除く。`id` は返答にそのまま
-/// 入るので、制御文字などを通さないため（仕様）。
-pub(super) fn clean_id(id: &str) -> String {
-    id.chars()
-        .filter(|&c| c.is_ascii() && is_identifier_byte(c as u8))
-        .collect()
 }
 
 /// OSC 5522 の `mime` を base64 から戻したものを、MIME の種類として読む。UTF-8 で、空でなく、制御文字と
@@ -102,10 +100,7 @@ fn mime(decoded: &[u8]) -> Option<&str> {
 /// OSC 5522 の `type=read`・`type=walias` のペイロードを base64 から戻したものを、空白 1 字で区切った MIME の種類の並び
 /// として読む。UTF-8 でないか、[`mime`] で読めない種類が 1 つでもあれば `None`。
 fn mime_types(decoded: &[u8]) -> Option<Vec<&str>> {
-    decoded
-        .split(|&b| b == kitty::MIME_SEPARATOR)
-        .map(mime)
-        .collect()
+    split_mime_types(decoded).map(mime).collect()
 }
 
 /// OSC 5522 の状態: 組み立て中の書き込み（同時に 1 つ）と、呼ぶ側の答えを待つもの。エラーのあとは
@@ -188,7 +183,7 @@ impl Osc5522 {
     fn start_write(&mut self, p: &Packet<'_>) -> Option<Output> {
         // 新しい書き込みは、途中のものを捨てて始める。
         self.pending = None;
-        let id = clean_id(p.id);
+        let id = sanitize_identifier(p.id).collect::<String>();
         let Some(location) = p.location else {
             return Some(error(&id, ClipboardWriteError::Einval));
         };
@@ -206,23 +201,21 @@ impl Osc5522 {
 
     fn wdata(&mut self, packet: &Packet<'_>) -> Option<Output> {
         let mut p = self.pending.take()?;
-        let id = clean_id(packet.id);
+        let id = sanitize_identifier(packet.id).collect::<String>();
         if !id.is_empty() {
             p.id = id;
         }
-        let Some(mime) = packet.mime else {
-            // 終わり: `mime` もデータも無い。
-            if !packet.payload.is_empty() {
-                return Some(error(&p.id, ClipboardWriteError::Einval));
-            }
-            return Some(self.wait_for_answer(p.finish()));
+        let (mime, data) = match WriteData::new(packet.mime, packet.payload) {
+            None => return Some(error(&p.id, ClipboardWriteError::Einval)),
+            Some(WriteData::End) => return Some(self.wait_for_answer(p.finish())),
+            Some(WriteData::Chunk { mime, data }) => (mime, data),
         };
         let Some(mime) = decode_mime(mime) else {
             return Some(error(&p.id, ClipboardWriteError::Einval));
         };
         let items = &p.items;
         let at = find(&p.order, |i| items[i].0.as_str(), &mime);
-        p.total += packet.payload.len();
+        p.total += data.len();
         if at.is_err() {
             p.names += mime.len();
         }
@@ -239,14 +232,14 @@ impl Osc5522 {
             }
         };
         // 分けて送られたパケットは、つなげてから戻したのと同じになる（個々の長さは 4 の倍数でなくてよい）。
-        p.items[i].1.push(packet.payload);
+        p.items[i].1.push(data);
         self.pending = Some(p);
         None
     }
 
     fn walias(&mut self, packet: &Packet<'_>) -> Option<Output> {
         let mut p = self.pending.take()?;
-        let id = clean_id(packet.id);
+        let id = sanitize_identifier(packet.id).collect::<String>();
         if !id.is_empty() {
             p.id = id;
         }
@@ -302,7 +295,7 @@ impl Osc5522 {
         } else {
             ClipboardReadRequest::Mimes(types.into_iter().map(str::to_string).collect())
         };
-        let id = clean_id(p.id);
+        let id = sanitize_identifier(p.id).collect::<String>();
         if self.reads.len() >= MAX_WAITING {
             return Some(Output::Reply(Reply::ReadError {
                 id: Cow::Owned(id),
@@ -647,9 +640,8 @@ mod tests {
     //! `Terminal` の入力から呼ぶ側の答えまでの流れは結合テスト（`tests/clipboard.rs`）に置く。
 
     use super::super::osc5522::{
-        clean_id, mime, mime_types, write_read_data_reply, write_read_error,
-        write_read_types_reply, write_write_reply, Osc5522, Packet, Type, MAX_ITEMS,
-        MAX_READ_MIMES,
+        mime, mime_types, write_read_data_reply, write_read_error, write_read_types_reply,
+        write_write_reply, Osc5522, Packet, Type, MAX_ITEMS, MAX_READ_MIMES,
     };
     use super::super::*;
     use crate::support::base64;
@@ -1126,7 +1118,6 @@ mod tests {
 
     #[test]
     fn decoded_contents() {
-        assert_eq!(clean_id("a b\x1b[c_+.-日"), "abc_+.-");
         assert_eq!(mime(b"text/plain"), Some("text/plain"));
         assert_eq!(mime(b""), None);
         assert_eq!(mime(b"text plain"), None);
