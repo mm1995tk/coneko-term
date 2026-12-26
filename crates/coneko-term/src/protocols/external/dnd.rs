@@ -611,20 +611,26 @@ fn clean_text(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
+/// 端末からプログラムへ、そのままの字で送れる MIME の種類か。
 fn valid_mime(m: &str) -> bool {
     !m.is_empty()
         && m.chars().count() <= MAX_MIME_LEN
         && !m.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
-/// 空白 1 字で区切った MIME の一覧。多すぎれば `Efbig`、UTF-8 でない・不正な種類があれば `Einval`。
+/// 空白で区切った MIME の一覧。仕様の区切りは空白 1 字だが、kitty に合わせて、続けて書いた空白と前後の空白も
+/// 受ける。多すぎれば `Efbig`、UTF-8 でないか、長すぎる種類があれば `Einval`。空白のほかの字は、kitty と同じく
+/// 確かめない。
 fn parse_mimes(payload: &[u8]) -> Result<Vec<String>, DndError> {
     let text = std::str::from_utf8(payload).map_err(|_| DndError::Einval)?;
-    let mimes: Vec<String> = split_mime_types(text).map(str::to_string).collect();
+    let mimes: Vec<String> = split_mime_types(text)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
     if mimes.len() > MAX_MIMES {
         return Err(DndError::Efbig);
     }
-    if !mimes.iter().all(|m| valid_mime(m)) {
+    if mimes.iter().any(|m| m.chars().count() > MAX_MIME_LEN) {
         return Err(DndError::Einval);
     }
     Ok(mimes)
@@ -968,14 +974,20 @@ mod tests {
     }
 
     #[test]
-    fn mime_types_are_separated_by_one_space() {
+    fn mime_types_are_separated_by_spaces() {
         let mimes = |payload| parse_mimes(payload);
         assert_eq!(
             mimes(b"text/plain image/png"),
             Ok(vec!["text/plain".to_string(), "image/png".to_string()])
         );
+        assert_eq!(
+            mimes(b" a/b  c/d "),
+            Ok(vec!["a/b".to_string(), "c/d".to_string()])
+        );
         assert_eq!(mimes(b""), Ok(Vec::new()));
-        for bad in [&b"a/b\tc/d"[..], b"a/b  c/d", b"a/b ", b"\xff"] {
+        assert_eq!(mimes(b"a/b\tc/d"), Ok(vec!["a/b\tc/d".to_string()]));
+        let long = "a".repeat(MAX_MIME_LEN + 1);
+        for bad in [&b"\xff"[..], long.as_bytes()] {
             assert_eq!(mimes(bad), Err(DndError::Einval), "{bad:?}");
         }
     }

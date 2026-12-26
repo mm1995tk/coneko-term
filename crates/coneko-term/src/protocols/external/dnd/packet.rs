@@ -8,14 +8,14 @@
 //!
 //! - `i`・`o`・`x`・`y`・`X`・`Y`: 10 進の整数（先頭の `-` を 1 つ受ける。`+` は受けない）。
 //!   符号付きと符号無しのどちらの 32 ビットにも収まらなければパケットを読まない。`i` は負でも読まない。
-//! - `m`: 1 なら続きあり。ほかの値と読めない値は、全部続きなし。
+//! - `m`: 0 以外の数なら続きあり（仕様の値は 0 と 1 で、kitty はほかの数も 1 と同じに扱う）。読めない値は続きなし。
 //! - `t`: ちょうど 1 字。0 字か 2 字以上ならパケットを読まない。知らない字もそのまま持つ。
 //! - 同じキーが何度もあれば後のものを読み、`=` の無い項目と知らないキーは読み飛ばす。
 
 use terminal_specs::spec::kitty::dnd::{
-    is_integer, split_error, DropRequest as SpecDropRequest, MetadataKey, More,
-    ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, ERROR_UNKNOWN, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
-    MIME_SEPARATOR, START_DRAG_X, URI_LIST_MIME,
+    is_integer, split_error, DropRequest as SpecDropRequest, MetadataKey, ACCEPT_MACHINE_ID_X,
+    CANCEL_DRAG_Y, ERROR_UNKNOWN, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MIME_SEPARATOR, START_DRAG_X,
+    URI_LIST_MIME,
 };
 use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
 
@@ -93,13 +93,13 @@ impl<'a> Command<'a> {
 pub struct Unreadable {
     /// `t` が書いてあったか。
     pub kind_given: bool,
-    /// `m` が 1（続きの塊がある）。
+    /// `m` が 0 でない（続きの塊がある）。
     pub more: bool,
 }
 
 /// `m` の値が、続きの塊があることを表すか。
 fn remaining(value: &str) -> bool {
-    decimal::unsigned(value).and_then(|n| More::try_from(n).ok()) == Some(More::Remaining)
+    decimal::unsigned(value).is_some_and(|n| n != 0)
 }
 
 /// 1 つのパケットのメタデータ。`o`・`x`・`y`・`X`・`Y` の意味は `t` ごとに違うので、数のまま持つ。
@@ -109,7 +109,7 @@ pub struct Meta {
     pub kind: char,
     /// `t` が書いてあったか（分けて送る続きのパケットは `t` を省いてよい）。
     pub kind_given: bool,
-    /// `m` が 1（続きの塊がある）。
+    /// `m` が 0 でない（続きの塊がある）。
     pub more: bool,
     /// `i`（省略は 0）。
     pub id: u32,
@@ -192,9 +192,9 @@ impl Meta {
         OfferSwitch::try_from(u32::try_from(self.x?).ok()?).ok()
     }
 
-    /// `o` をドロップの操作として読む（省略は 0）。知らない値なら `None`。
-    pub fn drop_operation(&self) -> Option<Option<DndOperation>> {
-        DndOperation::from_code(self.operation.unwrap_or(0))
+    /// `o` をドロップの操作として読む。受けないとき（0 と省略）と、知らない値（kitty と同じ）は `None`。
+    pub fn drop_operation(&self) -> Option<DndOperation> {
+        DndOperation::from_code(self.operation?).flatten()
     }
 
     /// `t=o` の `o` を申し出る操作として読む（省略は 0、読めない）。
@@ -440,10 +440,11 @@ mod tests {
     }
 
     #[test]
-    fn only_one_means_more() {
-        assert!(meta(b"72;m=1").more);
-        assert!(meta(b"72;m=01").more);
-        for not_more in [&b"72;m=2"[..], b"72;m=", b"72;m=+1", b"72;m=0", b"72;m=x"] {
+    fn numbers_other_than_zero_mean_more() {
+        for more in [&b"72;m=1"[..], b"72;m=01", b"72;m=2"] {
+            assert!(meta(more).more, "{more:?}");
+        }
+        for not_more in [&b"72;m=00"[..], b"72;m=", b"72;m=+1", b"72;m=0", b"72;m=x"] {
             assert!(!meta(not_more).more, "{not_more:?}");
         }
         // 後のものを読む
@@ -487,10 +488,10 @@ mod tests {
         );
         assert_eq!(meta(b"72;t=o:x=3").offer_switch(), None);
         assert_eq!(meta(b"72;t=o").offer_switch(), None);
-        assert_eq!(meta(b"72;t=m").drop_operation(), Some(None));
+        assert_eq!(meta(b"72;t=m").drop_operation(), None);
         assert_eq!(
             meta(b"72;t=m:o=2").drop_operation(),
-            Some(Some(DndOperation::Move))
+            Some(DndOperation::Move)
         );
         assert_eq!(meta(b"72;t=m:o=3").drop_operation(), None);
         assert_eq!(meta(b"72;t=m:o=-1").drop_operation(), None);

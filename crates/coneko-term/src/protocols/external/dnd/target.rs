@@ -160,9 +160,6 @@ impl DropTarget {
         if !acceptance.accepting() || self.phase != Phase::Over {
             return Output::default();
         }
-        let Some(operation) = meta.drop_operation() else {
-            return Output::default();
-        };
         let mimes = if payload.is_empty() {
             None
         } else {
@@ -171,7 +168,10 @@ impl DropTarget {
                 Err(_) => return Output::default(),
             }
         };
-        Output::event(DndEvent::DropResponse { operation, mimes })
+        Output::event(DndEvent::DropResponse {
+            operation: meta.drop_operation(),
+            mimes,
+        })
     }
 
     /// `t=r:o=operation`: プログラムがドロップを読み終えた。
@@ -184,7 +184,7 @@ impl DropTarget {
                 "",
             ));
         }
-        let operation = meta.drop_operation().unwrap_or(None);
+        let operation = meta.drop_operation();
         self.clear();
         Output::event(DndEvent::DropFinished { operation })
     }

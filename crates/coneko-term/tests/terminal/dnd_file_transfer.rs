@@ -99,18 +99,20 @@ fn osc_5113_without_semicolon_does_nothing() {
 }
 
 #[test]
-fn more_other_than_one_ends_the_chunks() {
+fn more_other_than_zero_continues_the_chunks() {
     let mut t = Terminal::new(5, 20);
-    // `m=2` は続きなし: その場で受け付ける
-    t.write(b"\x1b]72;t=a:m=2;a/b\x1b\\");
+    // `m=2` も続きあり
+    t.write(b"\x1b]72;t=a:m=2;a/\x1b\\");
+    assert!(dnd(&mut t).is_empty());
+    t.write(b"\x1b]72;m=0;b\x1b\\");
     assert_eq!(
         dnd(&mut t),
         vec![DndEvent::DropEnabled {
             mimes: vec!["a/b".into()]
         }]
     );
-    // `m=1` の後の `m=2` は、続きのうちの最後
-    t.write(b"\x1b]72;t=a:m=1;c/\x1b\\\x1b]72;m=2;d\x1b\\");
+    // 数でない `m` は続きなし
+    t.write(b"\x1b]72;t=a:m=1;c/\x1b\\\x1b]72;m=x;d\x1b\\");
     assert_eq!(
         dnd(&mut t),
         vec![DndEvent::DropEnabled {

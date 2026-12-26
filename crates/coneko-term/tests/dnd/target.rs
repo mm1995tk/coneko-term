@@ -218,6 +218,7 @@ fn response_to_a_move_becomes_an_event() {
     t.send("t=m:o=1", "text/uri-list text/plain");
     t.send("t=m:o=2", "");
     t.send("t=m:o=0", "");
+    // 知らない値は、受けないものとして扱う
     t.send("t=m:o=9", "");
     assert_eq!(
         t.dnd(),
@@ -228,6 +229,10 @@ fn response_to_a_move_becomes_an_event() {
             },
             DndEvent::DropResponse {
                 operation: Some(DndOperation::Move),
+                mimes: None
+            },
+            DndEvent::DropResponse {
+                operation: None,
                 mimes: None
             },
             DndEvent::DropResponse {
