@@ -109,6 +109,7 @@
 \e[>31u	press	pageDown	shift	-	-	-	none	-
 -	press	f:1	-	-	-	-	legacy	\eOP
 -	press	f:3	-	-	-	-	legacy	\eOR
+-	press	f:3	shift	-	-	-	legacy	\e[13;2~
 -	press	f:5	ctrl	-	-	-	legacy	\e[15;5~
 -	press	f:12	shift	-	-	-	legacy	\e[24;2~
 -	press	f:13	-	-	-	-	none	-
@@ -240,6 +241,10 @@
 \e[>3u	release	f:13	-	-	-	-	kitty	\e[57376;1:3u
 \e[>1u	press	printScreen	-	-	-	-	kitty	\e[57361u
 \e[>1u	press	pause	-	-	-	-	kitty	\e[57362u
+-	press	menu	-	-	-	-	legacy	\e[29~
+-	press	menu	ctrl	-	-	-	legacy	\e[29;5~
+-	release	menu	-	-	-	-	none	-
+\e[>2u	release	menu	-	-	-	-	kitty	\e[57363;1:3u
 \e[>1u	press	menu	-	-	-	-	kitty	\e[57363u
 # 修飾キー単独・ロックのキー。フラグ 8 のときだけ
 -	press	modifier:leftShift	shift	-	-	-	none	-

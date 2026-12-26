@@ -35,7 +35,7 @@ pub(crate) struct LegacyOptions {
 /// - 離したとき。繰り返しは押したときと同じに書く。
 /// - Super つきの矢印、Shift か Control つきの Insert、Shift つきの Page Up・Page Down（画面のスクロールは
 ///   呼ぶ側が受け持つ）。
-/// - F13〜F35、Caps Lock などのロックのキー・Print Screen・Pause・メニューキー・メディアキー、修飾キー単独。
+/// - F13〜F35、Caps Lock などのロックのキー・Print Screen・Pause・メディアキー、修飾キー単独。
 /// - 字のキーで、従来の形式に書き方が無い組み合わせ（Super・Hyper・Meta つき、Control+Shift+英字 など）。呼ぶ側が kitty の
 ///   形式で送る。
 /// - 字を書く場面で [`KeyEvent::text`] が空のとき。
@@ -124,6 +124,10 @@ pub(crate) fn write_legacy(
             page(out, TildeKey::PageDown, held, value)
         }
         Key::Function(key) => function_key(out, key, value, app),
+        Key::Menu => {
+            write_tilde_key(out, TildeKey::Menu, value);
+            true
+        }
         Key::Char(c) => char_key(out, event, c, held),
         // どのキーか分からない字は、Control・Alt・Super・Hyper・Meta があると送らない。テンキーの数字と記号は、呼ぶ側が
         // 字のキーに替えて渡す。
@@ -134,7 +138,6 @@ pub(crate) fn write_legacy(
         | Key::NumLock
         | Key::PrintScreen
         | Key::Pause
-        | Key::Menu
         | Key::Media(_)
         | Key::Modifier(_) => false,
     }
@@ -205,12 +208,12 @@ fn page(out: &mut Vec<u8>, key: TildeKey, held: Held, value: u32) -> bool {
     true
 }
 
-/// F1〜F12。F13 以降は送らない。
+/// F1〜F12。F13 以降は送らない。修飾キーつきの F3 は、`CSI 1 ; m R` がカーソル位置の報告とぶつかるので `CSI 13 ; m ~`。
 fn function_key(out: &mut Vec<u8>, key: FunctionKey, value: u32, app: bool) -> bool {
     let cursor = match key {
         FunctionKey::F1 => Some(CursorKey::F1),
         FunctionKey::F2 => Some(CursorKey::F2),
-        FunctionKey::F3 => Some(CursorKey::F3),
+        FunctionKey::F3 if value == 0 => Some(CursorKey::F3),
         FunctionKey::F4 => Some(CursorKey::F4),
         _ => None,
     };
@@ -219,6 +222,7 @@ fn function_key(out: &mut Vec<u8>, key: FunctionKey, value: u32, app: bool) -> b
         return true;
     }
     let tilde = match key {
+        FunctionKey::F3 => TildeKey::F3,
         FunctionKey::F5 => TildeKey::F5,
         FunctionKey::F6 => TildeKey::F6,
         FunctionKey::F7 => TildeKey::F7,
@@ -422,7 +426,7 @@ mod tests {
             "OP", "OQ", "OR", "OS", "[15~", "[17~", "[18~", "[19~", "[20~", "[21~", "[23~", "[24~",
         ];
         let shifted = [
-            "[1;2P", "[1;2Q", "[1;2R", "[1;2S", "[15;2~", "[17;2~", "[18;2~", "[19;2~", "[20;2~",
+            "[1;2P", "[1;2Q", "[13;2~", "[1;2S", "[15;2~", "[17;2~", "[18;2~", "[19;2~", "[20;2~",
             "[21;2~", "[23;2~", "[24;2~",
         ];
         for (i, (p, s)) in plain.iter().zip(shifted).enumerate() {
@@ -440,6 +444,8 @@ mod tests {
             key(with(Key::Function(FunctionKey::F5), CTRL)),
             bytes("\x1b[15;5~")
         );
+        assert_eq!(key(KeyEvent::press(Key::Menu)), bytes("\x1b[29~"));
+        assert_eq!(key(with(Key::Menu, CTRL)), bytes("\x1b[29;5~"));
         for f in &FunctionKey::ALL[12..] {
             assert_eq!(key(KeyEvent::press(Key::Function(*f))), None);
         }

@@ -46,7 +46,8 @@
 //! 3. フラグ 1 も 8 も無ければ、テンキーのキーは、本体側の同じキーとして扱う（数字と記号は、その字のキー）。
 //! 4. キーごとに、kitty の形式で送るかを決める。
 //!    - 修飾キー単独・ロックのキー: フラグ 8 のときだけ。
-//!    - Print Screen・Pause・メニュー・F13 以降・メディアキー・テンキーの移動のキーと Enter: フラグ 1 か 8。
+//!    - Print Screen・Pause・F13 以降・メディアキー・テンキーの移動のキーと Enter: フラグ 1 か 8。
+//!    - Menu: フラグ 1・2・8 のどれか。
 //!    - テンキーの真ん中のキー: フラグ 1 か 8。繰り返しと解放は、フラグ 2 だけでも。
 //!    - テンキーの数字と記号: 字のキーと同じ。
 //!    - Esc: フラグ 1 か 8。
@@ -54,7 +55,7 @@
 //!      （プログラムがフラグを戻さずに終わっても、シェルで `reset` と打てるように）。
 //!    - 矢印・Home・End・Insert・Delete・Page Up・Page Down・F1〜F12: 従来の形式でバイト列が無い組み合わせ
 //!      （Shift+Page Up、Control・Shift+Insert、Super+矢印）は、どのフラグでも送らない。押したときは、フラグ 8 か、
-//!      フラグ 1 の F3（従来の `CSI R` がカーソル位置の報告とぶつかる）か、フラグ 1 で Caps Lock・Num Lock が
+//!      フラグ 1 の F3（`CSI R` がカーソル位置の報告とぶつかる）か、フラグ 1 で Caps Lock・Num Lock が
 //!      入っている（従来の形式では報告できない）ときだけ kitty の形式。繰り返しと解放は
 //!      kitty の形式。
 //!    - 字のキー（[`Key::Char`]）と、どのキーか分からない字（[`Key::Unidentified`]）: フラグ 8、またはフラグ 1 で
@@ -261,7 +262,9 @@ pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEn
             }
             true
         }
-        // Print Screen・Pause・メニュー・メディアキー・F13 以降（と、これから足されるキー）。従来の形式には無い。
+        // ここに来るのは、フラグ 1・2・8 のどれかがあるときだけ。
+        Key::Menu => true,
+        // Print Screen・Pause・メディアキー・F13 以降（と、これから足されるキー）。従来の形式には無い。
         _ => {
             if !disambiguate {
                 return KeyEncoding::None;

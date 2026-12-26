@@ -915,6 +915,9 @@ number_enum! {
         /// 6。Page Down。
         PageDown = 6,
 
+        /// 13。F3。修飾キーの無い F3 は [`CursorKey::F3`] でも送れる。
+        F3 = 13,
+
         /// 15。F5。
         F5 = 15,
 
@@ -938,6 +941,9 @@ number_enum! {
 
         /// 24。F12。
         F12 = 24,
+
+        /// 29。Menu。
+        Menu = 29,
     }
 }
 
@@ -1303,7 +1309,7 @@ mod tests {
         for b in 0u8..=255 {
             assert_eq!(CursorKey::try_from(b).is_ok(), b"ABCDHFEPQRS".contains(&b));
         }
-        check_numbers::<TildeKey>(&[2, 3, 5, 6, 15, 17, 18, 19, 20, 21, 23, 24]);
+        check_numbers::<TildeKey>(&[2, 3, 5, 6, 13, 15, 17, 18, 19, 20, 21, 23, 24, 29]);
         assert_eq!(u32::from(TildeKey::F5), 15);
         assert_eq!(u32::from(TildeKey::F11), 23);
         assert_eq!(TILDE_KEY_FINAL, b'~');

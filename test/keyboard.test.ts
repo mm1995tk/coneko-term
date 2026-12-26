@@ -165,7 +165,7 @@ test("keys: F1 to F12, with and without modifiers", async () => {
   ];
   plain.forEach((s, i) => assert.equal(key(ev(112 + i)), ESC + s));
   const shifted = [
-    "[1;2P", "[1;2Q", "[1;2R", "[1;2S", "[15;2~", "[17;2~", "[18;2~", "[19;2~", "[20;2~", "[21;2~", "[23;2~", "[24;2~",
+    "[1;2P", "[1;2Q", "[13;2~", "[1;2S", "[15;2~", "[17;2~", "[18;2~", "[19;2~", "[20;2~", "[21;2~", "[23;2~", "[24;2~",
   ];
   shifted.forEach((s, i) =>
     assert.equal(key(ev(112 + i, { shiftKey: true })), ESC + s),
