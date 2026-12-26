@@ -6,17 +6,14 @@ use super::Rgb;
 ///
 /// - `rgb:r/g/b`: 1〜4 桁の 16 進数を、桁の数の最大値に対する割合で 8 ビットにする。
 /// - `#rgb`（3・6・9・12 桁）: 書いた桁を 16 ビットの値の上位ビットとして読む（`#3a7` は `#3000a0007000`）。
-/// - `rgbi:r/g/b`: 0〜1 の実数（範囲の外は切り詰める。NaN は読めない）。
+/// - `rgbi:r/g/b`: 0〜1 の実数（範囲の外は切り詰める）。
 /// - 名前: X11 の色の一部。
 ///
 /// 大文字小文字は区別しない。`@` の後ろが数として読めなければ、全体を読めないとする。
 pub fn parse_spec(spec: &[u8]) -> Option<Rgb> {
     let s = match spec.iter().position(|&b| b == b'@') {
         Some(at) => {
-            std::str::from_utf8(&spec[at + 1..])
-                .ok()?
-                .parse::<f64>()
-                .ok()?;
+            real(&spec[at + 1..])?;
             &spec[..at]
         }
         None => spec,
@@ -45,11 +42,7 @@ pub fn parse_spec(spec: &[u8]) -> Option<Rgb> {
         let mut it = rest.split(|&b| b == b'/');
         let mut out = [0u8; 3];
         for o in &mut out {
-            let v: f64 = std::str::from_utf8(it.next()?).ok()?.parse().ok()?;
-            if v.is_nan() {
-                return None;
-            }
-            *o = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+            *o = (real(it.next()?)?.clamp(0.0, 1.0) * 255.0).round() as u8;
         }
         return it.next().is_none().then_some(out);
     }
@@ -62,6 +55,15 @@ pub fn parse_spec(spec: &[u8]) -> Option<Rgb> {
 fn strip_prefix_ignore_case<'a>(s: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
     let (head, rest) = s.split_at_checked(prefix.len())?;
     head.eq_ignore_ascii_case(prefix).then_some(rest)
+}
+
+/// 符号・小数点・指数を付けられる 10 進の実数。`inf` や `nan` は読めない。
+fn real(s: &[u8]) -> Option<f64> {
+    let digits = s
+        .iter()
+        .all(|b| matches!(b, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E'));
+    let text = std::str::from_utf8(s).ok()?;
+    digits.then(|| text.parse().ok()).flatten()
 }
 
 /// 1 から 4 桁の 16 進数を、16 ビットの値の上位 8 ビットにする（足りない桁は下に 0）。
@@ -128,7 +130,7 @@ mod tests {
             (b"rgbi:1.0/0.5/0", [255, 128, 0]),
             (b"RGBI:2/-1/0", [255, 0, 0]),
             (b"rgbi:2/-1/0", [255, 0, 0]),
-            (b"rgbi:inf/0/0", [255, 0, 0]),
+            (b"rgbi:1e999/0/0", [255, 0, 0]),
             (b"RED@0.5", [255, 0, 0]),
             (b"Maroon", [176, 48, 96]),
             (b"grey", [190, 190, 190]),
@@ -146,6 +148,8 @@ mod tests {
             b"rgb:12345/0/0",
             b"rgb://",
             b"rgbi:nan/0/0",
+            b"rgbi:inf/0/0",
+            b"red@inf",
             b"rgbi:0/0",
             b"rgbi:0/0/0/0",
             b"red@",
