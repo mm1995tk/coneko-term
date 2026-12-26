@@ -40,10 +40,10 @@
 //! 8（report all keys as escape codes）・16（report associated text）。
 //!
 //! 1. フラグ 1・2・8 のどれも無ければ、従来の形式。離したときは何も送らない。字のキー（[`Key::Char`]）で、従来の形式に
-//!    書き方が無い組み合わせ（Control+Shift+英字、Super・Hyper・Meta つき、ASCII に引けない字の Control つき）は、
+//!    書き方が無い組み合わせ（Control+Shift+英字、Super・Hyper・Meta つき、ASCII でない字と Alt+Shift など）は、
 //!    フラグが無くても kitty の形式で送る（文書の「Legacy text keys」）。
 //! 2. フラグ 2 が無ければ、離したときは何も送らず、繰り返しは押したときと同じに扱う。
-//! 3. フラグ 1 も 8 も無ければ、テンキーの移動のキーと Enter は、本体側の同じキーとして扱う。
+//! 3. フラグ 1 も 8 も無ければ、テンキーのキーは、本体側の同じキーとして扱う（数字と記号は、その字のキー）。
 //! 4. キーごとに、kitty の形式で送るかを決める。
 //!    - 修飾キー単独・ロックのキー: フラグ 8 のときだけ。
 //!    - Print Screen・Pause・メニュー・F13 以降・メディアキー・テンキーの移動のキーと Enter: フラグ 1 か 8。
@@ -167,8 +167,8 @@ pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEn
                 KeyEncoding::Legacy
             };
         }
-        // 従来の形式に書き方が無い、字のキーと修飾キーの組み合わせ。
-        if matches!(event.key, Key::Char(_))
+        // 従来の形式に書き方が無い、字を打つキーと修飾キーの組み合わせ。
+        if matches!(event.key, Key::Char(_) | Key::Keypad(KeypadKey::Separator))
             && !text
             && write_kitty(out, event, KittyFields::from_flags(flags))
         {
@@ -179,21 +179,20 @@ pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEn
     let all = flags & REPORT_ALL_KEYS_AS_ESCAPE_CODES != 0;
     let disambiguate = all || flags & DISAMBIGUATE_ESCAPE_CODES != 0;
     let event_types = flags & REPORT_EVENT_TYPES != 0;
-    if !disambiguate && !event_types {
-        return legacy(out, event);
-    }
-
     let mut event = *event;
+    // フラグ 1 と 8 では、テンキーを本体側と別のキーとして送る。
+    if !disambiguate {
+        event = main_key_of_keypad(event);
+    }
+    if !disambiguate && !event_types {
+        return legacy(out, &event);
+    }
     if !event_types {
         match event.kind {
             KeyEventKind::Release => return KeyEncoding::None,
             KeyEventKind::Repeat => event.kind = KeyEventKind::Press,
             KeyEventKind::Press => {}
         }
-    }
-    // フラグ 1 と 8 では、テンキーを本体側と別のキーとして送る。
-    if !disambiguate {
-        event.key = main_key_of_keypad(event.key);
     }
     let press = event.kind == KeyEventKind::Press;
     let release = event.kind == KeyEventKind::Release;
@@ -280,12 +279,33 @@ pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEn
     }
 }
 
-/// テンキーの移動のキーと Enter を、本体側の同じキーにする。ほかのキーはそのまま。
-fn main_key_of_keypad(key: Key) -> Key {
-    let Key::Keypad(keypad) = key else {
-        return key;
+/// テンキーのキーを、本体側の同じキーにする。数字と記号は、Shift で変わらない字のキーにする。区切りと真ん中のキーは、本体側に
+/// 同じキーが無いので、そのまま（kitty 本体と同じ）。
+fn main_key_of_keypad(mut event: KeyEvent<'_>) -> KeyEvent<'_> {
+    let Key::Keypad(keypad) = event.key else {
+        return event;
     };
-    match keypad {
+    let mut char_key = |c| {
+        event.alternates = AlternateKeys::NONE.with_shifted(c);
+        Key::Char(c)
+    };
+    event.key = match keypad {
+        KeypadKey::Digit0 => char_key('0'),
+        KeypadKey::Digit1 => char_key('1'),
+        KeypadKey::Digit2 => char_key('2'),
+        KeypadKey::Digit3 => char_key('3'),
+        KeypadKey::Digit4 => char_key('4'),
+        KeypadKey::Digit5 => char_key('5'),
+        KeypadKey::Digit6 => char_key('6'),
+        KeypadKey::Digit7 => char_key('7'),
+        KeypadKey::Digit8 => char_key('8'),
+        KeypadKey::Digit9 => char_key('9'),
+        KeypadKey::Decimal => char_key('.'),
+        KeypadKey::Divide => char_key('/'),
+        KeypadKey::Multiply => char_key('*'),
+        KeypadKey::Subtract => char_key('-'),
+        KeypadKey::Add => char_key('+'),
+        KeypadKey::Equal => char_key('='),
         KeypadKey::Enter => Key::Enter,
         KeypadKey::Left => Key::Left,
         KeypadKey::Right => Key::Right,
@@ -297,8 +317,9 @@ fn main_key_of_keypad(key: Key) -> Key {
         KeypadKey::End => Key::End,
         KeypadKey::Insert => Key::Insert,
         KeypadKey::Delete => Key::Delete,
-        _ => key,
-    }
+        KeypadKey::Separator | KeypadKey::Begin => event.key,
+    };
+    event
 }
 
 /// 修飾キーのうち、どれを押しているか。

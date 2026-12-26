@@ -194,7 +194,12 @@
 \e[>30u	press	unidentified	-	-	-	-	none	-
 # テンキー
 -	press	keypad:5	-	-	-	5	text	5
--	press	keypad:5	ctrl	-	-	5	none	-
+-	press	keypad:5	ctrl	-	-	5	legacy	\x1d
+-	press	keypad:5	alt	-	-	5	legacy	\e5
+-	press	keypad:5	ctrl+shift	-	-	5	kitty	\e[53;6u
+-	press	keypad:add	ctrl	-	-	+	legacy	+
+-	press	keypad:add	super	-	-	+	kitty	\e[43;9u
+-	press	keypad:separator	ctrl	-	-	,	kitty	\e[57416;5u
 -	press	keypad:enter	-	-	-	-	legacy	\r
 \e[?1h	press	keypad:left	-	-	-	-	legacy	\eOD
 -	press	keypad:begin	-	-	-	-	none	-
@@ -209,7 +214,7 @@
 \e[>3u	release	keypad:up	-	-	-	-	kitty	\e[57419;1:3u
 \e[>2u	press	keypad:up	-	-	-	-	legacy	\e[A
 \e[>2u	release	keypad:left	-	-	-	-	kitty	\e[1;1:3D
-\e[>2u	release	keypad:5	-	-	-	-	kitty	\e[57404;1:3u
+\e[>2u	release	keypad:5	-	-	-	-	kitty	\e[53;1:3u
 \e[>2u	release	keypad:begin	-	-	-	-	none	-
 \e[>2u	release	keypad:enter	-	-	-	-	none	-
 \e[>8u	press	keypad:enter	-	-	-	-	kitty	\e[57414u
