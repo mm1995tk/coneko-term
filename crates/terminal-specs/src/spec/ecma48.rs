@@ -1,6 +1,7 @@
 //! ECMA-48 第 5 版（1991）で決まる制御機能の識別子と値。
 
 use crate::spec::ecma35::GraphicSet;
+use crate::WriteSequence;
 
 byte_enum! {
     /// C0 制御文字（ECMA-48 5.2）。値は 1 バイトの表し方。
@@ -202,6 +203,45 @@ impl CsiKey {
             final_byte,
         }
     }
+}
+
+/// 制御シーケンスを書き出す。`parameters` は `;` で区切って並べる。
+pub fn write_csi(
+    out: &mut impl Extend<u8>,
+    key: CsiKey,
+    parameters: impl IntoIterator<Item = u64>,
+) {
+    write_csi_groups(out, key, parameters.into_iter().map(|p| [p]));
+}
+
+/// 制御シーケンスを書き出す。`parameters` は `;` で区切って並べ、1 つのパラメーターの中の値は `:` で区切る。
+pub fn write_csi_groups<P: AsRef<[u64]>>(
+    out: &mut impl Extend<u8>,
+    key: CsiKey,
+    parameters: impl IntoIterator<Item = P>,
+) {
+    out.extend([u8::from(C0::Esc), C1::Csi.esc_final()]);
+    out.extend(key.private_marker);
+    for (i, parameter) in parameters.into_iter().enumerate() {
+        if i > 0 {
+            out.extend([sequence_byte::SEPARATOR]);
+        }
+        for (j, &value) in parameter.as_ref().iter().enumerate() {
+            if j > 0 {
+                out.extend([sequence_byte::SUB_SEPARATOR]);
+            }
+            write_decimal(out, value);
+        }
+    }
+    out.extend(key.intermediate);
+    out.extend([key.final_byte]);
+}
+
+/// パラメーターの数を 10 進で書き出す。
+pub fn write_decimal(out: &mut impl Extend<u8>, n: u64) {
+    let highest = n.checked_ilog10().unwrap_or(0);
+    let digits = (0..=highest).rev().map(|place| n / 10u64.pow(place) % 10);
+    out.extend(digits.map(|digit| sequence_byte::DIGIT_FIRST + digit as u8));
 }
 
 /// ECMA-48 の制御シーケンスで表す制御機能。私用の印は無く、終端は 04/00〜06/15。中間バイトがあるのは SL・SR
@@ -598,10 +638,32 @@ number_enum! {
     }
 }
 
+impl WriteSequence for DeviceStatus {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        write_csi(out, ControlSequence::Dsr.key(), [u32::from(*self).into()]);
+    }
+}
+
+/// CPR（`CSI 行 ; 列 R`、ECMA-48 8.3.14）で報告する、今の位置。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CursorPositionReport {
+    /// 行（1 始まり）。
+    pub row: u64,
+
+    /// 列（1 始まり）。
+    pub column: u64,
+}
+
+impl WriteSequence for CursorPositionReport {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        write_csi(out, ControlSequence::Cpr.key(), [self.row, self.column]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::check_numbers;
+    use crate::test_support::{check_numbers, written};
 
     #[test]
     fn c0_bytes() {
@@ -916,5 +978,27 @@ mod tests {
                 assert_eq!(Sgr::from_param(x.param()), Some(x));
             }
         }
+    }
+
+    #[test]
+    fn control_sequences_are_written() {
+        let key = CsiKey::new(Some(b'>'), Some(b' '), b'q');
+        assert_eq!(written(|out| write_csi(out, key, [])), b"\x1b[> q");
+        assert_eq!(
+            written(|out| write_csi(out, key, [0, 9, 10, 105, u64::MAX])),
+            b"\x1b[>0;9;10;105;18446744073709551615 q"
+        );
+        let parameters: [&[u64]; 3] = [&[1, 2, 3], &[], &[4]];
+        assert_eq!(
+            written(|out| write_csi_groups(out, CsiKey::new(None, None, b'm'), parameters)),
+            b"\x1b[1:2:3;;4m"
+        );
+    }
+
+    #[test]
+    fn reports_are_written() {
+        assert_eq!(written(|out| DeviceStatus::Ready.write(out)), b"\x1b[0n");
+        let position = CursorPositionReport { row: 3, column: 40 };
+        assert_eq!(written(|out| position.write(out)), b"\x1b[3;40R");
     }
 }

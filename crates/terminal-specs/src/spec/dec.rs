@@ -1,7 +1,8 @@
 //! DEC が決めた私用の制御機能の識別子と値（DEC STD 070、VT100・VT510 の手引き）。
 
-use crate::spec::ecma48::CsiKey;
+use crate::spec::ecma48::{write_csi, CsiKey};
 use crate::spec::iso646::{ascii, Byte94};
+use crate::WriteSequence;
 
 /// 94 文字集合 DEC Special Graphics（[`special_graphics`]）の終端バイト。私用の範囲（03/00〜03/15）の値。
 pub const SPECIAL_GRAPHICS: u8 = b'0';
@@ -326,6 +327,94 @@ number_enum! {
     }
 }
 
+/// Primary DA の返答（`CSI ? Ps ; … c`）で名乗る属性の番号。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrimaryDeviceAttributes<'a>(pub &'a [u32]);
+
+impl WriteSequence for PrimaryDeviceAttributes<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        let attributes = self.0.iter().map(|&a| a.into());
+        write_csi(out, ControlSequence::PrimaryDaReport.key(), attributes);
+    }
+}
+
+/// Secondary DA の返答（`CSI > Pp ; Pv ; Pc c`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SecondaryDeviceAttributes {
+    /// 端末の種類（Pp）。
+    pub terminal_type: u32,
+
+    /// 版（Pv）。
+    pub version: u32,
+
+    /// ROM の番号（Pc）。
+    pub rom: u32,
+}
+
+impl WriteSequence for SecondaryDeviceAttributes {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        let parameters = [self.terminal_type, self.version, self.rom].map(u64::from);
+        write_csi(out, ControlSequence::SecondaryDa.key(), parameters);
+    }
+}
+
+/// DECXCPR（`CSI ? 行 ; 列 R`）で報告する、カーソルの位置。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExtendedCursorPositionReport {
+    /// 行（1 始まり）。
+    pub row: u64,
+
+    /// 列（1 始まり）。
+    pub column: u64,
+}
+
+impl WriteSequence for ExtendedCursorPositionReport {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        write_csi(out, ControlSequence::Decxcpr.key(), [self.row, self.column]);
+    }
+}
+
+/// DECRQM で問い合わせるモードの名前空間。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModeKind {
+    /// ANSI のモード（`CSI Pa $ p`）。
+    Ansi,
+
+    /// DEC の私用のモード（`CSI ? Pd $ p`）。
+    Private,
+}
+
+/// DECRQM で問い合わせるモード。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModeQuery {
+    /// 名前空間。
+    pub kind: ModeKind,
+
+    /// 書かれたままの番号（知らない番号も返答でそのまま返す）。
+    pub number: u32,
+}
+
+/// DECRPM（`CSI Pa ; Ps $ y`・`CSI ? Pd ; Ps $ y`）で報告する、モードの状態。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModeReport {
+    /// 問い合わせたモード。
+    pub query: ModeQuery,
+
+    /// モードの状態。
+    pub status: ModeStatus,
+}
+
+impl WriteSequence for ModeReport {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        let sequence = match self.query.kind {
+            ModeKind::Ansi => ControlSequence::DecrpmAnsi,
+            ModeKind::Private => ControlSequence::DecrpmPrivate,
+        };
+        let parameters = [self.query.number, self.status.into()].map(u64::from);
+        write_csi(out, sequence.key(), parameters);
+    }
+}
+
 number_enum! {
     /// DECSCUSR のパラメーターのうち、DEC（VT520）が決めたもの。
     ///
@@ -451,5 +540,45 @@ mod tests {
             |key| ControlSequence::from_key(key).is_some(),
             &cases.map(|(_, key)| key),
         );
+    }
+
+    #[test]
+    fn reports_are_written() {
+        use crate::test_support::written;
+        assert_eq!(
+            written(|out| PrimaryDeviceAttributes(&[1, 2]).write(out)),
+            b"\x1b[?1;2c"
+        );
+        assert_eq!(
+            written(|out| PrimaryDeviceAttributes(&[]).write(out)),
+            b"\x1b[?c"
+        );
+        let attributes = SecondaryDeviceAttributes {
+            terminal_type: 0,
+            version: 276,
+            rom: 1,
+        };
+        assert_eq!(written(|out| attributes.write(out)), b"\x1b[>0;276;1c");
+        let position = ExtendedCursorPositionReport { row: 3, column: 40 };
+        assert_eq!(written(|out| position.write(out)), b"\x1b[?3;40R");
+        for (kind, number, status, expected) in [
+            (
+                ModeKind::Ansi,
+                0,
+                ModeStatus::NotRecognized,
+                &b"\x1b[0;0$y"[..],
+            ),
+            (ModeKind::Private, 2004, ModeStatus::Set, b"\x1b[?2004;1$y"),
+            (
+                ModeKind::Private,
+                u32::MAX,
+                ModeStatus::Reset,
+                b"\x1b[?4294967295;2$y",
+            ),
+        ] {
+            let query = ModeQuery { kind, number };
+            let report = ModeReport { query, status };
+            assert_eq!(written(|out| report.write(out)), expected);
+        }
     }
 }

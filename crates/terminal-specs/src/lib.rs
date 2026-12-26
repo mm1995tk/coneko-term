@@ -89,15 +89,28 @@
 //! 端末の側が決める。
 #![no_std]
 
+#[cfg(test)]
+extern crate std;
+
 #[macro_use]
 mod support;
 
 pub mod registry;
 pub mod spec;
 
+pub use support::WriteSequence;
+
 #[cfg(test)]
 mod test_support {
     use crate::spec::ecma48::CsiKey;
+    use std::vec::Vec;
+
+    /// `write` が書き出したバイト列。
+    pub(super) fn written(write: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+        let mut out = Vec::new();
+        write(&mut out);
+        out
+    }
 
     // 規格にある番号は往復し、規格にない番号もエラーから元の値を取り出せる。
     pub(super) fn check_numbers<T: TryFrom<u32, Error = u32> + Into<u32>>(expected: &[u32]) {

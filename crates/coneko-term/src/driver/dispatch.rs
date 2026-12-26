@@ -50,6 +50,8 @@ use super::outbox::{forward_osc, push_dnd_events, push_program_status, sink, Out
 use super::pending::Pending;
 use super::state::State;
 use super::{Event, Terminal};
+use terminal_specs::WriteSequence;
+
 use crate::protocols::device;
 use crate::protocols::display::editing;
 use crate::protocols::display::graphics::{self, protocol as graphics_protocol};
@@ -156,7 +158,8 @@ impl Handler for State {
                     match report::apply(&self.terminal.screen, self.terminal.modes.origin, c) {
                         report::Output::Reply(reply) => reply,
                         report::Output::ModeAsked(query) => {
-                            query.reply(mode_status(&self.terminal, query))
+                            let status = mode_status(&self.terminal, query);
+                            report::Reply::Mode(report::ModeReport { query, status })
                         }
                     };
                 sink!(self).reply_with(|out| reply.write(out));

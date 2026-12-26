@@ -7,17 +7,21 @@
 //!
 //! モード（`crate::protocols::modes`）は使わない。カーソルの位置に要る原点モード（DECOM）は値で受け取る。
 //! DECRQM は、問い合わせたモード（[`ModeQuery`]）を [`Output::ModeAsked`] で返し、入出力の係がモードの状態
-//! （`terminal-specs` の `dec::ModeStatus`）を調べて [`ModeQuery::reply`] で返答にする。
+//! （`terminal-specs` の `dec::ModeStatus`）を調べて [`ModeReport`] で返答にする。
 
-pub use terminal_specs::spec::dec::ModeStatus;
+pub use terminal_specs::spec::dec::{ModeKind, ModeQuery, ModeReport, ModeStatus};
 pub use terminal_specs::spec::ecma48::DeviceStatus;
 
 use crate::terminal::screen::Screen;
 
 use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, single_intermediate, write_csi};
-use terminal_specs::spec::dec::{self, PrivateDeviceStatus};
-use terminal_specs::spec::ecma48::{self, CsiKey};
+use crate::vt::sequence::{first_param, single_intermediate};
+use terminal_specs::spec::dec::{
+    self, ExtendedCursorPositionReport, PrimaryDeviceAttributes, PrivateDeviceStatus,
+    SecondaryDeviceAttributes,
+};
+use terminal_specs::spec::ecma48::{self, CsiKey, CursorPositionReport};
+use terminal_specs::WriteSequence;
 
 /// 問い合わせ 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,34 +54,6 @@ pub enum PositionForm {
     Cpr,
     /// DECXCPR（`CSI ? 行;列 R`）。`CSI ? 6 n` への返答。
     Decxcpr,
-}
-
-/// DECRQM で問い合わせたモードの名前空間。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModeKind {
-    /// ANSI のモード（`CSI Pa $ p`）。
-    Ansi,
-    /// DEC の私用のモード（`CSI ? Pd $ p`）。
-    Private,
-}
-
-/// DECRQM で問い合わせたモード。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ModeQuery {
-    /// 名前空間。
-    pub kind: ModeKind,
-    /// 書かれたままの番号（知らない番号も返答でそのまま返す）。
-    pub number: u32,
-}
-
-impl ModeQuery {
-    /// このモードの状態 `status` を入れた返答（DECRPM）。
-    pub(crate) fn reply(self, status: ModeStatus) -> Reply<'static> {
-        Reply::Mode {
-            query: self,
-            status,
-        }
-    }
 }
 
 impl Query {
@@ -154,82 +130,39 @@ pub(crate) fn from_csi<'a>(
 /// 問い合わせへの返答。値は実行（`apply`）が決めて入れる（DECRQM のモードの状態だけは入出力の係が調べる）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reply<'a> {
-    /// Primary DA の返答（`CSI ? Ps;… c`）。名乗る属性を並べる。
-    PrimaryDeviceAttributes(&'a [u32]),
-    /// Secondary DA の返答（`CSI > Pp;Pv;Pc c`）。
-    SecondaryDeviceAttributes {
-        /// 端末の種類（Pp）。
-        terminal_type: u32,
-        /// 版（Pv）。
-        version: u32,
-        /// ROM の番号（Pc）。
-        rom: u32,
-    },
-    /// DSR（`CSI Ps n`）。
+    /// Primary DA の返答。名乗る属性を並べる。
+    PrimaryDeviceAttributes(PrimaryDeviceAttributes<'a>),
+    /// Secondary DA の返答。
+    SecondaryDeviceAttributes(SecondaryDeviceAttributes),
+    /// DSR。
     DeviceStatus(DeviceStatus),
-    /// カーソルの位置（`CSI 行;列 R`・`CSI ? 行;列 R`）。行と列は 1 始まり。
-    CursorPosition {
-        /// 報告の形。
-        form: PositionForm,
-        /// 行（1 始まり）。
-        row: usize,
-        /// 列（1 始まり）。
-        column: usize,
-    },
-    /// DECRPM（`CSI Pa;Ps $ y`・`CSI ? Pd;Ps $ y`）。
-    Mode {
-        /// 問い合わせたモード。
-        query: ModeQuery,
-        /// モードの状態。
-        status: ModeStatus,
-    },
+    /// CPR。
+    CursorPosition(CursorPositionReport),
+    /// DECXCPR。
+    ExtendedCursorPosition(ExtendedCursorPositionReport),
+    /// DECRPM。
+    Mode(ModeReport),
 }
 
-impl Reply<'_> {
-    /// 返答のバイト列を `out` の後ろに書く。
-    pub fn write(self, out: &mut Vec<u8>) {
+impl WriteSequence for Reply<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
         match self {
-            Reply::PrimaryDeviceAttributes(attributes) => {
-                let key = dec::ControlSequence::PrimaryDaReport.key();
-                write_csi(out, key, attributes.iter().map(|&a| u64::from(a)));
-            }
-            Reply::SecondaryDeviceAttributes {
-                terminal_type,
-                version,
-                rom,
-            } => write_csi(
-                out,
-                dec::ControlSequence::SecondaryDa.key(),
-                [terminal_type.into(), version.into(), rom.into()],
-            ),
-            Reply::DeviceStatus(status) => write_csi(
-                out,
-                ecma48::ControlSequence::Dsr.key(),
-                [u32::from(status).into()],
-            ),
-            Reply::CursorPosition { form, row, column } => {
-                let key = match form {
-                    PositionForm::Cpr => ecma48::ControlSequence::Cpr.key(),
-                    PositionForm::Decxcpr => dec::ControlSequence::Decxcpr.key(),
-                };
-                write_csi(out, key, [row as u64, column as u64]);
-            }
-            Reply::Mode { query, status } => {
-                let key = match query.kind {
-                    ModeKind::Ansi => dec::ControlSequence::DecrpmAnsi.key(),
-                    ModeKind::Private => dec::ControlSequence::DecrpmPrivate.key(),
-                };
-                write_csi(out, key, [query.number.into(), u32::from(status).into()]);
-            }
+            Reply::PrimaryDeviceAttributes(attributes) => attributes.write(out),
+            Reply::SecondaryDeviceAttributes(attributes) => attributes.write(out),
+            Reply::DeviceStatus(status) => status.write(out),
+            Reply::CursorPosition(position) => position.write(out),
+            Reply::ExtendedCursorPosition(position) => position.write(out),
+            Reply::Mode(report) => report.write(out),
         }
     }
 }
 
 /// Primary DA で名乗る属性。VT100 に Advanced Video Option を付けたもの（1 と 2）。
-const PRIMARY_DEVICE_ATTRIBUTES: &[u32] = &[1, 2];
+const PRIMARY_DEVICE_ATTRIBUTES: PrimaryDeviceAttributes<'static> =
+    PrimaryDeviceAttributes(&[1, 2]);
 
 /// Secondary DA で名乗る値。端末の種類 0（VT100）、版 276（xterm の版に合わせる）、ROM 0。
-const SECONDARY_DEVICE_ATTRIBUTES: Reply<'static> = Reply::SecondaryDeviceAttributes {
+const SECONDARY_DEVICE_ATTRIBUTES: SecondaryDeviceAttributes = SecondaryDeviceAttributes {
     terminal_type: 0,
     version: 276,
     rom: 0,
@@ -240,7 +173,7 @@ const SECONDARY_DEVICE_ATTRIBUTES: Reply<'static> = Reply::SecondaryDeviceAttrib
 pub(crate) enum Output {
     /// そのまま書ける返答。
     Reply(Reply<'static>),
-    /// DECRQM でモードを問い合わせた。返答に入れるモードの状態は入出力の係が調べ、[`ModeQuery::reply`] で返答にする。
+    /// DECRQM でモードを問い合わせた。返答に入れるモードの状態は入出力の係が調べ、[`ModeReport`] で返答にする。
     ModeAsked(ModeQuery),
 }
 
@@ -249,7 +182,9 @@ pub(crate) enum Output {
 pub(crate) fn apply(screen: &Screen, origin: bool, command: Command<'_>) -> Output {
     Output::Reply(match command.query {
         Query::PrimaryDeviceAttributes => Reply::PrimaryDeviceAttributes(PRIMARY_DEVICE_ATTRIBUTES),
-        Query::SecondaryDeviceAttributes => SECONDARY_DEVICE_ATTRIBUTES,
+        Query::SecondaryDeviceAttributes => {
+            Reply::SecondaryDeviceAttributes(SECONDARY_DEVICE_ATTRIBUTES)
+        }
         Query::DeviceStatus => Reply::DeviceStatus(DeviceStatus::Ready),
         Query::CursorPosition(form) => cursor_position(screen, origin, form),
         Query::Mode(query) => return Output::ModeAsked(query),
@@ -260,10 +195,13 @@ pub(crate) fn apply(screen: &Screen, origin: bool, command: Command<'_>) -> Outp
 fn cursor_position(screen: &Screen, origin: bool, form: PositionForm) -> Reply<'static> {
     let c = screen.cursor();
     let top = if origin { screen.scroll_region().0 } else { 0 };
-    Reply::CursorPosition {
-        form,
-        row: c.y.saturating_sub(top) + 1,
-        column: c.x + 1,
+    let row = (c.y.saturating_sub(top) + 1) as u64;
+    let column = (c.x + 1) as u64;
+    match form {
+        PositionForm::Cpr => Reply::CursorPosition(CursorPositionReport { row, column }),
+        PositionForm::Decxcpr => {
+            Reply::ExtendedCursorPosition(ExtendedCursorPositionReport { row, column })
+        }
     }
 }
 
@@ -280,86 +218,11 @@ mod tests {
         })
     }
 
-    fn written(reply: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
-        let mut out = b"x".to_vec();
-        reply(&mut out);
-        // 前に書いてあるものは残す
-        assert_eq!(out[0], b'x');
-        out.split_off(1)
-    }
-
-    #[test]
-    fn report_replies() {
-        use super::{DeviceStatus, ModeStatus, Reply};
-        let cases: [(Reply, &[u8]); 9] = [
-            (Reply::PrimaryDeviceAttributes(&[1, 2]), b"\x1b[?1;2c"),
-            (Reply::PrimaryDeviceAttributes(&[]), b"\x1b[?c"),
-            (
-                Reply::SecondaryDeviceAttributes {
-                    terminal_type: 0,
-                    version: 276,
-                    rom: 0,
-                },
-                b"\x1b[>0;276;0c",
-            ),
-            (Reply::DeviceStatus(DeviceStatus::Ready), b"\x1b[0n"),
-            (
-                Reply::CursorPosition {
-                    form: PositionForm::Cpr,
-                    row: 3,
-                    column: 40,
-                },
-                b"\x1b[3;40R",
-            ),
-            (
-                Reply::CursorPosition {
-                    form: PositionForm::Decxcpr,
-                    row: 1,
-                    column: 1,
-                },
-                b"\x1b[?1;1R",
-            ),
-            (
-                Reply::Mode {
-                    query: ModeQuery {
-                        kind: ModeKind::Ansi,
-                        number: 0,
-                    },
-                    status: ModeStatus::NotRecognized,
-                },
-                b"\x1b[0;0$y",
-            ),
-            (
-                Reply::Mode {
-                    query: ModeQuery {
-                        kind: ModeKind::Private,
-                        number: 2004,
-                    },
-                    status: ModeStatus::Set,
-                },
-                b"\x1b[?2004;1$y",
-            ),
-            (
-                Reply::Mode {
-                    query: ModeQuery {
-                        kind: ModeKind::Private,
-                        number: u32::MAX,
-                    },
-                    status: ModeStatus::Reset,
-                },
-                b"\x1b[?4294967295;2$y",
-            ),
-        ];
-        for (reply, expected) in cases {
-            assert_eq!(written(|out| reply.write(out)), expected, "{reply:?}");
-        }
-    }
-
     /// 問い合わせはモードを使わない。DECRQM は問い合わせたモードを返し、状態を入れた返答は入出力の係が作る。
     /// カーソルの位置は、渡された原点モードの値でスクロール範囲の上端から数える。
     #[test]
     fn apply_returns_mode_queries_and_uses_the_origin_flag() {
-        use super::{apply, Command, ModeStatus, Output, Reply};
+        use super::{apply, Command, Output, Reply};
         use crate::terminal::screen::Screen;
         use crate::vt::parser::Params;
         let params = Params::default();
@@ -378,19 +241,12 @@ mod tests {
             apply(&screen, false, command(Query::Mode(query))),
             Output::ModeAsked(query)
         );
-        assert_eq!(
-            query.reply(ModeStatus::Set),
-            Reply::Mode {
-                query,
-                status: ModeStatus::Set,
-            }
-        );
         let position = |origin| match apply(
             &screen,
             origin,
             command(Query::CursorPosition(PositionForm::Cpr)),
         ) {
-            Output::Reply(Reply::CursorPosition { row, .. }) => row,
+            Output::Reply(Reply::CursorPosition(position)) => position.row,
             other => panic!("{other:?}"),
         };
         assert_eq!(position(false), 4);
