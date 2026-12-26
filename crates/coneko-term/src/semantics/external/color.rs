@@ -1,6 +1,6 @@
 //! 色: 色の設定・問い合わせ・既定に戻す命令（xterm の OSC 4・10〜12・104・110〜112、kitty の OSC 21）の
 //! 型と読み取り（`from_osc`）と書き出し（`write_colour`、画面の復元に使う）、色の OSC の実行（`apply`）。色の表（[`Colors`]）と
-//! 色の状態（テーマ・色の積み重ね・変わった印）は端末の状態（[`crate::terminal::colors`]）が持つ。
+//! 色の状態（テーマ・色の積み重ね・変わった印）は端末の状態（`crate::terminal::colors`）が持つ。
 //!
 //! 番号とキーの値の定義は `terminal-specs` の `xterm` と `kitty::colour` のものを使う。
 //! セルに付く色（パレットの番号や RGB）は [`crate::screen`] の字の属性が持つ。その番号や
@@ -15,7 +15,7 @@
 //! - `request` は、OSC の中身を設定・問い合わせ・リセットの要求（`Request`）に分ける。
 //! - `reply` は、問い合わせへの返答（`Reply`・`ControlAnswer`）の型と、仕様の書き方へ渡す値。
 //! - `parse` は、色の値の書き方（`rgb:`・`#`・`rgbi:`・名前と、`@` の不透明度）を読む（`parse_spec`）。`oklch(…)`・`lab(…)` を
-//!   RGB にする計算は [`crate::support::color_space`]。
+//!   RGB にする計算は `crate::support::color_space`。
 //! - `stack` は、色の積み重ね（`CSI # P`・`CSI # Q`・`CSI # R`、OSC 30001・30101）の読み書きと実行。
 
 mod parse;

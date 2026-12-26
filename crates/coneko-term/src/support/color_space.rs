@@ -60,7 +60,8 @@ pub(crate) fn lab_to_rgb(lightness: f64, a: f64, b: f64) -> [u8; 3] {
     oklch_to_rgb(lightness, a.hypot(b), b.atan2(a).to_degrees())
 }
 
-/// 0〜1 に切り詰める。
+/// 0〜1 に切り詰める。NaN は、kitty と同じく 1 にする（`clamp` は NaN のまま返す）。
+#[expect(clippy::manual_clamp)]
 fn unit(value: f64) -> f64 {
     value.min(1.0).max(0.0)
 }

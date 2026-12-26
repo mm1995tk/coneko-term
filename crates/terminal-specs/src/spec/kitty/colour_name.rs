@@ -16,7 +16,7 @@ fn compare(known: &str, name: &[u8]) -> Ordering {
 }
 
 /// 名前と、赤・緑・青の値。名前の順に並べる。
-const NAMES: [(&str, [u8; 3]); 753] = [
+static NAMES: [(&str, [u8; 3]); 753] = [
     ("alice blue", [240, 248, 255]),
     ("aliceblue", [240, 248, 255]),
     ("antique white", [250, 235, 215]),

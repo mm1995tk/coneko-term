@@ -311,7 +311,7 @@ pub(crate) fn from_csi<'a>(
 /// 色は `38;5;n`・`48;2;r;g;b` のように `;` で区切り、下線の形は `4:n`（1 本線は `4`）で書く。
 pub(crate) fn write_rendition(out: &mut Vec<u8>, attributes: impl IntoIterator<Item = Attribute>) {
     use ecma48::Sgr as S;
-    let n = |sgr: S| u32::from(sgr.param());
+    let n = |sgr: S| sgr.param();
     let parameters = attributes.into_iter().flat_map(|a| {
         let (parameter, colour) = match a {
             Attribute::Reset => (n(S::Default), None),
@@ -474,6 +474,8 @@ mod tests {
             &[&[38], &[9], &[1], &[4, 7], &[21], &[4, 0], &[4]],
             &[
                 A::Bold,
+                // 5 を超える下線の種類は 5
+                A::Underline(UnderlineStyle::Dashed),
                 A::Underline(UnderlineStyle::Double),
                 A::Underline(UnderlineStyle::None),
                 A::Underline(UnderlineStyle::Single),

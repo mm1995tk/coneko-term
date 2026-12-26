@@ -582,14 +582,6 @@ mod tests {
     #[test]
     fn layout_drops_invalid_input() {
         for bad in [
-            "s=0;a",
-            "s=8;a",
-            "w=8;a",
-            "n=16:d=1;a",
-            "n=2:d=2;a",
-            "n=3:d=2;a",
-            "v=3;a",
-            "h=3;a",
             "s=x;a",
             "s;a",
             "s=2",

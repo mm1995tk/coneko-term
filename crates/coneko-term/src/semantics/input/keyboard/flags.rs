@@ -170,9 +170,10 @@ mod tests {
                 mode: SetMode::Set,
             },
         );
+        // `:` で区切った値も、`;` で区切った値と同じに数える
         check(
             b'=',
-            &[&[5, 9], &[3, 1]],
+            &[&[5, 3], &[9]],
             Set {
                 flags: 5,
                 mode: SetMode::Reset,
