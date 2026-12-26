@@ -8,6 +8,11 @@
 //! 書き込みは `type=write`、MIME の種類ごとの `type=wdata`（と別名の `type=walias`）、中身の無い `type=wdata` で
 //! 終わる。読み取りは `type=read` で、ペイロードは MIME の種類を空白で区切って並べたもの（を base64 にしたもの）。
 
+use super::OperatingSystemCommand;
+use crate::spec::rfc4648::write_base64;
+use crate::spec::xterm::{write_osc, OscTerminator};
+use crate::support::WriteSequence;
+
 /// メタデータとペイロードの区切り。
 pub const METADATA_END: u8 = b';';
 
@@ -110,6 +115,79 @@ pub const fn is_identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'+' | b'.')
 }
 
+/// 端末の返答 1 つ（`OSC 5522 ; type=… : status=… ST`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reply<'a> {
+    /// 頼みに書かれた `id`。無ければ `None`。使えない字は、書くときに取り除く。
+    pub id: Option<&'a str>,
+
+    /// 返答の中身。
+    pub body: ReplyBody<'a>,
+}
+
+/// 端末の返答の中身。
+///
+/// 読み取りへの返答は、`Read(Status::Ok)`、種類ごとの `ReadData`、`Read(Status::Done)` の順に並べる。失敗なら、
+/// `Read(Status::Ok)` の代わりに誤りの状態を 1 つ送る。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyBody<'a> {
+    /// 書き込みの結果。`DONE` か、誤りの状態。
+    Write(Status),
+
+    /// 読み取りの状態。`OK`・`DONE` か、誤りの状態。
+    Read(Status),
+
+    /// 読み取ったデータの塊（`status=DATA`）。
+    ReadData {
+        /// MIME の種類。
+        mime: &'a str,
+
+        /// 塊のデータ（base64 にする前）。[`MAX_CHUNK_BYTES`] 以下に分ける。`None` ならペイロードを書かない。
+        data: Option<&'a [u8]>,
+    },
+}
+
+impl WriteSequence for Reply<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        let (kind, status, mime, data) = match self.body {
+            ReplyBody::Write(status) => (Type::Write, status, None, None),
+            ReplyBody::Read(status) => (Type::Read, status, None, None),
+            ReplyBody::ReadData { mime, data } => (Type::Read, Status::Data, Some(mime), data),
+        };
+        write_osc(
+            out,
+            OperatingSystemCommand::Clipboard,
+            OscTerminator::St,
+            |out| {
+                write_key(out, MetadataKey::Type);
+                out.extend(kind.name().bytes());
+                out.extend([KEY_SEPARATOR]);
+                write_key(out, MetadataKey::Status);
+                out.extend(status.name().bytes());
+                if let Some(mime) = mime {
+                    out.extend([KEY_SEPARATOR]);
+                    write_key(out, MetadataKey::Mime);
+                    write_base64(out, mime.as_bytes());
+                }
+                if let Some(id) = self.id {
+                    out.extend([KEY_SEPARATOR]);
+                    write_key(out, MetadataKey::Identifier);
+                    out.extend(id.bytes().filter(|&byte| is_identifier_byte(byte)));
+                }
+                if let Some(data) = data {
+                    out.extend([METADATA_END]);
+                    write_base64(out, data);
+                }
+            },
+        );
+    }
+}
+
+fn write_key(out: &mut impl Extend<u8>, key: MetadataKey) {
+    out.extend(key.name().bytes());
+    out.extend([KEY_VALUE_SEPARATOR]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +217,45 @@ mod tests {
             &["ok", "ERROR", "ENOENT"],
             |b| Status::try_from(b).map(Status::name),
         );
+    }
+
+    #[test]
+    fn replies_are_written() {
+        for (id, body, expected) in [
+            (
+                None,
+                ReplyBody::Read(Status::Ok),
+                &b"\x1b]5522;type=read:status=OK\x1b\\"[..],
+            ),
+            (
+                Some("a b\x1b"),
+                ReplyBody::Write(Status::PermissionDenied),
+                b"\x1b]5522;type=write:status=EPERM:id=ab\x1b\\",
+            ),
+            (
+                Some("i"),
+                ReplyBody::ReadData {
+                    mime: "text/plain",
+                    data: Some(b"hi"),
+                },
+                b"\x1b]5522;type=read:status=DATA:mime=dGV4dC9wbGFpbg==:id=i;aGk=\x1b\\",
+            ),
+            (
+                None,
+                ReplyBody::ReadData {
+                    mime: "a/b",
+                    data: None,
+                },
+                b"\x1b]5522;type=read:status=DATA:mime=YS9i\x1b\\",
+            ),
+        ] {
+            let reply = Reply { id, body };
+            assert_eq!(
+                crate::test_support::written(|out| reply.write(out)),
+                expected,
+                "{reply:?}"
+            );
+        }
     }
 
     #[test]

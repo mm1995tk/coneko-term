@@ -13,10 +13,11 @@
 use std::borrow::Cow;
 
 use terminal_specs::spec::kitty::clipboard::{
-    is_identifier_byte, MetadataKey, Status, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, LIST_MIME_TYPES,
-    MAX_CHUNK_BYTES, METADATA_END,
+    self as kitty, is_identifier_byte, MetadataKey, ReplyBody, Status, LIST_MIME_TYPES,
+    MAX_CHUNK_BYTES,
 };
-use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
+use terminal_specs::spec::kitty::metadata_pairs;
+use terminal_specs::WriteSequence;
 
 use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
@@ -26,8 +27,6 @@ use crate::support::base64::{self, Base64Decoder, Padding};
 use crate::support::blocks::{Blocks, Joining};
 use crate::support::work;
 use crate::vt::osc;
-use crate::vt::osc::Terminator;
-use crate::vt::sequence::write_decimal;
 /// OSC 5522 の `type` の値（[`Packet::kind`]）。
 pub use terminal_specs::spec::kitty::clipboard::Type;
 
@@ -588,31 +587,14 @@ impl ClipboardReadError {
     }
 }
 
-/// `ESC ] 5522 ; 鍵 [: id=…] [; 中身] ESC \` を書く。`id` は取り除いてから書く。
-fn write_packet(out: &mut impl Extend<u8>, meta: &[(MetadataKey, &str)], id: &str, payload: &[u8]) {
-    osc::write_start(out);
-    write_decimal(out, u32::from(KittyOsc::Clipboard).into());
-    out.extend([METADATA_END]);
-    for (i, (k, v)) in meta.iter().enumerate() {
-        if i > 0 {
-            out.extend([KEY_SEPARATOR]);
-        }
-        out.extend(k.name().bytes());
-        out.extend([KEY_VALUE_SEPARATOR]);
-        out.extend(v.bytes());
+/// 返事 1 つを書く。`id` は、使えない字を取り除いて何も残らなければ書かない。
+fn write_reply(out: &mut impl Extend<u8>, id: &str, body: ReplyBody<'_>) {
+    let has_id = id.bytes().any(is_identifier_byte);
+    kitty::Reply {
+        id: has_id.then_some(id),
+        body,
     }
-    let id = clean_id(id);
-    if !id.is_empty() {
-        out.extend([KEY_SEPARATOR]);
-        out.extend(MetadataKey::Identifier.name().bytes());
-        out.extend([KEY_VALUE_SEPARATOR]);
-        out.extend(id.bytes());
-    }
-    if !payload.is_empty() {
-        out.extend([METADATA_END]);
-        out.extend(payload.iter().copied());
-    }
-    out.extend(Terminator::St.bytes().iter().copied());
+    .write(out);
 }
 
 /// 書き込みの返事を書く。成功なら `status=DONE`、失敗ならそのエラー。
@@ -625,47 +607,22 @@ pub(super) fn write_write_reply(
         Ok(()) => Status::Done,
         Err(e) => e.status(),
     };
-    write_packet(
-        out,
-        &[
-            (MetadataKey::Type, Type::Write.name()),
-            (MetadataKey::Status, status.name()),
-        ],
-        id,
-        b"",
-    );
+    write_reply(out, id, ReplyBody::Write(status));
 }
 
 /// 読み取りの失敗の返事（`status=OK` の代わりに送る）を書く。
 pub(super) fn write_read_error(out: &mut impl Extend<u8>, id: &str, e: ClipboardReadError) {
-    read_status(out, id, e.status());
+    write_reply(out, id, ReplyBody::Read(e.status()));
 }
 
-fn read_status(out: &mut impl Extend<u8>, id: &str, status: Status) {
-    write_packet(
-        out,
-        &[
-            (MetadataKey::Type, Type::Read.name()),
-            (MetadataKey::Status, status.name()),
-        ],
-        id,
-        b"",
-    );
-}
-
-/// データを 4096 バイトごとのパケットにして、`status=DATA` で並べる。
+/// データを、上限の大きさごとのパケットに分けて書く。空のデータも、種類があることを伝えるために 1 つ書く。
 fn data_packets(out: &mut impl Extend<u8>, id: &str, mime: &str, data: &[u8]) {
-    let mime = base64::encode(mime.as_bytes());
-    let meta = [
-        (MetadataKey::Type, Type::Read.name()),
-        (MetadataKey::Status, Status::Data.name()),
-        (MetadataKey::Mime, mime.as_str()),
-    ];
     if data.is_empty() {
-        write_packet(out, &meta, id, b"");
+        write_reply(out, id, ReplyBody::ReadData { mime, data: None });
     }
     for chunk in data.chunks(MAX_CHUNK_BYTES) {
-        write_packet(out, &meta, id, base64::encode(chunk).as_bytes());
+        let data = Some(chunk);
+        write_reply(out, id, ReplyBody::ReadData { mime, data });
     }
 }
 
@@ -677,7 +634,7 @@ pub(super) fn write_read_types_reply<S: AsRef<str>>(
     id: &str,
     mimes: &[S],
 ) {
-    read_status(out, id, Status::Ok);
+    write_reply(out, id, ReplyBody::Read(Status::Ok));
     if !mimes.is_empty() {
         let mut list = Vec::new();
         for (i, m) in mimes.iter().enumerate() {
@@ -688,7 +645,7 @@ pub(super) fn write_read_types_reply<S: AsRef<str>>(
         }
         data_packets(out, id, LIST_MIME_TYPES, &list);
     }
-    read_status(out, id, Status::Done);
+    write_reply(out, id, ReplyBody::Read(Status::Done));
 }
 
 /// データの読み取りへの返事を書く。`items`（MIME の種類とデータ）が空（頼まれた種類のデータが 1 つも無い）なら、
@@ -698,11 +655,11 @@ pub(super) fn write_read_data_reply<'i>(
     id: &str,
     items: impl IntoIterator<Item = (&'i str, &'i [u8])>,
 ) {
-    read_status(out, id, Status::Ok);
+    write_reply(out, id, ReplyBody::Read(Status::Ok));
     for (mime, data) in items {
         data_packets(out, id, mime, data);
     }
-    read_status(out, id, Status::Done);
+    write_reply(out, id, ReplyBody::Read(Status::Done));
 }
 
 #[cfg(test)]
