@@ -11,6 +11,7 @@
 use super::{Buffer, Screen};
 use crate::support::work;
 use std::collections::{HashMap, HashSet};
+use terminal_specs::spec::kitty::graphics::MIN_RELATIVE_CHAIN;
 
 /// 画像の置き方（配置）。セルに錨を下ろしたもので、位置は、持っている行と `col` で決まる。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -342,6 +343,17 @@ impl Screen {
         chain(relatives, parent).count() + 1 + height(relatives, name)
     }
 
+    /// 今の画面の相対の配置の位置を求める（[`Screen::relative_positions`]）分の仕事量を足す。行に付いた配置を
+    /// 表にし、相対の配置ごとに親をたどって表を引く。
+    pub(super) fn charge_relative_positions(&mut self) {
+        let b = self.buf_mut();
+        if b.relatives.is_empty() {
+            return;
+        }
+        b.charge_cells(b.lines.len());
+        b.charge(b.placements_bound() + b.relatives.len().saturating_mul(MIN_RELATIVE_CHAIN + 2));
+    }
+
     /// 相対の配置の一覧を、連なりの段の数だけなめる分の仕事量を足す。
     fn charge_chain(&mut self) {
         let b = self.buf_mut();
@@ -434,6 +446,7 @@ impl Screen {
     /// 見えている画面の配置をすべて消す。仮の配置を親にする配置は、親と同じく残す（描く場所を決める字が消えれば
     /// 出なくなる）。
     pub(crate) fn clear_visible_placements(&mut self) {
+        self.charge_relative_positions();
         let rows = self.rows() as i64;
         let visible = |row: i64, p: &Placement| row + i64::from(p.rows) > 0 && row < rows;
         let mut shown = self
