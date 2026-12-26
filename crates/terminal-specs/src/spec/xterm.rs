@@ -7,6 +7,7 @@
 //! （[`crate::spec::ecma48::C0::Bel`]）も使う。
 
 use crate::spec::ecma48::{Colour, CsiKey, C0, C1};
+use crate::spec::t416::{ColourSpecification, SpecifiedColour};
 
 /// xterm の制御シーケンス。
 ///
@@ -210,6 +211,37 @@ number_enum! {
         /// 112。カーソルの色を既定に戻す。
         ResetCursorColour = 112,
     }
+}
+
+/// [`sgr_colour`] で色が読めない理由。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SgrColourError {
+    /// 色の指定の種類が [`ColourSpecification`] に無い。種類だけを読んだところで止まっている。
+    UnknownSpecification,
+
+    /// 値が足りないか、255 を超える。
+    InvalidValue,
+}
+
+/// SGR 38・48・58 に続くパラメーター（色の指定の種類から後ろ）から、`38 ; 2 ; Pr ; Pg ; Pb` と `38 ; 5 ; Ps` の形の
+/// 色を読む。`parameters` は、色に使った分だけ進む。値が 255 を超えるときも、その色の分は全部進む。
+///
+/// サブパラメーターの形（`38 : 2 : Pi : Pr : Pg : Pb`）は [`SpecifiedColour::from_subparameters`] で読む。
+pub fn sgr_colour(
+    parameters: &mut impl Iterator<Item = u32>,
+) -> Result<SpecifiedColour, SgrColourError> {
+    let specification = parameters.next().ok_or(SgrColourError::InvalidValue)?;
+    let colour = match ColourSpecification::try_from(specification) {
+        Ok(ColourSpecification::Direct) => {
+            match (parameters.next(), parameters.next(), parameters.next()) {
+                (Some(red), Some(green), Some(blue)) => SpecifiedColour::direct(red, green, blue),
+                (None, ..) | (_, None, _) | (.., None) => None,
+            }
+        }
+        Ok(ColourSpecification::Indexed) => parameters.next().and_then(SpecifiedColour::indexed),
+        Err(_) => return Err(SgrColourError::UnknownSpecification),
+    };
+    colour.ok_or(SgrColourError::InvalidValue)
 }
 
 /// OSC のデータ（始まりと終わりを除いたもの）を受け取り、Ps と Pt を返す。区切りが無ければ、全体を Ps として扱い、
@@ -960,5 +992,30 @@ mod tests {
         assert_eq!(split_osc(b"4;1;?"), (&b"4"[..], Some(&b"1;?"[..])));
         assert_eq!(split_osc(b"2;"), (&b"2"[..], Some(&b""[..])));
         assert_eq!(split_osc(b"104"), (&b"104"[..], None));
+    }
+
+    #[test]
+    fn sgr_colour_uses_only_its_own_parameters() {
+        let direct = SpecifiedColour::Direct {
+            red: 1,
+            green: 2,
+            blue: 3,
+        };
+        let invalid = Err(SgrColourError::InvalidValue);
+        for (parameters, expected, rest) in [
+            (&[2, 1, 2, 3, 4][..], Ok(direct), &[4][..]),
+            (&[5, 9, 3], Ok(SpecifiedColour::Indexed(9)), &[3]),
+            // 読めない値も色の分だけ進む
+            (&[2, 256, 2, 3, 4], invalid, &[4]),
+            (&[5, 256, 3], invalid, &[3]),
+            (&[2, 1, 2], invalid, &[]),
+            (&[5], invalid, &[]),
+            (&[], invalid, &[]),
+            (&[9, 1], Err(SgrColourError::UnknownSpecification), &[1]),
+        ] {
+            let mut left = parameters.iter().copied();
+            assert_eq!(sgr_colour(&mut left), expected, "{parameters:?}");
+            assert!(left.eq(rest.iter().copied()), "{parameters:?}");
+        }
     }
 }

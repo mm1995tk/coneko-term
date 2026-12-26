@@ -14,8 +14,8 @@ use crate::vt::sequence::{single_intermediate, write_decimal};
 use terminal_specs::spec::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
 use terminal_specs::spec::ecma48::{self, ControlSequence, CsiKey, C0, C1};
 use terminal_specs::spec::kitty;
-use terminal_specs::spec::t416::ColourSpecification;
-use terminal_specs::spec::xterm;
+use terminal_specs::spec::t416::{ColourSpecification, SpecifiedColour};
+use terminal_specs::spec::xterm::{self, sgr_colour, SgrColourError};
 
 /// SGR 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,55 +212,31 @@ impl AttributeIter<'_> {
 
     /// 38・48・58 に続く色の指定を読む。読めなければ `None`（`;` 形式で読んだパラメーターは進める）。
     fn colour(&mut self, p: &[u32]) -> Option<Color> {
-        if p.len() > 1 {
-            // `:` 形式。続くパラメーターは読まない
-            let sub = &p[1..];
-            return match ColourSpecification::try_from(sub[0]) {
-                Ok(ColourSpecification::Indexed) => sub.get(1).copied().and_then(indexed),
-                Ok(ColourSpecification::Direct) if sub.len() == 4 => rgb(sub[1], sub[2], sub[3]),
-                Ok(ColourSpecification::Direct) if sub.len() >= 5 => rgb(sub[2], sub[3], sub[4]),
-                Ok(ColourSpecification::Direct) | Err(_) => None,
-            };
-        }
-        // `;` 形式。続くパラメーターの最初の値を読む
-        let mut look = self.rest.clone();
-        let mut next = || look.next().map(|q| q[0]);
-        let space = next()?;
-        let (colour, used) = match ColourSpecification::try_from(space) {
-            Ok(ColourSpecification::Indexed) => (next().and_then(indexed), 2),
-            Ok(ColourSpecification::Direct) => {
-                let colour = match (next(), next(), next()) {
-                    (Some(r), Some(g), Some(b)) => rgb(r, g, b),
-                    _ => None,
-                };
-                (colour, 4)
+        let colour = match &p[1..] {
+            [] => {
+                // `;` 形式。続くパラメーターの最初の値を読む
+                let mut look = self.rest.clone();
+                let colour = sgr_colour(&mut look.by_ref().map(|q| q[0]));
+                let keep = colour == Err(SgrColourError::UnknownSpecification)
+                    && self.rule == ColourRule::Decrara;
+                if !keep {
+                    self.rest = look;
+                }
+                colour.ok()?
             }
-            Err(_) => match self.rule {
-                ColourRule::Sgr => (None, 1),
-                ColourRule::Decrara => (None, 0),
-            },
+            // `:` 形式。続くパラメーターは読まない。4 つなら、色空間の無い `38:2:r:g:b`（仕様に無い形）として読む
+            sub @ [_, _, _, _] => sgr_colour(&mut sub.iter().copied()).ok()?,
+            sub => SpecifiedColour::from_subparameters(sub)?,
         };
-        for _ in 0..used {
-            self.rest.next();
-        }
-        colour
+        Some(match colour {
+            SpecifiedColour::Direct { red, green, blue } => Color::Rgb(red, green, blue),
+            SpecifiedColour::Indexed(index) => Color::Palette(index),
+        })
     }
 }
 
 /// 明るい色（90〜97・100〜107）の、色の表での始まり。
 const BRIGHT: u8 = 8;
-
-fn indexed(v: u32) -> Option<Color> {
-    u8::try_from(v).ok().map(Color::Palette)
-}
-
-fn rgb(r: u32, g: u32, b: u32) -> Option<Color> {
-    Some(Color::Rgb(
-        u8::try_from(r).ok()?,
-        u8::try_from(g).ok()?,
-        u8::try_from(b).ok()?,
-    ))
-}
 
 /// `4` に続くサブパラメーターの値を、下線の形にする。無ければ 1 本線。定義に無い値も 1 本線にする。
 fn read_underline_style(sub: Option<u32>) -> UnderlineStyle {
