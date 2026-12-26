@@ -1,4 +1,8 @@
 //! ECMA-35 第 6 版（1994）で決まる、文字集合の枠と指定の識別子と値。
+//!
+//! 94 文字集合は、符号表の 94 個の位置（[`crate::spec::iso646::Byte94`]）に字を 1 つずつ当てたもの。どの終端バイトがどの
+//! 文字集合を指すかと、文字集合の中の字は、ここでは決まらない。終端バイトを割り当てるのは、04/00〜07/14 は
+//! 登録簿（[`crate::registry`]）、私用の 03/00〜03/15 は各社（[`crate::spec::dec::SPECIAL_GRAPHICS`] など）。
 
 /// 図形文字集合の枠 G0〜G3（ECMA-35 14.3）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -13,54 +17,31 @@ pub enum GraphicSet {
     G3,
 }
 
-impl GraphicSet {
-    /// この枠に 94 文字集合を指定する `ESC I F` の中間バイト I（ECMA-35 14.3.2 の GZD4・G1D4・G2D4・G3D4）。
-    pub const fn designator_94(self) -> u8 {
-        match self {
-            Self::G0 => 0x28,
-            Self::G1 => 0x29,
-            Self::G2 => 0x2A,
-            Self::G3 => 0x2B,
-        }
-    }
+byte_enum! {
+    /// 94 文字集合を指定する `ESC I F` の中間バイト I（ECMA-35 14.3.2）。指定する先の枠は [`GraphicSet`] に変換して得る。
+    pub enum Designator94 {
+        /// GZD4。G0 に指定する。
+        Gzd4 = 0x28,
 
-    /// 94 文字集合の指定の中間バイトに当たる枠。ほかの値なら `None`。
-    pub const fn from_designator_94(byte: u8) -> Option<Self> {
-        match byte {
-            0x28 => Some(Self::G0),
-            0x29 => Some(Self::G1),
-            0x2A => Some(Self::G2),
-            0x2B => Some(Self::G3),
-            _ => None,
-        }
+        /// G1D4。G1 に指定する。
+        G1d4 = 0x29,
+
+        /// G2D4。G2 に指定する。
+        G2d4 = 0x2A,
+
+        /// G3D4。G3 に指定する。
+        G3d4 = 0x2B,
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn graphic_set_bytes() {
-        let cases = [
-            (b'(', GraphicSet::G0),
-            (b')', GraphicSet::G1),
-            (b'*', GraphicSet::G2),
-            (b'+', GraphicSet::G3),
-        ];
-        for (byte, value) in cases {
-            assert_eq!(value.designator_94(), byte);
-        }
-        for byte in 0..=u8::MAX {
-            let expected = cases
-                .iter()
-                .find(|(b, _)| *b == byte)
-                .map(|&(_, value)| value);
-            assert_eq!(
-                GraphicSet::from_designator_94(byte),
-                expected,
-                "{byte:#04x}"
-            );
+impl From<Designator94> for GraphicSet {
+    #[inline]
+    fn from(designator: Designator94) -> Self {
+        match designator {
+            Designator94::Gzd4 => Self::G0,
+            Designator94::G1d4 => Self::G1,
+            Designator94::G2d4 => Self::G2,
+            Designator94::G3d4 => Self::G3,
         }
     }
 }

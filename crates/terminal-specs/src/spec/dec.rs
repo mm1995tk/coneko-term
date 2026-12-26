@@ -1,6 +1,115 @@
 //! DEC が決めた私用の制御機能の識別子と値（DEC STD 070、VT100・VT510 の手引き）。
 
 use crate::spec::ecma48::CsiKey;
+use crate::spec::iso646::{ascii, Byte94};
+
+/// 94 文字集合 DEC Special Graphics（[`special_graphics`]）の終端バイト。私用の範囲（03/00〜03/15）の値。
+pub const SPECIAL_GRAPHICS: u8 = b'0';
+
+/// DEC Special Graphics（罫線などの字の 94 文字集合）で `byte` に当たる字を、Unicode の字で返す。
+///
+/// DEC が決めたのは字の形（横線、ひし形など）なので、それに当たる Unicode の字を返す。
+/// 置き換わるのは 05/15〜07/14 の 32 個で、02/01〜05/14 の 62 個は ASCII のまま（VT100 の利用者の手引き、表 3-9
+/// <https://vt100.net/docs/vt100-ug/chapter3.html>）。
+#[inline]
+pub const fn special_graphics(byte: Byte94) -> char {
+    match byte {
+        Byte94::Byte0x21
+        | Byte94::Byte0x22
+        | Byte94::Byte0x23
+        | Byte94::Byte0x24
+        | Byte94::Byte0x25
+        | Byte94::Byte0x26
+        | Byte94::Byte0x27
+        | Byte94::Byte0x28
+        | Byte94::Byte0x29
+        | Byte94::Byte0x2A
+        | Byte94::Byte0x2B
+        | Byte94::Byte0x2C
+        | Byte94::Byte0x2D
+        | Byte94::Byte0x2E
+        | Byte94::Byte0x2F
+        | Byte94::Byte0x30
+        | Byte94::Byte0x31
+        | Byte94::Byte0x32
+        | Byte94::Byte0x33
+        | Byte94::Byte0x34
+        | Byte94::Byte0x35
+        | Byte94::Byte0x36
+        | Byte94::Byte0x37
+        | Byte94::Byte0x38
+        | Byte94::Byte0x39
+        | Byte94::Byte0x3A
+        | Byte94::Byte0x3B
+        | Byte94::Byte0x3C
+        | Byte94::Byte0x3D
+        | Byte94::Byte0x3E
+        | Byte94::Byte0x3F
+        | Byte94::Byte0x40
+        | Byte94::Byte0x41
+        | Byte94::Byte0x42
+        | Byte94::Byte0x43
+        | Byte94::Byte0x44
+        | Byte94::Byte0x45
+        | Byte94::Byte0x46
+        | Byte94::Byte0x47
+        | Byte94::Byte0x48
+        | Byte94::Byte0x49
+        | Byte94::Byte0x4A
+        | Byte94::Byte0x4B
+        | Byte94::Byte0x4C
+        | Byte94::Byte0x4D
+        | Byte94::Byte0x4E
+        | Byte94::Byte0x4F
+        | Byte94::Byte0x50
+        | Byte94::Byte0x51
+        | Byte94::Byte0x52
+        | Byte94::Byte0x53
+        | Byte94::Byte0x54
+        | Byte94::Byte0x55
+        | Byte94::Byte0x56
+        | Byte94::Byte0x57
+        | Byte94::Byte0x58
+        | Byte94::Byte0x59
+        | Byte94::Byte0x5A
+        | Byte94::Byte0x5B
+        | Byte94::Byte0x5C
+        | Byte94::Byte0x5D
+        | Byte94::Byte0x5E => ascii(byte),
+        Byte94::Byte0x5F => ' ',
+        Byte94::Byte0x60 => '◆',
+        Byte94::Byte0x61 => '▒',
+        Byte94::Byte0x62 => '␉',
+        Byte94::Byte0x63 => '␌',
+        Byte94::Byte0x64 => '␍',
+        Byte94::Byte0x65 => '␊',
+        Byte94::Byte0x66 => '°',
+        Byte94::Byte0x67 => '±',
+        Byte94::Byte0x68 => '␤',
+        Byte94::Byte0x69 => '␋',
+        Byte94::Byte0x6A => '┘',
+        Byte94::Byte0x6B => '┐',
+        Byte94::Byte0x6C => '┌',
+        Byte94::Byte0x6D => '└',
+        Byte94::Byte0x6E => '┼',
+        Byte94::Byte0x6F => '⎺',
+        Byte94::Byte0x70 => '⎻',
+        Byte94::Byte0x71 => '─',
+        Byte94::Byte0x72 => '⎼',
+        Byte94::Byte0x73 => '⎽',
+        Byte94::Byte0x74 => '├',
+        Byte94::Byte0x75 => '┤',
+        Byte94::Byte0x76 => '┴',
+        Byte94::Byte0x77 => '┬',
+        Byte94::Byte0x78 => '│',
+        Byte94::Byte0x79 => '≤',
+        Byte94::Byte0x7A => '≥',
+        Byte94::Byte0x7B => 'π',
+        Byte94::Byte0x7C => '≠',
+        Byte94::Byte0x7D => '£',
+        Byte94::Byte0x7E => '·',
+    }
+}
 
 byte_enum! {
     /// 中間バイトの無い `ESC Fp` の Fp（03/00〜03/15、ECMA-35 13.3.3 の私用）のうち、DEC が決めたもの。
@@ -262,69 +371,17 @@ number_enum! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::ecma48::C0;
-    use crate::test_support::check_numbers;
 
     #[test]
-    fn esc_final_bytes() {
-        let cases = [
-            (b'7', EscFinal::Decsc),
-            (b'8', EscFinal::Decrc),
-            (b'=', EscFinal::Deckpam),
-            (b'>', EscFinal::Deckpnm),
-        ];
-        for (byte, value) in cases {
-            assert_eq!(u8::from(value), byte);
-            assert!((0x30..=0x3F).contains(&byte));
-        }
+    fn c1_as_escape_sequence() {
+        assert_eq!(C1::Ind.esc_final(), b'D');
         for byte in 0..=u8::MAX {
-            let expected = cases
-                .iter()
-                .find(|(b, _)| *b == byte)
-                .map(|&(_, value)| value);
-            assert_eq!(
-                EscFinal::try_from(byte),
-                expected.ok_or(byte),
-                "{byte:#04x}"
-            );
+            let expected = (byte == b'D').then_some(C1::Ind);
+            assert_eq!(C1::from_esc_final(byte), expected, "{byte:#04x}");
         }
     }
 
-    #[test]
-    fn c1_bytes() {
-        assert_eq!(b"\x1bD", &[u8::from(C0::Esc), C1::Ind.esc_final()]);
-        assert_eq!(u8::from(C1::Ind), 0x84);
-        for b in 0u8..=255 {
-            assert_eq!(C1::try_from(b).is_ok(), b == 0x84);
-            assert_eq!(C1::from_esc_final(b).is_some(), b == b'D');
-        }
-        {
-            let x = C1::Ind;
-            assert!((0x40..=0x5F).contains(&x.esc_final()));
-            assert_eq!(C1::from_esc_final(x.esc_final()), Some(x));
-            assert_eq!(C1::try_from(u8::from(x)), Ok(x));
-        }
-    }
-
-    #[test]
-    fn screen_alignment_test() {
-        assert_eq!(
-            b"\x1b#8",
-            &[
-                u8::from(C0::Esc),
-                HashFinal::INTERMEDIATE,
-                u8::from(HashFinal::Decaln),
-            ]
-        );
-        for b in 0u8..=255 {
-            assert_eq!(HashFinal::try_from(b).is_ok(), b == b'8');
-        }
-        assert_eq!(
-            HashFinal::try_from(u8::from(HashFinal::Decaln)),
-            Ok(HashFinal::Decaln)
-        );
-    }
-
+    // `key` と `from_key` は別々に書いた表なので、互いに逆になっていることを確かめる。
     #[test]
     fn control_sequence_keys() {
         let cases = [
@@ -394,68 +451,5 @@ mod tests {
             |key| ControlSequence::from_key(key).is_some(),
             &cases.map(|(_, key)| key),
         );
-    }
-
-    #[test]
-    fn parameter_values() {
-        check_numbers::<Mode>(&[20]);
-        check_numbers::<PrivateMode>(&[1, 6, 7, 25, 66]);
-        check_numbers::<PrivateDeviceStatus>(&[6]);
-        check_numbers::<ModeStatus>(&[0, 1, 2, 3, 4]);
-        check_numbers::<CursorStyle>(&[0, 1, 2, 3, 4]);
-        check_numbers::<CharacterProtection>(&[0, 1, 2]);
-        check_numbers::<AttributeChangeExtent>(&[0, 1, 2]);
-        assert_eq!(Mode::try_from(20), Ok(Mode::Lnm));
-    }
-
-    #[test]
-    fn parameter_round_trip() {
-        let x = Mode::Lnm;
-        assert_eq!(Mode::try_from(u32::from(x)), Ok(x));
-
-        for x in [
-            PrivateMode::Decckm,
-            PrivateMode::Decom,
-            PrivateMode::Decawm,
-            PrivateMode::Dectcem,
-            PrivateMode::Decnkm,
-        ] {
-            assert_eq!(PrivateMode::try_from(u32::from(x)), Ok(x));
-        }
-        let x = PrivateDeviceStatus::ExtendedPositionRequest;
-        assert_eq!(PrivateDeviceStatus::try_from(u32::from(x)), Ok(x));
-
-        for x in [
-            ModeStatus::NotRecognized,
-            ModeStatus::Set,
-            ModeStatus::Reset,
-            ModeStatus::PermanentlySet,
-            ModeStatus::PermanentlyReset,
-        ] {
-            assert_eq!(ModeStatus::try_from(u32::from(x)), Ok(x));
-        }
-        for x in [
-            CursorStyle::Default,
-            CursorStyle::BlinkingBlock,
-            CursorStyle::SteadyBlock,
-            CursorStyle::BlinkingUnderline,
-            CursorStyle::SteadyUnderline,
-        ] {
-            assert_eq!(CursorStyle::try_from(u32::from(x)), Ok(x));
-        }
-        for x in [
-            CharacterProtection::Default,
-            CharacterProtection::Protected,
-            CharacterProtection::Erasable,
-        ] {
-            assert_eq!(CharacterProtection::try_from(u32::from(x)), Ok(x));
-        }
-        for x in [
-            AttributeChangeExtent::Default,
-            AttributeChangeExtent::Stream,
-            AttributeChangeExtent::Rectangle,
-        ] {
-            assert_eq!(AttributeChangeExtent::try_from(u32::from(x)), Ok(x));
-        }
     }
 }

@@ -9,13 +9,15 @@
 //!
 //! # モジュールと出典
 //!
-//! 値を決めた団体のモジュールに置く。
+//! 値を決めた仕様ごとのモジュールに置く。仕様が参照する登録簿（番号と、それが指すものの一覧）は、仕様と分けて並べる。
+//!
+//! 仕様（ファイルは `src/spec/`）:
 //!
 //! | モジュール | 出典 |
 //! |---|---|
 //! | [`spec::ecma48`] | ECMA-48 第 5 版（1991）: C0・C1 制御文字、独立した制御機能（`ESC Fs`）、使用枠の選択、制御シーケンスとそのパラメーター |
-//! | [`spec::ecma35`] | ECMA-35 第 6 版（1994）: G0〜G3 と、文字集合の指定の中間バイト |
-//! | [`charset`] | 文字集合の指定の終端バイト。ISO の文字集合の登録簿（ISO-IR）と DEC |
+//! | [`spec::ecma35`] | ECMA-35 第 6 版（1994）: G0〜G3、文字集合の指定の中間バイト |
+//! | [`spec::iso646`] | ISO/IEC 646: 7 ビットの符号表で図形文字を置く 94 個の位置と、国別の版（ASCII とイギリス）の字 |
 //! | [`spec::dec`] | DEC の私用の制御機能（DEC STD 070、VT100・VT510 の手引き） |
 //! | [`spec::xterm`] | xterm の「Xterm Control Sequences」（ctlseqs）。引ける文書が ctlseqs だけのもの（AT&T 610・urxvt・SCO・aixterm）も含む |
 //! | [`spec::kitty`] | kitty の文書「Terminal protocol extensions」 |
@@ -24,10 +26,16 @@
 //! | [`spec::rex`] | Rex の文書「Program Status Protocol」（改訂 0.4）: OSC 7501 |
 //! | [`spec::t416`] | ITU-T T.416（ISO/IEC 8613-6）: SGR 38・48 で使う色の指定 |
 //!
+//! 登録簿:
+//!
+//! | モジュール | 出典 |
+//! |---|---|
+//! | [`registry`] | ISO-IR（符号化文字集合の国際的な登録簿）: 94 文字集合に割り当てられた終端バイト |
+//!
 //! ECMA-48 の最新の版で削除された値（IND・LNM など）は、使い続けている出典（DEC）のモジュールに置く。
 //!
-//! 同じバイトや番号でも、型が違えば別の識別子として扱う。例えば `0`（0x30）は [`charset::Charset94`] では
-//! DEC Special Graphics の終端バイトで、[`spec::dec::EscFinal`] には無い。`4` は [`spec::ecma48::Mode`] では IRM、
+//! 同じバイトや番号でも、型が違えば別の識別子として扱う。例えば `0`（0x30）は [`spec::dec::SPECIAL_GRAPHICS`]、つまり
+//! 文字集合の指定の終端バイトで、[`spec::dec::EscFinal`] には無い。`4` は [`spec::ecma48::Mode`] では IRM、
 //! [`spec::ecma48::Sgr`] では下線。
 //!
 //! # `ESC` に続く列の置き場
@@ -41,7 +49,8 @@
 //! - Fp（03/00〜03/15、私用）: 決めた団体のモジュールの型。DEC のものは [`spec::dec::EscFinal`]。
 //!
 //! 中間バイトのある `ESC I F` は、中間バイトごとの型に置く。文字集合の指定（`(` `)` `*` `+`）は
-//! [`spec::ecma35::GraphicSet`] と [`charset::Charset94`]、`ESC # F` は [`spec::dec::HashFinal`]。
+//! [`spec::ecma35::Designator94`] と、終端バイト（登録されたものは [`registry`]、DEC の私用のものは [`spec::dec::SPECIAL_GRAPHICS`]）、
+//! `ESC # F` は [`spec::dec::HashFinal`]。
 //!
 //! # 制御シーケンス（`CSI`）の置き場
 //!
@@ -83,7 +92,7 @@
 #[macro_use]
 mod support;
 
-pub mod charset;
+pub mod registry;
 pub mod spec;
 
 #[cfg(test)]

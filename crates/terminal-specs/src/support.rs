@@ -16,6 +16,7 @@ macro_rules! integer_enum {
         }
 
         impl From<$name> for $int {
+            #[inline]
             fn from(value: $name) -> Self {
                 value as $int
             }
@@ -24,6 +25,7 @@ macro_rules! integer_enum {
         impl TryFrom<$int> for $name {
             type Error = $int;
 
+            #[inline]
             fn try_from(value: $int) -> Result<Self, Self::Error> {
                 match value {
                     $($value => Ok(Self::$variant),)*

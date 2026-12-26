@@ -5,6 +5,7 @@ pub mod dec;
 pub mod ecma35;
 pub mod ecma48;
 pub mod finalterm;
+pub mod iso646;
 pub mod kitty;
 pub mod rex;
 pub mod t416;
