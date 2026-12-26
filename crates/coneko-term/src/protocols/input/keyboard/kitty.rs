@@ -1,7 +1,7 @@
 //! kitty の形式（kitty の文書「Comprehensive keyboard handling in terminals」）でのキーの書き出し。
 //!
-//! 形は `CSI key:shifted:base ; modifiers:event ; text final`。終端は `u` か、矢印・Home・F5 などでは xterm の
-//! 従来の終端（`~`・`A`〜`D`・`H`・`F`・`P`・`Q`・`S`）。
+//! 形は `CSI key:shifted:base ; modifiers:event ; text final`。終端は `u` か、矢印・Home・F5 などでは
+//! ほかの終端（`~`・`A`〜`F`・`H`・`P`・`Q`・`S`）。
 //!
 //! 報告 1 つの書き方は `terminal-specs` の [`KeyReport`] が持つ。どのキーを kitty の形式で送るか（kitty のフラグ 1 と 8）は
 //! 呼ぶ側が決める。ここは、渡されたキー入力に [`KittyFields`] の欄を付けて [`KeyReport`] にする。
@@ -68,12 +68,6 @@ impl KittyFields {
         }
     }
 }
-
-/// テンキーの真ん中のキーの番号。
-///
-/// kitty の文書の表は `1 E` か `57427 ~` と書く（[`LegacyFinalKey::KeypadBegin`]）が、`57427 u` で送る。Rust に移す前の
-/// TypeScript の実装と同じバイト列にしている。
-const KEYPAD_BEGIN: char = '\u{e053}';
 
 /// [`KeyEvent::key`] を、報告するキーにする。`alternates` なら、字のキーに代替キーを付ける。元の字と同じ代替キーは付けない。
 ///
@@ -187,13 +181,7 @@ const fn keypad_key(key: KeypadKey) -> ReportedKey {
         KeypadKey::End => FunctionalKey::KeypadEnd,
         KeypadKey::Insert => FunctionalKey::KeypadInsert,
         KeypadKey::Delete => FunctionalKey::KeypadDelete,
-        KeypadKey::Begin => {
-            return ReportedKey::Text {
-                key: KEYPAD_BEGIN,
-                shifted: None,
-                base_layout: None,
-            }
-        }
+        KeypadKey::Begin => return ReportedKey::LegacyFinal(LegacyFinalKey::KeypadBegin),
     };
     ReportedKey::Functional(functional)
 }
@@ -465,7 +453,7 @@ mod tests {
         assert_eq!(kitty(kp(KeypadKey::Digit5), 8), s("ESC[57404u"));
         assert_eq!(kitty(kp(KeypadKey::Add), 8), s("ESC[57413u"));
         assert_eq!(kitty(kp(KeypadKey::Left), 8), s("ESC[57417u"));
-        assert_eq!(kitty(kp(KeypadKey::Begin), 8), s("ESC[57427u"));
+        assert_eq!(kitty(kp(KeypadKey::Begin), 8), s("ESC[E"));
     }
 
     /// 同「kitty flag 16: the text the key makes」。

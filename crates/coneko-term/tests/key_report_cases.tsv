@@ -190,7 +190,7 @@
 \e[>1u	press	keypad:enter	-	-	-	-	kitty	\e[57414u
 \e[>1u	press	keypad:enter	ctrl	-	-	-	kitty	\e[57414;5u
 \e[>1u	press	keypad:up	-	-	-	-	kitty	\e[57419u
-\e[>1u	press	keypad:begin	-	-	-	-	kitty	\e[57427u
+\e[>1u	press	keypad:begin	-	-	-	-	kitty	\e[E
 \e[>1u	press	keypad:5	-	-	-	5	text	5
 \e[>1u	press	keypad:add	-	-	-	+	text	+
 \e[>1u	press	keypad:add	ctrl	-	-	+	kitty	\e[57413;5u
@@ -205,7 +205,7 @@
 \e[>8u	press	keypad:add	-	-	-	+	kitty	\e[57413u
 \e[>8u	press	keypad:left	-	-	-	-	kitty	\e[57417u
 \e[>8u	press	keypad:pageUp	shift	-	-	-	kitty	\e[57421;2u
-\e[>8u	press	keypad:begin	-	-	-	-	kitty	\e[57427u
+\e[>8u	press	keypad:begin	-	-	-	-	kitty	\e[E
 \e[>24u	press	keypad:5	-	-	-	5	kitty	\e[57404;;53u
 # F13 以降・Print Screen・Pause・メニュー。従来の形式が無く、フラグ 1 か 8 のとき送る
 \e[>2u	press	f:13	-	-	-	-	none	-
