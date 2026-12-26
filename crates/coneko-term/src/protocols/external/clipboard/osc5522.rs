@@ -13,8 +13,8 @@
 use std::borrow::Cow;
 
 use terminal_specs::spec::kitty::clipboard::{
-    self as kitty, is_identifier_byte, sanitize_identifier, split_mime_types, Location, Metadata,
-    MetadataKey, ReplyBody, Status, WriteData, LIST_MIME_TYPES, MAX_CHUNK_BYTES,
+    self as kitty, is_identifier_byte, sanitize_identifier, Location, Metadata, MetadataKey,
+    ReplyBody, Status, WriteData, LIST_MIME_TYPES, MAX_CHUNK_BYTES,
 };
 use terminal_specs::spec::kitty::metadata_pairs;
 use terminal_specs::WriteSequence;
@@ -44,8 +44,8 @@ pub struct Packet<'a> {
     pub kind: Option<Type>,
     /// `id`（無ければ空）。使えない字を取り除く前のもの。[`sanitize_identifier`] で取り除く。
     pub id: &'a str,
-    /// `loc`。無ければ主のクリップボード、`primary` なら primary selection、知らない値なら `None`。
-    pub location: Option<ClipboardLocation>,
+    /// `loc`。`primary` なら primary selection、無いか知らない値なら主のクリップボード。
+    pub location: ClipboardLocation,
     /// `mime`（base64 のまま。[`mime`] で戻す）。
     pub mime: Option<&'a str>,
     /// ペイロード（base64 のまま）。
@@ -59,7 +59,7 @@ pub(super) fn packet(rest: &[u8]) -> Option<Packet<'_>> {
     let mut p = Packet {
         kind: None,
         id: "",
-        location: Some(ClipboardLocation::Clipboard),
+        location: ClipboardLocation::Clipboard,
         mime: None,
         payload,
     };
@@ -71,14 +71,14 @@ pub(super) fn packet(rest: &[u8]) -> Option<Packet<'_>> {
             Some(Metadata::Type(kind)) => p.kind = Some(kind),
             Some(Metadata::Identifier(id)) => p.id = id,
             Some(Metadata::Location(Location::Primary)) => {
-                p.location = Some(ClipboardLocation::Primary);
+                p.location = ClipboardLocation::Primary;
             }
             Some(Metadata::Mime(mime)) => p.mime = Some(mime),
             Some(Metadata::Status(_) | Metadata::Password(_) | Metadata::Name(_)) => {}
-            // 知らない種類と場所は、前に書いてある値も使わない
+            // 知らない種類は前に書いてある値も使わず、知らない場所は主のクリップボードにする
             None => match key {
                 MetadataKey::Type => p.kind = None,
-                MetadataKey::Location => p.location = None,
+                MetadataKey::Location => p.location = ClipboardLocation::Clipboard,
                 MetadataKey::Status
                 | MetadataKey::Mime
                 | MetadataKey::Password
@@ -90,17 +90,20 @@ pub(super) fn packet(rest: &[u8]) -> Option<Packet<'_>> {
     Some(p)
 }
 
-/// OSC 5522 の `mime` を base64 から戻したものを、MIME の種類として読む。UTF-8 で、空でなく、制御文字と
-/// 空白を含まないものだけを受ける。
+/// OSC 5522 の `mime` を base64 から戻したものを、MIME の種類として読む。UTF-8 で、空でなければ
+/// 受ける。字は、kitty と同じく確かめない。
 fn mime(decoded: &[u8]) -> Option<&str> {
-    let mime = std::str::from_utf8(decoded).ok()?;
-    (!mime.is_empty() && !mime.chars().any(|c| c.is_control() || c.is_whitespace())).then_some(mime)
+    std::str::from_utf8(decoded)
+        .ok()
+        .filter(|mime| !mime.is_empty())
 }
 
-/// OSC 5522 の `type=read`・`type=walias` のペイロードを base64 から戻したものを、空白 1 字で区切った MIME の種類の並び
-/// として読む。UTF-8 でないか、[`mime`] で読めない種類が 1 つでもあれば `None`。
+/// OSC 5522 の `type=read`・`type=walias` のペイロードを base64 から戻したものを、空白で区切った MIME の種類の並び
+/// として読む。仕様の区切りは空白 1 字だが、kitty に合わせて、続けて書いた空白やタブ・改行でも区切る。UTF-8 で
+/// なければ `None`。
 fn mime_types(decoded: &[u8]) -> Option<Vec<&str>> {
-    split_mime_types(decoded).map(mime).collect()
+    let text = std::str::from_utf8(decoded).ok()?;
+    Some(text.split_whitespace().collect())
 }
 
 /// OSC 5522 の状態: 組み立て中の書き込み（同時に 1 つ）と、呼ぶ側の答えを待つもの。エラーのあとは
@@ -184,12 +187,9 @@ impl Osc5522 {
         // 新しい書き込みは、途中のものを捨てて始める。
         self.pending = None;
         let id = sanitize_identifier(p.id).collect::<String>();
-        let Some(location) = p.location else {
-            return Some(error(&id, ClipboardWriteError::Einval));
-        };
         self.pending = Some(Pending {
             id,
-            location,
+            location: p.location,
             items: Vec::new(),
             order: Vec::new(),
             aliases: Vec::new(),
@@ -284,7 +284,6 @@ impl Osc5522 {
     /// 読み取りの頼み。答えを待つものが多すぎれば、イベントにせずその場で `EBUSY` を返す（頼んだプログラムが
     /// 答えを待ち続けないように）。
     fn read(&mut self, p: &Packet<'_>) -> Option<Output> {
-        let location = p.location?;
         let decoded = base64::decode(p.payload)?;
         let types = mime_types(&decoded)?;
         if types.len() > MAX_READ_MIMES {
@@ -305,7 +304,7 @@ impl Osc5522 {
         self.reads.push(id.clone());
         Some(Output::Read {
             id,
-            location,
+            location: p.location,
             request,
         })
     }
@@ -899,15 +898,21 @@ mod tests {
     }
 
     #[test]
-    fn missing_mime_with_data_and_unknown_loc_are_einval() {
+    fn missing_mime_with_data_is_einval() {
         let mut h = H::default();
         h.send("type=write");
         h.send(&format!("type=wdata;{}", b64("x")));
         assert_eq!(h.reply(), b"\x1b]5522;type=write:status=EINVAL\x1b\\");
-        h.send("type=write:loc=nowhere");
-        assert_eq!(h.reply(), b"\x1b]5522;type=write:status=EINVAL\x1b\\");
         h.send("type=wdata");
         assert!(h.take().is_empty());
+    }
+
+    #[test]
+    fn an_unknown_loc_means_the_clipboard() {
+        let mut h = H::default();
+        h.send("type=write:loc=nowhere");
+        h.send("type=wdata");
+        assert_eq!(h.write().location, ClipboardLocation::Clipboard);
     }
 
     #[test]
@@ -1014,9 +1019,7 @@ mod tests {
         let too_many = vec!["a/b"; MAX_READ_MIMES + 1].join(" ");
         for body in [
             "type=read;!!!!".to_string(),
-            "type=read".to_string(),
-            format!("type=read;{}", b64("  ")),
-            format!("type=read:loc=x;{}", b64("text/plain")),
+            "type=read;/w==".to_string(),
             format!("type=read;{}", b64(&too_many)),
             "type=nope".to_string(),
         ] {
@@ -1095,21 +1098,22 @@ mod tests {
         let p = pkt(b"5522;type=wdata:id=a b:mime=dGV4dC9wbGFpbg==;aGk=");
         assert_eq!(p.kind, Some(Type::WriteData));
         assert_eq!(p.id, "a b");
-        assert_eq!(p.location, Some(ClipboardLocation::Clipboard));
+        assert_eq!(p.location, ClipboardLocation::Clipboard);
         assert_eq!(p.mime, Some("dGV4dC9wbGFpbg=="));
         assert_eq!(p.payload, b"aGk=");
         // 後のキーが勝つ。`=` の無いもの・知らないキーは読み飛ばす
         let p = pkt(b"5522;type=read:type=write:loc=primary:junk:pw=x:id=1:id=2");
         assert_eq!(p.kind, Some(Type::Write));
         assert_eq!(p.id, "2");
-        assert_eq!(p.location, Some(ClipboardLocation::Primary));
+        assert_eq!(p.location, ClipboardLocation::Primary);
         assert_eq!(p.payload, b"");
         assert_eq!(pkt(b"5522;type=walias").kind, Some(Type::WriteAlias));
         assert_eq!(pkt(b"5522;type=read").kind, Some(Type::Read));
         assert_eq!(pkt(b"5522;type=bogus").kind, None);
         assert_eq!(pkt(b"5522;").kind, None);
-        assert_eq!(pkt(b"5522;loc=").location, None);
-        assert_eq!(pkt(b"5522;loc=secondary").location, None);
+        for unknown in [&b"5522;loc="[..], b"5522;loc=primary:loc=secondary"] {
+            assert_eq!(pkt(unknown).location, ClipboardLocation::Clipboard);
+        }
         // ペイロードの中の `;` はペイロードのまま
         assert_eq!(pkt(b"5522;type=wdata;a;b").payload, b"a;b");
         // メタデータが UTF-8 でなければ読まない
@@ -1120,9 +1124,8 @@ mod tests {
     fn decoded_contents() {
         assert_eq!(mime(b"text/plain"), Some("text/plain"));
         assert_eq!(mime(b""), None);
-        assert_eq!(mime(b"text plain"), None);
-        assert_eq!(mime(b"text\tplain"), None);
-        assert_eq!(mime(b"text\x7f"), None);
+        assert_eq!(mime(b"text plain"), Some("text plain"));
+        assert_eq!(mime(b"text\tplain"), Some("text\tplain"));
         assert_eq!(mime(b"\xff"), None);
 
         assert_eq!(
@@ -1130,18 +1133,12 @@ mod tests {
             Some(vec!["text/plain", "image/png"])
         );
         assert_eq!(mime_types(b"."), Some(vec!["."]));
-        // 区切りは空白 1 字だけ
-        for invalid in [
-            &b""[..],
-            b" ",
-            b"a/b ",
-            b"a/b  c/d",
-            b"a/b\tc/d",
-            b"a/b\nc/d",
-            b"\xff",
-        ] {
-            assert_eq!(mime_types(invalid), None, "{invalid:?}");
-        }
+        assert_eq!(
+            mime_types(b" a/b  c/d\te/f\n"),
+            Some(vec!["a/b", "c/d", "e/f"])
+        );
+        assert_eq!(mime_types(b" "), Some(vec![]));
+        assert_eq!(mime_types(b"\xff"), None);
     }
 
     #[test]

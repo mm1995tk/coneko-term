@@ -574,8 +574,12 @@ mod tests {
                 b"\x1b]72;t=E;EINVAL\x1b\\",
             ),
             (
-                || Terminal::new(5, 20),
-                b"\x1b]5522;type=write:loc=nowhere\x07",
+                || {
+                    let mut t = Terminal::new(5, 20);
+                    t.write(b"\x1b]5522;type=write\x07");
+                    t
+                },
+                b"\x1b]5522;type=walias\x07",
                 b"\x1b]5522;type=write:status=EINVAL\x1b\\",
             ),
             (
