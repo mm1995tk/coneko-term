@@ -21,6 +21,13 @@ The state of Caps Lock and Num Lock is reported as the protocol says: for every 
 
 Hyper, Meta and the media keys are reported. In a browser, two things cannot be told apart or read: the DOM calls the Windows and Command keys Meta, so they are reported as Super, and it has no name for the media reverse key.
 
+#### Keys that differ from kitty on purpose
+
+These keys are known to differ from kitty, and stay that way:
+
+- Super with an arrow key, Shift+Page Up, Shift+Page Down, and Insert with Shift or Control are not sent, whatever the flags. kitty sends them unless they are mapped to a shortcut. coneko-term leaves them to the application, for scrolling, copying and pasting. With flag 1 or 8, Page Up, Page Down, Insert and the arrows of the numeric keypad are separate keys and are sent.
+- F13 and above, Print Screen, Pause and the media keys are sent only with flag 1 or 8. The legacy encoding has no form for them. kitty sends them as `CSI u` even without flags, but the specification lets a terminal ignore them.
+
 ### Extra cursors
 
 The kitty multiple cursors protocol (`CSI > ... SP q`) is in place: extra cursors are added, cleared and queried (by point, by rectangle or at the main cursor), with the shape (block, bar, underline or following the main cursor) and the shared cursor and text color pair (`CSI > 30` and `CSI > 40`), and the Canvas renderer draws them. They are kept in the screen model (`Screen::extra_cursors`, `Terminal.extraCursors()`), apart from the main cursor.
