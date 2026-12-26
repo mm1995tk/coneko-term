@@ -3,19 +3,16 @@
 //! 形は `CSI key:shifted:base ; modifiers:event ; text final`。終端は `u` か、矢印・Home・F5 などでは xterm の
 //! 従来の終端（`~`・`A`〜`D`・`H`・`F`・`P`・`Q`・`S`）。
 //!
-//! どのキーを kitty の形式で送るか（kitty のフラグ 1 と 8）は呼ぶ側が決める。ここは、渡されたキー入力を
-//! [`KittyFields`] の欄を付けて書くだけ。
+//! 報告 1 つの書き方は `terminal-specs` の [`KeyReport`] が持つ。どのキーを kitty の形式で送るか（kitty のフラグ 1 と 8）は
+//! 呼ぶ側が決める。ここは、渡されたキー入力に [`KittyFields`] の欄を付けて [`KeyReport`] にする。
 
 use super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey, Modifiers};
-use super::Held;
-use crate::vt::sequence::write_decimal;
-use terminal_specs::spec::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
-use terminal_specs::spec::ecma48::{C0, C1};
 use terminal_specs::spec::kitty::keyboard::{
-    EventType, FunctionalKey, LegacyFinalKey, MODIFIER_OFFSET, REPORT_ALL_KEYS_AS_ESCAPE_CODES,
-    REPORT_ALTERNATE_KEYS, REPORT_ASSOCIATED_TEXT, REPORT_EVENT_TYPES, UNIDENTIFIED_KEY,
+    EventType, FunctionalKey, KeyReport, LegacyFinalKey, ReportedKey,
+    REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_ALTERNATE_KEYS, REPORT_ASSOCIATED_TEXT,
+    REPORT_EVENT_TYPES,
 };
-use terminal_specs::spec::kitty::Report;
+use terminal_specs::WriteSequence;
 
 /// kitty の形式の報告に付ける欄。
 ///
@@ -72,97 +69,96 @@ impl KittyFields {
     }
 }
 
-/// kitty の形式でのキーの番号と終端。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct KittyKey {
-    /// キーの番号。終端が `u` なら字のコードポイントか機能キーの番号、ほかの終端なら番号の欄に書く数。
-    pub number: u32,
-    /// 終端。`u`・`~`、または `A`・`B`・`C`・`D`・`H`・`F`・`P`・`Q`・`S`。
-    pub final_byte: u8,
-}
-
-impl KittyKey {
-    /// 終端が `u` か。`false` なら、xterm の従来の終端を使う機能キー。
-    pub const fn is_u(self) -> bool {
-        self.final_byte == Report::Key.key().final_byte
-    }
-}
-
-/// キーを kitty の番号と終端に引く。
+/// テンキーの真ん中のキーの番号。
 ///
-/// - 字のキーは、修飾キーなしで出る字（[`Key::Char`]）のコードポイント。
-/// - [`Key::Unidentified`] は番号 0（文書の「Text as code points」）。
-/// - テンキーの移動キーは、本体側のキーと区別して 57417 以降の番号。本体側の矢印として書くかは呼ぶ側が
-///   キーを替えて決める。
-/// - テンキーの真ん中のキーは `57427 u`。文書の表は `1 E` か `57427 ~` と書くが、Rust に移す前の TypeScript の実装と
-///   同じバイト列にしている。
-const fn kitty_key(key: Key) -> KittyKey {
-    let functional = match key {
-        Key::Char(c) => return u_key(c as u32),
-        Key::Unidentified => return u_key(UNIDENTIFIED_KEY),
+/// kitty の文書の表は `1 E` か `57427 ~` と書く（[`LegacyFinalKey::KeypadBegin`]）が、`57427 u` で送る。Rust に移す前の
+/// TypeScript の実装と同じバイト列にしている。
+const KEYPAD_BEGIN: char = '\u{e053}';
+
+/// [`KeyEvent::key`] を、報告するキーにする。`alternates` なら、字のキーに代替キーを付ける。元の字と同じ代替キーは付けない。
+///
+/// テンキーの移動キーは、本体側のキーと区別する番号にする。本体側の矢印として書くかは、呼ぶ側がキーを替えて決める。
+fn reported_key(event: &KeyEvent<'_>, alternates: bool) -> ReportedKey {
+    let functional = match event.key {
+        Key::Char(key) => {
+            let differs = |c: &char| alternates && *c != key;
+            return ReportedKey::Text {
+                key,
+                shifted: event.alternates.shifted.filter(differs),
+                base_layout: event.alternates.base_layout.filter(differs),
+            };
+        }
+        Key::Unidentified => return ReportedKey::Unidentified,
         Key::Escape => FunctionalKey::Escape,
         Key::Enter => FunctionalKey::Enter,
         Key::Tab => FunctionalKey::Tab,
         Key::Backspace => FunctionalKey::Backspace,
-        Key::Insert => return legacy_key(LegacyFinalKey::Insert),
-        Key::Delete => return legacy_key(LegacyFinalKey::Delete),
-        Key::Left => return legacy_key(LegacyFinalKey::Left),
-        Key::Right => return legacy_key(LegacyFinalKey::Right),
-        Key::Up => return legacy_key(LegacyFinalKey::Up),
-        Key::Down => return legacy_key(LegacyFinalKey::Down),
-        Key::PageUp => return legacy_key(LegacyFinalKey::PageUp),
-        Key::PageDown => return legacy_key(LegacyFinalKey::PageDown),
-        Key::Home => return legacy_key(LegacyFinalKey::Home),
-        Key::End => return legacy_key(LegacyFinalKey::End),
+        Key::Insert => return ReportedKey::LegacyFinal(LegacyFinalKey::Insert),
+        Key::Delete => return ReportedKey::LegacyFinal(LegacyFinalKey::Delete),
+        Key::Left => return ReportedKey::LegacyFinal(LegacyFinalKey::Left),
+        Key::Right => return ReportedKey::LegacyFinal(LegacyFinalKey::Right),
+        Key::Up => return ReportedKey::LegacyFinal(LegacyFinalKey::Up),
+        Key::Down => return ReportedKey::LegacyFinal(LegacyFinalKey::Down),
+        Key::PageUp => return ReportedKey::LegacyFinal(LegacyFinalKey::PageUp),
+        Key::PageDown => return ReportedKey::LegacyFinal(LegacyFinalKey::PageDown),
+        Key::Home => return ReportedKey::LegacyFinal(LegacyFinalKey::Home),
+        Key::End => return ReportedKey::LegacyFinal(LegacyFinalKey::End),
         Key::CapsLock => FunctionalKey::CapsLock,
         Key::ScrollLock => FunctionalKey::ScrollLock,
         Key::NumLock => FunctionalKey::NumLock,
         Key::PrintScreen => FunctionalKey::PrintScreen,
         Key::Pause => FunctionalKey::Pause,
         Key::Menu => FunctionalKey::Menu,
-        Key::Function(f) => return function_key(f),
-        Key::Keypad(k) => keypad_key(k),
-        Key::Modifier(m) => modifier_key(m),
+        Key::Function(key) => return function_key(key),
+        Key::Keypad(key) => return keypad_key(key),
+        Key::Modifier(key) => modifier_key(key),
     };
-    u_key(functional as u32)
+    ReportedKey::Functional(functional)
 }
 
-const fn u_key(number: u32) -> KittyKey {
-    KittyKey {
-        number,
-        final_byte: Report::Key.key().final_byte,
-    }
-}
-
-const fn legacy_key(key: LegacyFinalKey) -> KittyKey {
-    KittyKey {
-        number: key.number(),
-        final_byte: key.final_byte(),
-    }
-}
-
-const fn function_key(key: FunctionKey) -> KittyKey {
-    let legacy = match key {
-        FunctionKey::F1 => LegacyFinalKey::F1,
-        FunctionKey::F2 => LegacyFinalKey::F2,
-        FunctionKey::F3 => LegacyFinalKey::F3,
-        FunctionKey::F4 => LegacyFinalKey::F4,
-        FunctionKey::F5 => LegacyFinalKey::F5,
-        FunctionKey::F6 => LegacyFinalKey::F6,
-        FunctionKey::F7 => LegacyFinalKey::F7,
-        FunctionKey::F8 => LegacyFinalKey::F8,
-        FunctionKey::F9 => LegacyFinalKey::F9,
-        FunctionKey::F10 => LegacyFinalKey::F10,
-        FunctionKey::F11 => LegacyFinalKey::F11,
-        FunctionKey::F12 => LegacyFinalKey::F12,
-        // F13〜F35 は 57376 から続く番号。
-        _ => return u_key(FunctionalKey::F13 as u32 + key.number() as u32 - 13),
+const fn function_key(key: FunctionKey) -> ReportedKey {
+    let functional = match key {
+        FunctionKey::F1 => return ReportedKey::LegacyFinal(LegacyFinalKey::F1),
+        FunctionKey::F2 => return ReportedKey::LegacyFinal(LegacyFinalKey::F2),
+        FunctionKey::F3 => return ReportedKey::LegacyFinal(LegacyFinalKey::F3),
+        FunctionKey::F4 => return ReportedKey::LegacyFinal(LegacyFinalKey::F4),
+        FunctionKey::F5 => return ReportedKey::LegacyFinal(LegacyFinalKey::F5),
+        FunctionKey::F6 => return ReportedKey::LegacyFinal(LegacyFinalKey::F6),
+        FunctionKey::F7 => return ReportedKey::LegacyFinal(LegacyFinalKey::F7),
+        FunctionKey::F8 => return ReportedKey::LegacyFinal(LegacyFinalKey::F8),
+        FunctionKey::F9 => return ReportedKey::LegacyFinal(LegacyFinalKey::F9),
+        FunctionKey::F10 => return ReportedKey::LegacyFinal(LegacyFinalKey::F10),
+        FunctionKey::F11 => return ReportedKey::LegacyFinal(LegacyFinalKey::F11),
+        FunctionKey::F12 => return ReportedKey::LegacyFinal(LegacyFinalKey::F12),
+        FunctionKey::F13 => FunctionalKey::F13,
+        FunctionKey::F14 => FunctionalKey::F14,
+        FunctionKey::F15 => FunctionalKey::F15,
+        FunctionKey::F16 => FunctionalKey::F16,
+        FunctionKey::F17 => FunctionalKey::F17,
+        FunctionKey::F18 => FunctionalKey::F18,
+        FunctionKey::F19 => FunctionalKey::F19,
+        FunctionKey::F20 => FunctionalKey::F20,
+        FunctionKey::F21 => FunctionalKey::F21,
+        FunctionKey::F22 => FunctionalKey::F22,
+        FunctionKey::F23 => FunctionalKey::F23,
+        FunctionKey::F24 => FunctionalKey::F24,
+        FunctionKey::F25 => FunctionalKey::F25,
+        FunctionKey::F26 => FunctionalKey::F26,
+        FunctionKey::F27 => FunctionalKey::F27,
+        FunctionKey::F28 => FunctionalKey::F28,
+        FunctionKey::F29 => FunctionalKey::F29,
+        FunctionKey::F30 => FunctionalKey::F30,
+        FunctionKey::F31 => FunctionalKey::F31,
+        FunctionKey::F32 => FunctionalKey::F32,
+        FunctionKey::F33 => FunctionalKey::F33,
+        FunctionKey::F34 => FunctionalKey::F34,
+        FunctionKey::F35 => FunctionalKey::F35,
     };
-    legacy_key(legacy)
+    ReportedKey::Functional(functional)
 }
 
-const fn keypad_key(key: KeypadKey) -> FunctionalKey {
-    match key {
+const fn keypad_key(key: KeypadKey) -> ReportedKey {
+    let functional = match key {
         KeypadKey::Digit0 => FunctionalKey::Keypad0,
         KeypadKey::Digit1 => FunctionalKey::Keypad1,
         KeypadKey::Digit2 => FunctionalKey::Keypad2,
@@ -191,8 +187,15 @@ const fn keypad_key(key: KeypadKey) -> FunctionalKey {
         KeypadKey::End => FunctionalKey::KeypadEnd,
         KeypadKey::Insert => FunctionalKey::KeypadInsert,
         KeypadKey::Delete => FunctionalKey::KeypadDelete,
-        KeypadKey::Begin => FunctionalKey::KeypadBegin,
-    }
+        KeypadKey::Begin => {
+            return ReportedKey::Text {
+                key: KEYPAD_BEGIN,
+                shifted: None,
+                base_layout: None,
+            }
+        }
+    };
+    ReportedKey::Functional(functional)
 }
 
 const fn modifier_key(key: ModifierKey) -> FunctionalKey {
@@ -223,14 +226,7 @@ const fn modifier_key(key: ModifierKey) -> FunctionalKey {
 ///   （`CSI 0 ; ; 128512 u`、関連する字の欄が無効なら `CSI 0 u`）。離したときの字は空なので、どのキーか分からない
 ///   字の解放は書かない。
 ///
-/// 欄の省き方:
-///
-/// - 修飾キーが無く押したときで、関連する字も書かなければ、修飾キーの欄を省く（`CSI 97 u`、`CSI A`）。
-/// - 関連する字だけを書くときは、修飾キーの欄を空にする（`CSI 97 ; ; 97 u`）。
-/// - 終端が `~` でも `u` でもないキーは、欄が要るときだけ番号の 1 を書く（`CSI 1 ; 1:3 A`）。
-///
-/// 修飾キーの値は、[`KeyEvent::modifiers`] の 8 つのビットの和に 1 を足したもの。ただし
-/// [`KittyFields::lock_modifiers`] が `false` なら、Caps Lock と Num Lock のビットを落としてから足す。関連する字は、離したときでなく、
+/// [`KittyFields::lock_modifiers`] が `false` なら、Caps Lock と Num Lock のビットを落とす。関連する字は、離したときでなく、
 /// 字に制御文字（U+0020 未満、DEL、C1）が無いときだけ書く。
 pub(super) fn write_kitty(out: &mut Vec<u8>, event: &KeyEvent<'_>, fields: KittyFields) -> bool {
     let event_type = match (event.kind, fields.event_type) {
@@ -242,7 +238,6 @@ pub(super) fn write_kitty(out: &mut Vec<u8>, event: &KeyEvent<'_>, fields: Kitty
     if event.key == Key::Unidentified && event.text.is_empty() {
         return false;
     }
-    let key = kitty_key(event.key);
     let modifiers = if fields.lock_modifiers {
         event.modifiers
     } else {
@@ -250,68 +245,20 @@ pub(super) fn write_kitty(out: &mut Vec<u8>, event: &KeyEvent<'_>, fields: Kitty
             .modifiers
             .difference(Modifiers::CAPS_LOCK.union(Modifiers::NUM_LOCK))
     };
-    let modifiers = u32::from(modifiers.bits());
-    let text = fields.text
-        && event_type != EventType::Release
-        && !event.text.is_empty()
-        && !event.text.chars().any(is_control);
-    let modifier_field = modifiers != 0 || event_type != EventType::Press;
-    let needs_fields = modifier_field || text;
-
-    out.extend_from_slice(&[u8::from(C0::Esc), C1::Csi.esc_final()]);
-    // 終端が `u` か `~` なら番号をいつも書き、`A` などは欄が要るときだけ書く。
-    if key.is_u() || key.final_byte == LegacyFinalKey::Insert.final_byte() {
-        write_decimal(out, u64::from(key.number));
-        if let (true, Key::Char(c)) = (fields.alternates, event.key) {
-            write_alternates(out, event, c);
-        }
-    } else if needs_fields {
-        write_decimal(out, u64::from(key.number));
+    let has_text =
+        fields.text && event_type != EventType::Release && !event.text.chars().any(is_control);
+    KeyReport {
+        key: reported_key(event, fields.alternates),
+        modifiers: modifiers.bits().into(),
+        event: event_type,
+        text: if has_text { event.text } else { "" },
     }
-    if needs_fields {
-        out.push(SEPARATOR);
-        if modifier_field {
-            write_decimal(out, u64::from(modifiers + MODIFIER_OFFSET));
-            if event_type != EventType::Press {
-                out.push(SUB_SEPARATOR);
-                write_decimal(out, u64::from(u32::from(event_type)));
-            }
-        }
-    }
-    if text {
-        out.push(SEPARATOR);
-        for (i, c) in event.text.chars().enumerate() {
-            if i > 0 {
-                out.push(SUB_SEPARATOR);
-            }
-            write_decimal(out, u64::from(u32::from(c)));
-        }
-    }
-    out.push(key.final_byte);
+    .write(out);
     true
 }
 
-/// `:shifted:base`。Shift をかけた字は Shift を押しているときだけ。どちらもキーの字と同じなら書かない。
-fn write_alternates(out: &mut Vec<u8>, event: &KeyEvent<'_>, c: char) {
-    let shifted = event
-        .alternates
-        .shifted
-        .filter(|&s| Held::of(event.modifiers).shift && s != c);
-    let base = event.alternates.base_layout.filter(|&b| b != c);
-    if shifted.is_none() && base.is_none() {
-        return;
-    }
-    out.push(SUB_SEPARATOR);
-    if let Some(s) = shifted {
-        write_decimal(out, u64::from(u32::from(s)));
-    }
-    if let Some(b) = base {
-        out.push(SUB_SEPARATOR);
-        write_decimal(out, u64::from(u32::from(b)));
-    }
-}
-
-/// 関連する字に入れてはいけない制御文字（文書の「Text as code points」: U+0020 未満と C0・C1。DEL も含める）。
+/// 関連する字に入れてはいけない制御文字（文書の「Text as code points」: U+0020 未満と C0・C1）。
+/// 文書は DEL を入れるかを書いていない。ここでは入れる。
 fn is_control(c: char) -> bool {
     c < ' ' || ('\u{7f}'..='\u{9f}').contains(&c)
 }
@@ -598,13 +545,6 @@ mod tests {
             kitty(KeyEvent::text_input("日本").with_modifiers(SHIFT), 8 | 16),
             s("ESC[0;2;26085:26412u")
         );
-        assert_eq!(
-            kitty_key(Key::Unidentified),
-            KittyKey {
-                number: 0,
-                final_byte: b'u'
-            }
-        );
     }
 
     /// 同「kitty flag 4: shifted key and base layout key」。
@@ -733,44 +673,35 @@ mod tests {
         );
     }
 
-    /// 番号の表を、`terminal-specs` の文書の表の値と照らす。
+    /// キーごとの番号と終端。
     #[test]
     fn key_numbers() {
-        let u = |n| KittyKey {
-            number: n,
-            final_byte: b'u',
-        };
-        let k = |n, f| KittyKey {
-            number: n,
-            final_byte: f,
-        };
-        assert_eq!(kitty_key(Key::Char('a')), u(97));
-        assert_eq!(kitty_key(Key::Escape), u(27));
-        assert_eq!(kitty_key(Key::Enter), u(13));
-        assert_eq!(kitty_key(Key::Tab), u(9));
-        assert_eq!(kitty_key(Key::Backspace), u(127));
-        assert_eq!(kitty_key(Key::Insert), k(2, b'~'));
-        assert_eq!(kitty_key(Key::Delete), k(3, b'~'));
-        assert_eq!(kitty_key(Key::Left), k(1, b'D'));
-        assert_eq!(kitty_key(Key::PageDown), k(6, b'~'));
-        assert_eq!(kitty_key(Key::End), k(1, b'F'));
-        assert_eq!(kitty_key(Key::Menu), u(57363));
-        for (i, f) in FunctionKey::ALL.into_iter().enumerate().skip(12) {
-            assert_eq!(kitty_key(Key::Function(f)), u(57376 + i as u32 - 12));
-        }
-        for d in 0..10 {
+        for (key, expected) in [
+            (Key::Insert, "2~"),
+            (Key::Delete, "3~"),
+            (Key::Left, "D"),
+            (Key::PageDown, "6~"),
+            (Key::End, "F"),
+            (Key::Menu, "57363u"),
+            (Key::Keypad(KeypadKey::Delete), "57426u"),
+            (Key::Modifier(ModifierKey::RightMeta), "57452u"),
+            (Key::Modifier(ModifierKey::IsoLevel5Shift), "57454u"),
+        ] {
             assert_eq!(
-                kitty_key(Key::Keypad(KeypadKey::from_digit(d).unwrap())),
-                u(57399 + u32::from(d))
+                kitty(KeyEvent::press(key), 8),
+                s(&format!("ESC[{expected}"))
             );
         }
-        assert_eq!(kitty_key(Key::Keypad(KeypadKey::Delete)), u(57426));
-        assert_eq!(kitty_key(Key::Modifier(ModifierKey::RightMeta)), u(57452));
-        assert_eq!(
-            kitty_key(Key::Modifier(ModifierKey::IsoLevel5Shift)),
-            u(57454)
-        );
-        assert!(kitty_key(Key::Char('x')).is_u());
-        assert!(!kitty_key(Key::Up).is_u());
+        for (key, number) in FunctionKey::ALL.into_iter().skip(12).zip(57376..) {
+            let event = KeyEvent::press(Key::Function(key));
+            assert_eq!(kitty(event, 8), s(&format!("ESC[{number}u")));
+        }
+        for (digit, number) in (0..10).zip(57399..) {
+            let key = KeypadKey::from_digit(digit).unwrap();
+            assert_eq!(
+                kitty(KeyEvent::press(Key::Keypad(key)), 8),
+                s(&format!("ESC[{number}u"))
+            );
+        }
     }
 }

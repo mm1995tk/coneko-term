@@ -6,12 +6,12 @@
 //! （仕様）。積み重ねの深さの上限は、仕様が「適切な上限を置け」とだけ言い、数を決めていないので持たない。
 //!
 //! キーの番号は、文書の「Functional key definitions」の表のうち、終端 `u` で報告するものを [`FunctionalKey`]、
-//! xterm の従来の終端（`~`・`A`〜`D`・`H`・`F`・`P`・`Q`・`S`）で報告するものを [`LegacyFinalKey`] に置く。
+//! ほかの終端（`~`・`A`〜`F`・`H`・`P`・`Q`・`S`）で報告するものを [`LegacyFinalKey`] に置く。
 //! 字を打つキーの番号は、修飾キーなしで出る字のコードポイント。どのキーか分からない字は [`UNIDENTIFIED_KEY`]。
 //! メディアキー（57428〜57440）は持たない。
 
-use super::ControlSequence;
-use crate::spec::ecma48::write_csi;
+use super::{ControlSequence, Report};
+use crate::spec::ecma48::{write_csi, write_decimal, C0, C1};
 use crate::support::WriteSequence;
 
 /// フラグを積む命令（`CSI > flags u`）。
@@ -227,8 +227,6 @@ number_enum! {
         KeypadInsert = 57425,
         /// 57426。テンキーの Delete。
         KeypadDelete = 57426,
-        /// 57427。テンキーの真ん中のキー。文書の表は `1 E` または `57427 ~` と書く。
-        KeypadBegin = 57427,
         /// 57441。左の Shift。
         LeftShift = 57441,
         /// 57442。左の Control。
@@ -260,11 +258,11 @@ number_enum! {
     }
 }
 
-/// xterm の従来の終端で報告する機能キー（文書の「Functional key definitions」）。
+/// 終端 `u` のほかの終端で報告する機能キー（文書の「Functional key definitions」）。
 ///
 /// 報告は `CSI number ; modifiers final`。終端が `~` でないキーは番号が 1 で、修飾キーの欄が要らないときは
-/// 番号も省く（`CSI A`）。Home・End・F1・F2・F4 は文書の表に `~` の形（7・8・11・12・14）もあるが、
-/// ここは表の最初の形を持つ。
+/// 番号も省く（`CSI A`）。Home・End・F1・F2・F4・テンキーの真ん中のキーは文書の表に `~` の形（7・8・11・12・14・57427）も
+/// あるが、ここは表の最初の形を持つ。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[allow(missing_docs)] // 名前がそのままキーを表す。
 pub enum LegacyFinalKey {
@@ -290,11 +288,12 @@ pub enum LegacyFinalKey {
     F10,
     F11,
     F12,
+    KeypadBegin,
 }
 
 impl LegacyFinalKey {
     /// すべてのキー。
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Insert,
         Self::Delete,
         Self::Left,
@@ -317,6 +316,7 @@ impl LegacyFinalKey {
         Self::F10,
         Self::F11,
         Self::F12,
+        Self::KeypadBegin,
     ];
 
     /// 報告の番号。
@@ -344,7 +344,8 @@ impl LegacyFinalKey {
             | Self::End
             | Self::F1
             | Self::F2
-            | Self::F4 => 1,
+            | Self::F4
+            | Self::KeypadBegin => 1,
         }
     }
 
@@ -360,6 +361,7 @@ impl LegacyFinalKey {
             Self::F1 => b'P',
             Self::F2 => b'Q',
             Self::F4 => b'S',
+            Self::KeypadBegin => b'E',
             Self::Insert
             | Self::Delete
             | Self::PageUp
@@ -377,10 +379,115 @@ impl LegacyFinalKey {
     }
 }
 
+/// 報告するキー。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportedKey {
+    /// 字を打つキー。
+    Text {
+        /// いまの配列で、修飾キーなしで出る字。
+        key: char,
+
+        /// いまの配列で、Shift をかけた字。修飾キーに Shift があるときだけ書く。`None` なら書かない。
+        shifted: Option<char>,
+
+        /// 標準の配列（PC-101）で、同じ位置にあるキーの字。`None` なら書かない。
+        base_layout: Option<char>,
+    },
+
+    /// どのキーか分からない（[`UNIDENTIFIED_KEY`]）。
+    Unidentified,
+
+    /// 終端 `u` で報告する機能キー。
+    Functional(FunctionalKey),
+
+    /// ほかの終端で報告する機能キー。
+    LegacyFinal(LegacyFinalKey),
+}
+
+/// キーの報告（`CSI キー:Shift をかけた字:標準の配列の字 ; 修飾キー:出来事 ; 字 終端`）。
+///
+/// 省略したときの値と同じ欄は書かない。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyReport<'a> {
+    /// 報告するキー。
+    pub key: ReportedKey,
+
+    /// 修飾キーのビット（[`MODIFIER_SHIFT`] など）の和。
+    pub modifiers: u32,
+
+    /// 出来事。
+    pub event: EventType,
+
+    /// キーで入る字。空なら欄を書かない。仕様は、制御文字を入れることを禁じている。
+    pub text: &'a str,
+}
+
+impl WriteSequence for KeyReport<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        let has_modifiers = self.modifiers != 0 || self.event != EventType::Press;
+        let has_text = !self.text.is_empty();
+
+        let functional_final = Report::Key.key().final_byte;
+        let (number, final_byte) = match self.key {
+            ReportedKey::Text { key, .. } => (key.into(), functional_final),
+            ReportedKey::Unidentified => (UNIDENTIFIED_KEY, functional_final),
+            ReportedKey::Functional(key) => (key.into(), functional_final),
+            ReportedKey::LegacyFinal(key) => (key.number(), key.final_byte()),
+        };
+        // 番号の 1 は、後ろの欄が無ければ書かない。
+        let omits_number = matches!(self.key, ReportedKey::LegacyFinal(_))
+            && number == 1
+            && !has_modifiers
+            && !has_text;
+
+        out.extend([C0::Esc.into(), C1::Csi.esc_final()]);
+        if !omits_number {
+            write_decimal(out, number.into());
+        }
+        if let ReportedKey::Text {
+            shifted,
+            base_layout,
+            ..
+        } = self.key
+        {
+            let shifted = shifted.filter(|_| self.modifiers & MODIFIER_SHIFT != 0);
+            if shifted.is_some() || base_layout.is_some() {
+                out.extend([SUBFIELD_SEPARATOR]);
+            }
+            if let Some(shifted) = shifted {
+                write_decimal(out, u32::from(shifted).into());
+            }
+            if let Some(base_layout) = base_layout {
+                out.extend([SUBFIELD_SEPARATOR]);
+                write_decimal(out, u32::from(base_layout).into());
+            }
+        }
+        if has_modifiers || has_text {
+            out.extend([FIELD_SEPARATOR]);
+        }
+        if has_modifiers {
+            write_decimal(out, (self.modifiers + MODIFIER_OFFSET).into());
+            if self.event != EventType::Press {
+                out.extend([SUBFIELD_SEPARATOR]);
+                write_decimal(out, u32::from(self.event).into());
+            }
+        }
+        for (i, c) in self.text.chars().enumerate() {
+            out.extend([if i == 0 {
+                FIELD_SEPARATOR
+            } else {
+                SUBFIELD_SEPARATOR
+            }]);
+            write_decimal(out, u32::from(c).into());
+        }
+        out.extend([final_byte]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::check_numbers;
+    use crate::test_support::{check_numbers, written};
 
     #[test]
     fn numbers_match_the_fixed_lists() {
@@ -391,12 +498,12 @@ mod tests {
     /// 文書の「Functional key definitions」の表と照らす。
     #[test]
     fn functional_key_numbers() {
-        let mut expected = [0u32; 4 + 6 + 52 + 14];
+        let mut expected = [0u32; 4 + 6 + 51 + 14];
         for (slot, n) in expected.iter_mut().zip(
             [9, 13, 27, 127]
                 .into_iter()
                 .chain(57358..=57363)
-                .chain(57376..=57427)
+                .chain(57376..=57426)
                 .chain(57441..=57454),
         ) {
             *slot = n;
@@ -411,7 +518,6 @@ mod tests {
         assert_eq!(u32::from(FunctionalKey::Keypad9), 57408);
         assert_eq!(u32::from(FunctionalKey::KeypadSeparator), 57416);
         assert_eq!(u32::from(FunctionalKey::KeypadLeft), 57417);
-        assert_eq!(u32::from(FunctionalKey::KeypadBegin), 57427);
         assert_eq!(u32::from(FunctionalKey::LeftShift), 57441);
         assert_eq!(u32::from(FunctionalKey::RightMeta), 57452);
         assert_eq!(u32::from(FunctionalKey::IsoLevel5Shift), 57454);
@@ -443,6 +549,7 @@ mod tests {
             (LegacyFinalKey::F10, 21, b'~'),
             (LegacyFinalKey::F11, 23, b'~'),
             (LegacyFinalKey::F12, 24, b'~'),
+            (LegacyFinalKey::KeypadBegin, 1, b'E'),
         ];
         assert_eq!(table.map(|(key, _, _)| key), LegacyFinalKey::ALL);
         for (key, number, final_byte) in table {
@@ -451,6 +558,70 @@ mod tests {
                 (number, final_byte),
                 "{key:?}"
             );
+        }
+    }
+
+    #[test]
+    fn key_reports_are_written() {
+        let text = |key, shifted, base_layout| ReportedKey::Text {
+            key,
+            shifted,
+            base_layout,
+        };
+        let a = text('a', Some('A'), None);
+        let up = ReportedKey::LegacyFinal(LegacyFinalKey::Up);
+        let delete = ReportedKey::LegacyFinal(LegacyFinalKey::Delete);
+        let escape = ReportedKey::Functional(FunctionalKey::Escape);
+        let cyrillic = text('с', Some('С'), Some('c'));
+        for (key, modifiers, event, text, expected) in [
+            // 修飾キー・出来事・字の欄は、要るときだけ書く。
+            (escape, 0, EventType::Press, "", &b"\x1b[27u"[..]),
+            (escape, MODIFIER_ALT, EventType::Press, "", b"\x1b[27;3u"),
+            (escape, 0, EventType::Release, "", b"\x1b[27;1:3u"),
+            (a, 0, EventType::Press, "a", b"\x1b[97;;97u"),
+            (a, 0, EventType::Repeat, "ab", b"\x1b[97;1:2;97:98u"),
+            // Shift をかけた字は、Shift があるときだけ書く。
+            (
+                a,
+                MODIFIER_SHIFT,
+                EventType::Press,
+                "A",
+                b"\x1b[97:65;2;65u",
+            ),
+            (
+                cyrillic,
+                MODIFIER_CTRL,
+                EventType::Press,
+                "",
+                b"\x1b[1089::99;5u",
+            ),
+            (
+                cyrillic,
+                MODIFIER_CTRL | MODIFIER_SHIFT,
+                EventType::Press,
+                "",
+                b"\x1b[1089:1057:99;6u",
+            ),
+            (
+                ReportedKey::Unidentified,
+                0,
+                EventType::Press,
+                "å",
+                b"\x1b[0;;229u",
+            ),
+            // 番号の 1 は、後ろの欄があるときだけ書く。
+            (up, 0, EventType::Press, "", b"\x1b[A"),
+            (up, MODIFIER_SHIFT, EventType::Press, "", b"\x1b[1;2A"),
+            (delete, 0, EventType::Press, "", b"\x1b[3~"),
+            (delete, 0, EventType::Repeat, "", b"\x1b[3;1:2~"),
+        ] {
+            let report = KeyReport {
+                key,
+                modifiers,
+                event,
+                text,
+            };
+            assert_eq!(written(|out| report.write(out)), expected, "{report:?}");
         }
     }
 
