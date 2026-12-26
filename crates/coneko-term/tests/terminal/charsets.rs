@@ -10,6 +10,14 @@ fn dec_line_drawing_with_designation() {
     assert_eq!(text(&t, 0), "┌─┐q");
 }
 
+/// 線画の文字集合でも、ASCII でない字は変えない。
+#[test]
+fn non_ascii_is_not_mapped() {
+    let mut t = term(2, 10);
+    w(&mut t, "\x1b(0qéあ");
+    assert_eq!(text(&t, 0), "─éあ");
+}
+
 /// SO で G1 を、SI で G0 を呼び出す。
 #[test]
 fn shift_out_and_in() {
