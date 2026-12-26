@@ -183,7 +183,7 @@ impl FileTransferError {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileTransferListing {
     /// クライアントの頼み（`ac=file`）の `fid`。ディレクトリを広げた項目は、頼みと同じ値。
-    /// `[0-9A-Za-z_:./@-]` の字だけであること（使えない字を含むと、答えの `fid` を出さない）。
+    /// `[0-9A-Za-z_:./@-]` の字だけであること（空か、使えない字を含むと、この項目を送らない）。
     pub request_id: String,
     /// この項目自身の `fid`（`st` に入る）。`[0-9A-Za-z_:./@-]` の字だけであること。
     pub entry_id: String,
@@ -466,11 +466,6 @@ impl<'a> Fields<'a> {
 
 // ---- PTY へ出す返事 ----
 
-/// `safe_string` のキーに書く値。使えない字を含むなら `None`（キーごと書かない）。
-fn safe(value: &str) -> Option<&str> {
-    is_safe(value).then_some(value)
-}
-
 /// base64 で書くキーの値。空なら `None`（キーごと書かない）。
 fn non_empty(value: &str) -> Option<&str> {
     (!value.is_empty()).then_some(value)
@@ -618,6 +613,15 @@ impl<'a> Reply<'a> {
             | Reply::Data { id, .. } => id,
         }
     }
+
+    /// 答えるファイルの `fid`。セッション全体への答えなら `None`。
+    fn file_id(&self) -> Option<&'a str> {
+        match *self {
+            Reply::Status(StatusReply { file_id, .. }) => file_id,
+            Reply::Listing { entry, .. } => Some(&entry.request_id),
+            Reply::Data { file_id, .. } => Some(file_id),
+        }
+    }
 }
 
 impl WriteSequence for Reply<'_> {
@@ -646,8 +650,7 @@ fn write_status(out: &mut impl Extend<u8>, reply: &StatusReply<'_>) {
         .to_string(),
     };
     let fields = [
-        safe(reply.id).map(Field::Id),
-        reply.file_id.and_then(safe).map(Field::FileId),
+        reply.file_id.map(Field::FileId),
         Some(Field::Status(&status)),
         reply.size.map(Field::Size),
         reply
@@ -655,15 +658,14 @@ fn write_status(out: &mut impl Extend<u8>, reply: &StatusReply<'_>) {
             .then_some(Field::TransmissionType(TransmissionType::Rsync)),
         reply.name.and_then(non_empty).map(Field::Name),
     ];
-    write_command(out, Action::Status, fields.into_iter().flatten());
+    write_command(out, Action::Status, reply.id, fields.into_iter().flatten());
 }
 
 /// 受け取りの一覧の 1 項目（`ac=file`）を書く。
 fn write_listing(out: &mut impl Extend<u8>, id: &str, l: &FileTransferListing) {
     let data = l.data.as_deref().filter(|data| !data.is_empty());
     let fields = [
-        safe(id).map(Field::Id),
-        safe(&l.request_id).map(Field::FileId),
+        Some(Field::FileId(&l.request_id)),
         // 一覧の `st` には、この項目自身の `fid` が入る。
         non_empty(&l.entry_id).map(Field::Status),
         non_empty(&l.name).map(Field::Name),
@@ -671,22 +673,22 @@ fn write_listing(out: &mut impl Extend<u8>, id: &str, l: &FileTransferListing) {
         l.mtime.map(Field::ModificationTime),
         l.permissions.map(Field::Permissions),
         l.size.map(Field::Size),
-        l.parent.as_deref().and_then(safe).map(Field::Parent),
+        // 使えない字を含む `pr` は、キーごと書かない。
+        l.parent
+            .as_deref()
+            .filter(|id| is_safe(id))
+            .map(Field::Parent),
         data.map(Field::Data),
     ];
-    write_command(out, Action::File, fields.into_iter().flatten());
+    write_command(out, Action::File, id, fields.into_iter().flatten());
 }
 
 /// データを、上限の大きさごとのパケットにして書く。`last` なら、最後のパケットを `end_data` にする
 /// （データが空なら、データの無い `end_data` 1 つ）。
 fn write_data(out: &mut impl Extend<u8>, id: &str, file_id: &str, bytes: &[u8], last: bool) {
     let mut packet = |action, data: Option<&[u8]>| {
-        let fields = [
-            safe(id).map(Field::Id),
-            safe(file_id).map(Field::FileId),
-            data.map(Field::Data),
-        ];
-        write_command(out, action, fields.into_iter().flatten());
+        let fields = [Some(Field::FileId(file_id)), data.map(Field::Data)];
+        write_command(out, action, id, fields.into_iter().flatten());
     };
     let mut chunks = bytes.chunks(MAX_CHUNK_BYTES);
     let end = if last { chunks.next_back() } else { None };
@@ -785,8 +787,13 @@ pub enum FileTransferEvent {
 }
 
 /// 呼ぶ側の答えを、送るなら返す。答えを送ってよいセッションが無いとき（`transfer`）と、状態の返事を quiet に
-/// 従って省くとき `None`。一覧とデータは、quiet では省かない。
+/// 従って省くとき `None`。一覧とデータは、quiet では省かない。`id` か `fid` が空か、使えない字を含むときも
+/// `None`（どのセッションやファイルへの返事か伝えられないので、送らない）。
 pub(crate) fn reply<'a>(transfer: &mut FileTransfer, reply: Reply<'a>) -> Option<Reply<'a>> {
+    safe_id(Some(reply.id()))?;
+    if let Some(file_id) = reply.file_id() {
+        safe_id(Some(file_id))?;
+    }
     let quiet = transfer.quiet_of(reply.id())?;
     let Reply::Status(status) = &reply else {
         return Some(reply);
@@ -1086,12 +1093,12 @@ mod tests {
         assert_eq!(
             reply(
                 ReplyStatus::Error(FileTransferError::Eperm, "no"),
-                Some("a b"),
+                Some("f"),
                 None,
                 false,
                 None
             ),
-            "\x1b]5113;ac=status;id=s;st=RVBFUk06bm8=\x1b\\"
+            "\x1b]5113;ac=status;id=s;fid=f;st=RVBFUk06bm8=\x1b\\"
         );
         assert_eq!(
             reply(
@@ -1190,6 +1197,41 @@ mod tests {
         };
         assert!(ok(&mut ft, "s0"));
         assert!(!ok(&mut ft, "s1"));
+        // 覚えていない `id` でも、`id` に書けないものには答えない
+        assert!(!ok(&mut ft, "a b"));
+        assert!(!ok(&mut ft, ""));
+    }
+
+    /// `fid` に書けない値のときは、返事ごと送らない。
+    #[test]
+    fn replies_with_unwritable_file_ids_are_not_sent() {
+        let mut ft = FileTransfer::default();
+        apply(
+            &mut ft,
+            from_osc(b"5113;ac=receive;id=s", Terminator::St).unwrap(),
+        )
+        .expect("receive");
+        for (file_id, sent) in [("f", true), ("a b", false), ("", false)] {
+            let listing = FileTransferListing {
+                request_id: file_id.into(),
+                ..FileTransferListing::default()
+            };
+            for answer in [
+                Reply::started("s", file_id, false),
+                Reply::Listing {
+                    id: "s",
+                    entry: &listing,
+                },
+                Reply::Data {
+                    id: "s",
+                    file_id,
+                    bytes: b"x",
+                    last: true,
+                },
+            ] {
+                assert_eq!(reply(&mut ft, answer).is_some(), sent, "{answer:?}");
+            }
+        }
     }
 
     #[test]

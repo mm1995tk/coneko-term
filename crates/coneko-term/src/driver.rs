@@ -737,7 +737,8 @@ impl Terminal {
     /// ホームディレクトリ。`q` に従って、省くことがある。
     ///
     /// `file_transfer_*` のどれも、開いていないセッション（始まっていない・RIS か [`Terminal::reset`] の前の・
-    /// 取り消しに答え終わった `id`）には何も送らない。`finish` のあとの答えは送る。
+    /// 取り消しに答え終わった `id`）には何も送らない。`finish` のあとの答えは送る。`id` か `file_id`
+    /// （一覧の項目では `request_id`）が空か、`[0-9A-Za-z_:./@-]` のほかの字を含むときも、何も送らない。
     pub fn file_transfer_ok(
         &mut self,
         id: &str,

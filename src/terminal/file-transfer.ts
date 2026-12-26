@@ -70,6 +70,7 @@ export type FileTransferEvent =
 export interface FileTransferListing {
   /** クライアントの頼み（`file`）の `fileId`。ディレクトリを広げた項目も、頼みと同じ値。 */
   // `requestId` と `entryId`、`parent` は safe_string（`[0-9A-Za-z_:./@-]`）の字だけにすること。
+  // `requestId` が空か、ほかの字を含むと、この項目を送らない。
   requestId: string;
   /** この項目自身の `fid`。 */
   entryId: string;

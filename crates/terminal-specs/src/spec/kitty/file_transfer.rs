@@ -166,13 +166,10 @@ pub const fn is_safe_string_byte(byte: u8) -> bool {
 /// 整数のキー（`mod`・`prm`・`sz`）で「指定なし」を表す値。省略したときもこの値として読む。
 pub const UNSPECIFIED: i64 = -1;
 
-/// 端末が送る命令の、`ac` のほかのキーと値。
+/// 端末が送る命令の、`ac` と `id` のほかのキーと値。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field<'a> {
-    /// `id`。セッションの識別子。`safe_string` の字（[`is_safe_string_byte`]）だけにする。
-    Id(&'a str),
-
-    /// `fid`。ファイルの識別子。`safe_string` の字だけにする。
+    /// `fid`。ファイルの識別子。`safe_string` の字（[`is_safe_string_byte`]）だけにする。
     FileId(&'a str),
 
     /// `st`。状態（[`Status`] の名前か [`Failure`]）。ファイルの一覧（`ac=file`）では、そのファイル自身の識別子。
@@ -223,10 +220,13 @@ impl fmt::Display for Failure<'_> {
     }
 }
 
-/// 端末が送る命令 1 つ（`OSC 5113 ; ac=… ; キー=値 … ST`）を書く。
+/// 端末が送る命令 1 つ（`OSC 5113 ; ac=… ; id=… ; キー=値 … ST`）を書く。
+///
+/// `id` はセッションの識別子で、どの命令にも書く。`safe_string` の字（[`is_safe_string_byte`]）だけにする。
 pub fn write_command<'a>(
     out: &mut impl Extend<u8>,
     action: Action,
+    id: &str,
     fields: impl IntoIterator<Item = Field<'a>>,
 ) {
     write_osc(
@@ -236,6 +236,9 @@ pub fn write_command<'a>(
         |out| {
             write_key(out, Key::Action);
             out.extend(action.name().bytes());
+            out.extend([KEY_SEPARATOR]);
+            write_key(out, Key::Id);
+            out.extend(id.bytes());
             for field in fields {
                 out.extend([KEY_SEPARATOR]);
                 write_field(out, field);
@@ -246,10 +249,6 @@ pub fn write_command<'a>(
 
 fn write_field(out: &mut impl Extend<u8>, field: Field<'_>) {
     match field {
-        Field::Id(id) => {
-            write_key(out, Key::Id);
-            out.extend(id.bytes());
-        }
         Field::FileId(id) => {
             write_key(out, Key::FileId);
             out.extend(id.bytes());
@@ -353,7 +352,6 @@ mod tests {
             (
                 Action::Status,
                 &[
-                    Field::Id("s"),
                     Field::FileId("f"),
                     Field::Status("PROGRESS"),
                     Field::Size(10),
@@ -371,14 +369,14 @@ mod tests {
                     Field::Parent("p"),
                     Field::Data(b"x"),
                 ],
-                b"\x1b]5113;ac=file;n=L2E=;ft=link;mod=-3;prm=7;pr=p;d=eA==\x1b\\",
+                b"\x1b]5113;ac=file;id=s;n=L2E=;ft=link;mod=-3;prm=7;pr=p;d=eA==\x1b\\",
             ),
-            (Action::EndData, &[], b"\x1b]5113;ac=end_data\x1b\\"),
+            (Action::EndData, &[], b"\x1b]5113;ac=end_data;id=s\x1b\\"),
         ];
         for &(action, fields, expected) in cases {
             assert_eq!(
                 crate::test_support::written(|out| {
-                    write_command(out, action, fields.iter().copied());
+                    write_command(out, action, "s", fields.iter().copied());
                 }),
                 expected
             );

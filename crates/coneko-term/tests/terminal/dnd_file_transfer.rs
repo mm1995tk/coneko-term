@@ -513,7 +513,13 @@ fn answers_go_only_to_open_sessions() {
             reset(&mut t);
             t.file_transfer_ok("a", None, None, None);
             t.file_transfer_error("a", Some("f"), FileTransferError::Eio, "");
-            t.file_transfer_listing("a", &FileTransferListing::default());
+            t.file_transfer_listing(
+                "a",
+                &FileTransferListing {
+                    request_id: "f".into(),
+                    ..FileTransferListing::default()
+                },
+            );
             t.file_transfer_data("a", "f", b"x", true);
             assert_eq!(out(&mut t), "");
         }
