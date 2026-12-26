@@ -126,10 +126,10 @@ fn more_other_than_exactly_one_ends_the_chunks() {
 }
 
 #[test]
-fn file_transfer_quiet_and_numbers_are_read_as_strings() {
+fn file_transfer_commands_with_unreadable_numbers_are_ignored() {
     let mut t = Terminal::new(5, 20);
     t.write(
-        b"\x1b]5113;ac=send;id=a;q=01\x1b\\\x1b]5113;ac=send;id=b;q=+1\x1b\\\x1b]5113;ac=receive;id=c;sz=+3\x1b\\",
+        b"\x1b]5113;ac=send;id=a;q=3\x1b\\\x1b]5113;ac=send;id=b;q=+1\x1b\\\x1b]5113;ac=receive;id=c;sz=+3\x1b\\",
     );
     assert!(file_transfer(&mut t).is_empty());
     t.write(b"\x1b]5113;ac=receive;id=c;sz=03;q=2\x1b\\");

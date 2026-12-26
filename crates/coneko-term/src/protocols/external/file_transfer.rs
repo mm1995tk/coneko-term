@@ -37,9 +37,9 @@
 //!
 //! 変更の前の読み方を保つ。OSC 72（[`crate::protocols::external::dnd`]）とは読み方が違う。
 //!
-//! - 整数（`mod`・`prm`・`sz`）: 先頭の `-` を 1 つだけ受け、`+` は受けない。先頭の `0` は受ける。`i64` に
+//! - 整数（`mod`・`prm`・`sz`・`q`）: 先頭の `-` を 1 つだけ受け、`+` は受けない。先頭の `0` は受ける。`i64` に
 //!   収まらなければ命令を読まない。`-1` は指定なし。`sz` は負なら指定なし、`prm` は `u32` に収まらなければ指定なし。
-//! - `q`: 字の並びがちょうど `0`・`1`・`2` のときだけ受ける。ほかは命令を読まない。
+//!   `q` は `0`・`1`・`2` でなければ命令を読まない。
 //! - `ac`・`ft`・`zip`・`tt`: 字の並びで規格の名前と比べる。知らない名前なら命令を読まない。`ac=status` は
 //!   規格にあるが、端末からプログラムへ送るものなので、端末に来たら読まない。
 //! - `id`・`fid`・`pr`: 空でなく、`safe_string` の字だけ。
@@ -401,7 +401,7 @@ impl<'a> Fields<'a> {
     fn start(&self, id: &'a str) -> Option<Start<'a>> {
         let quiet = match self.q {
             None => Quiet::Verbose,
-            Some(q) => Quiet::try_from(osc::number(q.as_bytes())?).ok()?,
+            Some(q) => Quiet::try_from(u32::try_from(decimal::signed(q)?).ok()?).ok()?,
         };
         Some(Start {
             id,
@@ -974,10 +974,13 @@ mod tests {
             start(b"5113;ac=send;id=s;q=2").unwrap().quiet,
             Quiet::Silent
         );
-        // `q` は字の並びで比べる
+        assert_eq!(
+            start(b"5113;ac=send;id=s;q=01").unwrap().quiet,
+            Quiet::Errors
+        );
         for bad in [
-            &b"5113;ac=send;id=s;q=01"[..],
-            b"5113;ac=send;id=s;q=+1",
+            &b"5113;ac=send;id=s;q=+1"[..],
+            b"5113;ac=send;id=s;q=-1",
             b"5113;ac=send;id=s;q=3",
             b"5113;ac=send;id=s;q=",
         ] {
