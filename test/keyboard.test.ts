@@ -286,12 +286,20 @@ test("keys: non-ASCII letters of Latin layouts are sent after ESC with Alt; Cont
   assert.equal(key(ev(219, { key: "х", code: "BracketLeft", ctrlKey: true })), ESC);
 });
 
-test("keyEventFromDom reads Hyper and Super", async () => {
+test("keyEventFromDom reads media keys, Hyper and Super", async () => {
   const platform = { isMac: false, macOptionIsMeta: false };
   const read = (e: KeyEventLike) => {
     const event = keyEventFromDom(e, "press", platform);
     return event && [event.key, event.modifiers];
   };
+  assert.deepEqual(read(ev(179, { key: "MediaPlayPause", code: "MediaPlayPause" })), [
+    { type: "media", key: "playPause" },
+    0,
+  ]);
+  assert.deepEqual(read(ev(174, { key: "AudioVolumeDown", code: "VolumeDown" })), [
+    { type: "media", key: "lowerVolume" },
+    0,
+  ]);
   // Caps Lock の位置を Hyper にした配列
   assert.deepEqual(read(ev(20, { key: "Hyper", code: "CapsLock" })), [
     { type: "modifier", key: "leftHyper" },

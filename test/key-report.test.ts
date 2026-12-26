@@ -65,6 +65,8 @@ function key(field: string): Key {
       return { type: "function", number: Number(value) };
     case "keypad":
       return { type: "keypad", key: value } as Key;
+    case "media":
+      return { type: "media", key: value } as Key;
     case "modifier":
       return { type: "modifier", key: value } as Key;
     default:

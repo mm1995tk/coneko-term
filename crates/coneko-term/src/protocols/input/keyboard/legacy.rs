@@ -41,7 +41,8 @@ pub(crate) struct LegacyOptions {
 /// - 離したとき。繰り返しは押したときと同じに書く。
 /// - Super つきの矢印、Shift か Control つきの Insert、Shift つきの Page Up・Page Down（画面のスクロールは
 ///   呼ぶ側が受け持つ）。
-/// - F13〜F35、Caps Lock などのロックのキー・Print Screen・Pause・メニューキー、修飾キー単独、テンキーの真ん中のキー。
+/// - F13〜F35、Caps Lock などのロックのキー・Print Screen・Pause・メニューキー・メディアキー、修飾キー単独、
+///   テンキーの真ん中のキー。
 /// - 字のキーで、xterm.js が送らない組み合わせ（Super・Hyper・Meta つき、Control だけで制御文字の表に無い字 など）。
 /// - 字を書く場面で [`KeyEvent::text`] が空のとき。
 ///
@@ -137,6 +138,7 @@ pub(crate) fn write_legacy(
         | Key::PrintScreen
         | Key::Pause
         | Key::Menu
+        | Key::Media(_)
         | Key::Modifier(_) => false,
     }
 }

@@ -4,7 +4,7 @@
 #   端末に先に書く命令 / 動き / キー / 修飾キーとロック / Shift をかけた字 / 標準の配列の字 / 確定した字 / 形 / バイト列
 #
 # - 動き: press・repeat・release。形: none・text・legacy・kitty（KeyEncoding）。
-# - キー: char:<字>、f:<番号>、keypad:<名前>、modifier:<名前>、ほかはキーの名前（npm の型 Key と同じ名前）。
+# - キー: char:<字>、f:<番号>、keypad:<名前>、modifier:<名前>、media:<名前>、ほかはキーの名前（npm の型 Key と同じ名前）。
 # - 修飾キーとロック: shift・alt・ctrl・super・hyper・meta・capsLock・numLock を + でつなぐ。
 # - 空の欄は - と書く。\e は ESC、\s は空白、\r \t \0 \\ はそのまま、\xHH は 16 進のバイト（\x2d は -）。
 # - # で始まる行と空の行は読み飛ばす。
@@ -296,3 +296,21 @@
 -	press	char:с	alt	-	c	-	legacy	\ec
 -	press	char:х	ctrl	-	[	-	legacy	\e
 -	press	char:α	ctrl	-	a	-	legacy	\x01
+# メディアキー。従来の形式には無く、フラグ 1 か 8 で kitty の形式
+-	press	media:playPause	-	-	-	-	none	-
+\e[>2u	press	media:playPause	-	-	-	-	none	-
+\e[>1u	press	media:play	-	-	-	-	kitty	\e[57428u
+\e[>1u	press	media:pause	-	-	-	-	kitty	\e[57429u
+\e[>1u	press	media:playPause	-	-	-	-	kitty	\e[57430u
+\e[>1u	press	media:reverse	-	-	-	-	kitty	\e[57431u
+\e[>1u	press	media:stop	-	-	-	-	kitty	\e[57432u
+\e[>1u	press	media:fastForward	-	-	-	-	kitty	\e[57433u
+\e[>1u	press	media:rewind	-	-	-	-	kitty	\e[57434u
+\e[>1u	press	media:trackNext	-	-	-	-	kitty	\e[57435u
+\e[>1u	press	media:trackPrevious	-	-	-	-	kitty	\e[57436u
+\e[>1u	press	media:record	-	-	-	-	kitty	\e[57437u
+\e[>1u	press	media:lowerVolume	-	-	-	-	kitty	\e[57438u
+\e[>1u	press	media:raiseVolume	-	-	-	-	kitty	\e[57439u
+\e[>1u	press	media:muteVolume	-	-	-	-	kitty	\e[57440u
+\e[>8u	press	media:muteVolume	shift	-	-	-	kitty	\e[57440;2u
+\e[>3u	release	media:raiseVolume	-	-	-	-	kitty	\e[57439;1:3u

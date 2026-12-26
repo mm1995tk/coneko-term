@@ -3,6 +3,7 @@ import {
   WasmKeyEventKind,
   WasmKeyKind,
   WasmKeypadKey,
+  WasmMediaKey,
   WasmModifierKey,
 } from "./wasm/coneko_term_wasm.js";
 
@@ -161,6 +162,39 @@ const MODIFIER_KEYS: Record<ModifierKey, WasmModifierKey> = {
   isoLevel5Shift: WasmModifierKey.IsoLevel5Shift,
 };
 
+/** メディアキー。 */
+export type MediaKey =
+  | "play"
+  | "pause"
+  | "playPause"
+  | "reverse"
+  | "stop"
+  | "fastForward"
+  | "rewind"
+  | "trackNext"
+  | "trackPrevious"
+  | "record"
+  | "lowerVolume"
+  | "raiseVolume"
+  | "muteVolume";
+
+/** メディアキーの、WASM の `encode_key` に渡す値。 */
+const MEDIA_KEYS: Record<MediaKey, WasmMediaKey> = {
+  play: WasmMediaKey.Play,
+  pause: WasmMediaKey.Pause,
+  playPause: WasmMediaKey.PlayPause,
+  reverse: WasmMediaKey.Reverse,
+  stop: WasmMediaKey.Stop,
+  fastForward: WasmMediaKey.FastForward,
+  rewind: WasmMediaKey.Rewind,
+  trackNext: WasmMediaKey.TrackNext,
+  trackPrevious: WasmMediaKey.TrackPrevious,
+  record: WasmMediaKey.Record,
+  lowerVolume: WasmMediaKey.LowerVolume,
+  raiseVolume: WasmMediaKey.RaiseVolume,
+  muteVolume: WasmMediaKey.MuteVolume,
+};
+
 // 値を持たないキー
 type NamedKey =
   | "escape"
@@ -216,6 +250,8 @@ export type Key =
   | { readonly type: "function"; readonly number: number }
   /** テンキー。 */
   | { readonly type: "keypad"; readonly key: KeypadKey }
+  /** メディアキー（再生・音量など）。 */
+  | { readonly type: "media"; readonly key: MediaKey }
   /** 修飾キーだけを押した・離した。 */
   | { readonly type: "modifier"; readonly key: ModifierKey }
   /** `unidentified` は、どのキーか分からない入力（確定した字だけが届いたとき）。 */
@@ -442,6 +478,22 @@ const MODIFIER_BY_KEYCODE: Record<number, ModifierKey> = {
   92: "rightSuper",
 };
 
+// メディアキー。`key` から。逆再生は、DOM に名前が無い
+const MEDIA_BY_KEY: Record<string, MediaKey> = {
+  MediaPlay: "play",
+  MediaPause: "pause",
+  MediaPlayPause: "playPause",
+  MediaStop: "stop",
+  MediaFastForward: "fastForward",
+  MediaRewind: "rewind",
+  MediaTrackNext: "trackNext",
+  MediaTrackPrevious: "trackPrevious",
+  MediaRecord: "record",
+  AudioVolumeDown: "lowerVolume",
+  AudioVolumeUp: "raiseVolume",
+  AudioVolumeMute: "muteVolume",
+};
+
 // テンキーの記号。`code` から
 const KEYPAD_BY_CODE: Record<string, KeypadKey> = {
   NumpadDecimal: "decimal",
@@ -522,6 +574,9 @@ export function keyEventFromDom(
   if (modifier !== undefined) return of({ type: "modifier", key: modifier });
   if (ev.code === "ContextMenu") return of({ type: "menu" });
 
+  const media = MEDIA_BY_KEY[ev.key];
+  if (media !== undefined) return of({ type: "media", key: media });
+
   // テンキー
   const keypad = keypadKey(ev);
   if (keypad !== undefined) {
@@ -573,7 +628,7 @@ const FORMS: Record<WasmKeyEncoding, KeyEncoding["form"]> = {
   [WasmKeyEncoding.Kitty]: "kitty",
 };
 
-/** WASM の `encode_key` に渡すキーの種類と、その中の値・テンキー・修飾キー。 */
+/** WASM の `encode_key` に渡すキーの種類と、その中の値・テンキー・修飾キー・メディアキー。 */
 function keyArgs(
   key: Key,
 ): [
@@ -581,6 +636,7 @@ function keyArgs(
   number,
   WasmKeypadKey | undefined,
   WasmModifierKey | undefined,
+  WasmMediaKey | undefined,
 ] {
   switch (key.type) {
     case "char":
@@ -589,17 +645,20 @@ function keyArgs(
         key.char.codePointAt(0) ?? 0,
         undefined,
         undefined,
+        undefined,
       ];
     case "unidentified":
-      return [WasmKeyKind.Unidentified, 0, undefined, undefined];
+      return [WasmKeyKind.Unidentified, 0, undefined, undefined, undefined];
     case "function":
-      return [WasmKeyKind.Function, key.number, undefined, undefined];
+      return [WasmKeyKind.Function, key.number, undefined, undefined, undefined];
     case "keypad":
-      return [WasmKeyKind.Keypad, 0, KEYPAD_KEYS[key.key], undefined];
+      return [WasmKeyKind.Keypad, 0, KEYPAD_KEYS[key.key], undefined, undefined];
     case "modifier":
-      return [WasmKeyKind.Modifier, 0, undefined, MODIFIER_KEYS[key.key]];
+      return [WasmKeyKind.Modifier, 0, undefined, MODIFIER_KEYS[key.key], undefined];
+    case "media":
+      return [WasmKeyKind.Media, 0, undefined, undefined, MEDIA_KEYS[key.key]];
     default:
-      return [NAMED_KEYS[key.type], 0, undefined, undefined];
+      return [NAMED_KEYS[key.type], 0, undefined, undefined, undefined];
   }
 }
 
@@ -611,6 +670,7 @@ interface KeyEncoder {
     value: number,
     keypad: WasmKeypadKey | undefined,
     modifier: WasmModifierKey | undefined,
+    media: WasmMediaKey | undefined,
     modifiers: number,
     shifted: number,
     baseLayout: number,

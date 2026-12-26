@@ -181,6 +181,8 @@ pub enum Key {
     Function(FunctionKey),
     /// テンキー。
     Keypad(KeypadKey),
+    /// メディアキー（再生・音量など）。
+    Media(MediaKey),
     /// 修飾キーだけを押した・離した。
     Modifier(ModifierKey),
     /// どのキーか分からない入力。字だけが届いたときに使う。
@@ -366,6 +368,49 @@ impl KeypadKey {
             _ => return None,
         })
     }
+}
+
+/// メディアキー。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MediaKey {
+    /// 再生。
+    Play,
+
+    /// 一時停止。
+    Pause,
+
+    /// 再生と一時停止の切り替え。
+    PlayPause,
+
+    /// 逆再生。
+    Reverse,
+
+    /// 停止。
+    Stop,
+
+    /// 早送り。
+    FastForward,
+
+    /// 巻き戻し。
+    Rewind,
+
+    /// 次の曲。
+    TrackNext,
+
+    /// 前の曲。
+    TrackPrevious,
+
+    /// 録音。
+    Record,
+
+    /// 音量を下げる。
+    LowerVolume,
+
+    /// 音量を上げる。
+    RaiseVolume,
+
+    /// 消音。
+    MuteVolume,
 }
 
 /// 修飾キーそのもの（[`Key::Modifier`] で、修飾キーだけを押した・離したことを表す）。

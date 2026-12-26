@@ -44,7 +44,7 @@
 //! 3. フラグ 1 も 8 も無ければ、テンキーの移動のキーと Enter は、本体側の同じキーとして扱う。
 //! 4. キーごとに、kitty の形式で送るかを決める。
 //!    - 修飾キー単独・ロックのキー: フラグ 8 のときだけ。
-//!    - Print Screen・Pause・メニュー・F13 以降・テンキーの移動のキーと Enter: フラグ 1 か 8。
+//!    - Print Screen・Pause・メニュー・F13 以降・メディアキー・テンキーの移動のキーと Enter: フラグ 1 か 8。
 //!    - テンキーの数字と記号: 字のキーと同じ。
 //!    - Esc: フラグ 1 か 8。
 //!    - Enter・Tab・Backspace: フラグ 8、またはフラグ 1 で修飾キーがあるとき。離したときはフラグ 8 のときだけ
@@ -103,7 +103,8 @@ mod kitty;
 mod legacy;
 
 pub use key::{
-    AlternateKeys, FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey, Modifiers,
+    AlternateKeys, FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, MediaKey, ModifierKey,
+    Modifiers,
 };
 pub(crate) use legacy::{write_legacy, LegacyOptions};
 
@@ -247,7 +248,7 @@ pub fn encode(out: &mut Vec<u8>, event: &KeyEvent<'_>, modes: KeyModes) -> KeyEn
             }
             true
         }
-        // Print Screen・Pause・メニュー・F13 以降（と、これから足されるキー）。従来の形式には無い。
+        // Print Screen・Pause・メニュー・メディアキー・F13 以降（と、これから足されるキー）。従来の形式には無い。
         _ => {
             if !disambiguate {
                 return KeyEncoding::None;

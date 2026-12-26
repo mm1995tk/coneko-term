@@ -1,8 +1,8 @@
 //! キー入力のバイト列への変換（従来の形式と kitty の形式）。
 
 use coneko_term::keyboard::{
-    AlternateKeys, FunctionKey, Key, KeyEncoding, KeyEvent, KeyEventKind, KeypadKey, ModifierKey,
-    Modifiers,
+    AlternateKeys, FunctionKey, Key, KeyEncoding, KeyEvent, KeyEventKind, KeypadKey, MediaKey,
+    ModifierKey, Modifiers,
 };
 use wasm_bindgen::prelude::*;
 
@@ -62,6 +62,8 @@ pub enum WasmKeyKind {
     Keypad = 23,
     /// 修飾キーそのもの。どのキーかは `modifier`。
     Modifier = 24,
+    /// メディアキー。どのキーかは `media`。
+    Media = 25,
 }
 
 /// `encode_key` の `kind`: 押した・繰り返した・離した。
@@ -245,13 +247,78 @@ impl From<WasmModifierKey> for ModifierKey {
     }
 }
 
+/// `encode_key` の `media`: メディアキー（本体の [`MediaKey`]）。
+#[wasm_bindgen]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WasmMediaKey {
+    /// 再生。
+    Play = 0,
+
+    /// 一時停止。
+    Pause = 1,
+
+    /// 再生と一時停止の切り替え。
+    PlayPause = 2,
+
+    /// 逆再生。
+    Reverse = 3,
+
+    /// 停止。
+    Stop = 4,
+
+    /// 早送り。
+    FastForward = 5,
+
+    /// 巻き戻し。
+    Rewind = 6,
+
+    /// 次の曲。
+    TrackNext = 7,
+
+    /// 前の曲。
+    TrackPrevious = 8,
+
+    /// 録音。
+    Record = 9,
+
+    /// 音量を下げる。
+    LowerVolume = 10,
+
+    /// 音量を上げる。
+    RaiseVolume = 11,
+
+    /// 消音。
+    MuteVolume = 12,
+}
+
+impl From<WasmMediaKey> for MediaKey {
+    fn from(k: WasmMediaKey) -> MediaKey {
+        match k {
+            WasmMediaKey::Play => MediaKey::Play,
+            WasmMediaKey::Pause => MediaKey::Pause,
+            WasmMediaKey::PlayPause => MediaKey::PlayPause,
+            WasmMediaKey::Reverse => MediaKey::Reverse,
+            WasmMediaKey::Stop => MediaKey::Stop,
+            WasmMediaKey::FastForward => MediaKey::FastForward,
+            WasmMediaKey::Rewind => MediaKey::Rewind,
+            WasmMediaKey::TrackNext => MediaKey::TrackNext,
+            WasmMediaKey::TrackPrevious => MediaKey::TrackPrevious,
+            WasmMediaKey::Record => MediaKey::Record,
+            WasmMediaKey::LowerVolume => MediaKey::LowerVolume,
+            WasmMediaKey::RaiseVolume => MediaKey::RaiseVolume,
+            WasmMediaKey::MuteVolume => MediaKey::MuteVolume,
+        }
+    }
+}
+
 /// `encode_key` の引数からキーを作る。作れない組（字にならないコードポイント、範囲の外の
-/// ファンクションキー、`keypad`・`modifier` の無いテンキー・修飾キー）は [`Key::Unidentified`]。
+/// ファンクションキー、`keypad`・`modifier`・`media` の無いテンキー・修飾キー・メディアキー）は [`Key::Unidentified`]。
 fn key_of(
     key: WasmKeyKind,
     value: u32,
     keypad: Option<WasmKeypadKey>,
     modifier: Option<WasmModifierKey>,
+    media: Option<WasmMediaKey>,
 ) -> Key {
     match key {
         WasmKeyKind::Char => char::from_u32(value).map(Key::Char),
@@ -282,6 +349,7 @@ fn key_of(
             .map(Key::Function),
         WasmKeyKind::Keypad => keypad.map(|k| Key::Keypad(k.into())),
         WasmKeyKind::Modifier => modifier.map(|k| Key::Modifier(k.into())),
+        WasmKeyKind::Media => media.map(|k| Key::Media(k.into())),
     }
     .unwrap_or(Key::Unidentified)
 }
@@ -293,7 +361,7 @@ impl WasmTerminal {
     /// 残りがバイト列。値を 2 つ返すためのオブジェクトをキーごとに作らないよう、1 つの配列にしている。
     ///
     /// - `kind`: 押した・繰り返した・離した。
-    /// - `key`・`value`・`keypad`・`modifier`: キーの種類と、その中のどのキーか（[`WasmKeyKind`] の説明を参照。
+    /// - `key`・`value`・`keypad`・`modifier`・`media`: キーの種類と、その中のどのキーか（[`WasmKeyKind`] の説明を参照。
     ///   使わないものは 0 か `undefined`）。
     /// - `modifiers`: 修飾キーとロックの状態のビット（kitty の修飾キーのビットと同じ）。
     /// - `shifted`・`base_layout`: Shift をかけた字と、標準の配列の字のコードポイント。無ければ 0。
@@ -306,12 +374,13 @@ impl WasmTerminal {
         value: u32,
         keypad: Option<WasmKeypadKey>,
         modifier: Option<WasmModifierKey>,
+        media: Option<WasmMediaKey>,
         modifiers: u8,
         shifted: u32,
         base_layout: u32,
         text: &str,
     ) -> Vec<u8> {
-        let event = KeyEvent::press(key_of(key, value, keypad, modifier))
+        let event = KeyEvent::press(key_of(key, value, keypad, modifier, media))
             .with_kind(match kind {
                 WasmKeyEventKind::Press => KeyEventKind::Press,
                 WasmKeyEventKind::Repeat => KeyEventKind::Repeat,

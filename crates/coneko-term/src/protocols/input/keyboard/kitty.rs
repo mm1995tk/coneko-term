@@ -6,7 +6,9 @@
 //! 報告 1 つの書き方は `terminal-specs` の [`KeyReport`] が持つ。どのキーを kitty の形式で送るか（kitty のフラグ 1 と 8）は
 //! 呼ぶ側が決める。ここは、渡されたキー入力に [`KittyFields`] の欄を付けて [`KeyReport`] にする。
 
-use super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey, Modifiers};
+use super::key::{
+    FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, MediaKey, ModifierKey, Modifiers,
+};
 use terminal_specs::spec::kitty::keyboard::{
     EventType, FunctionalKey, KeyReport, LegacyFinalKey, ReportedKey,
     REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_ALTERNATE_KEYS, REPORT_ASSOCIATED_TEXT,
@@ -104,6 +106,7 @@ fn reported_key(event: &KeyEvent<'_>, alternates: bool) -> ReportedKey {
         Key::Menu => FunctionalKey::Menu,
         Key::Function(key) => return function_key(key),
         Key::Keypad(key) => return keypad_key(key),
+        Key::Media(key) => media_key(key),
         Key::Modifier(key) => modifier_key(key),
     };
     ReportedKey::Functional(functional)
@@ -183,6 +186,24 @@ const fn keypad_key(key: KeypadKey) -> ReportedKey {
         KeypadKey::Begin => return ReportedKey::LegacyFinal(LegacyFinalKey::KeypadBegin),
     };
     ReportedKey::Functional(functional)
+}
+
+const fn media_key(key: MediaKey) -> FunctionalKey {
+    match key {
+        MediaKey::Play => FunctionalKey::MediaPlay,
+        MediaKey::Pause => FunctionalKey::MediaPause,
+        MediaKey::PlayPause => FunctionalKey::MediaPlayPause,
+        MediaKey::Reverse => FunctionalKey::MediaReverse,
+        MediaKey::Stop => FunctionalKey::MediaStop,
+        MediaKey::FastForward => FunctionalKey::MediaFastForward,
+        MediaKey::Rewind => FunctionalKey::MediaRewind,
+        MediaKey::TrackNext => FunctionalKey::MediaTrackNext,
+        MediaKey::TrackPrevious => FunctionalKey::MediaTrackPrevious,
+        MediaKey::Record => FunctionalKey::MediaRecord,
+        MediaKey::LowerVolume => FunctionalKey::LowerVolume,
+        MediaKey::RaiseVolume => FunctionalKey::RaiseVolume,
+        MediaKey::MuteVolume => FunctionalKey::MuteVolume,
+    }
 }
 
 const fn modifier_key(key: ModifierKey) -> FunctionalKey {

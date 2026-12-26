@@ -7,8 +7,8 @@
 //! 形の選び方の分岐ごとの検査は `src/protocols/input/keyboard.rs` の単体テスト、バイト列の書き方の検査は `src/protocols/input/keyboard/` の各ファイル（`kitty.rs`・`legacy.rs` など）の単体テストにある。
 
 use coneko_term::keyboard::{
-    AlternateKeys, FunctionKey, Key, KeyEncoding, KeyEvent, KeyEventKind, KeypadKey, ModifierKey,
-    Modifiers,
+    AlternateKeys, FunctionKey, Key, KeyEncoding, KeyEvent, KeyEventKind, KeypadKey, MediaKey,
+    ModifierKey, Modifiers,
 };
 use coneko_term::Terminal;
 
@@ -81,6 +81,22 @@ fn key(field: &str) -> Key {
             "delete" => KeypadKey::Delete,
             "begin" => KeypadKey::Begin,
             digit => KeypadKey::from_digit(digit.parse().expect("keypad key")).expect("0-9"),
+        }),
+        "media" => Key::Media(match value {
+            "play" => MediaKey::Play,
+            "pause" => MediaKey::Pause,
+            "playPause" => MediaKey::PlayPause,
+            "reverse" => MediaKey::Reverse,
+            "stop" => MediaKey::Stop,
+            "fastForward" => MediaKey::FastForward,
+            "rewind" => MediaKey::Rewind,
+            "trackNext" => MediaKey::TrackNext,
+            "trackPrevious" => MediaKey::TrackPrevious,
+            "record" => MediaKey::Record,
+            "lowerVolume" => MediaKey::LowerVolume,
+            "raiseVolume" => MediaKey::RaiseVolume,
+            "muteVolume" => MediaKey::MuteVolume,
+            other => panic!("unknown media key {other}"),
         }),
         "modifier" => Key::Modifier(match value {
             "leftShift" => ModifierKey::LeftShift,

@@ -229,6 +229,32 @@ number_enum! {
         KeypadInsert = 57425,
         /// 57426。テンキーの Delete。
         KeypadDelete = 57426,
+        /// 57428。再生。
+        MediaPlay = 57428,
+        /// 57429。一時停止。
+        MediaPause = 57429,
+        /// 57430。再生と一時停止の切り替え。
+        MediaPlayPause = 57430,
+        /// 57431。逆再生。
+        MediaReverse = 57431,
+        /// 57432。停止。
+        MediaStop = 57432,
+        /// 57433。早送り。
+        MediaFastForward = 57433,
+        /// 57434。巻き戻し。
+        MediaRewind = 57434,
+        /// 57435。次の曲。
+        MediaTrackNext = 57435,
+        /// 57436。前の曲。
+        MediaTrackPrevious = 57436,
+        /// 57437。録音。
+        MediaRecord = 57437,
+        /// 57438。音量を下げる。
+        LowerVolume = 57438,
+        /// 57439。音量を上げる。
+        RaiseVolume = 57439,
+        /// 57440。消音。
+        MuteVolume = 57440,
         /// 57441。左の Shift。
         LeftShift = 57441,
         /// 57442。左の Control。
@@ -500,13 +526,13 @@ mod tests {
     /// 文書の「Functional key definitions」の表と照らす。
     #[test]
     fn functional_key_numbers() {
-        let mut expected = [0u32; 4 + 6 + 51 + 14];
+        let mut expected = [0u32; 4 + 6 + 51 + 27];
         for (slot, n) in expected.iter_mut().zip(
             [9, 13, 27, 127]
                 .into_iter()
                 .chain(57358..=57363)
                 .chain(57376..=57426)
-                .chain(57441..=57454),
+                .chain(57428..=57454),
         ) {
             *slot = n;
         }
@@ -520,6 +546,8 @@ mod tests {
         assert_eq!(u32::from(FunctionalKey::Keypad9), 57408);
         assert_eq!(u32::from(FunctionalKey::KeypadSeparator), 57416);
         assert_eq!(u32::from(FunctionalKey::KeypadLeft), 57417);
+        assert_eq!(u32::from(FunctionalKey::MediaPlay), 57428);
+        assert_eq!(u32::from(FunctionalKey::MuteVolume), 57440);
         assert_eq!(u32::from(FunctionalKey::LeftShift), 57441);
         assert_eq!(u32::from(FunctionalKey::RightMeta), 57452);
         assert_eq!(u32::from(FunctionalKey::IsoLevel5Shift), 57454);
