@@ -2,8 +2,8 @@
 
 use super::{parse_spec, ColourTarget, Command, DynamicColour, Function, Rgb, Target};
 use terminal_specs::spec::kitty::colour::{
-    ColourKey, NamedColourKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, QUERY,
-    TRANSPARENT_BACKGROUND_COUNT, TRANSPARENT_BACKGROUND_PREFIX,
+    split_item, ColourKey, NamedColourKey, Operation, KEY_SEPARATOR, TRANSPARENT_BACKGROUND_COUNT,
+    TRANSPARENT_BACKGROUND_PREFIX,
 };
 use terminal_specs::spec::xterm;
 
@@ -113,11 +113,7 @@ impl<'a> Iterator for Requests<'a> {
                 let d = (*next)?;
                 let spec = items.next()?;
                 // 続く指定は次の色に当たる。カーソルの次の色（OSC 13 から）は扱わない
-                *next = match d {
-                    DynamicColour::Foreground => Some(DynamicColour::Background),
-                    DynamicColour::Background => Some(DynamicColour::Cursor),
-                    DynamicColour::Cursor => None,
-                };
+                *next = d.next();
                 if spec == [xterm::QUERY] {
                     return Some(Request::Query(Query::Xterm(ColourTarget::Dynamic(d))));
                 }
@@ -140,18 +136,17 @@ impl<'a> Iterator for Requests<'a> {
                 if item.is_empty() {
                     continue;
                 }
-                let (key, value) = match item.iter().position(|&b| b == KEY_VALUE_SEPARATOR) {
-                    Some(eq) => (&item[..eq], Some(&item[eq + 1..])),
-                    None => (item, None),
-                };
+                let (key, operation) = split_item(item);
                 let Some(target) = control_target(key) else {
                     return Some(Request::Unknown { key });
                 };
-                match value {
-                    None => return Some(Request::Reset { target }),
-                    Some([QUERY]) => return Some(Request::Query(Query::Control { target, key })),
-                    Some([]) => return Some(Request::Dynamic { target }),
-                    Some(spec) => {
+                match operation {
+                    Operation::Reset => return Some(Request::Reset { target }),
+                    Operation::Query => {
+                        return Some(Request::Query(Query::Control { target, key }))
+                    }
+                    Operation::SetDynamic => return Some(Request::Dynamic { target }),
+                    Operation::Set(spec) => {
                         if let Some(colour) = parse_spec(spec) {
                             return Some(Request::Set { target, colour });
                         }

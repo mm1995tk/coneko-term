@@ -340,6 +340,15 @@ pub enum DynamicColour {
 }
 
 impl DynamicColour {
+    /// 1 つの OSC に色の指定を続けて書いたとき、次の指定が当たる色。次の番号の色がここに無ければ `None`。
+    pub const fn next(self) -> Option<Self> {
+        match self {
+            Self::Foreground => Some(Self::Background),
+            Self::Background => Some(Self::Cursor),
+            Self::Cursor => None,
+        }
+    }
+
     /// 色を決める OSC。
     pub const fn change_command(self) -> OperatingSystemCommand {
         match self {

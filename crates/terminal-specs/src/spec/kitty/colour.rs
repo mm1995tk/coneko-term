@@ -5,8 +5,8 @@
 //! 問い合わせ、空なら動的な色にする、`=` の無いキーだけなら既定に戻す。問い合わせの返答は同じキーに色を
 //! 書いたもの。知らないキーには、キーを詰め物なしの base64 にした値で `unknown=…` と答える。
 //!
-//! 色の値の書き方（`rgb:`・`#`・`rgbi:`・名前と、`@` の不透明度）は xterm の色の書き方と一緒に端末の側が
-//! 扱うので、ここでは持たない。色を積む・戻す OSC 30001・30101 は [`super::OperatingSystemCommand`] にある。
+//! 色の値の書き方（`rgb:`・`#`・`rgbi:`・名前と、`@` の不透明度）は [`EncodedColour`] で読む。名前の色の値は
+//! 持たない。色を積む・戻す OSC 30001・30101 は [`super::OperatingSystemCommand`] にある。
 
 use super::OperatingSystemCommand;
 use crate::spec::rfc4648::write_base64_unpadded;
@@ -103,6 +103,143 @@ fn decimal_u8(digits: &[u8]) -> Option<u8> {
     Some(value)
 }
 
+/// OSC 21 の項目 1 つが求めること。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation<'a> {
+    /// `=` が無い。既定に戻す。
+    Reset,
+
+    /// 値が空。動的な色にする。
+    SetDynamic,
+
+    /// 値が [`QUERY`]。問い合わせる。
+    Query,
+
+    /// 色を決める。値は書かれたままの色の指定で、[`EncodedColour::parse`] で読む。
+    Set(&'a [u8]),
+}
+
+/// OSC 21 の項目 1 つを、キーと、求めることに分ける。
+pub fn split_item(item: &[u8]) -> (&[u8], Operation<'_>) {
+    let Some(separator) = item.iter().position(|&b| b == KEY_VALUE_SEPARATOR) else {
+        return (item, Operation::Reset);
+    };
+    let operation = match &item[separator + 1..] {
+        [] => Operation::SetDynamic,
+        [QUERY] => Operation::Query,
+        value => Operation::Set(value),
+    };
+    (&item[..separator], operation)
+}
+
+/// 色の指定（仕様の「Color value encoding」）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EncodedColour<'a> {
+    /// 色の値。
+    pub value: ColourValue<'a>,
+
+    /// `@` に続く不透明度。書かれたままの値で、0〜1 に切り詰めていない（仕様は、負の値に別の意味を持たせてもよいと
+    /// する）。書いていなければ `None`。
+    pub alpha: Option<f64>,
+}
+
+/// 色の値。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ColourValue<'a> {
+    /// `rgb:r/g/b`。赤・緑・青。
+    Scaled([ScaledComponent; 3]),
+
+    /// `#rgb`。赤・緑・青の 16 ビットの値。書いた桁が 4 桁より少なければ、値の上位の桁になる。
+    Bits16([u16; 3]),
+
+    /// `rgbi:r/g/b`。赤・緑・青の、0〜1 の強さ。範囲の外の値は切り詰めてある。
+    Intensity([f64; 3]),
+
+    /// ほかの書き方。色の名前（大文字と小文字は区別しない）として読む。仕様に無い名前のこともある。
+    Name(&'a [u8]),
+}
+
+/// `rgb:` の値 1 つ。強さは [`max`](Self::max) に対する `value` の割合。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScaledComponent {
+    /// 値。
+    pub value: u16,
+
+    /// 書いた桁の数で書ける最大の値（1 桁なら 0xF、4 桁なら 0xFFFF）。
+    pub max: u16,
+}
+
+impl<'a> EncodedColour<'a> {
+    /// 色の指定を読む。`rgb:`・`#`・`rgbi:` の後ろや `@` の後ろが仕様の形でなければ `None`。
+    pub fn parse(specification: &'a [u8]) -> Option<Self> {
+        let (value, alpha) = match specification.iter().position(|&b| b == b'@') {
+            Some(at) => (&specification[..at], Some(real(&specification[at + 1..])?)),
+            None => (specification, None),
+        };
+
+        let value = if let Some(components) = strip_prefix_ignore_case(value, b"rgb:") {
+            ColourValue::Scaled(three(components.split(|&b| b == b'/'), |digits| {
+                Some(ScaledComponent {
+                    value: hexadecimal(digits)?,
+                    max: u16::MAX >> (16 - 4 * digits.len()),
+                })
+            })?)
+        } else if let Some(components) = strip_prefix_ignore_case(value, b"rgbi:") {
+            ColourValue::Intensity(three(components.split(|&b| b == b'/'), |component| {
+                Some(real(component)?.clamp(0.0, 1.0))
+            })?)
+        } else if let Some(digits) = value.strip_prefix(b"#") {
+            if digits.is_empty() || !digits.len().is_multiple_of(3) {
+                return None;
+            }
+            ColourValue::Bits16(three(digits.chunks(digits.len() / 3), |digits| {
+                Some(hexadecimal(digits)? << (16 - 4 * digits.len()))
+            })?)
+        } else {
+            ColourValue::Name(value)
+        };
+        Some(Self { value, alpha })
+    }
+}
+
+/// ちょうど 3 つの値を読む。
+fn three<'a, T>(
+    mut parts: impl Iterator<Item = &'a [u8]>,
+    read: impl Fn(&'a [u8]) -> Option<T>,
+) -> Option<[T; 3]> {
+    let values = [
+        read(parts.next()?)?,
+        read(parts.next()?)?,
+        read(parts.next()?)?,
+    ];
+    parts.next().is_none().then_some(values)
+}
+
+fn strip_prefix_ignore_case<'a>(text: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
+    let (head, rest) = text.split_at_checked(prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then_some(rest)
+}
+
+/// 1〜4 桁の 16 進数。
+fn hexadecimal(digits: &[u8]) -> Option<u16> {
+    if !(1..=4).contains(&digits.len()) {
+        return None;
+    }
+    digits.iter().try_fold(0, |value, &digit| {
+        let digit = char::from(digit).to_digit(16)?;
+        Some(value << 4 | u16::try_from(digit).ok()?)
+    })
+}
+
+/// 符号・小数点・指数を付けられる 10 進の実数。`inf` や `nan` は読めない。
+fn real(text: &[u8]) -> Option<f64> {
+    let digits = text
+        .iter()
+        .all(|b| matches!(b, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E'));
+    let text = core::str::from_utf8(text).ok()?;
+    digits.then(|| text.parse().ok()).flatten()
+}
+
 /// 問い合わせのキー 1 つへの答え。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer<'a, C> {
@@ -157,6 +294,76 @@ pub fn write_query_reply<'a, C: WriteSequence>(
 mod tests {
     use super::*;
     use crate::test_support::check_names;
+
+    #[test]
+    fn items_are_split() {
+        for (item, key, operation) in [
+            (&b"cursor"[..], &b"cursor"[..], Operation::Reset),
+            (b"cursor=", b"cursor", Operation::SetDynamic),
+            (b"7=?", b"7", Operation::Query),
+            (b"7=??", b"7", Operation::Set(b"??")),
+            (b"7=red", b"7", Operation::Set(b"red")),
+        ] {
+            assert_eq!(split_item(item), (key, operation));
+        }
+    }
+
+    #[test]
+    fn colours_are_parsed() {
+        let scaled = |max, values: [u16; 3]| {
+            ColourValue::Scaled(values.map(|value| ScaledComponent { value, max }))
+        };
+        for (text, value, alpha) in [
+            (&b"rgb:F/8/0"[..], scaled(0xF, [0xF, 8, 0]), None),
+            (
+                b"RGB:ffff/0/1",
+                ColourValue::Scaled([
+                    ScaledComponent {
+                        value: 0xFFFF,
+                        max: 0xFFFF,
+                    },
+                    ScaledComponent { value: 0, max: 0xF },
+                    ScaledComponent { value: 1, max: 0xF },
+                ]),
+                None,
+            ),
+            (b"#3a7", ColourValue::Bits16([0x3000, 0xA000, 0x7000]), None),
+            (
+                b"#aabbcc@.5",
+                ColourValue::Bits16([0xAA00, 0xBB00, 0xCC00]),
+                Some(0.5),
+            ),
+            (
+                b"rgbi:2/-1/5e-1",
+                ColourValue::Intensity([1.0, 0.0, 0.5]),
+                None,
+            ),
+            (b"Red@-1", ColourValue::Name(b"Red"), Some(-1.0)),
+        ] {
+            assert_eq!(
+                EncodedColour::parse(text),
+                Some(EncodedColour { value, alpha })
+            );
+        }
+        for text in [
+            &b"#"[..],
+            b"#abcd",
+            b"#1234567890123",
+            b"#123456789012345",
+            b"#ggg",
+            b"rgb:1/2",
+            b"rgb:1/2/3/4",
+            b"rgb:12345/0/0",
+            b"rgb://",
+            b"rgbi:nan/0/0",
+            b"rgbi:inf/0/0",
+            b"rgbi:0/0",
+            b"red@",
+            b"red@x",
+        ] {
+            assert_eq!(EncodedColour::parse(text), None, "{text:?}");
+        }
+    }
 
     #[test]
     fn names_match_the_fixed_lists() {
