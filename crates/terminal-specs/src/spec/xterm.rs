@@ -6,7 +6,7 @@
 //! OSC の終わりには、ECMA-48 の ST（[`crate::spec::ecma48::C1::St`]）のほか、xterm の慣習で BEL
 //! （[`crate::spec::ecma48::C0::Bel`]）も使う。
 
-use crate::spec::ecma48::{Colour, CsiKey};
+use crate::spec::ecma48::{Colour, CsiKey, C0, C1};
 
 /// xterm の制御シーケンス。
 ///
@@ -209,6 +209,28 @@ number_enum! {
 
         /// 112。カーソルの色を既定に戻す。
         ResetCursorColour = 112,
+    }
+}
+
+/// OSC の終わり。xterm はどちらも受け付け、問い合わせには頼みと同じ終わりで答える。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OscTerminator {
+    /// BEL。xterm の慣習。
+    Bel,
+
+    /// ST（7 ビットの形、`ESC \`）。ECMA-48 の終わり。
+    St,
+}
+
+impl OscTerminator {
+    /// 書き出すときのバイト列。
+    pub const fn bytes(self) -> &'static [u8] {
+        const BEL: &[u8] = &[C0::Bel as u8];
+        const ST: &[u8] = &[C0::Esc as u8, C1::St.esc_final()];
+        match self {
+            Self::Bel => BEL,
+            Self::St => ST,
+        }
     }
 }
 

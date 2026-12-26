@@ -189,7 +189,7 @@ pub(crate) fn write_sized_text(out: &mut Vec<u8>, text: &SizedText<'_>) {
     }
     out.push(METADATA_END);
     out.extend_from_slice(text.text.as_bytes());
-    Terminator::St.write(out);
+    out.extend_from_slice(Terminator::St.bytes());
 }
 
 /// 置き方に分けた字（[`layout`]）の、まだ書いていない分（[`apply`] の出力）。入出力の係が持ち越しに置き、[`step`] で

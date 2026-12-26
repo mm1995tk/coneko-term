@@ -308,7 +308,7 @@ fn write_head(out: &mut Vec<u8>) {
 }
 
 fn write_end(out: &mut Vec<u8>) {
-    Terminator::St.write(out);
+    out.extend_from_slice(Terminator::St.bytes());
 }
 
 /// `i` の無い通知への返答に使う識別子（仕様: `0`）。字が使えなければ `None`（返答を書かない）。

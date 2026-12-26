@@ -24,7 +24,7 @@ pub fn write_query_reply(
     };
     let [r, g, b] = colour.map(|c| u16::from(c) * 0x101);
     let _ = write!(out, "rgb:{r:04x}/{g:04x}/{b:04x}");
-    terminator.write(out);
+    out.extend_from_slice(terminator.bytes());
 }
 
 fn write_osc_start(out: &mut Vec<u8>) {
@@ -118,7 +118,7 @@ impl ControlReply {
         if self.items == 0 {
             return None;
         }
-        terminator.write(&mut self.out);
+        self.out.extend_from_slice(terminator.bytes());
         Some(self.out)
     }
 }

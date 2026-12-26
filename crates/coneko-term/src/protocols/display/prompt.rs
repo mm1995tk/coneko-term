@@ -73,7 +73,7 @@ pub(crate) fn write_prompt_mark(out: &mut Vec<u8>, mark: PromptMark) {
         u64::from(u32::from(OperatingSystemCommand::SemanticPrompt)),
     );
     out.extend_from_slice(&[SEPARATOR, u8::from(mark)]);
-    Terminator::Bel.write(out);
+    out.extend_from_slice(Terminator::Bel.bytes());
 }
 
 // ---- 実行 ----

@@ -2,6 +2,10 @@
 
 use terminal_specs::spec::ecma48::{C0, C1};
 
+/// OSC の終わり。パーサー（[`super::parser`]）が読んだ終わりの字を、そのまま各機能の読み取りへ渡す。
+/// 返答も、頼みと同じ終わりで出す。
+pub use terminal_specs::spec::xterm::OscTerminator as Terminator;
+
 /// OSC の中身を、Ps（最初の `;` の前）と、その後ろ（`;` が無ければ空）に分ける。
 #[inline]
 pub(crate) fn split(data: &[u8]) -> (&[u8], &[u8]) {
@@ -25,26 +29,6 @@ pub(crate) fn number(ps: &[u8]) -> Option<u32> {
         n = n.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
     }
     Some(n)
-}
-
-/// OSC の終わり。パーサー（[`super::parser`]）が読んだ終わりの字を、そのまま各機能の読み取りへ渡す。
-/// 返答も、頼みと同じ終わりで出す。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Terminator {
-    /// BEL（xterm の慣習）。
-    Bel,
-    /// ST（`ESC \`）。
-    St,
-}
-
-impl Terminator {
-    /// 終わりの字を `out` の後ろに書く。
-    pub(crate) fn write(self, out: &mut Vec<u8>) {
-        match self {
-            Terminator::Bel => out.push(u8::from(C0::Bel)),
-            Terminator::St => out.extend_from_slice(&[u8::from(C0::Esc), C1::St.esc_final()]),
-        }
-    }
 }
 
 /// OSC の始まり（`ESC ]`）を `out` の後ろに書く。

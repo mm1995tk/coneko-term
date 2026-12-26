@@ -204,7 +204,7 @@ pub(crate) fn write_colour(out: &mut Vec<u8>, target: XtermTarget, colour: Rgb) 
         }
         out.extend_from_slice(&hex2(c));
     }
-    Terminator::St.write(out);
+    out.extend_from_slice(Terminator::St.bytes());
 }
 
 /// 2 桁の小文字の 16 進。

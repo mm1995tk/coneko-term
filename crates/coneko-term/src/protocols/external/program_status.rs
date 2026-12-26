@@ -320,7 +320,7 @@ fn write_query_reply(out: &mut Vec<u8>, terminator: Terminator) {
         ReplyKey::Kinds,
         &mut ProgramKind::ALL.iter().map(|k| k.name()),
     );
-    terminator.write(out);
+    out.extend_from_slice(terminator.bytes());
 }
 
 /// OSC の中身をプログラムの状態の命令にする。Ps（最初の `;` の前）がちょうど 7501 でなければ `None`

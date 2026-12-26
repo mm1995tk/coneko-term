@@ -613,7 +613,7 @@ fn write_packet(out: &mut Vec<u8>, meta: &[(MetadataKey, &str)], id: &str, paylo
         out.push(METADATA_END);
         out.extend_from_slice(payload);
     }
-    Terminator::St.write(out);
+    out.extend_from_slice(Terminator::St.bytes());
 }
 
 /// 書き込みの返事を書く。成功なら `status=DONE`、失敗ならそのエラー。

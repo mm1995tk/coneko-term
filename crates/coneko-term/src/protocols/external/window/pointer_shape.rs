@@ -196,7 +196,7 @@ fn write_query_reply(
             Answer::NoShape => out.extend_from_slice(NO_SHAPE.as_bytes()),
         }
     }
-    terminator.write(out);
+    out.extend_from_slice(terminator.bytes());
 }
 
 /// OSC の中身をポインターの形の命令にする。Ps（最初の `;` の前）がちょうど 22 でなければ `None`

@@ -508,7 +508,7 @@ impl<'o> Packet<'o> {
     }
 
     fn finish(self) {
-        Terminator::St.write(self.out);
+        self.out.extend_from_slice(Terminator::St.bytes());
     }
 }
 

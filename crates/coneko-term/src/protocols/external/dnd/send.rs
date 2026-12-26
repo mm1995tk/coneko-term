@@ -251,7 +251,7 @@ fn packet(
         out.push(METADATA_END);
         out.extend_from_slice(payload);
     }
-    Terminator::St.write(out);
+    out.extend_from_slice(Terminator::St.bytes());
 }
 
 /// テキストを、1 パケットの上限を超えるなら `m=1` で分けて書く（字の途中では分けない）。

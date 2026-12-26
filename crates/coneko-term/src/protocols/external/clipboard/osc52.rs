@@ -80,7 +80,7 @@ pub(super) fn write_selection_reply(
     out.extend_from_slice(selection);
     out.push(METADATA_END);
     out.extend_from_slice(base64::encode(data).as_bytes());
-    terminator.write(out);
+    out.extend_from_slice(terminator.bytes());
 }
 
 /// OSC 52 のイベントの `id` の頭。OSC 5522 の `id` には `:` が入らない（[`super::osc5522::clean_id`]）。
