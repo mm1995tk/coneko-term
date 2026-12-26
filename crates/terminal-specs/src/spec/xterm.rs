@@ -258,6 +258,47 @@ byte_enum! {
     }
 }
 
+/// OSC 52 の Pt（`Pc ; Pd`）。
+///
+/// 決められていない Pc の字、空の Pc、base64 として読めない Pd をどう扱うかは、使う側が決める。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ManipulateSelectionData<'a> {
+    /// Pc。書かれたままの字の並び。空なら、xterm は `s 0` とする。
+    pub pc: &'a [u8],
+
+    /// Pd。
+    pub pd: SelectionData<'a>,
+}
+
+/// OSC 52 の Pd。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionData<'a> {
+    /// [`QUERY`]。選択の中身の問い合わせ。
+    Query,
+
+    /// 選択に入れるデータ。base64 のまま持つ。base64 として読めないものは、選択を消す指定。
+    Data(&'a [u8]),
+}
+
+impl<'a> ManipulateSelectionData<'a> {
+    /// Pt を読む。`;` が無ければ `None`。
+    pub fn parse(pt: &'a [u8]) -> Option<Self> {
+        let separator = pt.iter().position(|&b| b == b';')?;
+        let (pc, pd) = (&pt[..separator], &pt[separator + 1..]);
+        let pd = if pd == [QUERY] {
+            SelectionData::Query
+        } else {
+            SelectionData::Data(pd)
+        };
+        Some(Self { pc, pd })
+    }
+
+    /// Pc の選択の指定を、書かれた順に返す。決められていない字は `Err` で返す。
+    pub fn selections(self) -> impl Iterator<Item = Result<Selection, u8>> + 'a {
+        self.pc.iter().map(|&b| Selection::try_from(b))
+    }
+}
+
 number_enum! {
     /// マウスの報告（[`Report`]）のボタン番号（xterm ctlseqs の「Mouse Tracking」）。
     ///
@@ -733,5 +774,23 @@ mod tests {
             111
         );
         assert_eq!(u32::from(OperatingSystemCommand::ResetCursorColour), 112);
+    }
+
+    #[test]
+    fn manipulate_selection_data() {
+        let parse = ManipulateSelectionData::parse;
+        let query = parse(b"pxc;?").unwrap();
+        assert_eq!(query.pd, SelectionData::Query);
+        assert!(query.selections().eq([
+            Ok(Selection::Primary),
+            Err(b'x'),
+            Ok(Selection::Clipboard)
+        ]));
+
+        // 区切りは最初の `;` だけ。空の Pc と空の Pd も読める
+        let data = parse(b";a;?").unwrap();
+        assert_eq!((data.pc, data.pd), (&b""[..], SelectionData::Data(b"a;?")));
+        assert_eq!(parse(b"c;").unwrap().pd, SelectionData::Data(b""));
+        assert_eq!(parse(b"c"), None);
     }
 }

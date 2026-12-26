@@ -8,7 +8,9 @@
 use std::io::Write as _;
 
 use terminal_specs::spec::kitty::clipboard::METADATA_END;
-use terminal_specs::spec::xterm::{self, OperatingSystemCommand as XtermOsc};
+use terminal_specs::spec::xterm::{
+    self, ManipulateSelectionData, OperatingSystemCommand as XtermOsc, SelectionData,
+};
 
 use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadRequest, ClipboardWrite, Output, Reply,
@@ -43,21 +45,13 @@ impl<'a> Selection<'a> {
     }
 }
 
-/// OSC 52 の `Pd`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SelectionData<'a> {
-    /// `?`。読み取りの頼み。
-    Query,
-    /// 書き込むデータ（base64 のまま。[`crate::support::base64::decode_unpadded`] で戻す）。
-    Write(&'a [u8]),
-}
-
 pub(super) fn selection(rest: &[u8]) -> Option<Selection<'_>> {
-    let sep = rest.iter().position(|&b| b == METADATA_END)?;
-    let (pc, pd) = (&rest[..sep], &rest[sep + 1..]);
-    if !pc.iter().all(|&b| xterm::Selection::try_from(b).is_ok()) {
+    let command = ManipulateSelectionData::parse(rest)?;
+    // 決められていない字があれば、全体を捨てる
+    if command.selections().any(|s| s.is_err()) {
         return None;
     }
+    let pc = command.pc;
     let has = |s: xterm::Selection| pc.contains(&u8::from(s));
     let location = if pc.is_empty() || has(xterm::Selection::Clipboard) {
         Some(ClipboardLocation::Clipboard)
@@ -66,15 +60,10 @@ pub(super) fn selection(rest: &[u8]) -> Option<Selection<'_>> {
     } else {
         None
     };
-    let data = if pd == [xterm::QUERY] {
-        SelectionData::Query
-    } else {
-        SelectionData::Write(pd)
-    };
     Some(Selection {
         selection: pc,
         location,
-        data,
+        data: command.pd,
     })
 }
 
@@ -132,7 +121,7 @@ impl Osc52 {
     pub(super) fn command(&mut self, s: Selection<'_>, terminator: Terminator) -> Option<Output> {
         let data = match s.data {
             SelectionData::Query => return Some(self.read(&s, terminator)),
-            SelectionData::Write(data) => data,
+            SelectionData::Data(data) => data,
         };
         let location = s.location?;
         if data.len() / 4 * 3 > MAX_WRITE_BYTES {
@@ -402,7 +391,7 @@ mod tests {
         assert_eq!(s.reply_selection(), b"c");
         let s = sel(b"52;;aGk=");
         assert_eq!(s.location, Some(ClipboardLocation::Clipboard));
-        assert_eq!(s.data, SelectionData::Write(b"aGk="));
+        assert_eq!(s.data, SelectionData::Data(b"aGk="));
         assert_eq!(s.reply_selection(), b"c");
         assert_eq!(sel(b"52;pc;?").location, Some(ClipboardLocation::Clipboard));
         assert_eq!(sel(b"52;p;?").location, Some(ClipboardLocation::Primary));
@@ -411,8 +400,8 @@ mod tests {
         assert_eq!(sel(b"52;q;?").location, None);
         assert_eq!(sel(b"52;01234567;?").location, None);
         // `?` のほかに字があれば書き込み
-        assert_eq!(sel(b"52;c;??").data, SelectionData::Write(b"??"));
-        assert_eq!(sel(b"52;c;").data, SelectionData::Write(b""));
+        assert_eq!(sel(b"52;c;??").data, SelectionData::Data(b"??"));
+        assert_eq!(sel(b"52;c;").data, SelectionData::Data(b""));
     }
 
     #[test]
