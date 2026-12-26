@@ -9,6 +9,13 @@
 //! を付けてよい）、base64 の UTF-8、base64 のバイト列。誤りの符号は `CODE:message` の形で、仕様は例
 //! （`EPERM`・`EIO`・`ENOENT` など）を挙げるだけなので持たない。
 
+use core::fmt;
+
+use super::OperatingSystemCommand;
+use crate::spec::ecma48::write_decimal;
+use crate::spec::rfc4648::write_base64;
+use crate::spec::xterm::{write_osc, OscTerminator};
+
 /// `キー=値` どうしの区切り。
 pub const KEY_SEPARATOR: u8 = b';';
 
@@ -159,6 +166,141 @@ pub const fn is_safe_string_byte(byte: u8) -> bool {
 /// 整数のキー（`mod`・`prm`・`sz`）で「指定なし」を表す値。省略したときもこの値として読む。
 pub const UNSPECIFIED: i64 = -1;
 
+/// 端末が送る命令の、`ac` のほかのキーと値。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field<'a> {
+    /// `id`。セッションの識別子。`safe_string` の字（[`is_safe_string_byte`]）だけにする。
+    Id(&'a str),
+
+    /// `fid`。ファイルの識別子。`safe_string` の字だけにする。
+    FileId(&'a str),
+
+    /// `st`。状態（[`Status`] の名前か [`Failure`]）。ファイルの一覧（`ac=file`）では、そのファイル自身の識別子。
+    Status(&'a str),
+
+    /// `sz`。バイト数。
+    Size(u64),
+
+    /// `mod`。最後に変えた時刻。
+    ModificationTime(i64),
+
+    /// `prm`。UNIX の許可のビット。
+    Permissions(u32),
+
+    /// `ft`。ファイルの種類。
+    FileType(FileType),
+
+    /// `tt`。送り方。
+    TransmissionType(TransmissionType),
+
+    /// `n`。パス。
+    Name(&'a str),
+
+    /// `pr`。親のディレクトリの識別子。`safe_string` の字だけにする。
+    Parent(&'a str),
+
+    /// `d`。データ（base64 にする前）。[`MAX_CHUNK_BYTES`] 以下に分ける。
+    Data(&'a [u8]),
+}
+
+/// 失敗の状態（`CODE:message`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Failure<'a> {
+    /// 誤りの符号（`EPERM` など）。
+    pub code: &'a str,
+
+    /// 説明。無ければ `None` で、符号だけになる。
+    pub message: Option<&'a str>,
+}
+
+impl fmt::Display for Failure<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code)?;
+        match self.message {
+            Some(message) => write!(f, "{}{message}", char::from(ERROR_SEPARATOR)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// 端末が送る命令 1 つ（`OSC 5113 ; ac=… ; キー=値 … ST`）を書く。
+pub fn write_command<'a>(
+    out: &mut impl Extend<u8>,
+    action: Action,
+    fields: impl IntoIterator<Item = Field<'a>>,
+) {
+    write_osc(
+        out,
+        OperatingSystemCommand::FileTransfer,
+        OscTerminator::St,
+        |out| {
+            write_key(out, Key::Action);
+            out.extend(action.name().bytes());
+            for field in fields {
+                out.extend([KEY_SEPARATOR]);
+                write_field(out, field);
+            }
+        },
+    );
+}
+
+fn write_field(out: &mut impl Extend<u8>, field: Field<'_>) {
+    match field {
+        Field::Id(id) => {
+            write_key(out, Key::Id);
+            out.extend(id.bytes());
+        }
+        Field::FileId(id) => {
+            write_key(out, Key::FileId);
+            out.extend(id.bytes());
+        }
+        Field::Status(status) => {
+            write_key(out, Key::Status);
+            write_base64(out, status.as_bytes());
+        }
+        Field::Size(size) => {
+            write_key(out, Key::Size);
+            write_decimal(out, size);
+        }
+        Field::ModificationTime(time) => {
+            write_key(out, Key::ModificationTime);
+            if time < 0 {
+                out.extend(*b"-");
+            }
+            write_decimal(out, time.unsigned_abs());
+        }
+        Field::Permissions(permissions) => {
+            write_key(out, Key::Permissions);
+            write_decimal(out, permissions.into());
+        }
+        Field::FileType(file_type) => {
+            write_key(out, Key::FileType);
+            out.extend(file_type.name().bytes());
+        }
+        Field::TransmissionType(transmission_type) => {
+            write_key(out, Key::TransmissionType);
+            out.extend(transmission_type.name().bytes());
+        }
+        Field::Name(name) => {
+            write_key(out, Key::Name);
+            write_base64(out, name.as_bytes());
+        }
+        Field::Parent(id) => {
+            write_key(out, Key::Parent);
+            out.extend(id.bytes());
+        }
+        Field::Data(data) => {
+            write_key(out, Key::Data);
+            write_base64(out, data);
+        }
+    }
+}
+
+fn write_key(out: &mut impl Extend<u8>, key: Key) {
+    out.extend(key.name().bytes());
+    out.extend([KEY_VALUE_SEPARATOR]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +345,44 @@ mod tests {
             &["CANCELLED", "DONE", "ERROR"],
             |b| Status::try_from(b).map(Status::name),
         );
+    }
+
+    #[test]
+    fn commands_are_written() {
+        let cases: &[(Action, &[Field], &[u8])] = &[
+            (
+                Action::Status,
+                &[
+                    Field::Id("s"),
+                    Field::FileId("f"),
+                    Field::Status("PROGRESS"),
+                    Field::Size(10),
+                    Field::TransmissionType(TransmissionType::Rsync),
+                ],
+                b"\x1b]5113;ac=status;id=s;fid=f;st=UFJPR1JFU1M=;sz=10;tt=rsync\x1b\\",
+            ),
+            (
+                Action::File,
+                &[
+                    Field::Name("/a"),
+                    Field::FileType(FileType::Link),
+                    Field::ModificationTime(-3),
+                    Field::Permissions(7),
+                    Field::Parent("p"),
+                    Field::Data(b"x"),
+                ],
+                b"\x1b]5113;ac=file;n=L2E=;ft=link;mod=-3;prm=7;pr=p;d=eA==\x1b\\",
+            ),
+            (Action::EndData, &[], b"\x1b]5113;ac=end_data\x1b\\"),
+        ];
+        for &(action, fields, expected) in cases {
+            assert_eq!(
+                crate::test_support::written(|out| {
+                    write_command(out, action, fields.iter().copied());
+                }),
+                expected
+            );
+        }
     }
 
     #[test]

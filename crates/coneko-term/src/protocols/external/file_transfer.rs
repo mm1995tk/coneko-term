@@ -46,8 +46,9 @@
 //! - 同じキーが何度もあれば後のものを読み、`=` の無い項目と知らないキーは読み飛ばす。
 
 use terminal_specs::spec::kitty::file_transfer::{
-    is_safe_string_byte, Action, Compression, FileType as SpecFileType, Key, TransmissionType,
-    ERROR_SEPARATOR, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_CHUNK_BYTES, UNSPECIFIED,
+    is_safe_string_byte, write_command, Action, Compression, Failure, Field,
+    FileType as SpecFileType, Key, TransmissionType, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
+    MAX_CHUNK_BYTES, UNSPECIFIED,
 };
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 use terminal_specs::WriteSequence;
@@ -56,7 +57,6 @@ use crate::support::base64;
 use crate::terminal::file_transfer::FileTransfer;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
-use crate::vt::sequence::write_decimal;
 /// `st` の値のうち成功を表すもの（[`ReplyStatus::Success`]）と、`q` の値（[`Start::quiet`]）。
 pub(crate) use terminal_specs::spec::kitty::file_transfer::{Quiet, Status};
 
@@ -85,14 +85,13 @@ impl FileType {
         })
     }
 
-    fn name(self) -> &'static str {
+    fn spec(self) -> SpecFileType {
         match self {
             FileType::Regular => SpecFileType::Regular,
             FileType::Directory => SpecFileType::Directory,
             FileType::Symlink => SpecFileType::Symlink,
             FileType::Link => SpecFileType::Link,
         }
-        .name()
     }
 }
 
@@ -467,48 +466,14 @@ impl<'a> Fields<'a> {
 
 // ---- PTY へ出す返事 ----
 
-/// 組み立て中の `ESC ] 5113 ; ac=… ; id=… ; … ESC \`。
-struct Packet<'o, O> {
-    out: &'o mut O,
+/// `safe_string` のキーに書く値。使えない字を含むなら `None`（キーごと書かない）。
+fn safe(value: &str) -> Option<&str> {
+    is_safe(value).then_some(value)
 }
 
-impl<'o, O: Extend<u8>> Packet<'o, O> {
-    fn new(out: &'o mut O, action: Action, id: &str) -> Self {
-        osc::write_start(out);
-        write_decimal(out, u32::from(KittyOsc::FileTransfer).into());
-        let mut p = Packet { out };
-        p.raw(Key::Action, action.name().as_bytes());
-        p.safe(Key::Id, Some(id));
-        p
-    }
-
-    fn raw(&mut self, key: Key, value: &[u8]) {
-        self.out.extend([KEY_SEPARATOR]);
-        self.out.extend(key.name().bytes());
-        self.out.extend([KEY_VALUE_SEPARATOR]);
-        self.out.extend(value.iter().copied());
-    }
-
-    fn number(&mut self, key: Key, value: impl std::fmt::Display) {
-        self.raw(key, value.to_string().as_bytes());
-    }
-
-    /// `safe_string` の鍵。使えない字を含む値は出さない。
-    fn safe(&mut self, key: Key, value: Option<&str>) {
-        if let Some(v) = value.filter(|v| is_safe(v)) {
-            self.raw(key, v.as_bytes());
-        }
-    }
-
-    fn b64(&mut self, key: Key, value: &[u8]) {
-        if !value.is_empty() {
-            self.raw(key, base64::encode(value).as_bytes());
-        }
-    }
-
-    fn finish(self) {
-        self.out.extend(Terminator::St.bytes().iter().copied());
-    }
+/// base64 で書くキーの値。空なら `None`（キーごと書かない）。
+fn non_empty(value: &str) -> Option<&str> {
+    (!value.is_empty()).then_some(value)
 }
 
 /// 状態の返事の `st`。
@@ -672,77 +637,64 @@ impl WriteSequence for Reply<'_> {
 
 /// 状態の返事（`ac=status`）を書く。`q` で省くかどうかは呼ぶ側が決める。
 fn write_status(out: &mut impl Extend<u8>, reply: &StatusReply<'_>) {
-    let mut p = Packet::new(out, Action::Status, reply.id);
-    p.safe(Key::FileId, reply.file_id);
-    let st = match reply.status {
-        ReplyStatus::Success(s) => s.name().as_bytes().to_vec(),
-        ReplyStatus::Error(e, msg) => {
-            let mut st = e.code().as_bytes().to_vec();
-            if !msg.is_empty() {
-                st.push(ERROR_SEPARATOR);
-                st.extend_from_slice(msg.as_bytes());
-            }
-            st
+    let status = match reply.status {
+        ReplyStatus::Success(status) => status.name().to_string(),
+        ReplyStatus::Error(error, message) => Failure {
+            code: error.code(),
+            message: non_empty(message),
         }
+        .to_string(),
     };
-    p.b64(Key::Status, &st);
-    if let Some(n) = reply.size {
-        p.number(Key::Size, n);
-    }
-    if reply.rsync {
-        p.raw(
-            Key::TransmissionType,
-            TransmissionType::Rsync.name().as_bytes(),
-        );
-    }
-    if let Some(name) = reply.name {
-        p.b64(Key::Name, name.as_bytes());
-    }
-    p.finish();
+    let fields = [
+        safe(reply.id).map(Field::Id),
+        reply.file_id.and_then(safe).map(Field::FileId),
+        Some(Field::Status(&status)),
+        reply.size.map(Field::Size),
+        reply
+            .rsync
+            .then_some(Field::TransmissionType(TransmissionType::Rsync)),
+        reply.name.and_then(non_empty).map(Field::Name),
+    ];
+    write_command(out, Action::Status, fields.into_iter().flatten());
 }
 
 /// 受け取りの一覧の 1 項目（`ac=file`）を書く。
 fn write_listing(out: &mut impl Extend<u8>, id: &str, l: &FileTransferListing) {
-    let mut p = Packet::new(out, Action::File, id);
-    p.safe(Key::FileId, Some(&l.request_id));
-    // `st` は base64_string。一覧では、この項目自身の `fid` が入る。
-    p.b64(Key::Status, l.entry_id.as_bytes());
-    p.b64(Key::Name, l.name.as_bytes());
-    p.raw(Key::FileType, l.file_type.name().as_bytes());
-    if let Some(m) = l.mtime {
-        p.number(Key::ModificationTime, m);
-    }
-    if let Some(m) = l.permissions {
-        p.number(Key::Permissions, m);
-    }
-    if let Some(s) = l.size {
-        p.number(Key::Size, s);
-    }
-    p.safe(Key::Parent, l.parent.as_deref());
-    if let Some(d) = &l.data {
-        p.b64(Key::Data, d);
-    }
-    p.finish();
+    let data = l.data.as_deref().filter(|data| !data.is_empty());
+    let fields = [
+        safe(id).map(Field::Id),
+        safe(&l.request_id).map(Field::FileId),
+        // 一覧の `st` には、この項目自身の `fid` が入る。
+        non_empty(&l.entry_id).map(Field::Status),
+        non_empty(&l.name).map(Field::Name),
+        Some(Field::FileType(l.file_type.spec())),
+        l.mtime.map(Field::ModificationTime),
+        l.permissions.map(Field::Permissions),
+        l.size.map(Field::Size),
+        l.parent.as_deref().and_then(safe).map(Field::Parent),
+        data.map(Field::Data),
+    ];
+    write_command(out, Action::File, fields.into_iter().flatten());
 }
 
-/// データを 4096 バイトごとのパケットにして書く。`last` なら、最後のパケットを `end_data` にする
+/// データを、上限の大きさごとのパケットにして書く。`last` なら、最後のパケットを `end_data` にする
 /// （データが空なら、データの無い `end_data` 1 つ）。
 fn write_data(out: &mut impl Extend<u8>, id: &str, file_id: &str, bytes: &[u8], last: bool) {
-    let mut chunks: Vec<&[u8]> = bytes.chunks(MAX_CHUNK_BYTES).collect();
-    if last && chunks.is_empty() {
-        chunks.push(&[]);
+    let mut packet = |action, data: Option<&[u8]>| {
+        let fields = [
+            safe(id).map(Field::Id),
+            safe(file_id).map(Field::FileId),
+            data.map(Field::Data),
+        ];
+        write_command(out, action, fields.into_iter().flatten());
+    };
+    let mut chunks = bytes.chunks(MAX_CHUNK_BYTES);
+    let end = if last { chunks.next_back() } else { None };
+    for chunk in chunks {
+        packet(Action::Data, Some(chunk));
     }
-    let n = chunks.len();
-    for (i, c) in chunks.into_iter().enumerate() {
-        let action = if last && i + 1 == n {
-            Action::EndData
-        } else {
-            Action::Data
-        };
-        let mut p = Packet::new(out, action, id);
-        p.safe(Key::FileId, Some(file_id));
-        p.b64(Key::Data, c);
-        p.finish();
+    if last {
+        packet(Action::EndData, end);
     }
 }
 
