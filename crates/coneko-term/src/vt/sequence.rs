@@ -1,7 +1,7 @@
 //! 機能のモジュールが共有する、構文の読み方と書き方。
 
 use super::parser::Params;
-pub(crate) use terminal_specs::spec::ecma48::{write_csi, write_csi_groups, write_decimal};
+pub(crate) use terminal_specs::spec::ecma48::{write_csi, write_decimal};
 
 /// CSI の中間バイトを、規格の crate の [`terminal_specs::spec::ecma48::CsiKey`] が持てる形（0 個か 1 個）にする。2 つ以上なら `None`。
 #[inline]

@@ -8,6 +8,10 @@
 //! Ps の無い `CSI > SP q` は対応の問い合わせで、返答は対応する Ps を並べた `CSI > Ps ; … SP q`。並べる値は
 //! 端末が選ぶので持たない。置けるカーソルの数は仕様が決めていないので持たない。
 
+use super::ControlSequence;
+use crate::spec::ecma48::write_csi_groups;
+use crate::support::WriteSequence;
+
 /// 欄どうしの区切り。
 pub const FIELD_SEPARATOR: u8 = b';';
 
@@ -64,16 +68,195 @@ number_enum! {
     }
 }
 
+/// 追加のカーソルの形。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// ブロック。
+    Block,
+
+    /// 縦棒（beam）。
+    Beam,
+
+    /// 下線。
+    Underline,
+
+    /// 主のカーソルと同じ形。
+    FollowMain,
+}
+
+impl From<Shape> for Command {
+    fn from(shape: Shape) -> Self {
+        match shape {
+            Shape::Block => Self::Block,
+            Shape::Beam => Self::Beam,
+            Shape::Underline => Self::Underline,
+            Shape::FollowMain => Self::FollowMain,
+        }
+    }
+}
+
+/// 追加のカーソルの色と、その下の字の色。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Colour {
+    /// 主のカーソルと同じ。
+    Unset,
+
+    /// 反転のような特別の見せ方。
+    Special,
+
+    /// sRGB の赤・緑・青。
+    Rgb(u8, u8, u8),
+
+    /// 色の表の番号。
+    Indexed(u8),
+}
+
+/// 置いてあるカーソル 1 つ。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlacedCursor {
+    /// 形。
+    pub shape: Shape,
+
+    /// 行。1 始まり。
+    pub row: u64,
+
+    /// 列。1 始まり。
+    pub column: u64,
+}
+
+/// 対応の問い合わせへの返答（`CSI > Ps ; … SP q`）。値は、端末が対応する操作。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SupportReport<'a>(pub &'a [Command]);
+
+impl WriteSequence for SupportReport<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        write_fields(out, self.0.iter().map(|&command| field([number(command)])));
+    }
+}
+
+/// 色の問い合わせへの返答（`CSI > 101 ; 30:色 ; 40:色 SP q`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColoursReport {
+    /// カーソルの下の字の色。
+    pub text: Colour,
+
+    /// カーソルの色。
+    pub cursor: Colour,
+}
+
+impl WriteSequence for ColoursReport {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        let fields = [
+            field([number(Command::QueryColours)]),
+            colour_field(Command::TextColour, self.text),
+            colour_field(Command::CursorColour, self.cursor),
+        ];
+        write_fields(out, fields);
+    }
+}
+
+/// 置いたカーソルの問い合わせへの返答（`CSI > 100 ; 形:2:y:x ; … SP q`）を書く。
+pub fn write_cursors_report(
+    out: &mut impl Extend<u8>,
+    cursors: impl IntoIterator<Item = PlacedCursor>,
+) {
+    let cursors = cursors.into_iter().map(|cursor| {
+        field([
+            number(Command::from(cursor.shape)),
+            number(CoordinateType::Points),
+            cursor.row,
+            cursor.column,
+        ])
+    });
+    let head = field([number(Command::QueryCursors)]);
+    write_fields(out, core::iter::once(head).chain(cursors));
+}
+
+fn write_fields(out: &mut impl Extend<u8>, fields: impl IntoIterator<Item = Field>) {
+    write_csi_groups(out, ControlSequence::MultipleCursors.key(), fields);
+}
+
+/// 返答の欄 1 つ。`:` で区切る値を 5 つまで持つ。
+struct Field {
+    values: [u64; 5],
+    len: usize,
+}
+
+impl AsRef<[u64]> for Field {
+    fn as_ref(&self) -> &[u64] {
+        &self.values[..self.len]
+    }
+}
+
+fn field<const N: usize>(values: [u64; N]) -> Field {
+    let mut slots = [0; 5];
+    for (slot, value) in slots.iter_mut().zip(values) {
+        *slot = value;
+    }
+    Field {
+        values: slots,
+        len: N,
+    }
+}
+
+fn colour_field(command: Command, colour: Colour) -> Field {
+    let command = number(command);
+    match colour {
+        Colour::Unset => field([command, number(ColourSpace::Unset)]),
+        Colour::Special => field([command, number(ColourSpace::Special)]),
+        Colour::Rgb(red, green, blue) => field([
+            command,
+            number(ColourSpace::Rgb),
+            red.into(),
+            green.into(),
+            blue.into(),
+        ]),
+        Colour::Indexed(index) => field([command, number(ColourSpace::Indexed), index.into()]),
+    }
+}
+
+fn number(value: impl Into<u32>) -> u64 {
+    value.into().into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::check_numbers;
+    use crate::test_support::{check_numbers, written};
 
     #[test]
     fn numbers_match_the_fixed_lists() {
         check_numbers::<Command>(&[0, 1, 2, 3, 29, 30, 40, 100, 101]);
         check_numbers::<CoordinateType>(&[0, 2, 4]);
         check_numbers::<ColourSpace>(&[0, 1, 2, 5]);
+    }
+
+    #[test]
+    fn replies_are_written() {
+        assert_eq!(
+            written(|out| SupportReport(&[Command::Block, Command::QueryColours]).write(out)),
+            b"\x1b[>1;101 q"
+        );
+
+        let cursor = |shape, row, column| PlacedCursor { shape, row, column };
+        assert_eq!(
+            written(|out| write_cursors_report(
+                out,
+                [cursor(Shape::Beam, 1, 2), cursor(Shape::FollowMain, 3, 4)]
+            )),
+            b"\x1b[>100;2:2:1:2;29:2:3:4 q"
+        );
+        assert_eq!(written(|out| write_cursors_report(out, [])), b"\x1b[>100 q");
+
+        let colours = |text, cursor| written(|out| ColoursReport { text, cursor }.write(out));
+        assert_eq!(
+            colours(Colour::Rgb(1, 2, 3), Colour::Indexed(9)),
+            b"\x1b[>101;30:2:1:2:3;40:5:9 q"
+        );
+        assert_eq!(
+            colours(Colour::Special, Colour::Unset),
+            b"\x1b[>101;30:1;40:0 q"
+        );
     }
 
     #[test]
