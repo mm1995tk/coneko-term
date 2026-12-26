@@ -8,6 +8,10 @@
 //! 省略時の値は doc コメントに書くだけで、値としては持たない。音の名前とアイコンの名前は、仕様が標準の名前を
 //! 挙げるだけで、ほかの名前の扱いを端末に任せているので持たない。
 
+use super::OperatingSystemCommand;
+use crate::spec::ecma48::write_decimal;
+use crate::spec::xterm::{write_osc, OscTerminator};
+
 /// メタデータとペイロードの区切り。
 pub const METADATA_END: u8 = b';';
 
@@ -174,12 +178,233 @@ pub const fn is_identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'+' | b'.')
 }
 
+/// 通知が押されたことの返答（`OSC 99 ; i=… ; ボタンの番号 ST`）を書く。
+///
+/// `id` は通知の識別子で、無ければ `None`（[`RESERVED_IDENTIFIER`] を書く）。`button` は押したボタンの番号
+/// （1 始まり）で、通知そのものを押したなら `None`。
+pub fn write_activated(
+    out: &mut impl Extend<u8>,
+    id: Option<&str>,
+    button: Option<u32>,
+    terminator: OscTerminator,
+) {
+    let id = id.unwrap_or(RESERVED_IDENTIFIER);
+    write_reply(out, Some(id), None, terminator, |out| {
+        if let Some(button) = button {
+            write_decimal(out, button.into());
+        }
+    });
+}
+
+/// 閉じたことの返答（[`write_closed`]）で知らせること。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closed {
+    /// 閉じられた。
+    Reported,
+
+    /// 閉じたことを OS が知らせないので、いつ閉じるか分からない（[`UNTRACKED`]）。
+    Untracked,
+}
+
+/// 通知が閉じられたことの返答（`OSC 99 ; i=… : p=close ; ST`）を書く。
+///
+/// `id` は通知の識別子で、無ければ `None`（[`RESERVED_IDENTIFIER`] を書く）。
+pub fn write_closed(
+    out: &mut impl Extend<u8>,
+    id: Option<&str>,
+    closed: Closed,
+    terminator: OscTerminator,
+) {
+    let id = id.unwrap_or(RESERVED_IDENTIFIER);
+    write_reply(
+        out,
+        Some(id),
+        Some(PayloadType::Close),
+        terminator,
+        |out| match closed {
+            Closed::Reported => {}
+            Closed::Untracked => out.extend(UNTRACKED.bytes()),
+        },
+    );
+}
+
+/// まだ開いている通知の問い合わせ（`p=alive`）への返答を書く。
+///
+/// `id` は問い合わせの識別子で、`None` なら `i` を書かない。`alive` は、まだ開いている通知の識別子。
+pub fn write_alive_reply<'a>(
+    out: &mut impl Extend<u8>,
+    id: Option<&str>,
+    alive: impl IntoIterator<Item = &'a str>,
+    terminator: OscTerminator,
+) {
+    write_reply(out, id, Some(PayloadType::Alive), terminator, |out| {
+        write_list(out, alive, |out, id| out.extend(id.bytes()));
+    });
+}
+
+/// 対応の問い合わせ（`p=?`）への返答に書く、端末が対応していること。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Support<'a, S> {
+    /// `a`。対応する動き。空なら書かない。
+    pub actions: &'a [S],
+
+    /// `c`。閉じたことを知らせられるか。
+    pub close_report: bool,
+
+    /// `o`。対応する、見せる時。空なら `always` を書く。
+    pub occasions: &'a [S],
+
+    /// `p`。対応するペイロードの種類。仕様で、少なくとも `title` を含める。空なら書かない。
+    pub payload_types: &'a [S],
+
+    /// `s`。対応する音の名前。空なら書かない。
+    pub sounds: &'a [S],
+
+    /// `u`。対応する急ぎ具合。空なら書かない。
+    pub urgencies: &'a [u8],
+
+    /// `w`。自動で閉じられるか。
+    pub timeout: bool,
+
+    /// 仕様がこの返答に定めていないキーと、その値の並び。値が空のキーは書かない。
+    pub others: &'a [(MetadataKey, &'a [S])],
+}
+
+/// 対応の問い合わせ（`p=?`）への返答を書く。`id` は問い合わせの識別子で、`None` なら `i` を書かない。
+pub fn write_support_reply<S: AsRef<str>>(
+    out: &mut impl Extend<u8>,
+    id: Option<&str>,
+    support: &Support<'_, S>,
+    terminator: OscTerminator,
+) {
+    write_reply(out, id, Some(PayloadType::Query), terminator, |out| {
+        let keys = [
+            (MetadataKey::Actions, Value::Names(support.actions)),
+            (
+                MetadataKey::CloseReport,
+                Value::Supported(support.close_report),
+            ),
+            (MetadataKey::Occasion, Value::Occasions(support.occasions)),
+            (
+                MetadataKey::PayloadType,
+                Value::Names(support.payload_types),
+            ),
+            (MetadataKey::Sound, Value::Names(support.sounds)),
+            (MetadataKey::Urgency, Value::Numbers(support.urgencies)),
+            (MetadataKey::Timeout, Value::Supported(support.timeout)),
+        ];
+        let others = support
+            .others
+            .iter()
+            .map(|&(key, names)| (key, Value::Names(names)));
+        let written = keys
+            .into_iter()
+            .chain(others)
+            .filter(|(_, value)| !value.is_omitted());
+        for (i, (key, value)) in written.enumerate() {
+            if i > 0 {
+                out.extend([KEY_SEPARATOR]);
+            }
+            write_key(out, key);
+            value.write(out);
+        }
+    });
+}
+
+/// 対応の問い合わせへの返答の、キー 1 つの値。
+enum Value<'a, S> {
+    /// 名前の並び。空ならキーごと書かない。
+    Names(&'a [S]),
+
+    /// 見せる時の並び。空なら `always`。
+    Occasions(&'a [S]),
+
+    /// 番号の並び。空ならキーごと書かない。
+    Numbers(&'a [u8]),
+
+    /// 対応していれば 1。いなければキーごと書かない。
+    Supported(bool),
+}
+
+impl<S: AsRef<str>> Value<'_, S> {
+    fn is_omitted(&self) -> bool {
+        match self {
+            Self::Names(names) => names.is_empty(),
+            Self::Occasions(_) => false,
+            Self::Numbers(numbers) => numbers.is_empty(),
+            Self::Supported(supported) => !supported,
+        }
+    }
+
+    fn write(&self, out: &mut impl Extend<u8>) {
+        match self {
+            Self::Occasions([]) => out.extend(Occasion::Always.name().bytes()),
+            Self::Names(names) | Self::Occasions(names) => {
+                write_list(out, *names, |out, name| out.extend(name.as_ref().bytes()));
+            }
+            Self::Numbers(numbers) => {
+                write_list(out, *numbers, |out, &n| write_decimal(out, n.into()));
+            }
+            Self::Supported(supported) => out.extend([b'0' + u8::from(*supported)]),
+        }
+    }
+}
+
+/// 返答 1 つ（`OSC 99 ; i=… : p=… ; ペイロード ST`）を書く。
+fn write_reply<O: Extend<u8>>(
+    out: &mut O,
+    id: Option<&str>,
+    payload_type: Option<PayloadType>,
+    terminator: OscTerminator,
+    payload: impl FnOnce(&mut O),
+) {
+    write_osc(
+        out,
+        OperatingSystemCommand::Notification,
+        terminator,
+        |out| {
+            if let Some(id) = id {
+                write_key(out, MetadataKey::Identifier);
+                out.extend(id.bytes());
+            }
+            if let Some(payload_type) = payload_type {
+                if id.is_some() {
+                    out.extend([KEY_SEPARATOR]);
+                }
+                write_key(out, MetadataKey::PayloadType);
+                out.extend(payload_type.name().bytes());
+            }
+            out.extend([METADATA_END]);
+            payload(out);
+        },
+    );
+}
+
+fn write_key(out: &mut impl Extend<u8>, key: MetadataKey) {
+    out.extend([u8::from(key), KEY_VALUE_SEPARATOR]);
+}
+
+/// `items` を `,` で区切って書く。
+fn write_list<O: Extend<u8>, T>(
+    out: &mut O,
+    items: impl IntoIterator<Item = T>,
+    mut write: impl FnMut(&mut O, T),
+) {
+    for (i, item) in items.into_iter().enumerate() {
+        if i > 0 {
+            out.extend([LIST_SEPARATOR]);
+        }
+        write(out, item);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::check_bytes;
     use crate::test_support::check_names;
     use crate::test_support::check_numbers;
+    use crate::test_support::written;
 
     #[test]
     fn bytes_match_the_fixed_lists() {
@@ -211,6 +436,76 @@ mod tests {
             &["never", "focused", "visible"],
             |b| Occasion::try_from(b).map(Occasion::name),
         );
+    }
+
+    #[test]
+    fn event_replies_are_written() {
+        const ST: OscTerminator = OscTerminator::St;
+        for (written, expected) in [
+            (
+                written(|out| write_activated(out, Some("a"), None, ST)),
+                &b"\x1b]99;i=a;\x1b\\"[..],
+            ),
+            (
+                written(|out| write_activated(out, None, Some(2), ST)),
+                b"\x1b]99;i=0;2\x1b\\",
+            ),
+            (
+                written(|out| write_closed(out, Some("a"), Closed::Reported, ST)),
+                b"\x1b]99;i=a:p=close;\x1b\\",
+            ),
+            (
+                written(|out| write_closed(out, None, Closed::Untracked, ST)),
+                b"\x1b]99;i=0:p=close;untracked\x1b\\",
+            ),
+            (
+                written(|out| write_alive_reply(out, Some("a"), ["b", "c"], ST)),
+                b"\x1b]99;i=a:p=alive;b,c\x1b\\",
+            ),
+            (
+                written(|out| write_alive_reply(out, None, [], ST)),
+                b"\x1b]99;p=alive;\x1b\\",
+            ),
+        ] {
+            assert_eq!(written, expected);
+        }
+    }
+
+    #[test]
+    fn support_replies_are_written() {
+        let none = Support::<&str> {
+            actions: &[],
+            close_report: false,
+            occasions: &[],
+            payload_types: &[],
+            sounds: &[],
+            urgencies: &[],
+            timeout: false,
+            others: &[],
+        };
+        let all = Support {
+            actions: &["report", "focus"],
+            close_report: true,
+            occasions: &["always", "unfocused"],
+            payload_types: &["title", "?"],
+            sounds: &["system"],
+            urgencies: &[0, 2],
+            timeout: true,
+            others: &[(MetadataKey::Type, &["im"]), (MetadataKey::IconName, &[])],
+        };
+        for (id, support, expected) in [
+            (None, none, &b"\x1b]99;p=?;o=always\x1b\\"[..]),
+            (
+                Some("q"),
+                all,
+                b"\x1b]99;i=q:p=?;a=report,focus:c=1:o=always,unfocused:p=title,?:s=system:u=0,2:w=1:t=im\x1b\\",
+            ),
+        ] {
+            assert_eq!(
+                written(|out| write_support_reply(out, id, &support, OscTerminator::St)),
+                expected
+            );
+        }
     }
 
     #[test]

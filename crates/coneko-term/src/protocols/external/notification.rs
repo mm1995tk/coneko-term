@@ -21,16 +21,15 @@
 //! - 知らない `p`、読めない値、大きすぎる通知は捨てる。
 
 use terminal_specs::spec::kitty::notification::{
-    is_identifier_byte, Action, MetadataKey, Occasion, ACTION_DISABLE, BUTTON_SEPARATOR,
-    KEY_SEPARATOR, KEY_VALUE_SEPARATOR, LIST_SEPARATOR, METADATA_END, MIN_TIMEOUT,
-    RESERVED_IDENTIFIER,
+    is_identifier_byte, write_activated, write_alive_reply, write_closed, write_support_reply,
+    Action, Closed, MetadataKey, Occasion, Support, ACTION_DISABLE, BUTTON_SEPARATOR,
+    LIST_SEPARATOR, MIN_TIMEOUT,
 };
 use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
 
 use crate::support::base64;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
-use crate::vt::sequence::write_decimal;
 /// `p` の値（[`Chunk::payload_type`]）。
 use terminal_specs::spec::kitty::notification::PayloadType;
 use terminal_specs::WriteSequence;
@@ -299,141 +298,37 @@ fn buttons(text: &str) -> impl Iterator<Item = &str> {
 
 // ---- PTY へ送る返答 ----
 
-/// 返答の始まり（`ESC ] 99 ;`）を書く。
-fn write_head(out: &mut impl Extend<u8>) {
-    osc::write_start(out);
-    write_decimal(out, u32::from(KittyOsc::Notification).into());
-    out.extend([METADATA_END]);
-}
-
-fn write_end(out: &mut impl Extend<u8>) {
-    out.extend(Terminator::St.bytes().iter().copied());
-}
-
-/// メタデータの `キー=値` を 1 つ書く。
-fn write_pair(out: &mut impl Extend<u8>, key: MetadataKey, value: &str) {
-    out.extend([u8::from(key), KEY_VALUE_SEPARATOR]);
-    out.extend(value.bytes());
-}
-
-/// `i` の無い通知への返答に使う識別子（仕様: `0`）。字が使えなければ `None`（返答を書かない）。
+/// 返答に書く識別子。`i` の無い（空の）ものは `None`。
 fn reply_id(id: &str) -> Option<&str> {
-    let id = if id.is_empty() {
-        RESERVED_IDENTIFIER
-    } else {
-        id
-    };
-    is_valid_id(id).then_some(id)
+    (!id.is_empty()).then_some(id)
 }
 
-/// 通知が押されたことの返答を書く。`button` はボタンを押したときの番号（1 始まり）。`i=` の無い通知には、
-/// 仕様どおり `i=0` で返す。`id` に使えない字があれば何も書かない。
-fn write_activated(out: &mut impl Extend<u8>, id: &str, button: Option<u32>) {
-    let Some(id) = reply_id(id) else { return };
-    write_head(out);
-    write_pair(out, MetadataKey::Identifier, id);
-    out.extend([METADATA_END]);
-    if let Some(b) = button {
-        write_decimal(out, b.into());
-    }
-    write_end(out);
-}
-
-/// 通知が閉じられたことの返答（`c=1` の通知にだけ送る）を書く。`id` に使えない字があれば何も書かない。
-fn write_closed(out: &mut impl Extend<u8>, id: &str) {
-    let Some(id) = reply_id(id) else { return };
-    write_head(out);
-    write_pair(out, MetadataKey::Identifier, id);
-    out.extend([KEY_SEPARATOR]);
-    write_pair(out, MetadataKey::PayloadType, PayloadType::Close.name());
-    out.extend([METADATA_END]);
-    write_end(out);
-}
-
-/// 問い合わせ（`p=?`・`p=alive`）への返答の、メタデータ（`[i=…:]p=…`）を書く。
-fn write_query_head(out: &mut impl Extend<u8>, id: &str, payload: PayloadType) {
-    write_head(out);
-    if !id.is_empty() {
-        write_pair(out, MetadataKey::Identifier, id);
-        out.extend([KEY_SEPARATOR]);
-    }
-    write_pair(out, MetadataKey::PayloadType, payload.name());
-    out.extend([METADATA_END]);
-}
-
-/// 一覧の値に書ける字だけを残す（呼ぶ側の渡した値で、返答に制御文字などが入らないように）。
-fn clean(s: &str) -> String {
-    s.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.' | '?'))
+/// 一覧の値に書ける字だけを残す（呼ぶ側の渡した値で、返答に制御文字などが入らないように）。空になったものは除く。
+fn clean(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| {
+            name.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.' | '?'))
+                .collect::<String>()
+        })
+        .filter(|name| !name.is_empty())
         .collect()
 }
 
-/// `キー=値,値,…`。値が 1 つも残らなければ `None`。
-fn list<T: AsRef<str>>(key: MetadataKey, items: &[T]) -> Option<String> {
-    let v: Vec<String> = items.iter().map(|s| clean(s.as_ref())).collect();
-    let v: Vec<&str> = v
-        .iter()
-        .map(String::as_str)
-        .filter(|s| !s.is_empty())
-        .collect();
-    (!v.is_empty()).then(|| {
-        format!(
-            "{}{}{}",
-            u8::from(key) as char,
-            KEY_VALUE_SEPARATOR as char,
-            v.join(&(LIST_SEPARATOR as char).to_string())
-        )
-    })
-}
-
-/// `p=?` への返事を書く。`id` に使えない字があれば何も書かない。
+/// `p=?` への返事を書く。
 fn write_query_reply(out: &mut impl Extend<u8>, id: &str, s: &NotificationSupport) {
-    if !is_valid_id(id) {
-        return;
-    }
-    let kv = KEY_VALUE_SEPARATOR as char;
-    let flag = |key: MetadataKey| format!("{}{kv}1", u8::from(key) as char);
-    let urgencies: Vec<String> = s.urgencies.iter().map(u8::to_string).collect();
-    let parts: Vec<Option<String>> = vec![
-        list(MetadataKey::Actions, &s.actions),
-        s.close_report.then(|| flag(MetadataKey::CloseReport)),
-        list(MetadataKey::Occasion, &s.when).or_else(|| {
-            Some(format!(
-                "{}{kv}{}",
-                u8::from(MetadataKey::Occasion) as char,
-                Occasion::Always.name()
-            ))
-        }),
-        list(MetadataKey::PayloadType, &s.payloads),
-        list(MetadataKey::Sound, &s.sounds),
-        list(MetadataKey::Type, &s.types),
-        list(MetadataKey::Urgency, &urgencies),
-        s.timeout.then(|| flag(MetadataKey::Timeout)),
-    ];
-    let body = parts
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(&(KEY_SEPARATOR as char).to_string());
-    write_query_head(out, id, PayloadType::Query);
-    out.extend(body.bytes());
-    write_end(out);
-}
-
-/// `p=alive` への返事を書く。`ids` はまだ生きている通知の `i`（使えない字のあるものは書かない）。`id` に
-/// 使えない字があれば何も書かない。
-fn write_alive_reply<S: AsRef<str>>(out: &mut impl Extend<u8>, id: &str, ids: &[S]) {
-    if !is_valid_id(id) {
-        return;
-    }
-    write_query_head(out, id, PayloadType::Alive);
-    let ids = ids
-        .iter()
-        .map(AsRef::as_ref)
-        .filter(|i| is_valid_id(i))
-        .collect::<Vec<_>>();
-    out.extend(ids.join(&(LIST_SEPARATOR as char).to_string()).bytes());
-    write_end(out);
+    let support = Support {
+        actions: &clean(&s.actions),
+        close_report: s.close_report,
+        occasions: &clean(&s.when),
+        payload_types: &clean(&s.payloads),
+        sounds: &clean(&s.sounds),
+        urgencies: &s.urgencies,
+        timeout: s.timeout,
+        others: &[(MetadataKey::Type, &clean(&s.types))],
+    };
+    write_support_reply(out, reply_id(id), &support, Terminator::St);
 }
 
 /// OSC の中身を通知の命令にする。Ps（最初の `;` の前）がちょうど `99` でなければ `None`（`099` などは扱わない）。
@@ -732,11 +627,25 @@ pub(crate) enum Reply<'a> {
 
 impl WriteSequence for Reply<'_> {
     fn write(&self, out: &mut impl Extend<u8>) {
+        let (Reply::Activated { id, .. }
+        | Reply::Closed { id }
+        | Reply::Query { id, .. }
+        | Reply::Alive { id, .. }) = *self;
+        if !is_valid_id(id) {
+            return;
+        }
         match *self {
-            Reply::Activated { id, button } => write_activated(out, id, button),
-            Reply::Closed { id } => write_closed(out, id),
+            Reply::Activated { id, button } => {
+                write_activated(out, reply_id(id), button, Terminator::St);
+            }
+            Reply::Closed { id } => {
+                write_closed(out, reply_id(id), Closed::Reported, Terminator::St);
+            }
             Reply::Query { id, support } => write_query_reply(out, id, support),
-            Reply::Alive { id, ids } => write_alive_reply(out, id, ids),
+            Reply::Alive { id, ids } => {
+                let alive = ids.iter().map(String::as_str).filter(|id| is_valid_id(id));
+                write_alive_reply(out, reply_id(id), alive, Terminator::St);
+            }
         }
     }
 }
@@ -876,42 +785,42 @@ mod tests {
         );
     }
 
-    fn out(f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
-        let mut v = Vec::new();
-        f(&mut v);
-        v
+    fn out(reply: Reply<'_>) -> Vec<u8> {
+        let mut out = Vec::new();
+        reply.write(&mut out);
+        out
     }
 
     #[test]
     fn reply_bytes() {
+        let activated = |id, button| out(Reply::Activated { id, button });
+        assert_eq!(activated("1", None), b"\x1b]99;i=1;\x1b\\");
+        assert_eq!(activated("1", Some(2)), b"\x1b]99;i=1;2\x1b\\");
+        assert_eq!(activated("", None), b"\x1b]99;i=0;\x1b\\");
+        assert_eq!(activated("bad\x1b", None), b"");
+        let closed = |id| out(Reply::Closed { id });
+        assert_eq!(closed("1"), b"\x1b]99;i=1:p=close;\x1b\\");
+        assert_eq!(closed(""), b"\x1b]99;i=0:p=close;\x1b\\");
+        assert_eq!(closed("a:b"), b"");
+        let alive = |id, ids: &[&str]| {
+            let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+            out(Reply::Alive { id, ids: &ids })
+        };
         assert_eq!(
-            out(|o| write_activated(o, "1", None)),
-            b"\x1b]99;i=1;\x1b\\"
-        );
-        assert_eq!(
-            out(|o| write_activated(o, "1", Some(2))),
-            b"\x1b]99;i=1;2\x1b\\"
-        );
-        assert_eq!(out(|o| write_activated(o, "", None)), b"\x1b]99;i=0;\x1b\\");
-        assert_eq!(out(|o| write_activated(o, "bad\x1b", None)), b"");
-        assert_eq!(out(|o| write_closed(o, "1")), b"\x1b]99;i=1:p=close;\x1b\\");
-        assert_eq!(out(|o| write_closed(o, "")), b"\x1b]99;i=0:p=close;\x1b\\");
-        assert_eq!(out(|o| write_closed(o, "a:b")), b"");
-        assert_eq!(
-            out(|o| write_alive_reply(o, "9", &["a", "b c", "d"])),
+            alive("9", &["a", "b c", "d"]),
             b"\x1b]99;i=9:p=alive;a,d\x1b\\"
         );
-        assert_eq!(
-            out(|o| write_alive_reply::<&str>(o, "", &[])),
-            b"\x1b]99;p=alive;\x1b\\"
-        );
-        assert_eq!(out(|o| write_alive_reply::<&str>(o, ";", &[])), b"");
+        assert_eq!(alive("", &[]), b"\x1b]99;p=alive;\x1b\\");
+        assert_eq!(alive(";", &[]), b"");
     }
 
     #[test]
     fn query_reply_bytes() {
         assert_eq!(
-            out(|o| write_query_reply(o, "", &NotificationSupport::default())),
+            out(Reply::Query {
+                id: "",
+                support: &NotificationSupport::default()
+            }),
             b"\x1b]99;p=?;o=always\x1b\\"
         );
         let s = NotificationSupport {
@@ -925,10 +834,16 @@ mod tests {
             types: vec![";".into()],
         };
         assert_eq!(
-            out(|o| write_query_reply(o, "q", &s)),
+            out(Reply::Query { id: "q", support: &s }),
             &b"\x1b]99;i=q:p=?;a=focus,report:c=1:o=always,unfocused:p=title,?,xy:s=system:u=0,1,2:w=1\x1b\\"[..]
         );
-        assert_eq!(out(|o| write_query_reply(o, "\x07", &s)), b"");
+        assert_eq!(
+            out(Reply::Query {
+                id: "\x07",
+                support: &s
+            }),
+            b""
+        );
     }
 
     /// 通知の命令が、番号・本文・終端を保って届く。
