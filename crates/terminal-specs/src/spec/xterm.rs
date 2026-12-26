@@ -15,16 +15,22 @@ use crate::spec::ecma48::{Colour, CsiKey};
 pub enum ControlSequence {
     /// SCOSC（`CSI s`）。カーソルを保存する。元は SCO のコンソール（ANSI.SYS）。
     Scosc,
+
     /// SCORC（`CSI u`）。SCOSC で保存したカーソルを戻す。元は SCO のコンソール（ANSI.SYS）。
     Scorc,
+
     /// XTSAVE（`CSI ? Pm s`）。DEC の私用のモードの値を保存する。
     Xtsave,
+
     /// XTRESTORE（`CSI ? Pm r`）。XTSAVE で保存した値を戻す。
     Xtrestore,
+
     /// XTPUSHCOLORS（`CSI Pm # P`）。色を積む。
     Xtpushcolors,
+
     /// XTPOPCOLORS（`CSI Pm # Q`）。積んだ色を戻す。XTREPORTCOLORS の返答（`CSI Pt;Pc # Q`）にも使う。
     Xtpopcolors,
+
     /// XTREPORTCOLORS（`CSI # R`）。色の積み具合を問い合わせる。
     Xtreportcolors,
 }
@@ -64,34 +70,49 @@ number_enum! {
     pub enum PrivateMode {
         /// 9。押したときだけマウスを報告する（X10）。
         X10Mouse = 9,
+
         /// 12。カーソルを点滅させる。元は AT&T 610。
         BlinkingCursor = 12,
+
         /// 45。逆向きの折り返し（XTREVWRAP）。DEC では同じ番号が DECGPCS。
         ReverseWraparound = 45,
+
         /// 47。代替画面を使う。DEC では同じ番号が DECGRPM。
         AlternateScreen = 47,
+
         /// 1000。押したときと離したときにマウスを報告する。
         NormalMouse = 1000,
+
         /// 1002。押したままの動きもマウスを報告する。
         ButtonEventMouse = 1002,
+
         /// 1003。すべての動きでマウスを報告する。
         AnyEventMouse = 1003,
+
         /// 1004。フォーカスの出入りを報告する。
         FocusEvent = 1004,
+
         /// 1005。マウスの報告を UTF-8 で書く。
         Utf8Mouse = 1005,
+
         /// 1006。マウスの報告を SGR の形で書く。
         SgrMouse = 1006,
+
         /// 1015。マウスの報告を urxvt の形で書く。元は urxvt。
         UrxvtMouse = 1015,
+
         /// 1016。マウスの報告をピクセル単位の SGR の形で書く。
         SgrPixelsMouse = 1016,
+
         /// 1047。代替画面を使う（戻るときに消す）。
         AlternateScreenClear = 1047,
+
         /// 1048。DECSC と同じくカーソルを保存する（下ろすと戻す）。
         SaveCursor = 1048,
+
         /// 1049。カーソルを保存して、消した代替画面に移る。
         AlternateScreenSaveCursor = 1049,
+
         /// 2004。貼り付けを括る（bracketed paste）。
         BracketedPaste = 2004,
     }
@@ -102,6 +123,7 @@ number_enum! {
 pub enum Sgr {
     /// 90〜97。明るい字の色。
     BrightForeground(Colour),
+
     /// 100〜107。明るい背景の色。
     BrightBackground(Colour),
 }
@@ -140,6 +162,7 @@ number_enum! {
     pub enum CursorStyle {
         /// 5。点滅する棒。
         BlinkingBar = 5,
+
         /// 6。点滅しない棒。
         SteadyBar = 6,
     }
@@ -153,26 +176,37 @@ number_enum! {
     pub enum OperatingSystemCommand {
         /// 0。アイコン名と窓の題名を変える。
         IconNameAndWindowTitle = 0,
+
         /// 1。アイコン名を変える。
         IconName = 1,
+
         /// 2。窓の題名を変える。
         WindowTitle = 2,
+
         /// 4。色の番号の色を変える（`4;c;spec`）。spec が [`QUERY`] なら問い合わせ。
         ChangeColourNumber = 4,
+
         /// 10。文字の前景の色を変える。続く指定は次の番号（11・12…）の色に当たる。
         ChangeForegroundColour = 10,
+
         /// 11。文字の背景の色を変える。続く指定は次の番号の色に当たる。
         ChangeBackgroundColour = 11,
+
         /// 12。カーソルの色を変える。続く指定は次の番号の色に当たる。
         ChangeCursorColour = 12,
+
         /// 52。選択（クリップボードなど）のデータを書く・問い合わせる（`52;Pc;Pd`）。Pc は [`Selection`]。
         ManipulateSelectionData = 52,
+
         /// 104。色の番号の色を既定に戻す。番号が無ければすべて。
         ResetColourNumber = 104,
+
         /// 110。文字の前景の色を既定に戻す。
         ResetForegroundColour = 110,
+
         /// 111。文字の背景の色を既定に戻す。
         ResetBackgroundColour = 111,
+
         /// 112。カーソルの色を既定に戻す。
         ResetCursorColour = 112,
     }
@@ -188,26 +222,37 @@ byte_enum! {
     pub enum Selection {
         /// `c`。clipboard。
         Clipboard = b'c',
+
         /// `p`。primary。
         Primary = b'p',
+
         /// `q`。secondary。
         Secondary = b'q',
+
         /// `s`。select。
         Select = b's',
+
         /// `0`。cut buffer 0。
         CutBuffer0 = b'0',
+
         /// `1`。cut buffer 1。
         CutBuffer1 = b'1',
+
         /// `2`。cut buffer 2。
         CutBuffer2 = b'2',
+
         /// `3`。cut buffer 3。
         CutBuffer3 = b'3',
+
         /// `4`。cut buffer 4。
         CutBuffer4 = b'4',
+
         /// `5`。cut buffer 5。
         CutBuffer5 = b'5',
+
         /// `6`。cut buffer 6。
         CutBuffer6 = b'6',
+
         /// `7`。cut buffer 7。
         CutBuffer7 = b'7',
     }
@@ -224,27 +269,38 @@ number_enum! {
     pub enum MouseButton {
         /// 0。ボタン 1。
         Button1 = 0,
+
         /// 1。ボタン 2。
         Button2 = 1,
+
         /// 2。ボタン 3。
         Button3 = 2,
+
         /// 3。既定の書き方（`CSI M`）で離したとき（どのボタンかを伝えない）と、ボタンを押していない動き。
         /// 既定の書き方で離したときは、ボタンの番号の下位 2 ビットをこの値にする（ボタン 8〜11 の 128 は残る）。
         Release = 3,
+
         /// 64。ボタン 4（ホイールを上へ）。ホイールは離したことを報告しない。
         Button4 = 64,
+
         /// 65。ボタン 5（ホイールを下へ）。
         Button5 = 65,
+
         /// 66。ボタン 6（ホイールを左へ）。
         Button6 = 66,
+
         /// 67。ボタン 7（ホイールを右へ）。
         Button7 = 67,
+
         /// 128。ボタン 8。
         Button8 = 128,
+
         /// 129。ボタン 9。
         Button9 = 129,
+
         /// 130。ボタン 10。
         Button10 = 130,
+
         /// 131。ボタン 11。
         Button11 = 131,
     }
@@ -269,12 +325,16 @@ pub enum MouseProtocol {
     #[default]
     /// 報告しない。
     None,
+
     /// 9。押したときだけ。
     X10,
+
     /// 1000。押したときと離したとき。
     Vt200,
+
     /// 1002。押したままの動きも。
     Drag,
+
     /// 1003。すべての動き。
     Any,
 }
@@ -286,12 +346,16 @@ pub enum MouseEncoding {
     #[default]
     /// 既定（`CSI M` に 3 バイト）。
     Default,
+
     /// 1005。UTF-8。
     Utf8,
+
     /// 1006。SGR。
     Sgr,
+
     /// 1015。urxvt。
     Urxvt,
+
     /// 1016。ピクセル単位の SGR。
     SgrPixels,
 }
@@ -305,22 +369,31 @@ byte_enum! {
     pub enum CursorKey {
         /// `A`。上矢印。
         Up = b'A',
+
         /// `B`。下矢印。
         Down = b'B',
+
         /// `C`。右矢印。
         Right = b'C',
+
         /// `D`。左矢印。
         Left = b'D',
+
         /// `H`。Home。
         Home = b'H',
+
         /// `F`。End。
         End = b'F',
+
         /// `P`。F1。
         F1 = b'P',
+
         /// `Q`。F2。
         F2 = b'Q',
+
         /// `R`。F3。
         F3 = b'R',
+
         /// `S`。F4。
         F4 = b'S',
     }
@@ -333,26 +406,37 @@ number_enum! {
     pub enum TildeKey {
         /// 2。Insert。
         Insert = 2,
+
         /// 3。Delete。
         Delete = 3,
+
         /// 5。Page Up。
         PageUp = 5,
+
         /// 6。Page Down。
         PageDown = 6,
+
         /// 15。F5。
         F5 = 15,
+
         /// 17。F6。
         F6 = 17,
+
         /// 18。F7。
         F7 = 18,
+
         /// 19。F8。
         F8 = 19,
+
         /// 20。F9。
         F9 = 20,
+
         /// 21。F10。
         F10 = 21,
+
         /// 23。F11。
         F11 = 23,
+
         /// 24。F12。
         F12 = 24,
     }
@@ -367,6 +451,7 @@ number_enum! {
     pub enum PasteMarker {
         /// 200。貼り付けの始まり。
         Start = 200,
+
         /// 201。貼り付けの終わり。
         End = 201,
     }
@@ -394,8 +479,10 @@ pub enum Report {
     /// `CSI M Cb Cx Cy`。マウスの既定の書き方。後ろの 3 つはパラメーターではなく、値に
     /// [`MOUSE_OFFSET`] を足した 1 バイトずつ。
     Mouse,
+
     /// `CSI < Pb ; Px ; Py M`。SGR の書き方（`CSI ? 1006 h`・`CSI ? 1016 h`）で、押した・動かした。
     SgrMousePress,
+
     /// `CSI < Pb ; Px ; Py m`。SGR の書き方で、離した。
     SgrMouseRelease,
 }
