@@ -65,6 +65,8 @@ pub struct Params {
     values: Vec<u32>,
     /// `values[i]` が、前の値と `:` でつながっているか。
     sub: Vec<bool>,
+    /// `:` でつながる値があるか。
+    has_sub: bool,
 }
 
 impl Params {
@@ -96,6 +98,11 @@ impl Params {
         self.values.is_empty()
     }
 
+    /// `:` で区切ったサブパラメーターがあるか。
+    pub fn has_subparameters(&self) -> bool {
+        self.has_sub
+    }
+
     /// パラメーターを順に返す。各要素は、先頭が値で、残りがサブパラメーター。
     pub fn iter(&self) -> ParamsIter<'_> {
         ParamsIter {
@@ -113,12 +120,14 @@ impl Params {
     fn clear(&mut self) {
         self.values.clear();
         self.sub.clear();
+        self.has_sub = false;
     }
 
     fn push(&mut self, value: u32, is_sub: bool) {
         if self.values.len() < MAX_PARAMS {
             self.values.push(value);
             self.sub.push(is_sub);
+            self.has_sub |= is_sub;
         }
     }
 }

@@ -27,9 +27,9 @@ use crate::terminal::screen::{Motion, PerScreen, Screen};
 use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
 
 use crate::vt::parser::{Params, ParamsIter};
-use crate::vt::sequence::{single_intermediate, write_csi};
+use crate::vt::sequence::{plain_csi_key, write_csi};
 use terminal_specs::spec::dec::{self, EscFinal};
-use terminal_specs::spec::ecma48::{self, CsiKey};
+use terminal_specs::spec::ecma48;
 use terminal_specs::spec::{contour, kitty, xterm};
 
 /// モードの命令 1 つ。
@@ -65,8 +65,7 @@ pub enum Keypad {
     Numeric,
 }
 
-/// 並べたモード。`for` で [`Mode`] を 1 つずつ読む（確保しない）。各パラメーターの最初の値を番号にし、
-/// サブパラメーターは使わない。
+/// 並べたモード。`for` で [`Mode`] を 1 つずつ読む（確保しない）。各パラメーターを番号にする。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModeList<'a> {
     kind: Kind,
@@ -123,7 +122,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    let key = plain_csi_key(params, intermediates, marker, action)?;
     let modes = |kind| ModeList { kind, params };
     let selection = || {
         if params.is_empty() {
@@ -797,7 +796,7 @@ mod tests {
     fn mode_commands() {
         use PrivateMode as P;
         assert_eq!(
-            read(b"\x1b[?1;25:1;9999h\x1b[4;20;25l\x1b[?s\x1b[?1000;1049r\x1b=\x1b>"),
+            read(b"\x1b[?1;25;9999h\x1b[4;20;25l\x1b[?s\x1b[?1000;1049r\x1b=\x1b>"),
             [
                 Some((
                     Op::Set(
@@ -808,7 +807,7 @@ mod tests {
                             Mode::Private(P::Other(9999)),
                         ]
                     ),
-                    ps(&[&[1], &[25, 1], &[9999]]),
+                    ps(&[&[1], &[25], &[9999]]),
                 )),
                 Some((
                     Op::Reset(

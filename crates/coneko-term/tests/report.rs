@@ -35,7 +35,7 @@ fn same_when_split(input: &[u8], expected: &[u8]) {
 
 #[test]
 fn queries_answered() {
-    let cases: [(&[u8], &[u8]); 12] = [
+    let cases: [(&[u8], &[u8]); 11] = [
         (b"\x1b[c", b"\x1b[?1;2c"),
         (b"\x1b[0c", b"\x1b[?1;2c"),
         (b"\x1b[;c", b"\x1b[?1;2c"),
@@ -43,7 +43,6 @@ fn queries_answered() {
         (b"\x1b[>c", b"\x1b[>0;276;0c"),
         (b"\x1b[>0c", b"\x1b[>0;276;0c"),
         (b"\x1b[5n", b"\x1b[0n"),
-        (b"\x1b[6:1n", b"\x1b[1;1R"),
         (b"\x1b[?6n", b"\x1b[?1;1R"),
         (b"\x1b[$p", b"\x1b[0;0$y"),
         (b"\x1b[?4294967295$p", b"\x1b[?4294967295;0$y"),
@@ -62,6 +61,8 @@ fn queries_not_answered() {
         b"\x1b[?c",
         b"\x1b[=c",
         b"\x1b[7n",
+        // サブパラメーターの意味は決まっていない
+        b"\x1b[6:1n",
         b"\x1b[0n",
         b"\x1b[?5n",
         b"\x1b[>6n",

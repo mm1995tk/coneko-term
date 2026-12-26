@@ -51,9 +51,9 @@ fn sgr_kitty_221_222_and_sub_params_on_plain_values() {
     w(&mut t, "\x1b[1m\x1b[222m");
     assert!(pen(&t).flags.contains(AttrFlags::BOLD));
     assert!(!pen(&t).flags.contains(AttrFlags::DIM));
-    // サブパラメーターの付いた番号は、先頭の値で読む
+    // サブパラメーターを使わない番号に付いていたら、その属性は読み飛ばす
     w(&mut t, "\x1b[0m\x1b[3:5m");
-    assert!(pen(&t).flags.contains(AttrFlags::ITALIC));
+    assert!(!pen(&t).flags.contains(AttrFlags::ITALIC));
 }
 
 #[test]
@@ -113,14 +113,10 @@ fn sgr_underline_styles() {
 }
 
 #[test]
-fn sgr_underline_sub_values() {
+fn sgr_undefined_underline_styles_are_ignored() {
     let mut t = term(2, 10);
-    w(&mut t, "\x1b[4:9m");
-    assert_eq!(pen(&t).underline.style, UnderlineStyle::Single);
-    w(&mut t, "\x1b[4:0m");
-    assert_eq!(pen(&t).underline.style, UnderlineStyle::None);
-    w(&mut t, "\x1b[4:4294967295m");
-    assert_eq!(pen(&t).underline.style, UnderlineStyle::Single);
+    w(&mut t, "\x1b[4:3m\x1b[4:9m\x1b[4:4294967295m");
+    assert_eq!(pen(&t).underline.style, UnderlineStyle::Curly);
 }
 
 // ---- 色 ----
@@ -159,16 +155,17 @@ fn sgr_256_and_rgb_semicolon_form() {
     assert!(pen(&t).flags.contains(AttrFlags::BOLD));
 }
 
-/// `:` で区切った 256 色と RGB の色を、色空間の欄の有無にかかわらず読む。
+/// `:` で区切った 256 色と RGB の色を読む。RGB の色は、色空間の欄が無ければ読み飛ばす。
 #[test]
 fn sgr_256_and_rgb_colon_form() {
     let mut t = term(2, 10);
     w(&mut t, "\x1b[38:5:200m\x1b[48:5:17m");
     assert_eq!(pen(&t).fg, Color::Palette(200));
     assert_eq!(pen(&t).bg, Color::Palette(17));
+    // 色空間の欄が無い
     w(&mut t, "\x1b[38:2:1:2:3m\x1b[48:2:4:5:6m");
-    assert_eq!(pen(&t).fg, Color::Rgb(1, 2, 3));
-    assert_eq!(pen(&t).bg, Color::Rgb(4, 5, 6));
+    assert_eq!(pen(&t).fg, Color::Palette(200));
+    assert_eq!(pen(&t).bg, Color::Palette(17));
     // 色空間の欄が空
     w(&mut t, "\x1b[38:2::7:8:9m");
     assert_eq!(pen(&t).fg, Color::Rgb(7, 8, 9));

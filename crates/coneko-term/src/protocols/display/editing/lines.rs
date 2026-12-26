@@ -12,8 +12,10 @@
 use super::cursor::home_cursor;
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
-use crate::vt::sequence::{count, first_param, param, single_intermediate, write_csi};
-use terminal_specs::spec::ecma48::{self, ControlSequence, CsiKey, C0, C1};
+use crate::vt::sequence::{count, first_param, param, plain_csi_key, write_csi};
+#[cfg(test)]
+use terminal_specs::spec::ecma48::CsiKey;
+use terminal_specs::spec::ecma48::{self, ControlSequence, C0, C1};
 use terminal_specs::spec::{dec, kitty};
 
 /// 行送りの命令。
@@ -127,8 +129,8 @@ impl EditFunction {
 
 /// CSI を挿入・削除の命令にする。そうでなければ `None`。
 ///
-/// 私用の印の無いものだけを受ける。数は最初のパラメーターの最初の値で、無いか 0 なら 1。
-/// サブパラメーターの 2 つ目以降と、2 つ目以降のパラメーターは読み捨てる。
+/// 私用の印の無いものだけを受ける。数は最初のパラメーターで、無いか 0 なら 1。2 つ目以降の
+/// パラメーターは読み捨てる。
 #[inline]
 pub(crate) fn edit_from_csi<'a>(
     params: &'a Params,
@@ -136,7 +138,7 @@ pub(crate) fn edit_from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<EditCommand<'a>> {
-    let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    let key = plain_csi_key(params, intermediates, marker, action)?;
     let function = if let Some(f) = ControlSequence::from_key(key) {
         match f {
             ControlSequence::Ich => EditFunction::InsertCharacters(count(params)),
@@ -211,7 +213,7 @@ impl ScrollFunction {
 /// CSI をスクロールの命令にする。そうでなければ `None`。
 ///
 /// パラメーターが 2 つ以上の SU・SD・unscroll（`CSI 1;2 S`・`CSI 1;2 + T`）は `None`（端末は何もしない）。
-/// SL・SR は最初のパラメーターを数にし、DECSTBM は最初の 2 つのパラメーターの最初の値を上と下にして、ほかは読み捨てる。
+/// SL・SR は最初のパラメーターを数にし、DECSTBM は最初の 2 つのパラメーターを上と下にして、ほかは読み捨てる。
 #[inline]
 pub(crate) fn scroll_from_csi<'a>(
     params: &'a Params,
@@ -219,7 +221,7 @@ pub(crate) fn scroll_from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<ScrollCommand<'a>> {
-    let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    let key = plain_csi_key(params, intermediates, marker, action)?;
     let function = if let Some(f) = ecma48::ControlSequence::from_key(key) {
         match f {
             ecma48::ControlSequence::Su if params.len() <= 1 => ScrollFunction::Up(count(params)),
@@ -427,7 +429,6 @@ mod tests {
             (&[&[2], &[0]], 2, None),
             (&[&[2], &[u32::MAX]], 2, Some(u32::MAX)),
             (&[&[2], &[5], &[7]], 2, Some(5)),
-            (&[&[2, 9], &[5, 9]], 2, Some(5)),
         ];
         for &(groups, top, bottom) in cases {
             let params = Params::from_groups(groups);
@@ -450,7 +451,7 @@ mod tests {
             [
                 Some((Unscroll(1), vec![])),
                 Some((Unscroll(1), vec![vec![0]])),
-                Some((Unscroll(5), vec![vec![5, 1]])),
+                None,
                 None,
                 None,
                 None,
@@ -474,9 +475,9 @@ mod tests {
     fn scroll_counts_route_by_final_byte() {
         use ScrollFunction as S;
         assert_eq!(
-            scrolls(b"\x1b[5:7S\x1b[3T\x1b[ @\x1b[2;9 A"),
+            scrolls(b"\x1b[5S\x1b[3T\x1b[ @\x1b[2;9 A"),
             [
-                Some((S::Up(5), vec![vec![5, 7]])),
+                Some((S::Up(5), vec![vec![5]])),
                 Some((S::Down(3), vec![vec![3]])),
                 Some((S::Left(1), vec![])),
                 Some((S::Right(2), vec![vec![2], vec![9]])),

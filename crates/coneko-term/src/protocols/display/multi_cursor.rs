@@ -91,7 +91,7 @@ impl<'a> Command<'a> {
 
 /// CSI を追加のカーソルの命令にする。そうでなければ `None`。
 ///
-/// 最初の値（サブパラメーターの先頭）が定義に無いとき・30・40 の色が読めないときも `None`（端末は何もしない）。
+/// 最初のパラメーターが定義に無いとき・サブパラメーターがあるとき・30・40 の色が読めないときも `None`（端末は何もしない）。
 #[inline]
 pub(crate) fn from_csi<'a>(
     params: &'a Params,
@@ -115,7 +115,10 @@ pub(crate) fn from_csi<'a>(
             colour: params.get(1).and_then(Colour::from_field)?.into(),
         })
     };
-    let function = match Capability::try_from(first[0]).ok()? {
+    let &[command] = first else {
+        return None;
+    };
+    let function = match Capability::try_from(command).ok()? {
         Capability::Remove => Function::Place(None),
         Capability::Block => Function::Place(Some(ExtraCursorShape::Block)),
         Capability::Beam => Function::Place(Some(ExtraCursorShape::Bar)),
@@ -322,11 +325,7 @@ mod tests {
                         &[7, 1]
                     ]),
                 )),
-                Some((
-                    F::Place(Some(ExtraCursorShape::Follow)),
-                    vec![],
-                    ps(&[&[29, 5]])
-                )),
+                None,
             ]
         );
         assert_eq!(

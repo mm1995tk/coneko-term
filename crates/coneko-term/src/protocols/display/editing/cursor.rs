@@ -10,7 +10,7 @@
 use super::{Modes, Output};
 use crate::terminal::screen::{self, CursorShape, Screen};
 use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, single_intermediate, write_csi};
+use crate::vt::sequence::{first_param, plain_csi_key, write_csi};
 use terminal_specs::spec::dec::{self, EscFinal};
 use terminal_specs::spec::ecma48::{ControlSequence, CsiKey, C0};
 use terminal_specs::spec::xterm;
@@ -132,11 +132,11 @@ pub(crate) fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command<'
 
 /// CSI をカーソルの移動と位置指定・形・保存と復元にする。そうでなければ `None`。
 ///
-/// 移動と位置指定は、私用の印も中間バイトも無いものだけを受ける。数と位置は、そのパラメーターの最初の値で、
-/// 無いか 0 なら 1。サブパラメーターの 2 つ目以降と、使わないパラメーターは読み捨てる。
+/// 移動と位置指定は、私用の印も中間バイトも無いものだけを受ける。数と位置は、無いか 0 なら 1。
+/// 使わないパラメーターは読み捨てる。
 ///
-/// 形（DECSCUSR）は、中間バイトが SP 1 つで私用の印が無いものを受ける。値は最初のパラメーターの最初の値で、
-/// 無ければ 0。保存と復元（SCOSC・SCORC）は、パラメーターが 1 つも無いものだけを受ける（`CSI 1 s` は `None`）。
+/// 形（DECSCUSR）は、中間バイトが SP 1 つで私用の印が無いものを受ける。値は最初のパラメーターで、無ければ 0。
+/// 保存と復元（SCOSC・SCORC）は、パラメーターが 1 つも無いものだけを受ける（`CSI 1 s` は `None`）。
 #[inline]
 pub(crate) fn from_csi<'a>(
     params: &'a Params,
@@ -144,7 +144,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    let key = plain_csi_key(params, intermediates, marker, action)?;
     let Some(function) = ControlSequence::from_key(key) else {
         return other_csi(params, key);
     };
@@ -443,8 +443,7 @@ mod tests {
             (b"\x1b[Z", BackwardTab(1), b'Z'),
             (b"\x1b[0Z", BackwardTab(1), b'Z'),
             (b"\x1b[3Z", BackwardTab(3), b'Z'),
-            // サブパラメーターは先頭だけ、余分なパラメーターは読み捨て
-            (b"\x1b[2:5A", Up(2), b'A'),
+            // 余分なパラメーターは読み捨て
             (b"\x1b[1;2A", Up(1), b'A'),
             (b"\x1b[;9A", Up(1), b'A'),
             (b"\x1b[3;4;5G", Column(3), b'G'),
@@ -465,7 +464,6 @@ mod tests {
             (b"\x1b[3H", at(3, 1), b'H'),
             (b"\x1b[3;H", at(3, 1), b'H'),
             (b"\x1b[3;7;1H", at(3, 7), b'H'),
-            (b"\x1b[3:9;7:1H", at(3, 7), b'H'),
             (
                 b"\x1b[4294967295;99999999999H",
                 at(4294967295, 4294967295),
@@ -578,7 +576,6 @@ mod tests {
             check(&[&[n]], None);
         }
         check(&[&[2], &[9]], named(Block, false));
-        check(&[&[3, 1]], named(Underline, true));
         check(&[&[0], &[2]], Some(StyleChoice::Default));
     }
 

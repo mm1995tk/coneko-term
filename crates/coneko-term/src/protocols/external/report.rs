@@ -15,12 +15,14 @@ pub use terminal_specs::spec::ecma48::DeviceStatus;
 use crate::terminal::screen::Screen;
 
 use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, single_intermediate};
+use crate::vt::sequence::{first_param, plain_csi_key};
 use terminal_specs::spec::dec::{
     self, ExtendedCursorPositionReport, PrimaryDeviceAttributes, PrivateDeviceStatus,
     SecondaryDeviceAttributes,
 };
-use terminal_specs::spec::ecma48::{self, CsiKey, CursorPositionReport};
+#[cfg(test)]
+use terminal_specs::spec::ecma48::CsiKey;
+use terminal_specs::spec::ecma48::{self, CursorPositionReport};
 use terminal_specs::WriteSequence;
 
 /// 問い合わせ 1 つ。
@@ -81,7 +83,7 @@ impl Query {
 
 /// CSI を問い合わせにする。問い合わせでなければ `None`。
 ///
-/// 値は最初のパラメーター（サブパラメーターの先頭、無ければ 0）で決める。DA・Secondary DA は 0、
+/// 値は最初のパラメーター（無ければ 0）で決める。DA・Secondary DA は 0、
 /// DSR は 5 か 6、`CSI ? n` は 6 のときだけ。DECRQM は番号によらない。中間バイトが 2 つ以上なら `None`。
 #[inline]
 pub(crate) fn from_csi<'a>(
@@ -90,7 +92,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    let key = plain_csi_key(params, intermediates, marker, action)?;
     // パラメーターは、キーが問い合わせに当たったときだけ読む（SGR などの多い CSI で読まないため）
     let first = || first_param(params);
     let query = if let Some(function) = ecma48::ControlSequence::from_key(key) {
@@ -280,7 +282,7 @@ mod tests {
             [
                 report(Query::DeviceStatus, vec![vec![5]]),
                 report(Query::CursorPosition(PositionForm::Cpr), vec![vec![6]]),
-                report(Query::CursorPosition(PositionForm::Cpr), vec![vec![6, 1]]),
+                None,
                 report(Query::CursorPosition(PositionForm::Decxcpr), vec![vec![6]]),
             ]
         );

@@ -12,8 +12,8 @@ use crate::terminal::last_char::LastChar;
 use crate::terminal::screen::Screen;
 use crate::terminal::shell_input::ShellInput;
 use crate::vt::parser::Params;
-use crate::vt::sequence::count;
-use terminal_specs::spec::ecma48::{ControlSequence, CsiKey};
+use crate::vt::sequence::{count, plain_csi_key};
+use terminal_specs::spec::ecma48::ControlSequence;
 
 /// REP（REPEAT、`CSI Pn b`、ECMA-48 8.3.103）。直前の字を、数だけ繰り返す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +28,8 @@ pub struct Command<'a> {
 
 /// CSI を繰り返しの命令にする。REP でなければ `None`。
 ///
-/// 私用の印も中間バイトも無いものだけを受ける。回数は最初のパラメーターの最初の値で、無いか 0 なら 1。
-/// サブパラメーターの 2 つ目以降と、2 つ目以降のパラメーターは読み捨てる。
+/// 私用の印も中間バイトも無いものだけを受ける。回数は最初のパラメーターで、無いか 0 なら 1。2 つ目以降の
+/// パラメーターは読み捨てる。
 #[inline]
 pub(crate) fn from_csi<'a>(
     params: &'a Params,
@@ -37,10 +37,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    if marker.is_some() || !intermediates.is_empty() {
-        return None;
-    }
-    match ControlSequence::from_key(CsiKey::new(None, None, action))? {
+    match ControlSequence::from_key(plain_csi_key(params, intermediates, marker, action)?)? {
         ControlSequence::Rep => Some(Command {
             count: count(params),
             params,

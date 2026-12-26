@@ -5,8 +5,8 @@
 
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, write_csi};
-use terminal_specs::spec::ecma48::{self, ControlSequence, CsiKey, C1};
+use crate::vt::sequence::{first_param, plain_csi_key, write_csi};
+use terminal_specs::spec::ecma48::{self, ControlSequence, C1};
 use terminal_specs::WriteSequence;
 
 /// タブ位置の命令。
@@ -64,8 +64,8 @@ pub(crate) fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command<'
 
 /// CSI をタブ位置の命令にする。TBC でなければ `None`。
 ///
-/// 私用の印も中間バイトも無いものだけを受ける。値は最初のパラメーターの最初の値で、パラメーターが無ければ 0。
-/// 2 つ目以降のパラメーターとサブパラメーターは使わない。
+/// 私用の印も中間バイトも無いものだけを受ける。値は最初のパラメーターで、無ければ 0。2 つ目以降のパラメーターは
+/// 使わない。
 #[inline]
 pub(crate) fn from_csi<'a>(
     params: &'a Params,
@@ -73,10 +73,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    if marker.is_some() || !intermediates.is_empty() {
-        return None;
-    }
-    match ControlSequence::from_key(CsiKey::new(None, None, action))? {
+    match ControlSequence::from_key(plain_csi_key(params, intermediates, marker, action)?)? {
         ControlSequence::Tbc => Some(Command::Clear(Clear {
             scope: Scope::from_number(first_param(params)),
             params,
@@ -136,7 +133,6 @@ mod tests {
             check(&[&[n]], Other(n));
         }
         check(&[&[3], &[1]], All);
-        check(&[&[0, 3]], AtCursor);
         check(&[&[0], &[3]], AtCursor);
     }
 

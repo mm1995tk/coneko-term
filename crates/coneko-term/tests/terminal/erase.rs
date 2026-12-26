@@ -180,14 +180,12 @@ fn protection_belongs_to_the_pen_but_not_to_sgr() {
     assert!(protects("\x1b[1\"q\x1b[3\"q"));
 }
 
-/// 値は最初のパラメーターの最初の値で決まる（2 つ目以降のパラメーターとサブパラメーターは使わない）。
+/// 値は最初のパラメーターで決まる（2 つ目以降のパラメーターは使わない）。
 #[test]
 fn erase_uses_only_the_first_value() {
-    for seq in ["\x1b[2;5J", "\x1b[2:1J"] {
-        let mut t = filled();
-        w(&mut t, seq);
-        assert_eq!(lines(&t), vec!["", "", ""], "{seq:?}");
-    }
+    let mut t = filled();
+    w(&mut t, "\x1b[2;5J");
+    assert_eq!(lines(&t), vec!["", "", ""]);
     let mut t = filled();
     w(&mut t, "\x1b[;1K");
     assert_eq!(text(&t, 1), "BB");

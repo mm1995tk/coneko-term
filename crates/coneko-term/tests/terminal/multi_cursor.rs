@@ -317,10 +317,9 @@ fn multi_cursor_edge_inputs() {
     assert_eq!(t.screen().extra_cursors.len(), 24);
     w(&mut t, "\x1b[>0;4 q");
     assert_eq!(t.screen().extra_cursors.len(), 0);
-    // サブパラメーターの付いた最初の値は、先頭の値で読む
+    // 最初のパラメーターにサブパラメーターは付かない
     w(&mut t, "\x1b[>29:5;2:2:2 q");
-    let got: Vec<_> = t.screen().extra_cursors.iter().collect();
-    assert_eq!(got, vec![(1, 1, ExtraCursorShape::Follow)]);
+    assert_eq!(t.screen().extra_cursors.len(), 0);
 }
 
 #[test]
@@ -349,10 +348,7 @@ fn multi_cursor_colours_and_queries() {
         &mut t,
         "\x1b[>2;2:3:4 q\x1b[>29;2:1:1 q\x1b[>100 q\x1b[>100:1 q",
     );
-    assert_eq!(
-        out(&mut t),
-        "\x1b[>100;29:2:1:1;2:2:3:4 q\x1b[>100;29:2:1:1;2:2:3:4 q"
-    );
+    assert_eq!(out(&mut t), "\x1b[>100;29:2:1:1;2:2:3:4 q");
     // 印が無いもの・中間バイトが 2 つのものは別の命令
     w(&mut t, "\x1b[>1;2:1:1!  q\x1b[>  q");
     assert_eq!(out(&mut t), "");

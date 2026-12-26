@@ -293,12 +293,12 @@ fn unknown_modes_are_ignored() {
 }
 
 #[test]
-fn several_modes_in_one_and_sub_params() {
+fn several_modes_in_one() {
     let mut t = term(3, 10);
     w(&mut t, "\x1b[?25l\x1b[?1;25;9999;4294967295h");
     assert!(t.modes().application_cursor_keys);
     assert!(t.screen().cursor_visible);
-    w(&mut t, "\x1b[?25:1l");
+    w(&mut t, "\x1b[?25l");
     assert!(!t.screen().cursor_visible);
     w(&mut t, "\x1b[4;20h");
     assert!(t.screen().insert_mode);
@@ -496,7 +496,7 @@ fn xtsave_without_numbers_and_restore_order() {
 #[test]
 fn xtsave_skips_screen_modes_and_unknown_numbers() {
     let mut t = term(3, 10);
-    w(&mut t, "\x1b[?1049;1048;47;1047;9999;7;12:1s");
+    w(&mut t, "\x1b[?1049;1048;47;1047;9999;7;12s");
     w(&mut t, "\x1b[?1049h\x1b[?7l\x1b[?12h");
     w(&mut t, "\x1b[?1049;9999;7;12r");
     assert!(t.screen().is_alt_screen());

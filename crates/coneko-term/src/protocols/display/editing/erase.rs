@@ -9,9 +9,11 @@
 
 use crate::terminal::screen::{AttrFlags, Erase, Released, Screen};
 use crate::vt::parser::Params;
-use crate::vt::sequence::{count, first_param, single_intermediate, write_csi};
+use crate::vt::sequence::{count, first_param, plain_csi_key, write_csi};
 use terminal_specs::spec::dec::{self, CharacterProtection};
-use terminal_specs::spec::ecma48::{self, ControlSequence, CsiKey};
+#[cfg(test)]
+use terminal_specs::spec::ecma48::CsiKey;
+use terminal_specs::spec::ecma48::{self, ControlSequence};
 use terminal_specs::spec::{kitty, xterm};
 
 /// 消去の命令（と DECSCA）1 つ。
@@ -120,7 +122,7 @@ impl InLine {
 
 /// CSI を消去の命令（と DECSCA）にする。そうでなければ `None`。DECSCA の値が定義に無いときも `None`（端末は何もしない）。
 ///
-/// 値は最初のパラメーターの最初の値で、パラメーターが無ければ 0（ECH の数は、無いか 0 なら 1）。2 つ目以降のパラメーターとサブパラメーターは使わない。
+/// 値は最初のパラメーターで、無ければ 0（ECH の数は、無いか 0 なら 1）。2 つ目以降のパラメーターは使わない。
 #[inline]
 pub(crate) fn from_csi<'a>(
     params: &'a Params,
@@ -128,7 +130,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    let key = plain_csi_key(params, intermediates, marker, action)?;
     let n = || first_param(params);
     let function = if let Some(f) = ControlSequence::from_key(key) {
         match f {
@@ -280,16 +282,15 @@ mod tests {
         );
     }
 
-    /// 消去範囲には最初の値だけを使い、パーサーが読んだ空欄やサブパラメーターも命令に残す。
+    /// 消去範囲には最初の値だけを使い、パーサーが読んだ空欄も命令に残す。
     #[test]
     fn erase_uses_first_value_and_keeps_params() {
         let page = Function::InPage;
         assert_eq!(
-            read(b"\x1b[;J\x1b[2;5J\x1b[2:1J\x1b[99999999999J\x1b[;2K"),
+            read(b"\x1b[;J\x1b[2;5J\x1b[99999999999J\x1b[;2K"),
             [
                 Some((page(InPage::ToEnd), vec![vec![0], vec![0]])),
                 Some((page(InPage::All), vec![vec![2], vec![5]])),
-                Some((page(InPage::All), vec![vec![2, 1]])),
                 Some((page(InPage::Other(u32::MAX)), vec![vec![u32::MAX]])),
                 Some((Function::InLine(InLine::ToEnd), vec![vec![0], vec![2]])),
             ]

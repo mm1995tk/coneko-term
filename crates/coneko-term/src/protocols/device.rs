@@ -9,9 +9,9 @@ use crate::terminal::charsets::Charsets;
 use crate::terminal::modes::Modes;
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
-use crate::vt::sequence::single_intermediate;
+use crate::vt::sequence::plain_csi_key;
 use terminal_specs::spec::dec;
-use terminal_specs::spec::ecma48::{CsiKey, IndependentControl, C0};
+use terminal_specs::spec::ecma48::{IndependentControl, C0};
 use terminal_specs::WriteSequence;
 
 /// 端末そのものへの命令。
@@ -57,7 +57,7 @@ pub(crate) fn from_csi<'a>(
     marker: Option<u8>,
     action: u8,
 ) -> Option<Command<'a>> {
-    let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    let key = plain_csi_key(params, intermediates, marker, action)?;
     match dec::ControlSequence::from_key(key)? {
         dec::ControlSequence::Decstr => Some(Command::SoftReset { params }),
         _ => None,
