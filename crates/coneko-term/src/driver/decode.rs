@@ -1572,7 +1572,7 @@ mod tests {
                     }
                     Command::ProgramStatus(c) => {
                         self.sequences += 1;
-                        self.items += usize::from(c.report().is_some());
+                        self.items += usize::from(c.request().is_some());
                     }
                     // ドラッグとドロップ・ファイルの転送も、中身を最後まで読む
                     Command::DragAndDrop(c) => {

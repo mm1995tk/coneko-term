@@ -100,6 +100,173 @@ name_enum! {
     "待っている理由"
 }
 
+/// プログラムが端末に送るもの。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Request<'a, T> {
+    /// 問い合わせ（`OSC 7501 ; ? ST`）。
+    Query,
+
+    /// 報告。
+    Report(Report<'a, T>),
+}
+
+/// 報告 1 つ。`T` は、base64 を戻した字の型。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Report<'a, T> {
+    /// 記録の id。`None` は、[`State::Clear`] ではすべての記録、ほかの状態では根の記録を指す。
+    pub id: Option<&'a str>,
+
+    /// 状態。
+    pub state: State,
+
+    /// 待っている理由。[`State::Blocked`] のときだけ。
+    pub kind: Option<Kind>,
+
+    /// 進み具合（0〜[`MAX_PROGRESS`]）。[`State::Working`] と [`State::Blocked`] のときだけ。
+    pub progress: Option<u8>,
+
+    /// プログラムの識別子。
+    pub app: Option<&'a str>,
+
+    /// 短い名前。
+    pub title: Option<T>,
+
+    /// 1 行の説明。
+    pub message: Option<T>,
+}
+
+impl<'a, T: AsRef<str>> Request<'a, T> {
+    /// OSC の本文（`7501;` の後から終わりの前まで）を読む。仕様が捨てると決めている報告は `None`。
+    ///
+    /// 仕様の形でない項目（`=` が無い・キーが英小文字でない・値に使えない字がある）と、知らないキーは読み飛ばす。
+    /// 同じキーは最後のものを使う。次の報告は、全体を捨てる。
+    ///
+    /// - 列全体が [`MAX_SEQUENCE_BYTES`] を超える。
+    /// - 使わないもの（同じキーが後にもう 1 つあるもの）も含めて、上限を超える項目か、読めない `title`・`msg`
+    ///   （base64 の UTF-8 でない・制御文字を含む）がある。
+    /// - 使う `id` が仕様の形でない。根の記録として扱うと、根の記録を書き換えてしまう。
+    /// - `state` が無いか、知らない値。
+    ///
+    /// `read_integer` は 10 進の整数を読み、`decode` は base64（詰め物は省いてよい）の UTF-8 を戻す。どちらも、
+    /// 読めなければ `None` を返す。`decode` には、base64 のままの長さを確かめた値だけを渡す。
+    pub fn read(
+        body: &'a [u8],
+        terminator: OscTerminator,
+        read_integer: impl Fn(&str) -> Option<u32>,
+        decode: impl Fn(&str) -> Option<T>,
+    ) -> Option<Self> {
+        if SEQUENCE_START.len() + body.len() + terminator.bytes().len() > MAX_SEQUENCE_BYTES {
+            return None;
+        }
+        if body == [QUERY] {
+            return Some(Self::Query);
+        }
+        let text = |value: &str, max_encoded: usize, max_decoded: usize| {
+            let text = (value.len() <= max_encoded).then(|| decode(value))??;
+            let decoded = text.as_ref();
+            (decoded.len() <= max_decoded && !decoded.chars().any(char::is_control)).then_some(text)
+        };
+        let mut state = None;
+        let mut id = None;
+        let mut kind = None;
+        let mut progress = None;
+        let mut app = None;
+        let mut title = None;
+        let mut message = None;
+        for item in body.split(|&byte| byte == KEY_SEPARATOR) {
+            let mut parts = item.splitn(2, |&byte| byte == KEY_VALUE_SEPARATOR);
+            let (Some(key), Some(value)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            let (key, value) = (key.trim_ascii(), value.trim_ascii());
+            if key.is_empty() || !key.iter().all(u8::is_ascii_lowercase) {
+                continue;
+            }
+            let value = value
+                .iter()
+                .copied()
+                .all(is_value_byte)
+                .then(|| core::str::from_utf8(value).ok())
+                .flatten();
+            let Some(value) = value else {
+                if key == Key::Id.name().as_bytes() {
+                    id = Some(Err(()));
+                }
+                continue;
+            };
+            if key.len() > MAX_KEY_BYTES {
+                return None;
+            }
+            match Key::try_from(key) {
+                Ok(Key::State) => state = State::try_from(value.as_bytes()).ok(),
+                Ok(Key::Id) => {
+                    if !id_fits(value) {
+                        return None;
+                    }
+                    id = Some(is_id(value).then_some(value).ok_or(()));
+                }
+                Ok(Key::Kind) => kind = Kind::try_from(value.as_bytes()).ok(),
+                Ok(Key::Progress) => {
+                    progress = read_integer(value)
+                        .filter(|&progress| progress <= MAX_PROGRESS)
+                        .and_then(|progress| u8::try_from(progress).ok());
+                }
+                Ok(Key::App) => {
+                    if value.len() > MAX_APP_BYTES {
+                        return None;
+                    }
+                    app = is_segment(value).then_some(value);
+                }
+                Ok(Key::Title) => {
+                    title = Some(text(
+                        value,
+                        MAX_TITLE_ENCODED_BYTES,
+                        MAX_TITLE_DECODED_BYTES,
+                    )?);
+                }
+                Ok(Key::Message) => {
+                    message = Some(text(
+                        value,
+                        MAX_MESSAGE_ENCODED_BYTES,
+                        MAX_MESSAGE_DECODED_BYTES,
+                    )?);
+                }
+                Err(_) => {}
+            }
+        }
+        let state = state?;
+        let blocked = state == State::Blocked;
+        let running = blocked || state == State::Working;
+        Some(Self::Report(Report {
+            id: id.transpose().ok()?,
+            state,
+            kind: kind.filter(|_| blocked),
+            progress: progress.filter(|_| running),
+            app,
+            title,
+            message,
+        }))
+    }
+}
+
+/// OSC 7501 の、本文の前にある部分。
+const SEQUENCE_START: &[u8] = b"\x1b]7501;";
+
+fn id_fits(id: &str) -> bool {
+    let segments = || id.split(char::from(ID_SEGMENT_SEPARATOR));
+    id.len() <= MAX_ID_BYTES
+        && segments().count() <= MAX_ID_DEPTH
+        && segments().all(|segment| segment.len() <= MAX_ID_SEGMENT_BYTES)
+}
+
+fn is_id(id: &str) -> bool {
+    id.split(char::from(ID_SEGMENT_SEPARATOR)).all(is_segment)
+}
+
+fn is_segment(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(is_segment_byte)
+}
+
 /// 問い合わせへの返答（`OSC 7501 ; ? : states=… : kinds=… ST`）。`states` と `kinds` は省いてよい。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QueryReply<'a> {
@@ -215,6 +382,162 @@ mod tests {
             &["authentication", "approval", "prompt"],
             |b| Kind::try_from(b).map(Kind::name),
         );
+    }
+
+    /// base64 の代わりに、テストで使う値だけを戻す。
+    fn decode(value: &str) -> Option<&'static str> {
+        match value {
+            "dA" => Some("t"),
+            "bQ" => Some("m"),
+            "Cg" => Some("\n"),
+            _ => None,
+        }
+    }
+
+    fn read(body: &str) -> Option<Request<'_, &'static str>> {
+        Request::read(
+            body.as_bytes(),
+            OscTerminator::Bel,
+            |n| n.parse().ok(),
+            decode,
+        )
+    }
+
+    fn report(state: State) -> Report<'static, &'static str> {
+        Report {
+            id: None,
+            state,
+            kind: None,
+            progress: None,
+            app: None,
+            title: None,
+            message: None,
+        }
+    }
+
+    #[test]
+    fn requests_are_read() {
+        let idle = report(State::Idle);
+        let done = report(State::Done);
+        for (body, expected) in [
+            ("?", Request::Query),
+            ("state=idle", Request::Report(idle)),
+            (
+                "id=a/b:state=blocked:kind=auth:progress=100:app=x.y:title=dA:msg=bQ",
+                Request::Report(Report {
+                    id: Some("a/b"),
+                    state: State::Blocked,
+                    kind: Some(Kind::Auth),
+                    progress: Some(100),
+                    app: Some("x.y"),
+                    title: Some("t"),
+                    message: Some("m"),
+                }),
+            ),
+            // kind は blocked のときだけ、progress は working・blocked のときだけ使う
+            (
+                "state=working:kind=auth:progress=5",
+                Request::Report(Report {
+                    progress: Some(5),
+                    ..report(State::Working)
+                }),
+            ),
+            ("state=done:kind=auth:progress=5", Request::Report(done)),
+            // 使えない kind・progress・app は無いものとして扱う
+            (
+                "state=blocked:kind=nope:progress=101:app=a,b",
+                Request::Report(report(State::Blocked)),
+            ),
+            // 仕様の形でない項目と知らないキーは読み飛ばす。同じキーは最後が勝ち、前後の空白は除く
+            (
+                "state=done: state = idle :x:Kind=auth:=1",
+                Request::Report(idle),
+            ),
+            (
+                "state=idle:title=!:abcdefghijklmnop=1",
+                Request::Report(idle),
+            ),
+            ("state=idle:abcdefghijklmnopq=!", Request::Report(idle)),
+            // 使うのは最後の id だけ
+            (
+                "id=a!b:id=a//b:id=c:state=clear",
+                Request::Report(Report {
+                    id: Some("c"),
+                    ..report(State::Clear)
+                }),
+            ),
+        ] {
+            assert_eq!(read(body), Some(expected), "{body}");
+        }
+        // UTF-8 でないバイトがあっても、読み飛ばすのはその項目だけ
+        assert_eq!(
+            Request::read(b"state=idle:x=\xff", OscTerminator::Bel, |_| None, decode),
+            Some(Request::Report(idle))
+        );
+    }
+
+    #[test]
+    fn reports_outside_the_rules_are_discarded() {
+        for body in [
+            "",
+            "??",
+            " ? ",
+            "id=a",
+            "state=nope",
+            "state=Idle",
+            "state=idle:state=nope",
+            "state=idle:id=",
+            "state=idle:id=a//b",
+            "state=idle:id=/a",
+            "state=idle:id=a/",
+            "id=c:id=a!b:state=idle",
+            "state=idle:title=zz",
+            "state=idle:msg=Cg",
+            "state=clear:msg=Cg",
+            "state=idle:abcdefghijklmnopq=1",
+            // 使わない方の値も確かめる
+            "state=idle:title=Cg:title=dA",
+            "state=idle:app=abcdefghijklmnopqrstuvwxyzabcdefg:app=a",
+            "state=idle:id=a/b/c/d/e/f/g/h/i:id=a",
+        ] {
+            assert_eq!(read(body), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn limits() {
+        use std::{format, string::String};
+        let accepted = |body: String, decoded_len: usize| {
+            Request::read(
+                body.as_bytes(),
+                OscTerminator::Bel,
+                |_| None,
+                |_| Some("a".repeat(decoded_len)),
+            )
+            .is_some()
+        };
+        for (key, encoded, decoded) in [("title", 256, 192), ("msg", 2732, 2048)] {
+            let body = |n: usize| format!("state=done:{key}={}", "a".repeat(n));
+            assert!(accepted(body(encoded), decoded), "{key}");
+            assert!(!accepted(body(encoded + 1), decoded), "{key}");
+            assert!(!accepted(body(encoded), decoded + 1), "{key}");
+        }
+        // id は 128 バイト・部分 32 バイト・深さ 8 まで
+        let long = "a".repeat(32);
+        let id = |id: String| accepted(format!("state=done:id={id}"), 0);
+        assert!(id(format!("{long}/{long}/{long}/{}", "a".repeat(29))));
+        assert!(!id(format!("{long}/{long}/{long}/{}", "a".repeat(30))));
+        assert!(!id(format!("{long}a")));
+        assert!(id("a/b/c/d/e/f/g/h".into()));
+        // 列全体は、始まり（`ESC ] 7501 ;`）と終わりを含めて 4096 バイトまで
+        for (terminator, framing) in [(OscTerminator::Bel, 8), (OscTerminator::St, 9)] {
+            let accepted = |len: usize| {
+                let body = format!("state=done:{}", "x".repeat(len - 11));
+                Request::read(body.as_bytes(), terminator, |_| None, decode).is_some()
+            };
+            assert!(accepted(4096 - framing));
+            assert!(!accepted(4096 - framing + 1));
+        }
     }
 
     #[test]

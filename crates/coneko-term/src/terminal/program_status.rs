@@ -87,12 +87,12 @@ impl ProgramKind {
         self.value().name()
     }
 
-    pub(crate) fn parse(s: &str) -> Option<ProgramKind> {
-        Some(match rex::Kind::try_from(s.as_bytes()).ok()? {
+    pub(crate) fn from_value(kind: rex::Kind) -> ProgramKind {
+        match kind {
             rex::Kind::Permission => ProgramKind::Permission,
             rex::Kind::Question => ProgramKind::Question,
             rex::Kind::Auth => ProgramKind::Auth,
-        })
+        }
     }
 }
 
