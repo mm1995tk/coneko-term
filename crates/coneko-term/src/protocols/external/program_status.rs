@@ -1,10 +1,10 @@
-//! プログラムの状態の報告（Program Status Protocol、OSC 7501、改訂 0.4）: 報告の読み取りと問い合わせへの返答の
-//! 書き出し、記録とイベント。プログラムが「いま何をしているか」（idle・working・done・blocked・error）を端末へ伝える。
+//! プログラムの状態の報告（Program Status Protocol、OSC 7501、改訂 0.4）: 報告の読み取りと問い合わせへの返答、
+//! 記録とイベント。プログラムが「いま何をしているか」（idle・working・done・blocked・error）を端末へ伝える。
 //!
 //! キー・値・区切り・上限の定義は `terminal-specs` の `rex` のものを使う。
 //!
-//! 1 つの報告を読んで、上限と文法を確かめた値にすること（[`Command::report`]）と、返答のバイト列を書くこと
-//! （[`write_query_reply`]）に加えて、記録（id ごとに 1 つ）を持ち、記録が変わったら [`ProgramStatusChange`] を
+//! 1 つの報告を読んで、上限と文法を確かめた値にすること（[`Command::report`]）と、問い合わせに
+//! 答えること（[`QueryReply`]）に加えて、記録（id ごとに 1 つ）を持ち、記録が変わったら [`ProgramStatusChange`] を
 //! 返すところまで受け持つ。変化をイベント（[`crate::Event::ProgramStatus`]）にすることと、返答を出口に入れる
 //! ことは入出力の係（`crate::driver`）がする。何をどう見せるか（タブの印、通知など）は呼ぶ側が決める。
 //!
@@ -20,10 +20,10 @@
 //!   か、キーを押したとき（[`Terminal::program_status_key_pressed`](crate::Terminal::program_status_key_pressed)）に消える。
 
 use terminal_specs::spec::rex::{
-    self, is_segment_byte, is_value_byte, Key, ReplyKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
-    LIST_SEPARATOR, MAX_APP_BYTES, MAX_ID_BYTES, MAX_ID_DEPTH, MAX_ID_SEGMENT_BYTES, MAX_KEY_BYTES,
-    MAX_MESSAGE_DECODED_BYTES, MAX_MESSAGE_ENCODED_BYTES, MAX_PROGRESS, MAX_SEQUENCE_BYTES,
-    MAX_TITLE_DECODED_BYTES, MAX_TITLE_ENCODED_BYTES, QUERY,
+    self, is_segment_byte, is_value_byte, Key, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_APP_BYTES,
+    MAX_ID_BYTES, MAX_ID_DEPTH, MAX_ID_SEGMENT_BYTES, MAX_KEY_BYTES, MAX_MESSAGE_DECODED_BYTES,
+    MAX_MESSAGE_ENCODED_BYTES, MAX_PROGRESS, MAX_SEQUENCE_BYTES, MAX_TITLE_DECODED_BYTES,
+    MAX_TITLE_ENCODED_BYTES, QUERY,
 };
 
 pub(crate) use crate::terminal::program_status::{
@@ -294,36 +294,6 @@ fn text(value: &str, max_encoded: usize, max_decoded: usize) -> Option<String> {
     Some(s)
 }
 
-/// 問い合わせへの返答（`ESC ] 7501 ; ? : states=… : kinds=… 終わり`）を `out` の後ろに書く。
-fn write_query_reply<O: Extend<u8>>(out: &mut O, terminator: Terminator) {
-    osc::write_start(out);
-    out.extend(Command::NUMBER.to_string().bytes());
-    out.extend(*b";");
-    out.extend([QUERY]);
-    let list = |out: &mut O, key: ReplyKey, names: &mut dyn Iterator<Item = &str>| {
-        out.extend([KEY_SEPARATOR]);
-        out.extend(key.name().bytes());
-        out.extend([KEY_VALUE_SEPARATOR]);
-        for (i, name) in names.enumerate() {
-            if i > 0 {
-                out.extend([LIST_SEPARATOR]);
-            }
-            out.extend(name.bytes());
-        }
-    };
-    list(
-        out,
-        ReplyKey::States,
-        &mut ProgramState::ALL.iter().map(|s| s.name()),
-    );
-    list(
-        out,
-        ReplyKey::Kinds,
-        &mut ProgramKind::ALL.iter().map(|k| k.name()),
-    );
-    out.extend(terminator.bytes().iter().copied());
-}
-
 /// OSC の中身をプログラムの状態の命令にする。Ps（最初の `;` の前）がちょうど 7501 でなければ `None`
 /// （`07501` のような先頭が `0` の 2 桁以上のものも `None`）。中身が読めない形でも `Some` を返す
 /// （読めないことは [`Command::report`] が表す）。
@@ -356,7 +326,12 @@ pub(crate) struct QueryReply {
 
 impl WriteSequence for QueryReply {
     fn write(&self, out: &mut impl Extend<u8>) {
-        write_query_reply(out, self.terminator);
+        rex::QueryReply {
+            states: Some(&ProgramState::ALL.map(ProgramState::value)),
+            kinds: Some(&ProgramKind::ALL.map(ProgramKind::value)),
+            terminator: self.terminator,
+        }
+        .write(out);
     }
 }
 
@@ -596,22 +571,6 @@ mod tests {
         let fits = 4096 - 4 - pad(0).len();
         assert!(report(pad(fits).as_bytes()).is_some());
         assert_eq!(report(pad(fits + 1).as_bytes()), None);
-    }
-
-    #[test]
-    fn query_reply_bytes() {
-        let mut out = Vec::new();
-        write_query_reply(&mut out, Terminator::Bel);
-        assert_eq!(
-            out,
-            b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x07"
-        );
-        out.clear();
-        write_query_reply(&mut out, Terminator::St);
-        assert_eq!(
-            out,
-            b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\"
-        );
     }
 
     /// プログラムの状態の OSC が型付きの命令になり、先頭にゼロのある番号は未解釈のまま届く。

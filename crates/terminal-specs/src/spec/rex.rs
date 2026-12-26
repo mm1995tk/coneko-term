@@ -10,6 +10,9 @@
 //! 上限は仕様が決めたもので、上限を超えた報告は全体を捨てる。端末はこれより低い上限を選んでよいが、
 //! 記録の数は [`MIN_RECORDS`] 以上を持つ。
 
+use crate::spec::xterm::{write_osc, OscTerminator};
+use crate::support::WriteSequence;
+
 number_enum! {
     /// OSC の番号。
     pub enum OperatingSystemCommand {
@@ -97,6 +100,51 @@ name_enum! {
     "待っている理由"
 }
 
+/// 問い合わせへの返答（`OSC 7501 ; ? : states=… : kinds=… ST`）。`states` と `kinds` は省いてよい。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryReply<'a> {
+    /// 受け付ける状態。[`State::Clear`] は入れない。省くと、[`State::Clear`] を除く改訂 0.4 の状態すべてを表す。
+    pub states: Option<&'a [State]>,
+
+    /// 受け付ける、待っている理由。省くと、改訂 0.4 の [`Kind`] すべてを表す。
+    pub kinds: Option<&'a [Kind]>,
+
+    /// OSC の終わり。
+    pub terminator: OscTerminator,
+}
+
+impl WriteSequence for QueryReply<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        write_osc(
+            out,
+            OperatingSystemCommand::ProgramStatus,
+            self.terminator,
+            |out| {
+                out.extend([QUERY]);
+                if let Some(states) = self.states {
+                    write_list(out, ReplyKey::States, states.iter().map(|s| s.name()));
+                }
+                if let Some(kinds) = self.kinds {
+                    write_list(out, ReplyKey::Kinds, kinds.iter().map(|k| k.name()));
+                }
+            },
+        );
+    }
+}
+
+/// 返答の `: キー=語,語,…` を書く。
+fn write_list(out: &mut impl Extend<u8>, key: ReplyKey, names: impl Iterator<Item = &'static str>) {
+    out.extend([KEY_SEPARATOR]);
+    out.extend(key.name().bytes());
+    out.extend([KEY_VALUE_SEPARATOR]);
+    for (i, name) in names.enumerate() {
+        if i > 0 {
+            out.extend([LIST_SEPARATOR]);
+        }
+        out.extend(name.bytes());
+    }
+}
+
 /// `progress` の最大。
 pub const MAX_PROGRESS: u32 = 100;
 
@@ -167,6 +215,33 @@ mod tests {
             &["authentication", "approval", "prompt"],
             |b| Kind::try_from(b).map(Kind::name),
         );
+    }
+
+    #[test]
+    fn query_replies_are_written() {
+        let reply = |states, kinds, terminator| {
+            crate::test_support::written(|out| {
+                QueryReply {
+                    states,
+                    kinds,
+                    terminator,
+                }
+                .write(out)
+            })
+        };
+        assert_eq!(
+            reply(
+                Some(&[State::Idle, State::Blocked]),
+                Some(&[Kind::Permission, Kind::Question, Kind::Auth]),
+                OscTerminator::Bel,
+            ),
+            b"\x1b]7501;?:states=idle,blocked:kinds=permission,question,auth\x07"
+        );
+        assert_eq!(
+            reply(None, Some(&[Kind::Auth]), OscTerminator::St),
+            b"\x1b]7501;?:kinds=auth\x1b\\"
+        );
+        assert_eq!(reply(None, None, OscTerminator::Bel), b"\x1b]7501;?\x07");
     }
 
     #[test]
