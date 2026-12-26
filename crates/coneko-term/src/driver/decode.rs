@@ -481,6 +481,7 @@ mod tests {
     use crate::protocols::display::text::charsets::{Designation, GraphicSet, LockingShift};
     use crate::protocols::modes::{Keypad, Kind, Selection};
     use terminal_specs::spec::dec::{self, EscFinal};
+    use terminal_specs::spec::ecma35::Designator94;
     use terminal_specs::spec::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
     use terminal_specs::spec::{kitty, xterm};
 
@@ -1138,7 +1139,13 @@ mod tests {
             Command::Print(c) => Syntax::Print(c),
             Command::Control(byte) => Syntax::Control(byte),
             Command::Charset(charsets::Command::Designate(d)) => {
-                Syntax::Esc(vec![d.set.designator_94()], d.final_byte)
+                let designator = match d.set {
+                    GraphicSet::G0 => Designator94::Gzd4,
+                    GraphicSet::G1 => Designator94::G1d4,
+                    GraphicSet::G2 => Designator94::G2d4,
+                    GraphicSet::G3 => Designator94::G3d4,
+                };
+                Syntax::Esc(vec![u8::from(designator)], d.final_byte)
             }
             Command::Charset(charsets::Command::Select(shift)) => match shift {
                 LockingShift::Ls0 => Syntax::Control(u8::from(C0::Si)),
