@@ -236,6 +236,17 @@ number_enum! {
     }
 }
 
+impl UnderlineStyle {
+    /// SGR 4 に `:` で続く値から読む。無ければ 1 本線。値が 2 つ以上あるか、定義に無ければ `None`。
+    pub fn from_subparameters(subparameters: &[u32]) -> Option<Self> {
+        match *subparameters {
+            [] => Some(Self::Straight),
+            [style] => Self::try_from(style).ok(),
+            [_, _, ..] => None,
+        }
+    }
+}
+
 number_enum! {
     /// ED のパラメーターのうち、kitty が決めたもの。
     pub enum EraseInPage {

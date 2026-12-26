@@ -54,9 +54,11 @@ pub const REPORT_ALL_KEYS_AS_ESCAPE_CODES: u32 = 8;
 pub const REPORT_ASSOCIATED_TEXT: u32 = 16;
 
 number_enum! {
-    /// `CSI = flags ; mode u` の mode。省略は 1。
+    /// `CSI = flags ; mode u` の mode。
+    #[derive(Default)]
     pub enum SetMode {
-        /// 1。flags で立っているビットを立て、立っていないビットを下ろす（置き換える）。
+        /// 1。flags で立っているビットを立て、立っていないビットを下ろす（置き換える）。省略したときの値。
+        #[default]
         Replace = 1,
         /// 2。flags で立っているビットを立て、ほかはそのまま。
         Set = 2,

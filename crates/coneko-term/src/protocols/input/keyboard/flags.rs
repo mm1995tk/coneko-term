@@ -14,7 +14,7 @@ use terminal_specs::spec::kitty::keyboard::{FlagsReport, SetMode};
 
 use crate::terminal::keyboard_flags::KeyboardFlagStack;
 use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, param, plain_csi_key};
+use crate::vt::sequence::{count, first_param, param, plain_csi_key};
 #[cfg(test)]
 use terminal_specs::spec::ecma48::CsiKey;
 use terminal_specs::spec::kitty::ControlSequence;
@@ -82,12 +82,12 @@ pub(crate) fn from_csi<'a>(
             flags: first_param(params),
         },
         ControlSequence::PopKeyboardFlags => Function::Pop {
-            count: first_param(params).max(1),
+            count: count(params),
         },
         ControlSequence::SetKeyboardFlags => Function::Set {
             flags: first_param(params),
             mode: match param(params, 1) {
-                None | Some(0) => SetMode::Replace,
+                None | Some(0) => SetMode::default(),
                 Some(mode) => SetMode::try_from(mode).ok()?,
             },
         },

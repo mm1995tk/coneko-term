@@ -13,10 +13,8 @@ use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::single_intermediate;
 use terminal_specs::spec::ecma48::{self, write_csi_groups, ControlSequence, CsiKey};
 use terminal_specs::spec::kitty;
-use terminal_specs::spec::t416::{ColourSpecification, SpecifiedColour};
-use terminal_specs::spec::xterm::{
-    self, sgr_colour, sgr_colour_from_subparameters, sgr_colour_parameters, SgrColourError,
-};
+use terminal_specs::spec::t416::SpecifiedColour;
+use terminal_specs::spec::xterm::{self, read_sgr_colour, sgr_colour_parameters, SgrColourError};
 
 /// SGR 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,7 +170,9 @@ impl AttributeIter<'_> {
                 S::Bold => Attribute::Bold,
                 S::Faint => Attribute::Faint,
                 S::Italicized => Attribute::Italic,
-                S::SinglyUnderlined => Attribute::Underline(underline_style(sub)?),
+                S::SinglyUnderlined => Attribute::Underline(underline_style(
+                    kitty::UnderlineStyle::from_subparameters(sub)?,
+                )),
                 S::SlowlyBlinking => Attribute::SlowBlink,
                 S::RapidlyBlinking => Attribute::RapidBlink,
                 S::NegativeImage => Attribute::Inverse,
@@ -215,41 +215,16 @@ impl AttributeIter<'_> {
     /// 38・48・58 に続く色の指定を読む。`sub` は、38・48・58 に `:` で続く値。読めなければ `None`（`;` で区切って
     /// 読んだパラメーターは進める）。
     fn colour(&mut self, sub: &[u32]) -> Option<Color> {
-        let colour = match sub {
-            [] => match self.rest.clone().next() {
-                Some(field @ &[kind, _, ..]) if ColourSpecification::try_from(kind).is_ok() => {
-                    self.rest.next();
-                    sgr_colour_from_subparameters(field)?
-                }
-                Some(_) | None => self.colour_from_parameters()?,
-            },
-            sub => sgr_colour_from_subparameters(sub)?,
-        };
+        let before = self.rest.clone();
+        let colour = read_sgr_colour(sub, &mut self.rest);
+        if colour == Err(SgrColourError::UnknownSpecification) && self.rule == ColourRule::Decrara {
+            self.rest = before;
+        }
+        let colour = colour.ok()?;
         Some(match colour {
             SpecifiedColour::Direct { red, green, blue } => Color::Rgb(red, green, blue),
             SpecifiedColour::Indexed(index) => Color::Palette(index),
         })
-    }
-
-    /// 続くパラメーターから、`;` で区切った色の指定を読む。`:` で区切った値が出たら、色はそのパラメーターで終わる。
-    fn colour_from_parameters(&mut self) -> Option<SpecifiedColour> {
-        let mut look = self.rest.clone();
-        let mut values = look
-            .by_ref()
-            .scan(false, |ended, field| {
-                let read = !*ended;
-                *ended = field.len() > 1;
-                read.then_some(field)
-            })
-            .flatten()
-            .copied();
-        let colour = sgr_colour(&mut values);
-        let keep =
-            colour == Err(SgrColourError::UnknownSpecification) && self.rule == ColourRule::Decrara;
-        if !keep {
-            self.rest = look;
-        }
-        colour.ok()
     }
 }
 
@@ -267,21 +242,16 @@ fn takes_subparameters(n: u32) -> bool {
 /// 明るい色（90〜97・100〜107）の、色の表での始まり。
 const BRIGHT: u8 = 8;
 
-/// `4` に続くサブパラメーターを、下線の形にする。無ければ 1 本線。定義に無ければ `None`。
-fn underline_style(sub: &[u32]) -> Option<UnderlineStyle> {
-    let style = match *sub {
-        [] => return Some(UnderlineStyle::Single),
-        [style] => style,
-        [_, _, ..] => return None,
-    };
-    Some(match kitty::UnderlineStyle::try_from(style).ok()? {
+/// kitty の下線の形を、画面の型にする。
+fn underline_style(style: kitty::UnderlineStyle) -> UnderlineStyle {
+    match style {
         kitty::UnderlineStyle::None => UnderlineStyle::None,
         kitty::UnderlineStyle::Straight => UnderlineStyle::Single,
         kitty::UnderlineStyle::Double => UnderlineStyle::Double,
         kitty::UnderlineStyle::Curly => UnderlineStyle::Curly,
         kitty::UnderlineStyle::Dotted => UnderlineStyle::Dotted,
         kitty::UnderlineStyle::Dashed => UnderlineStyle::Dashed,
-    })
+    }
 }
 
 /// CSI を SGR にする。SGR でなければ `None`。

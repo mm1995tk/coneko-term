@@ -2,7 +2,7 @@
 
 use super::parser::Params;
 pub(crate) use terminal_specs::spec::ecma48::write_csi;
-use terminal_specs::spec::ecma48::CsiKey;
+use terminal_specs::spec::ecma48::{numeric_parameter, CsiKey};
 
 /// CSI の中間バイトを、規格の crate の [`terminal_specs::spec::ecma48::CsiKey`] が持てる形（0 個か 1 個）にする。2 つ以上なら `None`。
 #[inline]
@@ -48,13 +48,10 @@ pub(crate) fn param(params: &Params, index: usize) -> Option<u32> {
     params.get(index).and_then(|p| p.first().copied())
 }
 
-/// 数を表す最初のパラメーター（サブパラメーターの先頭）。無いか 0 なら 1。
+/// 数を表す最初のパラメーター。無いか 0 なら 1。
 #[inline]
 pub(crate) fn count(params: &Params) -> u32 {
-    match first_param(params) {
-        0 => 1,
-        n => n,
-    }
+    numeric_parameter(param(params, 0))
 }
 
 /// 単体テスト用。`f` が書き出したバイト列。

@@ -251,6 +251,17 @@ pub fn write_csi_groups<P: AsRef<[u64]>>(
     out.extend([key.final_byte]);
 }
 
+/// 数・行・列を表すパラメーター（Pn）の値。省略（`None`）と 0 は、既定の値の 1 になる。
+///
+/// ECMA-48 は省略の値を 1 と決めている。0 も 1 として扱うのは、DEC の端末と xterm の決まり。既定の値が 1 でない
+/// パラメーター（DECSTBM の下の行など）には使わない。
+pub const fn numeric_parameter(value: Option<u32>) -> u32 {
+    match value {
+        None | Some(0) => 1,
+        Some(value) => value,
+    }
+}
+
 /// パラメーターの数を 10 進で書き出す。
 pub fn write_decimal(out: &mut impl Extend<u8>, n: u64) {
     let highest = n.checked_ilog10().unwrap_or(0);

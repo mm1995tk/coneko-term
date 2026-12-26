@@ -13,7 +13,7 @@ use crate::terminal::screen::{self, Extent, Screen};
 use crate::terminal::screen::{AttrFlags, Attrs, UnderlineStyle};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, param, single_intermediate};
-use terminal_specs::spec::dec::{AttributeChangeExtent, ControlSequence};
+use terminal_specs::spec::dec::{AttributeChangeExtent, ControlSequence, RectangularArea};
 use terminal_specs::spec::ecma48::CsiKey;
 
 /// 矩形の範囲の属性の命令 1 つ。
@@ -31,7 +31,7 @@ pub enum Function<'a> {
     /// DECCARA（`CSI Pt;Pl;Pb;Pr;Ps… $ r`）。範囲に属性を当てる。属性は 5 つ目からを SGR と同じに読む。
     Change {
         /// 範囲。
-        area: Area,
+        area: RectangularArea,
         /// 当てる属性。
         attributes: Attributes<'a>,
     },
@@ -39,41 +39,13 @@ pub enum Function<'a> {
     /// `;` 形式で 2 つ目が 5・2 以外のときは、SGR と違ってそれを読み捨てない。
     Reverse {
         /// 範囲。
-        area: Area,
+        area: RectangularArea,
         /// 反転する属性。
         attributes: Attributes<'a>,
     },
     /// DECSACE（`CSI Ps * x`）。DECCARA・DECRARA の範囲の形を選ぶ。省略・0・1 は行の流れ
     /// （[`Extent::Stream`]）、2 は矩形（[`Extent::Rectangle`]）。
     SelectExtent(Extent),
-}
-
-/// DECCARA・DECRARA の範囲。1 から数えた、書かれたままの位置（0 から数える画面の型への読み替えは [`apply`]、
-/// 原点モードでの読み替えは画面）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Area {
-    /// 上の行。省略か 0 なら 1。
-    pub top: u32,
-    /// 左の列。省略か 0 なら 1。
-    pub left: u32,
-    /// 下の行。省略か 0 なら `None`（範囲の下端まで）。
-    pub bottom: Option<u32>,
-    /// 右の列。省略か 0 なら `None`（右端まで）。
-    pub right: Option<u32>,
-}
-
-/// 範囲の 4 つのパラメーター。
-const AREA_PARAMS: usize = 4;
-
-fn area(params: &Params) -> Area {
-    let at_least_one = |i| param(params, i).filter(|&v| v != 0).unwrap_or(1);
-    let edge = |i| param(params, i).filter(|&v| v != 0);
-    Area {
-        top: at_least_one(0),
-        left: at_least_one(1),
-        bottom: edge(2),
-        right: edge(3),
-    }
 }
 
 /// CSI を矩形の範囲の属性の命令にする。そうでなければ `None`。
@@ -88,22 +60,30 @@ pub(crate) fn from_csi<'a>(
     action: u8,
 ) -> Option<Command<'a>> {
     let key = CsiKey::new(marker, single_intermediate(intermediates)?, action);
+    let area = || {
+        let edge = |index| param(params, index);
+        RectangularArea::new(edge(0), edge(1), edge(2), edge(3))
+    };
     let attributes = |rule| Attributes {
         params,
-        skip: AREA_PARAMS,
+        skip: RectangularArea::PARAMETERS,
         rule,
     };
     let function = ControlSequence::from_key(key)?;
-    if params.iter().take(AREA_PARAMS).any(|p| p.len() > 1) {
+    if params
+        .iter()
+        .take(RectangularArea::PARAMETERS)
+        .any(|p| p.len() > 1)
+    {
         return None;
     }
     let function = match function {
         ControlSequence::Deccara => Function::Change {
-            area: area(params),
+            area: area(),
             attributes: attributes(ColourRule::Sgr),
         },
         ControlSequence::Decrara => Function::Reverse {
-            area: area(params),
+            area: area(),
             attributes: attributes(ColourRule::Decrara),
         },
         ControlSequence::Decsace => Function::SelectExtent(match AttributeChangeExtent::try_from(
@@ -139,7 +119,7 @@ fn change(
     screen: &mut Screen,
     extent: Extent,
     origin: bool,
-    area: Area,
+    area: RectangularArea,
     attributes: Attributes<'_>,
     reverse: bool,
 ) {
@@ -216,12 +196,13 @@ mod tests {
     use crate::protocols::display::text::sgr::Attribute;
     use crate::terminal::screen::Extent;
     use crate::vt::parser::read_csi;
+    use terminal_specs::spec::dec::RectangularArea;
 
     /// 矩形の範囲の属性の命令（属性の並びは読んだもの）。
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum Op {
-        Change(rect::Area, Vec<Attribute>),
-        Reverse(rect::Area, Vec<Attribute>),
+        Change(RectangularArea, Vec<Attribute>),
+        Reverse(RectangularArea, Vec<Attribute>),
         Extent(Extent),
     }
 
@@ -247,9 +228,8 @@ mod tests {
     /// 未対応の組み合わせは生の CSI に戻す。
     #[test]
     fn rect_commands() {
-        use rect::Area;
         use Attribute as A;
-        let area = |top, left, bottom, right| Area {
+        let area = |top, left, bottom, right| RectangularArea {
             top,
             left,
             bottom,

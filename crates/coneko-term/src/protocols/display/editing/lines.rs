@@ -12,11 +12,12 @@
 use super::cursor::home_cursor;
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
-use crate::vt::sequence::{count, first_param, param, plain_csi_key, write_csi};
+use crate::vt::sequence::{count, param, plain_csi_key, write_csi};
+use terminal_specs::spec::dec::{self, ScrollingRegion};
 #[cfg(test)]
 use terminal_specs::spec::ecma48::CsiKey;
 use terminal_specs::spec::ecma48::{self, ControlSequence, C0, C1};
-use terminal_specs::spec::{dec, kitty};
+use terminal_specs::spec::kitty;
 
 /// 行送りの命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,21 +179,10 @@ pub enum ScrollFunction {
     /// SR（SCROLL RIGHT、`CSI Pn SP A`）。Pn 列だけ右へスクロールする。数は省略か 0 なら 1。
     Right(u32),
     /// DECSTBM（`CSI Pt;Pb r`）。スクロールの範囲を決める。
-    SetRegion(Region),
+    SetRegion(ScrollingRegion),
     /// unscroll（`CSI Pn + T`）。Pn 行だけ下へスクロールし、空いた行にスクロールバックの行を戻す。
     /// 数は省略か 0 なら 1。
     Unscroll(u32),
-}
-
-/// DECSTBM が決める範囲。行は 1 から数える（原点モードでの読み替えの前）。
-///
-/// 範囲として成り立つか（上が下より前か）と、画面の大きさに合わせた丸めは、端末が決める。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Region {
-    /// 上の行。省略か 0 なら 1。
-    pub top: u32,
-    /// 下の行。省略か 0 なら `None`（画面の最後の行）。
-    pub bottom: Option<u32>,
 }
 
 impl ScrollFunction {
@@ -231,15 +221,11 @@ pub(crate) fn scroll_from_csi<'a>(
             _ => return None,
         }
     } else if dec::ControlSequence::from_key(key) == Some(dec::ControlSequence::Decstbm) {
-        let value = |index| param(params, index).filter(|&v| v != 0);
-        ScrollFunction::SetRegion(Region {
-            top: value(0).unwrap_or(1),
-            bottom: value(1),
-        })
+        ScrollFunction::SetRegion(ScrollingRegion::new(param(params, 0), param(params, 1)))
     } else if kitty::ControlSequence::from_key(key) == Some(kitty::ControlSequence::Unscroll)
         && params.len() <= 1
     {
-        ScrollFunction::Unscroll(first_param(params).max(1))
+        ScrollFunction::Unscroll(count(params))
     } else {
         return None;
     };
@@ -298,7 +284,7 @@ pub(super) fn scroll(screen: &mut Screen, origin: bool, command: ScrollCommand<'
     }
 }
 
-fn set_scroll_region(screen: &mut Screen, origin: bool, region: Region) {
+fn set_scroll_region(screen: &mut Screen, origin: bool, region: ScrollingRegion) {
     let rows = screen.rows();
     let top = region.top as usize;
     let bottom = region.bottom.map_or(rows, |b| b as usize).min(rows);
@@ -435,7 +421,7 @@ mod tests {
             let cmd = scroll_from_csi(&params, b"", None, b'r').unwrap();
             assert_eq!(
                 cmd.function,
-                ScrollFunction::SetRegion(Region { top, bottom }),
+                ScrollFunction::SetRegion(ScrollingRegion { top, bottom }),
                 "{groups:?}"
             );
             assert_eq!(cmd.params, &params);
@@ -488,7 +474,7 @@ mod tests {
     /// 空欄を含む領域指定で、命令が自分の引数をそのまま受け取る。
     #[test]
     fn region_keeps_its_parameters() {
-        let region = ScrollFunction::SetRegion(Region {
+        let region = ScrollFunction::SetRegion(ScrollingRegion {
             top: 1,
             bottom: Some(4),
         });

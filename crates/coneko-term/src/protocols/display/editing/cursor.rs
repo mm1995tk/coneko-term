@@ -10,9 +10,9 @@
 use super::{Modes, Output};
 use crate::terminal::screen::{self, CursorShape, Screen};
 use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, plain_csi_key, write_csi};
+use crate::vt::sequence::{first_param, param, plain_csi_key, write_csi};
 use terminal_specs::spec::dec::{self, EscFinal};
-use terminal_specs::spec::ecma48::{ControlSequence, CsiKey, C0};
+use terminal_specs::spec::ecma48::{numeric_parameter, ControlSequence, CsiKey, C0};
 use terminal_specs::spec::xterm;
 use terminal_specs::WriteSequence;
 
@@ -148,10 +148,7 @@ pub(crate) fn from_csi<'a>(
     let Some(function) = ControlSequence::from_key(key) else {
         return other_csi(params, key);
     };
-    let n = |index: usize| match params.get(index).and_then(|p| p.first().copied()) {
-        None | Some(0) => 1,
-        Some(v) => v,
-    };
+    let n = |index| numeric_parameter(param(params, index));
     let motion = match function {
         ControlSequence::Cuu => Motion::Up(n(0)),
         ControlSequence::Cud | ControlSequence::Vpr => Motion::Down(n(0)),

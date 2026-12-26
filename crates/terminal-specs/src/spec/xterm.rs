@@ -263,6 +263,39 @@ pub fn sgr_colour_from_subparameters(subparameters: &[u32]) -> Option<SpecifiedC
     }
 }
 
+/// SGR 38・48・58 に続く色を、区切りが `:` でも `;` でも読む。xterm の決まりで、`;` で始めた指定は途中から `:` に
+/// 変えられる（`38 ; 5 : Ps`）が、`:` の後は `;` に戻れない。
+///
+/// `subparameters` は 38・48・58 に `:` で続く値、`parameters` はその後の `;` 区切りのパラメーター（1 つの中の値は `:` 区切り）。
+/// `parameters` は、色に使った分だけ進む。色の種類が [`ColourSpecification`] に無いときは、その 1 つだけ進む。
+pub fn read_sgr_colour<'a>(
+    subparameters: &[u32],
+    parameters: &mut (impl Iterator<Item = &'a [u32]> + Clone),
+) -> Result<SpecifiedColour, SgrColourError> {
+    if !subparameters.is_empty() {
+        return sgr_colour_from_subparameters(subparameters).ok_or(SgrColourError::InvalidValue);
+    }
+    match parameters.clone().next() {
+        Some(field @ &[specification, _, ..])
+            if ColourSpecification::try_from(specification).is_ok() =>
+        {
+            parameters.next();
+            sgr_colour_from_subparameters(field).ok_or(SgrColourError::InvalidValue)
+        }
+        Some(_) | None => {
+            let mut values = parameters
+                .scan(false, |ended, field| {
+                    let read = !*ended;
+                    *ended = field.len() > 1;
+                    read.then_some(field)
+                })
+                .flatten()
+                .copied();
+            sgr_colour(&mut values)
+        }
+    }
+}
+
 /// 色を、SGR 38・48・58 に続けて書くパラメーター（`2 ; Pr ; Pg ; Pb` か `5 ; Ps`）にする。[`sgr_colour`] の逆。
 pub fn sgr_colour_parameters(colour: SpecifiedColour) -> impl Iterator<Item = u32> {
     let (specification, values) = match colour {
@@ -1577,6 +1610,49 @@ mod tests {
             let mut left = parameters.iter().copied();
             assert_eq!(sgr_colour(&mut left), expected, "{parameters:?}");
             assert!(left.eq(rest.iter().copied()), "{parameters:?}");
+        }
+    }
+
+    #[test]
+    fn sgr_colour_separators() {
+        let direct = Ok(SpecifiedColour::Direct {
+            red: 1,
+            green: 2,
+            blue: 3,
+        });
+        let indexed = Ok(SpecifiedColour::Indexed(9));
+        let invalid = Err(SgrColourError::InvalidValue);
+        type Case<'a> = (
+            &'a [u32],
+            &'a [&'a [u32]],
+            Result<SpecifiedColour, SgrColourError>,
+            usize,
+        );
+        // 最後の数は、読んだ後に残るパラメーターの数
+        let cases: &[Case<'_>] = &[
+            (&[5, 9], &[&[1]], indexed, 1),
+            (&[2, 0, 1, 2, 3], &[&[1]], direct, 1),
+            (&[5, 256], &[&[1]], invalid, 1),
+            (&[], &[&[5], &[9], &[1]], indexed, 1),
+            (&[], &[&[2], &[1], &[2], &[3], &[4]], direct, 1),
+            (&[], &[&[5, 9], &[1]], indexed, 1),
+            (&[], &[&[2, 0, 1, 2, 3], &[1]], direct, 1),
+            (&[], &[&[2], &[1, 2, 3], &[1]], direct, 1),
+            // `:` の後に `;` へは戻れない
+            (&[], &[&[2], &[1, 2], &[3], &[1]], invalid, 1),
+            (&[], &[], invalid, 0),
+            (
+                &[],
+                &[&[4, 3], &[1]],
+                Err(SgrColourError::UnknownSpecification),
+                1,
+            ),
+        ];
+        for &(subparameters, parameters, expected, left) in cases {
+            let mut rest = parameters.iter().copied();
+            let read = read_sgr_colour(subparameters, &mut rest);
+            assert_eq!(read, expected, "{subparameters:?} {parameters:?}");
+            assert_eq!(rest.count(), left, "{subparameters:?} {parameters:?}");
         }
     }
 }

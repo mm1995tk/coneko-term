@@ -1,6 +1,6 @@
 //! DEC が決めた私用の制御機能の識別子と値（DEC STD 070、VT100・VT510 の手引き）。
 
-use crate::spec::ecma48::{write_csi, CsiKey, C0};
+use crate::spec::ecma48::{numeric_parameter, write_csi, CsiKey, C0};
 use crate::spec::iso646::{ascii, Byte94};
 use crate::WriteSequence;
 
@@ -461,6 +461,64 @@ number_enum! {
         Stream = 1,
         /// 2。矩形。
         Rectangle = 2,
+    }
+}
+
+/// DECSTBM（`CSI Pt;Pb r`）が決めるスクロール範囲。行は 1 から数える（原点モードでの読み替えの前）。
+///
+/// 範囲として成り立つか（上が下より前か）と、画面の大きさに合わせた丸めは、端末が決める。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollingRegion {
+    /// 上の行（Pt）。
+    pub top: u32,
+
+    /// 下の行（Pb）。`None` は画面の最後の行。
+    pub bottom: Option<u32>,
+}
+
+impl ScrollingRegion {
+    /// パラメーターを、省略の値を当てて読む。省略と 0 は、上の行なら 1、下の行なら画面の最後の行。
+    pub fn new(top: Option<u32>, bottom: Option<u32>) -> Self {
+        Self {
+            top: numeric_parameter(top),
+            bottom: bottom.filter(|&row| row != 0),
+        }
+    }
+}
+
+/// DECCARA・DECRARA（`CSI Pt;Pl;Pb;Pr;Ps… $ r`・`$ t`）の範囲。位置は 1 から数える（原点モードでの読み替えの前）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RectangularArea {
+    /// 上の行（Pt）。
+    pub top: u32,
+
+    /// 左の列（Pl）。
+    pub left: u32,
+
+    /// 下の行（Pb）。`None` は最後の行。
+    pub bottom: Option<u32>,
+
+    /// 右の列（Pr）。`None` は最後の列。
+    pub right: Option<u32>,
+}
+
+impl RectangularArea {
+    /// 範囲を表すパラメーターの数。
+    pub const PARAMETERS: usize = 4;
+
+    /// パラメーターを、省略の値を当てて読む。省略と 0 は、上と左なら 1、下と右なら最後の行と列。
+    pub fn new(
+        top: Option<u32>,
+        left: Option<u32>,
+        bottom: Option<u32>,
+        right: Option<u32>,
+    ) -> Self {
+        Self {
+            top: numeric_parameter(top),
+            left: numeric_parameter(left),
+            bottom: bottom.filter(|&row| row != 0),
+            right: right.filter(|&column| column != 0),
+        }
     }
 }
 
