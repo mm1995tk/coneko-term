@@ -172,6 +172,127 @@ pub const MAX_PAYLOAD_DECODED_BYTES: usize = 2048;
 /// 1 つの列のペイロードのバイト数の上限（base64 にした後）。
 pub const MAX_PAYLOAD_ENCODED_BYTES: usize = 4096;
 
+impl<'a> TryFrom<&'a str> for MetadataKey {
+    type Error = &'a str;
+
+    /// メタデータに書かれたキーを読む。定義にないキーなら元の文字列を返す。仕様で、知らないキーは無視する。
+    fn try_from(key: &'a str) -> Result<Self, Self::Error> {
+        match key.as_bytes() {
+            &[byte] => Self::try_from(byte).map_err(|_| key),
+            _ => Err(key),
+        }
+    }
+}
+
+/// メタデータの項目 1 つを、キーに合わせて読んだもの。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Metadata<'a> {
+    /// `a`。書かれたままの値で、[`actions`] で読む。
+    Actions(&'a str),
+
+    /// `c`。
+    CloseReport(CloseReport),
+
+    /// `d`。
+    Done(Done),
+
+    /// `e`。
+    Encoding(Encoding),
+
+    /// `f`。base64 のまま。
+    ApplicationName(&'a str),
+
+    /// `g`。
+    IconCacheId(&'a str),
+
+    /// `i`。
+    Identifier(&'a str),
+
+    /// `n`。base64 のまま。
+    IconName(&'a str),
+
+    /// `o`。
+    Occasion(Occasion),
+
+    /// `p`。
+    PayloadType(PayloadType),
+
+    /// `s`。base64 のまま。
+    Sound(&'a str),
+
+    /// `t`。base64 のまま。
+    Type(&'a str),
+
+    /// `u`。
+    Urgency(Urgency),
+
+    /// `w`。書かれたままの値。数にするのは使う側で、使える数かは [`is_valid_timeout`] で分かる。
+    Timeout(&'a str),
+}
+
+impl<'a> Metadata<'a> {
+    /// 値をキーに合わせて読む。仕様に無い値なら `None`。
+    ///
+    /// 仕様に無い値があるときに、列ごと捨てるか、分かる所だけを使うかは、仕様が端末に任せている。使えない字のある
+    /// 識別子も `None` にする。base64 の値と、`a` に並ぶ動きと、`w` の数は確かめない。
+    pub fn new(key: MetadataKey, value: &'a str) -> Option<Self> {
+        Some(match key {
+            MetadataKey::Actions => Self::Actions(value),
+            MetadataKey::CloseReport => {
+                Self::CloseReport(CloseReport::try_from(digit(value)?).ok()?)
+            }
+            MetadataKey::Done => Self::Done(Done::try_from(digit(value)?).ok()?),
+            MetadataKey::Encoding => Self::Encoding(Encoding::try_from(digit(value)?).ok()?),
+            MetadataKey::ApplicationName => Self::ApplicationName(value),
+            MetadataKey::IconCacheId => Self::IconCacheId(identifier(value)?),
+            MetadataKey::Identifier => Self::Identifier(identifier(value)?),
+            MetadataKey::IconName => Self::IconName(value),
+            MetadataKey::Occasion => Self::Occasion(Occasion::try_from(value.as_bytes()).ok()?),
+            MetadataKey::PayloadType => {
+                Self::PayloadType(PayloadType::try_from(value.as_bytes()).ok()?)
+            }
+            MetadataKey::Sound => Self::Sound(value),
+            MetadataKey::Type => Self::Type(value),
+            MetadataKey::Urgency => Self::Urgency(Urgency::try_from(digit(value)?).ok()?),
+            MetadataKey::Timeout => Self::Timeout(value),
+        })
+    }
+}
+
+/// 数字 1 つの値。
+fn digit(value: &str) -> Option<u32> {
+    let mut chars = value.chars();
+    let digit = chars.next()?.to_digit(10)?;
+    chars.next().is_none().then_some(digit)
+}
+
+fn identifier(value: &str) -> Option<&str> {
+    is_identifier(value).then_some(value)
+}
+
+/// `a` の値に並ぶ動きを、書かれた順に読む。値の 2 つ目は、その動きをするか（[`ACTION_DISABLE`] が付いていなければ真）。
+/// 仕様に無い動きは `None` になる。
+pub fn actions(value: &str) -> impl Iterator<Item = Option<(Action, bool)>> + '_ {
+    value.split(char::from(LIST_SEPARATOR)).map(|item| {
+        let (name, enabled) = match item.strip_prefix(char::from(ACTION_DISABLE)) {
+            Some(name) => (name, false),
+            None => (item, true),
+        };
+        let action = Action::try_from(name.as_bytes()).ok()?;
+        Some((action, enabled))
+    })
+}
+
+/// `w` に書ける数（ミリ秒）か。
+pub const fn is_valid_timeout(milliseconds: i64) -> bool {
+    milliseconds >= MIN_TIMEOUT as i64
+}
+
+/// 識別子（`i`・`g`）に使える字（[`is_identifier_byte`]）だけか。空は真。
+pub fn is_identifier(text: &str) -> bool {
+    text.bytes().all(is_identifier_byte)
+}
+
 /// 識別子（`i`・`g`）に使える字か。英字・数字と `_`・`-`・`+`・`.`。端末は返答に書く前に、
 /// これ以外の字を含む識別子を捨てるか、その字を取り除く。
 pub const fn is_identifier_byte(byte: u8) -> bool {
@@ -451,6 +572,38 @@ mod tests {
             &["never", "focused", "visible"],
             |b| Occasion::try_from(b).map(Occasion::name),
         );
+    }
+
+    #[test]
+    fn metadata_is_read_by_key() {
+        let read = |key, value| Metadata::new(MetadataKey::try_from(key).unwrap(), value);
+        for (key, value, expected) in [
+            ("c", "1", Some(Metadata::CloseReport(CloseReport::On))),
+            ("d", "0", Some(Metadata::Done(Done::Incomplete))),
+            ("d", "2", None),
+            ("e", "01", None),
+            ("g", "a-b_c+d.9", Some(Metadata::IconCacheId("a-b_c+d.9"))),
+            ("i", "a b", None),
+            ("o", "never", None),
+            ("p", "?", Some(Metadata::PayloadType(PayloadType::Query))),
+            ("u", "2", Some(Metadata::Urgency(Urgency::Critical))),
+            ("u", "3", None),
+            ("u", "", None),
+        ] {
+            assert_eq!(read(key, value), expected, "{key}={value}");
+        }
+        assert_eq!(MetadataKey::try_from("ii"), Err("ii"));
+        assert_eq!(MetadataKey::try_from("z"), Err("z"));
+    }
+
+    #[test]
+    fn actions_can_be_disabled() {
+        assert!(actions("report,-focus,zzz,").eq([
+            Some((Action::Report, true)),
+            Some((Action::Focus, false)),
+            None,
+            None,
+        ]));
     }
 
     #[test]

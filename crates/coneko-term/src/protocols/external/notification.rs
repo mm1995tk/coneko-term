@@ -2,7 +2,8 @@
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/desktop-notifications/>
 //!
-//! キー・値・区切りの定義は `terminal-specs` の `kitty::notification` のものを使う。
+//! キー・値・区切りの定義と、メタデータの値の読み取り、返答の書き出しは `terminal-specs` の `kitty::notification` の
+//! ものを使う。
 //!
 //! 1 つの OSC（通知の塊 1 つ）を読んで値にすること（`Command::chunk`）と、base64 を戻した後の中身を読むこと
 //! （`buttons`）と、PTY へ返す返事（`Reply`）を書くことに加えて、読んだ塊を組み立てて、外へ知らせるもの
@@ -21,9 +22,9 @@
 //! - 知らない `p`、読めない値、大きすぎる通知は捨てる。
 
 use terminal_specs::spec::kitty::notification::{
-    is_identifier_byte, write_activated, write_alive_reply, write_closed, write_support_reply,
-    Action, Closed, MetadataKey, Occasion, Support, ACTION_DISABLE, BUTTON_SEPARATOR,
-    LIST_SEPARATOR, MIN_TIMEOUT,
+    self, is_identifier, is_valid_timeout, write_activated, write_alive_reply, write_closed,
+    write_support_reply, Action, CloseReport, Closed, Done, Encoding, Metadata, MetadataKey,
+    Occasion, Support, BUTTON_SEPARATOR,
 };
 use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
 
@@ -47,15 +48,10 @@ impl Actions {
     /// `a` の値（`,` 区切り。既定から順に当てる。知らない値は読み飛ばす）。
     fn parse(v: &str) -> Actions {
         let mut a = Actions::default();
-        for t in v.split(LIST_SEPARATOR as char) {
-            let (on, name) = match t.strip_prefix(ACTION_DISABLE as char) {
-                Some(name) => (false, name),
-                None => (true, t),
-            };
-            match Action::try_from(name.as_bytes()) {
-                Ok(Action::Focus) => a.focus = on,
-                Ok(Action::Report) => a.report = on,
-                Err(_) => {}
+        for (action, enabled) in notification::actions(v).flatten() {
+            match action {
+                Action::Focus => a.focus = enabled,
+                Action::Report => a.report = enabled,
             }
         }
         a
@@ -83,13 +79,13 @@ pub enum When {
     Invisible,
 }
 
-impl When {
-    fn parse(v: &str) -> Option<When> {
-        Some(match Occasion::try_from(v.as_bytes()).ok()? {
+impl From<Occasion> for When {
+    fn from(occasion: Occasion) -> When {
+        match occasion {
             Occasion::Always => When::Always,
             Occasion::Unfocused => When::Unfocused,
             Occasion::Invisible => When::Invisible,
-        })
+        }
     }
 }
 
@@ -201,25 +197,13 @@ impl<'a> Chunk<'a> {
     }
 }
 
-/// メタデータを `キー=値` に分ける。`=` の無いものは読み飛ばす。
-fn pairs(meta: &str) -> impl Iterator<Item = (&str, &str)> {
-    metadata_pairs(meta).filter_map(|(key, value)| Some((key, value?)))
-}
-
-fn key(k: &str) -> Option<MetadataKey> {
-    match k.as_bytes() {
-        [b] => MetadataKey::try_from(*b).ok(),
-        _ => None,
-    }
+/// メタデータの項目を、キーと値に分ける。`=` の無い項目と、知らないキーは読み飛ばす。
+fn items(meta: &str) -> impl Iterator<Item = (MetadataKey, &str)> {
+    metadata_pairs(meta).filter_map(|(key, value)| Some((MetadataKey::try_from(key).ok()?, value?)))
 }
 
 fn values(meta: &str, wanted: MetadataKey) -> impl Iterator<Item = &str> {
-    pairs(meta).filter_map(move |(k, v)| (key(k) == Some(wanted)).then_some(v))
-}
-
-/// 識別子（`i`・`g`）に使える字だけか（空は真）。
-fn is_valid_id(id: &str) -> bool {
-    id.bytes().all(is_identifier_byte)
+    items(meta).filter_map(move |(key, value)| (key == wanted).then_some(value))
 }
 
 fn chunk(rest: &[u8]) -> Option<Chunk<'_>> {
@@ -242,47 +226,37 @@ fn chunk(rest: &[u8]) -> Option<Chunk<'_>> {
         icon_cache_id: None,
         payload,
     };
-    let flag = |v: &str| match v {
-        "0" => Some(false),
-        "1" => Some(true),
-        _ => None,
-    };
-    for (k, v) in pairs(meta) {
-        let Some(k) = key(k) else { continue };
-        match k {
-            MetadataKey::Identifier => {
-                if !is_valid_id(v) {
-                    return None;
+    for (key, value) in items(meta) {
+        let Some(item) = Metadata::new(key, value) else {
+            // 識別子か種類が読めない塊は捨てる。ほかのキーは、値だけを読み飛ばす
+            if matches!(key, MetadataKey::Identifier | MetadataKey::PayloadType) {
+                return None;
+            }
+            continue;
+        };
+        match item {
+            Metadata::Identifier(id) => c.id = id,
+            Metadata::Done(done) => c.done = done == Done::Complete,
+            Metadata::PayloadType(payload_type) => c.payload_type = payload_type,
+            Metadata::Encoding(encoding) => c.base64 = Some(encoding == Encoding::Base64),
+            Metadata::Actions(actions) => c.actions = Some(Actions::parse(actions)),
+            Metadata::Occasion(occasion) => c.when = Some(occasion.into()),
+            Metadata::Urgency(urgency) => c.urgency = Some(urgency as u8),
+            Metadata::CloseReport(report) => c.report_close = Some(report == CloseReport::On),
+            Metadata::Timeout(text) => {
+                let timeout = decimal::signed(text).filter(|&w| is_valid_timeout(w));
+                let timeout = timeout.and_then(|w| i32::try_from(w).ok());
+                c.timeout = timeout.or(c.timeout);
+            }
+            Metadata::ApplicationName(name) => c.app_name = Some(name),
+            Metadata::Sound(sound) => c.sound = Some(sound),
+            Metadata::IconCacheId(id) => {
+                if !id.is_empty() {
+                    c.icon_cache_id = Some(id);
                 }
-                c.id = v;
-            }
-            MetadataKey::Done => c.done = flag(v).unwrap_or(c.done),
-            MetadataKey::PayloadType => {
-                c.payload_type = PayloadType::try_from(v.as_bytes()).ok()?
-            }
-            MetadataKey::Encoding => c.base64 = flag(v).or(c.base64),
-            MetadataKey::Actions => c.actions = Some(Actions::parse(v)),
-            MetadataKey::Occasion => c.when = When::parse(v).or(c.when),
-            MetadataKey::Urgency => {
-                c.urgency = match v {
-                    "0" => Some(0),
-                    "1" => Some(1),
-                    "2" => Some(2),
-                    _ => c.urgency,
-                }
-            }
-            MetadataKey::CloseReport => c.report_close = flag(v).or(c.report_close),
-            MetadataKey::Timeout => {
-                let timeout = decimal::signed(v).and_then(|w| i32::try_from(w).ok());
-                c.timeout = timeout.filter(|&w| w >= MIN_TIMEOUT).or(c.timeout);
-            }
-            MetadataKey::ApplicationName => c.app_name = Some(v),
-            MetadataKey::Sound => c.sound = Some(v),
-            MetadataKey::IconCacheId if is_valid_id(v) && !v.is_empty() => {
-                c.icon_cache_id = Some(v)
             }
             // `t`・`n` は [`Chunk::types`]・[`Chunk::icon_names`] で読む
-            MetadataKey::IconCacheId | MetadataKey::IconName | MetadataKey::Type => {}
+            Metadata::IconName(_) | Metadata::Type(_) => {}
         }
     }
     Some(c)
@@ -635,7 +609,7 @@ impl WriteSequence for Reply<'_> {
         | Reply::Closed { id }
         | Reply::Query { id, .. }
         | Reply::Alive { id, .. }) = *self;
-        if !is_valid_id(id) {
+        if !is_identifier(id) {
             return;
         }
         match *self {
@@ -647,7 +621,10 @@ impl WriteSequence for Reply<'_> {
             }
             Reply::Query { id, support } => write_query_reply(out, id, support),
             Reply::Alive { id, ids } => {
-                let alive = ids.iter().map(String::as_str).filter(|id| is_valid_id(id));
+                let alive = ids
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|id| is_identifier(id));
                 write_alive_reply(out, reply_id(id), alive, Terminator::St);
             }
         }
