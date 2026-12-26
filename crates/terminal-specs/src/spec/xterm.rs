@@ -228,7 +228,7 @@ pub enum SgrColourError {
 /// SGR 38・48・58 に続くパラメーター（色の指定の種類から後ろ）から、`38 ; 2 ; Pr ; Pg ; Pb` と `38 ; 5 ; Ps` の形の
 /// 色を読む。`parameters` は、色に使った分だけ進む。値が 255 を超えるときも、その色の分は全部進む。
 ///
-/// サブパラメーターの形（`38 : 2 : Pi : Pr : Pg : Pb`）は [`SpecifiedColour::from_subparameters`] で読む。
+/// サブパラメーターの形（`38 : 2 : Pi : Pr : Pg : Pb`）は [`sgr_colour_from_subparameters`] で読む。
 pub fn sgr_colour(
     parameters: &mut impl Iterator<Item = u32>,
 ) -> Result<SpecifiedColour, SgrColourError> {
@@ -244,6 +244,23 @@ pub fn sgr_colour(
         Err(_) => return Err(SgrColourError::UnknownSpecification),
     };
     colour.ok_or(SgrColourError::InvalidValue)
+}
+
+/// SGR 38・48・58 に続くサブパラメーター（色の指定の種類から後ろ）から、`38 : 2 : Pi : Pr : Pg : Pb` と `38 : 5 : Ps` の
+/// 形の色を読む。色空間（Pi）は、xterm の決まりのとおり無視する。
+///
+/// 種類が [`ColourSpecification`] に無い、値が足りない、値が 255 を超えるときは `None`。
+pub fn sgr_colour_from_subparameters(subparameters: &[u32]) -> Option<SpecifiedColour> {
+    let (&specification, values) = subparameters.split_first()?;
+    match ColourSpecification::try_from(specification).ok()? {
+        ColourSpecification::Direct => {
+            let &[_colour_space, red, green, blue, ..] = values else {
+                return None;
+            };
+            SpecifiedColour::direct(red, green, blue)
+        }
+        ColourSpecification::Indexed => SpecifiedColour::indexed(*values.first()?),
+    }
 }
 
 /// OSC のデータ（始まりと終わりを除いたもの）を受け取り、Ps と Pt を返す。区切りが無ければ、全体を Ps として扱い、
@@ -1368,6 +1385,30 @@ mod tests {
             ),
             b"\x1b]11;rgb:ffff/0101/0080\x07"
         );
+    }
+
+    #[test]
+    fn colour_is_read_from_subparameters() {
+        let direct = |red, green, blue| Some(SpecifiedColour::Direct { red, green, blue });
+        for (subparameters, expected) in [
+            (&[2, 0, 1, 2, 255][..], direct(1, 2, 255)),
+            // 青の後ろ（許容差など）と、番号の後ろは使わない
+            (&[2, 9, 1, 2, 3, 0, 4], direct(1, 2, 3)),
+            (&[5, 255], Some(SpecifiedColour::Indexed(255))),
+            (&[5, 7, 1], Some(SpecifiedColour::Indexed(7))),
+            (&[2, 0, 1, 2], None),
+            (&[2, 0, 1, 2, 256], None),
+            (&[5], None),
+            (&[5, 256], None),
+            (&[3, 0, 1, 2, 3], None),
+            (&[], None),
+        ] {
+            assert_eq!(
+                sgr_colour_from_subparameters(subparameters),
+                expected,
+                "{subparameters:?}"
+            );
+        }
     }
 
     #[test]

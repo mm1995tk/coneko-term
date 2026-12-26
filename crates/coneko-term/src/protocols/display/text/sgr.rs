@@ -15,7 +15,9 @@ use terminal_specs::spec::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
 use terminal_specs::spec::ecma48::{self, ControlSequence, CsiKey, C0, C1};
 use terminal_specs::spec::kitty;
 use terminal_specs::spec::t416::{ColourSpecification, SpecifiedColour};
-use terminal_specs::spec::xterm::{self, sgr_colour, SgrColourError};
+use terminal_specs::spec::xterm::{
+    self, sgr_colour, sgr_colour_from_subparameters, SgrColourError,
+};
 
 /// SGR 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,7 +228,7 @@ impl AttributeIter<'_> {
             }
             // `:` 形式。続くパラメーターは読まない。4 つなら、色空間の無い `38:2:r:g:b`（仕様に無い形）として読む
             sub @ [_, _, _, _] => sgr_colour(&mut sub.iter().copied()).ok()?,
-            sub => SpecifiedColour::from_subparameters(sub)?,
+            sub => sgr_colour_from_subparameters(sub)?,
         };
         Some(match colour {
             SpecifiedColour::Direct { red, green, blue } => Color::Rgb(red, green, blue),
