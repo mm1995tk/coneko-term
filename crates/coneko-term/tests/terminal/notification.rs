@@ -193,16 +193,15 @@ fn buttons_are_read() {
     assert_eq!(n.buttons, ["Yes", "No"]);
 }
 
-/// 空の通知と読めない塊は捨てる。範囲の外の値は無視して、通知は出す。
+/// 空の通知と読めない塊は捨てる。`i` の使えない字は取り除き、読めない値は無視して、通知は出す。
 #[test]
 fn empty_and_invalid_are_dropped() {
     assert!(events("\x1b]99;;\x1b\\").1.is_empty());
-    assert!(events("\x1b]99;i=a b;x\x1b\\").1.is_empty());
-    assert!(events("\x1b]99;i=\x1b;x\x1b\\").1.is_empty());
     assert!(events("\x1b]99;p=bogus;x\x1b\\").1.is_empty());
     assert!(events("\x1b]99\x1b\\").1.is_empty());
     // 読めない値は無視して通知は出す。
-    let n = one("\x1b]99;u=9:o=never:w=-5;x\x1b\\");
+    let n = one("\x1b]99;i=a b:u=9:o=never:w=x;x\x1b\\");
+    assert_eq!(n.id, "ab");
     assert_eq!((n.urgency, n.when, n.timeout), (None, When::Always, None));
 }
 

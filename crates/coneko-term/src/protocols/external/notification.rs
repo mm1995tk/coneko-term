@@ -17,16 +17,20 @@
 //! - `e`（base64 か）は塊ごと。同じ種類で続けて届いた `e=1` の塊は、つなげてから戻す（どこで分けてもよい）。
 //!   `e` の無い塊は、同じ種類の前の塊と同じに読む（最初の塊なら、そのままの字）。
 //! - 題名も本文も空の通知は捨てる。
-//! - `i` に使えるのは `[a-zA-Z0-9_+.-]` だけ。それ以外を含む塊は捨てる（`i` は PTY への返事に
-//!   そのまま入るので、制御文字を通さないため。塊を読むときに確かめる）。
-//! - 知らない `p`、読めない値、大きすぎる通知は捨てる。
+//! - `i`・`g` に使えるのは `[a-zA-Z0-9_+.-]` だけ。それ以外の字は、塊を読むときに取り除く（`i` は PTY への返事に
+//!   そのまま入るので、制御文字を通さないため）。
+//! - 知らない `p` の塊と、大きすぎる通知は捨てる。
+//! - 仕様に無い値は、kitty に合わせて次のように読む。`d`・`c` は 0 のほかを 1、`e` は 1 のほかを 0 とする。`u`・`w` は
+//!   `+` と前後の空白を受け、`w` の -1 より小さい値は -1 とする。それでも読めない値は、書いていないものとして扱う。
 
 use terminal_specs::spec::kitty::notification::{
-    self, is_identifier, is_valid_timeout, write_activated, write_alive_reply, write_closed,
+    is_identifier, is_identifier_byte, write_activated, write_alive_reply, write_closed,
     write_support_reply, Action, CloseReport, Closed, Done, Encoding, Metadata, MetadataKey,
-    Occasion, Support, BUTTON_SEPARATOR,
+    Occasion, Support, Urgency, ACTION_DISABLE, BUTTON_SEPARATOR, LIST_SEPARATOR, MIN_TIMEOUT,
 };
 use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
+
+use std::borrow::Cow;
 
 use crate::support::{base64, decimal};
 use crate::vt::osc;
@@ -45,13 +49,18 @@ pub struct Actions {
 }
 
 impl Actions {
-    /// `a` の値（`,` 区切り。既定から順に当てる。知らない値は読み飛ばす）。
+    /// `a` の値（`,` 区切り。既定から順に当てる。知らない値は読み飛ばす）。`-` に続く `-` と `+` は、kitty と同じく無視する。
     fn parse(v: &str) -> Actions {
         let mut a = Actions::default();
-        for (action, enabled) in notification::actions(v).flatten() {
-            match action {
-                Action::Focus => a.focus = enabled,
-                Action::Report => a.report = enabled,
+        for item in v.split(char::from(LIST_SEPARATOR)) {
+            let (name, enabled) = match item.strip_prefix(char::from(ACTION_DISABLE)) {
+                Some(name) => (name.trim_start_matches(['-', '+']), false),
+                None => (item, true),
+            };
+            match Action::try_from(name.as_bytes()) {
+                Ok(Action::Focus) => a.focus = enabled,
+                Ok(Action::Report) => a.report = enabled,
+                Err(_) => {}
             }
         }
         a
@@ -146,7 +155,6 @@ impl<'a> Command<'a> {
     ///
     /// - Ps の後に `;` が無い。
     /// - メタデータが UTF-8 でない。
-    /// - `i` に使えない字（英字・数字と `_` `+` `.` `-` 以外）がある（`i` は返答にそのまま入るので）。
     /// - `p` が知らない値。
     pub fn chunk(self) -> Option<Chunk<'a>> {
         chunk(osc::split(self.data).1?)
@@ -154,11 +162,11 @@ impl<'a> Command<'a> {
 }
 
 /// 通知の塊 1 つ（`メタデータ ; ペイロード`）。同じキーが何度もあれば、後のものを読む（`t`・`n` は全部）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Chunk<'a> {
     meta: &'a str,
-    /// `i`（無ければ空）。字は確かめてある。
-    pub id: &'a str,
+    /// `i`（無ければ空）。使えない字は取り除いてある。
+    pub id: Cow<'a, str>,
     /// `d`。最後の塊か（既定は真）。
     pub done: bool,
     /// `p`。ペイロードの種類（既定は題名）。
@@ -173,14 +181,14 @@ pub(crate) struct Chunk<'a> {
     pub urgency: Option<u8>,
     /// `c`。
     pub report_close: Option<bool>,
-    /// `w`（-1 以上）。範囲の外は読み飛ばす。
+    /// `w`（-1 以上）。-1 より小さい値は -1 にしてある。読めない値は読み飛ばす。
     pub timeout: Option<i32>,
     /// `f`（base64 のまま。[`crate::support::base64::decode_chunked`] で戻す。戻せなければ、値が無いものとして扱う）。
     pub app_name: Option<&'a str>,
     /// `s`（base64 のまま。`f` と同じ）。
     pub sound: Option<&'a str>,
-    /// `g`。空でなく、字が確かめてあるものだけ。
-    pub icon_cache_id: Option<&'a str>,
+    /// `g`。使えない字を取り除いて、空でないものだけ。
+    pub icon_cache_id: Option<Cow<'a, str>>,
     /// ペイロード（`e` に従って、base64 か、そのままの字）。
     pub payload: &'a [u8],
 }
@@ -206,13 +214,24 @@ fn values(meta: &str, wanted: MetadataKey) -> impl Iterator<Item = &str> {
     items(meta).filter_map(move |(key, value)| (key == wanted).then_some(value))
 }
 
+/// 識別子（`i`・`g`）から、使えない字を取り除く。
+fn sanitized(id: &str) -> Cow<'_, str> {
+    if is_identifier(id) {
+        return Cow::Borrowed(id);
+    }
+    id.bytes()
+        .filter(|&b| is_identifier_byte(b))
+        .map(char::from)
+        .collect()
+}
+
 fn chunk(rest: &[u8]) -> Option<Chunk<'_>> {
     let (meta, payload) = osc::split(rest);
     let payload = payload.unwrap_or_default();
     let meta = std::str::from_utf8(meta).ok()?;
     let mut c = Chunk {
         meta,
-        id: "",
+        id: Cow::Borrowed(""),
         done: true,
         payload_type: PayloadType::Title,
         base64: None,
@@ -228,14 +247,33 @@ fn chunk(rest: &[u8]) -> Option<Chunk<'_>> {
     };
     for (key, value) in items(meta) {
         let Some(item) = Metadata::new(key, value) else {
-            // 識別子か種類が読めない塊は捨てる。ほかのキーは、値だけを読み飛ばす
-            if matches!(key, MetadataKey::Identifier | MetadataKey::PayloadType) {
-                return None;
+            // 仕様に無い値は kitty に合わせて読む
+            match key {
+                MetadataKey::PayloadType => return None,
+                MetadataKey::Identifier => c.id = sanitized(value),
+                MetadataKey::IconCacheId => {
+                    c.icon_cache_id = Some(sanitized(value)).filter(|id| !id.is_empty());
+                }
+                MetadataKey::Done => c.done = true,
+                MetadataKey::Encoding => c.base64 = Some(false),
+                MetadataKey::CloseReport => c.report_close = Some(true),
+                MetadataKey::Urgency => {
+                    let urgency = decimal::lenient(value).and_then(|u| u32::try_from(u).ok());
+                    let urgency = urgency.and_then(|u| Urgency::try_from(u).ok());
+                    c.urgency = urgency.map(|u| u as u8).or(c.urgency);
+                }
+                MetadataKey::Actions
+                | MetadataKey::ApplicationName
+                | MetadataKey::IconName
+                | MetadataKey::Occasion
+                | MetadataKey::Sound
+                | MetadataKey::Type
+                | MetadataKey::Timeout => {}
             }
             continue;
         };
         match item {
-            Metadata::Identifier(id) => c.id = id,
+            Metadata::Identifier(id) => c.id = Cow::Borrowed(id),
             Metadata::Done(done) => c.done = done == Done::Complete,
             Metadata::PayloadType(payload_type) => c.payload_type = payload_type,
             Metadata::Encoding(encoding) => c.base64 = Some(encoding == Encoding::Base64),
@@ -244,16 +282,14 @@ fn chunk(rest: &[u8]) -> Option<Chunk<'_>> {
             Metadata::Urgency(urgency) => c.urgency = Some(urgency as u8),
             Metadata::CloseReport(report) => c.report_close = Some(report == CloseReport::On),
             Metadata::Timeout(text) => {
-                let timeout = decimal::signed(text).filter(|&w| is_valid_timeout(w));
+                let timeout = decimal::lenient(text).map(|w| w.max(MIN_TIMEOUT.into()));
                 let timeout = timeout.and_then(|w| i32::try_from(w).ok());
                 c.timeout = timeout.or(c.timeout);
             }
             Metadata::ApplicationName(name) => c.app_name = Some(name),
             Metadata::Sound(sound) => c.sound = Some(sound),
             Metadata::IconCacheId(id) => {
-                if !id.is_empty() {
-                    c.icon_cache_id = Some(id);
-                }
+                c.icon_cache_id = Some(Cow::Borrowed(id)).filter(|id| !id.is_empty());
             }
             // `t`・`n` は [`Chunk::types`]・[`Chunk::icon_names`] で読む
             Metadata::IconName(_) | Metadata::Type(_) => {}
@@ -472,7 +508,7 @@ pub(crate) fn apply(notifications: &mut Notifications, command: Command<'_>) -> 
         // アイコンの画像は読まない。鍵と、最後の塊かどうかは、ほかの塊と同じに扱う。
         PayloadType::Icon => None,
     };
-    let idx = notifications.pending_for(chunk.id);
+    let idx = notifications.pending_for(&chunk.id);
     let p = &mut notifications.pending[idx];
     if let Some(part) = part {
         p.append(part, chunk.base64, chunk.payload);
@@ -532,7 +568,7 @@ impl Pending {
         if let Some(s) = chunk.sound.and_then(decode_text) {
             n.sound = Some(s);
         }
-        if let Some(g) = chunk.icon_cache_id {
+        if let Some(g) = &chunk.icon_cache_id {
             n.icon_cache_id = Some(g.to_string());
         }
         n.types.extend(chunk.types().filter_map(decode_text));
@@ -704,21 +740,40 @@ mod tests {
         assert_eq!(c.timeout, Some(-1));
         assert_eq!(c.app_name, Some("YXBw"));
         assert_eq!(c.sound, Some("c25k"));
-        assert_eq!(c.icon_cache_id, Some("img"));
+        assert_eq!(c.icon_cache_id.as_deref(), Some("img"));
         assert_eq!(c.types().collect::<Vec<_>>(), ["dA==", "dTI="]);
         assert_eq!(c.icon_names().collect::<Vec<_>>(), ["bg=="]);
     }
 
     #[test]
-    fn values_out_of_range_are_skipped() {
-        let c = one_chunk(b"99;d=0:d=2:e=1:e=x:o=unfocused:o=bogus:u=1:u=3:u=02:c=1:c=9:w=5:w=-2:w=+7:g=ok:g=:g=b\\d:a=focus,zzz;");
-        assert!(!c.done);
-        assert_eq!(c.base64, Some(true));
+    fn values_outside_the_spec_are_read_like_kitty() {
+        let c = one_chunk(b"99;d=0:d=2:e=1:e=x:c=0:c=9:w=5:w=-2:u=1:u=+2:i=a b\x1b:g=b\\d;");
+        assert!(c.done);
+        assert_eq!(c.base64, Some(false));
+        assert_eq!(c.report_close, Some(true));
+        assert_eq!(c.timeout, Some(-1));
+        assert_eq!(c.urgency, Some(2));
+        assert_eq!(c.id, "ab");
+        assert_eq!(c.icon_cache_id.as_deref(), Some("bd"));
+        assert_eq!(one_chunk(b"99;w= +7 :u= 02;").timeout, Some(7));
+        assert_eq!(one_chunk(b"99;w= +7 :u= 02;").urgency, Some(2));
+        assert_eq!(one_chunk(b"99;i=\x1b;").id, "");
+        assert_eq!(one_chunk(b"99;g=ok:g=;").icon_cache_id, None);
+        assert_eq!(
+            one_chunk(b"99;a=report,-+-focus;").actions,
+            Some(Actions {
+                focus: false,
+                report: true
+            })
+        );
+    }
+
+    #[test]
+    fn unreadable_values_are_skipped() {
+        let c = one_chunk(b"99;o=unfocused:o=bogus:u=1:u=3:u=x:w=5:w=x:a=focus,zzz;");
         assert_eq!(c.when, Some(When::Unfocused));
         assert_eq!(c.urgency, Some(1));
-        assert_eq!(c.report_close, Some(true));
         assert_eq!(c.timeout, Some(5));
-        assert_eq!(c.icon_cache_id, Some("ok"));
         assert_eq!(c.actions, Some(Actions::default()));
         // 後の `a` が勝ち、既定から当て直す
         assert_eq!(
@@ -751,8 +806,6 @@ mod tests {
     #[test]
     fn rejected_chunks() {
         assert_eq!(chunk_of(b"99;p=bogus;x"), None);
-        assert_eq!(chunk_of(b"99;i=a b;x"), None);
-        assert_eq!(chunk_of(b"99;i=ok:i=\x1b;x"), None);
         assert_eq!(chunk_of(b"99;i=\xff;x"), None);
     }
 
