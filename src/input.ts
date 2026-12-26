@@ -694,7 +694,13 @@ export function keyPress(
   }
   if (
     !key ||
-    (!after && (ev.altKey || ev.ctrlKey || ev.metaKey) && !isThirdLevelShift(k.host, ev))
+    (!after &&
+      (ev.altKey ||
+        ev.ctrlKey ||
+        ev.metaKey ||
+        ev.getModifierState?.("Super") ||
+        ev.getModifierState?.("Hyper")) &&
+      !isThirdLevelShift(k.host, ev))
   ) {
     return false;
   }

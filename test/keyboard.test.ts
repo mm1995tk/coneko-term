@@ -286,6 +286,42 @@ test("keys: non-ASCII letters of Latin layouts are sent after ESC with Alt; Cont
   assert.equal(key(ev(219, { key: "х", code: "BracketLeft", ctrlKey: true })), ESC);
 });
 
+test("keyEventFromDom reads Hyper and Super", async () => {
+  const platform = { isMac: false, macOptionIsMeta: false };
+  const read = (e: KeyEventLike) => {
+    const event = keyEventFromDom(e, "press", platform);
+    return event && [event.key, event.modifiers];
+  };
+  // Caps Lock の位置を Hyper にした配列
+  assert.deepEqual(read(ev(20, { key: "Hyper", code: "CapsLock" })), [
+    { type: "modifier", key: "leftHyper" },
+    0,
+  ]);
+  assert.deepEqual(read(ev(92, { key: "Hyper", code: "MetaRight" })), [
+    { type: "modifier", key: "rightHyper" },
+    0,
+  ]);
+  const held = (held: string) => ({
+    ...ev(65, { key: "a", code: "KeyA" }),
+    getModifierState: (name: string) => name === held,
+  });
+  assert.deepEqual(read(held("Hyper")), [{ type: "char", char: "a" }, 16]);
+  assert.deepEqual(read(held("Super")), [{ type: "char", char: "a" }, 8]);
+});
+
+test("KeyHandler does not type a letter pressed with Hyper or Super", async () => {
+  for (const held of ["Hyper", "Super"]) {
+    const h = await makeHandler();
+    const e = {
+      ...domEvent(65, { key: "a", code: "KeyA" }),
+      getModifierState: (name: string) => name === held,
+    };
+    keyDown(h.handler, e);
+    keyPress(h.handler, { ...e, charCode: 97 });
+    assert.deepEqual(h.sent, [], held);
+  }
+});
+
 test("keyEventFromDom puts Caps Lock and Num Lock into the modifiers", async () => {
   const locked = {
     ...ev(65, { key: "A", code: "KeyA", ctrlKey: true }),

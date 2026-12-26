@@ -133,6 +133,9 @@
 -	press	char:a	ctrl+alt	-	-	a	legacy	\e\x01
 -	press	char:1	alt+shift	!	-	!	legacy	\e!
 -	press	char:a	super	-	-	a	none	-
+-	press	char:a	hyper	-	-	a	none	-
+-	press	up	hyper	-	-	-	legacy	\e[1;17A
+\e[>1u	press	up	meta	-	-	-	legacy	\e[1;33A
 \e[>1u	press	char:a	-	-	-	a	text	a
 \e[>1u	press	char:a	shift	A	-	A	text	A
 \e[>1u	press	char:a	ctrl	-	-	a	kitty	\e[97;5u

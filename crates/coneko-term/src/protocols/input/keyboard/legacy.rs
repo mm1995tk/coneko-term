@@ -7,6 +7,7 @@
 use super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, Modifiers};
 use super::Held;
 use terminal_specs::spec::ecma48::{write_csi, CsiKey, C0, DEL};
+use terminal_specs::spec::kitty::keyboard::{MODIFIER_HYPER, MODIFIER_META};
 use terminal_specs::spec::xterm::{
     write_cursor_key, write_tilde_key, CursorKey, TildeKey, BACK_TAB_FINAL, KEY_MODIFIER_ALT,
     KEY_MODIFIER_CONTROL, KEY_MODIFIER_META, KEY_MODIFIER_SHIFT,
@@ -41,10 +42,11 @@ pub(crate) struct LegacyOptions {
 /// - Super つきの矢印、Shift か Control つきの Insert、Shift つきの Page Up・Page Down（画面のスクロールは
 ///   呼ぶ側が受け持つ）。
 /// - F13〜F35、Caps Lock などのロックのキー・Print Screen・Pause・メニューキー、修飾キー単独、テンキーの真ん中のキー。
-/// - 字のキーで、xterm.js が送らない組み合わせ（Super つき、Control だけで制御文字の表に無い字 など）。
+/// - 字のキーで、xterm.js が送らない組み合わせ（Super・Hyper・Meta つき、Control だけで制御文字の表に無い字 など）。
 /// - 字を書く場面で [`KeyEvent::text`] が空のとき。
 ///
-/// 修飾キーは Shift・Alt・Control・Super だけを xterm の値（Super は meta の 8）にし、Hyper・Meta とロックの状態は落とす。
+/// 修飾キーは、Shift・Alt・Control・Super を xterm の値（Super は meta の 8）にする。xterm に無い Hyper・Meta は、kitty
+/// keyboard protocol の値（16・32）を足す。ロックの状態は落とす（kitty の仕様の「Legacy functional keys」と同じ）。
 pub(crate) fn write_legacy(
     out: &mut Vec<u8>,
     event: &KeyEvent<'_>,
@@ -104,11 +106,16 @@ pub(crate) fn write_legacy(
             true
         }
         Key::Insert | Key::Keypad(KeypadKey::Insert) => {
-            // Control・Shift つきはコピーと貼り付けに使われることがあるので送らない。修飾キーの値は付けない。
+            // Control・Shift つきはコピーと貼り付けに使われることがあるので送らない。修飾キーの値は、Hyper・Meta の
+            // ときだけ付ける。
             if held.shift || held.ctrl {
                 return false;
             }
-            write_tilde_key(out, TildeKey::Insert, 0);
+            write_tilde_key(
+                out,
+                TildeKey::Insert,
+                if held.hyper || held.meta { value } else { 0 },
+            );
             true
         }
         Key::Delete | Key::Keypad(KeypadKey::Delete) => {
@@ -121,7 +128,7 @@ pub(crate) fn write_legacy(
         }
         Key::Function(key) => function_key(out, key, value, app),
         Key::Char(c) => char_key(out, event, c, held),
-        // テンキーの数字と記号・どのキーか分からない字は、Control・Alt・Super があると送らない。
+        // テンキーの数字と記号・どのキーか分からない字は、Control・Alt・Super・Hyper・Meta があると送らない。
         Key::Keypad(_)
         | Key::Unidentified
         | Key::CapsLock
@@ -136,11 +143,11 @@ pub(crate) fn write_legacy(
 
 /// [`write_legacy`] が、このキー入力を [`KeyEvent::text`] そのままで書くか（書く字が空でも `true`）。
 ///
-/// 字のキー・テンキーの数字と記号・[`Key::Unidentified`] を、Control・Alt・Super なしで押した（繰り返した）とき。
+/// 字のキー・テンキーの数字と記号・[`Key::Unidentified`] を、Shift のほかの修飾キーなしで押した（繰り返した）とき。
 /// ブラウザーは、この種類のキー入力の一部を keydown ではなく keypress・input で送るので、呼ぶ側が見分けるのに使う。
 pub(super) fn is_legacy_text(event: &KeyEvent<'_>) -> bool {
     let held = Held::of(event.modifiers);
-    if event.kind == KeyEventKind::Release || held.ctrl || held.alt || held.sup {
+    if event.kind == KeyEventKind::Release || held.ctrl || held.alt || held.command() {
         return false;
     }
     match event.key {
@@ -169,13 +176,16 @@ pub(super) fn types_text(key: KeypadKey) -> bool {
     )
 }
 
-/// xterm の修飾キーの値の和（Shift 1・Alt 2・Control 4・meta 8）。0 なら修飾キーが無い。
+/// 修飾キーの値の和。xterm の値（Shift 1・Alt 2・Control 4・meta 8）と、kitty keyboard protocol の Hyper 16・Meta 32。
+/// 0 なら修飾キーが無い。
 fn modifier_value(modifiers: Modifiers) -> u32 {
     let held = Held::of(modifiers);
     u32::from(held.shift) * KEY_MODIFIER_SHIFT
         + u32::from(held.alt) * KEY_MODIFIER_ALT
         + u32::from(held.ctrl) * KEY_MODIFIER_CONTROL
         + u32::from(held.sup) * KEY_MODIFIER_META
+        + u32::from(held.hyper) * MODIFIER_HYPER
+        + u32::from(held.meta) * MODIFIER_META
 }
 
 /// 矢印。Super つきは送らない。
@@ -187,12 +197,14 @@ fn arrow(out: &mut Vec<u8>, key: CursorKey, held: Held, value: u32, app: bool) -
     true
 }
 
-/// Page Up・Page Down。Shift つきは送らない（画面のスクロール）。修飾キーの値は Control のときだけ付ける。
+/// Page Up・Page Down。Shift つきは送らない（画面のスクロール）。修飾キーの値は、Control・Hyper・Meta の
+/// どれかがあるときだけ付ける。
 fn page(out: &mut Vec<u8>, key: TildeKey, held: Held, value: u32) -> bool {
     if held.shift {
         return false;
     }
-    write_tilde_key(out, key, if held.ctrl { value } else { 0 });
+    let writes_value = held.ctrl || held.hyper || held.meta;
+    write_tilde_key(out, key, if writes_value { value } else { 0 });
     true
 }
 
@@ -230,19 +242,19 @@ fn write_text(out: &mut Vec<u8>, text: &str) -> bool {
     !text.is_empty()
 }
 
-/// Control・Alt・Super のどれかが付いた字のキー（付いていない字は [`is_legacy_text`] の側で書く）。
+/// Shift のほかの修飾キーが付いた字のキー（付いていない字は [`is_legacy_text`] の側で書く）。
 fn char_key(out: &mut Vec<u8>, event: &KeyEvent<'_>, c: char, held: Held) -> bool {
     let ascii = ascii_of(c, event.alternates.base_layout);
-    if held.alt && !held.sup {
+    if held.alt && !held.command() {
         return alt_key(out, event, c, ascii, held);
     }
     let byte = if !held.ctrl {
-        // Super だけ、Super と Shift。
+        // Super・Hyper・Meta だけか、それと Shift。
         None
-    } else if !held.shift && !held.sup {
+    } else if !held.shift && !held.command() {
         ascii.and_then(control_byte)
     } else {
-        // Control+Shift（と Super つき）: Shift をかけた字が `_` なら US、`@` なら NUL。
+        // Control+Shift（と Super・Hyper・Meta つき）: Shift をかけた字が `_` なら US、`@` なら NUL。
         let shifted = if held.shift {
             event
                 .alternates
@@ -721,10 +733,33 @@ mod tests {
         assert_eq!(key(a.with_kind(KeyEventKind::Release)), None);
     }
 
-    /// 修飾キーのうち、Hyper・Meta とロックの状態は従来の形式に無いので落とす。
+    /// Hyper・Meta は、字を打たないキーでは修飾キーの値に足し、字のキーでは Super と同じく送らない。
     #[test]
-    fn extra_modifiers_are_dropped() {
-        let m = Modifiers::HYPER | Modifiers::META | Modifiers::CAPS_LOCK | Modifiers::NUM_LOCK;
+    fn hyper_and_meta() {
+        let hyper = Modifiers::HYPER;
+        let meta = Modifiers::META;
+        for (k, m, expected) in [
+            (Key::Up, hyper, "\x1b[1;17A"),
+            (Key::Up, meta | CTRL, "\x1b[1;37A"),
+            (Key::Home, hyper | meta, "\x1b[1;49H"),
+            (Key::Function(FunctionKey::F1), hyper, "\x1b[1;17P"),
+            (Key::Delete, meta, "\x1b[3;33~"),
+            (Key::Insert, hyper, "\x1b[2;17~"),
+            (Key::PageUp, hyper, "\x1b[5;17~"),
+        ] {
+            assert_eq!(key(with(k, m)), bytes(expected), "{k:?}");
+        }
+        for m in [hyper, meta] {
+            assert_eq!(key(char_with('a', m).with_text("a")), None);
+            assert_eq!(key(char_with('a', m | CTRL)), None);
+            assert_eq!(key(char_with('a', m | ALT)), None);
+        }
+    }
+
+    /// ロックの状態は従来の形式に無いので落とす。
+    #[test]
+    fn locks_are_dropped() {
+        let m = Modifiers::CAPS_LOCK | Modifiers::NUM_LOCK;
         assert_eq!(key(with(Key::Up, m)), bytes("\x1b[A"));
         assert_eq!(key(with(Key::Up, m | CTRL)), bytes("\x1b[1;5A"));
         assert_eq!(key(char_with('a', m | CTRL)), bytes("\x01"));

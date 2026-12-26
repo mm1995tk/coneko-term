@@ -289,13 +289,15 @@ fn main_key_of_keypad(key: Key) -> Key {
     }
 }
 
-/// 修飾キーのうち、Shift・Alt・Control・Super のどれを押しているか。
+/// 修飾キーのうち、どれを押しているか。
 #[derive(Clone, Copy)]
 struct Held {
     shift: bool,
     alt: bool,
     ctrl: bool,
     sup: bool,
+    hyper: bool,
+    meta: bool,
 }
 
 impl Held {
@@ -305,7 +307,14 @@ impl Held {
             alt: modifiers.contains(Modifiers::ALT),
             ctrl: modifiers.contains(Modifiers::CTRL),
             sup: modifiers.contains(Modifiers::SUPER),
+            hyper: modifiers.contains(Modifiers::HYPER),
+            meta: modifiers.contains(Modifiers::META),
         }
+    }
+
+    /// Super・Hyper・Meta のどれかを押しているか。従来の形式には、これらと字を合わせた書き方が無い。
+    fn command(self) -> bool {
+        self.sup || self.hyper || self.meta
     }
 }
 
