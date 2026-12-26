@@ -140,7 +140,7 @@ pub(crate) struct Images {
     removed: Vec<u32>,
     /// 仮の配置（`U=1`）。画面には置かず、Unicode placeholder が引く。
     virtuals: Vec<VirtualPlacement>,
-    /// 足した仮の配置の数の合計。
+    /// 足した仮の配置の数の合計。仮の配置を新しく足す所は、必ずこれを増やす（増やし忘れると、消えたことを見落とす）。
     virtuals_added: u64,
     /// 前に [`Images::take_virtuals_lost`] を呼んだときの、仮の配置の数と、足した仮の配置の数の合計。
     virtuals_settled: Option<(usize, u64)>,
