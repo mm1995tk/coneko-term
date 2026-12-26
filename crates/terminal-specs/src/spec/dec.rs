@@ -486,6 +486,61 @@ impl ScrollingRegion {
     }
 }
 
+/// 上下のマージン（スクロール範囲の上端と下端の行）と、それで決まるカーソルの行き先（VT510 の手引きの CUU・CUD・DECOM）。
+///
+/// 行の番号は、画面の最初の行を 0 とも 1 とも決めない。引数と返り値は、`top`・`bottom` と同じ数え方の番号。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerticalMargins {
+    /// 上のマージンの行。
+    pub top: usize,
+
+    /// 下のマージンの行。
+    pub bottom: usize,
+}
+
+impl VerticalMargins {
+    /// `row` から `count` 行上へ動かした行。上のマージンで止まる。すでに上のマージンより上にいれば、画面の最初の行
+    /// `first_row` で止まる。
+    #[inline]
+    pub const fn up(self, row: usize, count: usize, first_row: usize) -> usize {
+        let limit = if row >= self.top { self.top } else { first_row };
+        let moved = row.saturating_sub(count);
+        if moved > limit {
+            moved
+        } else {
+            limit
+        }
+    }
+
+    /// `row` から `count` 行下へ動かした行。下のマージンで止まる。すでに下のマージンより下にいれば、画面の最後の行
+    /// `last_row` で止まる。
+    #[inline]
+    pub const fn down(self, row: usize, count: usize, last_row: usize) -> usize {
+        let limit = if row <= self.bottom {
+            self.bottom
+        } else {
+            last_row
+        };
+        let moved = row.saturating_add(count);
+        if moved < limit {
+            moved
+        } else {
+            limit
+        }
+    }
+
+    /// 原点モード（DECOM）で、上のマージンから `offset` 行下の行。マージンの外には出ないので、下のマージンで止まる。
+    #[inline]
+    pub const fn origin_row(self, offset: usize) -> usize {
+        let row = self.top.saturating_add(offset);
+        if row < self.bottom {
+            row
+        } else {
+            self.bottom
+        }
+    }
+}
+
 /// DECCARA・DECRARA（`CSI Pt;Pl;Pb;Pr;Ps… $ r`・`$ t`）の範囲。位置は 1 から数える（原点モードでの読み替えの前）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RectangularArea {
@@ -645,5 +700,31 @@ mod tests {
             let report = ModeReport { query, status };
             assert_eq!(written(|out| report.write(out)), expected);
         }
+    }
+
+    const MARGINS: VerticalMargins = VerticalMargins { top: 2, bottom: 6 };
+
+    #[test]
+    fn up_stops_at_the_top_margin_or_the_first_row() {
+        assert_eq!(MARGINS.up(4, 1, 0), 3);
+        assert_eq!(MARGINS.up(4, 9, 0), 2);
+        assert_eq!(MARGINS.up(8, 9, 0), 2);
+        assert_eq!(MARGINS.up(1, 9, 0), 0);
+    }
+
+    #[test]
+    fn down_stops_at_the_bottom_margin_or_the_last_row() {
+        assert_eq!(MARGINS.down(4, 1, 9), 5);
+        assert_eq!(MARGINS.down(4, 9, 9), 6);
+        assert_eq!(MARGINS.down(0, 9, 9), 6);
+        assert_eq!(MARGINS.down(8, 9, 9), 9);
+    }
+
+    /// どれだけ大きな行の位置も、下のマージンに収まる（足し算があふれない）。
+    #[test]
+    fn origin_rows_stay_between_the_margins() {
+        assert_eq!(MARGINS.origin_row(0), 2);
+        assert_eq!(MARGINS.origin_row(1), 3);
+        assert_eq!(MARGINS.origin_row(usize::MAX), 6);
     }
 }

@@ -66,6 +66,17 @@ number_enum! {
     }
 }
 
+impl SetMode {
+    /// いまのフラグ `current` に `flags` を当てた後のフラグ。
+    pub const fn apply(self, current: u32, flags: u32) -> u32 {
+        match self {
+            Self::Replace => flags,
+            Self::Set => current | flags,
+            Self::Reset => current & !flags,
+        }
+    }
+}
+
 /// 修飾キーのビット shift。報告には、ビットの和に [`MODIFIER_OFFSET`] を足した値を書く。
 pub const MODIFIER_SHIFT: u32 = 1;
 /// 修飾キーのビット alt。
@@ -697,5 +708,12 @@ mod tests {
         let modifiers_or = modifiers.iter().fold(0, |bits, &bit| bits | bit);
         assert_eq!(modifiers_or, 255);
         assert_eq!(modifiers.iter().sum::<u32>(), modifiers_or);
+    }
+
+    #[test]
+    fn set_mode_changes_the_current_flags() {
+        assert_eq!(SetMode::Replace.apply(0b0110, 0b0011), 0b0011);
+        assert_eq!(SetMode::Set.apply(0b0110, 0b0011), 0b0111);
+        assert_eq!(SetMode::Reset.apply(0b0110, 0b0011), 0b0100);
     }
 }

@@ -10,8 +10,8 @@ use crate::terminal::images::{
     FrameBase, FrameOp, Image, PlayState, DEFAULT_GAP, MAX_FRAMES, MAX_OPS,
 };
 use terminal_specs::spec::kitty::graphics::{
-    AnimationKey, AnimationState, CompositionKey, CompositionMode, FrameKey, ImageReference,
-    ImageReferenceError,
+    AnimationKey, AnimationState, CompositionArea, CompositionAreaError, CompositionKey,
+    CompositionMode, FrameKey, ImageReference, ImageReferenceError, Loops,
 };
 
 /// `a=f` の、画像の送り方以外のキー。
@@ -205,7 +205,7 @@ impl Exec<'_> {
         let state = keys.state().map_err(|_| invalid)?;
         let edit = n(AnimationKey::Frame)?.unwrap_or(0);
         let current = n(AnimationKey::CurrentFrame)?.unwrap_or(0);
-        let loops = n(AnimationKey::Loops)?.unwrap_or(0);
+        let loops = n(AnimationKey::Loops)?.and_then(Loops::from_number);
         let gap = keys
             .signed(AnimationKey::Gap)
             .map_err(|_| (id, (EINVAL, "invalid gap")))?
@@ -223,8 +223,11 @@ impl Exec<'_> {
         if current != 0 {
             anim.current = current;
         }
-        if loops != 0 {
-            anim.loops = if loops == 1 { 0 } else { loops - 1 };
+        if let Some(loops) = loops {
+            anim.loops = match loops {
+                Loops::Infinite => 0,
+                Loops::Times(n) => n.get(),
+            };
             anim.played = 0;
         }
         match state {
@@ -270,15 +273,14 @@ impl Exec<'_> {
             n(CompositionKey::SourceFrame)?,
             n(CompositionKey::DestinationFrame)?,
         );
-        let (dst_x, dst_y) = (
-            n(CompositionKey::DestinationLeft)?,
-            n(CompositionKey::DestinationTop)?,
-        );
-        let (src_x, src_y) = (
-            n(CompositionKey::SourceLeft)?,
-            n(CompositionKey::SourceTop)?,
-        );
-        let (w, h) = (n(CompositionKey::Width)?, n(CompositionKey::Height)?);
+        let area = CompositionArea {
+            source_left: n(CompositionKey::SourceLeft)?,
+            source_top: n(CompositionKey::SourceTop)?,
+            destination_left: n(CompositionKey::DestinationLeft)?,
+            destination_top: n(CompositionKey::DestinationTop)?,
+            width: n(CompositionKey::Width)?,
+            height: n(CompositionKey::Height)?,
+        };
         // 規格に無い数（`C=2` など）は、kitty と同じく上書きとして扱う。
         let overwrite = keys.composition_mode().map_err(|_| invalid)?
             != Numbered::Known(CompositionMode::AlphaBlend);
@@ -294,29 +296,22 @@ impl Exec<'_> {
         if iw == 0 || ih == 0 {
             return Err((id, (EINVAL, "the image size is unknown")));
         }
-        let (width, height) = (if w == 0 { iw } else { w }, if h == 0 { ih } else { h });
-        let inside =
-            |start: u32, len: u32, total: u32| start.checked_add(len).is_some_and(|e| e <= total);
-        if !inside(src_x, width, iw)
-            || !inside(src_y, height, ih)
-            || !inside(dst_x, width, iw)
-            || !inside(dst_y, height, ih)
-        {
-            return Err((id, (EINVAL, "rectangle is outside the image")));
-        }
-        let overlap = |a: u32, b: u32, len: u32| a < b + len && b < a + len;
-        if src == dst && overlap(src_x, dst_x, width) && overlap(src_y, dst_y, height) {
-            return Err((id, (EINVAL, "source and destination rectangles overlap")));
-        }
+        let area = area.resolve(iw, ih, src == dst).map_err(|error| {
+            let message = match error {
+                CompositionAreaError::OutOfBounds => "rectangle is outside the image",
+                CompositionAreaError::Overlap => "source and destination rectangles overlap",
+            };
+            (id, (EINVAL, message))
+        })?;
         let op = FrameOp::Compose {
             src,
             dst,
-            src_x,
-            src_y,
-            dst_x,
-            dst_y,
-            width,
-            height,
+            src_x: area.source_left,
+            src_y: area.source_top,
+            dst_x: area.destination_left,
+            dst_y: area.destination_top,
+            width: area.width,
+            height: area.height,
             overwrite,
         };
         if !self.images.push_op(id, op) {

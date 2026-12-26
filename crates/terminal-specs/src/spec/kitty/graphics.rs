@@ -74,6 +74,94 @@ pub const ERROR_SEPARATOR: u8 = b':';
 /// [`AnimationKey::Loops`] の値で、無限に繰り返すことを表すもの。0 は無視、n（2 以上）は n − 1 回繰り返す。
 pub const INFINITE_LOOPS: u32 = 1;
 
+/// アニメーションを繰り返す回数。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loops {
+    /// 無限に繰り返す。
+    Infinite,
+
+    /// この回数だけ繰り返す。
+    Times(NonZeroU32),
+}
+
+impl Loops {
+    /// [`AnimationKey::Loops`] の値を読む。0 は無視する値なので `None`。
+    pub fn from_number(number: u32) -> Option<Self> {
+        match number {
+            INFINITE_LOOPS => Some(Self::Infinite),
+            _ => NonZeroU32::new(number.checked_sub(1)?).map(Self::Times),
+        }
+    }
+}
+
+/// コマの合成（`a=c`）で、画素を写す四角。位置と大きさは画素。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompositionArea {
+    /// 重ねる四角の左端。
+    pub source_left: u32,
+
+    /// 重ねる四角の上端。
+    pub source_top: u32,
+
+    /// 書き換える四角の左端。
+    pub destination_left: u32,
+
+    /// 書き換える四角の上端。
+    pub destination_top: u32,
+
+    /// 四角の幅。0 は画像の幅。
+    pub width: u32,
+
+    /// 四角の高さ。0 は画像の高さ。
+    pub height: u32,
+}
+
+/// [`CompositionArea`] を合成に使えない理由。どちらも、端末は `EINVAL` を返す。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompositionAreaError {
+    /// 四角が画像の外に出る。
+    OutOfBounds,
+
+    /// 同じコマの中で、2 つの四角が重なる。
+    Overlap,
+}
+
+impl CompositionArea {
+    /// 大きさが `image_width`×`image_height` の画像に当てはめ、省いた幅と高さを埋める。`same_frame` は、重ねるコマと
+    /// 書き換えるコマが同じか。
+    pub fn resolve(
+        self,
+        image_width: u32,
+        image_height: u32,
+        same_frame: bool,
+    ) -> Result<Self, CompositionAreaError> {
+        let or_whole = |size, whole| if size == 0 { whole } else { size };
+        let area = Self {
+            width: or_whole(self.width, image_width),
+            height: or_whole(self.height, image_height),
+            ..self
+        };
+        let inside = |start: u32, size: u32, whole: u32| {
+            start.checked_add(size).is_some_and(|end| end <= whole)
+        };
+        if !inside(area.source_left, area.width, image_width)
+            || !inside(area.source_top, area.height, image_height)
+            || !inside(area.destination_left, area.width, image_width)
+            || !inside(area.destination_top, area.height, image_height)
+        {
+            return Err(CompositionAreaError::OutOfBounds);
+        }
+        let overlaps = |a: u32, b: u32, size: u32| a.abs_diff(b) < size;
+        if same_frame
+            && overlaps(area.source_left, area.destination_left, area.width)
+            && overlaps(area.source_top, area.destination_top, area.height)
+        {
+            return Err(CompositionAreaError::Overlap);
+        }
+        Ok(area)
+    }
+}
+
 /// [`DisplayKey::ZIndex`] の境目（本文の「INT32_MIN/2」）。これより小さい値の画像は、既定でない背景色の
 /// セルの下に描く。負の値の画像は字の下に描く。
 pub const BELOW_BACKGROUND_Z_INDEX: i32 = -1_073_741_824;
@@ -1633,6 +1721,49 @@ mod tests {
             (cell(Some(3), Some(6), Some(9)), placeholder(3, 6, 9)),
         ] {
             assert_eq!(resolve(given, Some(left)), resolved);
+        }
+    }
+
+    #[test]
+    fn loops_count_one_less_than_the_number() {
+        assert_eq!(Loops::from_number(0), None);
+        assert_eq!(Loops::from_number(1), Some(Loops::Infinite));
+        assert_eq!(Loops::from_number(2), NonZeroU32::new(1).map(Loops::Times));
+    }
+
+    #[test]
+    fn composition_area_stays_in_the_image_and_does_not_overlap() {
+        let area =
+            |source: (u32, u32), destination: (u32, u32), size: (u32, u32)| CompositionArea {
+                source_left: source.0,
+                source_top: source.1,
+                destination_left: destination.0,
+                destination_top: destination.1,
+                width: size.0,
+                height: size.1,
+            };
+        let whole = area((0, 0), (0, 0), (0, 0));
+        assert_eq!(
+            whole.resolve(10, 6, false),
+            Ok(area((0, 0), (0, 0), (10, 6)))
+        );
+        assert_eq!(
+            whole.resolve(10, 6, true),
+            Err(CompositionAreaError::Overlap)
+        );
+        // 辺が接するだけなら重ならない
+        let touching = area((0, 0), (5, 0), (5, 6));
+        assert_eq!(touching.resolve(10, 6, true), Ok(touching));
+        for outside in [
+            area((6, 0), (0, 0), (5, 1)),
+            area((0, 0), (0, 6), (1, 1)),
+            area((u32::MAX, 0), (0, 0), (1, 1)),
+        ] {
+            assert_eq!(
+                outside.resolve(10, 6, false),
+                Err(CompositionAreaError::OutOfBounds),
+                "{outside:?}"
+            );
         }
     }
 }

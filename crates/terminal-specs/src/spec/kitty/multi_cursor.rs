@@ -167,6 +167,36 @@ pub enum Target {
     Screen,
 }
 
+impl Target {
+    /// `rows` 行 `columns` 列の画面の中にある部分。無ければ `None`。
+    ///
+    /// 四角は画面と重なる部分だけを残し、画面の外のセルは無視する。
+    pub fn within(self, rows: u32, columns: u32) -> Option<Self> {
+        match self {
+            Self::MainCursor | Self::Screen => Some(self),
+            Self::Point { row, column } => {
+                let inside = (1..=rows).contains(&row) && (1..=columns).contains(&column);
+                inside.then_some(self)
+            }
+            Self::Rectangle {
+                top,
+                left,
+                bottom,
+                right,
+            } => {
+                let (top, left) = (top.max(1), left.max(1));
+                let (bottom, right) = (bottom.min(rows), right.min(columns));
+                (top <= bottom && left <= right).then_some(Self::Rectangle {
+                    top,
+                    left,
+                    bottom,
+                    right,
+                })
+            }
+        }
+    }
+}
+
 /// 形を当てる命令の欄 `座標の種類 : 座標…` が指す所を、書かれた順に返す。組や四角に足りない数は無視する。
 pub fn targets(
     coordinate_type: CoordinateType,
@@ -456,5 +486,29 @@ mod tests {
     fn spec_constants() {
         assert_eq!(FIELD_SEPARATOR, b';');
         assert_eq!(SUBFIELD_SEPARATOR, b':');
+    }
+
+    #[test]
+    fn targets_keep_only_the_part_on_the_screen() {
+        let point = |row, column| Target::Point { row, column };
+        assert_eq!(point(24, 80).within(24, 80), Some(point(24, 80)));
+        for outside in [point(0, 1), point(1, 0), point(25, 1), point(1, 81)] {
+            assert_eq!(outside.within(24, 80), None, "{outside:?}");
+        }
+
+        let rectangle = |top, left, bottom, right| Target::Rectangle {
+            top,
+            left,
+            bottom,
+            right,
+        };
+        for (target, expected) in [
+            (rectangle(2, 3, 4, 5), Some(rectangle(2, 3, 4, 5))),
+            (rectangle(0, 0, 99, 99), Some(rectangle(1, 1, 24, 80))),
+            (rectangle(25, 1, 30, 5), None),
+            (rectangle(4, 1, 2, 5), None),
+        ] {
+            assert_eq!(target.within(24, 80), expected, "{target:?}");
+        }
     }
 }

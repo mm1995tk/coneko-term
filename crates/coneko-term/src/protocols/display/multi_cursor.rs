@@ -254,19 +254,21 @@ pub(crate) fn apply<'s>(screen: &'s mut Screen, command: Command<'_>) -> Option<
     None
 }
 
-/// 座標 1 つに形を当てる。命令の座標は 1 から数え、四角は端を含む（画面に収めるのは画面がする）。
+/// 座標 1 つに形を当てる。命令の座標は 1 から数え、四角は端を含む。
 fn set_extra_cursors(screen: &mut Screen, shape: Option<ExtraCursorShape>, target: Target) {
     let (rows, cols) = (screen.rows(), screen.cols());
+    let Some(target) = target.within(rows as u32, cols as u32) else {
+        return;
+    };
     match target {
         Target::MainCursor => {
             let c = screen.cursor();
             screen.extra_cursors.set(c.x, c.y, shape);
         }
         Target::Point { row, column } => {
-            let (y, x) = (row as usize, column as usize);
-            if (1..=rows).contains(&y) && (1..=cols).contains(&x) {
-                screen.extra_cursors.set(x - 1, y - 1, shape);
-            }
+            screen
+                .extra_cursors
+                .set(column as usize - 1, row as usize - 1, shape);
         }
         Target::Rectangle {
             top,
@@ -274,8 +276,8 @@ fn set_extra_cursors(screen: &mut Screen, shape: Option<ExtraCursorShape>, targe
             bottom,
             right,
         } => {
-            // 1 から数えて端を含む `a..=b` は、0 から数えて `a - 1..b`。0 は 1 と同じに扱う
-            let span = |a: u32, b: u32| (a as usize).saturating_sub(1)..b as usize;
+            // 1 から数えて端を含む `a..=b` は、0 から数えて `a - 1..b`
+            let span = |a: u32, b: u32| a as usize - 1..b as usize;
             screen.set_extra_cursors_in(span(top, bottom), span(left, right), shape);
         }
         Target::Screen => screen.set_extra_cursors_in(0..rows, 0..cols, shape),

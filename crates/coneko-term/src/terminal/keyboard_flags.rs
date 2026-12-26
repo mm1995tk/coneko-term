@@ -53,13 +53,7 @@ impl KeyboardFlagStack {
     /// `CSI = flags ; mode u`。一番上を置き換える（1）・足す（2）・引く（3）。
     /// 空なら、0 を積んだものとして変える。
     pub(crate) fn modify(&mut self, flags: u32, mode: SetMode) {
-        let flags = flags & SUPPORTED;
-        let cur = self.flags();
-        let new = match mode {
-            SetMode::Replace => flags,
-            SetMode::Set => cur | flags,
-            SetMode::Reset => cur & !flags,
-        };
+        let new = mode.apply(self.flags(), flags & SUPPORTED);
         match self.stack.last_mut() {
             Some(top) => *top = new,
             None => self.stack.push(new),
