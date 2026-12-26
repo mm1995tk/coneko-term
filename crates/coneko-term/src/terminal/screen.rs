@@ -627,6 +627,7 @@ impl Screen {
             .rev()
             .find(|&y| !self.row(y).is_blank())
             .map_or(0, |y| y + 1);
+        self.charge_relative_positions();
         let relatives = self.relative_positions(|_| None);
         let relatives = relatives
             .into_iter()
