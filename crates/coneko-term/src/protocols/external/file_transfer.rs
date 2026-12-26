@@ -2,7 +2,7 @@
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/file-transfer-protocol/>
 //!
-//! キー・値・区切りの定義は `terminal-specs` の `kitty::file_transfer` のものを使う。
+//! キー・値・区切りの定義と、キーと値に分けることは `terminal-specs` の `kitty::file_transfer` のものを使う。
 //!
 //! ここでは、クライアント（ssh 先のプログラム）が送る命令を読んでイベント（[`FileTransferEvent`]。端末が
 //! [`crate::Event::FileTransfer`] にする）にするところと、その答え（`ac=status`・`ac=file`・`ac=data`・
@@ -35,8 +35,6 @@
 //!
 //! # 数と語の読み方
 //!
-//! 変更の前の読み方を保つ。OSC 72（[`crate::protocols::external::dnd`]）とは読み方が違う。
-//!
 //! - 整数（`mod`・`prm`・`sz`・`q`）: 先頭の `-` を 1 つだけ受け、`+` は受けない。先頭の `0` は受ける。`i64` に
 //!   収まらなければ命令を読まない。`-1` は指定なし。`sz` は負なら指定なし、`prm` は `u32` に収まらなければ指定なし。
 //!   `q` は `0`・`1`・`2` でなければ命令を読まない。
@@ -46,9 +44,8 @@
 //! - 同じキーが何度もあれば後のものを読み、`=` の無い項目と知らないキーは読み飛ばす。
 
 use terminal_specs::spec::kitty::file_transfer::{
-    is_safe_string_byte, write_command, Action, Compression, Failure, Field,
-    FileType as SpecFileType, Key, TransmissionType, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
-    MAX_CHUNK_BYTES, UNSPECIFIED,
+    fields, is_safe_string, specified, write_command, Action, Compression, Failure, Field,
+    FileType as SpecFileType, Key, TransmissionType, MAX_CHUNK_BYTES,
 };
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 use terminal_specs::WriteSequence;
@@ -353,7 +350,7 @@ struct Fields<'a> {
 fn opt_int(s: Option<&str>) -> Option<Option<i64>> {
     match s {
         None => Some(None),
-        Some(s) => decimal::signed(s).map(|n| (n != UNSPECIFIED).then_some(n)),
+        Some(s) => decimal::signed(s).map(specified),
     }
 }
 
@@ -361,39 +358,33 @@ fn opt_unsigned(s: Option<&str>) -> Option<Option<u64>> {
     Some(opt_int(s)?.and_then(|n| u64::try_from(n).ok()))
 }
 
-fn is_safe(s: &str) -> bool {
-    s.bytes().all(is_safe_string_byte)
-}
-
 fn safe_id(s: Option<&str>) -> Option<&str> {
-    s.filter(|s| !s.is_empty() && is_safe(s))
+    s.filter(|s| !s.is_empty() && is_safe_string(s))
 }
 
 impl<'a> Fields<'a> {
     fn parse(text: &'a str) -> Fields<'a> {
         let mut f = Fields::default();
-        for kv in text.split(KEY_SEPARATOR as char) {
-            let Some((k, v)) = kv.split_once(KEY_VALUE_SEPARATOR as char) else {
-                continue;
+        for (key, value) in fields(text) {
+            let Some(value) = value else { continue };
+            let slot = match key {
+                Key::Action => &mut f.ac,
+                Key::Compression => &mut f.zip,
+                Key::FileType => &mut f.ft,
+                Key::TransmissionType => &mut f.tt,
+                Key::Id => &mut f.id,
+                Key::FileId => &mut f.fid,
+                Key::Bypass => &mut f.pw,
+                Key::Quiet => &mut f.q,
+                Key::ModificationTime => &mut f.mtime,
+                Key::Permissions => &mut f.prm,
+                Key::Size => &mut f.sz,
+                Key::Name => &mut f.n,
+                Key::Parent => &mut f.pr,
+                Key::Data => &mut f.d,
+                Key::Status => continue,
             };
-            let slot = match Key::try_from(k.as_bytes()) {
-                Ok(Key::Action) => &mut f.ac,
-                Ok(Key::Compression) => &mut f.zip,
-                Ok(Key::FileType) => &mut f.ft,
-                Ok(Key::TransmissionType) => &mut f.tt,
-                Ok(Key::Id) => &mut f.id,
-                Ok(Key::FileId) => &mut f.fid,
-                Ok(Key::Bypass) => &mut f.pw,
-                Ok(Key::Quiet) => &mut f.q,
-                Ok(Key::ModificationTime) => &mut f.mtime,
-                Ok(Key::Permissions) => &mut f.prm,
-                Ok(Key::Size) => &mut f.sz,
-                Ok(Key::Name) => &mut f.n,
-                Ok(Key::Parent) => &mut f.pr,
-                Ok(Key::Data) => &mut f.d,
-                Ok(Key::Status) | Err(_) => continue,
-            };
-            *slot = Some(v);
+            *slot = Some(value);
         }
         f
     }
@@ -667,7 +658,7 @@ fn write_listing(out: &mut impl Extend<u8>, id: &str, l: &FileTransferListing) {
         // 使えない字を含む `pr` は、キーごと書かない。
         l.parent
             .as_deref()
-            .filter(|id| is_safe(id))
+            .filter(|id| is_safe_string(id))
             .map(Field::Parent),
         data.map(Field::Data),
     ];

@@ -158,6 +158,23 @@ pub const MAX_PATH_COMPONENT_BYTES: usize = 255;
 /// パス全体の UTF-8 のバイト数の上限。
 pub const MAX_PATH_BYTES: usize = 4096;
 
+/// 命令（OSC の番号の後ろの `キー=値 ; キー=値 …`）を、キーと値に分けて、書かれた順に返す。知らないキーの項目は、仕様に
+/// 従って飛ばす。`=` が無い項目の値は `None` になる。
+pub fn fields(command: &str) -> impl Iterator<Item = (Key, Option<&str>)> {
+    command.split(char::from(KEY_SEPARATOR)).filter_map(|item| {
+        let (key, value) = match item.split_once(char::from(KEY_VALUE_SEPARATOR)) {
+            Some((key, value)) => (key, Some(value)),
+            None => (item, None),
+        };
+        Some((Key::try_from(key.as_bytes()).ok()?, value))
+    })
+}
+
+/// `safe_string` の字（[`is_safe_string_byte`]）だけか。空は真。
+pub fn is_safe_string(text: &str) -> bool {
+    text.bytes().all(is_safe_string_byte)
+}
+
 /// `safe_string` に使える字か。英字・数字と `_`・`:`・`.`・`/`・`@`・`-`。
 pub const fn is_safe_string_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':' | b'.' | b'/' | b'@' | b'-')
@@ -165,6 +182,11 @@ pub const fn is_safe_string_byte(byte: u8) -> bool {
 
 /// 整数のキー（`mod`・`prm`・`sz`）で「指定なし」を表す値。省略したときもこの値として読む。
 pub const UNSPECIFIED: i64 = -1;
+
+/// 整数のキー（`mod`・`prm`・`sz`）の値。[`UNSPECIFIED`] なら `None`。
+pub fn specified(value: i64) -> Option<i64> {
+    (value != UNSPECIFIED).then_some(value)
+}
 
 /// 端末が送る命令の、`ac` と `id` のほかのキーと値。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,6 +327,15 @@ mod tests {
     use super::*;
     use crate::test_support::check_names;
     use crate::test_support::check_numbers;
+
+    #[test]
+    fn unknown_keys_are_ignored() {
+        assert!(fields("ac=send;zz=1;;id;n=YQ==").eq([
+            (Key::Action, Some("send")),
+            (Key::Id, None),
+            (Key::Name, Some("YQ==")),
+        ]));
+    }
 
     #[test]
     fn numbers_match_the_fixed_lists() {
