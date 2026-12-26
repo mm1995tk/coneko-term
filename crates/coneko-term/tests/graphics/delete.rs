@@ -276,3 +276,40 @@ fn erasing_the_screen_deletes_visible_relative_placements() {
     t.write(b"\x1b[2J");
     assert_eq!(spots(&t), [(-3, 0, 1, 1)]);
 }
+
+/// `d=r` は、ID が `x` 以上 `y` 以下の画像の配置（仮の配置も）を消す。大文字なら、配置の無い画像も捨てる。
+#[test]
+fn delete_by_id_range() {
+    let sent = || {
+        let mut t = Terminal::new(8, 20);
+        for id in 1..=5 {
+            send_big(&mut t, &format!("a=t,i={id},q=2"));
+        }
+        for id in [1, 2, 4, 5] {
+            apc(&mut t, &format!("a=p,i={id},C=1,q=2"));
+        }
+        apc(&mut t, "a=p,U=1,i=3,c=1,r=1,q=2");
+        t
+    };
+    let images = |t: &Terminal| t.images().map(|i| i.id).collect::<Vec<_>>();
+
+    let mut t = sent();
+    apc(&mut t, "a=d,d=r,x=2,y=4");
+    assert_eq!(ids(&t), [1, 5]);
+    assert_eq!(images(&t), [1, 2, 3, 4, 5]);
+    // 仮の配置も消えているので、それを引く字があっても出ない
+    t.write("\x1b[38;5;3m\u{10EEEE}".as_bytes());
+    assert_eq!(ids(&t), [1, 5]);
+
+    let mut t = sent();
+    apc(&mut t, "a=d,d=R,x=2,y=4");
+    assert_eq!(ids(&t), [1, 5]);
+    assert_eq!(images(&t), [1, 5]);
+
+    // 逆さの範囲と、書いていない範囲には、画像が無い
+    let mut t = sent();
+    apc(&mut t, "a=d,d=R,x=4,y=2");
+    apc(&mut t, "a=d,d=R");
+    assert_eq!(images(&t), [1, 2, 3, 4, 5]);
+    assert_eq!(ids(&t), [1, 2, 4, 5]);
+}

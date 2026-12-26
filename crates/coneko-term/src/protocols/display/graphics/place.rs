@@ -10,6 +10,7 @@ use crate::terminal::screen::{
     AutoSide, Feed, Placement, PlacementName, RelativePlacement, Screen, MAX_RELATIVES,
 };
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 use terminal_specs::spec::kitty::graphics::{
     CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey, PlacementKind,
     MIN_RELATIVE_CHAIN, PARENT_CYCLE, PARENT_NOT_FOUND, PARENT_TOO_DEEP,
@@ -61,12 +62,14 @@ pub(super) enum Effect {
 }
 
 /// `a=d` の対象。`x`・`y` は 1 始まり（kitty と同じ）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum DeleteTarget {
     /// 見えている配置すべて。
     All,
     /// 画像の配置。`placement` が 0 でなければその配置だけ。
     Image { id: u32, placement: u32 },
+    /// ID がこの範囲の画像の配置。
+    IdRange(RangeInclusive<u32>),
     /// カーソルのセルにかかる配置。
     Cursor,
     /// セル `(x, y)` にかかる配置。
@@ -82,7 +85,7 @@ pub(super) enum DeleteTarget {
 }
 
 /// `a=d` の中身。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct DeleteSpec {
     pub target: DeleteTarget,
     /// 大文字: 配置が無くなった画像のデータも捨てる。
@@ -457,8 +460,9 @@ impl Exec<'_> {
             Delete::Column => DeleteTarget::Column(key(DeleteKey::X)?),
             Delete::Row => DeleteTarget::Row(key(DeleteKey::Y)?),
             Delete::ZIndex => DeleteTarget::Z(signed_z()?),
-            // アニメーションのフレーム（`f`）は持たないので、消すものが無い。ID の範囲（`r`）は扱わない。
-            Delete::Frames | Delete::IdRange => return Ok(()),
+            Delete::IdRange => DeleteTarget::IdRange(key(DeleteKey::X)?..=key(DeleteKey::Y)?),
+            // コマだけを消すこと（`f`）は扱わない。
+            Delete::Frames => return Ok(()),
         };
         self.effects.push(Effect::Delete(DeleteSpec {
             target,
@@ -529,25 +533,26 @@ fn delete_placements(images: &mut Images, screen: &mut Screen, spec: DeleteSpec)
     };
     // 1 始まりの値を 0 始まりに（0 は 1 と同じ）。
     let cell = |v: u32| i64::from(v.max(1) - 1);
-    let hit = |row: i64, col: i64, p: &Placement| match spec.target {
+    let hit = |row: i64, col: i64, p: &Placement| match &spec.target {
         DeleteTarget::All => visible(row, p),
-        DeleteTarget::Image { id, placement } => {
+        &DeleteTarget::Image { id, placement } => {
             p.image_id == id && (placement == 0 || p.placement_id == placement)
         }
+        DeleteTarget::IdRange(ids) => ids.contains(&p.image_id),
         DeleteTarget::Cursor => visible(row, p) && covers(row, col, p, c.x as i64, c.y as i64),
-        DeleteTarget::Cell { x, y } => visible(row, p) && covers(row, col, p, cell(x), cell(y)),
-        DeleteTarget::CellZ { x, y, z } => {
+        &DeleteTarget::Cell { x, y } => visible(row, p) && covers(row, col, p, cell(x), cell(y)),
+        &DeleteTarget::CellZ { x, y, z } => {
             visible(row, p) && p.z == z && covers(row, col, p, cell(x), cell(y))
         }
-        DeleteTarget::Column(x) => {
+        &DeleteTarget::Column(x) => {
             let x = cell(x);
             visible(row, p) && col <= x && x < col + i64::from(p.cols)
         }
-        DeleteTarget::Row(y) => {
+        &DeleteTarget::Row(y) => {
             let y = cell(y);
             visible(row, p) && row <= y && y < row + i64::from(p.rows)
         }
-        DeleteTarget::Z(z) => visible(row, p) && p.z == z,
+        &DeleteTarget::Z(z) => visible(row, p) && p.z == z,
     };
     if !virtual_parents(images, screen).is_empty() {
         images.charge(
@@ -561,18 +566,36 @@ fn delete_placements(images: &mut Images, screen: &mut Screen, spec: DeleteSpec)
         .map(|(at, r)| match at {
             Some((row, col)) => hit(row, col, &r.placement),
             // 位置が決まらない配置は、名指しでだけ消える
-            None => matches!(spec.target, DeleteTarget::Image { .. }) && hit(0, 0, &r.placement),
+            None => {
+                matches!(
+                    spec.target,
+                    DeleteTarget::Image { .. } | DeleteTarget::IdRange(_)
+                ) && hit(0, 0, &r.placement)
+            }
         })
         .collect::<Vec<bool>>()
         .into_iter();
     let mut ids = screen.retain_placements(|row, p| !hit(row, p.col as i64, p));
     ids.extend(screen.retain_relatives(|_| !relatives.next().unwrap_or(false)));
     // 仮の配置（U=1）は、ID か番号で消すときだけ消える（ほかの d= は触らない）。
-    if let DeleteTarget::Image { id, placement } = spec.target {
-        // 配置の番号が無ければ、配置の無い画像も捨てる対象にする。
-        if images.remove_virtuals(id, placement) || placement == 0 {
-            ids.push(id);
+    // 配置の番号が無ければ、配置の無い画像も捨てる対象にする。
+    match &spec.target {
+        &DeleteTarget::Image { id, placement } => {
+            if images.remove_virtuals(id, placement) || placement == 0 {
+                ids.push(id);
+            }
         }
+        DeleteTarget::IdRange(range) => {
+            images.remove_virtuals_of(range);
+            ids.extend(images.ids_in(range));
+        }
+        DeleteTarget::All
+        | DeleteTarget::Cursor
+        | DeleteTarget::Cell { .. }
+        | DeleteTarget::CellZ { .. }
+        | DeleteTarget::Column(_)
+        | DeleteTarget::Row(_)
+        | DeleteTarget::Z(_) => {}
     }
     if spec.free {
         free_unplaced(images, screen, ids);

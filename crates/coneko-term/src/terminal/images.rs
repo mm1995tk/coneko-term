@@ -9,6 +9,7 @@
 
 use crate::support::work;
 use std::collections::{HashMap, VecDeque};
+use std::ops::RangeInclusive;
 
 /// 持つ画像の合計の大きさの既定の上限（バイト）。kitty の既定と同じ 320 MiB。
 pub const DEFAULT_QUOTA: usize = 320 * 1024 * 1024;
@@ -367,6 +368,22 @@ impl Images {
         self.virtuals
             .retain(|v| !(v.image_id == id && (placement == 0 || v.placement_id == placement)));
         self.virtuals.len() != before
+    }
+
+    /// ID が `ids` にある画像の仮の配置を、すべて消す。
+    pub(crate) fn remove_virtuals_of(&mut self, ids: &RangeInclusive<u32>) {
+        self.charge(self.virtuals.len());
+        self.virtuals.retain(|v| !ids.contains(&v.image_id));
+    }
+
+    /// ID が `ids` にある画像の ID。古い順。
+    pub(crate) fn ids_in(&mut self, ids: &RangeInclusive<u32>) -> Vec<u32> {
+        self.charge(self.order.len());
+        self.order
+            .iter()
+            .copied()
+            .filter(|id| ids.contains(id))
+            .collect()
     }
 
     /// 画像 `id` の仮の配置があるか。
