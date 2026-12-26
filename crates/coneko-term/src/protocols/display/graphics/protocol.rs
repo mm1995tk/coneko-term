@@ -11,22 +11,23 @@
 //!
 //! 実行では、ペイロードの各塊を [`Base64Decoder`] で逐次復号する。省略時の値・規格に無い数や対応しない値の
 //! 扱い・誤りの符号と文言とその順番・分割送信の続き・画像の保持はここで決める（規格の crate の説明のとおり、
-//! 誤りの符号は端末が選ぶ）。返事のバイト列は [`Response`] で書く。
+//! 誤りの符号は端末が選ぶ）。返事を送るかと、返事に書く ID は [`send`] が決める。
 //!
 //! 命令 1 つの実行の入口は [`apply`]。画像の表と画面を書き、出力（PTY への返事と、残った行送り）を
 //! 返す。出力を出口に書くのは呼ぶ側（ターミナル）。
 
+use std::num::NonZeroU32;
+
 use super::animation::{self, FrameKeys};
 use super::keys::{last, lenient, Keys, Numbered};
 use super::place::{self, Effect, PlaceKeys};
-use super::restore::Apc;
 use crate::support::base64::Base64Decoder;
 use crate::terminal::images::{Image, ImageFormat, Images, AUTO_ID_BASE};
 use crate::terminal::screen::{Feed, Screen};
 use terminal_specs::spec::kitty::graphics::{
-    Action, AnimationKey, CompositionKey, Compression, DeleteKey, DisplayKey, Format, FrameKey,
-    GeneralKey, ImageKey, Medium, More, Quiet, TransmissionKey, APC_IDENTIFIER, CONTROL_DATA_END,
-    ERROR_SEPARATOR, KEY_SEPARATOR, OK,
+    Action, AnimationKey, CompositionKey, Compression, DeleteKey, DisplayKey, Failure, Format,
+    FrameKey, GeneralKey, ImageKey, Medium, More, Quiet, Reply, TransmissionKey, APC_IDENTIFIER,
+    CONTROL_DATA_END, KEY_SEPARATOR,
 };
 use terminal_specs::WriteSequence;
 
@@ -187,50 +188,6 @@ pub struct Target {
     pub quiet: u32,
 }
 
-/// 返事 1 つ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Response<'a> {
-    /// 送り手が付けた宛先。返事をするかは、`id` と `number` が両方 0 でないことと `quiet` で決める。
-    pub target: Target,
-    /// 書き出す `i=` に使う ID（端末が決めた ID や、番号で引いた画像の ID）。`target.id` が 0 でなければ
-    /// `target.id` を書く。
-    pub assigned_id: u32,
-    /// 成功か、失敗の誤りの符号と説明。
-    pub body: Result<(), (&'a str, &'a str)>,
-}
-
-impl WriteSequence for Response<'_> {
-    /// 返事のバイト列を `out` に足す。送り手が `i` も `I` も付けていないか、`q` で抑えたときは何も足さない。
-    fn write(&self, out: &mut impl Extend<u8>) {
-        let t = self.target;
-        if t.id == 0 && t.number == 0 {
-            return;
-        }
-        let quiet = match self.body {
-            Ok(()) => t.quiet >= u32::from(Quiet::ReportFailures),
-            Err(_) => t.quiet >= u32::from(Quiet::ReportNothing),
-        };
-        if quiet {
-            return;
-        }
-        let id = if t.id != 0 { t.id } else { self.assigned_id };
-        let mut apc = Apc::start(out);
-        apc.nonzero(u8::from(ImageKey::ImageId), id);
-        apc.nonzero(u8::from(ImageKey::ImageNumber), t.number);
-        apc.nonzero(u8::from(ImageKey::PlacementId), t.placement);
-        let out = apc.payload();
-        match self.body {
-            Ok(()) => out.extend(OK.iter().copied()),
-            Err((code, message)) => {
-                out.extend(code.bytes());
-                out.extend([ERROR_SEPARATOR]);
-                out.extend(message.bytes());
-            }
-        }
-        apc.finish();
-    }
-}
-
 /// 幅・高さの上限（kitty と同じ）。
 const MAX_DIMENSION: u32 = 10000;
 
@@ -287,12 +244,26 @@ pub(super) type Fail = (&'static str, &'static str);
 
 pub(super) const EINVAL: &str = "EINVAL";
 
-/// 返事を `out` に入れる。`assigned_id` は書き出す `i=` に使う ID（[`Response`]）。
+/// 返事を `out` に入れる。送り手が `i` も `I` も付けていないか、`q` で抑えたときは何も入れない。
+///
+/// `assigned_id` は、送り手が `i` を付けていないときに `i=` に書く ID（端末が決めた ID や、番号で引いた画像の
+/// ID）。無ければ 0。
 pub(super) fn send(target: &Target, assigned_id: u32, result: Result<(), Fail>, out: &mut Vec<u8>) {
-    Response {
-        target: *target,
-        assigned_id,
-        body: result,
+    let requested_id = NonZeroU32::new(target.id);
+    let image_number = NonZeroU32::new(target.number);
+    if requested_id.is_none() && image_number.is_none() {
+        return;
+    }
+    // 規格に無い 3 以上は 2 と同じに扱う
+    let quiet = Quiet::try_from(target.quiet).unwrap_or(Quiet::ReportNothing);
+    if quiet.suppresses(&result) {
+        return;
+    }
+    Reply {
+        image_id: requested_id.or(NonZeroU32::new(assigned_id)),
+        image_number,
+        placement_id: NonZeroU32::new(target.placement),
+        result: result.map_err(|(code, message)| Failure { code, message }),
     }
     .write(out);
 }
@@ -798,14 +769,9 @@ mod tests {
         );
     }
 
-    fn response(target: Target, assigned_id: u32, body: Result<(), (&str, &str)>) -> Vec<u8> {
+    fn response(target: Target, assigned_id: u32, result: Result<(), Fail>) -> Vec<u8> {
         let mut out = Vec::new();
-        Response {
-            target,
-            assigned_id,
-            body,
-        }
-        .write(&mut out);
+        send(&target, assigned_id, result, &mut out);
         out
     }
 

@@ -1,6 +1,5 @@
 //! 画面の復元（[`crate::Terminal::serialize`]）に使う、画像（[`write_image`]）と配置（[`write_placement`]）の
-//! 書き出し。どちらも返事を抑え（`q=2`）、配置ではカーソルを動かさない（`C=1`）。APC を書く部品（[`Apc`]）は、
-//! 返事の書き出し（`super::protocol`）も使う。
+//! 書き出し。どちらも返事を抑え（`q=2`）、配置ではカーソルを動かさない（`C=1`）。
 
 use crate::vt::sequence::write_decimal;
 use terminal_specs::spec::ecma48::{C0, C1};
@@ -128,23 +127,23 @@ pub(crate) fn write_placement(out: &mut Vec<u8>, p: &Placement) {
 }
 
 /// APC の開始から終端まで、制御データの `キー=値` を `,` で区切って書く。
-pub(super) struct Apc<'o, O> {
+struct Apc<'o, O> {
     out: &'o mut O,
     first: bool,
 }
 
 impl<'o, O: Extend<u8>> Apc<'o, O> {
-    pub(super) fn start(out: &'o mut O) -> Self {
+    fn start(out: &'o mut O) -> Self {
         out.extend([u8::from(C0::Esc), C1::Apc.esc_final(), APC_IDENTIFIER]);
         Self { out, first: true }
     }
 
-    pub(super) fn payload(&mut self) -> &mut O {
+    fn payload(&mut self) -> &mut O {
         self.out.extend([CONTROL_DATA_END]);
         self.out
     }
 
-    pub(super) fn finish(self) {
+    fn finish(self) {
         self.out.extend([u8::from(C0::Esc), C1::St.esc_final()]);
     }
 
@@ -161,7 +160,7 @@ impl<'o, O: Extend<u8>> Apc<'o, O> {
         write_decimal(self.out, u64::from(v));
     }
 
-    pub(super) fn nonzero(&mut self, key: u8, v: u32) {
+    fn nonzero(&mut self, key: u8, v: u32) {
         if v != 0 {
             self.number(key, v);
         }

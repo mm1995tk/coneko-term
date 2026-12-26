@@ -47,6 +47,11 @@
 //! 端末の側が決める。返事の誤りの符号（`ENOENT`・`EINVAL` など）も、本文に閉じた一覧が無く
 //! 端末が選ぶので持たない。
 
+use core::num::NonZeroU32;
+
+use crate::spec::ecma48::{write_decimal, C0, C1};
+use crate::support::WriteSequence;
+
 /// APC の本体の最初の字。これで始まる APC が kitty graphics の命令と返事。
 pub const APC_IDENTIFIER: u8 = b'G';
 
@@ -267,6 +272,76 @@ number_enum! {
         ReportFailures = 1,
         /// 2。失敗の返事もしない。
         ReportNothing = 2,
+    }
+}
+
+impl Quiet {
+    /// 結果が `result` の返事を抑えるか。
+    pub const fn suppresses<T, E>(self, result: &Result<T, E>) -> bool {
+        match self {
+            Self::ReportAll => false,
+            Self::ReportFailures => result.is_ok(),
+            Self::ReportNothing => true,
+        }
+    }
+}
+
+/// 命令への返事（`ESC _ G i=…,I=…,p=… ; 本文 ESC \`）。
+///
+/// 機能の問い合わせ（`a=q` に `e` を付けたもの）への返事に並べるキーは持たない。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reply<'a> {
+    /// `i`。画像の ID。命令が番号（`I`）で画像を指したときは、端末が決めた ID。
+    pub image_id: Option<NonZeroU32>,
+
+    /// `I`。命令に書かれた画像の番号。
+    pub image_number: Option<NonZeroU32>,
+
+    /// `p`。命令に書かれた配置の ID。
+    pub placement_id: Option<NonZeroU32>,
+
+    /// 命令の結果。
+    pub result: Result<(), Failure<'a>>,
+}
+
+/// 失敗の返事の本文（`ECODE:message`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Failure<'a> {
+    /// 誤りの符号（`ENOENT` など）。
+    pub code: &'a str,
+
+    /// 説明。印字できる ASCII の字と空白だけにする。
+    pub message: &'a str,
+}
+
+impl WriteSequence for Reply<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        out.extend([u8::from(C0::Esc), C1::Apc.esc_final(), APC_IDENTIFIER]);
+        let keys = [
+            (ImageKey::ImageId, self.image_id),
+            (ImageKey::ImageNumber, self.image_number),
+            (ImageKey::PlacementId, self.placement_id),
+        ];
+        let written = keys
+            .into_iter()
+            .filter_map(|(key, value)| Some((key, value?)));
+        for (i, (key, value)) in written.enumerate() {
+            if i > 0 {
+                out.extend([KEY_SEPARATOR]);
+            }
+            out.extend([u8::from(key), KEY_VALUE_SEPARATOR]);
+            write_decimal(out, value.get().into());
+        }
+        out.extend([CONTROL_DATA_END]);
+        match self.result {
+            Ok(()) => out.extend(OK.iter().copied()),
+            Err(Failure { code, message }) => {
+                out.extend(code.bytes());
+                out.extend([ERROR_SEPARATOR]);
+                out.extend(message.bytes());
+            }
+        }
+        out.extend([u8::from(C0::Esc), C1::St.esc_final()]);
     }
 }
 
@@ -1040,6 +1115,51 @@ mod tests {
         }
         assert_eq!(APC_IDENTIFIER, b'G');
         assert_eq!(OK, b"OK");
+    }
+
+    #[test]
+    fn replies_are_written() {
+        let failure = Failure {
+            code: "ENOENT",
+            message: "image not found",
+        };
+        for (image_id, image_number, placement_id, result, expected) in [
+            (31, 0, 0, Ok(()), &b"\x1b_Gi=31;OK\x1b\\"[..]),
+            (99, 13, 0, Ok(()), b"\x1b_Gi=99,I=13;OK\x1b\\"),
+            (5, 0, 7, Ok(()), b"\x1b_Gi=5,p=7;OK\x1b\\"),
+            (
+                0,
+                13,
+                0,
+                Err(failure),
+                b"\x1b_GI=13;ENOENT:image not found\x1b\\",
+            ),
+            (u32::MAX, 0, 0, Ok(()), b"\x1b_Gi=4294967295;OK\x1b\\"),
+        ] {
+            let reply = Reply {
+                image_id: NonZeroU32::new(image_id),
+                image_number: NonZeroU32::new(image_number),
+                placement_id: NonZeroU32::new(placement_id),
+                result,
+            };
+            assert_eq!(
+                crate::test_support::written(|out| reply.write(out)),
+                expected,
+                "{reply:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn quiet_suppresses_replies() {
+        for (quiet, success, failure) in [
+            (Quiet::ReportAll, false, false),
+            (Quiet::ReportFailures, true, false),
+            (Quiet::ReportNothing, true, true),
+        ] {
+            assert_eq!(quiet.suppresses(&Ok::<(), ()>(())), success, "{quiet:?}");
+            assert_eq!(quiet.suppresses(&Err::<(), ()>(())), failure, "{quiet:?}");
+        }
     }
 
     #[test]
