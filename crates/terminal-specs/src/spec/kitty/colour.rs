@@ -6,8 +6,9 @@
 //! 書いたもの。知らないキーには、キーを詰め物なしの base64 にした値で `unknown=…` と答える。
 //!
 //! 色の値の書き方（`rgb:`・`#`・`rgbi:`・名前と、`@` の不透明度）は [`EncodedColour`] で読む。名前の色の値は
-//! 持たない。色を積む・戻す OSC 30001・30101 は [`super::OperatingSystemCommand`] にある。
+//! [`super::colour_name`] にある。色を積む・戻す OSC 30001・30101 は [`super::OperatingSystemCommand`] にある。
 
+use super::colour_name::named_colour;
 use super::OperatingSystemCommand;
 use crate::spec::rfc4648::write_base64_unpadded;
 use crate::spec::xterm::{write_osc, OscTerminator};
@@ -134,9 +135,9 @@ pub fn split_item(item: &[u8]) -> (&[u8], Operation<'_>) {
 
 /// 色の指定（仕様の「Color value encoding」）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EncodedColour<'a> {
+pub struct EncodedColour {
     /// 色の値。
-    pub value: ColourValue<'a>,
+    pub value: ColourValue,
 
     /// `@` に続く不透明度。書かれたままの値で、0〜1 に切り詰めていない（仕様は、負の値に別の意味を持たせてもよいと
     /// する）。書いていなければ `None`。
@@ -145,7 +146,7 @@ pub struct EncodedColour<'a> {
 
 /// 色の値。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ColourValue<'a> {
+pub enum ColourValue {
     /// `rgb:r/g/b`。赤・緑・青。
     Scaled([ScaledComponent; 3]),
 
@@ -155,8 +156,8 @@ pub enum ColourValue<'a> {
     /// `rgbi:r/g/b`。赤・緑・青の、0〜1 の強さ。範囲の外の値は切り詰めてある。
     Intensity([f64; 3]),
 
-    /// ほかの書き方。色の名前（大文字と小文字は区別しない）として読む。仕様に無い名前のこともある。
-    Name(&'a [u8]),
+    /// 名前。値は、その色の赤・緑・青。
+    Named([u8; 3]),
 }
 
 /// `rgb:` の値 1 つ。強さは [`max`](Self::max) に対する `value` の割合。
@@ -169,9 +170,10 @@ pub struct ScaledComponent {
     pub max: u16,
 }
 
-impl<'a> EncodedColour<'a> {
+impl EncodedColour {
     /// 色の指定を読む。`rgb:`・`#`・`rgbi:` の後ろや `@` の後ろが仕様の形でなければ `None`。
-    pub fn parse(specification: &'a [u8]) -> Option<Self> {
+    /// 仕様に無い名前も `None`。
+    pub fn parse(specification: &[u8]) -> Option<Self> {
         let (value, alpha) = match specification.iter().position(|&b| b == b'@') {
             Some(at) => (&specification[..at], Some(real(&specification[at + 1..])?)),
             None => (specification, None),
@@ -196,7 +198,7 @@ impl<'a> EncodedColour<'a> {
                 Some(hexadecimal(digits)? << (16 - 4 * digits.len()))
             })?)
         } else {
-            ColourValue::Name(value)
+            ColourValue::Named(named_colour(value)?)
         };
         Some(Self { value, alpha })
     }
@@ -338,7 +340,7 @@ mod tests {
                 ColourValue::Intensity([1.0, 0.0, 0.5]),
                 None,
             ),
-            (b"Red@-1", ColourValue::Name(b"Red"), Some(-1.0)),
+            (b"Red@-1", ColourValue::Named([0xFF, 0, 0]), Some(-1.0)),
         ] {
             assert_eq!(
                 EncodedColour::parse(text),
@@ -360,6 +362,7 @@ mod tests {
             b"rgbi:0/0",
             b"red@",
             b"red@x",
+            b"nonsense",
         ] {
             assert_eq!(EncodedColour::parse(text), None, "{text:?}");
         }

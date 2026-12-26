@@ -5,7 +5,7 @@ use terminal_specs::spec::kitty::colour::{ColourValue, EncodedColour, ScaledComp
 
 /// 色の指定（`rgb:`・`#`・`rgbi:`・名前）を、1 つの値が 8 ビットの RGB にする。読めなければ `None`。
 ///
-/// 書き方は [`EncodedColour`] で読む。不透明度は使わない。名前は、X11 の色の一部だけを受ける。
+/// 書き方は [`EncodedColour`] で読む。不透明度は使わない。
 pub fn parse_spec(spec: &[u8]) -> Option<Rgb> {
     match EncodedColour::parse(spec)?.value {
         ColourValue::Scaled(components) => {
@@ -18,33 +18,9 @@ pub fn parse_spec(spec: &[u8]) -> Option<Rgb> {
         ColourValue::Intensity(components) => {
             Some(components.map(|value| (value * 255.0).round() as u8))
         }
-        ColourValue::Name(name) => NAMES
-            .iter()
-            .find(|(n, _)| n.as_bytes().eq_ignore_ascii_case(name))
-            .map(|(_, c)| *c),
+        ColourValue::Named(colour) => Some(colour),
     }
 }
-
-/// 受け付ける色の名前（X11 の色の一部。大文字小文字は区別しない）。
-const NAMES: &[(&str, Rgb)] = &[
-    ("black", [0, 0, 0]),
-    ("white", [255, 255, 255]),
-    ("red", [255, 0, 0]),
-    ("green", [0, 255, 0]),
-    ("blue", [0, 0, 255]),
-    ("yellow", [255, 255, 0]),
-    ("cyan", [0, 255, 255]),
-    ("magenta", [255, 0, 255]),
-    ("gray", [190, 190, 190]),
-    ("grey", [190, 190, 190]),
-    ("orange", [255, 165, 0]),
-    ("purple", [160, 32, 240]),
-    ("brown", [165, 42, 42]),
-    ("pink", [255, 192, 203]),
-    ("navy", [0, 0, 128]),
-    ("gold", [255, 215, 0]),
-    ("maroon", [176, 48, 96]),
-];
 
 #[cfg(test)]
 mod tests {
@@ -69,6 +45,7 @@ mod tests {
             (b"RED@0.5", [255, 0, 0]),
             (b"Maroon", [176, 48, 96]),
             (b"grey", [190, 190, 190]),
+            (b"Dark Green", [0, 100, 0]),
         ] {
             assert_eq!(parse_spec(spec), Some(rgb), "{spec:?}");
         }

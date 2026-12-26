@@ -28,6 +28,7 @@ use crate::support::WriteSequence;
 
 pub mod clipboard;
 pub mod colour;
+pub mod colour_name;
 pub mod dnd;
 pub mod file_transfer;
 pub mod graphics;
