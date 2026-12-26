@@ -70,6 +70,8 @@
 -	press	enter	alt	-	-	-	legacy	\e\r
 -	press	tab	-	-	-	-	legacy	\t
 -	press	tab	shift	-	-	-	legacy	\e[Z
+-	press	tab	alt	-	-	-	legacy	\e\t
+-	press	tab	alt+shift	-	-	-	legacy	\e\e[Z
 -	press	backspace	-	-	-	-	legacy	\x7f
 -	press	backspace	ctrl	-	-	-	legacy	\x08
 \e[>1u	press	enter	-	-	-	-	legacy	\r
@@ -92,6 +94,7 @@
 \e[?1h	press	home	-	-	-	-	legacy	\eOH
 \e[?1h	press	end	shift	-	-	-	legacy	\e[1;2F
 -	press	insert	-	-	-	-	legacy	\e[2~
+-	press	insert	alt	-	-	-	legacy	\e[2;3~
 -	press	insert	shift	-	-	-	none	-
 \e[>31u	press	insert	ctrl	-	-	-	none	-
 \e[>2u	release	insert	ctrl	-	-	-	none	-
@@ -99,6 +102,8 @@
 \e[>2u	repeat	delete	-	-	-	-	kitty	\e[3;1:2~
 -	press	pageUp	-	-	-	-	legacy	\e[5~
 -	press	pageDown	ctrl	-	-	-	legacy	\e[6;5~
+-	press	pageUp	alt	-	-	-	legacy	\e[5;3~
+-	press	pageDown	super	-	-	-	legacy	\e[6;9~
 -	press	pageUp	shift	-	-	-	none	-
 \e[>2u	repeat	pageUp	shift	-	-	-	none	-
 \e[>31u	press	pageDown	shift	-	-	-	none	-

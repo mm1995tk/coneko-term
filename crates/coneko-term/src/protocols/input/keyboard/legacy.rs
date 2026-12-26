@@ -1,9 +1,7 @@
 //! 従来の形式（xterm の ctlseqs の「PC-Style Function Keys」と制御文字）でのキーの書き出し。
 //!
-//! 字のキーは、kitty の文書「Comprehensive keyboard handling in terminals」の「Legacy text keys」と、文書より多くの組み合わせを
-//! 従来の形式で送る kitty 本体に合わせる（[`char_key`]）。字を打たないキーは、xterm.js 6.0.0 の `evaluateKeyboardEvent` が送る
-//! バイト列と同じものを書く。xterm.js の癖（Page Up・Page Down は Control のときだけ修飾キーの値を付ける、Insert は
-//! 修飾キーの値を付けない など）も保つ。
+//! kitty の文書「Comprehensive keyboard handling in terminals」の「Legacy key event encoding」に合わせる。字のキーは、文書より
+//! 多くの組み合わせを従来の形式で送る kitty 本体に合わせる（[`char_key`]）。
 
 use super::key::{AlternateKeys, FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, Modifiers};
 use super::Held;
@@ -74,6 +72,9 @@ pub(crate) fn write_legacy(
             true
         }
         Key::Tab => {
+            if held.alt {
+                out.push(ESC);
+            }
             if held.shift {
                 write_csi(out, CsiKey::new(None, None, BACK_TAB_FINAL), []);
             } else {
@@ -107,16 +108,11 @@ pub(crate) fn write_legacy(
             true
         }
         Key::Insert | Key::Keypad(KeypadKey::Insert) => {
-            // Control・Shift つきはコピーと貼り付けに使われることがあるので送らない。修飾キーの値は、Hyper・Meta の
-            // ときだけ付ける。
+            // Control・Shift つきはコピーと貼り付けに使われることがあるので送らない。
             if held.shift || held.ctrl {
                 return false;
             }
-            write_tilde_key(
-                out,
-                TildeKey::Insert,
-                if held.hyper || held.meta { value } else { 0 },
-            );
+            write_tilde_key(out, TildeKey::Insert, value);
             true
         }
         Key::Delete | Key::Keypad(KeypadKey::Delete) => {
@@ -200,14 +196,12 @@ fn arrow(out: &mut Vec<u8>, key: CursorKey, held: Held, value: u32, app: bool) -
     true
 }
 
-/// Page Up・Page Down。Shift つきは送らない（画面のスクロール）。修飾キーの値は、Control・Hyper・Meta の
-/// どれかがあるときだけ付ける。
+/// Page Up・Page Down。Shift つきは送らない（画面のスクロール）。
 fn page(out: &mut Vec<u8>, key: TildeKey, held: Held, value: u32) -> bool {
     if held.shift {
         return false;
     }
-    let writes_value = held.ctrl || held.hyper || held.meta;
-    write_tilde_key(out, key, if writes_value { value } else { 0 });
+    write_tilde_key(out, key, value);
     true
 }
 
@@ -365,6 +359,8 @@ mod tests {
         assert_eq!(key(with(Key::Backspace, ALT)), bytes("\x1b\x7f"));
         assert_eq!(key(KeyEvent::press(Key::Tab)), bytes("\t"));
         assert_eq!(key(with(Key::Tab, SHIFT)), bytes("\x1b[Z"));
+        assert_eq!(key(with(Key::Tab, ALT)), bytes("\x1b\t"));
+        assert_eq!(key(with(Key::Tab, ALT | SHIFT)), bytes("\x1b\x1b[Z"));
         assert_eq!(key(KeyEvent::press(Key::Escape)), bytes("\x1b"));
         assert_eq!(key(with(Key::Escape, ALT)), bytes("\x1b\x1b"));
     }
@@ -403,14 +399,14 @@ mod tests {
         assert_eq!(key(KeyEvent::press(Key::Insert)), bytes("\x1b[2~"));
         assert_eq!(key(with(Key::Insert, SHIFT)), None);
         assert_eq!(key(with(Key::Insert, CTRL)), None);
-        assert_eq!(key(with(Key::Insert, ALT)), bytes("\x1b[2~"));
+        assert_eq!(key(with(Key::Insert, ALT)), bytes("\x1b[2;3~"));
         assert_eq!(key(KeyEvent::press(Key::Delete)), bytes("\x1b[3~"));
         assert_eq!(key(with(Key::Delete, ALT)), bytes("\x1b[3;3~"));
         assert_eq!(key(KeyEvent::press(Key::PageUp)), bytes("\x1b[5~"));
         assert_eq!(key(KeyEvent::press(Key::PageDown)), bytes("\x1b[6~"));
         assert_eq!(key(with(Key::PageUp, CTRL)), bytes("\x1b[5;5~"));
         assert_eq!(key(with(Key::PageDown, CTRL)), bytes("\x1b[6;5~"));
-        assert_eq!(key(with(Key::PageUp, ALT)), bytes("\x1b[5~"));
+        assert_eq!(key(with(Key::PageUp, ALT)), bytes("\x1b[5;3~"));
         // Shift+PageUp・PageDown は画面のスクロール（呼ぶ側）なので送らない。
         assert_eq!(key(with(Key::PageUp, SHIFT)), None);
         assert_eq!(key(with(Key::PageDown, SHIFT)), None);
