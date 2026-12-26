@@ -44,7 +44,7 @@ pub struct Packet<'a> {
     pub kind: Option<Type>,
     /// `id`（無ければ空）。使えない字を取り除く前のもの。[`clean_id`] で取り除く。
     pub id: &'a str,
-    /// `loc`。無いか空なら主のクリップボード、`primary` なら primary selection、知らない値なら `None`。
+    /// `loc`。無ければ主のクリップボード、`primary` なら primary selection、知らない値なら `None`。
     pub location: Option<ClipboardLocation>,
     /// `mime`（base64 のまま。[`mime`] で戻す）。
     pub mime: Option<&'a str>,
@@ -78,9 +78,6 @@ pub(super) fn packet(rest: &[u8]) -> Option<Packet<'_>> {
 
 fn location(loc: &str) -> Option<ClipboardLocation> {
     use terminal_specs::spec::kitty::clipboard::Location;
-    if loc.is_empty() {
-        return Some(ClipboardLocation::Clipboard);
-    }
     match Location::try_from(loc.as_bytes()) {
         Ok(Location::Primary) => Some(ClipboardLocation::Primary),
         Err(_) => None,
@@ -102,34 +99,13 @@ fn mime(decoded: &[u8]) -> Option<&str> {
     (!mime.is_empty() && !mime.chars().any(|c| c.is_control() || c.is_whitespace())).then_some(mime)
 }
 
-/// OSC 5522 の `type=read`・`type=walias` のペイロードを base64 から戻したものを、MIME の種類の並びとして
-/// 読む。UTF-8 でなければ `None`。
-fn mime_types(decoded: &[u8]) -> Option<MimeTypes<'_>> {
-    std::str::from_utf8(decoded)
-        .ok()
-        .map(|text| MimeTypes { text })
-}
-
-/// MIME の種類の並び（[`mime_types`]）。
-///
-/// 仕様の区切りは空白 1 字（`kitty::clipboard::MIME_SEPARATOR`）だが、変更の前の挙動を保つため、ほかの
-/// ASCII の空白（タブ・改行など）も区切りとして受け、続いた区切りは 1 つとして読む。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct MimeTypes<'a> {
-    text: &'a str,
-}
-
-impl<'a> MimeTypes<'a> {
-    /// MIME の種類を前から 1 つずつ。
-    pub fn iter(self) -> std::str::SplitAsciiWhitespace<'a> {
-        self.text.split_ascii_whitespace()
-    }
-
-    /// 種類の一覧の頼み（並びがちょうど `.` 1 つ）か。
-    pub fn is_list_request(self) -> bool {
-        let mut it = self.iter();
-        it.next() == Some(LIST_MIME_TYPES) && it.next().is_none()
-    }
+/// OSC 5522 の `type=read`・`type=walias` のペイロードを base64 から戻したものを、空白 1 字で区切った MIME の種類の並び
+/// として読む。UTF-8 でないか、[`mime`] で読めない種類が 1 つでもあれば `None`。
+fn mime_types(decoded: &[u8]) -> Option<Vec<&str>> {
+    decoded
+        .split(|&b| b == kitty::MIME_SEPARATOR)
+        .map(mime)
+        .collect()
 }
 
 /// OSC 5522 の状態: 組み立て中の書き込み（同時に 1 つ）と、呼ぶ側の答えを待つもの。エラーのあとは
@@ -278,7 +254,7 @@ impl Osc5522 {
         let names = decoded
             .as_deref()
             .and_then(mime_types)
-            .map(|m| m.iter().map(str::to_string).collect::<Vec<_>>());
+            .map(|names| names.into_iter().map(str::to_string).collect::<Vec<_>>());
         let (Some(target), Some(names)) = (packet.mime.and_then(decode_mime), names) else {
             return Some(error(&p.id, ClipboardWriteError::Einval));
         };
@@ -318,14 +294,13 @@ impl Osc5522 {
         let location = p.location?;
         let decoded = base64::decode(p.payload)?;
         let types = mime_types(&decoded)?;
-        let mimes: Vec<String> = types.iter().map(str::to_string).collect();
-        if mimes.is_empty() || mimes.len() > MAX_READ_MIMES {
+        if types.len() > MAX_READ_MIMES {
             return None;
         }
-        let request = if types.is_list_request() {
+        let request = if types == [LIST_MIME_TYPES] {
             ClipboardReadRequest::Types
         } else {
-            ClipboardReadRequest::Mimes(mimes)
+            ClipboardReadRequest::Mimes(types.into_iter().map(str::to_string).collect())
         };
         let id = clean_id(p.id);
         if self.reads.len() >= MAX_WAITING {
@@ -1141,10 +1116,7 @@ mod tests {
         assert_eq!(pkt(b"5522;type=read").kind, Some(Type::Read));
         assert_eq!(pkt(b"5522;type=bogus").kind, None);
         assert_eq!(pkt(b"5522;").kind, None);
-        assert_eq!(
-            pkt(b"5522;loc=").location,
-            Some(ClipboardLocation::Clipboard)
-        );
+        assert_eq!(pkt(b"5522;loc=").location, None);
         assert_eq!(pkt(b"5522;loc=secondary").location, None);
         // ペイロードの中の `;` はペイロードのまま
         assert_eq!(pkt(b"5522;type=wdata;a;b").payload, b"a;b");
@@ -1162,22 +1134,23 @@ mod tests {
         assert_eq!(mime(b"text\x7f"), None);
         assert_eq!(mime(b"\xff"), None);
 
-        let m = mime_types(b"text/plain  image/png\t\nx").unwrap();
         assert_eq!(
-            m.iter().collect::<Vec<_>>(),
-            ["text/plain", "image/png", "x"]
+            mime_types(b"text/plain image/png"),
+            Some(vec!["text/plain", "image/png"])
         );
-        assert!(!m.is_list_request());
-        // 規格の区切り（空白 1 字）でも分ける
-        let sep = terminal_specs::spec::kitty::clipboard::MIME_SEPARATOR;
-        let joined = [b"a".as_slice(), &[sep], b"b"].concat();
-        assert_eq!(mime_types(&joined).unwrap().iter().count(), 2);
-        assert!(mime_types(b".").unwrap().is_list_request());
-        assert!(mime_types(b" . ").unwrap().is_list_request());
-        assert!(!mime_types(b". .").unwrap().is_list_request());
-        assert!(!mime_types(b".x").unwrap().is_list_request());
-        assert_eq!(mime_types(b"").unwrap().iter().count(), 0);
-        assert_eq!(mime_types(b"\xff"), None);
+        assert_eq!(mime_types(b"."), Some(vec!["."]));
+        // 区切りは空白 1 字だけ
+        for invalid in [
+            &b""[..],
+            b" ",
+            b"a/b ",
+            b"a/b  c/d",
+            b"a/b\tc/d",
+            b"a/b\nc/d",
+            b"\xff",
+        ] {
+            assert_eq!(mime_types(invalid), None, "{invalid:?}");
+        }
     }
 
     #[test]
