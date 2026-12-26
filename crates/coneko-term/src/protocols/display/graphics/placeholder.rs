@@ -64,11 +64,6 @@ fn read_row(cells: &[Cell]) -> impl Iterator<Item = (usize, Option<Placeholder>)
     })
 }
 
-/// placeholder が表す画像の ID。
-fn image_id(holder: Placeholder) -> u32 {
-    holder.image_id_high << 24 | holder.foreground
-}
-
 /// 仮の配置 `wanted` の位置（行, 列）。それを引く placeholder のうち、いちばん上の行といちばん左の列。
 /// 引く字が無い配置は入れない。
 pub(super) fn positions<'a>(
@@ -82,7 +77,7 @@ pub(super) fn positions<'a>(
     for (row, cells) in rows {
         for (x, holder) in read_row(cells) {
             let Some(holder) = holder else { continue };
-            let key = (image_id(holder), holder.underline);
+            let key = (holder.image_id(), holder.underline);
             let name = *referred.entry(key).or_insert_with(|| {
                 let v = graphics.virtual_placement(key.0, key.1)?;
                 let name = PlacementName::new(v.image_id, v.placement_id, v.order);
@@ -110,7 +105,7 @@ pub(crate) fn derive<'a>(
     for (row, cells) in rows {
         let mut run: Option<Run> = None;
         for (x, holder) in read_row(cells) {
-            let next = holder.map(|h| (image_id(h), h.underline, h.row, h.column));
+            let next = holder.map(|h| (h.image_id(), h.underline, h.row, h.column));
             if let (Some(r), Some((image_id, placement_id, hr, hc))) = (&mut run, next) {
                 if r.image_id == image_id
                     && r.placement_id == placement_id

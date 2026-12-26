@@ -1223,6 +1223,13 @@ pub struct Placeholder {
     pub image_id_high: u32,
 }
 
+impl Placeholder {
+    /// 画像の ID。
+    pub const fn image_id(self) -> u32 {
+        self.image_id_high << 24 | self.foreground
+    }
+}
+
 impl PlaceholderCell {
     /// 省かれた値を、左隣のセルから決める。`left` は、左隣が placeholder のときの、決まった値。
     ///
@@ -1765,5 +1772,18 @@ mod tests {
                 "{outside:?}"
             );
         }
+    }
+
+    /// 仕様の例。42 + (2 << 24)。
+    #[test]
+    fn placeholder_image_id_has_the_high_byte_from_the_third_diacritic() {
+        let placeholder = Placeholder {
+            foreground: 42,
+            underline: 0,
+            row: 0,
+            column: 0,
+            image_id_high: 2,
+        };
+        assert_eq!(placeholder.image_id(), 33_554_474);
     }
 }

@@ -100,6 +100,32 @@ name_enum! {
     "待っている理由"
 }
 
+impl State {
+    /// 新しいシェルのプロンプト（OSC 133 の `A`）が始まったときと、端末につながるプロセスが終わったときに、この状態の
+    /// 記録を消すか。
+    ///
+    /// 仕様は [`State::Idle`] の記録を消すかを端末に任せるので、`drop_idle` で受け取る。[`State::Clear`] は記録の
+    /// 状態ではないので、いつも偽。
+    pub const fn is_dropped_at_prompt(self, drop_idle: bool) -> bool {
+        match self {
+            Self::Working | Self::Blocked => true,
+            Self::Idle => drop_idle,
+            Self::Done | Self::Error | Self::Clear => false,
+        }
+    }
+}
+
+/// 記録 `id` の祖先の id を、近いものから順に返す。最後は根の記録（空の id）で、根の記録に祖先は無い。
+///
+/// 記録があるとは限らない（仕様で、親の記録は無くてもよい）。
+pub fn ancestors(id: &str) -> impl Iterator<Item = &str> {
+    let parent = |id: &str| match id.rsplit_once(char::from(ID_SEGMENT_SEPARATOR)) {
+        Some((parent, _)) => Some(parent.len()),
+        None => (!id.is_empty()).then_some(0),
+    };
+    core::iter::successors(Some(id), move |id| id.get(..parent(id)?)).skip(1)
+}
+
 /// プログラムが端末に送るもの。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request<'a, T> {
@@ -612,5 +638,27 @@ mod tests {
                 "{b}"
             );
         }
+    }
+
+    #[test]
+    fn ancestors_end_at_the_root_record() {
+        assert!(ancestors("a/bc/d").eq(["a/bc", "a", ""]));
+        assert!(ancestors("a").eq([""]));
+        assert_eq!(ancestors("").next(), None);
+    }
+
+    #[test]
+    fn prompt_drops_unfinished_records() {
+        for (state, dropped) in [
+            (State::Working, true),
+            (State::Blocked, true),
+            (State::Done, false),
+            (State::Error, false),
+        ] {
+            assert_eq!(state.is_dropped_at_prompt(true), dropped, "{state:?}");
+            assert_eq!(state.is_dropped_at_prompt(false), dropped, "{state:?}");
+        }
+        assert!(State::Idle.is_dropped_at_prompt(true));
+        assert!(!State::Idle.is_dropped_at_prompt(false));
     }
 }
