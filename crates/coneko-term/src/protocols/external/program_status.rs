@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(c.terminator(), Terminator::St);
     }
 
-    /// `title`・`msg` は、base64 を戻した字になる。詰め物は、全部付けるか、全部省く。
+    /// `title`・`msg` は、base64 を戻した字になる。詰め物は、一部か全部を省いてもよい（kitty と同じ）。
     #[test]
     fn text_is_decoded() {
         let title = |data: &[u8]| match from_osc(data, Terminator::Bel)?.request()? {
@@ -167,8 +167,9 @@ mod tests {
         };
         assert_eq!(title(b"7501;state=done:title=YQ"), Some("a".into()));
         assert_eq!(title(b"7501;state=done:title=YQ=="), Some("a".into()));
+        assert_eq!(title(b"7501;state=done:title=YQ="), Some("a".into()));
         assert_eq!(title(b"7501;state=done:title="), Some("".into()));
-        for unreadable in ["YQ=", "Y", "YWJjZ", "/w", "Cg"] {
+        for unreadable in ["Y", "YWJjZ", "/w", "Cg"] {
             let data = format!("7501;state=done:title={unreadable}");
             assert_eq!(title(data.as_bytes()), None, "{unreadable}");
         }
