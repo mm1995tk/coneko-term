@@ -34,12 +34,12 @@ pub(crate) use crate::terminal::program_status::{
 use terminal_specs::spec::rex::ID_SEGMENT_SEPARATOR;
 use terminal_specs::WriteSequence;
 
-use crate::support::base64;
+use crate::support::{base64, decimal};
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 
-/// 列全体の上限（[`MAX_SEQUENCE_BYTES`]）のうち、OSC の中身の外にあるもの（`ESC ]` と ST）の長さ。
-const FRAMING: usize = 4;
+/// OSC の始まり（`ESC ]`）のバイト数。
+const OSC_START: usize = 2;
 
 /// プログラムの状態の OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,188 +110,139 @@ impl<'a> Command<'a> {
 
     /// 報告を読む。捨てる報告は `None`。
     ///
-    /// - Ps の後に `;` が無い・本文が UTF-8 でない・列全体が [`MAX_SEQUENCE_BYTES`] を超える。
-    /// - キーが [`MAX_KEY_BYTES`] を超える（値に使えない字を含む対は、先に読み飛ばす）。
-    /// - `id` の値に使えない字がある・使う `id`（最後のもの）の文法か長さが規格に合わない。
-    /// - `state` が無い・知らない値。
-    /// - `title`・`msg` が長すぎる・base64 として読めない・UTF-8 でない・制御文字を含む。`app` が長すぎる。
+    /// 仕様の形でない項目（`=` が無い・キーが英小文字でない・値に使えない字がある）と、知らないキーは読み飛ばす。
+    /// 同じキーは最後のものを使う。次の報告は、全体を捨てる。
     ///
-    /// 同じキーは最後のものを使う。`title`・`msg` は base64 を戻して確かめるので、それだけ確保する。
+    /// - 列全体が [`MAX_SEQUENCE_BYTES`] を超える。
+    /// - 使わないもの（同じキーが後にもう 1 つあるもの）も含めて、上限を超える項目か、読めない `title`・`msg`
+    ///   （base64 でない・UTF-8 でない・制御文字を含む）がある。
+    /// - 使う `id` が規格の形でない。根の記録として扱うと、根の記録を書き換えてしまう。
+    /// - `state` が無いか、知らない値。
+    ///
+    /// `title`・`msg` は base64 を戻して確かめるので、それだけ確保する。
     pub fn report(self) -> Option<Report<'a>> {
         let body = osc::split(self.data).1?;
-        if self.data.len() + FRAMING > MAX_SEQUENCE_BYTES {
+        if OSC_START + self.data.len() + self.terminator.bytes().len() > MAX_SEQUENCE_BYTES {
             return None;
         }
-        let body = std::str::from_utf8(body).ok()?;
-        if body.trim().as_bytes() == [QUERY] {
+        if body == [QUERY] {
             return Some(Report::Query);
         }
-        let pairs = Pairs::new(body)?;
-        // 不正な id は、根の記録へ落とさず、報告ごと無視する。
-        let id = match pairs.get(Key::Id) {
-            Some(id) if valid_id(id) => Some(id),
-            Some(_) => return None,
-            None => None,
-        };
-        let state = rex::State::try_from(pairs.get(Key::State)?.as_bytes()).ok()?;
-        let state = match state {
-            rex::State::Clear => {
-                // 他の対も、上限と文字列は確かめる。
-                pairs.status(ProgramState::Idle)?;
-                return Some(Report::Clear { id });
+        let mut state = None;
+        let mut id = None;
+        let mut kind = None;
+        let mut progress = None;
+        let mut app = None;
+        let mut title = None;
+        let mut msg = None;
+        for item in body.split(|&byte| byte == KEY_SEPARATOR) {
+            let mut parts = item.splitn(2, |&byte| byte == KEY_VALUE_SEPARATOR);
+            let (Some(key), Some(value)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            let (key, value) = (key.trim_ascii(), value.trim_ascii());
+            if key.is_empty() || !key.iter().all(u8::is_ascii_lowercase) {
+                continue;
             }
+            let value = value
+                .iter()
+                .copied()
+                .all(is_value_byte)
+                .then(|| std::str::from_utf8(value).ok())
+                .flatten();
+            let Some(value) = value else {
+                if key == Key::Id.name().as_bytes() {
+                    id = Some(Err(()));
+                }
+                continue;
+            };
+            if key.len() > MAX_KEY_BYTES {
+                return None;
+            }
+            match Key::try_from(key) {
+                Ok(Key::State) => state = rex::State::try_from(value.as_bytes()).ok(),
+                Ok(Key::Id) => {
+                    if !id_fits(value) {
+                        return None;
+                    }
+                    id = Some(is_id(value).then_some(value).ok_or(()));
+                }
+                Ok(Key::Kind) => kind = ProgramKind::parse(value),
+                Ok(Key::Progress) => {
+                    progress = decimal::unsigned(value)
+                        .filter(|&progress| progress <= MAX_PROGRESS)
+                        .and_then(|progress| u8::try_from(progress).ok());
+                }
+                Ok(Key::App) => {
+                    if value.len() > MAX_APP_BYTES {
+                        return None;
+                    }
+                    app = is_segment(value).then_some(value);
+                }
+                Ok(Key::Title) => {
+                    title = Some(text(
+                        value,
+                        MAX_TITLE_ENCODED_BYTES,
+                        MAX_TITLE_DECODED_BYTES,
+                    )?);
+                }
+                Ok(Key::Message) => {
+                    msg = Some(text(
+                        value,
+                        MAX_MESSAGE_ENCODED_BYTES,
+                        MAX_MESSAGE_DECODED_BYTES,
+                    )?);
+                }
+                Err(_) => {}
+            }
+        }
+        let id = id.transpose().ok()?;
+        let state = match state? {
+            rex::State::Clear => return Some(Report::Clear { id }),
             rex::State::Idle => ProgramState::Idle,
             rex::State::Working => ProgramState::Working,
             rex::State::Done => ProgramState::Done,
             rex::State::Blocked => ProgramState::Blocked,
             rex::State::Error => ProgramState::Error,
         };
+        let blocked = state == ProgramState::Blocked;
+        let running = blocked || state == ProgramState::Working;
         Some(Report::Set {
             id: id.unwrap_or_default(),
-            status: pairs.status(state)?,
+            status: Status {
+                state,
+                kind: kind.filter(|_| blocked),
+                progress: progress.filter(|_| running),
+                app,
+                title,
+                msg,
+            },
         })
     }
 }
 
-/// 本文の `キー=値` の並び。対を集めずに、使うたびに本文を読み直す。
-#[derive(Clone, Copy)]
-struct Pairs<'a> {
-    body: &'a str,
+fn id_fits(id: &str) -> bool {
+    let segments = || id.split(char::from(ID_SEGMENT_SEPARATOR));
+    id.len() <= MAX_ID_BYTES
+        && segments().count() <= MAX_ID_DEPTH
+        && segments().all(|segment| segment.len() <= MAX_ID_SEGMENT_BYTES)
 }
 
-/// 対 1 つを読んだ結果。
-enum Pair<'a> {
-    /// 使う対。
-    Use(&'a str, &'a str),
-    /// 読み飛ばす対（`=` が無い・キーが英小文字でない・値に使えない字がある）。
-    Skip,
-    /// 報告ごと捨てる（`id` の値に使えない字がある・キーが長すぎる）。
-    Drop,
+fn is_id(id: &str) -> bool {
+    id.split(char::from(ID_SEGMENT_SEPARATOR)).all(is_segment)
 }
 
-fn pair(raw: &str) -> Pair<'_> {
-    let Some((k, v)) = raw.split_once(char::from(KEY_VALUE_SEPARATOR)) else {
-        return Pair::Skip;
-    };
-    let (k, v) = (k.trim(), v.trim());
-    if k.is_empty() || !k.bytes().all(|b| b.is_ascii_lowercase()) {
-        return Pair::Skip;
-    }
-    // 値の確かめは、キーの長さより先（値の壊れた長いキーは読み飛ばすだけ）
-    if !v.bytes().all(is_value_byte) {
-        return if k.as_bytes() == Key::Id.name().as_bytes() {
-            Pair::Drop
-        } else {
-            Pair::Skip
-        };
-    }
-    if k.len() > MAX_KEY_BYTES {
-        return Pair::Drop;
-    }
-    Pair::Use(k, v)
+fn is_segment(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(is_segment_byte)
 }
 
-impl<'a> Pairs<'a> {
-    /// 報告ごと捨てる対があれば `None`。
-    fn new(body: &'a str) -> Option<Pairs<'a>> {
-        let pairs = Pairs { body };
-        if pairs.iter().any(|p| matches!(p, Pair::Drop)) {
-            return None;
-        }
-        Some(pairs)
-    }
-
-    fn iter(self) -> impl Iterator<Item = Pair<'a>> {
-        self.body.split(char::from(KEY_SEPARATOR)).map(pair)
-    }
-
-    /// キーの最後の値。
-    fn get(self, key: Key) -> Option<&'a str> {
-        self.iter()
-            .filter_map(|p| match p {
-                Pair::Use(k, v) if k == key.name() => Some(v),
-                _ => None,
-            })
-            .last()
-    }
-
-    /// 対から記録の中身を作る。上限を超えたものや壊れた文字列があれば `None`（何も適用しない）。
-    fn status(self, state: ProgramState) -> Option<Status<'a>> {
-        let decode = |key: Key, enc: usize, dec: usize| match self.get(key) {
-            None => Some(None),
-            Some(v) => text(v, enc, dec).map(Some),
-        };
-        let msg = decode(
-            Key::Message,
-            MAX_MESSAGE_ENCODED_BYTES,
-            MAX_MESSAGE_DECODED_BYTES,
-        )?;
-        let title = decode(Key::Title, MAX_TITLE_ENCODED_BYTES, MAX_TITLE_DECODED_BYTES)?;
-        let app = self.get(Key::App);
-        if app.is_some_and(|a| a.len() > MAX_APP_BYTES) {
-            return None;
-        }
-        let running = matches!(state, ProgramState::Working | ProgramState::Blocked);
-        let kind = self
-            .get(Key::Kind)
-            .and_then(ProgramKind::parse)
-            .filter(|_| state == ProgramState::Blocked);
-        let progress = self
-            .get(Key::Progress)
-            .filter(|_| running)
-            .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|v| v.parse::<u8>().ok())
-            .filter(|&p| u32::from(p) <= MAX_PROGRESS);
-        let app = app.filter(|a| !a.is_empty() && a.bytes().all(is_segment_byte));
-        Some(Status {
-            state,
-            kind,
-            progress,
-            app,
-            title,
-            msg,
-        })
-    }
-}
-
-/// id の文法と上限を確かめる。
-fn valid_id(id: &str) -> bool {
-    if id.len() > MAX_ID_BYTES {
-        return false;
-    }
-    let mut depth = 0;
-    for seg in id.split(char::from(ID_SEGMENT_SEPARATOR)) {
-        depth += 1;
-        if depth > MAX_ID_DEPTH
-            || seg.is_empty()
-            || seg.len() > MAX_ID_SEGMENT_BYTES
-            || !seg.bytes().all(is_segment_byte)
-        {
-            return false;
-        }
-    }
-    true
-}
-
-/// base64 の値を、制御文字（C0・DEL・C1）を含まない 1 行の文字列に戻す。詰め物は省いてもよい
-/// （`=` を 4 の倍数の長さまで足してから、厳密に戻す）。
+/// base64 の値を、制御文字（C0・DEL・C1）を含まない 1 行の文字列に戻す。詰め物は省いてもよい。
 fn text(value: &str, max_encoded: usize, max_decoded: usize) -> Option<String> {
     if value.len() > max_encoded {
         return None;
     }
-    let mut padded = value.as_bytes().to_vec();
-    while !padded.len().is_multiple_of(4) {
-        padded.push(b'=');
-    }
-    let bytes = base64::decode(&padded)?;
-    if bytes.len() > max_decoded {
-        return None;
-    }
-    let s = String::from_utf8(bytes).ok()?;
-    if s.chars().any(char::is_control) {
-        return None;
-    }
-    Some(s)
+    let text = String::from_utf8(base64::decode_unpadded(value.as_bytes())?).ok()?;
+    (text.len() <= max_decoded && !text.chars().any(char::is_control)).then_some(text)
 }
 
 /// OSC の中身をプログラムの状態の命令にする。Ps（最初の `;` の前）がちょうど 7501 でなければ `None`
@@ -396,7 +347,7 @@ mod tests {
     #[test]
     fn query() {
         assert_eq!(report(b"7501;?"), Some(Report::Query));
-        assert_eq!(report(b"7501; ? "), Some(Report::Query));
+        assert_eq!(report(b"7501; ? "), None);
         assert_eq!(report(b"7501"), None);
         assert_eq!(report(b"7501;??"), None);
     }
@@ -486,6 +437,10 @@ mod tests {
             b"7501;state=idle:msg=/w",
             b"7501;state=clear:msg=Cg",
             b"7501;state=idle\xff",
+            // 使わない方の値も確かめる
+            b"7501;state=idle:title=Cg:title=YQ",
+            b"7501;state=idle:app=abcdefghijklmnopqrstuvwxyzabcdefg:app=a",
+            b"7501;state=idle:id=a/b/c/d/e/f/g/h/i:id=a",
         ] {
             assert_eq!(report(bad), None, "{bad:?}");
         }
@@ -493,8 +448,23 @@ mod tests {
 
     #[test]
     fn pair_rules() {
-        // `id` の値に使えない字がある対は、後ろに正しい `id` があっても報告ごと捨てる
-        assert_eq!(report(b"7501;id=a!b:id=c:state=done"), None);
+        // 使うのは最後の `id` だけで、それが壊れていれば報告ごと捨てる
+        assert_eq!(
+            report(b"7501;id=a!b:id=c:state=done"),
+            Some(Report::Set {
+                id: "c",
+                status: status(ProgramState::Done)
+            })
+        );
+        assert_eq!(report(b"7501;id=c:id=a!b:state=done"), None);
+        // UTF-8 でないバイトがあっても、読み飛ばすのはその対だけ
+        assert_eq!(
+            report(b"7501;state=idle:x=\xff"),
+            Some(Report::Set {
+                id: "",
+                status: status(ProgramState::Idle)
+            })
+        );
         // 値に使えない字のある `title` は読み飛ばす（報告は捨てない）
         assert_eq!(
             report(b"7501;state=idle:title=!"),
@@ -540,8 +510,9 @@ mod tests {
         };
         assert_eq!(title(b"7501;state=done:title=YQ"), Some("a".into()));
         assert_eq!(title(b"7501;state=done:title=YQ=="), Some("a".into()));
-        assert_eq!(title(b"7501;state=done:title=YQ="), Some("a".into()));
         assert_eq!(title(b"7501;state=done:title="), Some("".into()));
+        // 詰め物は、全部付けるか、全部省く
+        assert_eq!(report(b"7501;state=done:title=YQ="), None);
         // 長さを 4 で割った余りが 1 の値は読めない
         assert_eq!(report(b"7501;state=done:title=Y"), None);
         assert_eq!(report(b"7501;state=done:title=YWJjZ"), None);
@@ -566,11 +537,19 @@ mod tests {
         );
         assert!(report(b"7501;state=done:id=a/b/c/d/e/f/g/h").is_some());
         assert_eq!(report(b"7501;state=done:id=a/b/c/d/e/f/g/h/i"), None);
-        // 列全体（`ESC ]` と ST を含む）は 4096 バイトまで
+        // 列全体（`ESC ]` と終わりを含む）は 4096 バイトまで
         let pad = |n: usize| format!("7501;state=done:{}", "x".repeat(n));
-        let fits = 4096 - 4 - pad(0).len();
-        assert!(report(pad(fits).as_bytes()).is_some());
-        assert_eq!(report(pad(fits + 1).as_bytes()), None);
+        for (terminator, framing) in [(Terminator::Bel, 3), (Terminator::St, 4)] {
+            let fits = 4096 - framing - pad(0).len();
+            let accepted = |n: usize| {
+                from_osc(pad(n).as_bytes(), terminator)
+                    .expect("OSC 7501")
+                    .report()
+                    .is_some()
+            };
+            assert!(accepted(fits));
+            assert!(!accepted(fits + 1));
+        }
     }
 
     /// プログラムの状態の OSC が型付きの命令になり、先頭にゼロのある番号は未解釈のまま届く。
