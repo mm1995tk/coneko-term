@@ -88,11 +88,12 @@ use super::Terminal;
 use crate::protocols::device;
 use crate::protocols::display::editing::cursor::{self, Appearance, RestoreMotion};
 use crate::protocols::display::prompt::{self, PromptMark};
-use crate::protocols::input::keyboard::flags::write_keyboard_push;
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
 use crate::terminal::last_char::LastChar;
 use crate::terminal::screen::{Attrs, PerScreen, Screen};
+use terminal_specs::spec::kitty::keyboard::PushFlags;
 use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
+use terminal_specs::WriteSequence;
 use unicode_width::UnicodeWidthChar;
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;
@@ -319,7 +320,7 @@ impl Out {
 
     fn keyboard_stack(&mut self, entries: &[u32]) {
         for &f in entries {
-            write_keyboard_push(&mut self.buf, f);
+            PushFlags(f).write(&mut self.buf);
         }
     }
 }

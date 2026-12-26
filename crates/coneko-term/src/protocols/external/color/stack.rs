@@ -9,11 +9,10 @@
 use super::ColorState;
 use crate::vt::osc::Terminator;
 use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, single_intermediate, write_csi};
+use crate::vt::sequence::{first_param, single_intermediate};
 use terminal_specs::spec::ecma48::CsiKey;
 use terminal_specs::spec::kitty::OperatingSystemCommand;
-use terminal_specs::spec::xterm::ControlSequence;
-use terminal_specs::WriteSequence;
+use terminal_specs::spec::xterm::{ControlSequence, PaletteStackReport};
 
 /// 色の積み上げの命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,33 +113,17 @@ pub fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'static>>
     })
 }
 
-/// XTREPORTCOLORS への返答（`CSI Pt;Pc # Q`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Reply {
-    /// 一番上の位置（Pt）。
-    pub index: usize,
-    /// 積んである色の数（Pc）。
-    pub count: usize,
-}
-
-impl WriteSequence for Reply {
-    fn write(&self, out: &mut impl Extend<u8>) {
-        write_csi(
-            out,
-            ControlSequence::Xtpopcolors.key(),
-            [self.index as u64, self.count as u64],
-        );
-    }
-}
-
 /// XTPUSHCOLORS・XTPOPCOLORS・XTREPORTCOLORS と OSC 30001・30101。XTREPORTCOLORS には、PTY へ返す返答を返す。
-pub(crate) fn apply(colours: &mut ColorState, command: Command<'_>) -> Option<Reply> {
+pub(crate) fn apply(colours: &mut ColorState, command: Command<'_>) -> Option<PaletteStackReport> {
     match command.function {
         Function::Push { index } => colours.push(index as usize),
         Function::Pop { index } => colours.pop(index as usize),
         Function::Report => {
             let (index, count) = colours.stack_report();
-            return Some(Reply { index, count });
+            return Some(PaletteStackReport {
+                current: index as u64,
+                stored: count as u64,
+            });
         }
     }
     None
@@ -153,24 +136,12 @@ mod tests {
 
     use super::{from_csi, from_osc, Function as StackFunction, Syntax, Terminator};
     use crate::vt::parser::{read_csi, read_each, Sequence};
-    use terminal_specs::WriteSequence;
 
     #[test]
     fn rejects_other_osc_numbers_and_extra_parameters() {
         for data in [&b"30001;x"[..], b"030001", b"30101;", b"3000", b"30002"] {
             assert_eq!(from_osc(data, Terminator::Bel), None, "{data:?}");
         }
-    }
-
-    #[test]
-    fn colour_stack_reply() {
-        let reply = super::Reply {
-            index: 2,
-            count: 10,
-        };
-        let mut out = b"x".to_vec();
-        reply.write(&mut out);
-        assert_eq!(out, b"x\x1b[2;10#Q");
     }
 
     /// 読んだ操作と、元の形（CSI なら引数、OSC なら終わりの字）。

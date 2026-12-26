@@ -393,6 +393,23 @@ impl WriteSequence for ChangeColour {
     }
 }
 
+/// XTREPORTCOLORS への返答（`CSI Pt ; Pc # Q`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaletteStackReport {
+    /// Pt。積み重ねの、いまの位置。
+    pub current: u64,
+
+    /// Pc。積んである色の組の数。
+    pub stored: u64,
+}
+
+impl WriteSequence for PaletteStackReport {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        let key = ControlSequence::Xtpopcolors.key();
+        write_csi(out, key, [self.current, self.stored]);
+    }
+}
+
 /// OSC 4・10〜12・52 で、値の代わりに書くと問い合わせになる字。
 pub const QUERY: u8 = b'?';
 

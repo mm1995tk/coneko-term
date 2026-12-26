@@ -10,6 +10,32 @@
 //! 字を打つキーの番号は、修飾キーなしで出る字のコードポイント。どのキーか分からない字は [`UNIDENTIFIED_KEY`]。
 //! メディアキー（57428〜57440）は持たない。
 
+use super::ControlSequence;
+use crate::spec::ecma48::write_csi;
+use crate::support::WriteSequence;
+
+/// フラグを積む命令（`CSI > flags u`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PushFlags(pub u32);
+
+impl WriteSequence for PushFlags {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        let key = ControlSequence::PushKeyboardFlags.key();
+        write_csi(out, key, [self.0.into()]);
+    }
+}
+
+/// フラグの問い合わせ（`CSI ? u`）への返答（`CSI ? flags u`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlagsReport(pub u32);
+
+impl WriteSequence for FlagsReport {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        let key = ControlSequence::QueryKeyboardFlags.key();
+        write_csi(out, key, [self.0.into()]);
+    }
+}
+
 /// キーの報告の欄（キー・修飾キーと出来事・字）どうしの区切り。
 pub const FIELD_SEPARATOR: u8 = b';';
 

@@ -10,14 +10,13 @@
 //! 対応しないビットは積むときに捨てる。キー入力をどの形で送るかは、[`super::encode`] がこのフラグを読んで決める。
 
 // 一番上のフラグの変え方（`CSI = flags ; mode u` の mode）。
-use terminal_specs::spec::kitty::keyboard::SetMode;
+use terminal_specs::spec::kitty::keyboard::{FlagsReport, SetMode};
 
 use crate::terminal::keyboard_flags::KeyboardFlagStack;
 use crate::vt::parser::Params;
-use crate::vt::sequence::{first_param, param, single_intermediate, write_csi};
+use crate::vt::sequence::{first_param, param, single_intermediate};
 use terminal_specs::spec::ecma48::CsiKey;
 use terminal_specs::spec::kitty::ControlSequence;
-use terminal_specs::WriteSequence;
 
 /// キーボードのフラグの命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,48 +96,15 @@ pub(crate) fn from_csi<'a>(
     Some(Command { function, params })
 }
 
-/// 問い合わせへの返答（`CSI ? flags u`）を `out` の後ろに書く。
-fn write_flags(out: &mut impl Extend<u8>, flags: u32) {
-    write_csi(
-        out,
-        ControlSequence::QueryKeyboardFlags.key(),
-        [u64::from(flags)],
-    );
-}
-
-/// kitty のキーボードのフラグを積む（`CSI > flags u`）。
-pub(crate) fn write_keyboard_push(out: &mut Vec<u8>, flags: u32) {
-    write_csi(
-        out,
-        ControlSequence::PushKeyboardFlags.key(),
-        [u64::from(flags)],
-    );
-}
-
-/// 問い合わせ（`CSI ? u`）への返答（`CSI ? flags u`）。入出力の係が [`Reply::write`] で PTY へ書く。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Reply {
-    /// 答えるフラグ（いまの画面の一番上の値）。
-    flags: u32,
-}
-
-impl WriteSequence for Reply {
-    fn write(&self, out: &mut impl Extend<u8>) {
-        write_flags(out, self.flags);
-    }
-}
-
 /// キーボードのフラグの命令を、今の画面の積み重ね（`stack`）に当てる。問い合わせには、PTY へ返す返答
-/// （[`Reply`]）を返す。ほかの命令は何も返さない。
-pub(crate) fn apply(stack: &mut KeyboardFlagStack, command: Command<'_>) -> Option<Reply> {
+/// （[`FlagsReport`]）を返す。ほかの命令は何も返さない。
+pub(crate) fn apply(stack: &mut KeyboardFlagStack, command: Command<'_>) -> Option<FlagsReport> {
     match command.function {
         Function::Push { flags } => stack.push(flags),
         Function::Pop { count } => stack.pop(count as usize),
         Function::Set { flags, mode } => stack.modify(flags, mode),
         Function::Query => {
-            return Some(Reply {
-                flags: stack.flags(),
-            })
+            return Some(FlagsReport(stack.flags()));
         }
     }
     None
@@ -149,15 +115,8 @@ mod tests {
     use crate::terminal::keyboard_flags::KeyboardFlagStack;
     use crate::vt::parser::read_csi;
     use crate::vt::sequence::bytes;
+    use terminal_specs::spec::kitty::keyboard::PushFlags;
     use terminal_specs::WriteSequence;
-
-    #[test]
-    fn keyboard_flags_reply() {
-        let mut out = Vec::new();
-        super::write_flags(&mut out, 0);
-        super::write_flags(&mut out, 31);
-        assert_eq!(out, b"\x1b[?0u\x1b[?31u");
-    }
 
     #[test]
     fn keyboard_flags_and_counts() {
@@ -239,7 +198,7 @@ mod tests {
     /// キーボードのフラグがスタックへの追加として読み戻せる。
     #[test]
     fn keyboard_push() {
-        let b = bytes(|o| super::write_keyboard_push(o, 13));
+        let b = bytes(|o| PushFlags(13).write(o));
         assert_eq!(b, b"\x1b[>13u");
         let read = read_csi(&b, |p, i, m, a| {
             super::from_csi(p, i, m, a).map(|k| k.function)
