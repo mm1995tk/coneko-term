@@ -98,6 +98,10 @@ impl<'a> Command<'a> {
         let (mut s, mut w, mut n, mut d) = (1u8, 0u8, 0u8, 0u8);
         let (mut v, mut h) = (VerticalAlignment::Top, HorizontalAlignment::Left);
         for (key, value) in metadata_pairs(meta) {
+            // 空の項目は読み飛ばす
+            if key.is_empty() && value.is_none() {
+                continue;
+            }
             let value = value?;
             let key = match key.as_bytes() {
                 &[b] => MetadataKey::try_from(b).ok(),

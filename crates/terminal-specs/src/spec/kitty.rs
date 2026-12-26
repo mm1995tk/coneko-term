@@ -38,13 +38,15 @@ pub mod pointer_shape;
 pub mod text_sizing;
 
 /// OSC 66・72・99・5522 のメタデータを受け取り、キーと値を書いてある順に返す。値の区切りが無ければ、全体をキーとして
-/// 扱い、値は `None` になる。空の項目は返さない。
+/// 扱い、値は `None` になる。メタデータが空なら何も返さない。
 ///
-/// 知らないキーと、同じキーが何度も書いてあるときの扱いは、呼ぶ側が決める。
+/// 区切りが続くなどして項目が空なら、キーは空になる。空の項目、知らないキー、同じキーが何度も書いてあるときの扱いは
+/// 仕様に無いので、呼ぶ側が決める。
 pub fn metadata_pairs(metadata: &str) -> impl Iterator<Item = (&str, Option<&str>)> {
-    metadata
-        .split(':')
-        .filter(|item| !item.is_empty())
+    let items = (!metadata.is_empty()).then(|| metadata.split(':'));
+    items
+        .into_iter()
+        .flatten()
         .map(|item| match item.split_once('=') {
             Some((key, value)) => (key, Some(value)),
             None => (item, None),
@@ -254,7 +256,8 @@ mod tests {
         read("f=YQ==", &[("f", Some("YQ=="))]);
         read("i=:d", &[("i", Some("")), ("d", None)]);
         read("", &[]);
-        read(":i=1::", &[("i", Some("1"))]);
+        let empty = ("", None);
+        read(":i=1::", &[empty, ("i", Some("1")), empty, empty]);
     }
 
     #[test]
