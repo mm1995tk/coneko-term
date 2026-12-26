@@ -205,7 +205,7 @@ impl CsiKey {
     }
 }
 
-/// 制御シーケンスを書き出す。`parameters` は `;` で区切って並べる。
+/// 制御シーケンスを書き出す。`parameters` は `;` で区切って並べる。CSI は 7 ビットの形（`ESC [`）で書く。
 pub fn write_csi(
     out: &mut impl Extend<u8>,
     key: CsiKey,
