@@ -78,8 +78,8 @@ mod source;
 mod target;
 
 use terminal_specs::spec::kitty::dnd::{
-    DropOperation, ImageFormat, OfferedOperations, ENTRY_FILE, ENTRY_SYMLINK, ERROR_UNKNOWN,
-    LEFT_WINDOW, OPACITY_SCALE,
+    split_mime_types, DropOperation, EntryForm, ImageFormat, OfferedOperations, ENTRY_FILE,
+    ENTRY_SYMLINK, ERROR_UNKNOWN, LEFT_WINDOW, OPACITY_SCALE,
 };
 
 pub(crate) use packet::{from_osc, Command};
@@ -397,11 +397,10 @@ pub enum DragEntryForm {
 impl DragEntryForm {
     /// `X` の値から（省略は 0、ふつうのファイル）。
     pub fn from_code(code: Option<i64>) -> DragEntryForm {
-        let code = code.unwrap_or(0);
-        match i32::try_from(code) {
-            Ok(ENTRY_FILE) => DragEntryForm::File,
-            Ok(ENTRY_SYMLINK) => DragEntryForm::Symlink,
-            Ok(_) | Err(_) => DragEntryForm::Directory(code),
+        match EntryForm::from(code.unwrap_or(0)) {
+            EntryForm::File => DragEntryForm::File,
+            EntryForm::Symlink => DragEntryForm::Symlink,
+            EntryForm::Directory(handle) => DragEntryForm::Directory(handle),
         }
     }
 }
@@ -620,10 +619,8 @@ fn valid_mime(m: &str) -> bool {
 
 /// 空白 1 字で区切った MIME の一覧。多すぎれば `Efbig`、UTF-8 でない・不正な種類があれば `Einval`。
 fn parse_mimes(payload: &[u8]) -> Result<Vec<String>, DndError> {
-    let mimes: Vec<String> = packet::mime_types(payload)
-        .ok_or(DndError::Einval)?
-        .map(str::to_string)
-        .collect();
+    let text = std::str::from_utf8(payload).map_err(|_| DndError::Einval)?;
+    let mimes: Vec<String> = split_mime_types(text).map(str::to_string).collect();
     if mimes.len() > MAX_MIMES {
         return Err(DndError::Efbig);
     }
@@ -956,6 +953,19 @@ mod tests {
         assert_eq!(opacity(Some(1024)), Some(1024));
         assert_eq!(opacity(Some(1025)), None);
         assert_eq!(opacity(Some(-1)), None);
+    }
+
+    #[test]
+    fn mime_types_are_separated_by_one_space() {
+        let mimes = |payload| parse_mimes(payload);
+        assert_eq!(
+            mimes(b"text/plain image/png"),
+            Ok(vec!["text/plain".to_string(), "image/png".to_string()])
+        );
+        assert_eq!(mimes(b""), Ok(Vec::new()));
+        for bad in [&b"a/b\tc/d"[..], b"a/b  c/d", b"a/b ", b"\xff"] {
+            assert_eq!(mimes(bad), Err(DndError::Einval), "{bad:?}");
+        }
     }
 
     #[test]

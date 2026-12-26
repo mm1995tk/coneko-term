@@ -1,8 +1,8 @@
 //! OSC 72 の受け取ったパケット 1 つの読み取り（メタデータ・ドロップの頼み）と、ペイロード（MIME の種類の並び・
 //! 誤り・base64）の読み方。
 //!
-//! ここは、1 つの OSC を読んで値にすること（[`Command::packet`]）と、ペイロードを読むこと（[`mime_types`]・
-//! [`error_payload`]）だけをする。分けて送られたペイロード（`m=1`）の組み立ては共通側（[`super`]）がする。
+//! ここは、1 つの OSC を読んで値にすること（[`Command::packet`]）と、ペイロードを読むこと（[`error_payload`]・
+//! [`decode`]）だけをする。分けて送られたペイロード（`m=1`）の組み立ては共通側（[`super`]）がする。
 //!
 //! # 数と語の読み方
 //!
@@ -13,8 +13,9 @@
 //! - 同じキーが何度もあれば後のものを読み、`=` の無い項目と知らないキーは読み飛ばす。
 
 use terminal_specs::spec::kitty::dnd::{
-    is_integer, MetadataKey, More, ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, ERROR_SEPARATOR,
-    ERROR_UNKNOWN, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MIME_SEPARATOR, START_DRAG_X, URI_LIST_MIME,
+    is_integer, split_error, DropRequest as SpecDropRequest, MetadataKey, More,
+    ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, ERROR_UNKNOWN, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
+    MIME_SEPARATOR, START_DRAG_X, URI_LIST_MIME,
 };
 use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
 
@@ -139,25 +140,21 @@ impl Meta {
         };
         for (k, v) in metadata_pairs(meta) {
             let Some(v) = v else { continue };
-            let key = match k.as_bytes() {
-                [b] => MetadataKey::try_from(*b).ok(),
-                _ => None,
-            };
             let int = || decimal::signed(v).filter(|&n| is_integer(n));
-            match key {
-                Some(MetadataKey::EventType) => {
+            match MetadataKey::try_from(k) {
+                Ok(MetadataKey::EventType) => {
                     let mut cs = v.chars();
                     m.kind = cs.next().filter(|_| cs.next().is_none())?;
                     m.kind_given = true;
                 }
-                Some(MetadataKey::More) => m.more = remaining(v),
-                Some(MetadataKey::Id) => m.id = u32::try_from(int()?).ok()?,
-                Some(MetadataKey::Operation) => m.operation = Some(int()?),
-                Some(MetadataKey::X) => m.x = Some(int()?),
-                Some(MetadataKey::Y) => m.y = Some(int()?),
-                Some(MetadataKey::PixelX) => m.pixel_x = Some(int()?),
-                Some(MetadataKey::PixelY) => m.pixel_y = Some(int()?),
-                None => {}
+                Ok(MetadataKey::More) => m.more = remaining(v),
+                Ok(MetadataKey::Id) => m.id = u32::try_from(int()?).ok()?,
+                Ok(MetadataKey::Operation) => m.operation = Some(int()?),
+                Ok(MetadataKey::X) => m.x = Some(int()?),
+                Ok(MetadataKey::Y) => m.y = Some(int()?),
+                Ok(MetadataKey::PixelX) => m.pixel_x = Some(int()?),
+                Ok(MetadataKey::PixelY) => m.pixel_y = Some(int()?),
+                Err(_) => {}
             }
         }
         Some(m)
@@ -231,23 +228,21 @@ impl DropRequestKind {
     /// `t=r` のメタデータから頼みを組む。データの頼みでなく、ドロップの終わり（`x` も `Y` も無い）なら
     /// `None`。頼みとして組めなければ `Some(Err(…))`。
     pub(super) fn from_meta(meta: &Meta) -> Option<Result<DropRequestKind, RejectedRequest>> {
-        if meta.x.is_none() && meta.pixel_y.is_none() {
-            return None;
-        }
-        let positive = |n: Option<i64>| n.and_then(|n| u32::try_from(n).ok()).filter(|&n| n >= 1);
-        let handle = meta.pixel_y.map(|h| u32::try_from(h).ok());
-        let req = match (handle, meta.x, meta.y) {
-            (Some(handle), None, _) => handle.map(|handle| DropRequestKind::DirClose { handle }),
-            (Some(handle), Some(_), _) => handle
-                .zip(positive(meta.x))
-                .map(|(handle, index)| DropRequestKind::DirEntry { handle, index }),
-            (None, Some(_), Some(_)) => positive(meta.x)
-                .zip(positive(meta.y))
-                .map(|(index, sub_index)| DropRequestKind::Entry { index, sub_index }),
-            (None, Some(_), None) => positive(meta.x).map(|index| DropRequestKind::Data { index }),
-            (None, None, _) => None,
+        let kind = match SpecDropRequest::new(meta.x, meta.y, meta.pixel_y) {
+            Some(SpecDropRequest::Finish) => return None,
+            Some(SpecDropRequest::Data { index }) => Some(DropRequestKind::Data { index }),
+            Some(SpecDropRequest::UriListEntry { index, sub_index }) => {
+                Some(DropRequestKind::Entry { index, sub_index })
+            }
+            Some(SpecDropRequest::DirectoryEntry { handle, index }) => u32::try_from(handle)
+                .ok()
+                .map(|handle| DropRequestKind::DirEntry { handle, index }),
+            Some(SpecDropRequest::CloseDirectory { handle }) => u32::try_from(handle)
+                .ok()
+                .map(|handle| DropRequestKind::DirClose { handle }),
+            None => None,
         };
-        Some(req.ok_or(RejectedRequest {
+        Some(kind.ok_or(RejectedRequest {
             x: meta.x,
             y: meta.y,
             pixel_y: meta.pixel_y,
@@ -265,17 +260,6 @@ pub(crate) fn from_osc(data: &[u8], terminator: Terminator) -> Option<Command<'_
 }
 
 // ---- ペイロード ----
-
-/// ペイロードの MIME の種類の並び（[`MIME_SEPARATOR`] 1 字で区切る）。空なら種類は無い。UTF-8 でなければ `None`。
-pub(super) fn mime_types(payload: &[u8]) -> Option<impl Iterator<Item = &str>> {
-    let text = std::str::from_utf8(payload).ok()?;
-    Some(
-        (!text.is_empty())
-            .then(|| text.split(char::from(MIME_SEPARATOR)))
-            .into_iter()
-            .flatten(),
-    )
-}
 
 /// MIME の種類を、区切り（[`MIME_SEPARATOR`]）でつないだテキストにする。
 pub(super) fn join_mime_types<'m>(mimes: impl IntoIterator<Item = &'m str>) -> String {
@@ -298,9 +282,7 @@ pub(super) fn is_uri_list(mime: &str) -> bool {
 /// [`ERROR_UNKNOWN`]。説明はそのまま返す（字の制限は呼ぶ側がする）。
 pub(super) fn error_payload(payload: &[u8]) -> (String, String) {
     let text = String::from_utf8_lossy(payload);
-    let (name, description) = text
-        .split_once(ERROR_SEPARATOR as char)
-        .unwrap_or((&text, ""));
+    let (name, description) = split_error(&text);
     let name: String = name
         .chars()
         .filter(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
@@ -311,7 +293,7 @@ pub(super) fn error_payload(payload: &[u8]) -> (String, String) {
     } else {
         name
     };
-    (name, description.to_string())
+    (name, description.unwrap_or_default().to_string())
 }
 
 /// ペイロードの base64（詰め物は省いてよい）を戻す。読めなければ `None`。
@@ -597,11 +579,6 @@ mod tests {
 
     #[test]
     fn mime_type_lists() {
-        let mimes = |payload| mime_types(payload).unwrap().collect::<Vec<&str>>();
-        assert_eq!(mimes(b"text/plain image/png"), ["text/plain", "image/png"]);
-        assert_eq!(mimes(b"a/b\tc/d  e/f"), ["a/b\tc/d", "", "e/f"]);
-        assert!(mimes(b"").is_empty());
-        assert!(mime_types(b"\xff").is_none());
         assert_eq!(join_mime_types(["a/b", "c/d"]), "a/b c/d");
         assert_eq!(join_mime_types([]), "");
         assert!(is_uri_list("text/uri-list"));

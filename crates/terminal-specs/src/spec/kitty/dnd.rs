@@ -235,6 +235,116 @@ pub const REMOTE_SOURCE_X: i32 = 1;
 /// ファイルの一覧の MIME の種類。遠くの機械からのドロップで、項目を 1 つずつ頼める（`t=r` の `y`）のはこの種類だけ。
 pub const URI_LIST_MIME: &str = "text/uri-list";
 
+impl<'a> TryFrom<&'a str> for MetadataKey {
+    type Error = &'a str;
+
+    /// メタデータに書かれたキーを読む。定義にないキーなら元の文字列を返す。
+    fn try_from(key: &'a str) -> Result<Self, Self::Error> {
+        match key.as_bytes() {
+            &[byte] => Self::try_from(byte).map_err(|_| key),
+            _ => Err(key),
+        }
+    }
+}
+
+/// プログラムが送る `t=r` の意味。どのキーが書いてあるかで決まる。番号はどれも 1 始まり。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropRequest {
+    /// `x` も `Y` も無い。ドロップを読み終えた。行った操作は `o`（[`DropOperation`]）。
+    Finish,
+
+    /// `x` だけ。MIME の種類のデータの頼み。
+    Data {
+        /// MIME の種類の番号。
+        index: u32,
+    },
+
+    /// `x` と `y`。[`URI_LIST_MIME`] の項目のデータの頼み。
+    UriListEntry {
+        /// [`URI_LIST_MIME`] の、MIME の種類の番号。
+        index: u32,
+
+        /// 一覧の中の、項目の番号。
+        sub_index: u32,
+    },
+
+    /// `Y` と `x`。ディレクトリの中の項目のデータの頼み。
+    DirectoryEntry {
+        /// ディレクトリのハンドル。
+        handle: i64,
+
+        /// ディレクトリの中の、項目の番号。
+        index: u32,
+    },
+
+    /// `Y` だけ。ディレクトリを読み終えた。
+    CloseDirectory {
+        /// ディレクトリのハンドル。
+        handle: i64,
+    },
+}
+
+impl DropRequest {
+    /// `x`・`y`・`Y` から読む。書いていないキーは `None` で渡す。番号が 1 より小さいか、32 ビットに収まらなければ `None`。
+    /// ハンドルが端末の渡したものかは確かめない。
+    pub fn new(x: Option<i64>, y: Option<i64>, pixel_y: Option<i64>) -> Option<Self> {
+        let index = |value: i64| u32::try_from(value).ok().filter(|&index| index >= 1);
+        Some(match (pixel_y, x, y) {
+            (None, None, _) => Self::Finish,
+            (None, Some(x), None) => Self::Data { index: index(x)? },
+            (None, Some(x), Some(y)) => Self::UriListEntry {
+                index: index(x)?,
+                sub_index: index(y)?,
+            },
+            (Some(handle), Some(x), _) => Self::DirectoryEntry {
+                handle,
+                index: index(x)?,
+            },
+            (Some(handle), None, _) => Self::CloseDirectory { handle },
+        })
+    }
+}
+
+/// ディレクトリの項目と、遠くの機械へのドラッグの項目の種類（`X`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryForm {
+    /// ふつうのファイル。
+    File,
+
+    /// シンボリックリンク。データはリンクの先。
+    Symlink,
+
+    /// ディレクトリ。中の値はハンドル。
+    Directory(i64),
+}
+
+impl From<i64> for EntryForm {
+    /// `X` の値から読む。省略は 0。
+    fn from(value: i64) -> Self {
+        match i32::try_from(value) {
+            Ok(ENTRY_FILE) => Self::File,
+            Ok(ENTRY_SYMLINK) => Self::Symlink,
+            Ok(_) | Err(_) => Self::Directory(value),
+        }
+    }
+}
+
+/// ペイロードを MIME の種類に分ける。空なら種類は無い。種類として正しい字かは確かめない。
+pub fn split_mime_types(payload: &str) -> impl Iterator<Item = &str> {
+    (!payload.is_empty())
+        .then(|| payload.split(char::from(MIME_SEPARATOR)))
+        .into_iter()
+        .flatten()
+}
+
+/// 誤りのペイロードを、名前と説明に分ける。名前が仕様にあるものかは確かめない。
+pub fn split_error(payload: &str) -> (&str, Option<&str>) {
+    match payload.split_once(char::from(ERROR_SEPARATOR)) {
+        Some((name, description)) => (name, Some(description)),
+        None => (payload, None),
+    }
+}
+
 /// 端末がプログラムに知らせる、ドラッグの申し出の出来事（`t=e`）と、その値。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OfferNotice {
@@ -374,6 +484,51 @@ pub fn write_packet(
 mod tests {
     use super::*;
     use crate::test_support::written;
+
+    #[test]
+    fn drop_requests_are_told_apart_by_their_keys() {
+        for (x, y, pixel_y, expected) in [
+            (None, None, None, Some(DropRequest::Finish)),
+            (Some(2), None, None, Some(DropRequest::Data { index: 2 })),
+            (
+                Some(2),
+                Some(3),
+                None,
+                Some(DropRequest::UriListEntry {
+                    index: 2,
+                    sub_index: 3,
+                }),
+            ),
+            (
+                Some(1),
+                None,
+                Some(5),
+                Some(DropRequest::DirectoryEntry {
+                    handle: 5,
+                    index: 1,
+                }),
+            ),
+            (
+                None,
+                None,
+                Some(5),
+                Some(DropRequest::CloseDirectory { handle: 5 }),
+            ),
+            (Some(0), None, None, None),
+            (Some(1), Some(-1), None, None),
+            (Some(0), None, Some(5), None),
+        ] {
+            assert_eq!(DropRequest::new(x, y, pixel_y), expected);
+        }
+    }
+
+    #[test]
+    fn payloads_are_split() {
+        assert!(split_mime_types("a/b c/d").eq(["a/b", "c/d"]));
+        assert_eq!(split_mime_types("").next(), None);
+        assert_eq!(split_error("EIO:a:b"), ("EIO", Some("a:b")));
+        assert_eq!(split_error("EIO"), ("EIO", None));
+    }
 
     #[test]
     fn packets_are_written() {
