@@ -278,9 +278,11 @@
 -	press	char:^	alt	-	=	-	legacy	\e^
 -	press	char:[	ctrl	-	]	-	legacy	\e
 -	press	char:[	alt	-	]	-	legacy	\e[
-# AZERTY の & は 1 の位置（数字の段は US 配列の数字で決める）、) は - の位置、! は / の位置、, は m の位置
--	press	char:&	alt	-	1	-	legacy	\e1
--	press	char:&	ctrl	-	1	-	legacy	1
+# AZERTY の & は 1 の位置（数字は Shift を押して打つ）、) は - の位置、! は / の位置、, は m の位置
+-	press	char:&	alt	-	1	-	legacy	\e&
+-	press	char:&	ctrl	-	1	-	legacy	&
+-	press	char:&	ctrl+shift	1	1	-	legacy	1
+-	press	char:\x2d	ctrl+shift	6	6	-	legacy	\x1e
 -	press	char:è	ctrl	-	7	-	legacy	\x1f
 -	press	char:)	alt	-	\x2d	-	legacy	\e)
 -	press	char:)	ctrl	-	\x2d	-	legacy	)
@@ -288,16 +290,16 @@
 -	press	char:,	alt	-	m	-	legacy	\e,
 -	press	char:,	ctrl	-	m	-	legacy	,
 -	press	char:a	ctrl	-	q	a	legacy	\x01
-# ラテン文字の配列にある ASCII でない字。ドイツ語配列の ü は [、ö は ;、ß は - の位置。スウェーデン語配列の å は [ の位置
--	press	char:ü	ctrl	-	[	-	kitty	\e[252;5u
--	press	char:ü	alt	-	[	-	legacy	\eü
--	press	char:ö	ctrl	-	;	-	kitty	\e[246;5u
--	press	char:ö	alt	-	;	-	legacy	\eö
--	press	char:ß	ctrl	-	\x2d	-	kitty	\e[223;5u
--	press	char:ß	alt	-	\x2d	-	legacy	\eß
--	press	char:å	ctrl	-	[	-	kitty	\e[229;5u
--	press	char:å	alt	-	[	-	legacy	\eå
--	press	char:ü	alt+shift	Ü	[	-	legacy	\eÜ
+# ラテン文字の配列にある ASCII でない字も、標準の配列の字で決める。ドイツ語配列の ü は [、ö は ;、ß は - の位置。スウェーデン語配列の å は [ の位置
+-	press	char:ü	ctrl	-	[	-	legacy	\e
+-	press	char:ü	alt	-	[	-	legacy	\e[
+-	press	char:ö	ctrl	-	;	-	legacy	;
+-	press	char:ö	alt	-	;	-	legacy	\e;
+-	press	char:ß	ctrl	-	\x2d	-	legacy	\x2d
+-	press	char:ß	alt	-	\x2d	-	legacy	\e\x2d
+-	press	char:å	ctrl	-	[	-	legacy	\e
+-	press	char:å	alt	-	[	-	legacy	\e[
+-	press	char:ü	alt+shift	Ü	[	-	kitty	\e[252;4u
 -	press	char:ü	-	-	[	ü	text	ü
 \e[>5u	press	char:ü	ctrl	-	[	-	kitty	\e[252::91;5u
 # ラテン文字でない配列は、標準の配列の字で決める。ロシア語配列の с は c、х は [ の位置。ギリシャ語配列の α は a の位置

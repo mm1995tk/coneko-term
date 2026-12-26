@@ -76,7 +76,7 @@ Shift を押していれば、報告せずに選択します。報告が無効�
 `open(host)` は、要素の中に見えない `textarea` を置きます。`focus()` はこれにフォーカスします（カーソルが表示範囲の外にあっても、ページはスクロールしません）。キー・IME の字・貼り付けは、問い合わせへの返事と同じ出口（`onData`）から出ます。キーのバイト列は、端末の本体（Rust）がいまのモードから決めるので、ネイティブのアプリでも同じバイト列になります。`keyEventFromDom(event, kind, platform)` が DOM のキーボードイベントをキー入力（`KeyEvent`）に直し、`term.encodeKey(keyEvent)` が、DECCKM と、いまの画面の kitty keyboard protocol のフラグに応じたバイト列を返します（crate の `Terminal::encode_key` と `Terminal::report_key`）。US 配列では、バイト列は xterm.js 6.0.0 と同じです。
 
 - Enter、Backspace、Tab、Shift+Tab、Esc、矢印（DECCKM で `CSI` と `SS3` を切り替える）、Home、End、PageUp、PageDown、Insert、Delete、F1〜F12、修飾キー付き（`CSI 1;m X`）、Ctrl+字、Alt を ESC の前置きにする。Shift+PageUp・Shift+PageDown は表示位置を動かします。
-- Ctrl・Alt を付けた字のキーは、`keyCode` ではなく、いまの配列でそのキーが打つ字で決めます。ドイツ語配列の Alt+# は `ESC #`、Alt+ü は `ESC ü`、Ctrl+ü は `CSI 252;5u`。ラテン文字でない配列のキーは、US 配列で同じ位置にあるキーの字で決めます（ロシア語配列の Ctrl+с は `^C`）。Caps Lock・Num Lock は、プログラムが kitty keyboard protocol を使うときだけ、修飾キーとして報告します（フラグ 8 ならどのキーでも、フラグ 1 なら字を作らないキーでだけ）。
+- Ctrl・Alt を付けた字のキーは、`keyCode` ではなく、いまの配列でそのキーが打つ字で決めます。ドイツ語配列の Alt+# は `ESC #` です。その字が ASCII でなければ、kitty と同じく、US 配列で同じ位置にあるキーの字で決めます（ロシア語配列の Ctrl+с は `^C`、ドイツ語配列の Alt+ü は `ESC [`）。Caps Lock・Num Lock は、プログラムが kitty keyboard protocol を使うときだけ、修飾キーとして報告します（フラグ 8 ならどのキーでも、フラグ 1 なら字を作らないキーでだけ）。
 - macOS の Option は字を打つキーとして扱います（`macOptionIsMeta: false`。xterm.js と同じ）。`true` にすると ESC の前置きにします。Cmd を押したキーは送りません（アプリのショートカットに任せる）。
 - IME: 変換している間は送らず、確定した字を送ります。変換中の字はカーソルの位置に見せます。変換の途中でフォーカスを失ったら、ブラウザーが確定した字を送ります。
 - `paste` イベントを受けます。`term.paste(text)` でも同じことができます。改行は `\r` にそろえ、bracketed paste（2004）が有効なら `ESC [200~` と `ESC [201~` で囲み、中身からはこの印（U+009B で始まる 8 ビットの形も）を除きます。変換は Rust（crate の `Terminal::paste`）がするので、ネイティブのアプリでも同じバイト列になります。`term.input(data)` は、渡したものをそのまま送ります。

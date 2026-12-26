@@ -251,14 +251,14 @@ test("keys: symbols of non-US layouts keep their character with Alt and Control"
   assert.equal(alt(186, ":", "Quote"), `${ESC}:`);
   assert.equal(ctrl(186, ":", "Quote"), ":");
   assert.equal(ctrl(219, "[", "BracketRight"), ESC);
-  // AZERTY の `)`・`!`・`,` と、数字の段の `&`（数字の段は US 配列の数字で決める）
+  // AZERTY の `)`・`!`・`,` と、数字の段の `&`
   assert.equal(alt(219, ")", "Minus"), `${ESC})`);
   assert.equal(ctrl(219, ")", "Minus"), ")");
   assert.equal(alt(223, "!", "Slash"), `${ESC}!`);
   assert.equal(alt(188, ",", "KeyM"), `${ESC},`);
   assert.equal(ctrl(188, ",", "KeyM"), ",");
-  assert.equal(alt(49, "&", "Digit1"), `${ESC}1`);
-  assert.equal(ctrl(49, "&", "Digit1"), "1");
+  assert.equal(alt(49, "&", "Digit1"), `${ESC}&`);
+  assert.equal(ctrl(49, "&", "Digit1"), "&");
   // Shift つきは、Shift を押して出た字（ドイツ語配列の Shift+# は `'`、Shift+, は `;`、Shift+- は `_`）
   const shifted = (keyCode: number, k: string, code: string, mods: Partial<KeyEventLike>) =>
     key(ev(keyCode, { key: k, code, shiftKey: true, ...mods }));
@@ -267,20 +267,20 @@ test("keys: symbols of non-US layouts keep their character with Alt and Control"
   assert.equal(shifted(189, "_", "Slash", { ctrlKey: true }), "\x1f");
 });
 
-test("keys: non-ASCII letters of Latin layouts are sent after ESC with Alt, and in the kitty form with Control", async () => {
+test("keys: non-ASCII letters use the US-layout character at the same position with Alt and Control", async () => {
   // ドイツ語配列の `ü`・`ö`・`ß`、スウェーデン語配列の `å`
-  for (const [keyCode, k, code] of [
-    [186, "ü", "BracketLeft"],
-    [192, "ö", "Semicolon"],
-    [219, "ß", "Minus"],
-    [221, "å", "BracketLeft"],
+  for (const [keyCode, k, code, base, control] of [
+    [186, "ü", "BracketLeft", "[", ESC],
+    [192, "ö", "Semicolon", ";", ";"],
+    [219, "ß", "Minus", "-", "-"],
+    [221, "å", "BracketLeft", "[", ESC],
   ] as const) {
-    assert.equal(key(ev(keyCode, { key: k, code, ctrlKey: true })), `${ESC}[${k.codePointAt(0)};5u`, k);
-    assert.equal(key(ev(keyCode, { key: k, code, altKey: true })), ESC + k, k);
+    assert.equal(key(ev(keyCode, { key: k, code, ctrlKey: true })), control, k);
+    assert.equal(key(ev(keyCode, { key: k, code, altKey: true })), ESC + base, k);
     assert.equal(key(ev(keyCode, { key: k, code })), k, k);
   }
-  assert.equal(key(ev(186, { key: "Ü", code: "BracketLeft", altKey: true, shiftKey: true })), `${ESC}Ü`);
-  // ラテン文字でない配列（ロシア語配列の `с`・`х`）は、US 配列の同じ位置の字で決める
+  assert.equal(key(ev(186, { key: "Ü", code: "BracketLeft", altKey: true, shiftKey: true })), `${ESC}[252;4u`);
+  // ロシア語配列の `с`・`х`
   assert.equal(key(ev(67, { key: "с", code: "KeyC", ctrlKey: true })), "\x03");
   assert.equal(key(ev(67, { key: "с", code: "KeyC", altKey: true })), `${ESC}c`);
   assert.equal(key(ev(219, { key: "х", code: "BracketLeft", ctrlKey: true })), ESC);
