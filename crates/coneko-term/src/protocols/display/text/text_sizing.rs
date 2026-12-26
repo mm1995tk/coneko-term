@@ -10,13 +10,15 @@
 //! 復元時は [`write_sized_text`] がメタデータと字を書き出す。
 
 use terminal_specs::spec::kitty::text_sizing::{
-    self, MetadataKey, MAX_FRACTION, MAX_TEXT_BYTES, MAX_WIDTH, METADATA_END, MIN_SCALE,
+    self, is_valid_fraction, split_text, Metadata, MetadataKey, MAX_TEXT_BYTES,
 };
-use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
+use terminal_specs::spec::kitty::{
+    escape_code_safe, metadata_pairs, OperatingSystemCommand as KittyOsc,
+};
 
 use super::print::put;
 use crate::terminal::last_char::LastChar;
-use crate::terminal::screen::{Align, Screen, SizedBlock, MAX_SCALE};
+use crate::terminal::screen::{Align, Screen, SizedBlock};
 use crate::terminal::shell_input::ShellInput;
 use std::collections::VecDeque;
 use unicode_width::UnicodeWidthStr;
@@ -36,7 +38,7 @@ pub struct Command<'a> {
 /// 読んだメタデータと字。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SizedText<'a> {
-    /// `s`。全体の倍率（1〜[`MAX_SCALE`]）。
+    /// `s`。全体の倍率（1〜7）。
     pub scale: u8,
     /// `w`。幅のセルの数（0〜7）。0 は端末が字から決める。
     pub width: u8,
@@ -86,10 +88,10 @@ impl<'a> Command<'a> {
     /// - 知っているキーの値が数でない・範囲の外。`d` が 0 でなく `n` 以下。
     pub fn sized_text(self) -> Option<SizedText<'a>> {
         let body = osc::split(self.data).1?;
-        let sep = body.iter().position(|&b| b == METADATA_END)?;
-        let meta = std::str::from_utf8(&body[..sep]).ok()?;
-        let text = std::str::from_utf8(&body[sep + 1..]).ok()?;
-        if text.is_empty() || text.len() > MAX_TEXT_BYTES || text.chars().any(char::is_control) {
+        let (meta, text) = split_text(body)?;
+        let meta = std::str::from_utf8(meta).ok()?;
+        let text = escape_code_safe(text)?;
+        if text.is_empty() || text.len() > MAX_TEXT_BYTES {
             return None;
         }
         let (mut s, mut w, mut n, mut d) = (1u8, 0u8, 0u8, 0u8);
@@ -105,27 +107,17 @@ impl<'a> Command<'a> {
                 _ => None,
             };
             let Some(key) = key else { continue };
-            // 今の読み方（`str::parse::<u8>`。先頭の `+` を受ける）のまま
-            let value: u8 = value.parse().ok()?;
-            let within = |min: u32, max: u32| (min..=max).contains(&u32::from(value));
-            match key {
-                MetadataKey::Scale if within(MIN_SCALE, u32::from(MAX_SCALE)) => s = value,
-                MetadataKey::Width if within(0, MAX_WIDTH) => w = value,
-                MetadataKey::Numerator if within(0, MAX_FRACTION) => n = value,
-                MetadataKey::Denominator if within(0, MAX_FRACTION) => d = value,
-                MetadataKey::VerticalAlignment => {
-                    v = VerticalAlignment::try_from(u32::from(value)).ok()?
-                }
-                MetadataKey::HorizontalAlignment => {
-                    h = HorizontalAlignment::try_from(u32::from(value)).ok()?
-                }
-                MetadataKey::Scale
-                | MetadataKey::Width
-                | MetadataKey::Numerator
-                | MetadataKey::Denominator => return None,
+            // 先頭の `+` と `0` を受ける
+            match Metadata::new(key, value.parse().ok()?)? {
+                Metadata::Scale(value) => s = value,
+                Metadata::Width(value) => w = value,
+                Metadata::Numerator(value) => n = value,
+                Metadata::Denominator(value) => d = value,
+                Metadata::VerticalAlignment(value) => v = value,
+                Metadata::HorizontalAlignment(value) => h = value,
             }
         }
-        if d != 0 && d <= n {
+        if !is_valid_fraction(n, d) {
             return None;
         }
         // 分母が 0 か分子が 0 なら、分数の大きさは無いのと同じ（字が見えなくなるのを避ける）
@@ -436,11 +428,6 @@ mod tests {
         long.extend(std::iter::repeat_n(b'a', 4097));
         let long: &'static [u8] = long.leak();
         assert_eq!(read(long), None);
-    }
-
-    #[test]
-    fn max_scale_matches_the_standard() {
-        assert_eq!(MAX_SCALE, 7);
     }
 
     /// 字の大きさの OSC が型付きの命令になる。番号だけのもの（中身の無いもの）も、この機能の命令になる。

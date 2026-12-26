@@ -37,6 +37,12 @@ pub mod notification;
 pub mod pointer_shape;
 pub mod text_sizing;
 
+/// バイト列が、仕様の「Escape code safe UTF-8」（C0・DEL・C1 の制御文字を含まない UTF-8）なら、その字を返す。
+pub fn escape_code_safe(bytes: &[u8]) -> Option<&str> {
+    let text = core::str::from_utf8(bytes).ok()?;
+    (!text.chars().any(char::is_control)).then_some(text)
+}
+
 /// OSC 66・72・99・5522 のメタデータを受け取り、キーと値を書いてある順に返す。値の区切りが無ければ、全体をキーとして
 /// 扱い、値は `None` になる。メタデータが空なら何も返さない。
 ///

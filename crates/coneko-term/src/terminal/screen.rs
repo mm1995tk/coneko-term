@@ -37,9 +37,8 @@ pub use buffer::{Line, SavedCursor, MAX_PLACEMENTS};
 pub use cell::{
     Align, AttrFlags, Attrs, Cell, Color, Content, SizedBlock, Underline, UnderlineStyle,
 };
-// 1 つのセルに入る字の数の上限は、画面の書き出しも使う。字の大きさ（OSC 66）の `s` の最大は、プロトコルの OSC 66 の
-// 読み取りも使う
-pub(crate) use cell::{MAX_CLUSTER_CHARS, MAX_SCALE};
+// 1 つのセルに入る字の数の上限は、画面の書き出しも使う
+pub(crate) use cell::MAX_CLUSTER_CHARS;
 pub(crate) use erase::Erase;
 pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, MAX_EXTRA_CURSORS};
 pub(crate) use motion::Motion;

@@ -71,6 +71,63 @@ number_enum! {
 /// 1 つの列で書ける字のバイト数（UTF-8）の上限。長い字は列を分けて送る。
 pub const MAX_TEXT_BYTES: usize = 4096;
 
+/// メタデータの 1 項目。値は範囲の中にある。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Metadata {
+    /// `s`。全体の倍率。
+    Scale(u8),
+
+    /// `w`。幅のセルの数。
+    Width(u8),
+
+    /// `n`。分数の倍率の分子。
+    Numerator(u8),
+
+    /// `d`。分数の倍率の分母。
+    Denominator(u8),
+
+    /// `v`。縦の寄せ方。
+    VerticalAlignment(VerticalAlignment),
+
+    /// `h`。横の寄せ方。
+    HorizontalAlignment(HorizontalAlignment),
+}
+
+impl Metadata {
+    /// キーと値を項目にする。値が範囲の外なら `None`。
+    ///
+    /// 範囲の外の値をどう扱うかと、数の書き方（先頭の `+` や `0`）をどこまで受けるかは仕様に無いので、呼ぶ側が決める。
+    pub fn new(key: MetadataKey, value: u32) -> Option<Self> {
+        let within = |min: u32, max: u32| {
+            let value = (min..=max).contains(&value).then_some(value)?;
+            u8::try_from(value).ok()
+        };
+        match key {
+            MetadataKey::Scale => within(MIN_SCALE, MAX_SCALE).map(Self::Scale),
+            MetadataKey::Width => within(0, MAX_WIDTH).map(Self::Width),
+            MetadataKey::Numerator => within(0, MAX_FRACTION).map(Self::Numerator),
+            MetadataKey::Denominator => within(0, MAX_FRACTION).map(Self::Denominator),
+            MetadataKey::VerticalAlignment => VerticalAlignment::try_from(value)
+                .ok()
+                .map(Self::VerticalAlignment),
+            MetadataKey::HorizontalAlignment => HorizontalAlignment::try_from(value)
+                .ok()
+                .map(Self::HorizontalAlignment),
+        }
+    }
+}
+
+/// 分数の倍率の分子と分母の組が正しいか。分母は、0 でなければ分子より大きくなければならない。
+pub const fn is_valid_fraction(numerator: u8, denominator: u8) -> bool {
+    denominator == 0 || denominator > numerator
+}
+
+/// OSC 66 の Pt を、メタデータと字に分ける。区切りが無ければ `None`。
+pub fn split_text(pt: &[u8]) -> Option<(&[u8], &[u8])> {
+    let separator = pt.iter().position(|&b| b == METADATA_END)?;
+    Some((&pt[..separator], &pt[separator + 1..]))
+}
+
 /// 大きさを決めた字（`OSC 66 ; キー=値 … ; 字 終わり`）を書く。
 ///
 /// `metadata` は渡した順に書く。省略時の値と同じキーを書くかは、呼ぶ側が決める。`text` は [`MAX_TEXT_BYTES`] 以下で、
@@ -99,6 +156,50 @@ pub fn write_sized_text(
 mod tests {
     use super::*;
     use crate::test_support::{check_bytes, check_numbers, written};
+
+    #[test]
+    fn metadata_values_stay_in_range() {
+        for (key, min, max) in [
+            (MetadataKey::Scale, 1, 7),
+            (MetadataKey::Width, 0, 7),
+            (MetadataKey::Numerator, 0, 15),
+            (MetadataKey::Denominator, 0, 15),
+            (MetadataKey::VerticalAlignment, 0, 2),
+            (MetadataKey::HorizontalAlignment, 0, 2),
+        ] {
+            for value in 0..=300 {
+                let within = (min..=max).contains(&value);
+                assert_eq!(
+                    Metadata::new(key, value).is_some(),
+                    within,
+                    "{key:?} {value}"
+                );
+            }
+        }
+        assert_eq!(
+            Metadata::new(MetadataKey::Scale, 2),
+            Some(Metadata::Scale(2))
+        );
+    }
+
+    #[test]
+    fn denominator_is_zero_or_above_the_numerator() {
+        for (numerator, denominator, valid) in [
+            (0, 0, true),
+            (3, 0, true),
+            (1, 2, true),
+            (2, 2, false),
+            (3, 2, false),
+        ] {
+            assert_eq!(is_valid_fraction(numerator, denominator), valid);
+        }
+    }
+
+    #[test]
+    fn text_follows_the_first_separator() {
+        assert_eq!(split_text(b"s=2;a;b"), Some((&b"s=2"[..], &b"a;b"[..])));
+        assert_eq!(split_text(b"s=2"), None);
+    }
 
     #[test]
     fn sized_text_is_written() {
