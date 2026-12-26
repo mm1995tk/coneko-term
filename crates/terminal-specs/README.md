@@ -11,7 +11,7 @@ has recognized a control sequence introducer (CSI), the private marker,
 intermediate byte and final byte identify the command.
 
 ```rust
-use terminal_specs::ecma48::{ControlSequence, CsiKey};
+use terminal_specs::spec::ecma48::{ControlSequence, CsiKey};
 
 fn main() {
     // ESC [ K has no private marker or intermediate byte.

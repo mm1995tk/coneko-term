@@ -10,13 +10,13 @@
 //! 対応しないビットは積むときに捨てる。キー入力をどの形で送るかは、[`super::encode`] がこのフラグを読んで決める。
 
 // 一番上のフラグの変え方（`CSI = flags ; mode u` の mode）。
-use terminal_specs::kitty::keyboard::SetMode;
+use terminal_specs::spec::kitty::keyboard::SetMode;
 
 use crate::terminal::keyboard_flags::KeyboardFlagStack;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, param, single_intermediate, write_csi};
-use terminal_specs::ecma48::CsiKey;
-use terminal_specs::kitty::ControlSequence;
+use terminal_specs::spec::ecma48::CsiKey;
+use terminal_specs::spec::kitty::ControlSequence;
 
 /// キーボードのフラグの命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -16,13 +16,13 @@
 //! | [`file_transfer`] | ファイルの転送（「File transfer over the TTY」、OSC 5113） |
 //! | [`dnd`] | ドラッグとドロップ（「Drag and drop protocol」、OSC 72） |
 //!
-//! プログラムの状態の報告（OSC 7501）は kitty の文書が Rex の文書を参照しているだけなので、[`crate::rex`] に置く。
+//! プログラムの状態の報告（OSC 7501）は kitty の文書が Rex の文書を参照しているだけなので、[`crate::spec::rex`] に置く。
 //!
 //! 各ページが決めた大きさの数のうち、上限は `MAX_*`、端末が受けなければならない下限は `MIN_*` にする。
 //! 仕様が数を決めず端末に任せているもの（キーボードのフラグの積み重ねの深さ、追加のカーソルの数、
 //! unscroll で戻せる行の最大）は値を持たない。
 
-use crate::ecma48::CsiKey;
+use crate::spec::ecma48::CsiKey;
 
 pub mod clipboard;
 pub mod colour;
@@ -127,7 +127,7 @@ number_enum! {
         /// 5522。クリップボード（[`clipboard`]）。
         Clipboard = 5522,
         /// 30001。色を積む（kitty の文書「Saving and restoring colors」）。本文は持たない。xterm の
-        /// XTPUSHCOLORS（[`crate::xterm::ControlSequence::Xtpushcolors`]）と同じ働き。
+        /// XTPUSHCOLORS（[`crate::spec::xterm::ControlSequence::Xtpushcolors`]）と同じ働き。
         PushColours = 30001,
         /// 30101。積んだ色を戻す（同上）。本文は持たない。xterm の XTPOPCOLORS と同じ働き。
         PopColours = 30101,
@@ -154,7 +154,7 @@ number_enum! {
     /// SGR のパラメーターのうち、kitty が決めたもの。
     pub enum Sgr {
         /// 58。下線の色を決める（kitty の文書「Colored and styled underlines」）。続く値は
-        /// [`crate::t416::ColourSpecification`]。
+        /// [`crate::spec::t416::ColourSpecification`]。
         UnderlineColour = 58,
         /// 59。下線の色を既定に戻す（同上）。
         DefaultUnderlineColour = 59,

@@ -9,8 +9,8 @@
 //!
 //! キー入力などのバイト列には、この変換をしない（[`crate::Terminal::queue_output`]）。
 
-use terminal_specs::ecma48::{CsiKey, C0, C1};
-use terminal_specs::xterm::{PasteMarker, TILDE_KEY_FINAL};
+use terminal_specs::spec::ecma48::{CsiKey, C0, C1};
+use terminal_specs::spec::xterm::{PasteMarker, TILDE_KEY_FINAL};
 
 use crate::vt::sequence::write_csi;
 

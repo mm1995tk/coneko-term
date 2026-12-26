@@ -23,7 +23,7 @@ use super::restore::Apc;
 use crate::support::base64::Base64Decoder;
 use crate::terminal::images::{Image, ImageFormat, Images, AUTO_ID_BASE};
 use crate::terminal::screen::{Feed, Screen};
-use terminal_specs::kitty::graphics::{
+use terminal_specs::spec::kitty::graphics::{
     Action, AnimationKey, CompositionKey, Compression, DeleteKey, DisplayKey, Format, FrameKey,
     GeneralKey, ImageKey, Medium, More, Quiet, TransmissionKey, APC_IDENTIFIER, CONTROL_DATA_END,
     ERROR_SEPARATOR, KEY_SEPARATOR, OK,

@@ -77,7 +77,7 @@ mod send;
 mod source;
 mod target;
 
-use terminal_specs::kitty::dnd::{
+use terminal_specs::spec::kitty::dnd::{
     DropOperation, ImageFormat, OfferedOperations, ENTRY_FILE, ENTRY_SYMLINK, ERROR_UNKNOWN,
     LEFT_WINDOW, OPACITY_SCALE,
 };
@@ -87,7 +87,7 @@ use packet::{Decoded, Meta, Packet, Payload, Unreadable};
 pub(crate) use send::Outgoing;
 pub use source::{DragImage, DragOffer};
 // `t` の値（`Meta::event_type`）と、`t=o` の `x` の値（`Meta::offer_switch`）。
-use terminal_specs::kitty::dnd::{EventType, OfferSwitch};
+use terminal_specs::spec::kitty::dnd::{EventType, OfferSwitch};
 
 use crate::support::base64::Base64Decoder;
 use crate::support::utf8::Utf8Check;

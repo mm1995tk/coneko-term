@@ -3,7 +3,7 @@
 //! 命令の読み取り、返事の書き出しと、この表に従って返事を省くことはプロトコル（`crate::protocols::external::file_transfer`）。
 
 use std::collections::VecDeque;
-use terminal_specs::kitty::file_transfer::Quiet;
+use terminal_specs::spec::kitty::file_transfer::Quiet;
 
 /// 覚えるセッションの数の上限。
 pub(crate) const MAX_SESSIONS: usize = 32;

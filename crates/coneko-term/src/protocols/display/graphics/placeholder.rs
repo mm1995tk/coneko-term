@@ -12,9 +12,9 @@ use super::PlacedImage;
 use crate::terminal::images::Images;
 use crate::terminal::screen::{Cell, Color, Content, Placement};
 
-use terminal_specs::kitty::graphics::diacritic_number;
+use terminal_specs::spec::kitty::graphics::diacritic_number;
 /// placeholder の字。値は外部規格の定義（kitty graphics）のものを再公開する。
-pub use terminal_specs::kitty::graphics::PLACEHOLDER;
+pub use terminal_specs::spec::kitty::graphics::PLACEHOLDER;
 
 /// 色が表す番号。既定の色は番号を持たない。
 fn color_number(c: Color) -> Option<u32> {

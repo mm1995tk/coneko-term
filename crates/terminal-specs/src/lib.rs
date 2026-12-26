@@ -13,61 +13,61 @@
 //!
 //! | モジュール | 出典 |
 //! |---|---|
-//! | [`ecma48`] | ECMA-48 第 5 版（1991）: C0・C1 制御文字、独立した制御機能（`ESC Fs`）、使用枠の選択、制御シーケンスとそのパラメーター |
-//! | [`ecma35`] | ECMA-35 第 6 版（1994）: G0〜G3 と、文字集合の指定の中間バイト |
+//! | [`spec::ecma48`] | ECMA-48 第 5 版（1991）: C0・C1 制御文字、独立した制御機能（`ESC Fs`）、使用枠の選択、制御シーケンスとそのパラメーター |
+//! | [`spec::ecma35`] | ECMA-35 第 6 版（1994）: G0〜G3 と、文字集合の指定の中間バイト |
 //! | [`charset`] | 文字集合の指定の終端バイト。ISO の文字集合の登録簿（ISO-IR）と DEC |
-//! | [`dec`] | DEC の私用の制御機能（DEC STD 070、VT100・VT510 の手引き） |
-//! | [`xterm`] | xterm の「Xterm Control Sequences」（ctlseqs）。引ける文書が ctlseqs だけのもの（AT&T 610・urxvt・SCO・aixterm）も含む |
-//! | [`kitty`] | kitty の文書「Terminal protocol extensions」 |
-//! | [`contour`] | Contour の文書「VT extensions」 |
-//! | [`finalterm`] | FinalTerm のシェル連携（iTerm2 の文書「Proprietary Escape Codes」の「FinalTerm」の節）: OSC 133 |
-//! | [`rex`] | Rex の文書「Program Status Protocol」（改訂 0.4）: OSC 7501 |
-//! | [`t416`] | ITU-T T.416（ISO/IEC 8613-6）: SGR 38・48 で使う色の指定 |
+//! | [`spec::dec`] | DEC の私用の制御機能（DEC STD 070、VT100・VT510 の手引き） |
+//! | [`spec::xterm`] | xterm の「Xterm Control Sequences」（ctlseqs）。引ける文書が ctlseqs だけのもの（AT&T 610・urxvt・SCO・aixterm）も含む |
+//! | [`spec::kitty`] | kitty の文書「Terminal protocol extensions」 |
+//! | [`spec::contour`] | Contour の文書「VT extensions」 |
+//! | [`spec::finalterm`] | FinalTerm のシェル連携（iTerm2 の文書「Proprietary Escape Codes」の「FinalTerm」の節）: OSC 133 |
+//! | [`spec::rex`] | Rex の文書「Program Status Protocol」（改訂 0.4）: OSC 7501 |
+//! | [`spec::t416`] | ITU-T T.416（ISO/IEC 8613-6）: SGR 38・48 で使う色の指定 |
 //!
 //! ECMA-48 の最新の版で削除された値（IND・LNM など）は、使い続けている出典（DEC）のモジュールに置く。
 //!
 //! 同じバイトや番号でも、型が違えば別の識別子として扱う。例えば `0`（0x30）は [`charset::Charset94`] では
-//! DEC Special Graphics の終端バイトで、[`dec::EscFinal`] には無い。`4` は [`ecma48::Mode`] では IRM、
-//! [`ecma48::Sgr`] では下線。
+//! DEC Special Graphics の終端バイトで、[`spec::dec::EscFinal`] には無い。`4` は [`spec::ecma48::Mode`] では IRM、
+//! [`spec::ecma48::Sgr`] では下線。
 //!
 //! # `ESC` に続く列の置き場
 //!
 //! 中間バイトの無い `ESC F` は、そのバイトの範囲で種類が決まる（ECMA-35 13.2.1）。
 //! 種類ごとに置く型を分け、出典の違う値を 1 つの型に混ぜない。
 //!
-//! - Fs（06/00〜07/14、ECMA-48 の独立した制御機能）: [`ecma48::IndependentControl`]。
-//! - Fe（04/00〜05/15、C1 制御文字の 7 ビットでの表し方）: C1 の型（[`ecma48::C1`]、ECMA-48 から削除されたものは
-//!   [`dec::C1`]）に、`esc_final`・`from_esc_final` で `ESC Fe` との対応を持たせる。
-//! - Fp（03/00〜03/15、私用）: 決めた団体のモジュールの型。DEC のものは [`dec::EscFinal`]。
+//! - Fs（06/00〜07/14、ECMA-48 の独立した制御機能）: [`spec::ecma48::IndependentControl`]。
+//! - Fe（04/00〜05/15、C1 制御文字の 7 ビットでの表し方）: C1 の型（[`spec::ecma48::C1`]、ECMA-48 から削除されたものは
+//!   [`spec::dec::C1`]）に、`esc_final`・`from_esc_final` で `ESC Fe` との対応を持たせる。
+//! - Fp（03/00〜03/15、私用）: 決めた団体のモジュールの型。DEC のものは [`spec::dec::EscFinal`]。
 //!
 //! 中間バイトのある `ESC I F` は、中間バイトごとの型に置く。文字集合の指定（`(` `)` `*` `+`）は
-//! [`ecma35::GraphicSet`] と [`charset::Charset94`]、`ESC # F` は [`dec::HashFinal`]。
+//! [`spec::ecma35::GraphicSet`] と [`charset::Charset94`]、`ESC # F` は [`spec::dec::HashFinal`]。
 //!
 //! # 制御シーケンス（`CSI`）の置き場
 //!
-//! 制御機能は、私用の印・中間バイト・終端バイトの組 [`ecma48::CsiKey`] で決まる。端末が送るものも含め、
+//! 制御機能は、私用の印・中間バイト・終端バイトの組 [`spec::ecma48::CsiKey`] で決まる。端末が送るものも含め、
 //! 次の 2 つに分ける。
 //!
 //! - **受け取る制御機能と、その問い合わせへの返答**（DA・DSR・CPR・DECRPM など）: 出典ごとの
-//!   `ControlSequence`（[`ecma48::ControlSequence`]・[`dec::ControlSequence`]・[`xterm::ControlSequence`]・[`kitty::ControlSequence`]）。
+//!   `ControlSequence`（[`spec::ecma48::ControlSequence`]・[`spec::dec::ControlSequence`]・[`spec::xterm::ControlSequence`]・[`spec::kitty::ControlSequence`]）。
 //!   `key` と `from_key` を持ち、1 つのキーは 1 つの variant にする。向き（受けるか送るか）は型に持たせない。
 //!   出典の違う型どうしでも、キーが重ならないことをテストで確かめる。
-//! - **端末の外の入力の報告**（マウス・フォーカス・キー）: 出典ごとの `Report`（[`xterm::Report`]・[`kitty::Report`]）。
+//! - **端末の外の入力の報告**（マウス・フォーカス・キー）: 出典ごとの `Report`（[`spec::xterm::Report`]・[`spec::kitty::Report`]）。
 //!   受け取る制御機能とキーが重なる（フォーカスの `CSI I` は CHT、マウスの `CSI M` は DL）うえ、
 //!   マウスの既定の報告はキーだけでは表せない。端末は送るだけなので `key` だけを持ち、`from_key` は持たない。
 //!   キーの重なりのテストの対象にしない。
 //!
 //! # OSC の番号の置き場
 //!
-//! OSC（`ESC ] Ps ; Pt ST`）の Ps の番号は、出典ごとの `OperatingSystemCommand`（[`xterm::OperatingSystemCommand`]・
-//! [`finalterm::OperatingSystemCommand`]・[`kitty::OperatingSystemCommand`]・[`rex::OperatingSystemCommand`]）に置き、`From` と `TryFrom` で `u32` と変換する。出典の違う型どうしで
-//! 番号が重ならないことをテストで確かめる。Pt の中の字の値（OSC 52 の [`xterm::Selection`]、OSC 133 の
-//! [`finalterm::PromptMark`]）は、コマンドごとの型にする。
+//! OSC（`ESC ] Ps ; Pt ST`）の Ps の番号は、出典ごとの `OperatingSystemCommand`（[`spec::xterm::OperatingSystemCommand`]・
+//! [`spec::finalterm::OperatingSystemCommand`]・[`spec::kitty::OperatingSystemCommand`]・[`spec::rex::OperatingSystemCommand`]）に置き、`From` と `TryFrom` で `u32` と変換する。出典の違う型どうしで
+//! 番号が重ならないことをテストで確かめる。Pt の中の字の値（OSC 52 の [`spec::xterm::Selection`]、OSC 133 の
+//! [`spec::finalterm::PromptMark`]）は、コマンドごとの型にする。
 //!
 //! # パラメーターの値の置き場
 //!
-//! パラメーターの値は、機能ごとに別の名前空間にする（[`ecma48::Mode`]・[`ecma48::Sgr`]・
-//! [`ecma48::EraseInPage`] など）。同じ名前空間に出典の違う値が入るもの（ANSI のモード、DEC の私用のモード、
+//! パラメーターの値は、機能ごとに別の名前空間にする（[`spec::ecma48::Mode`]・[`spec::ecma48::Sgr`]・
+//! [`spec::ecma48::EraseInPage`] など）。同じ名前空間に出典の違う値が入るもの（ANSI のモード、DEC の私用のモード、
 //! SGR、ED、DECSCUSR）は、出典ごとに型を分け、出典の違う型どうしで値が重ならないことをテストで確かめる。
 //! 値は本体のパーサーと同じ `u32` で受け渡しする。
 //!
@@ -84,19 +84,11 @@
 mod support;
 
 pub mod charset;
-pub mod contour;
-pub mod dec;
-pub mod ecma35;
-pub mod ecma48;
-pub mod finalterm;
-pub mod kitty;
-pub mod rex;
-pub mod t416;
-pub mod xterm;
+pub mod spec;
 
 #[cfg(test)]
 mod test_support {
-    use crate::ecma48::CsiKey;
+    use crate::spec::ecma48::CsiKey;
 
     // 規格にある番号は往復し、規格にない番号もエラーから元の値を取り出せる。
     pub(super) fn check_numbers<T: TryFrom<u32, Error = u32> + Into<u32>>(expected: &[u32]) {

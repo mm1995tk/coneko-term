@@ -5,11 +5,11 @@
 //! 書く字の置き換えは端末の状態（[`crate::terminal::charsets`]）が持つ。
 
 pub use terminal_specs::charset::Charset94;
-pub use terminal_specs::ecma35::GraphicSet;
-pub use terminal_specs::ecma48::LockingShift;
+pub use terminal_specs::spec::ecma35::GraphicSet;
+pub use terminal_specs::spec::ecma48::LockingShift;
 
 use crate::terminal::charsets::Charsets;
-use terminal_specs::ecma48::{IndependentControl, C0};
+use terminal_specs::spec::ecma48::{IndependentControl, C0};
 
 /// 文字集合の命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

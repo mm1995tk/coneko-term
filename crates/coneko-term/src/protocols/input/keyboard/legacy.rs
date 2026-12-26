@@ -7,9 +7,9 @@
 use super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, Modifiers};
 use super::Held;
 use crate::vt::sequence::write_decimal;
-use terminal_specs::ecma48::sequence_byte::SEPARATOR;
-use terminal_specs::ecma48::{C0, C1, DEL, SS3};
-use terminal_specs::xterm::{
+use terminal_specs::spec::ecma48::sequence_byte::SEPARATOR;
+use terminal_specs::spec::ecma48::{C0, C1, DEL, SS3};
+use terminal_specs::spec::xterm::{
     CursorKey, TildeKey, BACK_TAB_FINAL, KEY_MODIFIER_ALT, KEY_MODIFIER_CONTROL, KEY_MODIFIER_META,
     KEY_MODIFIER_OFFSET, KEY_MODIFIER_SHIFT, TILDE_KEY_FINAL,
 };

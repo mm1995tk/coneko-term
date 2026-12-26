@@ -1,11 +1,11 @@
 //! 色の OSC を設定・問い合わせ・リセットの要求に分ける。
 
 use super::{parse_spec, Command, Dynamic, Function, Rgb, Target, XtermTarget};
-use terminal_specs::kitty::colour::{
+use terminal_specs::spec::kitty::colour::{
     ColourKey, NamedColourKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, QUERY,
     TRANSPARENT_BACKGROUND_COUNT, TRANSPARENT_BACKGROUND_PREFIX,
 };
-use terminal_specs::xterm;
+use terminal_specs::spec::xterm;
 
 impl<'a> Command<'a> {
     /// 中身を要求に分けて、前から 1 つずつ出す。ためない。

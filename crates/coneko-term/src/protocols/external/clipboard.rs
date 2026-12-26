@@ -59,9 +59,9 @@ mod osc5522;
 
 use std::borrow::Cow;
 
-use terminal_specs::kitty::clipboard::{METADATA_END, MIN_WRITE_CAPACITY};
-use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
-use terminal_specs::xterm::OperatingSystemCommand as XtermOsc;
+use terminal_specs::spec::kitty::clipboard::{METADATA_END, MIN_WRITE_CAPACITY};
+use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::spec::xterm::OperatingSystemCommand as XtermOsc;
 
 use osc52::Selection;
 pub(crate) use osc5522::Finishing;

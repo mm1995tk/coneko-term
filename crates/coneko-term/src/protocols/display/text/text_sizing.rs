@@ -9,11 +9,11 @@
 //! から決める（[`layout`]）。字はその場では書かず、まだ書いていない分（[`Rest`]）を返し、[`step`] が 1 つずつ書く。
 //! 復元時は [`write_sized_text`] がメタデータと字を書き出す。
 
-use terminal_specs::kitty::text_sizing::{
+use terminal_specs::spec::kitty::text_sizing::{
     MetadataKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_FRACTION, MAX_TEXT_BYTES, MAX_WIDTH,
     METADATA_END, MIN_SCALE,
 };
-use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 
 use super::print::put;
 use crate::terminal::last_char::LastChar;
@@ -25,9 +25,9 @@ use unicode_width::UnicodeWidthStr;
 use crate::vt::osc;
 pub use crate::vt::osc::Terminator;
 use crate::vt::sequence::write_decimal;
-use terminal_specs::ecma48::sequence_byte::SEPARATOR;
+use terminal_specs::spec::ecma48::sequence_byte::SEPARATOR;
 /// `v`・`h` の値（[`SizedText::vertical`]・[`SizedText::horizontal`]）。
-pub use terminal_specs::kitty::text_sizing::{HorizontalAlignment, VerticalAlignment};
+pub use terminal_specs::spec::kitty::text_sizing::{HorizontalAlignment, VerticalAlignment};
 
 /// 字の大きさの OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

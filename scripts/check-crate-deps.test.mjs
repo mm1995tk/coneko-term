@@ -657,7 +657,7 @@ test("driver → 決めた操作・読むこと・貸すこと・テストの中
 // 結合テストは規格定義を使わない
 test("結合テスト → 規格定義", () => {
   const dir = workspace();
-  writeCore(dir, "tests/extra.rs", "use terminal_specs::ecma48::C0;\n");
+  writeCore(dir, "tests/extra.rs", "use terminal_specs::spec::ecma48::C0;\n");
   assertModuleFails(dir, `${CORE}/tests/extra.rs:1:`, "結合テストが外部規格の定義を使っている");
 });
 

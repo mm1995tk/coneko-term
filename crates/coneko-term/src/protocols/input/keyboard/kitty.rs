@@ -9,13 +9,13 @@
 use super::key::{FunctionKey, Key, KeyEvent, KeyEventKind, KeypadKey, ModifierKey, Modifiers};
 use super::Held;
 use crate::vt::sequence::write_decimal;
-use terminal_specs::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
-use terminal_specs::ecma48::{C0, C1};
-use terminal_specs::kitty::keyboard::{
+use terminal_specs::spec::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
+use terminal_specs::spec::ecma48::{C0, C1};
+use terminal_specs::spec::kitty::keyboard::{
     EventType, FunctionalKey, LegacyFinalKey, MODIFIER_OFFSET, REPORT_ALL_KEYS_AS_ESCAPE_CODES,
     REPORT_ALTERNATE_KEYS, REPORT_ASSOCIATED_TEXT, REPORT_EVENT_TYPES, UNIDENTIFIED_KEY,
 };
-use terminal_specs::kitty::Report;
+use terminal_specs::spec::kitty::Report;
 
 /// kitty の形式の報告に付ける欄。
 ///

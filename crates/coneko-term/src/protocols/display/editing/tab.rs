@@ -6,7 +6,7 @@
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, write_csi};
-use terminal_specs::ecma48::{self, ControlSequence, CsiKey, C0, C1};
+use terminal_specs::spec::ecma48::{self, ControlSequence, CsiKey, C0, C1};
 
 /// タブ位置の命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

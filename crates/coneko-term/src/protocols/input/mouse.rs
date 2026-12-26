@@ -24,14 +24,14 @@
 //! （`AltScroll`）だけを返し、キーのバイト列にするのは入出力の係（`crate::driver`）がする。
 
 /// 報告の種類と書き方の値は、モード（[`crate::Modes`]）と共有するので `terminal-specs` に置く。
-pub use terminal_specs::xterm::{MouseEncoding, MouseProtocol};
+pub use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
 
 use crate::vt::sequence::write_csi;
-use terminal_specs::ecma48::{C0, C1};
-use terminal_specs::kitty::MOUSE_LEAVE;
+use terminal_specs::spec::ecma48::{C0, C1};
+use terminal_specs::spec::kitty::MOUSE_LEAVE;
 // 報告の Cb のボタンの番号。
-use terminal_specs::xterm::MouseButton as Button;
-use terminal_specs::xterm::{
+use terminal_specs::spec::xterm::MouseButton as Button;
+use terminal_specs::spec::xterm::{
     Report as Key, MOUSE_CONTROL, MOUSE_META, MOUSE_MOTION, MOUSE_OFFSET, MOUSE_SHIFT,
 };
 

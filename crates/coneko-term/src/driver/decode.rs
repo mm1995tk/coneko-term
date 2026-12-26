@@ -480,9 +480,9 @@ mod tests {
     use super::*;
     use crate::protocols::display::text::charsets::{Designation, GraphicSet, LockingShift};
     use crate::protocols::modes::{Keypad, Kind, Selection};
-    use terminal_specs::dec::{self, EscFinal};
-    use terminal_specs::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
-    use terminal_specs::{kitty, xterm};
+    use terminal_specs::spec::dec::{self, EscFinal};
+    use terminal_specs::spec::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
+    use terminal_specs::spec::{kitty, xterm};
 
     /// 命令を、比べられる形（`Debug` の書き方）にしたもの。命令が借りている引数や本文を写し、次の入力を処理した後でも
     /// 命令の並びを比べられるようにする。
@@ -1432,7 +1432,7 @@ mod tests {
         use crate::protocols::modes;
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
-        use terminal_specs::kitty::graphics::DisplayKey;
+        use terminal_specs::spec::kitty::graphics::DisplayKey;
 
         struct Counting;
 

@@ -2,7 +2,7 @@
 //! <https://www.superlogical.com/rex/docs/build/program-status>）の識別子と値。
 //!
 //! プログラムが「いま何をしているか」を端末へ伝える。kitty も対応しているが、kitty の文書
-//! 「Miscellaneous protocol extensions」はこの文書を参照しているだけなので、[`crate::kitty`] には置かない。
+//! 「Miscellaneous protocol extensions」はこの文書を参照しているだけなので、[`crate::spec::kitty`] には置かない。
 //!
 //! 報告は `OSC 7501 ; キー=値 : キー=値 … ST`。問い合わせは `OSC 7501 ; ? ST` で、端末は
 //! `OSC 7501 ; ? : states=… : kinds=… ST` と答える（`states`・`kinds` は省いてよい）。

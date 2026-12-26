@@ -4,7 +4,7 @@
 //! プロトコル（`crate::protocols::display::text::charsets`）がする。置き換えは読み取り専用で、画面を用意せずに確かめられる。
 
 use terminal_specs::charset::Charset94;
-use terminal_specs::ecma35::GraphicSet;
+use terminal_specs::spec::ecma35::GraphicSet;
 
 /// 文字集合の指定と選択。既定値は G0〜G3 がすべて ASCII、GL は G0。DECSC は、この値をそのまま画面ごとに保存する
 /// （端末の状態の `saved_charsets`）。
@@ -125,7 +125,7 @@ impl Charset {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use terminal_specs::ecma48::LockingShift;
+    use terminal_specs::spec::ecma48::LockingShift;
 
     /// 終端バイト `final_byte` の指定（定義に無い値は `None`）。
     fn charset(final_byte: u8) -> Option<Charset94> {

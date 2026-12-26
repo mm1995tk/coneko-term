@@ -109,7 +109,7 @@ use crate::terminal::keyboard_flags::KeyboardFlagStack;
 use crate::terminal::modes::Modes;
 use kitty::{write_kitty, KittyFields};
 use legacy::{is_legacy_text, types_text};
-use terminal_specs::kitty::keyboard::{
+use terminal_specs::spec::kitty::keyboard::{
     DISAMBIGUATE_ESCAPE_CODES, REPORT_ALL_KEYS_AS_ESCAPE_CODES, REPORT_EVENT_TYPES,
 };
 

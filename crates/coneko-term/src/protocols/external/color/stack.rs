@@ -10,9 +10,9 @@ use super::ColorState;
 use crate::vt::osc::Terminator;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, single_intermediate, write_csi};
-use terminal_specs::ecma48::CsiKey;
-use terminal_specs::kitty::OperatingSystemCommand;
-use terminal_specs::xterm::ControlSequence;
+use terminal_specs::spec::ecma48::CsiKey;
+use terminal_specs::spec::kitty::OperatingSystemCommand;
+use terminal_specs::spec::xterm::ControlSequence;
 
 /// 色の積み上げの命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

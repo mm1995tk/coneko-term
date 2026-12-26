@@ -22,18 +22,18 @@
 
 use std::io::Write as _;
 
-use terminal_specs::kitty::notification::{
+use terminal_specs::spec::kitty::notification::{
     is_identifier_byte, Action, MetadataKey, Occasion, ACTION_DISABLE, BUTTON_SEPARATOR,
     KEY_SEPARATOR, KEY_VALUE_SEPARATOR, LIST_SEPARATOR, METADATA_END, MIN_TIMEOUT,
     RESERVED_IDENTIFIER,
 };
-use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 
 use crate::support::base64;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// `p` の値（[`Chunk::payload_type`]）。
-use terminal_specs::kitty::notification::PayloadType;
+use terminal_specs::spec::kitty::notification::PayloadType;
 
 /// 通知を押したときの動き（`a`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

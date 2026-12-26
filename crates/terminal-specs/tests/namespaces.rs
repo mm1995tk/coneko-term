@@ -1,8 +1,8 @@
 //! 同じ名前空間の重複と、別の文脈で許される値の重なりを公開 API で検査する。
 use terminal_specs::charset::Charset94;
-use terminal_specs::ecma35::GraphicSet;
-use terminal_specs::ecma48::{Colour, CsiKey, IndependentControl, C0};
-use terminal_specs::{contour, dec, ecma48, finalterm, kitty, rex, xterm};
+use terminal_specs::spec::ecma35::GraphicSet;
+use terminal_specs::spec::ecma48::{Colour, CsiKey, IndependentControl, C0};
+use terminal_specs::spec::{contour, dec, ecma48, finalterm, kitty, rex, xterm};
 
 // 制御命令と問い合わせの返答は、私用の印・中間バイト・終端バイトの組で一意に決まる。
 // キーが重なってもよい入力報告はここでは数えない。

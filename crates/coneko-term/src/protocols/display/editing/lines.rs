@@ -13,8 +13,8 @@ use super::cursor::home_cursor;
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
 use crate::vt::sequence::{count, first_param, param, single_intermediate, write_csi};
-use terminal_specs::ecma48::{self, ControlSequence, CsiKey, C0, C1};
-use terminal_specs::{dec, kitty};
+use terminal_specs::spec::ecma48::{self, ControlSequence, CsiKey, C0, C1};
+use terminal_specs::spec::{dec, kitty};
 
 /// 行送りの命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

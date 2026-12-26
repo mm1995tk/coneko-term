@@ -9,15 +9,15 @@
 //! DECRQM は、問い合わせたモード（[`ModeQuery`]）を [`Output::ModeAsked`] で返し、入出力の係がモードの状態
 //! （`terminal-specs` の `dec::ModeStatus`）を調べて [`ModeQuery::reply`] で返答にする。
 
-pub use terminal_specs::dec::ModeStatus;
-pub use terminal_specs::ecma48::DeviceStatus;
+pub use terminal_specs::spec::dec::ModeStatus;
+pub use terminal_specs::spec::ecma48::DeviceStatus;
 
 use crate::terminal::screen::Screen;
 
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, single_intermediate, write_csi};
-use terminal_specs::dec::{self, PrivateDeviceStatus};
-use terminal_specs::ecma48::{self, CsiKey};
+use terminal_specs::spec::dec::{self, PrivateDeviceStatus};
+use terminal_specs::spec::ecma48::{self, CsiKey};
 
 /// 問い合わせ 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

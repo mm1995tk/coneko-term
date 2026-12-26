@@ -1,6 +1,6 @@
 //! DEC が決めた私用の制御機能の識別子と値（DEC STD 070、VT100・VT510 の手引き）。
 
-use crate::ecma48::CsiKey;
+use crate::spec::ecma48::CsiKey;
 
 byte_enum! {
     /// 中間バイトの無い `ESC Fp` の Fp（03/00〜03/15、ECMA-35 13.3.3 の私用）のうち、DEC が決めたもの。
@@ -92,10 +92,10 @@ pub enum ControlSequence {
     /// DECSTR（`CSI ! p`）。画面の内容とカーソルの位置を残して、端末の設定を初期に戻す。
     Decstr,
     /// DECSED（`CSI ? Ps J`）。ED と同じ範囲のうち、DECSCA で守られていない字を消す。パラメーターは
-    /// [`crate::ecma48::EraseInPage`]。
+    /// [`crate::spec::ecma48::EraseInPage`]。
     Decsed,
     /// DECSEL（`CSI ? Ps K`）。EL と同じ範囲のうち、DECSCA で守られていない字を消す。パラメーターは
-    /// [`crate::ecma48::EraseInLine`]。
+    /// [`crate::spec::ecma48::EraseInLine`]。
     Decsel,
     /// DECSCA（`CSI Ps " q`）。続けて書く字を、DECSED・DECSEL から守るか。パラメーターは [`CharacterProtection`]。
     Decsca,
@@ -166,7 +166,7 @@ impl ControlSequence {
 number_enum! {
     /// SM・RM の ANSI のモードのうち、ECMA-48 第 5 版に無く DEC が定義しているもの。
     ///
-    /// ECMA-48 第 5 版にあるものは [`crate::ecma48::Mode`] に置く。
+    /// ECMA-48 第 5 版にあるものは [`crate::spec::ecma48::Mode`] に置く。
     pub enum Mode {
         /// LNM（20）。LF・VT・FF で左端にも戻る。ECMA-48 は第 5 版で削除した（7.2 の 20、付属書 F.5.2）。
         /// VT100 の手引きが ANSI のモード 20 として定義する。
@@ -177,8 +177,8 @@ number_enum! {
 number_enum! {
     /// DEC の私用のモード（`CSI ? Pm h` など）のうち、DEC が決めたもの。
     ///
-    /// 同じ名前空間の、ほかの出典の値は [`crate::xterm::PrivateMode`]・[`crate::contour::PrivateMode`]・
-    /// [`crate::kitty::PrivateMode`] に置く。
+    /// 同じ名前空間の、ほかの出典の値は [`crate::spec::xterm::PrivateMode`]・[`crate::spec::contour::PrivateMode`]・
+    /// [`crate::spec::kitty::PrivateMode`] に置く。
     pub enum PrivateMode {
         /// DECCKM（1）。カーソルキーをアプリケーションの形にする。
         Decckm = 1,
@@ -220,7 +220,7 @@ number_enum! {
 number_enum! {
     /// DECSCUSR のパラメーターのうち、DEC（VT520）が決めたもの。
     ///
-    /// 棒の形（5・6）は [`crate::xterm::CursorStyle`] に置く。
+    /// 棒の形（5・6）は [`crate::spec::xterm::CursorStyle`] に置く。
     pub enum CursorStyle {
         /// 0。点滅するブロック（既定）。
         Default = 0,
@@ -262,7 +262,7 @@ number_enum! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecma48::C0;
+    use crate::spec::ecma48::C0;
     use crate::test_support::check_numbers;
 
     #[test]

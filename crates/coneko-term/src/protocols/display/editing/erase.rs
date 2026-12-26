@@ -10,9 +10,9 @@
 use crate::terminal::screen::{AttrFlags, Erase, Released, Screen};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{count, first_param, single_intermediate, write_csi};
-use terminal_specs::dec::{self, CharacterProtection};
-use terminal_specs::ecma48::{self, ControlSequence, CsiKey};
-use terminal_specs::{kitty, xterm};
+use terminal_specs::spec::dec::{self, CharacterProtection};
+use terminal_specs::spec::ecma48::{self, ControlSequence, CsiKey};
+use terminal_specs::spec::{kitty, xterm};
 
 /// 消去の命令（と DECSCA）1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

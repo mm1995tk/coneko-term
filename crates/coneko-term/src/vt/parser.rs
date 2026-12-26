@@ -21,7 +21,7 @@
 //! - SOS と PM は読み捨てる。
 
 use super::osc::Terminator;
-use terminal_specs::ecma48::{
+use terminal_specs::spec::ecma48::{
     sequence_byte::{
         DIGIT_FIRST, DIGIT_LAST, FINAL_FIRST, FINAL_LAST, INTERMEDIATE_FIRST, INTERMEDIATE_LAST,
         PARAMETER_FIRST, PARAMETER_LAST, PRIVATE_FIRST, PRIVATE_LAST, SEPARATOR, SUB_SEPARATOR,

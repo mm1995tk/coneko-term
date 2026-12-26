@@ -3,10 +3,10 @@
 //! ほかの端末が決め、引ける文書が ctlseqs だけのもの（AT&T 610 の 12、urxvt の 1015、
 //! SCO の `CSI s`・`CSI u`、aixterm の SGR 90〜97・100〜107）もここに置き、元の出典を doc コメントに書く。
 //!
-//! OSC の終わりには、ECMA-48 の ST（[`crate::ecma48::C1::St`]）のほか、xterm の慣習で BEL
-//! （[`crate::ecma48::C0::Bel`]）も使う。
+//! OSC の終わりには、ECMA-48 の ST（[`crate::spec::ecma48::C1::St`]）のほか、xterm の慣習で BEL
+//! （[`crate::spec::ecma48::C0::Bel`]）も使う。
 
-use crate::ecma48::{Colour, CsiKey};
+use crate::spec::ecma48::{Colour, CsiKey};
 
 /// xterm の制御シーケンス。
 ///
@@ -148,8 +148,8 @@ number_enum! {
 number_enum! {
     /// OSC（`ESC ] Ps ; Pt ST`）の Ps のうち、xterm の ctlseqs が決めたもの。
     ///
-    /// 終わりは ECMA-48 の ST（[`crate::ecma48::C1::St`]）のほか、xterm の慣習で BEL
-    /// （[`crate::ecma48::C0::Bel`]）も使う。
+    /// 終わりは ECMA-48 の ST（[`crate::spec::ecma48::C1::St`]）のほか、xterm の慣習で BEL
+    /// （[`crate::spec::ecma48::C0::Bel`]）も使う。
     pub enum OperatingSystemCommand {
         /// 0。アイコン名と窓の題名を変える。
         IconNameAndWindowTitle = 0,
@@ -301,7 +301,7 @@ byte_enum! {
     ///
     /// 矢印・Home・End は、修飾キーが無ければアプリケーションカーソルキー（DECCKM）で `SS3 final`、
     /// そうでなければ `CSI final`。F1〜F4 は、修飾キーが無ければ `SS3 final`。修飾キーがあれば、どれも
-    /// `CSI 1 ; m final`（m は [`KEY_MODIFIER_OFFSET`] と修飾キーの値の和）。SS3 は [`crate::ecma48::SS3`]。
+    /// `CSI 1 ; m final`（m は [`KEY_MODIFIER_OFFSET`] と修飾キーの値の和）。SS3 は [`crate::spec::ecma48::SS3`]。
     pub enum CursorKey {
         /// `A`。上矢印。
         Up = b'A',

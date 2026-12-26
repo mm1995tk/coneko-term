@@ -19,7 +19,7 @@
 //! - done・error の記録は、窓がフォーカスを得たとき（[`Terminal::set_focus`](crate::Terminal::set_focus)）
 //!   か、キーを押したとき（[`Terminal::program_status_key_pressed`](crate::Terminal::program_status_key_pressed)）に消える。
 
-use terminal_specs::rex::{
+use terminal_specs::spec::rex::{
     self, is_segment_byte, is_value_byte, Key, ReplyKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
     LIST_SEPARATOR, MAX_APP_BYTES, MAX_ID_BYTES, MAX_ID_DEPTH, MAX_ID_SEGMENT_BYTES, MAX_KEY_BYTES,
     MAX_MESSAGE_DECODED_BYTES, MAX_MESSAGE_ENCODED_BYTES, MAX_PROGRESS, MAX_SEQUENCE_BYTES,
@@ -31,7 +31,7 @@ pub(crate) use crate::terminal::program_status::{
 };
 
 /// `id` の部分どうしの区切り。
-use terminal_specs::rex::ID_SEGMENT_SEPARATOR;
+use terminal_specs::spec::rex::ID_SEGMENT_SEPARATOR;
 
 use crate::support::base64;
 use crate::vt::osc;

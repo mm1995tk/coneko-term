@@ -92,7 +92,7 @@ use crate::protocols::input::keyboard::flags::write_keyboard_push;
 use crate::protocols::modes::{self, AnsiMode, Mode, PrivateMode};
 use crate::terminal::last_char::LastChar;
 use crate::terminal::screen::{Attrs, PerScreen, Screen};
-use terminal_specs::xterm::{MouseEncoding, MouseProtocol};
+use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
 use unicode_width::UnicodeWidthChar;
 
 pub(super) use images::MAX_IMAGE_BASE64_LEN;
@@ -337,7 +337,7 @@ mod tests {
 
     use crate::driver::*;
     use crate::terminal::screen::Buffer;
-    use terminal_specs::xterm::{MouseEncoding, MouseProtocol};
+    use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
 
     pub(super) const ROWS: usize = 6;
 

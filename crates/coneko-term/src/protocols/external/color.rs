@@ -33,9 +33,9 @@ use spec::parse_spec;
 
 use crate::vt::osc::Terminator;
 use crate::vt::sequence::write_decimal;
-use terminal_specs::ecma48::sequence_byte::SEPARATOR;
-use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
-use terminal_specs::xterm::OperatingSystemCommand as XtermOsc;
+use terminal_specs::spec::ecma48::sequence_byte::SEPARATOR;
+use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::spec::xterm::OperatingSystemCommand as XtermOsc;
 
 /// 色の OSC の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

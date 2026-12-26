@@ -4,7 +4,7 @@
 //! 名前のバイト列を文字列にして（UTF-8 でない字は置き換える）、変わった名前を返すだけ。イベントにするのは入出力の係、
 //! 窓の題名を変えることは呼ぶ側がする。
 
-use terminal_specs::xterm::OperatingSystemCommand as XtermOsc;
+use terminal_specs::spec::xterm::OperatingSystemCommand as XtermOsc;
 
 use crate::vt::osc;
 use crate::vt::osc::Terminator;

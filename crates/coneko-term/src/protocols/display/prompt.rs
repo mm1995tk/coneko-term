@@ -8,14 +8,14 @@
 //! 呼ぶ側が OSC を拾うかどうかの登録と、新しいプロンプト（`A`）でプログラムの状態（OSC 7501）の古い記録を消すことは
 //! 入出力の係（`crate::driver`）がする。
 
-pub(crate) use terminal_specs::finalterm::PromptMark;
+pub(crate) use terminal_specs::spec::finalterm::PromptMark;
 
 use crate::terminal::screen::Screen;
 use crate::terminal::shell_input::ShellInput;
 use crate::vt::osc::Terminator;
 use crate::vt::sequence::write_decimal;
-use terminal_specs::ecma48::sequence_byte::SEPARATOR;
-use terminal_specs::finalterm::OperatingSystemCommand;
+use terminal_specs::spec::ecma48::sequence_byte::SEPARATOR;
+use terminal_specs::spec::finalterm::OperatingSystemCommand;
 
 /// OSC 133 の命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

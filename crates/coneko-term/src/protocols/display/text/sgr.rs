@@ -11,11 +11,11 @@
 use crate::terminal::screen::{AttrFlags, Attrs, Color, Screen, UnderlineStyle};
 use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::{single_intermediate, write_decimal};
-use terminal_specs::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
-use terminal_specs::ecma48::{self, ControlSequence, CsiKey, C0, C1};
-use terminal_specs::kitty;
-use terminal_specs::t416::ColourSpecification;
-use terminal_specs::xterm;
+use terminal_specs::spec::ecma48::sequence_byte::{SEPARATOR, SUB_SEPARATOR};
+use terminal_specs::spec::ecma48::{self, ControlSequence, CsiKey, C0, C1};
+use terminal_specs::spec::kitty;
+use terminal_specs::spec::t416::ColourSpecification;
+use terminal_specs::spec::xterm;
 
 /// SGR 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

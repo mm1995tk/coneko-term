@@ -9,7 +9,7 @@ use super::protocol::{send, too_big, Fail, Target, EINVAL};
 use crate::terminal::images::{
     FrameBase, FrameOp, Image, PlayState, DEFAULT_GAP, MAX_FRAMES, MAX_OPS,
 };
-use terminal_specs::kitty::graphics::{
+use terminal_specs::spec::kitty::graphics::{
     AnimationKey, AnimationState, CompositionKey, CompositionMode, FrameKey,
 };
 

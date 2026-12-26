@@ -7,7 +7,7 @@ use crate::protocols::display::graphics::restore;
 use crate::protocols::display::graphics::{Image, ImageFormat};
 use crate::terminal::images::{Images, VirtualPlacement};
 use crate::terminal::screen::{AutoSide, Line, PerScreen, Placement, Screen};
-use terminal_specs::kitty::graphics::Format;
+use terminal_specs::spec::kitty::graphics::Format;
 
 /// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの
 /// 約 4/3 倍）で数える。

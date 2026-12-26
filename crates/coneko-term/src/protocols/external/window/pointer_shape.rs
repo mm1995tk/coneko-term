@@ -6,14 +6,14 @@
 //! 何を答えるかを決めることをする。積み重ね（主画面と代替画面で別々）は端末の状態（[`crate::terminal::pointer_shapes`]）
 //! が持つ。空なら、使う形は呼ぶ側（ブラウザー）の自由。マウスの報告が有効かどうかには関わらない。
 
-use terminal_specs::kitty::pointer_shape::{Operation, NAME_SEPARATOR, NO_SHAPE};
-use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::spec::kitty::pointer_shape::{Operation, NAME_SEPARATOR, NO_SHAPE};
+use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 
 use crate::terminal::pointer_shapes::PointerShapeStack;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// 形の名前・問い合わせの名前・対応の有無（[`Names`]・[`QueryItem`]・[`Answer`]）。
-use terminal_specs::kitty::pointer_shape::{QueryName, Shape, Support};
+use terminal_specs::spec::kitty::pointer_shape::{QueryName, Shape, Support};
 
 /// ポインターの形の OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

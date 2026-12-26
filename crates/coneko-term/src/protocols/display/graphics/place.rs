@@ -7,7 +7,7 @@ use super::protocol::{send, Fail, Target, EINVAL};
 use super::{placeholder, PlacedImage};
 use crate::terminal::images::{Image, Images, VirtualPlacement};
 use crate::terminal::screen::{AutoSide, Feed, Placement, Screen};
-use terminal_specs::kitty::graphics::{
+use terminal_specs::spec::kitty::graphics::{
     CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey, PlacementKind,
 };
 

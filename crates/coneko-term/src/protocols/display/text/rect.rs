@@ -13,8 +13,8 @@ use crate::terminal::screen::{self, Extent, Screen};
 use crate::terminal::screen::{AttrFlags, Attrs, UnderlineStyle};
 use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, param, single_intermediate};
-use terminal_specs::dec::{AttributeChangeExtent, ControlSequence};
-use terminal_specs::ecma48::CsiKey;
+use terminal_specs::spec::dec::{AttributeChangeExtent, ControlSequence};
+use terminal_specs::spec::ecma48::CsiKey;
 
 /// 矩形の範囲の属性の命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

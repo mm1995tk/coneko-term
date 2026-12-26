@@ -1,6 +1,6 @@
 //! ECMA-48 第 5 版（1991）で決まる制御機能の識別子と値。
 
-use crate::ecma35::GraphicSet;
+use crate::spec::ecma35::GraphicSet;
 
 byte_enum! {
     /// C0 制御文字（ECMA-48 5.2）。値は 1 バイトの表し方。
@@ -39,7 +39,7 @@ pub const DEL: u8 = 0x7F;
 /// SS3（SINGLE-SHIFT THREE、08/15 または `ESC O`、ECMA-48 8.3.142）。
 ///
 /// 端末が受け取る制御機能としては扱わないので [`C1`] には入れない。xterm は、アプリケーションカーソルキーの
-/// 矢印・Home・End と、修飾キーの無い F1〜F4 の前に送る（[`crate::xterm::CursorKey`]）。
+/// 矢印・Home・End と、修飾キーの無い F1〜F4 の前に送る（[`crate::spec::xterm::CursorKey`]）。
 pub const SS3: u8 = 0x8F;
 
 byte_enum! {
@@ -181,7 +181,7 @@ impl LockingShift {
 /// 値を組み立てるだけの型で、バイト列は読まない（読むのは端末の側）。
 ///
 /// どの出典の制御機能に当たるかは、出典ごとの `ControlSequence`（[`ControlSequence`]、
-/// [`crate::dec::ControlSequence`]、[`crate::xterm::ControlSequence`]、[`crate::kitty::ControlSequence`]）の
+/// [`crate::spec::dec::ControlSequence`]、[`crate::spec::xterm::ControlSequence`]、[`crate::spec::kitty::ControlSequence`]）の
 /// `from_key` で引く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CsiKey {
@@ -267,7 +267,7 @@ pub enum ControlSequence {
     Hvp,
     /// TBC（TABULATION CLEAR、`CSI Ps 06/07`、ECMA-48 8.3.154）。パラメーターは [`TabulationClear`]。
     Tbc,
-    /// SM（SET MODE、`CSI Ps… 06/08`、ECMA-48 8.3.125）。パラメーターは [`Mode`] と [`crate::dec::Mode`]。
+    /// SM（SET MODE、`CSI Ps… 06/08`、ECMA-48 8.3.125）。パラメーターは [`Mode`] と [`crate::spec::dec::Mode`]。
     Sm,
     /// RM（RESET MODE、`CSI Ps… 06/12`、ECMA-48 8.3.106）。パラメーターは SM と同じ。
     Rm,
@@ -385,7 +385,7 @@ impl ControlSequence {
 number_enum! {
     /// SM・RM のモード（ECMA-48 7.2、8.3.106、8.3.125）のうち、ECMA-48 第 5 版にあるもの。
     ///
-    /// 同じ名前空間の、第 5 版で削除された LNM（20）は [`crate::dec::Mode`] に置く。
+    /// 同じ名前空間の、第 5 版で削除された LNM（20）は [`crate::spec::dec::Mode`] に置く。
     pub enum Mode {
         /// IRM（INSERTION REPLACEMENT MODE、4、ECMA-48 7.2.10）。
         Irm = 4,
@@ -429,7 +429,7 @@ impl Colour {
 
 /// SGR のパラメーター（ECMA-48 8.3.117）のうち、ECMA-48 で決まるもの。
 ///
-/// 同じ名前空間の、ほかの出典の値は [`crate::xterm::Sgr`]・[`crate::kitty::Sgr`] に置く。
+/// 同じ名前空間の、ほかの出典の値は [`crate::spec::xterm::Sgr`]・[`crate::spec::kitty::Sgr`] に置く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sgr {
     /// 0。既定の表示に戻す。
@@ -471,7 +471,7 @@ pub enum Sgr {
     /// 30〜37。字の色。
     Foreground(Colour),
     /// 38。字の色を ISO 8613-6（ITU-T T.416）の形で指定する（ECMA-48 では予約）。
-    /// 続く値は [`crate::t416::ColourSpecification`]。
+    /// 続く値は [`crate::spec::t416::ColourSpecification`]。
     ForegroundT416,
     /// 39。字の色を既定に戻す。
     DefaultForeground,
@@ -553,7 +553,7 @@ impl Sgr {
 number_enum! {
     /// ED のパラメーター（ECMA-48 8.3.39）のうち、ECMA-48 で決まるもの。
     ///
-    /// 同じ名前空間の、ほかの出典の値は [`crate::xterm::EraseInPage`]・[`crate::kitty::EraseInPage`] に置く。
+    /// 同じ名前空間の、ほかの出典の値は [`crate::spec::xterm::EraseInPage`]・[`crate::spec::kitty::EraseInPage`] に置く。
     pub enum EraseInPage {
         /// 0。今の位置から画面の終わりまで。
         ToEnd = 0,

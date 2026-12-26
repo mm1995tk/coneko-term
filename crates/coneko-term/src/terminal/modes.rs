@@ -5,7 +5,7 @@
 //! 命令の読み取りと実行、モードの番号の表、DECRQM の引き当ては、プロトコル（`crate::protocols::modes`）がする。
 
 use std::collections::BTreeMap;
-use terminal_specs::xterm::{MouseEncoding, MouseProtocol};
+use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
 
 /// モードの状態。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

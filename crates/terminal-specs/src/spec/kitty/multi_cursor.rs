@@ -51,7 +51,7 @@ number_enum! {
 }
 
 number_enum! {
-    /// 色の種類。SGR の色の指定（[`crate::t416::ColourSpecification`]）とは 0・1 の意味が違う。
+    /// 色の種類。SGR の色の指定（[`crate::spec::t416::ColourSpecification`]）とは 0・1 の意味が違う。
     pub enum ColourSpace {
         /// 0。主のカーソルと同じ。値は続かない。
         Unset = 0,

@@ -18,19 +18,19 @@
 //! `xterm::PrivateMode`・`contour::PrivateMode`・`kitty::PrivateMode` を使う。モードの命令（[`Command`]）、
 //! 問い合わせ（DECRQM。`report` が返した問い合わせを、入出力の係がこの表（[`mode_status`]）で引く）、画面の復元が、
 //! この表でモードを名指しする。
-pub use terminal_specs::dec::ModeStatus;
+pub use terminal_specs::spec::dec::ModeStatus;
 
 use crate::terminal::charsets::Charsets;
 use crate::terminal::modes::Modes;
 use crate::terminal::modes::SavedModes;
 use crate::terminal::screen::{Motion, PerScreen, Screen};
-use terminal_specs::xterm::{MouseEncoding, MouseProtocol};
+use terminal_specs::spec::xterm::{MouseEncoding, MouseProtocol};
 
 use crate::vt::parser::{Params, ParamsIter};
 use crate::vt::sequence::{single_intermediate, write_csi};
-use terminal_specs::dec::{self, EscFinal};
-use terminal_specs::ecma48::{self, CsiKey};
-use terminal_specs::{contour, kitty, xterm};
+use terminal_specs::spec::dec::{self, EscFinal};
+use terminal_specs::spec::ecma48::{self, CsiKey};
+use terminal_specs::spec::{contour, kitty, xterm};
 
 /// モードの命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

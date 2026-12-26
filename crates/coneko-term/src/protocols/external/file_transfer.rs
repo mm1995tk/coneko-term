@@ -47,18 +47,18 @@
 
 use std::io::Write as _;
 
-use terminal_specs::kitty::file_transfer::{
+use terminal_specs::spec::kitty::file_transfer::{
     is_safe_string_byte, Action, Compression, FileType as SpecFileType, Key, TransmissionType,
     ERROR_SEPARATOR, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_CHUNK_BYTES, UNSPECIFIED,
 };
-use terminal_specs::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 
 use crate::support::base64;
 use crate::terminal::file_transfer::FileTransfer;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// `st` の値のうち成功を表すもの（[`ReplyStatus::Success`]）と、`q` の値（[`Start::quiet`]）。
-pub(crate) use terminal_specs::kitty::file_transfer::{Quiet, Status};
+pub(crate) use terminal_specs::spec::kitty::file_transfer::{Quiet, Status};
 
 /// ファイルの種類（`ft`）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

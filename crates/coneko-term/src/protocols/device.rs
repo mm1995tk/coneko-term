@@ -10,8 +10,8 @@ use crate::terminal::modes::Modes;
 use crate::terminal::screen::Screen;
 use crate::vt::parser::Params;
 use crate::vt::sequence::single_intermediate;
-use terminal_specs::dec;
-use terminal_specs::ecma48::{CsiKey, IndependentControl, C0};
+use terminal_specs::spec::dec;
+use terminal_specs::spec::ecma48::{CsiKey, IndependentControl, C0};
 
 /// 端末そのものへの命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
