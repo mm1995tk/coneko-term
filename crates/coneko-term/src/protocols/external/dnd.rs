@@ -142,10 +142,11 @@ pub enum DndOperation {
 }
 
 impl DndOperation {
-    fn number(self) -> u32 {
+    /// 仕様の値。
+    fn spec(self) -> DropOperation {
         match self {
-            DndOperation::Copy => u32::from(DropOperation::Copy),
-            DndOperation::Move => u32::from(DropOperation::Move),
+            DndOperation::Copy => DropOperation::Copy,
+            DndOperation::Move => DropOperation::Move,
         }
     }
 
@@ -422,24 +423,6 @@ enum RequestKeys {
     Request(DropRequestKind),
     /// 組めなかった頼みの、届いたキー（`x`・`y`・`Y` の順）。
     Rejected(RejectedRequest),
-}
-
-/// ドラッグの申し出の出来事（`t=e`）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DragNotice {
-    /// 受け取られた。`u32` は、相手が欲しがっていそうな MIME の種類の番号（0 始まり）。
-    Accepted(u32),
-    /// しそうな操作が変わった。
-    ActionChanged(Option<DndOperation>),
-    /// ドロップされた。
-    Dropped,
-    /// 終わった。`canceled` が真なら、使う人がやめた。
-    Finished {
-        /// 使う人がやめたか。
-        canceled: bool,
-    },
-    /// データの頼み。`u32` は MIME の種類の番号（0 始まり）。
-    DataRequest(u32),
 }
 
 /// OSC 72 から出るイベント。

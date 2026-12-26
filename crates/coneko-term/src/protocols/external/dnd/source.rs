@@ -13,14 +13,16 @@
 
 use std::collections::BTreeMap;
 
-use terminal_specs::spec::kitty::dnd::MIN_PRESENT_CAPACITY;
+use terminal_specs::spec::kitty::dnd::{
+    DropOperation, FinishOutcome, OfferNotice, MIN_PRESENT_CAPACITY,
+};
 
 use super::packet::{self, Decoded, Meta, Payload};
 use super::send;
 use super::{
     clean_text, opacity, parse_machine_id, parse_mimes, DndError, DndEvent, DndLocation,
-    DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragImageFormat, DragNotice,
-    EventType, OfferSwitch, Outgoing, Output, MAX_DESCRIPTION,
+    DndOperation, DndOperations, DragEntryForm, DragEntryKey, DragImageFormat, EventType,
+    OfferSwitch, Outgoing, Output, MAX_DESCRIPTION,
 };
 use crate::support::utf8::Utf8Check;
 use crate::terminal::drag_and_drop::DragOffering;
@@ -614,7 +616,7 @@ impl DragSource {
         offering: &DragOffering,
         index: u32,
     ) -> Option<Outgoing<'static>> {
-        self.drag_notice(offering, DragNotice::Accepted(index))
+        self.drag_notice(offering, OfferNotice::Accepted { mime_index: index })
     }
 
     pub(crate) fn drag_action(
@@ -622,11 +624,12 @@ impl DragSource {
         offering: &DragOffering,
         op: Option<DndOperation>,
     ) -> Option<Outgoing<'static>> {
-        self.drag_notice(offering, DragNotice::ActionChanged(op))
+        let operation = op.map_or(DropOperation::None, DndOperation::spec);
+        self.drag_notice(offering, OfferNotice::ActionChanged(operation))
     }
 
     pub(crate) fn drag_dropped(&mut self, offering: &DragOffering) -> Option<Outgoing<'static>> {
-        self.drag_notice(offering, DragNotice::Dropped)
+        self.drag_notice(offering, OfferNotice::Dropped)
     }
 
     pub(crate) fn drag_finished(
@@ -634,7 +637,12 @@ impl DragSource {
         offering: &DragOffering,
         canceled: bool,
     ) -> Option<Outgoing<'static>> {
-        let notice = self.drag_notice(offering, DragNotice::Finished { canceled })?;
+        let outcome = if canceled {
+            FinishOutcome::Canceled
+        } else {
+            FinishOutcome::Completed
+        };
+        let notice = self.drag_notice(offering, OfferNotice::Finished(outcome))?;
         self.drag = Drag::Idle;
         Some(notice)
     }
@@ -651,14 +659,14 @@ impl DragSource {
         if (index as usize) >= mimes {
             return None;
         }
-        self.drag_notice(offering, DragNotice::DataRequest(index))
+        self.drag_notice(offering, OfferNotice::DataRequest { mime_index: index })
     }
 
     /// ドラッグの申し出の出来事（`t=e`）。ドラッグが始まっていなければ `None`。
     fn drag_notice(
         &self,
         offering: &DragOffering,
-        notice: DragNotice,
+        notice: OfferNotice,
     ) -> Option<Outgoing<'static>> {
         if !self.drag_active() {
             return None;

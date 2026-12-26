@@ -15,6 +15,11 @@
 //! 機械の ID は、OS の機械の識別子を HMAC-SHA-256（鍵は [`MACHINE_ID_HMAC_KEY`]）にかけて 16 進で書き、前に版
 //! （[`MACHINE_ID_VERSION`] と [`MACHINE_ID_VERSION_SEPARATOR`]）を付けたもの。知らない版なら別の機械として扱う。
 
+use super::OperatingSystemCommand;
+use crate::spec::ecma48::write_decimal;
+use crate::spec::rfc4648::{write_base64, write_base64_unpadded};
+use crate::spec::xterm::{write_osc, OscTerminator};
+
 /// メタデータとペイロードの区切り。
 pub const METADATA_END: u8 = b';';
 
@@ -225,9 +230,260 @@ pub const REMOTE_SOURCE_X: i32 = 1;
 /// ファイルの一覧の MIME の種類。遠くの機械からのドロップで、項目を 1 つずつ頼める（`t=r` の `y`）のはこの種類だけ。
 pub const URI_LIST_MIME: &str = "text/uri-list";
 
+/// 端末がプログラムに知らせる、ドラッグの申し出の出来事（`t=e`）と、その値。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OfferNotice {
+    /// ドラッグが受け取られた。
+    Accepted {
+        /// 受け取った側が欲しがっていそうな MIME の種類の番号（0 始まり）。
+        mime_index: u32,
+    },
+
+    /// しそうな操作が変わった。
+    ActionChanged(DropOperation),
+
+    /// ドロップされた。
+    Dropped,
+
+    /// ドラッグが終わった。
+    Finished(FinishOutcome),
+
+    /// データの頼み。
+    DataRequest {
+        /// MIME の種類の番号（0 始まり）。
+        mime_index: u32,
+    },
+}
+
+impl OfferNotice {
+    /// 出来事を表すキーと値（[`write_packet`] に渡す）。
+    pub fn keys(self) -> impl Iterator<Item = (MetadataKey, i64)> {
+        let (event, value) = match self {
+            OfferNotice::Accepted { mime_index } => {
+                (OfferEvent::Accepted, Some((MetadataKey::Y, mime_index)))
+            }
+            OfferNotice::ActionChanged(operation) => (
+                OfferEvent::ActionChanged,
+                Some((MetadataKey::Operation, operation.into())),
+            ),
+            OfferNotice::Dropped => (OfferEvent::Dropped, None),
+            OfferNotice::Finished(outcome) => {
+                (OfferEvent::Finished, Some((MetadataKey::Y, outcome.into())))
+            }
+            OfferNotice::DataRequest { mime_index } => {
+                (OfferEvent::DataRequest, Some((MetadataKey::Y, mime_index)))
+            }
+        };
+        [Some((MetadataKey::X, event.into())), value]
+            .into_iter()
+            .flatten()
+            .map(|(key, value)| (key, value.into()))
+    }
+}
+
+/// パケット 1 つのペイロード。書いた後の大きさは [`MAX_CHUNK_ENCODED_BYTES`] 以下にする。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Payload<'a> {
+    /// テキスト（MIME の種類の並びや [`STATUS_OK`]）。空なら、区切りごと書かない。
+    Text(&'a str),
+
+    /// base64 にして書くデータ。空なら、区切りごと書かない。
+    Data {
+        /// base64 にする前のデータ。
+        bytes: &'a [u8],
+
+        /// 詰め物を付けるか。仕様は、付けても付けなくてもよいとしている。
+        padded: bool,
+    },
+
+    /// 誤り（`名前[:説明]`）。
+    Error {
+        /// 誤りの名前（POSIX の名前か [`ERROR_UNKNOWN`]）。
+        name: &'a str,
+
+        /// 説明。制御文字を含まないものにする。
+        description: Option<&'a str>,
+    },
+}
+
+/// パケット 1 つ（`OSC 72 ; t=… : キー=値 … ; ペイロード ST`）を書く。
+///
+/// `keys` は、`t`・`m`・`i` のほかのキーと値で、渡した順に書く（仕様は順番を決めていない）。値は、符号のある 32 ビットの
+/// 整数か、符号の無い 32 ビットの整数に収める。`more` が `None` なら `m` を書かない。`id` は、プログラムが `i` に
+/// 書いた値。0 なら `i` を書かない（省略と同じ）。
+pub fn write_packet(
+    out: &mut impl Extend<u8>,
+    event: EventType,
+    keys: impl IntoIterator<Item = (MetadataKey, i64)>,
+    more: Option<More>,
+    id: u32,
+    payload: Payload<'_>,
+) {
+    write_osc(
+        out,
+        OperatingSystemCommand::DragAndDrop,
+        OscTerminator::St,
+        |out| {
+            out.extend([
+                MetadataKey::EventType.into(),
+                KEY_VALUE_SEPARATOR,
+                event.into(),
+            ]);
+            let more = more.map(|more| (MetadataKey::More, u32::from(more).into()));
+            let id = (id != 0).then_some((MetadataKey::Id, id.into()));
+            for (key, value) in keys.into_iter().chain(more).chain(id) {
+                out.extend([KEY_SEPARATOR, key.into(), KEY_VALUE_SEPARATOR]);
+                if value < 0 {
+                    out.extend(*b"-");
+                }
+                write_decimal(out, value.unsigned_abs());
+            }
+            match payload {
+                Payload::Text("") | Payload::Data { bytes: [], .. } => {}
+                Payload::Text(text) => {
+                    out.extend([METADATA_END]);
+                    out.extend(text.bytes());
+                }
+                Payload::Data { bytes, padded } => {
+                    out.extend([METADATA_END]);
+                    if padded {
+                        write_base64(out, bytes);
+                    } else {
+                        write_base64_unpadded(out, bytes);
+                    }
+                }
+                Payload::Error { name, description } => {
+                    out.extend([METADATA_END]);
+                    out.extend(name.bytes());
+                    if let Some(description) = description {
+                        out.extend([ERROR_SEPARATOR]);
+                        out.extend(description.bytes());
+                    }
+                }
+            }
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::written;
+
+    #[test]
+    fn packets_are_written() {
+        let data = |padded| Payload::Data {
+            bytes: b"a",
+            padded,
+        };
+        let error = |description| Payload::Error {
+            name: "EIO",
+            description,
+        };
+        for (event, keys, more, id, payload, expected) in [
+            (
+                EventType::Query,
+                &[][..],
+                None,
+                0,
+                Payload::Text(""),
+                &b"\x1b]72;t=q\x1b\\"[..],
+            ),
+            (
+                EventType::DropMove,
+                &[(MetadataKey::X, -1), (MetadataKey::Y, 2)],
+                Some(More::Remaining),
+                u32::MAX,
+                Payload::Text("a/b c/d"),
+                b"\x1b]72;t=m:x=-1:y=2:m=1:i=4294967295;a/b c/d\x1b\\",
+            ),
+            (
+                EventType::RequestData,
+                &[(MetadataKey::X, 1)],
+                None,
+                0,
+                data(true),
+                b"\x1b]72;t=r:x=1;YQ==\x1b\\",
+            ),
+            (
+                EventType::RequestData,
+                &[(MetadataKey::X, 1)],
+                None,
+                0,
+                data(false),
+                b"\x1b]72;t=r:x=1;YQ\x1b\\",
+            ),
+            (
+                EventType::RequestData,
+                &[],
+                Some(More::Last),
+                0,
+                Payload::Data {
+                    bytes: b"",
+                    padded: true,
+                },
+                b"\x1b]72;t=r:m=0\x1b\\",
+            ),
+            (
+                EventType::OfferError,
+                &[],
+                None,
+                0,
+                error(None),
+                b"\x1b]72;t=E;EIO\x1b\\",
+            ),
+            (
+                EventType::OfferError,
+                &[],
+                None,
+                0,
+                error(Some("bad")),
+                b"\x1b]72;t=E;EIO:bad\x1b\\",
+            ),
+        ] {
+            assert_eq!(
+                written(|out| write_packet(out, event, keys.iter().copied(), more, id, payload)),
+                expected,
+                "{event:?} {keys:?} {payload:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn offer_notices_are_written() {
+        for (notice, expected) in [
+            (
+                OfferNotice::Accepted { mime_index: 2 },
+                &b"\x1b]72;t=e:x=1:y=2\x1b\\"[..],
+            ),
+            (
+                OfferNotice::ActionChanged(DropOperation::Move),
+                b"\x1b]72;t=e:x=2:o=2\x1b\\",
+            ),
+            (OfferNotice::Dropped, b"\x1b]72;t=e:x=3\x1b\\"),
+            (
+                OfferNotice::Finished(FinishOutcome::Canceled),
+                b"\x1b]72;t=e:x=4:y=1\x1b\\",
+            ),
+            (
+                OfferNotice::DataRequest { mime_index: 5 },
+                b"\x1b]72;t=e:x=5:y=5\x1b\\",
+            ),
+        ] {
+            assert_eq!(
+                written(|out| write_packet(
+                    out,
+                    EventType::OfferEvent,
+                    notice.keys(),
+                    None,
+                    0,
+                    Payload::Text("")
+                )),
+                expected,
+                "{notice:?}"
+            );
+        }
+    }
     use crate::test_support::check_bytes;
     use crate::test_support::check_numbers;
 
