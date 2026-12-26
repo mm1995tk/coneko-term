@@ -73,8 +73,8 @@ pub struct DragOffer {
 }
 
 /// 始める側の `t=E`（説明なし）。`id` は `t=o` の `i`。
-fn drag_error_packet(id: u32, y: Option<i32>, e: DndError) -> Output {
-    Output::reply(send::drag_error(y, id, e, String::new()))
+fn drag_error_packet(id: u32, e: DndError) -> Output {
+    Output::reply(send::drag_error(id, e, String::new()))
 }
 
 /// `POSIX の記号名[:説明]`。
@@ -272,7 +272,7 @@ impl DragSource {
 
     /// エラーを返して、ドラッグを捨てる。`id` は `t=o` の `i`。
     pub(super) fn fail(&mut self, id: u32, e: DndError) -> Output {
-        let out = drag_error_packet(id, None, e);
+        let out = drag_error_packet(id, e);
         out.with_events(self.cancel_drag())
     }
 
@@ -312,17 +312,17 @@ impl DragSource {
             || !std::mem::take(&mut self.gesture)
             || !matches!(self.drag, Drag::Idle)
         {
-            return drag_error_packet(id, None, DndError::Eperm);
+            return drag_error_packet(id, DndError::Eperm);
         }
         let Some(operations) = meta.offered_operations() else {
-            return drag_error_packet(id, None, DndError::Einval);
+            return drag_error_packet(id, DndError::Einval);
         };
         let mimes = match parse_mimes(payload) {
             Ok(m) => m,
-            Err(e) => return drag_error_packet(id, None, e),
+            Err(e) => return drag_error_packet(id, e),
         };
         if mimes.is_empty() {
-            return drag_error_packet(id, None, DndError::Einval);
+            return drag_error_packet(id, DndError::Einval);
         }
         self.number = self.number.wrapping_add(1);
         self.drag = Drag::Building(Builder {
@@ -370,7 +370,7 @@ impl DragSource {
     /// （kitty の dnd kitten は、データのあとに空のパケットを別に送る）。送られた順につなげる。
     fn present(&mut self, id: u32, meta: &Meta, payload: Payload<'_>, ended: bool) -> Output {
         let Drag::Building(b) = &mut self.drag else {
-            return drag_error_packet(id, None, DndError::Eperm);
+            return drag_error_packet(id, DndError::Eperm);
         };
         let Some(decoded) = payload.decode_checked() else {
             return self.fail(id, DndError::Einval);
@@ -426,7 +426,7 @@ impl DragSource {
                 let index = u32::try_from(idx).ok().filter(|&i| (i as usize) < a.images);
                 Output::event(DndEvent::DragImage { index })
             }
-            Drag::Idle => drag_error_packet(id, None, DndError::Eperm),
+            Drag::Idle => drag_error_packet(id, DndError::Eperm),
             // 始まったあとの `t=P:x=-1`、答えを待つ間の画像の変更: 黙って捨てる。
             _ => Output::default(),
         }
@@ -434,6 +434,7 @@ impl DragSource {
 
     /// `t=e:y=idx`: 頼んだデータ。何度かに分けて来てよく、空のパケットが終わりの印。
     /// そろってから 1 つの [`DndEvent::DragData`] にする。`y` が無ければ 0。
+    /// `y` が申し出た種類の数の外なら、エラーを返してドラッグを捨てる。
     fn drag_data(&mut self, id: u32, meta: &Meta, payload: Payload<'_>, ended: bool) -> Output {
         let Drag::Active(a) = &mut self.drag else {
             // 始まる前の `t=e` は不正（仕様）。
@@ -441,7 +442,7 @@ impl DragSource {
         };
         let y = meta.y.unwrap_or(0);
         let Some(index) = u32::try_from(y).ok().filter(|&i| (i as usize) < a.mimes) else {
-            return drag_error_packet(id, Some(y), DndError::Einval);
+            return self.fail(id, DndError::Einval);
         };
         let Some(bytes) = payload.decode() else {
             a.buffered -= a.data.remove(&index).map_or(0, |d| d.len());
@@ -484,7 +485,7 @@ impl DragSource {
                         description,
                     })
                 } else {
-                    drag_error_packet(id, Some(y), DndError::Einval)
+                    self.fail(id, DndError::Einval)
                 }
             }
             (Drag::Building(_), _) => {
@@ -600,7 +601,6 @@ impl DragSource {
         }
         self.drag = Drag::Idle;
         Some(send::drag_error(
-            None,
             offering.id(),
             e,
             clean_text(description, MAX_DESCRIPTION),

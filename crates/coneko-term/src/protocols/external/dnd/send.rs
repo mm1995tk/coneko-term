@@ -51,7 +51,6 @@ enum Kind<'a> {
         description: String,
     },
     DragError {
-        y: Option<i32>,
         id: u32,
         error: DndError,
         description: String,
@@ -97,11 +96,10 @@ impl WriteSequence for Outgoing<'_> {
                 description,
             } => write_drop_error(out, *keys, *id, *error, description),
             Kind::DragError {
-                y,
                 id,
                 error,
                 description,
-            } => write_drag_error(out, *y, *id, *error, description),
+            } => write_drag_error(out, *id, *error, description),
             &Kind::DragStarted { id } => write_drag_started(out, id),
             &Kind::DragGesture { loc, id } => write_drag_gesture(out, loc, id),
             &Kind::DragNotice { notice, id } => write_drag_notice(out, notice, id),
@@ -164,14 +162,8 @@ pub(super) fn drop_error(
 }
 
 /// ドラッグの誤り（`t=E`）。
-pub(super) fn drag_error(
-    y: Option<i32>,
-    id: u32,
-    error: DndError,
-    description: String,
-) -> Outgoing<'static> {
+pub(super) fn drag_error(id: u32, error: DndError, description: String) -> Outgoing<'static> {
     Outgoing(Kind::DragError {
-        y,
         id,
         error,
         description,
@@ -365,19 +357,12 @@ fn write_drop_error(
     );
 }
 
-/// ドラッグの誤り（`t=E`）を書く。ペイロードは `名前[:説明]`。`y` は、誤りのあった MIME の種類の番号。端末が送る
-/// `t=E` に `y` を付けることは、仕様には無い。
-fn write_drag_error(
-    out: &mut impl Extend<u8>,
-    y: Option<i32>,
-    id: u32,
-    error: DndError,
-    description: &str,
-) {
+/// ドラッグの誤り（`t=E`）を書く。ペイロードは `名前[:説明]`。
+fn write_drag_error(out: &mut impl Extend<u8>, id: u32, error: DndError, description: &str) {
     write_packet(
         out,
         EventType::OfferError,
-        y.map(|y| (MetadataKey::Y, y.into())),
+        [],
         None,
         id,
         error_payload(error, description),
@@ -466,12 +451,12 @@ mod tests {
             "\x1b]72;t=E;OK\x1b\\"
         );
         assert_eq!(
-            written(|o| write_drag_error(o, None, 0, DndError::Efbig, "")),
+            written(|o| write_drag_error(o, 0, DndError::Efbig, "")),
             "\x1b]72;t=E;EFBIG\x1b\\"
         );
         assert_eq!(
-            written(|o| write_drag_error(o, Some(-1), 2, DndError::Eio, "bad")),
-            "\x1b]72;t=E:y=-1:i=2;EIO:bad\x1b\\"
+            written(|o| write_drag_error(o, 2, DndError::Eio, "bad")),
+            "\x1b]72;t=E:i=2;EIO:bad\x1b\\"
         );
     }
 
