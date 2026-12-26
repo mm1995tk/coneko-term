@@ -14,6 +14,7 @@ use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// 形の名前・問い合わせの名前・対応の有無（[`Names`]・[`QueryItem`]・[`Answer`]）。
 use terminal_specs::spec::kitty::pointer_shape::{QueryItem, QueryName, Shape, Support};
+use terminal_specs::WriteSequence;
 
 /// ポインターの形の OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,24 +159,24 @@ pub enum Answer {
 
 /// 問い合わせへの返答（`ESC ] 22 ; 答え,答え,… 終わり`）を `out` の後ろに書く。答えは名前と同じ順に並べる。
 fn write_query_reply(
-    out: &mut Vec<u8>,
+    out: &mut impl Extend<u8>,
     answers: impl IntoIterator<Item = Answer>,
     terminator: Terminator,
 ) {
     osc::write_start(out);
-    out.extend_from_slice(Command::NUMBER.to_string().as_bytes());
-    out.push(b';');
+    out.extend(Command::NUMBER.to_string().bytes());
+    out.extend(*b";");
     for (i, answer) in answers.into_iter().enumerate() {
         if i > 0 {
-            out.push(NAME_SEPARATOR);
+            out.extend([NAME_SEPARATOR]);
         }
         match answer {
-            Answer::Support(s) => out.push(u8::from(s)),
-            Answer::Shape(s) => out.extend_from_slice(s.name().as_bytes()),
-            Answer::NoShape => out.extend_from_slice(NO_SHAPE.as_bytes()),
+            Answer::Support(s) => out.extend([u8::from(s)]),
+            Answer::Shape(s) => out.extend(s.name().bytes()),
+            Answer::NoShape => out.extend(NO_SHAPE.bytes()),
         }
     }
-    out.extend_from_slice(terminator.bytes());
+    out.extend(terminator.bytes().iter().copied());
 }
 
 /// OSC の中身をポインターの形の命令にする。Ps（最初の `;` の前）がちょうど 22 でなければ `None`
@@ -254,9 +255,8 @@ pub(crate) struct Reply {
     terminator: Terminator,
 }
 
-impl Reply {
-    /// 返答のバイト列を `out` の後ろに書く。
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+impl WriteSequence for Reply {
+    fn write(&self, out: &mut impl Extend<u8>) {
         write_query_reply(out, self.answers.iter().copied(), self.terminator);
     }
 }

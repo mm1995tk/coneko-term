@@ -25,6 +25,6 @@ pub(crate) fn number(ps: &[u8]) -> Option<u32> {
 }
 
 /// OSC の始まり（`ESC ]`）を `out` の後ろに書く。
-pub(crate) fn write_start(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[u8::from(C0::Esc), C1::Osc.esc_final()]);
+pub(crate) fn write_start(out: &mut impl Extend<u8>) {
+    out.extend([u8::from(C0::Esc), C1::Osc.esc_final()].iter().copied());
 }

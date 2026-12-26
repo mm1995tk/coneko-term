@@ -28,6 +28,7 @@ use crate::vt::sequence::{single_intermediate, write_csi_groups};
 use terminal_specs::spec::ecma48::CsiKey;
 use terminal_specs::spec::kitty::multi_cursor::{ColourSpace, CoordinateType};
 use terminal_specs::spec::kitty::ControlSequence;
+use terminal_specs::WriteSequence;
 
 /// 追加のカーソルの命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,7 +244,7 @@ fn colour_values(colour: ExtraCursorColor) -> impl Iterator<Item = u64> {
 }
 
 /// 対応の問い合わせへの返答（`CSI > Ps ; … SP q`）を `out` の後ろに書く。`supported` は対応する項目。
-fn write_support(out: &mut Vec<u8>, supported: &[Capability]) {
+fn write_support(out: &mut impl Extend<u8>, supported: &[Capability]) {
     write_csi_groups(
         out,
         ControlSequence::MultipleCursors.key(),
@@ -254,7 +255,7 @@ fn write_support(out: &mut Vec<u8>, supported: &[Capability]) {
 /// 置いたカーソルの問い合わせへの返答（`CSI > 100 ; 形:2:y:x ; … SP q`）を `out` の後ろに書く。
 /// `cursors` は `(形, 行, 列)` で、行と列は 1 から数える。
 fn write_cursors(
-    out: &mut Vec<u8>,
+    out: &mut impl Extend<u8>,
     cursors: impl IntoIterator<Item = (ExtraCursorShape, usize, usize)>,
 ) {
     let points = u64::from(u32::from(CoordinateType::Points));
@@ -275,7 +276,7 @@ fn write_cursors(
 }
 
 /// 色の問い合わせへの返答（`CSI > 101 ; 30:色 ; 40:色 SP q`）を `out` の後ろに書く。
-fn write_colours(out: &mut Vec<u8>, text: ExtraCursorColor, cursor: ExtraCursorColor) {
+fn write_colours(out: &mut impl Extend<u8>, text: ExtraCursorColor, cursor: ExtraCursorColor) {
     let field = |which: Capability, c: ExtraCursorColor| {
         let mut g = Group::of(&[u32::from(which).into()]);
         for v in colour_values(c) {
@@ -352,9 +353,8 @@ pub(crate) enum Reply<'a> {
     },
 }
 
-impl Reply<'_> {
-    /// 返答のバイト列を `out` の後ろに書く。
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+impl WriteSequence for Reply<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
         match *self {
             Reply::Support => write_support(out, &SUPPORTED),
             Reply::Cursors(cursors) => {

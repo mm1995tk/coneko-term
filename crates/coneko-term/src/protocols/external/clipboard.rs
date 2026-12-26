@@ -62,6 +62,7 @@ use std::borrow::Cow;
 use terminal_specs::spec::kitty::clipboard::MIN_WRITE_CAPACITY;
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 use terminal_specs::spec::xterm::OperatingSystemCommand as XtermOsc;
+use terminal_specs::WriteSequence;
 
 use osc52::Selection;
 pub(crate) use osc5522::Finishing;
@@ -296,9 +297,8 @@ pub(crate) enum Reply<'a> {
     },
 }
 
-impl Reply<'_> {
-    /// 返事のバイト列を `out` の後ろに書く。
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+impl WriteSequence for Reply<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
         match self {
             Reply::Selection {
                 selection,

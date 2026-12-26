@@ -5,8 +5,6 @@
 //! 返事に要る `Pc` と終わりの字を、呼ぶ側が答えるまで覚えておく。返事の形は共通側（[`super`]）の
 //! 説明を参照。
 
-use std::io::Write as _;
-
 use terminal_specs::spec::kitty::clipboard::METADATA_END;
 use terminal_specs::spec::xterm::{
     self, ManipulateSelectionData, OperatingSystemCommand as XtermOsc, SelectionData,
@@ -19,6 +17,7 @@ use super::{
 use crate::support::base64;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
+use crate::vt::sequence::write_decimal;
 
 /// OSC 52 の中身（`Pc ; Pd`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,18 +68,18 @@ pub(super) fn selection(rest: &[u8]) -> Option<Selection<'_>> {
 
 /// OSC 52 の読み取りへの返事（`ESC ] 52 ; Pc ; base64`）を、`terminator` で終えて書く。
 pub(super) fn write_selection_reply(
-    out: &mut Vec<u8>,
+    out: &mut impl Extend<u8>,
     selection: &[u8],
     data: &[u8],
     terminator: Terminator,
 ) {
     osc::write_start(out);
-    let _ = write!(out, "{}", u32::from(XtermOsc::ManipulateSelectionData));
-    out.push(METADATA_END);
-    out.extend_from_slice(selection);
-    out.push(METADATA_END);
-    out.extend_from_slice(base64::encode(data).as_bytes());
-    out.extend_from_slice(terminator.bytes());
+    write_decimal(out, u32::from(XtermOsc::ManipulateSelectionData).into());
+    out.extend([METADATA_END]);
+    out.extend(selection.iter().copied());
+    out.extend([METADATA_END]);
+    out.extend(base64::encode(data).bytes());
+    out.extend(terminator.bytes().iter().copied());
 }
 
 /// OSC 52 のイベントの `id` の頭。OSC 5522 の `id` には `:` が入らない（[`super::osc5522::clean_id`]）。

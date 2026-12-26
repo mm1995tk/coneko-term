@@ -45,18 +45,18 @@
 //! - `id`・`fid`・`pr`: 空でなく、`safe_string` の字だけ。
 //! - 同じキーが何度もあれば後のものを読み、`=` の無い項目と知らないキーは読み飛ばす。
 
-use std::io::Write as _;
-
 use terminal_specs::spec::kitty::file_transfer::{
     is_safe_string_byte, Action, Compression, FileType as SpecFileType, Key, TransmissionType,
     ERROR_SEPARATOR, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_CHUNK_BYTES, UNSPECIFIED,
 };
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::WriteSequence;
 
 use crate::support::base64;
 use crate::terminal::file_transfer::FileTransfer;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
+use crate::vt::sequence::write_decimal;
 /// `st` の値のうち成功を表すもの（[`ReplyStatus::Success`]）と、`q` の値（[`Start::quiet`]）。
 pub(crate) use terminal_specs::spec::kitty::file_transfer::{Quiet, Status};
 
@@ -468,14 +468,14 @@ impl<'a> Fields<'a> {
 // ---- PTY へ出す返事 ----
 
 /// 組み立て中の `ESC ] 5113 ; ac=… ; id=… ; … ESC \`。
-struct Packet<'o> {
-    out: &'o mut Vec<u8>,
+struct Packet<'o, O> {
+    out: &'o mut O,
 }
 
-impl<'o> Packet<'o> {
-    fn new(out: &'o mut Vec<u8>, action: Action, id: &str) -> Packet<'o> {
+impl<'o, O: Extend<u8>> Packet<'o, O> {
+    fn new(out: &'o mut O, action: Action, id: &str) -> Self {
         osc::write_start(out);
-        let _ = write!(out, "{}", u32::from(KittyOsc::FileTransfer));
+        write_decimal(out, u32::from(KittyOsc::FileTransfer).into());
         let mut p = Packet { out };
         p.raw(Key::Action, action.name().as_bytes());
         p.safe(Key::Id, Some(id));
@@ -483,10 +483,10 @@ impl<'o> Packet<'o> {
     }
 
     fn raw(&mut self, key: Key, value: &[u8]) {
-        self.out.push(KEY_SEPARATOR);
-        self.out.extend_from_slice(key.name().as_bytes());
-        self.out.push(KEY_VALUE_SEPARATOR);
-        self.out.extend_from_slice(value);
+        self.out.extend([KEY_SEPARATOR]);
+        self.out.extend(key.name().bytes());
+        self.out.extend([KEY_VALUE_SEPARATOR]);
+        self.out.extend(value.iter().copied());
     }
 
     fn number(&mut self, key: Key, value: impl std::fmt::Display) {
@@ -507,7 +507,7 @@ impl<'o> Packet<'o> {
     }
 
     fn finish(self) {
-        self.out.extend_from_slice(Terminator::St.bytes());
+        self.out.extend(Terminator::St.bytes().iter().copied());
     }
 }
 
@@ -653,9 +653,10 @@ impl<'a> Reply<'a> {
             | Reply::Data { id, .. } => id,
         }
     }
+}
 
-    /// 出口（`out`）の末尾に書く。
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+impl WriteSequence for Reply<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
         match *self {
             Reply::Status(ref reply) => write_status(out, reply),
             Reply::Listing { id, entry } => write_listing(out, id, entry),
@@ -670,7 +671,7 @@ impl<'a> Reply<'a> {
 }
 
 /// 状態の返事（`ac=status`）を書く。`q` で省くかどうかは呼ぶ側が決める。
-fn write_status(out: &mut Vec<u8>, reply: &StatusReply<'_>) {
+fn write_status(out: &mut impl Extend<u8>, reply: &StatusReply<'_>) {
     let mut p = Packet::new(out, Action::Status, reply.id);
     p.safe(Key::FileId, reply.file_id);
     let st = match reply.status {
@@ -701,7 +702,7 @@ fn write_status(out: &mut Vec<u8>, reply: &StatusReply<'_>) {
 }
 
 /// 受け取りの一覧の 1 項目（`ac=file`）を書く。
-fn write_listing(out: &mut Vec<u8>, id: &str, l: &FileTransferListing) {
+fn write_listing(out: &mut impl Extend<u8>, id: &str, l: &FileTransferListing) {
     let mut p = Packet::new(out, Action::File, id);
     p.safe(Key::FileId, Some(&l.request_id));
     // `st` は base64_string。一覧では、この項目自身の `fid` が入る。
@@ -726,7 +727,7 @@ fn write_listing(out: &mut Vec<u8>, id: &str, l: &FileTransferListing) {
 
 /// データを 4096 バイトごとのパケットにして書く。`last` なら、最後のパケットを `end_data` にする
 /// （データが空なら、データの無い `end_data` 1 つ）。
-fn write_data(out: &mut Vec<u8>, id: &str, file_id: &str, bytes: &[u8], last: bool) {
+fn write_data(out: &mut impl Extend<u8>, id: &str, file_id: &str, bytes: &[u8], last: bool) {
     let mut chunks: Vec<&[u8]> = bytes.chunks(MAX_CHUNK_BYTES).collect();
     if last && chunks.is_empty() {
         chunks.push(&[]);

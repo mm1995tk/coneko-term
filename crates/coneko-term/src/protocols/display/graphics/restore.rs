@@ -128,33 +128,32 @@ pub(crate) fn write_placement(out: &mut Vec<u8>, p: &Placement) {
 }
 
 /// APC の開始から終端まで、制御データの `キー=値` を `,` で区切って書く。
-pub(super) struct Apc<'o> {
-    out: &'o mut Vec<u8>,
+pub(super) struct Apc<'o, O> {
+    out: &'o mut O,
     first: bool,
 }
 
-impl<'o> Apc<'o> {
-    pub(super) fn start(out: &'o mut Vec<u8>) -> Self {
-        out.extend_from_slice(&[u8::from(C0::Esc), C1::Apc.esc_final(), APC_IDENTIFIER]);
+impl<'o, O: Extend<u8>> Apc<'o, O> {
+    pub(super) fn start(out: &'o mut O) -> Self {
+        out.extend([u8::from(C0::Esc), C1::Apc.esc_final(), APC_IDENTIFIER]);
         Self { out, first: true }
     }
 
-    pub(super) fn payload(&mut self) -> &mut Vec<u8> {
-        self.out.push(CONTROL_DATA_END);
+    pub(super) fn payload(&mut self) -> &mut O {
+        self.out.extend([CONTROL_DATA_END]);
         self.out
     }
 
     pub(super) fn finish(self) {
-        self.out
-            .extend_from_slice(&[u8::from(C0::Esc), C1::St.esc_final()]);
+        self.out.extend([u8::from(C0::Esc), C1::St.esc_final()]);
     }
 
     fn key(&mut self, key: u8) {
         if !self.first {
-            self.out.push(KEY_SEPARATOR);
+            self.out.extend([KEY_SEPARATOR]);
         }
         self.first = false;
-        self.out.extend_from_slice(&[key, KEY_VALUE_SEPARATOR]);
+        self.out.extend([key, KEY_VALUE_SEPARATOR]);
     }
 
     fn number(&mut self, key: u8, v: u32) {
@@ -170,7 +169,7 @@ impl<'o> Apc<'o> {
 
     fn byte(&mut self, key: u8, v: u8) {
         self.key(key);
-        self.out.push(v);
+        self.out.extend([v]);
     }
 }
 

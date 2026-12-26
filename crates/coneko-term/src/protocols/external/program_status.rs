@@ -32,6 +32,7 @@ pub(crate) use crate::terminal::program_status::{
 
 /// `id` の部分どうしの区切り。
 use terminal_specs::spec::rex::ID_SEGMENT_SEPARATOR;
+use terminal_specs::WriteSequence;
 
 use crate::support::base64;
 use crate::vt::osc;
@@ -294,20 +295,20 @@ fn text(value: &str, max_encoded: usize, max_decoded: usize) -> Option<String> {
 }
 
 /// 問い合わせへの返答（`ESC ] 7501 ; ? : states=… : kinds=… 終わり`）を `out` の後ろに書く。
-fn write_query_reply(out: &mut Vec<u8>, terminator: Terminator) {
+fn write_query_reply<O: Extend<u8>>(out: &mut O, terminator: Terminator) {
     osc::write_start(out);
-    out.extend_from_slice(Command::NUMBER.to_string().as_bytes());
-    out.push(b';');
-    out.push(QUERY);
-    let list = |out: &mut Vec<u8>, key: ReplyKey, names: &mut dyn Iterator<Item = &str>| {
-        out.push(KEY_SEPARATOR);
-        out.extend_from_slice(key.name().as_bytes());
-        out.push(KEY_VALUE_SEPARATOR);
+    out.extend(Command::NUMBER.to_string().bytes());
+    out.extend(*b";");
+    out.extend([QUERY]);
+    let list = |out: &mut O, key: ReplyKey, names: &mut dyn Iterator<Item = &str>| {
+        out.extend([KEY_SEPARATOR]);
+        out.extend(key.name().bytes());
+        out.extend([KEY_VALUE_SEPARATOR]);
         for (i, name) in names.enumerate() {
             if i > 0 {
-                out.push(LIST_SEPARATOR);
+                out.extend([LIST_SEPARATOR]);
             }
-            out.extend_from_slice(name.as_bytes());
+            out.extend(name.bytes());
         }
     };
     list(
@@ -320,7 +321,7 @@ fn write_query_reply(out: &mut Vec<u8>, terminator: Terminator) {
         ReplyKey::Kinds,
         &mut ProgramKind::ALL.iter().map(|k| k.name()),
     );
-    out.extend_from_slice(terminator.bytes());
+    out.extend(terminator.bytes().iter().copied());
 }
 
 /// OSC の中身をプログラムの状態の命令にする。Ps（最初の `;` の前）がちょうど 7501 でなければ `None`
@@ -353,9 +354,8 @@ pub(crate) struct QueryReply {
     terminator: Terminator,
 }
 
-impl QueryReply {
-    /// 返答のバイト列を `out` の後ろに書く（[`write_query_reply`]）。
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+impl WriteSequence for QueryReply {
+    fn write(&self, out: &mut impl Extend<u8>) {
         write_query_reply(out, self.terminator);
     }
 }

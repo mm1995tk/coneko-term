@@ -2,14 +2,13 @@
 //!
 //! 両側は、送るものを [`Outgoing`] の値で返す。入出力の係がそれを [`Outgoing::write`] で出口に書く。
 
-use std::io::Write as _;
-
 use terminal_specs::spec::kitty::dnd::{
     DropOperation, FinishOutcome, MetadataKey, More, OfferEvent, ENTRY_SYMLINK, ERROR_SEPARATOR,
     KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_CHUNK_ENCODED_BYTES, METADATA_END, REMOTE_SOURCE_X,
     STATUS_OK,
 };
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::WriteSequence;
 
 use super::{
     DndError, DndLocation, DndOperation, DndOperations, DragNotice, DropForm, DropRequestKind,
@@ -18,6 +17,7 @@ use super::{
 use crate::support::base64;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
+use crate::vt::sequence::write_decimal;
 
 /// 分けて送る生のデータの大きさ（base64 にすると、1 パケットの上限ちょうどになる）。
 const RAW_CHUNK: usize = MAX_CHUNK_ENCODED_BYTES / 4 * 3;
@@ -75,9 +75,8 @@ enum Kind<'a> {
     },
 }
 
-impl Outgoing<'_> {
-    /// 出口（`out`）の末尾に書く。
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+impl WriteSequence for Outgoing<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
         match &self.0 {
             &Kind::QueryReply { id } => write_query_reply(out, id),
             Kind::DropPosition {
@@ -202,7 +201,7 @@ pub(super) fn remote_request(index: u32, id: u32) -> Outgoing<'static> {
 }
 
 impl DropRequestKind {
-    fn write_keys(&self, out: &mut Vec<u8>) {
+    fn write_keys(&self, out: &mut impl Extend<u8>) {
         match *self {
             DropRequestKind::Data { index } => key(out, MetadataKey::X, index.into()),
             DropRequestKind::Entry { index, sub_index } => {
@@ -218,28 +217,31 @@ impl DropRequestKind {
     }
 }
 
-fn key(out: &mut Vec<u8>, key: MetadataKey, value: i64) {
-    out.push(KEY_SEPARATOR);
-    out.push(u8::from(key));
-    out.push(KEY_VALUE_SEPARATOR);
-    let _ = write!(out, "{value}");
+fn key(out: &mut impl Extend<u8>, key: MetadataKey, value: i64) {
+    out.extend([KEY_SEPARATOR]);
+    out.extend([u8::from(key)]);
+    out.extend([KEY_VALUE_SEPARATOR]);
+    if value < 0 {
+        out.extend(*b"-");
+    }
+    write_decimal(out, value.unsigned_abs());
 }
 
 /// `ESC ] 72 ; t=K <keys> [:m=…] [:i=…] [; 中身] ESC \`。`keys` は、`:` から始まるキーの並びを書く。
-fn packet(
-    out: &mut Vec<u8>,
+fn packet<O: Extend<u8>>(
+    out: &mut O,
     kind: EventType,
-    keys: impl FnOnce(&mut Vec<u8>),
+    keys: impl FnOnce(&mut O),
     more: Option<More>,
     id: u32,
     payload: &[u8],
 ) {
     osc::write_start(out);
-    let _ = write!(out, "{}", u32::from(KittyOsc::DragAndDrop));
-    out.push(METADATA_END);
-    out.push(u8::from(MetadataKey::EventType));
-    out.push(KEY_VALUE_SEPARATOR);
-    out.push(u8::from(kind));
+    write_decimal(out, u32::from(KittyOsc::DragAndDrop).into());
+    out.extend([METADATA_END]);
+    out.extend([u8::from(MetadataKey::EventType)]);
+    out.extend([KEY_VALUE_SEPARATOR]);
+    out.extend([u8::from(kind)]);
     keys(out);
     if let Some(more) = more {
         key(out, MetadataKey::More, u32::from(more).into());
@@ -248,17 +250,17 @@ fn packet(
         key(out, MetadataKey::Id, id.into());
     }
     if !payload.is_empty() {
-        out.push(METADATA_END);
-        out.extend_from_slice(payload);
+        out.extend([METADATA_END]);
+        out.extend(payload.iter().copied());
     }
-    out.extend_from_slice(Terminator::St.bytes());
+    out.extend(Terminator::St.bytes().iter().copied());
 }
 
 /// テキストを、1 パケットの上限を超えるなら `m=1` で分けて書く（字の途中では分けない）。
-fn text_packets(
-    out: &mut Vec<u8>,
+fn text_packets<O: Extend<u8>>(
+    out: &mut O,
     kind: EventType,
-    keys: impl Fn(&mut Vec<u8>),
+    keys: impl Fn(&mut O),
     id: u32,
     text: &str,
 ) {
@@ -284,10 +286,10 @@ fn text_packets(
 }
 
 /// データを base64 にして `m=1` で分けて書き、終わりに空の `m=0` を書く。
-fn data_packets(
-    out: &mut Vec<u8>,
+fn data_packets<O: Extend<u8>>(
+    out: &mut O,
     kind: EventType,
-    keys: impl Fn(&mut Vec<u8>),
+    keys: impl Fn(&mut O),
     id: u32,
     data: &[u8],
 ) {
@@ -313,7 +315,7 @@ fn error_text(error: &str, description: &str) -> Vec<u8> {
     p
 }
 
-fn location(out: &mut Vec<u8>, loc: DndLocation) {
+fn location(out: &mut impl Extend<u8>, loc: DndLocation) {
     key(out, MetadataKey::X, loc.x.into());
     key(out, MetadataKey::Y, loc.y.into());
     key(out, MetadataKey::PixelX, loc.pixel_x.into());
@@ -321,14 +323,14 @@ fn location(out: &mut Vec<u8>, loc: DndLocation) {
 }
 
 /// 対応の問い合わせ（`t=q`）への返事を書く。
-fn write_query_reply(out: &mut Vec<u8>, id: u32) {
+fn write_query_reply(out: &mut impl Extend<u8>, id: u32) {
     packet(out, EventType::Query, |_| {}, None, id, b"");
 }
 
 /// ドラッグが窓の上で動いた（`t=m`）か、ドロップされた（`dropped` が真なら `t=M`）ことを書く。
 /// `mimes` は空白で区切った MIME の種類（[`join_mime_types`](super::packet::join_mime_types)）。空なら書かない。
-fn write_drop_position(
-    out: &mut Vec<u8>,
+fn write_drop_position<O: Extend<u8>>(
+    out: &mut O,
     dropped: bool,
     loc: DndLocation,
     allowed: DndOperations,
@@ -340,7 +342,7 @@ fn write_drop_position(
     } else {
         EventType::DropMove
     };
-    let keys = |out: &mut Vec<u8>| {
+    let keys = |out: &mut O| {
         location(out, loc);
         key(out, MetadataKey::Operation, allowed.bits().into());
     };
@@ -348,8 +350,8 @@ fn write_drop_position(
 }
 
 /// ドロップされたデータの頼みへの答え（`t=r`）を書く。データは base64 にして分ける。
-fn write_drop_data(
-    out: &mut Vec<u8>,
+fn write_drop_data<O: Extend<u8>>(
+    out: &mut O,
     request: &DropRequestKind,
     form: DropForm,
     id: u32,
@@ -361,7 +363,7 @@ fn write_drop_data(
         DropForm::Mime { remote: false } | DropForm::File => None,
         DropForm::Directory(h) => Some(i64::from(h)),
     };
-    let keys = |out: &mut Vec<u8>| {
+    let keys = |out: &mut O| {
         request.write_keys(out);
         if let Some(x) = x {
             key(out, MetadataKey::PixelX, x);
@@ -371,14 +373,14 @@ fn write_drop_data(
 }
 
 /// ドロップの頼みへの誤り（`t=R`、ペイロードは `名前[:説明]`）を書く。
-fn write_drop_error(
-    out: &mut Vec<u8>,
+fn write_drop_error<O: Extend<u8>>(
+    out: &mut O,
     keys: RequestKeys,
     id: u32,
     error: DndError,
     description: &str,
 ) {
-    let write_keys = |out: &mut Vec<u8>| match keys {
+    let write_keys = |out: &mut O| match keys {
         RequestKeys::None => {}
         RequestKeys::Request(r) => r.write_keys(out),
         RequestKeys::Rejected(r) => {
@@ -404,14 +406,14 @@ fn write_drop_error(
 }
 
 /// ドラッグの誤り（`t=E`、`y` があれば MIME の種類の番号）を書く。ペイロードは `名前[:説明]`。
-fn write_drag_error(
-    out: &mut Vec<u8>,
+fn write_drag_error<O: Extend<u8>>(
+    out: &mut O,
     y: Option<i32>,
     id: u32,
     error: DndError,
     description: &str,
 ) {
-    let keys = |out: &mut Vec<u8>| {
+    let keys = |out: &mut O| {
         if let Some(y) = y {
             key(out, MetadataKey::Y, y.into());
         }
@@ -427,7 +429,7 @@ fn write_drag_error(
 }
 
 /// ドラッグを始められた（`t=E ; OK`）ことを書く。
-fn write_drag_started(out: &mut Vec<u8>, id: u32) {
+fn write_drag_started(out: &mut impl Extend<u8>, id: u32) {
     packet(
         out,
         EventType::OfferError,
@@ -439,7 +441,7 @@ fn write_drag_started(out: &mut Vec<u8>, id: u32) {
 }
 
 /// ドラッグの身振り（`t=o` と位置）を書く。
-fn write_drag_gesture(out: &mut Vec<u8>, loc: DndLocation, id: u32) {
+fn write_drag_gesture(out: &mut impl Extend<u8>, loc: DndLocation, id: u32) {
     packet(
         out,
         EventType::Offer,
@@ -451,8 +453,8 @@ fn write_drag_gesture(out: &mut Vec<u8>, loc: DndLocation, id: u32) {
 }
 
 /// ドラッグの申し出の出来事（`t=e`）を書く。
-fn write_drag_notice(out: &mut Vec<u8>, notice: DragNotice, id: u32) {
-    let keys = |out: &mut Vec<u8>| {
+fn write_drag_notice<O: Extend<u8>>(out: &mut O, notice: DragNotice, id: u32) {
+    let keys = |out: &mut O| {
         let (event, rest) = match notice {
             DragNotice::Accepted(i) => (OfferEvent::Accepted, Some((MetadataKey::Y, i64::from(i)))),
             DragNotice::ActionChanged(op) => (
@@ -488,7 +490,7 @@ fn write_drag_notice(out: &mut Vec<u8>, notice: DragNotice, id: u32) {
 }
 
 /// 遠くの機械へのドラッグで、`text/uri-list` の `index` 番目（1 始まり）の項目を頼む（`t=k`）ことを書く。
-fn write_remote_request(out: &mut Vec<u8>, index: u32, id: u32) {
+fn write_remote_request(out: &mut impl Extend<u8>, index: u32, id: u32) {
     packet(
         out,
         EventType::RemoteData,

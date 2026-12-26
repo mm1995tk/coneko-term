@@ -162,7 +162,7 @@ impl Handler for State {
                             report::Reply::Mode(report::ModeReport { query, status })
                         }
                     };
-                sink!(self).reply_with(|out| reply.write(out));
+                sink!(self).reply(&reply);
             }
             Command::Rendition(c) => {
                 self.charge(work::DISPATCH);
@@ -192,7 +192,7 @@ impl Handler for State {
             Command::MultiCursor(c) => {
                 self.charge(work::DISPATCH);
                 if let Some(reply) = multi_cursor::apply(&mut self.terminal.screen, c) {
-                    sink!(self).reply_with(|out| reply.write(out));
+                    sink!(self).reply(&reply);
                 }
             }
             Command::Keyboard(c) => {
@@ -202,7 +202,7 @@ impl Handler for State {
                     .keyboard_flags
                     .get_mut(self.terminal.screen.is_alt_screen());
                 if let Some(reply) = keyboard::flags::apply(stack, c) {
-                    sink!(self).reply_with(|out| reply.write(out));
+                    sink!(self).reply(&reply);
                 }
             }
             Command::Graphics(c) => {
@@ -225,7 +225,7 @@ impl Handler for State {
                 };
                 if go {
                     if let Some(reply) = color::stack::apply(&mut self.terminal.colours, c) {
-                        sink!(self).reply_with(|out| reply.write(out));
+                        sink!(self).reply(&reply);
                     }
                 }
             }
@@ -248,7 +248,7 @@ impl Handler for State {
                     let mut sink = sink!(self);
                     // xterm の問い合わせは、返事 1 つずつ返答の残り枠を判定する
                     for reply in color::apply(&mut self.terminal.colours, c) {
-                        sink.reply_with(|out| reply.write(out));
+                        sink.reply(&reply);
                     }
                 }
             }
@@ -275,7 +275,7 @@ impl Handler for State {
                     if let Some(reply) =
                         pointer_shape::apply(self.terminal.pointer_shapes.get_mut(alt), c)
                     {
-                        sink!(self).reply_with(|out| reply.write(out));
+                        sink!(self).reply(&reply);
                     }
                 }
             }
@@ -288,9 +288,7 @@ impl Handler for State {
             Command::ProgramStatus(c) => {
                 if self.osc_gate(c.data().len(), c.number(), c.text()) {
                     match program_status::apply(&mut self.terminal.program_status, c) {
-                        Some(ProgramStatusOutput::Reply(reply)) => {
-                            sink!(self).reply_with(|out| reply.write(out))
-                        }
+                        Some(ProgramStatusOutput::Reply(reply)) => sink!(self).reply(&reply),
                         Some(ProgramStatusOutput::Changes(changes)) => {
                             push_program_status(&mut self.outbox, changes)
                         }
@@ -430,7 +428,7 @@ pub(super) fn clipboard_output(
             location,
             request,
         }),
-        clipboard::Output::Reply(reply) => sink.reply_with(|out| reply.write(out)),
+        clipboard::Output::Reply(reply) => sink.reply(&reply),
     }
     None
 }
@@ -446,7 +444,7 @@ fn dnd_osc(
     let dnd::Output { reply, events } = dnd::apply(state, lasting, command);
     push_dnd_events(sink.outbox, events);
     if let Some(reply) = reply {
-        sink.reply_with(|out| reply.write(out));
+        sink.reply(&reply);
     }
 }
 
@@ -557,14 +555,14 @@ impl Terminal {
                 let report = self
                     .mouse_reporter
                     .report(m.mouse_protocol, m.mouse_encoding, event);
-                Outcome::Sent(send(&mut state.outbox, report, |r, out| r.write(out)))
+                Outcome::Sent(send(&mut state.outbox, report))
             }
             Input::MouseLeave => {
                 let m = &state.terminal.modes;
                 let report = self
                     .mouse_reporter
                     .report_leave(m.mouse_protocol, m.mouse_encoding);
-                Outcome::Sent(send(&mut state.outbox, report, |r, out| r.write(out)))
+                Outcome::Sent(send(&mut state.outbox, report))
             }
             Input::Wheel { event, count } => {
                 let m = &state.terminal.modes;
@@ -578,7 +576,7 @@ impl Terminal {
                 match wheel {
                     mouse::Wheel::Report(Some(report), count) => {
                         for _ in 0..count {
-                            state.outbox.send_with(|out| report.write(out));
+                            state.outbox.send(&report);
                         }
                     }
                     // 代替画面のホイールは、矢印キーとしてキー入力の形で書く
@@ -594,10 +592,10 @@ impl Terminal {
             }
             Input::Paste(text) => {
                 let pasted = paste::apply(state.terminal.modes.bracketed_paste, text);
-                Outcome::Sent(send(&mut state.outbox, pasted, |p, out| p.write(out)))
+                Outcome::Sent(send(&mut state.outbox, pasted))
             }
             Input::Bytes(bytes) => {
-                state.outbox.send(bytes);
+                state.outbox.send_bytes(bytes);
                 Outcome::Nothing
             }
             Input::Focus(focused) => {
@@ -607,7 +605,7 @@ impl Terminal {
                 if state.terminal.modes.send_focus {
                     state
                         .outbox
-                        .send(if focused { b"\x1b[I" } else { b"\x1b[O" });
+                        .send_bytes(if focused { b"\x1b[I" } else { b"\x1b[O" });
                 }
                 Outcome::Nothing
             }
@@ -660,21 +658,21 @@ impl Terminal {
             Input::AnimationStep(id) => Outcome::Stepped(state.terminal.images.step_animation(id)),
             Input::Clipboard(answer) => {
                 let reply = state.clipboard.answer(answer);
-                send(&mut state.outbox, reply, |r, out| r.write(out));
+                send(&mut state.outbox, reply);
                 Outcome::Nothing
             }
             Input::Dnd(answer) => {
                 let packet = state.dnd.answer(&state.terminal.drag_and_drop, answer);
-                Outcome::Sent(send(&mut state.outbox, packet, |p, out| p.write(out)))
+                Outcome::Sent(send(&mut state.outbox, packet))
             }
             Input::FileTransfer(reply) => {
                 // セッションの段階と quiet に従って省くかは、機能の状態が決める
                 let reply = file_transfer::reply(&mut state.terminal.file_transfer, reply);
-                send(&mut state.outbox, reply, |r, out| r.write(out));
+                send(&mut state.outbox, reply);
                 Outcome::Nothing
             }
             Input::Notification(reply) => {
-                state.outbox.send_with(|out| reply.write(out));
+                state.outbox.send(&reply);
                 Outcome::Nothing
             }
             // 既定の応答は、機能の答えの命令に変えて当てる
@@ -693,11 +691,11 @@ impl Terminal {
 }
 
 /// 書き方を持つ値（あれば）を、返答の残り枠を通さずに出口へ入れる。入れたかを返す。
-fn send<T>(outbox: &mut Outbox, value: Option<T>, write: impl FnOnce(&T, &mut Vec<u8>)) -> bool {
+fn send(outbox: &mut Outbox, value: Option<impl WriteSequence>) -> bool {
     let Some(value) = value else {
         return false;
     };
-    outbox.send_with(|out| write(&value, out));
+    outbox.send(&value);
     true
 }
 

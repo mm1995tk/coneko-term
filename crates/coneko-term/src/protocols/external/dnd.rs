@@ -944,6 +944,7 @@ pub(crate) fn apply(dnd: &mut Dnd, lasting: &mut DragAndDrop, command: Command<'
 mod tests {
     use super::*;
     use crate::vt::osc::Terminator;
+    use terminal_specs::WriteSequence;
 
     #[test]
     fn drag_image_format_and_opacity() {

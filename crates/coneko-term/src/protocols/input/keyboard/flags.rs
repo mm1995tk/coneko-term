@@ -17,6 +17,7 @@ use crate::vt::parser::Params;
 use crate::vt::sequence::{first_param, param, single_intermediate, write_csi};
 use terminal_specs::spec::ecma48::CsiKey;
 use terminal_specs::spec::kitty::ControlSequence;
+use terminal_specs::WriteSequence;
 
 /// キーボードのフラグの命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +98,7 @@ pub(crate) fn from_csi<'a>(
 }
 
 /// 問い合わせへの返答（`CSI ? flags u`）を `out` の後ろに書く。
-fn write_flags(out: &mut Vec<u8>, flags: u32) {
+fn write_flags(out: &mut impl Extend<u8>, flags: u32) {
     write_csi(
         out,
         ControlSequence::QueryKeyboardFlags.key(),
@@ -121,9 +122,8 @@ pub(crate) struct Reply {
     flags: u32,
 }
 
-impl Reply {
-    /// 返答のバイト列を `out` の後ろに書く。
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+impl WriteSequence for Reply {
+    fn write(&self, out: &mut impl Extend<u8>) {
         write_flags(out, self.flags);
     }
 }
@@ -149,6 +149,7 @@ mod tests {
     use crate::terminal::keyboard_flags::KeyboardFlagStack;
     use crate::vt::parser::read_csi;
     use crate::vt::sequence::bytes;
+    use terminal_specs::WriteSequence;
 
     #[test]
     fn keyboard_flags_reply() {

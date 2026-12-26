@@ -28,6 +28,7 @@ use terminal_specs::spec::kitty::graphics::{
     GeneralKey, ImageKey, Medium, More, Quiet, TransmissionKey, APC_IDENTIFIER, CONTROL_DATA_END,
     ERROR_SEPARATOR, KEY_SEPARATOR, OK,
 };
+use terminal_specs::WriteSequence;
 
 /// APC `G` の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,9 +199,9 @@ struct Response<'a> {
     pub body: Result<(), (&'a str, &'a str)>,
 }
 
-impl Response<'_> {
+impl WriteSequence for Response<'_> {
     /// 返事のバイト列を `out` に足す。送り手が `i` も `I` も付けていないか、`q` で抑えたときは何も足さない。
-    pub fn write(&self, out: &mut Vec<u8>) {
+    fn write(&self, out: &mut impl Extend<u8>) {
         let t = self.target;
         if t.id == 0 && t.number == 0 {
             return;
@@ -219,11 +220,11 @@ impl Response<'_> {
         apc.nonzero(u8::from(ImageKey::PlacementId), t.placement);
         let out = apc.payload();
         match self.body {
-            Ok(()) => out.extend_from_slice(OK),
+            Ok(()) => out.extend(OK.iter().copied()),
             Err((code, message)) => {
-                out.extend_from_slice(code.as_bytes());
-                out.push(ERROR_SEPARATOR);
-                out.extend_from_slice(message.as_bytes());
+                out.extend(code.bytes());
+                out.extend([ERROR_SEPARATOR]);
+                out.extend(message.bytes());
             }
         }
         apc.finish();

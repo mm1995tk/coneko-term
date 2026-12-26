@@ -13,6 +13,7 @@ use crate::vt::sequence::{first_param, single_intermediate, write_csi};
 use terminal_specs::spec::ecma48::CsiKey;
 use terminal_specs::spec::kitty::OperatingSystemCommand;
 use terminal_specs::spec::xterm::ControlSequence;
+use terminal_specs::WriteSequence;
 
 /// 色の積み上げの命令 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,9 +123,8 @@ pub struct Reply {
     pub count: usize,
 }
 
-impl Reply {
-    /// 返答のバイト列を `out` の後ろに書く。
-    pub fn write(&self, out: &mut Vec<u8>) {
+impl WriteSequence for Reply {
+    fn write(&self, out: &mut impl Extend<u8>) {
         write_csi(
             out,
             ControlSequence::Xtpopcolors.key(),
@@ -153,6 +153,7 @@ mod tests {
 
     use super::{from_csi, from_osc, Function as StackFunction, Syntax, Terminator};
     use crate::vt::parser::{read_csi, read_each, Sequence};
+    use terminal_specs::WriteSequence;
 
     #[test]
     fn rejects_other_osc_numbers_and_extra_parameters() {

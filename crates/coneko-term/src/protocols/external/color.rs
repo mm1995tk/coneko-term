@@ -286,6 +286,7 @@ mod tests {
     use super::*;
     use crate::vt::parser::read_osc;
     use crate::vt::sequence::bytes;
+    use terminal_specs::WriteSequence;
 
     #[test]
     fn numbers_and_functions() {

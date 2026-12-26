@@ -2,10 +2,10 @@
 //!
 //! PTY へ送るバイト列には、出どころの違う 2 種類を、出た順に 1 本で入れる。
 //!
-//! - 自動応答（[`Outbox::reply`]・[`Outbox::reply_with`]）: ターミナルが入力に応じて自分で返す答え。
+//! - 自動応答（[`Outbox::reply`]・[`Outbox::reply_bytes`]）: ターミナルが入力に応じて自分で返す答え。
 //!   返答の残り枠で絞る。枠に足りない答えは、途中で切ると壊れたシーケンスになるので、丸ごと捨てる。
 //!   捨てても、作った長さは仕事量に数える（仕事量の欄を借用で受け取るので、数え忘れは型の上で起きない）。
-//! - 呼び出し元の出力（[`Outbox::send`]・[`Outbox::send_with`]）: キー・貼り付け・マウスとフォーカスの
+//! - 呼び出し元の出力（[`Outbox::send`]・[`Outbox::send_bytes`]・[`Outbox::send_with`]）: キー・貼り付け・マウスとフォーカスの
 //!   報告・アプリケーションが答えるデータ。枠を見ない。
 //!
 //! 枠を増やすのは入力のバイト数に応じた [`Outbox::earn`] だけ、出口を空にするのは
@@ -20,6 +20,7 @@ use super::Event;
 use crate::protocols::external::dnd::DndEvent;
 use crate::protocols::external::program_status::ProgramStatusChange;
 use crate::support::work::WorkMeter;
+use terminal_specs::WriteSequence;
 
 /// 入力 1 バイトで増える、返答の残り枠のバイト数。
 pub(super) const REPLY_BUDGET_PER_BYTE: usize = 16;
@@ -76,22 +77,22 @@ impl Outbox {
         self.budget.earn(n);
     }
 
-    /// 自動応答を入れる。枠に足りなければ丸ごと捨てる。作った返答の長さ（捨てた分も含む）を返す。
+    /// 自動応答のバイト列を入れる。枠に足りなければ丸ごと捨てる。作った返答の長さ（捨てた分も含む）を返す。
     /// 仕事量に数えるのは呼ぶ側（出口は返答の残り枠だけを扱い、仕事量は知らない）。
     #[must_use = "返答の長さは仕事量に数える"]
-    pub(super) fn reply(&mut self, bytes: &[u8]) -> usize {
+    pub(super) fn reply_bytes(&mut self, bytes: &[u8]) -> usize {
         if self.budget.spend(bytes.len()) {
             self.output.extend_from_slice(bytes);
         }
         bytes.len()
     }
 
-    /// 自動応答を、出口の末尾へ `write` に直接書かせて入れる。枠に足りなければ書いた分を切り詰めて
-    /// 捨てる。書いた長さ（捨てた分も含む）を返す。仕事量に数えるのは呼ぶ側。
+    /// 自動応答を、出口の末尾に直接書いて入れる。枠に足りなければ書いた分を切り詰めて捨てる。
+    /// 書いた長さ（捨てた分も含む）を返す。仕事量に数えるのは呼ぶ側。
     #[must_use = "返答の長さは仕事量に数える"]
-    pub(super) fn reply_with(&mut self, write: impl FnOnce(&mut Vec<u8>)) -> usize {
+    pub(super) fn reply(&mut self, reply: &impl WriteSequence) -> usize {
         let start = self.output.len();
-        write(&mut self.output);
+        reply.write(&mut self.output);
         let len = self.output.len() - start;
         if !self.budget.spend(len) {
             self.output.truncate(start);
@@ -99,8 +100,13 @@ impl Outbox {
         len
     }
 
-    /// 呼び出し元の出力を入れる。枠は見ない。
-    pub(super) fn send(&mut self, bytes: &[u8]) {
+    /// 呼び出し元の出力を、出口の末尾に直接書いて入れる。枠は見ない。
+    pub(super) fn send(&mut self, value: &impl WriteSequence) {
+        value.write(&mut self.output);
+    }
+
+    /// 呼び出し元の出力のバイト列を入れる。枠は見ない。
+    pub(super) fn send_bytes(&mut self, bytes: &[u8]) {
         self.output.extend_from_slice(bytes);
     }
 
@@ -162,19 +168,18 @@ macro_rules! sink {
 pub(super) use sink;
 
 impl Sink<'_> {
-    /// 入力への返事（自動応答）を出口に入れる（[`Outbox::reply`]）。返答の残り枠に足りなければ、
+    /// 入力への返事（自動応答）のバイト列を出口に入れる（[`Outbox::reply_bytes`]）。返答の残り枠に足りなければ、
     /// その返事は丸ごと捨てる。捨てる返事も、作った長さを仕事量に数える。呼ぶ側が起こした出力
     /// （キー・マウス・フォーカス・アプリケーションが答えるデータ）は、[`Outbox::send`] で入れる。
     pub(super) fn reply_bytes(&mut self, bytes: &[u8]) {
-        let len = self.outbox.reply(bytes);
+        let len = self.outbox.reply_bytes(bytes);
         self.work.charge(len);
     }
 
-    /// 入力への返事（自動応答）を、出口の末尾へ `write` に直接書かせて入れる
-    /// （[`Outbox::reply_with`]）。各機能の書き出し関数（`write_*`。`&mut Vec<u8>` に書くもの）をそのまま
-    /// 渡せる。枠に足りなければ書いた分を捨て、捨てても書いた長さを仕事量に数える。
-    pub(super) fn reply_with(&mut self, write: impl FnOnce(&mut Vec<u8>)) {
-        let len = self.outbox.reply_with(write);
+    /// 入力への返事（自動応答）を、出口の末尾に直接書いて入れる（[`Outbox::reply`]）。
+    /// 枠に足りなければ書いた分を捨て、捨てても書いた長さを仕事量に数える。
+    pub(super) fn reply(&mut self, reply: &impl WriteSequence) {
+        let len = self.outbox.reply(reply);
         self.work.charge(len);
     }
 
@@ -220,19 +225,28 @@ mod tests {
     use crate::protocols::input::mouse::{MouseAction, MouseButton, MouseEvent};
     use crate::terminal::screen::MAX_EXTRA_CURSORS;
 
+    /// そのまま書き出すバイト列。
+    struct Raw<'a>(&'a [u8]);
+
+    impl WriteSequence for Raw<'_> {
+        fn write(&self, out: &mut impl Extend<u8>) {
+            out.extend(self.0.iter().copied());
+        }
+    }
+
     #[test]
     fn reply_over_budget_is_dropped_whole_but_its_length_is_returned() {
         let mut o = Outbox::default();
         o.exhaust_reply_budget();
         o.earn(1);
         assert_eq!(
-            o.reply(&[b'x'; REPLY_BUDGET_PER_BYTE + 1]),
+            o.reply_bytes(&[b'x'; REPLY_BUDGET_PER_BYTE + 1]),
             REPLY_BUDGET_PER_BYTE + 1
         );
         assert!(o.take_output().is_empty());
         assert_eq!(o.reply_budget(), REPLY_BUDGET_PER_BYTE);
         assert_eq!(
-            o.reply(&[b'y'; REPLY_BUDGET_PER_BYTE]),
+            o.reply_bytes(&[b'y'; REPLY_BUDGET_PER_BYTE]),
             REPLY_BUDGET_PER_BYTE
         );
         assert_eq!(o.take_output(), vec![b'y'; REPLY_BUDGET_PER_BYTE]);
@@ -240,15 +254,15 @@ mod tests {
     }
 
     #[test]
-    fn reply_with_over_budget_is_truncated_but_its_length_is_returned() {
+    fn written_reply_over_budget_is_truncated_but_its_length_is_returned() {
         let mut o = Outbox::default();
-        o.send(b"key");
+        o.send_bytes(b"key");
         o.exhaust_reply_budget();
         o.earn(1);
-        let len = o.reply_with(|buf| buf.extend_from_slice(&[b'x'; REPLY_BUDGET_PER_BYTE + 1]));
+        let len = o.reply(&Raw(&[b'x'; REPLY_BUDGET_PER_BYTE + 1]));
         assert_eq!(len, REPLY_BUDGET_PER_BYTE + 1);
         assert_eq!(o.reply_budget(), REPLY_BUDGET_PER_BYTE);
-        assert_eq!(o.reply_with(|buf| buf.extend_from_slice(b"ok")), 2);
+        assert_eq!(o.reply(&Raw(b"ok")), 2);
         assert_eq!(o.take_output(), b"keyok");
     }
 
@@ -257,10 +271,10 @@ mod tests {
         let mut o = Outbox::default();
         o.exhaust_reply_budget();
         o.earn(1);
-        o.send(b"a");
-        assert_eq!(o.reply(b"b"), 1);
+        o.send_bytes(b"a");
+        assert_eq!(o.reply_bytes(b"b"), 1);
         o.send_with(|buf| buf.extend_from_slice(&[b'c'; 100]));
-        assert_eq!(o.reply_with(|buf| buf.push(b'd')), 1);
+        assert_eq!(o.reply(&Raw(b"d")), 1);
         let mut want = b"ab".to_vec();
         want.extend_from_slice(&[b'c'; 100]);
         want.push(b'd');

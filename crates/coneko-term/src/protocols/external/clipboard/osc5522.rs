@@ -11,7 +11,6 @@
 //! 説明を参照。
 
 use std::borrow::Cow;
-use std::io::Write as _;
 
 use terminal_specs::spec::kitty::clipboard::{
     is_identifier_byte, MetadataKey, Status, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, LIST_MIME_TYPES,
@@ -28,6 +27,7 @@ use crate::support::blocks::{Blocks, Joining};
 use crate::support::work;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
+use crate::vt::sequence::write_decimal;
 /// OSC 5522 の `type` の値（[`Packet::kind`]）。
 pub use terminal_specs::spec::kitty::clipboard::Type;
 
@@ -589,35 +589,35 @@ impl ClipboardReadError {
 }
 
 /// `ESC ] 5522 ; 鍵 [: id=…] [; 中身] ESC \` を書く。`id` は取り除いてから書く。
-fn write_packet(out: &mut Vec<u8>, meta: &[(MetadataKey, &str)], id: &str, payload: &[u8]) {
+fn write_packet(out: &mut impl Extend<u8>, meta: &[(MetadataKey, &str)], id: &str, payload: &[u8]) {
     osc::write_start(out);
-    let _ = write!(out, "{}", u32::from(KittyOsc::Clipboard));
-    out.push(METADATA_END);
+    write_decimal(out, u32::from(KittyOsc::Clipboard).into());
+    out.extend([METADATA_END]);
     for (i, (k, v)) in meta.iter().enumerate() {
         if i > 0 {
-            out.push(KEY_SEPARATOR);
+            out.extend([KEY_SEPARATOR]);
         }
-        out.extend_from_slice(k.name().as_bytes());
-        out.push(KEY_VALUE_SEPARATOR);
-        out.extend_from_slice(v.as_bytes());
+        out.extend(k.name().bytes());
+        out.extend([KEY_VALUE_SEPARATOR]);
+        out.extend(v.bytes());
     }
     let id = clean_id(id);
     if !id.is_empty() {
-        out.push(KEY_SEPARATOR);
-        out.extend_from_slice(MetadataKey::Identifier.name().as_bytes());
-        out.push(KEY_VALUE_SEPARATOR);
-        out.extend_from_slice(id.as_bytes());
+        out.extend([KEY_SEPARATOR]);
+        out.extend(MetadataKey::Identifier.name().bytes());
+        out.extend([KEY_VALUE_SEPARATOR]);
+        out.extend(id.bytes());
     }
     if !payload.is_empty() {
-        out.push(METADATA_END);
-        out.extend_from_slice(payload);
+        out.extend([METADATA_END]);
+        out.extend(payload.iter().copied());
     }
-    out.extend_from_slice(Terminator::St.bytes());
+    out.extend(Terminator::St.bytes().iter().copied());
 }
 
 /// 書き込みの返事を書く。成功なら `status=DONE`、失敗ならそのエラー。
 pub(super) fn write_write_reply(
-    out: &mut Vec<u8>,
+    out: &mut impl Extend<u8>,
     id: &str,
     result: Result<(), ClipboardWriteError>,
 ) {
@@ -637,11 +637,11 @@ pub(super) fn write_write_reply(
 }
 
 /// 読み取りの失敗の返事（`status=OK` の代わりに送る）を書く。
-pub(super) fn write_read_error(out: &mut Vec<u8>, id: &str, e: ClipboardReadError) {
+pub(super) fn write_read_error(out: &mut impl Extend<u8>, id: &str, e: ClipboardReadError) {
     read_status(out, id, e.status());
 }
 
-fn read_status(out: &mut Vec<u8>, id: &str, status: Status) {
+fn read_status(out: &mut impl Extend<u8>, id: &str, status: Status) {
     write_packet(
         out,
         &[
@@ -654,7 +654,7 @@ fn read_status(out: &mut Vec<u8>, id: &str, status: Status) {
 }
 
 /// データを 4096 バイトごとのパケットにして、`status=DATA` で並べる。
-fn data_packets(out: &mut Vec<u8>, id: &str, mime: &str, data: &[u8]) {
+fn data_packets(out: &mut impl Extend<u8>, id: &str, mime: &str, data: &[u8]) {
     let mime = base64::encode(mime.as_bytes());
     let meta = [
         (MetadataKey::Type, Type::Read.name()),
@@ -672,7 +672,11 @@ fn data_packets(out: &mut Vec<u8>, id: &str, mime: &str, data: &[u8]) {
 /// 種類の一覧（`.`）への返事を書く。`mimes` が空なら、データの無い `OK` と `DONE` だけを書く。
 ///
 /// 一覧は、`mime` が `.` の `status=DATA` に、空白で区切った MIME の種類を入れて送る。
-pub(super) fn write_read_types_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str, mimes: &[S]) {
+pub(super) fn write_read_types_reply<S: AsRef<str>>(
+    out: &mut impl Extend<u8>,
+    id: &str,
+    mimes: &[S],
+) {
     read_status(out, id, Status::Ok);
     if !mimes.is_empty() {
         let mut list = Vec::new();
@@ -690,7 +694,7 @@ pub(super) fn write_read_types_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str,
 /// データの読み取りへの返事を書く。`items`（MIME の種類とデータ）が空（頼まれた種類のデータが 1 つも無い）なら、
 /// データの無い `OK` と `DONE` だけを書く。場所が無いときは [`write_read_error`] を使う。
 pub(super) fn write_read_data_reply<'i>(
-    out: &mut Vec<u8>,
+    out: &mut impl Extend<u8>,
     id: &str,
     items: impl IntoIterator<Item = (&'i str, &'i [u8])>,
 ) {

@@ -1,33 +1,39 @@
 //! xterm と kitty の色の問い合わせに対する返信を書き出す。
 
 use super::{Rgb, Terminator, XtermTarget};
+use crate::vt::sequence::write_decimal;
 use std::io::Write as _;
 use terminal_specs::spec::kitty::colour::{KEY_SEPARATOR, KEY_VALUE_SEPARATOR, UNKNOWN_KEY};
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 use terminal_specs::spec::xterm::OperatingSystemCommand as XtermOsc;
+use terminal_specs::WriteSequence;
 
 /// xterm の問い合わせ（OSC 4・10〜12）への返答 1 つを `out` の後ろに書く。
 ///
 /// 形は `ESC ] 4 ; 番号 ; rgb:rrrr/gggg/bbbb` か `ESC ] 10 ; rgb:…`（11・12 も同じ）で、終わりは `terminator`。
 /// 色は 16 ビットずつ書く（xterm.js と同じ書き方）。
 pub fn write_query_reply(
-    out: &mut Vec<u8>,
+    out: &mut impl Extend<u8>,
     target: XtermTarget,
     colour: Rgb,
     terminator: Terminator,
 ) {
     write_osc_start(out);
-    // Vec への書き込みは失敗しない
-    let _ = match target {
-        XtermTarget::Palette(i) => write!(out, "{};{i};", u32::from(XtermOsc::ChangeColourNumber)),
-        XtermTarget::Dynamic(d) => write!(out, "{};", d.number()),
-    };
+    match target {
+        XtermTarget::Palette(i) => {
+            write_decimal(out, u32::from(XtermOsc::ChangeColourNumber).into());
+            out.extend(*b";");
+            write_decimal(out, i.into());
+        }
+        XtermTarget::Dynamic(d) => write_decimal(out, d.number().into()),
+    }
+    out.extend(*b";");
     let [r, g, b] = colour.map(|c| u16::from(c) * 0x101);
-    let _ = write!(out, "rgb:{r:04x}/{g:04x}/{b:04x}");
-    out.extend_from_slice(terminator.bytes());
+    out.extend(format!("rgb:{r:04x}/{g:04x}/{b:04x}").into_bytes());
+    out.extend(terminator.bytes().iter().copied());
 }
 
-fn write_osc_start(out: &mut Vec<u8>) {
+fn write_osc_start(out: &mut impl Extend<u8>) {
     crate::vt::osc::write_start(out);
 }
 
@@ -48,16 +54,15 @@ pub(crate) enum Reply {
     Control(Vec<u8>),
 }
 
-impl Reply {
-    /// 返答のバイト列を `out` の後ろに書く。
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+impl WriteSequence for Reply {
+    fn write(&self, out: &mut impl Extend<u8>) {
         match self {
             Reply::Xterm {
                 target,
                 colour,
                 terminator,
             } => write_query_reply(out, *target, *colour, *terminator),
-            Reply::Control(bytes) => out.extend_from_slice(bytes),
+            Reply::Control(bytes) => out.extend(bytes.iter().copied()),
         }
     }
 }

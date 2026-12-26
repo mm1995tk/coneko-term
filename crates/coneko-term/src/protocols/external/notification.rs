@@ -20,8 +20,6 @@
 //!   そのまま入るので、制御文字を通さないため。塊を読むときに確かめる）。
 //! - 知らない `p`、読めない値、大きすぎる通知は捨てる。
 
-use std::io::Write as _;
-
 use terminal_specs::spec::kitty::notification::{
     is_identifier_byte, Action, MetadataKey, Occasion, ACTION_DISABLE, BUTTON_SEPARATOR,
     KEY_SEPARATOR, KEY_VALUE_SEPARATOR, LIST_SEPARATOR, METADATA_END, MIN_TIMEOUT,
@@ -32,8 +30,10 @@ use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as Kitt
 use crate::support::base64;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
+use crate::vt::sequence::write_decimal;
 /// `p` の値（[`Chunk::payload_type`]）。
 use terminal_specs::spec::kitty::notification::PayloadType;
+use terminal_specs::WriteSequence;
 
 /// 通知を押したときの動き（`a`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,14 +300,20 @@ fn buttons(text: &str) -> impl Iterator<Item = &str> {
 // ---- PTY へ送る返答 ----
 
 /// 返答の始まり（`ESC ] 99 ;`）を書く。
-fn write_head(out: &mut Vec<u8>) {
+fn write_head(out: &mut impl Extend<u8>) {
     osc::write_start(out);
-    let _ = write!(out, "{}", u32::from(KittyOsc::Notification));
-    out.push(METADATA_END);
+    write_decimal(out, u32::from(KittyOsc::Notification).into());
+    out.extend([METADATA_END]);
 }
 
-fn write_end(out: &mut Vec<u8>) {
-    out.extend_from_slice(Terminator::St.bytes());
+fn write_end(out: &mut impl Extend<u8>) {
+    out.extend(Terminator::St.bytes().iter().copied());
+}
+
+/// メタデータの `キー=値` を 1 つ書く。
+fn write_pair(out: &mut impl Extend<u8>, key: MetadataKey, value: &str) {
+    out.extend([u8::from(key), KEY_VALUE_SEPARATOR]);
+    out.extend(value.bytes());
 }
 
 /// `i` の無い通知への返答に使う識別子（仕様: `0`）。字が使えなければ `None`（返答を書かない）。
@@ -322,58 +328,37 @@ fn reply_id(id: &str) -> Option<&str> {
 
 /// 通知が押されたことの返答を書く。`button` はボタンを押したときの番号（1 始まり）。`i=` の無い通知には、
 /// 仕様どおり `i=0` で返す。`id` に使えない字があれば何も書かない。
-fn write_activated(out: &mut Vec<u8>, id: &str, button: Option<u32>) {
+fn write_activated(out: &mut impl Extend<u8>, id: &str, button: Option<u32>) {
     let Some(id) = reply_id(id) else { return };
     write_head(out);
-    let _ = write!(
-        out,
-        "{}{}{id}",
-        u8::from(MetadataKey::Identifier) as char,
-        KEY_VALUE_SEPARATOR as char
-    );
-    out.push(METADATA_END);
+    write_pair(out, MetadataKey::Identifier, id);
+    out.extend([METADATA_END]);
     if let Some(b) = button {
-        let _ = write!(out, "{b}");
+        write_decimal(out, b.into());
     }
     write_end(out);
 }
 
 /// 通知が閉じられたことの返答（`c=1` の通知にだけ送る）を書く。`id` に使えない字があれば何も書かない。
-fn write_closed(out: &mut Vec<u8>, id: &str) {
+fn write_closed(out: &mut impl Extend<u8>, id: &str) {
     let Some(id) = reply_id(id) else { return };
     write_head(out);
-    let kv = KEY_VALUE_SEPARATOR as char;
-    let _ = write!(
-        out,
-        "{}{kv}{id}{}{}{kv}{}",
-        u8::from(MetadataKey::Identifier) as char,
-        KEY_SEPARATOR as char,
-        u8::from(MetadataKey::PayloadType) as char,
-        PayloadType::Close.name()
-    );
-    out.push(METADATA_END);
+    write_pair(out, MetadataKey::Identifier, id);
+    out.extend([KEY_SEPARATOR]);
+    write_pair(out, MetadataKey::PayloadType, PayloadType::Close.name());
+    out.extend([METADATA_END]);
     write_end(out);
 }
 
 /// 問い合わせ（`p=?`・`p=alive`）への返答の、メタデータ（`[i=…:]p=…`）を書く。
-fn write_query_head(out: &mut Vec<u8>, id: &str, payload: PayloadType) {
+fn write_query_head(out: &mut impl Extend<u8>, id: &str, payload: PayloadType) {
     write_head(out);
-    let kv = KEY_VALUE_SEPARATOR as char;
     if !id.is_empty() {
-        let _ = write!(
-            out,
-            "{}{kv}{id}{}",
-            u8::from(MetadataKey::Identifier) as char,
-            KEY_SEPARATOR as char
-        );
+        write_pair(out, MetadataKey::Identifier, id);
+        out.extend([KEY_SEPARATOR]);
     }
-    let _ = write!(
-        out,
-        "{}{kv}{}",
-        u8::from(MetadataKey::PayloadType) as char,
-        payload.name()
-    );
-    out.push(METADATA_END);
+    write_pair(out, MetadataKey::PayloadType, payload.name());
+    out.extend([METADATA_END]);
 }
 
 /// 一覧の値に書ける字だけを残す（呼ぶ側の渡した値で、返答に制御文字などが入らないように）。
@@ -402,7 +387,7 @@ fn list<T: AsRef<str>>(key: MetadataKey, items: &[T]) -> Option<String> {
 }
 
 /// `p=?` への返事を書く。`id` に使えない字があれば何も書かない。
-fn write_query_reply(out: &mut Vec<u8>, id: &str, s: &NotificationSupport) {
+fn write_query_reply(out: &mut impl Extend<u8>, id: &str, s: &NotificationSupport) {
     if !is_valid_id(id) {
         return;
     }
@@ -431,13 +416,13 @@ fn write_query_reply(out: &mut Vec<u8>, id: &str, s: &NotificationSupport) {
         .collect::<Vec<_>>()
         .join(&(KEY_SEPARATOR as char).to_string());
     write_query_head(out, id, PayloadType::Query);
-    out.extend_from_slice(body.as_bytes());
+    out.extend(body.bytes());
     write_end(out);
 }
 
 /// `p=alive` への返事を書く。`ids` はまだ生きている通知の `i`（使えない字のあるものは書かない）。`id` に
 /// 使えない字があれば何も書かない。
-fn write_alive_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str, ids: &[S]) {
+fn write_alive_reply<S: AsRef<str>>(out: &mut impl Extend<u8>, id: &str, ids: &[S]) {
     if !is_valid_id(id) {
         return;
     }
@@ -447,7 +432,7 @@ fn write_alive_reply<S: AsRef<str>>(out: &mut Vec<u8>, id: &str, ids: &[S]) {
         .map(AsRef::as_ref)
         .filter(|i| is_valid_id(i))
         .collect::<Vec<_>>();
-    out.extend_from_slice(ids.join(&(LIST_SEPARATOR as char).to_string()).as_bytes());
+    out.extend(ids.join(&(LIST_SEPARATOR as char).to_string()).bytes());
     write_end(out);
 }
 
@@ -745,9 +730,8 @@ pub(crate) enum Reply<'a> {
     },
 }
 
-impl Reply<'_> {
-    /// 返事のバイト列を `out` の後ろに書く。
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+impl WriteSequence for Reply<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
         match *self {
             Reply::Activated { id, button } => write_activated(out, id, button),
             Reply::Closed { id } => write_closed(out, id),

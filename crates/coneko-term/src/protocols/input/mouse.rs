@@ -35,6 +35,7 @@ use terminal_specs::spec::xterm::{
     MouseAction as Action, MouseModifiers as Modifiers, MouseReport, Report as Key, MOUSE_MOTION,
     MOUSE_OFFSET,
 };
+use terminal_specs::WriteSequence;
 
 /// マウスのボタン。ホイールもボタンの一種として扱う（xterm.js と同じ）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -326,11 +327,12 @@ impl Encoded {
             }
         }
     }
+}
 
-    /// 報告のバイト列を `out` の後ろに書く。
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+impl WriteSequence for Encoded {
+    fn write(&self, out: &mut impl Extend<u8>) {
         match *self {
-            Encoded::Normal { code, x, y } => out.extend_from_slice(&[
+            Encoded::Normal { code, x, y } => out.extend([
                 u8::from(C0::Esc),
                 C1::Csi.esc_final(),
                 Key::Mouse.key().final_byte,
