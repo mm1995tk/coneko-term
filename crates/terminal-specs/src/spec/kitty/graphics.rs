@@ -28,7 +28,7 @@
 //! 重なるので、[`ImageKey`] に分けている。
 //!
 //! 動作ごとに使う区分は、本文の各動作の説明から読むと次のとおり。どの動作でも、使う区分どうしで字は
-//! 重ならない（テストで確かめている）。どのキーをどの区分で読むかは端末の側が決める。
+//! 重ならない（テストで確かめている）。
 //!
 //! | 動作 | 使う区分 |
 //! |---|---|
@@ -43,8 +43,8 @@
 //! `e` を付けた機能の問い合わせ（`a=q,e=T` など）では、ほかのキーを `e` に書いた動作のものとして読む
 //! （本文の「Querying support for protocol features」）。
 //!
-//! 既定の値（`a` は `t`、`f` は 32 など）は doc コメントに書くだけで、値としては持たない。省略時の扱いは
-//! 端末の側が決める。返事の誤りの符号（`ENOENT`・`EINVAL` など）も、本文に閉じた一覧が無く
+//! キーを省いたときの値は、値の型の [`Default`]（`a` は `t`、`f` は 32 など）。数のキーは 0。同じキーが何度も
+//! 書いてあるとき、知らないキー、読めない値の扱いは本文に無いので、端末の側が決める。返事の誤りの符号（`ENOENT`・`EINVAL` など）も、本文に閉じた一覧が無く
 //! 端末が選ぶので持たない。
 
 use core::num::NonZeroU32;
@@ -244,8 +244,10 @@ byte_enum! {
 
 byte_enum! {
     /// `a` の値。動作。
+    #[derive(Default)]
     pub enum Action {
         /// `t`。データを送るだけ。
+        #[default]
         Transmit = b't',
         /// `T`。データを送って表示する。
         TransmitAndDisplay = b'T',
@@ -266,8 +268,10 @@ byte_enum! {
 
 number_enum! {
     /// `q` の値。返事を抑える。
+    #[derive(Default)]
     pub enum Quiet {
         /// 0。成功も失敗も返事をする。
+        #[default]
         ReportAll = 0,
         /// 1。成功（`OK`）の返事をしない。
         ReportFailures = 1,
@@ -285,6 +289,31 @@ impl Quiet {
             Self::ReportNothing => true,
         }
     }
+}
+
+/// APC の本体（`ESC _` の後から ST の前まで）を、制御データと、区切り（[`CONTROL_DATA_END`]）の後のデータに分ける。
+/// 区切りが無ければ、全体を制御データとして扱い、データは `None` になる。データは base64 のまま。
+///
+/// [`APC_IDENTIFIER`] で始まらなければ、kitty graphics の命令ではないので `None`。
+pub fn split_command(body: &[u8]) -> Option<(&[u8], Option<&[u8]>)> {
+    let command = body.strip_prefix(&[APC_IDENTIFIER])?;
+    let mut parts = command.splitn(2, |&byte| byte == CONTROL_DATA_END);
+    Some((parts.next().unwrap_or_default(), parts.next()))
+}
+
+/// 制御データの項目を、キーの字と値に分けて、書いてある順に返す。
+///
+/// `キー=値` の形でない項目（空の項目も含む）は、`Err` にそのまま入れて返す。その扱いは仕様に無いので、呼ぶ側が決める。
+/// 制御データが空なら、空の項目が 1 つある。
+pub fn control_items(
+    control: &[u8],
+) -> impl DoubleEndedIterator<Item = Result<(u8, &[u8]), &[u8]>> {
+    control
+        .split(|&byte| byte == KEY_SEPARATOR)
+        .map(|item| match item {
+            [key, KEY_VALUE_SEPARATOR, value @ ..] => Ok((*key, value)),
+            _ => Err(item),
+        })
 }
 
 /// 制御データの値。
@@ -396,6 +425,7 @@ impl WriteSequence for Reply<'_> {
 
 number_enum! {
     /// `f` の値。データの形式。
+    #[derive(Default)]
     pub enum Format {
         /// 8。1 画素 1 バイトのパレットの番号。不透明。kitty 0.50.0 で追加。
         Palette = 8,
@@ -404,6 +434,7 @@ number_enum! {
         /// 24。1 画素 3 バイトの RGB。
         Rgb = 24,
         /// 32。1 画素 4 バイトの RGBA。
+        #[default]
         Rgba = 32,
         /// 100。PNG。幅と高さは PNG のデータから読む。
         Png = 100,
@@ -412,8 +443,10 @@ number_enum! {
 
 byte_enum! {
     /// `t` の値。送り方。
+    #[derive(Default)]
     pub enum Medium {
         /// `d`。命令の中に直接書く。
+        #[default]
         Direct = b'd',
         /// `f`。ファイル。
         File = b'f',
@@ -434,8 +467,10 @@ byte_enum! {
 
 number_enum! {
     /// `m` の値。分割したデータの続きがあるか。
+    #[derive(Default)]
     pub enum More {
         /// 0。最後の塊。
+        #[default]
         Last = 0,
         /// 1。続きの塊がある。
         Remaining = 1,
@@ -444,8 +479,10 @@ number_enum! {
 
 number_enum! {
     /// 表示の `C` の値。カーソルの動かし方。
+    #[derive(Default)]
     pub enum CursorMovement {
         /// 0。画像の後ろへ動かす。
+        #[default]
         Move = 0,
         /// 1。動かさない。kitty 0.20.0 で追加。
         Stay = 1,
@@ -454,8 +491,10 @@ number_enum! {
 
 number_enum! {
     /// `U` の値。配置の種類。
+    #[derive(Default)]
     pub enum PlacementKind {
         /// 0。画面に置く。
+        #[default]
         Normal = 0,
         /// 1。画面に置かず、Unicode placeholder（[`PLACEHOLDER`]）が引く仮の配置にする。kitty 0.28.0 で追加。
         Virtual = 1,
@@ -464,8 +503,10 @@ number_enum! {
 
 number_enum! {
     /// コマの読み込みの `X` と、コマの合成の `C` の値。画素の合わせ方。
+    #[derive(Default)]
     pub enum CompositionMode {
         /// 0。アルファで合成する。
+        #[default]
         AlphaBlend = 0,
         /// 1。上書きする。
         Overwrite = 1,
@@ -486,8 +527,10 @@ number_enum! {
 
 byte_enum! {
     /// `d` の値の種類（小文字）。大文字か小文字か（データも捨てるか）は [`Delete`] が持つ。
+    #[derive(Default)]
     pub enum DeleteTarget {
         /// `a`。画面に見えている配置すべて。
+        #[default]
         All = b'a',
         /// `i`。`i` の ID の画像（`p` があればその配置）。
         Image = b'i',
@@ -513,8 +556,8 @@ byte_enum! {
 }
 
 /// `d` の値。消すものと、データも捨てるか。小文字は配置だけを消し、大文字はほかから使われていない画像
-/// （`d=F` ではコマ）のデータも捨てる。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// （`d=F` ではコマ）のデータも捨てる。既定は `a`。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Delete {
     /// 消すものの種類。
     pub target: DeleteTarget,
@@ -975,6 +1018,39 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn commands_are_split() {
+        let empty: &[u8] = b"";
+        assert_eq!(split_command(b""), None);
+        assert_eq!(split_command(b"Xa=t;AAAA"), None);
+        assert_eq!(split_command(b"G"), Some((empty, None)));
+        assert_eq!(split_command(b"Ga=p"), Some((&b"a=p"[..], None)));
+        assert_eq!(split_command(b"Ga=t;"), Some((&b"a=t"[..], Some(empty))));
+        // 分けるのは最初の区切りだけ
+        assert_eq!(
+            split_command(b"Ga=T;iVBO;RW0="),
+            Some((&b"a=T"[..], Some(&b"iVBO;RW0="[..])))
+        );
+    }
+
+    #[test]
+    fn control_data_is_split_into_keys_and_values() {
+        let empty: &[u8] = b"";
+        assert!(control_items(b"a=T,z=-1,i=,o=a=b").eq([
+            Ok((b'a', &b"T"[..])),
+            Ok((b'z', b"-1")),
+            Ok((b'i', empty)),
+            Ok((b'o', b"a=b")),
+        ]));
+        assert!(control_items(b"a,ab=c,,=d").eq([
+            Err(&b"a"[..]),
+            Err(b"ab=c"),
+            Err(empty),
+            Err(b"=d"),
+        ]));
+        assert!(control_items(b"").eq([Err(empty)]));
     }
 
     /// 字の集合を作る関数。

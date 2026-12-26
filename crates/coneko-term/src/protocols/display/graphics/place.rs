@@ -121,10 +121,10 @@ pub(super) fn parse_keys(
             .unwrap_or(0),
         // 規格に無い数（`C=2` など）は、既定（動かす）と同じに扱う。
         no_move: display.cursor_movement().map_err(|_| INVALID)?
-            == Some(Numbered::Known(CursorMovement::Stay)),
+            == Numbered::Known(CursorMovement::Stay),
         // 規格に無い数（`U=2` など）は、既定（画面に置く）と同じに扱う。
         virtual_placement: display.placement_kind().map_err(|_| INVALID)?
-            == Some(Numbered::Known(PlacementKind::Virtual)),
+            == Numbered::Known(PlacementKind::Virtual),
     })
 }
 

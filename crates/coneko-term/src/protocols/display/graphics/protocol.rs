@@ -1,6 +1,6 @@
 //! kitty graphics protocol（APC `G`）の命令の読み取りと実行、返事の書き出し。
 //!
-//! キーと値の定義は `terminal-specs` の `kitty::graphics` を使う。読み取りは構文と値の型まで:
+//! キーと値の定義、制御データの分け方、省略時の値は `terminal-specs` の `kitty::graphics` を使う。ここの読み取りは:
 //!
 //! - APC の本体を、制御データ（`;` の前）とペイロード（`;` の後、base64 のまま）に分ける（[`from_apc`]）。
 //! - 動作（`a=`）ごとに、その動作が使うキーの区分の読み口（[`Keys`]）を渡す（[`Command::request`]）。
@@ -9,7 +9,7 @@
 //!   ない欄は飛ばす。
 //! - 命令の読み取りはどれも制御データのバイト列を後ろから走査するだけで、確保しない。
 //!
-//! 実行では、ペイロードの各塊を [`Base64Decoder`] で逐次復号する。省略時の値・規格に無い数や対応しない値の
+//! 実行では、ペイロードの各塊を [`Base64Decoder`] で逐次復号する。規格に無い数や対応しない値の
 //! 扱い・誤りの符号と文言とその順番・分割送信の続き・画像の保持はここで決める（規格の crate の説明のとおり、
 //! 誤りの符号は端末が選ぶ）。返事を送るかと、返事に書く ID は [`send`] が決める。
 //!
@@ -25,10 +25,11 @@ use crate::support::base64::Base64Decoder;
 use crate::terminal::images::{Image, ImageFormat, Images, AUTO_ID_BASE};
 use crate::terminal::screen::{Feed, Screen};
 use terminal_specs::spec::kitty::graphics::{
-    Action, AnimationKey, CompositionKey, Compression, DeleteKey, DisplayKey, Failure, Format,
-    FrameKey, GeneralKey, ImageKey, Medium, More, Quiet, Reply, TransmissionKey, APC_IDENTIFIER,
-    CONTROL_DATA_END, KEY_SEPARATOR,
+    control_items, split_command, Action, AnimationKey, CompositionKey, Compression, DeleteKey,
+    DisplayKey, Failure, Format, FrameKey, GeneralKey, ImageKey, Medium, More, Quiet, Reply,
+    TransmissionKey,
 };
+use terminal_specs::spec::png;
 use terminal_specs::WriteSequence;
 
 /// APC `G` の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
@@ -40,11 +41,7 @@ pub struct Command<'a> {
 
 /// APC の本体（`ESC _` の後から ST の前まで）を、kitty graphics の命令として読む。`G` で始まらなければ `None`。
 pub(crate) fn from_apc(data: &[u8]) -> Option<Command<'_>> {
-    let body = data.strip_prefix(&[APC_IDENTIFIER])?;
-    let (control, payload) = match body.iter().position(|&b| b == CONTROL_DATA_END) {
-        Some(p) => (&body[..p], Some(&body[p + 1..])),
-        None => (body, None),
-    };
+    let (control, payload) = split_command(data)?;
     Some(Command { control, payload })
 }
 
@@ -63,10 +60,10 @@ impl<'a> Command<'a> {
     /// 分割送信の続きの塊に書いてよいキー（`m`・`q`・`a=f`）と、宛先（`i`・`I`・`p`。続きの塊にも書くアプリがある）
     /// しか無いか。新しい送信は、形式か大きさのキーも持つ。
     fn is_continuation(self) -> bool {
-        self.control.split(|&b| b == KEY_SEPARATOR).all(|field| {
+        control_items(self.control).all(|item| {
             matches!(
-                field,
-                [] | [b'm' | b'q' | b'i' | b'I' | b'p', b'=', ..] | b"a=f"
+                item,
+                Err([]) | Ok((b'm' | b'q' | b'i' | b'I' | b'p', _)) | Ok((b'a', b"f"))
             )
         })
     }
@@ -100,7 +97,7 @@ impl<'a> Command<'a> {
     pub fn request(self) -> Request<'a> {
         let control = self.control;
         let action = match last(control, u8::from(GeneralKey::Action)) {
-            None => Some(Action::Transmit),
+            None => Some(Action::default()),
             Some(&[byte]) => Action::try_from(byte).ok(),
             Some(_) => None,
         };
@@ -322,8 +319,8 @@ fn parse_command(
         return Err(fail((EINVAL, "cannot specify both i and I")));
     }
     match t.keys.medium() {
-        Ok(None) | Ok(Some(Medium::Direct)) => {}
-        Ok(Some(Medium::File | Medium::TemporaryFile | Medium::SharedMemory)) => {
+        Ok(Medium::Direct) => {}
+        Ok(Medium::File | Medium::TemporaryFile | Medium::SharedMemory) => {
             return Err(fail((
                 "EBADF",
                 "this transmission medium is not supported, use t=d",
@@ -332,10 +329,10 @@ fn parse_command(
         Err(_) => return Err(fail((EINVAL, "unknown transmission medium"))),
     }
     let format = match t.keys.format() {
-        Ok(None) | Ok(Some(Numbered::Known(Format::Rgba))) => ImageFormat::Rgba,
-        Ok(Some(Numbered::Known(Format::Rgb))) => ImageFormat::Rgb,
-        Ok(Some(Numbered::Known(Format::Png))) => ImageFormat::Png,
-        Ok(Some(Numbered::Known(Format::Palette | Format::PaletteAlpha) | Numbered::Other(_)))
+        Ok(Numbered::Known(Format::Rgba)) => ImageFormat::Rgba,
+        Ok(Numbered::Known(Format::Rgb)) => ImageFormat::Rgb,
+        Ok(Numbered::Known(Format::Png)) => ImageFormat::Png,
+        Ok(Numbered::Known(Format::Palette | Format::PaletteAlpha) | Numbered::Other(_))
         | Err(_) => return Err(fail((EINVAL, "unknown format"))),
     };
     let compressed = match t.keys.compression() {
@@ -376,18 +373,6 @@ fn parse_command(
         place,
         frame,
     })
-}
-
-/// PNG の IHDR から幅と高さを読む。
-fn png_size(data: &[u8]) -> Option<(u32, u32)> {
-    if data.len() < 24 || &data[..8] != b"\x89PNG\r\n\x1a\n" || &data[12..16] != b"IHDR" {
-        return None;
-    }
-    let be = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
-    let (width, height) = (be(&data[16..20]), be(&data[20..24]));
-    // PNG の仕様で、どちらも 1 以上、2^31 - 1 以下。
-    let valid = 1..=i32::MAX as u32;
-    (valid.contains(&width) && valid.contains(&height)).then_some((width, height))
 }
 
 /// 命令 1 つを実行した出力（[`apply`]）。
@@ -588,7 +573,7 @@ impl Exec<'_> {
         match cmd.format {
             ImageFormat::Png => {
                 if !cmd.compressed {
-                    let (w, h) = png_size(&data).ok_or((EINVAL, "invalid PNG data"))?;
+                    let (w, h) = png::image_size(&data).ok_or((EINVAL, "invalid PNG data"))?;
                     (width, height) = (w, h);
                 }
             }
@@ -689,24 +674,8 @@ mod tests {
     use crate::vt::parser::{read_each, Sequence};
 
     #[test]
-    fn only_g_is_graphics() {
-        assert_eq!(from_apc(b""), None);
-        assert_eq!(from_apc(b"g"), None);
-        assert_eq!(from_apc(b"Xa=t;AAAA"), None);
-        let c = cmd(b"G");
-        assert_eq!((c.control(), c.payload()), (&b""[..], None));
-    }
-
-    #[test]
-    fn control_and_payload_split_at_first_semicolon() {
-        let c = cmd(b"Ga=T,f=100;iVBO;RW0=");
-        assert_eq!(c.control(), b"a=T,f=100");
-        assert_eq!(c.payload(), Some(&b"iVBO;RW0="[..]));
-        let c = cmd(b"Ga=t;");
-        assert_eq!(c.payload(), Some(&b""[..]));
-        let c = cmd(b"Ga=p,i=1");
-        assert_eq!(c.payload(), None);
-        assert_eq!(c.body_len(), 8);
+    fn body_length_counts_the_separator() {
+        assert_eq!(cmd(b"Ga=p,i=1").body_len(), 8);
         assert_eq!(cmd(b"Ga=t;").body_len(), 5);
         assert_eq!(cmd(b"G").body_len(), 1);
     }

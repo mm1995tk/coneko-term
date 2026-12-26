@@ -41,7 +41,7 @@ pub(super) fn parse_frame_keys(keys: Keys<'_, FrameKey>) -> Result<FrameKeys, Fa
         gap,
         // 規格に無い数（`X=2` など）は、既定（アルファで合成）と同じに扱う。
         overwrite: keys.composition_mode().map_err(|_| INVALID)?
-            == Some(Numbered::Known(CompositionMode::Overwrite)),
+            == Numbered::Known(CompositionMode::Overwrite),
         background: n(FrameKey::BackgroundColour)?.unwrap_or(0),
     })
 }
@@ -236,7 +236,7 @@ impl Exec<'_> {
         let (w, h) = (n(CompositionKey::Width)?, n(CompositionKey::Height)?);
         // 規格に無い数（`C=2` など）は、既定（アルファで合成）と同じに扱う。
         let overwrite = keys.composition_mode().map_err(|_| invalid)?
-            == Some(Numbered::Known(CompositionMode::Overwrite));
+            == Numbered::Known(CompositionMode::Overwrite);
         let img = self.images.get(id).ok_or((0, ENOENT))?;
         let count = img.animation.frame_count() as u32;
         if src == 0 || dst == 0 || src > count || dst > count {

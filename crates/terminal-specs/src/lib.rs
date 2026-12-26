@@ -23,6 +23,7 @@
 //! | [`spec::kitty`] | kitty の文書「Terminal protocol extensions」 |
 //! | [`spec::contour`] | Contour の文書「VT extensions」 |
 //! | [`spec::finalterm`] | FinalTerm のシェル連携（iTerm2 の文書「Proprietary Escape Codes」の「FinalTerm」の節）: OSC 133 |
+//! | [`spec::png`] | W3C の PNG の仕様: 画像の幅と高さ |
 //! | [`spec::rex`] | Rex の文書「Program Status Protocol」（改訂 0.4）: OSC 7501 |
 //! | [`spec::rfc4648`] | RFC 4648: base64 |
 //! | [`spec::t416`] | ITU-T T.416（ISO/IEC 8613-6）: SGR 38・48 で使う色の指定 |

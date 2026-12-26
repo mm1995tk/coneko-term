@@ -7,6 +7,7 @@ pub mod ecma48;
 pub mod finalterm;
 pub mod iso646;
 pub mod kitty;
+pub mod png;
 pub mod rex;
 pub mod rfc4648;
 pub mod t416;

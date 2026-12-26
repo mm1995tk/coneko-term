@@ -3,9 +3,9 @@
 use crate::support::decimal;
 use std::marker::PhantomData;
 use terminal_specs::spec::kitty::graphics::{
-    AnimationKey, AnimationState, CompositionKey, CompositionMode, Compression, CursorMovement,
-    Delete, DeleteKey, DeleteTarget, DisplayKey, Format, FrameKey, ImageKey, Medium, PlacementKind,
-    TransmissionKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR,
+    control_items, AnimationKey, AnimationState, CompositionKey, CompositionMode, Compression,
+    CursorMovement, Delete, DeleteKey, DisplayKey, Format, FrameKey, ImageKey, Medium,
+    PlacementKind, TransmissionKey,
 };
 
 /// キーの区分の型（[`TransmissionKey`] など）。この crate の外では実装できない。
@@ -86,6 +86,16 @@ impl<'a, K: Key> Keys<'a, K> {
             .map(|n| T::try_from(n).map_or(Numbered::Other(n), Numbered::Known)))
     }
 
+    /// 無ければ、規格の既定の値。
+    fn numbered_or_default<T: TryFrom<u32> + Default>(
+        self,
+        key: K,
+    ) -> Result<Numbered<T>, InvalidValue> {
+        Ok(self
+            .numbered(key)?
+            .unwrap_or_else(|| Numbered::Known(T::default())))
+    }
+
     fn letter<T: TryFrom<u8>>(self, key: K) -> Result<Option<T>, InvalidValue> {
         match self.raw(key) {
             None => Ok(None),
@@ -97,8 +107,8 @@ impl<'a, K: Key> Keys<'a, K> {
 
 impl Keys<'_, TransmissionKey> {
     /// `t`。送り方。
-    pub fn medium(self) -> Result<Option<Medium>, InvalidValue> {
-        self.letter(TransmissionKey::Medium)
+    pub fn medium(self) -> Result<Medium, InvalidValue> {
+        Ok(self.letter(TransmissionKey::Medium)?.unwrap_or_default())
     }
 
     /// `o`。データの圧縮。
@@ -107,34 +117,34 @@ impl Keys<'_, TransmissionKey> {
     }
 
     /// `f`。データの形式。
-    pub fn format(self) -> Result<Option<Numbered<Format>>, InvalidValue> {
-        self.numbered(TransmissionKey::Format)
+    pub fn format(self) -> Result<Numbered<Format>, InvalidValue> {
+        self.numbered_or_default(TransmissionKey::Format)
     }
 }
 
 impl Keys<'_, DisplayKey> {
     /// `C`。カーソルの動かし方。
-    pub fn cursor_movement(self) -> Result<Option<Numbered<CursorMovement>>, InvalidValue> {
-        self.numbered(DisplayKey::CursorMovement)
+    pub fn cursor_movement(self) -> Result<Numbered<CursorMovement>, InvalidValue> {
+        self.numbered_or_default(DisplayKey::CursorMovement)
     }
 
     /// `U`。配置の種類。
-    pub fn placement_kind(self) -> Result<Option<Numbered<PlacementKind>>, InvalidValue> {
-        self.numbered(DisplayKey::PlacementKind)
+    pub fn placement_kind(self) -> Result<Numbered<PlacementKind>, InvalidValue> {
+        self.numbered_or_default(DisplayKey::PlacementKind)
     }
 }
 
 impl Keys<'_, FrameKey> {
     /// `X`。画素の合わせ方。
-    pub fn composition_mode(self) -> Result<Option<Numbered<CompositionMode>>, InvalidValue> {
-        self.numbered(FrameKey::CompositionMode)
+    pub fn composition_mode(self) -> Result<Numbered<CompositionMode>, InvalidValue> {
+        self.numbered_or_default(FrameKey::CompositionMode)
     }
 }
 
 impl Keys<'_, CompositionKey> {
     /// `C`。画素の合わせ方。
-    pub fn composition_mode(self) -> Result<Option<Numbered<CompositionMode>>, InvalidValue> {
-        self.numbered(CompositionKey::CompositionMode)
+    pub fn composition_mode(self) -> Result<Numbered<CompositionMode>, InvalidValue> {
+        self.numbered_or_default(CompositionKey::CompositionMode)
     }
 }
 
@@ -146,26 +156,19 @@ impl Keys<'_, AnimationKey> {
 }
 
 impl Keys<'_, DeleteKey> {
-    /// `d`。消すもの。無ければ `d=a`。1 字でないか、規格に無い字なら `None`。
+    /// `d`。消すもの。1 字でないか、規格に無い字なら `None`。
     pub fn delete(self) -> Option<Delete> {
-        match self.raw(DeleteKey::Target) {
-            None => Some(Delete {
-                target: DeleteTarget::All,
-                free: false,
-            }),
-            Some(&[byte]) => Delete::try_from(byte).ok(),
-            Some(_) => None,
-        }
+        let delete = self.letter(DeleteKey::Target).ok()?;
+        Some(delete.unwrap_or_default())
     }
 }
 
 /// キー `key` の最後の値。`key=value` の形でない欄は飛ばす。
 pub(super) fn last(control: &[u8], key: u8) -> Option<&[u8]> {
-    control.rsplit(|&b| b == KEY_SEPARATOR).find_map(|kv| {
-        let (k, v) = kv.split_at_checked(1)?;
-        let v = v.strip_prefix(&[KEY_VALUE_SEPARATOR])?;
-        (k[0] == key).then_some(v)
-    })
+    control_items(control)
+        .rev()
+        .flatten()
+        .find_map(|(k, v)| (k == key).then_some(v))
 }
 
 /// キー `key` の数。無いか読めなければ 0（返事の宛先を決めるために、ゆるく読む）。
@@ -185,6 +188,7 @@ fn signed(v: &[u8]) -> Option<i32> {
 mod tests {
     use super::*;
     use crate::protocols::display::graphics::protocol::{cmd, Request};
+    use terminal_specs::spec::kitty::graphics::DeleteTarget;
 
     #[test]
     fn keys_are_read_by_category() {
@@ -271,20 +275,27 @@ mod tests {
                 transmission.compression(),
             )
         };
-        assert_eq!(read(b"Ga=t"), (Ok(None), Ok(None), Ok(None)));
+        assert_eq!(
+            read(b"Ga=t"),
+            (
+                Ok(Medium::Direct),
+                Ok(Numbered::Known(Format::Rgba)),
+                Ok(None)
+            )
+        );
         assert_eq!(
             read(b"Ga=T,t=d,f=100,o=z"),
             (
-                Ok(Some(Medium::Direct)),
-                Ok(Some(Numbered::Known(Format::Png))),
+                Ok(Medium::Direct),
+                Ok(Numbered::Known(Format::Png)),
                 Ok(Some(Compression::Zlib))
             )
         );
         assert_eq!(
             read(b"Ga=q,t=s,f=8"),
             (
-                Ok(Some(Medium::SharedMemory)),
-                Ok(Some(Numbered::Known(Format::Palette))),
+                Ok(Medium::SharedMemory),
+                Ok(Numbered::Known(Format::Palette)),
                 Ok(None)
             )
         );
@@ -292,7 +303,7 @@ mod tests {
             read(b"Ga=f,t=x,f=33,o=y"),
             (
                 Err(InvalidValue),
-                Ok(Some(Numbered::Other(33))),
+                Ok(Numbered::Other(33)),
                 Err(InvalidValue)
             )
         );
@@ -307,18 +318,18 @@ mod tests {
         let Request::TransmitAndDisplay { display, .. } = cmd(b"Ga=T,C=2,U=2").request() else {
             panic!()
         };
-        assert_eq!(display.cursor_movement(), Ok(Some(Numbered::Other(2))));
-        assert_eq!(display.placement_kind(), Ok(Some(Numbered::Other(2))));
+        assert_eq!(display.cursor_movement(), Ok(Numbered::Other(2)));
+        assert_eq!(display.placement_kind(), Ok(Numbered::Other(2)));
         let Request::Put { display } = cmd(b"Ga=p,C=1,U=1").request() else {
             panic!()
         };
         assert_eq!(
             display.cursor_movement(),
-            Ok(Some(Numbered::Known(CursorMovement::Stay)))
+            Ok(Numbered::Known(CursorMovement::Stay))
         );
         assert_eq!(
             display.placement_kind(),
-            Ok(Some(Numbered::Known(PlacementKind::Virtual)))
+            Ok(Numbered::Known(PlacementKind::Virtual))
         );
         let Request::Put { display } = cmd(b"Ga=p,C=x,U=-1").request() else {
             panic!()
@@ -329,13 +340,13 @@ mod tests {
         let Request::Frame { frame, .. } = cmd(b"Ga=f,X=2").request() else {
             panic!()
         };
-        assert_eq!(frame.composition_mode(), Ok(Some(Numbered::Other(2))));
+        assert_eq!(frame.composition_mode(), Ok(Numbered::Other(2)));
         let Request::Compose(compose) = cmd(b"Ga=c,C=1").request() else {
             panic!()
         };
         assert_eq!(
             compose.composition_mode(),
-            Ok(Some(Numbered::Known(CompositionMode::Overwrite)))
+            Ok(Numbered::Known(CompositionMode::Overwrite))
         );
         let state = |data: &[u8]| {
             let Request::Animate(a) = cmd(data).request() else {
