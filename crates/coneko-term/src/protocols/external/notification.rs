@@ -27,7 +27,7 @@ use terminal_specs::spec::kitty::notification::{
     KEY_SEPARATOR, KEY_VALUE_SEPARATOR, LIST_SEPARATOR, METADATA_END, MIN_TIMEOUT,
     RESERVED_IDENTIFIER,
 };
-use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
 
 use crate::support::base64;
 use crate::vt::osc;
@@ -204,8 +204,7 @@ impl<'a> Chunk<'a> {
 
 /// メタデータを `キー=値` に分ける。`=` の無いものは読み飛ばす。
 fn pairs(meta: &str) -> impl Iterator<Item = (&str, &str)> {
-    meta.split(KEY_SEPARATOR as char)
-        .filter_map(|kv| kv.split_once(KEY_VALUE_SEPARATOR as char))
+    metadata_pairs(meta).filter_map(|(key, value)| Some((key, value?)))
 }
 
 fn key(k: &str) -> Option<MetadataKey> {

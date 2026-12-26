@@ -13,7 +13,7 @@ use terminal_specs::spec::kitty::text_sizing::{
     MetadataKey, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MAX_FRACTION, MAX_TEXT_BYTES, MAX_WIDTH,
     METADATA_END, MIN_SCALE,
 };
-use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
 
 use super::print::put;
 use crate::terminal::last_char::LastChar;
@@ -97,11 +97,8 @@ impl<'a> Command<'a> {
         }
         let (mut s, mut w, mut n, mut d) = (1u8, 0u8, 0u8, 0u8);
         let (mut v, mut h) = (VerticalAlignment::Top, HorizontalAlignment::Left);
-        for pair in meta
-            .split(char::from(KEY_SEPARATOR))
-            .filter(|p| !p.is_empty())
-        {
-            let (key, value) = pair.split_once(char::from(KEY_VALUE_SEPARATOR))?;
+        for (key, value) in metadata_pairs(meta) {
+            let value = value?;
             let key = match key.as_bytes() {
                 &[b] => MetadataKey::try_from(b).ok(),
                 _ => None,

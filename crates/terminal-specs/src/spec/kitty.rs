@@ -35,6 +35,20 @@ pub mod notification;
 pub mod pointer_shape;
 pub mod text_sizing;
 
+/// OSC 66・72・99・5522 のメタデータを受け取り、キーと値を書いてある順に返す。値の区切りが無ければ、全体をキーとして
+/// 扱い、値は `None` になる。空の項目は返さない。
+///
+/// 知らないキーと、同じキーが何度も書いてあるときの扱いは、呼ぶ側が決める。
+pub fn metadata_pairs(metadata: &str) -> impl Iterator<Item = (&str, Option<&str>)> {
+    metadata
+        .split(':')
+        .filter(|item| !item.is_empty())
+        .map(|item| match item.split_once('=') {
+            Some((key, value)) => (key, Some(value)),
+            None => (item, None),
+        })
+}
+
 /// kitty の制御シーケンス。
 ///
 /// 1 つのキーを 1 つの variant にし、端末が受けるか送るかは型に持たせない。`CSI > q` は xterm の
@@ -196,6 +210,22 @@ mod tests {
 
     use super::*;
     use crate::test_support::check_numbers;
+
+    #[test]
+    fn metadata_is_read_as_keys_and_values() {
+        let read = |metadata, expected: &[(&str, Option<&str>)]| {
+            assert!(
+                metadata_pairs(metadata).eq(expected.iter().copied()),
+                "{metadata}"
+            );
+        };
+        read("i=1:p=title", &[("i", Some("1")), ("p", Some("title"))]);
+        // base64 の詰め物は値の一部
+        read("f=YQ==", &[("f", Some("YQ=="))]);
+        read("i=:d", &[("i", Some("")), ("d", None)]);
+        read("", &[]);
+        read(":i=1::", &[("i", Some("1"))]);
+    }
 
     #[test]
     fn control_sequence_keys() {

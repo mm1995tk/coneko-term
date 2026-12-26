@@ -17,7 +17,7 @@ use terminal_specs::spec::kitty::clipboard::{
     is_identifier_byte, MetadataKey, Status, KEY_SEPARATOR, KEY_VALUE_SEPARATOR, LIST_MIME_TYPES,
     MAX_CHUNK_BYTES, METADATA_END,
 };
-use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
 
 use super::{
     ClipboardItem, ClipboardLocation, ClipboardReadError, ClipboardReadRequest, ClipboardWrite,
@@ -64,10 +64,8 @@ pub(super) fn packet(rest: &[u8]) -> Option<Packet<'_>> {
         mime: None,
         payload,
     };
-    for kv in meta.split(KEY_SEPARATOR as char) {
-        let Some((k, v)) = kv.split_once(KEY_VALUE_SEPARATOR as char) else {
-            continue;
-        };
+    for (k, v) in metadata_pairs(meta) {
+        let Some(v) = v else { continue };
         match MetadataKey::try_from(k.as_bytes()) {
             Ok(MetadataKey::Type) => p.kind = Type::try_from(v.as_bytes()).ok(),
             Ok(MetadataKey::Identifier) => p.id = v,

@@ -18,7 +18,7 @@ use terminal_specs::spec::kitty::dnd::{
     MetadataKey, More, ACCEPT_MACHINE_ID_X, CANCEL_DRAG_Y, ERROR_SEPARATOR, ERROR_UNKNOWN,
     KEY_SEPARATOR, KEY_VALUE_SEPARATOR, MIME_SEPARATOR, START_DRAG_X, URI_LIST_MIME,
 };
-use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
+use terminal_specs::spec::kitty::{metadata_pairs, OperatingSystemCommand as KittyOsc};
 
 use super::{
     DndOperation, DndOperations, DropRequestKind, EventType, OfferSwitch, RejectedRequest,
@@ -136,10 +136,8 @@ impl Meta {
             pixel_x: None,
             pixel_y: None,
         };
-        for kv in meta.split(KEY_SEPARATOR as char) {
-            let Some((k, v)) = kv.split_once(KEY_VALUE_SEPARATOR as char) else {
-                continue;
-            };
+        for (k, v) in metadata_pairs(meta) {
+            let Some(v) = v else { continue };
             let key = match k.as_bytes() {
                 [b] => MetadataKey::try_from(*b).ok(),
                 _ => None,
