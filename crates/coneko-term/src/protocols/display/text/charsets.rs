@@ -1,14 +1,14 @@
 //! 文字集合: 指定（G0〜G3 に入れる）と使用枠の選択（GL に呼び出す枠を選ぶ）の命令の読み取りと、その実行。
 //!
-//! 値の定義は `terminal-specs` のもの（ECMA-35 の枠と指定、ECMA-48 の locking shift、
-//! 文字集合の終端バイト）を使う。状態（G0〜G3 に指定した文字集合、GL に呼び出している枠、DECSC で保存した組）と、
+//! 値の定義は `terminal-specs` のもの（ECMA-35 の枠と指定、ECMA-48 の locking shift）を使う。
+//! 状態（G0〜G3 に指定した文字集合、GL に呼び出している枠、DECSC で保存した組）と、
 //! 書く字の置き換えは端末の状態（[`crate::terminal::charsets`]）が持つ。
 
-pub use terminal_specs::charset::Charset94;
 pub use terminal_specs::spec::ecma35::GraphicSet;
 pub use terminal_specs::spec::ecma48::LockingShift;
 
-use crate::terminal::charsets::Charsets;
+use crate::terminal::charsets::{Charset, Charsets};
+use terminal_specs::spec::ecma35::Designator94;
 use terminal_specs::spec::ecma48::{IndependentControl, C0};
 
 /// 文字集合の命令。
@@ -29,13 +29,6 @@ pub struct Designation {
     pub final_byte: u8,
 }
 
-impl Designation {
-    /// 指定する文字集合。終端バイトが定義に無い値なら `None`（扱いは使う側が決める）。
-    pub fn charset(self) -> Option<Charset94> {
-        Charset94::try_from(self.final_byte).ok()
-    }
-}
-
 /// ESC シーケンスを文字集合の命令にする。文字集合の命令でなければ `None`。
 ///
 /// 中間バイトが 94 文字集合の指定のもの 1 つだけなら、終端バイトが何でも [`Command::Designate`] にする。
@@ -47,8 +40,10 @@ pub(crate) fn from_esc(intermediates: &[u8], final_byte: u8) -> Option<Command> 
             LockingShift::from_independent_control(IndependentControl::try_from(final_byte).ok()?)
                 .map(Command::Select)
         }
-        &[designator] => GraphicSet::from_designator_94(designator)
-            .map(|set| Command::Designate(Designation { set, final_byte })),
+        &[designator] => {
+            let set = GraphicSet::from(Designator94::try_from(designator).ok()?);
+            Some(Command::Designate(Designation { set, final_byte }))
+        }
         _ => None,
     }
 }
@@ -62,7 +57,7 @@ pub(crate) fn from_control(byte: u8) -> Option<Command> {
 /// 指定（枠に文字集合を入れる）か選択（GL に呼び出す枠を変える）をする。
 pub(crate) fn apply(charsets: &mut Charsets, command: Command) {
     match command {
-        Command::Designate(d) => charsets.designate(d.set, d.charset()),
+        Command::Designate(d) => charsets.designate(d.set, Charset::try_from(d.final_byte).ok()),
         Command::Select(shift) => charsets.select(shift.invokes()),
     }
 }
