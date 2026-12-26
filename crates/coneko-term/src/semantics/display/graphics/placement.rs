@@ -586,50 +586,11 @@ fn delete_placements(images: &mut Images, screen: &mut Screen, spec: DeleteSpec)
         }
         &DeleteTarget::Z(z) => visible(row, p) && p.z == z,
     };
-    // 位置によらない条件で、消すかもしれない相対の配置があるか。無ければ、相対の配置の位置を求めない。
-    let may_hit = |p: &Placement| match &spec.target {
-        DeleteTarget::Image { .. } | DeleteTarget::IdRange(_) => hit(0, 0, p),
-        &DeleteTarget::CellZ { z, .. } | &DeleteTarget::Z(z) => p.z == z,
-        DeleteTarget::All
-        | DeleteTarget::Cursor
-        | DeleteTarget::Cell { .. }
-        | DeleteTarget::Column(_)
-        | DeleteTarget::Row(_) => true,
-    };
-    let relative_count = screen.relatives().len();
-    images.charge(relative_count);
-    let wanted = screen.relatives().iter().any(|r| may_hit(&r.placement));
-    let mut relatives = if wanted {
-        // 仮の配置の名前の表を作り、相対の配置ごとに親をたどって表を引く
-        images.charge_names(images.virtuals().len());
-        images.charge_names(relative_count.saturating_mul(MIN_RELATIVE_CHAIN + 2));
-        images.charge(screen.scrollback_len() + screen.rows());
-        if !virtual_parents(images, screen).is_empty() {
-            images.charge(
-                screen
-                    .cols()
-                    .saturating_mul(screen.scrollback_len() + screen.rows()),
-            );
-        }
-        relative_positions(images, screen)
-            .into_iter()
-            .map(|(at, r)| match at {
-                Some((row, col)) => hit(row, col, &r.placement),
-                // 位置が決まらない配置は、名指しでだけ消える
-                None => {
-                    matches!(
-                        spec.target,
-                        DeleteTarget::Image { .. } | DeleteTarget::IdRange(_)
-                    ) && hit(0, 0, &r.placement)
-                }
-            })
-            .collect::<Vec<bool>>()
-    } else {
-        Vec::new()
-    }
-    .into_iter();
+    // 相対の配置の位置は親から決まるので、親を消す前に選ぶ
+    let relatives = relatives_to_delete(images, screen, &spec.target, hit);
     let mut ids = screen.retain_placements(|row, p| !hit(row, p.col as i64, p));
-    if wanted {
+    if let Some(relatives) = relatives {
+        let mut relatives = relatives.into_iter();
         ids.extend(screen.retain_relatives(|_| !relatives.next().unwrap_or(false)));
     }
     // 仮の配置（U=1）は、ID か番号で消すときだけ消える（ほかの d= は触らない）。
@@ -655,6 +616,51 @@ fn delete_placements(images: &mut Images, screen: &mut Screen, spec: DeleteSpec)
     if spec.free {
         free_unplaced(images, screen, ids);
     }
+}
+
+/// 削除 `target` で消す、今の画面の相対の配置（足した順に、消すなら `true`）。`hit` は、その位置（行, 列）の
+/// 配置を消すか。位置によらない条件で外れる配置しか無ければ、位置を求めずに `None` を返す。
+fn relatives_to_delete(
+    images: &mut Images,
+    screen: &Screen,
+    target: &DeleteTarget,
+    hit: impl Fn(i64, i64, &Placement) -> bool,
+) -> Option<Vec<bool>> {
+    let by_name = matches!(
+        target,
+        DeleteTarget::Image { .. } | DeleteTarget::IdRange(_)
+    );
+    let may_hit = |p: &Placement| match target {
+        DeleteTarget::Image { .. } | DeleteTarget::IdRange(_) => hit(0, 0, p),
+        &DeleteTarget::CellZ { z, .. } | &DeleteTarget::Z(z) => p.z == z,
+        DeleteTarget::All
+        | DeleteTarget::Cursor
+        | DeleteTarget::Cell { .. }
+        | DeleteTarget::Column(_)
+        | DeleteTarget::Row(_) => true,
+    };
+    let relatives = screen.relatives();
+    images.charge(relatives.len());
+    if !relatives.iter().any(|r| may_hit(&r.placement)) {
+        return None;
+    }
+    // 仮の配置の名前の表を作り、相対の配置ごとに親をたどって表を引く
+    images.charge_names(images.virtuals().len());
+    images.charge_names(relatives.len().saturating_mul(MIN_RELATIVE_CHAIN + 2));
+    let lines = screen.scrollback_len() + screen.rows();
+    images.charge(lines);
+    if !virtual_parents(images, screen).is_empty() {
+        images.charge(screen.cols().saturating_mul(lines));
+    }
+    let doomed = relative_positions(images, screen)
+        .into_iter()
+        .map(|(at, r)| match at {
+            Some((row, col)) => hit(row, col, &r.placement),
+            // 位置が決まらない配置は、名指しでだけ消える
+            None => by_name && hit(0, 0, &r.placement),
+        })
+        .collect();
+    Some(doomed)
 }
 
 /// 画像 `ids` のうち、配置（仮の配置も数える）の無いものを捨てる。
