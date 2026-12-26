@@ -8,6 +8,10 @@
 //! 問い合わせ（`?`）には、名前ごとに対応するか（[`Support`]）、[`QueryName`] ならその形の名前を、同じ順に
 //! `,` で並べて答える。積み重ねの深さは端末が決め、[`MIN_STACK_DEPTH`] 以上にする。
 
+use super::OperatingSystemCommand;
+use crate::spec::xterm::{write_osc, OscTerminator};
+use crate::support::WriteSequence;
+
 /// 名前どうしの区切り。返答の値どうしの区切りにも使う。
 pub const NAME_SEPARATOR: u8 = b',';
 
@@ -150,6 +154,51 @@ byte_enum! {
 /// `__current__` への返答で、積み重ねが空なことを表すもの。
 pub const NO_SHAPE: &str = "0";
 
+/// 問い合わせの名前 1 つへの答え。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// 形の名前に対応するか。
+    Support(Support),
+
+    /// 形の名前。
+    Shape(Shape),
+
+    /// 積み重ねが空で、いまの形が無い（[`NO_SHAPE`]）。
+    NoShape,
+}
+
+/// 問い合わせへの返答（`OSC 22 ; 答え,答え,… ST`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryReply<'a> {
+    /// 名前ごとの答え。問い合わせの名前と同じ順に並べる。
+    pub answers: &'a [Answer],
+
+    /// OSC の終わり。
+    pub terminator: OscTerminator,
+}
+
+impl WriteSequence for QueryReply<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        write_osc(
+            out,
+            OperatingSystemCommand::PointerShape,
+            self.terminator,
+            |out| {
+                for (i, answer) in self.answers.iter().enumerate() {
+                    if i > 0 {
+                        out.extend([NAME_SEPARATOR]);
+                    }
+                    match answer {
+                        Answer::Support(support) => out.extend([u8::from(*support)]),
+                        Answer::Shape(shape) => out.extend(shape.name().bytes()),
+                        Answer::NoShape => out.extend(NO_SHAPE.bytes()),
+                    }
+                }
+            },
+        );
+    }
+}
+
 /// 積み重ねの深さの下限。端末はこれ以上の深さを持ち、あふれたら一番下を捨てる。
 pub const MIN_STACK_DEPTH: usize = 16;
 
@@ -236,6 +285,35 @@ mod tests {
         ] {
             assert_eq!(QueryItem::parse(name), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn query_replies_are_written() {
+        let reply = |answers, terminator| {
+            crate::test_support::written(|out| {
+                QueryReply {
+                    answers,
+                    terminator,
+                }
+                .write(out)
+            })
+        };
+        assert_eq!(
+            reply(
+                &[
+                    Answer::Shape(Shape::Crosshair),
+                    Answer::Support(Support::Supported),
+                    Answer::Support(Support::Unsupported),
+                    Answer::NoShape,
+                ],
+                OscTerminator::Bel,
+            ),
+            b"\x1b]22;crosshair,1,0,0\x07"
+        );
+        assert_eq!(
+            reply(&[Answer::Shape(Shape::ZoomOut)], OscTerminator::St),
+            b"\x1b]22;zoom-out\x1b\\"
+        );
     }
 
     #[test]

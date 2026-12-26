@@ -278,14 +278,16 @@ impl OscTerminator {
 }
 
 /// OSC を `Ps ; Pt` の形で書く。Pt は `text` が書く。
+///
+/// `number` には、xterm のほかの仕様が決めた OSC の番号も渡せる。
 pub fn write_osc<O: Extend<u8>>(
     out: &mut O,
-    number: OperatingSystemCommand,
+    number: impl Into<u32>,
     terminator: OscTerminator,
     text: impl FnOnce(&mut O),
 ) {
     out.extend([u8::from(C0::Esc), C1::Osc.esc_final()]);
-    write_decimal(out, u32::from(number).into());
+    write_decimal(out, number.into().into());
     out.extend(*b";");
     text(out);
     out.extend(terminator.bytes().iter().copied());

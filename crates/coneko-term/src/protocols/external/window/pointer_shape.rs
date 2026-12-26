@@ -1,19 +1,21 @@
-//! kitty の mouse pointer shapes（OSC 22）: 命令の読み取りと実行、問い合わせへの返答の書き出し。
+//! kitty の mouse pointer shapes（OSC 22）: 命令の読み取りと実行、問い合わせへの返答。
 //! <https://sw.kovidgoyal.net/kitty/pointer-shapes/>
 //!
 //! 操作・形の名前・問い合わせの名前・返答の値の定義は `terminal-specs` の `kitty::pointer_shape` の
-//! ものを使う。本文を読むことと返答のバイト列を書くことに加えて、命令を形の積み重ねに当てることと、問い合わせに
-//! 何を答えるかを決めることをする。積み重ね（主画面と代替画面で別々）は端末の状態（[`crate::terminal::pointer_shapes`]）
+//! ものを使い、返答のバイト列もそこの `QueryReply` が書く。ここでは本文を読み、命令を形の積み重ねに当て、
+//! 問い合わせに何を答えるかを決める。積み重ね（主画面と代替画面で別々）は端末の状態（[`crate::terminal::pointer_shapes`]）
 //! が持つ。空なら、使う形は呼ぶ側（ブラウザー）の自由。マウスの報告が有効かどうかには関わらない。
 
-use terminal_specs::spec::kitty::pointer_shape::{Operation, NAME_SEPARATOR, NO_SHAPE};
+use terminal_specs::spec::kitty::pointer_shape::{Operation, NAME_SEPARATOR};
 use terminal_specs::spec::kitty::OperatingSystemCommand as KittyOsc;
 
 use crate::terminal::pointer_shapes::PointerShapeStack;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// 形の名前・問い合わせの名前・対応の有無（[`Names`]・[`QueryItem`]・[`Answer`]）。
-use terminal_specs::spec::kitty::pointer_shape::{QueryItem, QueryName, Shape, Support};
+use terminal_specs::spec::kitty::pointer_shape::{
+    Answer, QueryItem, QueryName, QueryReply, Shape, Support,
+};
 use terminal_specs::WriteSequence;
 
 /// ポインターの形の OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
@@ -146,39 +148,6 @@ impl Iterator for QueryIter<'_> {
     }
 }
 
-/// 問い合わせの名前 1 つへの答え。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Answer {
-    /// 対応するか（`0`・`1`）。
-    Support(Support),
-    /// 形の名前。
-    Shape(Shape),
-    /// 形が無い（`__current__` で積み重ねが空）。
-    NoShape,
-}
-
-/// 問い合わせへの返答（`ESC ] 22 ; 答え,答え,… 終わり`）を `out` の後ろに書く。答えは名前と同じ順に並べる。
-fn write_query_reply(
-    out: &mut impl Extend<u8>,
-    answers: impl IntoIterator<Item = Answer>,
-    terminator: Terminator,
-) {
-    osc::write_start(out);
-    out.extend(Command::NUMBER.to_string().bytes());
-    out.extend(*b";");
-    for (i, answer) in answers.into_iter().enumerate() {
-        if i > 0 {
-            out.extend([NAME_SEPARATOR]);
-        }
-        match answer {
-            Answer::Support(s) => out.extend([u8::from(s)]),
-            Answer::Shape(s) => out.extend(s.name().bytes()),
-            Answer::NoShape => out.extend(NO_SHAPE.bytes()),
-        }
-    }
-    out.extend(terminator.bytes().iter().copied());
-}
-
 /// OSC の中身をポインターの形の命令にする。Ps（最初の `;` の前）がちょうど 22 でなければ `None`
 /// （`022` のような先頭が `0` の 2 桁以上のものも `None`）。中身が読めない形でも `Some` を返す
 /// （読めないことは [`Command::request`] が表す）。
@@ -257,7 +226,11 @@ pub(crate) struct Reply {
 
 impl WriteSequence for Reply {
     fn write(&self, out: &mut impl Extend<u8>) {
-        write_query_reply(out, self.answers.iter().copied(), self.terminator);
+        QueryReply {
+            answers: &self.answers,
+            terminator: self.terminator,
+        }
+        .write(out);
     }
 }
 
@@ -351,25 +324,6 @@ mod tests {
                 QueryItem::Shape(None),
             ]
         );
-    }
-
-    #[test]
-    fn query_reply_bytes() {
-        let mut out = Vec::new();
-        write_query_reply(
-            &mut out,
-            [
-                Answer::Shape(Shape::Crosshair),
-                Answer::Support(Support::Supported),
-                Answer::Support(Support::Unsupported),
-                Answer::NoShape,
-            ],
-            Terminator::Bel,
-        );
-        assert_eq!(out, b"\x1b]22;crosshair,1,0,0\x07");
-        out.clear();
-        write_query_reply(&mut out, [Answer::Shape(Shape::ZoomOut)], Terminator::St);
-        assert_eq!(out, b"\x1b]22;zoom-out\x1b\\");
     }
 
     /// ポインターの形の OSC が型付きの命令になり、先頭にゼロのある番号は未解釈のまま届く。
