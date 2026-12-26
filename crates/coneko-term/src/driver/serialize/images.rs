@@ -6,7 +6,7 @@ use super::{Out, Target};
 use crate::protocols::display::graphics::restore;
 use crate::protocols::display::graphics::{Image, ImageFormat};
 use crate::terminal::images::{Images, VirtualPlacement};
-use crate::terminal::screen::{AutoSide, Line, PerScreen, Placement, Screen};
+use crate::terminal::screen::{AutoSide, Buffer, Line, PerScreen, Placement, Screen};
 use terminal_specs::spec::kitty::graphics::Format;
 
 /// 書き出す画像のデータの合計の上限（字）。base64 にしたあとの字数（書き出しに入る大きさ。元のデータの
@@ -41,11 +41,15 @@ pub(super) fn select(
         .take(total.min(max_scrollback))
         .collect();
     let visible: Vec<&Line> = primary.all_lines().skip(total).collect();
+    let relatives =
+        |b: &Buffer| -> Vec<u32> { b.relatives.iter().map(|r| r.placement.image_id).collect() };
     let mut wanted: Vec<u32> = Vec::new();
     if screen.is_alt_screen() {
         wanted.extend(ids(&alt.lines.iter().collect::<Vec<_>>()));
+        wanted.extend(relatives(alt));
     }
     wanted.extend(ids(&visible));
+    wanted.extend(relatives(primary));
     wanted.extend(graphics.virtuals().iter().map(|v| v.image_id));
     wanted.extend(ids(&scrollback));
 
@@ -93,6 +97,26 @@ impl Out {
 
     /// 画面の配置を、いまのカーソルの位置に置く（`a=p`。カーソルは動かさず、返事はさせない）。
     fn place(&mut self, p: &Placement) {
+        self.place_with_parent(p, None);
+    }
+
+    /// 画面 `buf` の、ほかの配置を基準にした配置を置く。親になる配置を書いた後に呼ぶ。
+    pub(super) fn place_relatives(&mut self, buf: &Buffer) {
+        for r in buf.relatives_parents_first() {
+            if !self.images.contains(&r.placement.image_id) {
+                continue;
+            }
+            let parent = restore::Parent {
+                image_id: r.parent.image_id,
+                placement_id: r.parent.placement_id,
+                columns: r.columns,
+                rows: r.rows,
+            };
+            self.place_with_parent(&r.placement, Some(parent));
+        }
+    }
+
+    fn place_with_parent(&mut self, p: &Placement, parent: Option<restore::Parent>) {
         // 画素のままの配置と、縦横比から決めた側は、書かれる側のセルの大きさでセルの数を決め直す。
         let cells = match p.auto_side {
             _ if p.native_size => [0, 0],
@@ -110,6 +134,7 @@ impl Out {
                 cells,
                 z: p.z,
                 virtual_placement: false,
+                parent,
             },
         );
     }
@@ -126,6 +151,7 @@ impl Out {
                 cells: [v.cols, v.rows],
                 z: v.z,
                 virtual_placement: true,
+                parent: None,
             },
         );
     }
@@ -288,6 +314,24 @@ mod tests {
             w(x, "\x1b[?1049l");
         }
         assert_eq!(t.placements().len(), 2);
+        same_images(&t, &b);
+    }
+
+    /// ほかの配置を基準にした配置を、親を先にして書き戻す。
+    #[test]
+    fn relative_placements_come_back() {
+        let mut t = term();
+        rgb(&mut t, "a=t,i=1", 2, 2, 1);
+        rgb(&mut t, "a=t,i=2", 2, 2, 2);
+        w(&mut t, "\x1b[2;3H\x1b_Ga=p,i=1,p=1,C=1,q=2\x1b\\");
+        w(&mut t, "\x1b_Ga=p,i=2,p=1,P=1,Q=1,H=2,V=-1,q=2\x1b\\");
+        w(&mut t, "\x1b_Ga=p,i=2,p=2,P=2,Q=1,c=3,z=2,q=2\x1b\\");
+        assert_eq!(t.placements().len(), 3);
+        let mut b = replay(&t, 100);
+        same_images(&t, &b);
+        for x in [&mut t, &mut b] {
+            w(x, "\x1b[1;1H\x1b_Ga=p,i=1,p=1,C=1,q=2\x1b\\");
+        }
         same_images(&t, &b);
     }
 

@@ -85,6 +85,8 @@ The core receives images sent with the kitty graphics protocol (APC `a=t`, `a=T`
 
 With `z` below 0 they go under the text, and with `z` below -1073741824 under the cell background colors. Unicode placeholders (`U=1` virtual placements and U+10EEEE, with the row and column diacritics) are drawn too, including the rules for omitted diacritics.
 
+Relative placements (`P=`, `Q=`, `H=`, `V=`) are supported: they move with their parent and are deleted with it, and a virtual placement can be the parent. The parent is named by both `P` and `Q` (`P` alone gets `ENOPARENT`). A chain can have up to 8 relative placements, and each screen up to 4096.
+
 ### Animation frames
 
 Animation is in place: the core keeps the frames (`a=f`, with `x`/`y`/`s`/`v`, the base frame `c`, the edited frame `r`, `X`, `Y` and the gap `z`), the playback state (`a=a`: `s` stop/wait/run, `c` current frame, `v` loops, `r` and `z` gaps) and frame composition (`a=c`), and the renderer composes the frames in the browser and switches them on `requestAnimationFrame` after each frame's gap. The core has no clock.

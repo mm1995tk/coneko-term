@@ -217,3 +217,62 @@ fn a_delete_of_a_placement_that_does_not_exist_keeps_the_image() {
     apc(&mut t, "a=d,d=I,i=1");
     assert!(t.image(1).is_none());
 }
+
+/// 親が消えれば、その下に連なる配置も消え、配置の無くなった画像も捨てる。
+#[test]
+fn relative_placements_are_deleted_with_their_parent() {
+    let mut t = Terminal::new(8, 20);
+    for id in 1..=3 {
+        send_big(&mut t, &format!("a=t,i={id},q=2"));
+    }
+    apc(&mut t, "a=p,i=1,p=1,C=1,q=2");
+    apc(&mut t, "a=p,i=2,p=1,P=1,Q=1,q=2");
+    apc(&mut t, "a=p,i=3,p=1,P=2,Q=1,q=2");
+    apc(&mut t, "a=p,i=3,p=2,C=1,q=2");
+    apc(&mut t, "a=d,d=i,i=1");
+    assert_eq!(spots(&t), [(0, 0, 3, 2)]);
+    assert!(t.image(1).is_some());
+    assert!(t.image(2).is_none());
+    assert!(t.image(3).is_some());
+}
+
+/// 位置で選ぶ削除は、親から決めた位置で当てる。親は残る。
+#[test]
+fn relative_placements_are_deleted_by_their_own_position() {
+    let mut t = Terminal::new(8, 20);
+    send_big(&mut t, "a=t,i=1,q=2");
+    apc(&mut t, "a=p,i=1,p=1,C=1,q=2");
+    apc(&mut t, "a=p,i=1,p=2,P=1,Q=1,H=5,V=3,q=2");
+    apc(&mut t, "a=d,d=p,x=1,y=4");
+    assert_eq!(t.placements().len(), 2);
+    apc(&mut t, "a=d,d=p,x=6,y=4");
+    assert_eq!(spots(&t), [(0, 0, 1, 1)]);
+}
+
+/// 親がスクロールバックの上限を超えて捨てられたら、同じ名前の配置を作り直しても、前の子は戻らない。
+#[test]
+fn a_new_parent_does_not_revive_old_children() {
+    let mut t = Terminal::with_screen(coneko_term::screen::Screen::with_scrollback(3, 20, 0));
+    send_big(&mut t, "a=t,i=1,q=2");
+    send_big(&mut t, "a=t,i=2,q=2");
+    apc(&mut t, "a=p,i=1,p=1,C=1,q=2");
+    apc(&mut t, "a=p,i=2,p=1,P=1,Q=1,V=1,q=2");
+    t.write(b"\x1b[3;1H\n\n\n\n");
+    assert!(t.placements().is_empty());
+    apc(&mut t, "a=p,i=1,p=1,C=1,q=2");
+    assert_eq!(t.placements().len(), 1);
+    assert!(t.image(2).is_none());
+}
+
+/// 画面の消去は、親がスクロールバックにあっても、見えている相対の配置を消す。
+#[test]
+fn erasing_the_screen_deletes_visible_relative_placements() {
+    let mut t = Terminal::new(3, 20);
+    send_big(&mut t, "a=t,i=1,q=2");
+    apc(&mut t, "a=p,i=1,p=1,C=1,q=2");
+    apc(&mut t, "a=p,i=1,p=2,P=1,Q=1,V=4,q=2");
+    t.write(b"\x1b[3;1H\n\n\n");
+    assert_eq!(t.placements().len(), 2);
+    t.write(b"\x1b[2J");
+    assert_eq!(spots(&t), [(-3, 0, 1, 1)]);
+}

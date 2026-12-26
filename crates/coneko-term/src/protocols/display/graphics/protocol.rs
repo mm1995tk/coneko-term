@@ -195,9 +195,10 @@ pub(crate) struct Upload {
     pending: Option<Pending>,
 }
 
-/// 命令 1 つを実行する間の、画像の表と、分割送信の途中と、画面に頼む仕事（置く・消す）。
+/// 命令 1 つを実行する間の、画像の表と、画面と、分割送信の途中と、画面に頼む仕事（置く・消す）。
 pub(super) struct Exec<'a> {
     pub(super) images: &'a mut Images,
+    pub(super) screen: &'a mut Screen,
     upload: &'a mut Upload,
     pub(super) effects: Vec<Effect>,
 }
@@ -535,18 +536,11 @@ impl Exec<'_> {
                     let Some(image) = self.images.get(assigned) else {
                         return;
                     };
-                    match place::resolve(image, &place_keys, self.images.cell_size()) {
-                        Ok(placement) if place_keys.is_virtual() => {
-                            self.images.add_virtual(place::into_virtual(placement))
-                        }
-                        Ok(placement) => self.effects.push(Effect::Place {
-                            placement,
-                            move_cursor: !place_keys.no_move(),
-                        }),
-                        Err(f) => {
-                            send(&reply, assigned, Err(f), out);
-                            return;
-                        }
+                    let placed = place::resolve(image, &place_keys, self.images.cell_size())
+                        .and_then(|placement| self.put(placement, &place_keys));
+                    if let Err(f) = placed {
+                        send(&reply, assigned, Err(f), out);
+                        return;
                     }
                 }
                 send(&reply, assigned, Ok(()), out);
@@ -624,15 +618,20 @@ pub(crate) fn apply(
     screen: &mut Screen,
     command: Command<'_>,
 ) -> Output {
+    place::settle(images, screen);
     let mut reply = Vec::new();
     let mut exec = Exec {
         images,
+        screen,
         upload,
         effects: Vec::new(),
     };
     exec.command(command, &mut reply);
     let Exec {
-        images, effects, ..
+        images,
+        screen,
+        effects,
+        ..
     } = exec;
     let feed = place::apply_effects(images, screen, effects);
     Output {

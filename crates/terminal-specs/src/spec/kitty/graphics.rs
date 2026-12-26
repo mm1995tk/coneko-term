@@ -78,6 +78,18 @@ pub const INFINITE_LOOPS: u32 = 1;
 /// セルの下に描く。負の値の画像は字の下に描く。
 pub const BELOW_BACKGROUND_Z_INDEX: i32 = -1_073_741_824;
 
+/// 相対の配置を連ねる長さで、端末が必ず受けなければならない長さ。上限はこれ以上で、端末が決める。
+pub const MIN_RELATIVE_CHAIN: usize = 8;
+
+/// 相対の配置の親が無いときの、誤りの符号。
+pub const PARENT_NOT_FOUND: &str = "ENOPARENT";
+
+/// 相対の配置の親をたどると自分に戻るときの、誤りの符号。
+pub const PARENT_CYCLE: &str = "ECYCLE";
+
+/// 相対の配置が、端末の上限より長く連なるときの、誤りの符号。
+pub const PARENT_TOO_DEEP: &str = "ETOODEEP";
+
 /// [`TransmissionKey::UsageHints`] のビット。画像を短い間しか使わない（`N=1`、transient）。
 pub const USAGE_HINT_TRANSIENT: u32 = 1;
 

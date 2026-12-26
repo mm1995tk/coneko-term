@@ -12,7 +12,7 @@ export interface ImagePlacement {
   imageId: number;
   /** 配置の番号（0 は無い）。 */
   placementId: number;
-  /** 左上のセルの列。 */
+  /** 左上のセルの列。ほかの配置を基準にした配置（`P=`・`Q=`）では、画面の外（左なら負）にもなる。 */
   col: number;
   /** 元の画像の使う部分の左端・上端・幅・高さ（画素）。幅と高さが 0 なら端まで。 */
   srcX: number;

@@ -43,7 +43,8 @@ pub(crate) use erase::Erase;
 pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, MAX_EXTRA_CURSORS};
 pub(crate) use motion::Motion;
 pub(crate) use placement::AutoSide;
-pub use placement::Placement;
+pub use placement::{Placement, MAX_RELATIVES};
+pub(crate) use placement::{PlacementName, RelativePlacement};
 
 /// スクロールバックの既定の行数。
 pub const DEFAULT_SCROLLBACK: usize = 5000;
@@ -626,7 +627,11 @@ impl Screen {
             .rev()
             .find(|&y| !self.row(y).is_blank())
             .map_or(0, |y| y + 1);
-        for (row, p) in self.placements() {
+        let relatives = self.relative_positions(|_| None);
+        let relatives = relatives
+            .into_iter()
+            .filter_map(|(at, r)| at.map(|(row, _)| (row, &r.placement)));
+        for (row, p) in self.placements().into_iter().chain(relatives) {
             let end = row + i64::from(p.rows);
             if end > 0 {
                 n = n.max(end.min(rows as i64) as usize);

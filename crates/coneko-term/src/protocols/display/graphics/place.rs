@@ -6,9 +6,13 @@ use super::protocol::Exec;
 use super::protocol::{send, Fail, Target, EINVAL};
 use super::{placeholder, PlacedImage};
 use crate::terminal::images::{Image, Images, VirtualPlacement};
-use crate::terminal::screen::{AutoSide, Feed, Placement, Screen};
+use crate::terminal::screen::{
+    AutoSide, Feed, Placement, PlacementName, RelativePlacement, Screen, MAX_RELATIVES,
+};
+use std::collections::{HashMap, HashSet};
 use terminal_specs::spec::kitty::graphics::{
     CursorMovement, DeleteKey, DeleteTarget as Delete, DisplayKey, ImageKey, PlacementKind,
+    MIN_RELATIVE_CHAIN, PARENT_CYCLE, PARENT_NOT_FOUND, PARENT_TOO_DEEP,
 };
 
 /// 1 つの配置が使うセルの数の上限（行も列も）。
@@ -30,6 +34,16 @@ pub(crate) struct PlaceKeys {
     no_move: bool,
     /// `U=1`: 画面に置かず、Unicode placeholder が引く仮の配置にする。
     virtual_placement: bool,
+    /// ほかの配置を基準に置くときの、親とずれ。
+    parent: Option<Parent>,
+}
+
+/// 基準にする配置（`P`・`Q`）と、その左上のセルからのずれ（`H`・`V`）。
+#[derive(Clone, Copy, Debug)]
+struct Parent {
+    name: PlacementName,
+    columns: i32,
+    rows: i32,
 }
 
 /// 画面に頼む仕事。命令を読んだときにためておき、[`apply_effects`] が画面に当てる。
@@ -40,6 +54,8 @@ pub(super) enum Effect {
         placement: Placement,
         move_cursor: bool,
     },
+    /// ほかの配置を基準に置く。カーソルは動かさない。
+    PlaceRelative(RelativePlacement),
     /// 消す。
     Delete(DeleteSpec),
 }
@@ -74,10 +90,6 @@ pub(super) struct DeleteSpec {
 }
 
 impl PlaceKeys {
-    pub(super) fn no_move(&self) -> bool {
-        self.no_move
-    }
-
     pub(super) fn placement_id(&self) -> u32 {
         self.placement_id
     }
@@ -87,10 +99,6 @@ impl PlaceKeys {
             placement_id: 0,
             ..self
         }
-    }
-
-    pub(super) fn is_virtual(&self) -> bool {
-        self.virtual_placement
     }
 }
 
@@ -105,6 +113,23 @@ pub(super) fn parse_keys(
         .signed(DisplayKey::ZIndex)
         .map_err(|_| (EINVAL, "invalid z-index"))?
         .unwrap_or(0);
+    // 規格に無い数（`U=2` など）は、既定（画面に置く）と同じに扱う。
+    let virtual_placement =
+        display.placement_kind().map_err(|_| INVALID)? == Numbered::Known(PlacementKind::Virtual);
+    let parent = PlacementName {
+        image_id: n(DisplayKey::ParentImageId)?.unwrap_or(0),
+        placement_id: n(DisplayKey::ParentPlacementId)?.unwrap_or(0),
+    };
+    let offset = |key| display.signed(key).map_err(|_| INVALID);
+    let parent = Parent {
+        name: parent,
+        columns: offset(DisplayKey::HorizontalOffset)?.unwrap_or(0),
+        rows: offset(DisplayKey::VerticalOffset)?.unwrap_or(0),
+    };
+    let is_relative = parent.name.image_id != 0 || parent.name.placement_id != 0;
+    if is_relative && virtual_placement {
+        return Err((EINVAL, "a virtual placement cannot be relative"));
+    }
     Ok(PlaceKeys {
         x: n(DisplayKey::SourceLeft)?.unwrap_or(0),
         y: n(DisplayKey::SourceTop)?.unwrap_or(0),
@@ -122,9 +147,8 @@ pub(super) fn parse_keys(
         // 規格に無い数（`C=2` など）は、既定（動かす）と同じに扱う。
         no_move: display.cursor_movement().map_err(|_| INVALID)?
             == Numbered::Known(CursorMovement::Stay),
-        // 規格に無い数（`U=2` など）は、既定（画面に置く）と同じに扱う。
-        virtual_placement: display.placement_kind().map_err(|_| INVALID)?
-            == Numbered::Known(PlacementKind::Virtual),
+        virtual_placement,
+        parent: is_relative.then_some(parent),
     })
 }
 
@@ -276,10 +300,7 @@ impl Exec<'_> {
     ) {
         let result = self.place_inner(image, display, &target);
         match result {
-            Ok((id, effect)) => {
-                self.effects.extend(effect);
-                send(&target, id, Ok(()), out);
-            }
+            Ok(id) => send(&target, id, Ok(()), out),
             Err((id, f)) => send(&target, id, Err(f), out),
         }
     }
@@ -289,7 +310,7 @@ impl Exec<'_> {
         keys: Keys<'_, ImageKey>,
         display: Keys<'_, DisplayKey>,
         target: &Target,
-    ) -> Result<(u32, Option<Effect>), (u32, Fail)> {
+    ) -> Result<u32, (u32, Fail)> {
         if target.id != 0 && target.number != 0 {
             return Err((0, (EINVAL, "cannot specify both i and I")));
         }
@@ -309,17 +330,57 @@ impl Exec<'_> {
         };
         let k = parse_keys(keys, display).map_err(|f| (id, f))?;
         let placement = resolve(image, &k, self.images.cell_size()).map_err(|f| (id, f))?;
-        if k.is_virtual() {
+        self.put(placement, &k).map_err(|f| (id, f))?;
+        Ok(id)
+    }
+
+    /// 決めた配置を、キーが選んだ置き方（画面・仮の配置・ほかの配置を基準）で置く。
+    pub(super) fn put(&mut self, placement: Placement, k: &PlaceKeys) -> Result<(), Fail> {
+        if let Some(parent) = k.parent {
+            // 送り直した画像や捨てた画像の配置を、親にしない
+            settle(self.images, self.screen);
+            self.check_parent(placement.name(), parent.name)?;
+            self.effects.push(Effect::PlaceRelative(RelativePlacement {
+                placement,
+                parent: parent.name,
+                columns: parent.columns,
+                rows: parent.rows,
+            }));
+        } else if k.virtual_placement {
+            if let Some(name) = placement.name() {
+                self.screen.remove_placement(name);
+            }
             self.images.add_virtual(into_virtual(placement));
-            return Ok((id, None));
-        }
-        Ok((
-            id,
-            Some(Effect::Place {
+        } else {
+            self.effects.push(Effect::Place {
                 placement,
                 move_cursor: !k.no_move,
-            }),
-        ))
+            });
+        }
+        Ok(())
+    }
+
+    /// 配置 `name`（番号が無ければ `None`）を、`parent` を親にして置けるか。
+    fn check_parent(
+        &mut self,
+        name: Option<PlacementName>,
+        parent: PlacementName,
+    ) -> Result<(), Fail> {
+        if !is_virtual(self.images, parent) && !self.screen.has_placement(parent) {
+            return Err((PARENT_NOT_FOUND, "parent placement not found"));
+        }
+        if name.is_some_and(|name| self.screen.makes_cycle(name, parent)) {
+            return Err((PARENT_CYCLE, "the placement would be its own ancestor"));
+        }
+        if self.screen.chain_length(name, parent) > MIN_RELATIVE_CHAIN {
+            return Err((PARENT_TOO_DEEP, "too many levels of relative placements"));
+        }
+        let relatives = self.screen.relatives();
+        let replaces = name.is_some() && relatives.iter().any(|r| r.placement.name() == name);
+        if relatives.len() >= MAX_RELATIVES && !replaces {
+            return Err(("ENOSPC", "too many relative placements"));
+        }
+        Ok(())
     }
 
     /// `a=d`。返事は、断ったときだけする（kitty は、消したことの返事をしない）。
@@ -417,7 +478,7 @@ pub(super) fn apply_effects(
     effects: Vec<Effect>,
 ) -> Option<Feed> {
     let mut rest = None;
-    drop_removed(images, screen);
+    settle(images, screen);
     for effect in effects {
         match effect {
             Effect::Place {
@@ -427,6 +488,9 @@ pub(super) fn apply_effects(
                 let c = screen.cursor();
                 let (cols, rows) = (placement.cols as usize, placement.rows as usize);
                 placement.col = c.x;
+                if let Some(name) = placement.name() {
+                    images.remove_virtuals(name.image_id, name.placement_id);
+                }
                 screen.add_placement(placement);
                 if move_cursor {
                     // カーソルを下げる所だけをその場でし、送る行は 1 歩ずつ送る（行送りは
@@ -440,9 +504,15 @@ pub(super) fn apply_effects(
                     }
                 }
             }
+            Effect::PlaceRelative(relative) => {
+                if let Some(name) = relative.placement.name() {
+                    images.remove_virtuals(name.image_id, name.placement_id);
+                }
+                screen.add_relative(relative);
+            }
             Effect::Delete(spec) => delete_placements(images, screen, spec),
         }
-        drop_removed(images, screen);
+        settle(images, screen);
     }
     rest
 }
@@ -454,33 +524,49 @@ fn delete_placements(images: &mut Images, screen: &mut Screen, spec: DeleteSpec)
     // 見えている画面にかかるか。
     let visible = |row: i64, p: &Placement| row + i64::from(p.rows) > 0 && row < rows;
     // 画面のセル (x, y)（0 始まり）にかかるか。
-    let covers = |row: i64, p: &Placement, x: usize, y: usize| {
-        let (y, r) = (y as i64, i64::from(p.rows));
-        row <= y && y < row + r && p.col <= x && x < p.col + p.cols as usize
+    let covers = |row: i64, col: i64, p: &Placement, x: i64, y: i64| {
+        row <= y && y < row + i64::from(p.rows) && col <= x && x < col + i64::from(p.cols)
     };
     // 1 始まりの値を 0 始まりに（0 は 1 と同じ）。
-    let cell = |v: u32| (v.max(1) - 1) as usize;
-    let hit = |row: i64, p: &Placement| match spec.target {
+    let cell = |v: u32| i64::from(v.max(1) - 1);
+    let hit = |row: i64, col: i64, p: &Placement| match spec.target {
         DeleteTarget::All => visible(row, p),
         DeleteTarget::Image { id, placement } => {
             p.image_id == id && (placement == 0 || p.placement_id == placement)
         }
-        DeleteTarget::Cursor => visible(row, p) && covers(row, p, c.x, c.y),
-        DeleteTarget::Cell { x, y } => visible(row, p) && covers(row, p, cell(x), cell(y)),
+        DeleteTarget::Cursor => visible(row, p) && covers(row, col, p, c.x as i64, c.y as i64),
+        DeleteTarget::Cell { x, y } => visible(row, p) && covers(row, col, p, cell(x), cell(y)),
         DeleteTarget::CellZ { x, y, z } => {
-            visible(row, p) && p.z == z && covers(row, p, cell(x), cell(y))
+            visible(row, p) && p.z == z && covers(row, col, p, cell(x), cell(y))
         }
         DeleteTarget::Column(x) => {
             let x = cell(x);
-            visible(row, p) && p.col <= x && x < p.col + p.cols as usize
+            visible(row, p) && col <= x && x < col + i64::from(p.cols)
         }
         DeleteTarget::Row(y) => {
-            let y = cell(y) as i64;
+            let y = cell(y);
             visible(row, p) && row <= y && y < row + i64::from(p.rows)
         }
         DeleteTarget::Z(z) => visible(row, p) && p.z == z,
     };
-    let mut ids = screen.retain_placements(|row, p| !hit(row, p));
+    if !virtual_parents(images, screen).is_empty() {
+        images.charge(
+            screen
+                .cols()
+                .saturating_mul(screen.scrollback_len() + screen.rows()),
+        );
+    }
+    let mut relatives = relative_positions(images, screen)
+        .into_iter()
+        .map(|(at, r)| match at {
+            Some((row, col)) => hit(row, col, &r.placement),
+            // 位置が決まらない配置は、名指しでだけ消える
+            None => matches!(spec.target, DeleteTarget::Image { .. }) && hit(0, 0, &r.placement),
+        })
+        .collect::<Vec<bool>>()
+        .into_iter();
+    let mut ids = screen.retain_placements(|row, p| !hit(row, p.col as i64, p));
+    ids.extend(screen.retain_relatives(|_| !relatives.next().unwrap_or(false)));
     // 仮の配置（U=1）は、ID か番号で消すときだけ消える（ほかの d= は触らない）。
     if let DeleteTarget::Image { id, placement } = spec.target {
         // 配置の番号が無ければ、配置の無い画像も捨てる対象にする。
@@ -489,15 +575,52 @@ fn delete_placements(images: &mut Images, screen: &mut Screen, spec: DeleteSpec)
         }
     }
     if spec.free {
-        images.charge_freed(ids.len());
-        ids.sort_unstable();
-        ids.dedup();
-        for id in ids {
-            if !screen.image_is_placed(id) && !images.has_virtual_of(id) {
-                images.remove(id);
-            }
+        free_unplaced(images, screen, ids);
+    }
+}
+
+/// 画像 `ids` のうち、配置（仮の配置も数える）の無いものを捨てる。
+fn free_unplaced(images: &mut Images, screen: &mut Screen, mut ids: Vec<u32>) {
+    images.charge_freed(ids.len());
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        if !screen.image_is_placed(id) && !images.has_virtual_of(id) {
+            images.remove(id);
         }
     }
+}
+
+/// 名前が仮の配置のものか。
+fn is_virtual(images: &Images, name: PlacementName) -> bool {
+    name.placement_id != 0
+        && images
+            .virtual_placement(name.image_id, name.placement_id)
+            .is_some()
+}
+
+/// 今の画面の相対の配置の親のうち、仮の配置。
+fn virtual_parents(images: &Images, screen: &Screen) -> HashSet<PlacementName> {
+    let parents: HashSet<PlacementName> = screen.relatives().iter().map(|r| r.parent).collect();
+    parents
+        .into_iter()
+        .filter(|&parent| is_virtual(images, parent))
+        .collect()
+}
+
+/// 今の画面の、ほかの配置を基準にした配置と、その位置（行, 列）。仮の配置を基準にしたものの位置は、画面の
+/// placeholder の字から決める。
+fn relative_positions<'a>(
+    images: &Images,
+    screen: &'a Screen,
+) -> Vec<(Option<(i64, i64)>, &'a RelativePlacement)> {
+    let parents = virtual_parents(images, screen);
+    let virtuals = if parents.is_empty() {
+        HashMap::new()
+    } else {
+        placeholder::positions(images, screen.rows_with_index(), &parents)
+    };
+    screen.relative_positions(|name| virtuals.get(&name).copied())
 }
 
 /// 配置のあとの行送りの残りを 1 歩（カーソルを下げるか、範囲の高さまで送る）進め、まだ残りがあるかを返す。
@@ -511,8 +634,8 @@ pub(crate) fn feed_step(screen: &mut Screen, feed: &mut Feed) -> bool {
 /// 画像の側で使った仕事量を返す。
 pub(crate) fn set_quota(images: &mut Images, screen: &mut Screen, bytes: usize) -> u64 {
     let work = images.set_quota(bytes);
-    drop_removed(images, screen);
-    work
+    settle(images, screen);
+    work.saturating_add(images.take_work())
 }
 
 /// 捨てた画像（送り直し・上限・`a=d` の大文字）の配置を、画面から消す。
@@ -523,16 +646,27 @@ fn drop_removed(images: &mut Images, screen: &mut Screen) {
     }
 }
 
+/// 捨てた画像の配置と、親が無くなった相対の配置を消す。親と一緒に消えて、配置が無くなった画像は捨てる。
+pub(super) fn settle(images: &mut Images, screen: &mut Screen) {
+    drop_removed(images, screen);
+    let orphans = screen.drop_orphans(|name| is_virtual(images, name));
+    if !orphans.is_empty() {
+        free_unplaced(images, screen, orphans);
+        drop_removed(images, screen);
+    }
+}
+
 /// 画面に置いてある画像の配置を、上の行から順に。画面（今の主画面か代替画面）に置いたものと、
-/// Unicode placeholder の字から導いたもの。スクロールバックの中のものも含む。
+/// Unicode placeholder の字から導いたものと、ほかの配置を基準にしたもの（足した順）。スクロールバックの中のものも含む。
 pub(crate) fn placements(images: &Images, screen: &Screen) -> Vec<PlacedImage> {
     let mut out: Vec<PlacedImage> = on_screen(images, screen).collect();
     out.extend(placeholder::derive(images, screen.rows_with_index()));
+    out.extend(relative(images, screen));
     out
 }
 
 /// [`placements`] のうち、`offset` 行さかのぼった表示の範囲にかかるもの。Unicode placeholder の字は、
-/// その範囲の行だけを読む。
+/// その範囲の行だけを読む（仮の配置を基準にした配置があるときは、その位置を決めるために全部の行を読む）。
 pub(crate) fn visible_placements(
     images: &Images,
     screen: &Screen,
@@ -540,10 +674,10 @@ pub(crate) fn visible_placements(
 ) -> Vec<PlacedImage> {
     let top = -(offset.min(screen.scrollback_len()) as i64);
     let bottom = top + screen.rows() as i64;
-    let mut out: Vec<PlacedImage> = on_screen(images, screen)
-        .filter(|p| p.row < bottom && p.row + i64::from(p.placement.rows) > top)
-        .collect();
+    let in_view = |p: &PlacedImage| p.row < bottom && p.row + i64::from(p.placement.rows) > top;
+    let mut out: Vec<PlacedImage> = on_screen(images, screen).filter(in_view).collect();
     out.extend(placeholder::derive(images, screen.rows_in_view(offset)));
+    out.extend(relative(images, screen).filter(in_view));
     out
 }
 
@@ -555,9 +689,28 @@ fn on_screen<'a>(images: &Images, screen: &'a Screen) -> impl Iterator<Item = Pl
         .into_iter()
         .map(move |(row, p)| PlacedImage {
             row,
+            col: p.col as i64,
             placement: Placement {
                 dest_size: aspect_size(p, cell),
                 ..p.clone()
             },
+        })
+}
+
+/// ほかの配置を基準にした配置のうち、位置が決まるものに、描く大きさを付けたもの。
+fn relative<'a>(images: &Images, screen: &'a Screen) -> impl Iterator<Item = PlacedImage> + 'a {
+    let cell = images.cell_size();
+    relative_positions(images, screen)
+        .into_iter()
+        .filter_map(move |(at, r)| {
+            let (row, col) = at?;
+            Some(PlacedImage {
+                row,
+                col,
+                placement: Placement {
+                    dest_size: aspect_size(&r.placement, cell),
+                    ..r.placement.clone()
+                },
+            })
         })
 }

@@ -28,7 +28,7 @@ pub(crate) struct Image<'a> {
     pub data: &'a [u8],
 }
 
-/// 置き直す配置（`a=p`）。いまのカーソルの位置に置く。
+/// 置き直す配置（`a=p`）。いまのカーソルの位置か、ほかの配置を基準に置く。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Placement {
     /// `i`。
@@ -45,6 +45,24 @@ pub(crate) struct Placement {
     pub z: i32,
     /// `U=1`（仮の配置）にするか。
     pub virtual_placement: bool,
+    /// ほかの配置を基準に置くときの、親とずれ。
+    pub parent: Option<Parent>,
+}
+
+/// 基準にする配置と、その左上のセルからのずれ（セル）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Parent {
+    /// `P`。
+    pub image_id: u32,
+
+    /// `Q`。
+    pub placement_id: u32,
+
+    /// `H`。0 なら書かない。
+    pub columns: i32,
+
+    /// `V`。0 なら書かない。
+    pub rows: i32,
 }
 
 /// 画像のデータを送る（`a=t`、返事はさせない）。[`IMAGE_CHUNK`] ずつに分け、続きがあれば `m=1` でつなぐ。
@@ -85,7 +103,7 @@ pub(crate) fn write_image(out: &mut Vec<u8>, image: &Image<'_>) {
     }
 }
 
-/// 配置を、いまのカーソルの位置に置く（`a=p`。カーソルは動かさず、返事はさせない）。
+/// 配置を、いまのカーソルの位置か、ほかの配置を基準に置く（`a=p`。カーソルは動かさず、返事はさせない）。
 pub(crate) fn write_placement(out: &mut Vec<u8>, p: &Placement) {
     let [source_x, source_y, source_width, source_height] = p.source;
     let [offset_x, offset_y] = p.offset;
@@ -105,6 +123,14 @@ pub(crate) fn write_placement(out: &mut Vec<u8>, p: &Placement) {
         nonzero(DisplayKey::ZIndex, p.z),
         p.virtual_placement
             .then(|| number(DisplayKey::PlacementKind, u32::from(PlacementKind::Virtual))),
+        p.parent
+            .map(|parent| number(DisplayKey::ParentImageId, parent.image_id)),
+        p.parent
+            .map(|parent| number(DisplayKey::ParentPlacementId, parent.placement_id)),
+        p.parent
+            .and_then(|parent| nonzero(DisplayKey::HorizontalOffset, parent.columns)),
+        p.parent
+            .and_then(|parent| nonzero(DisplayKey::VerticalOffset, parent.rows)),
         Some(number(
             DisplayKey::CursorMovement,
             u32::from(CursorMovement::Stay),
@@ -130,7 +156,7 @@ fn nonzero(key: impl Into<u8>, value: impl Into<i64>) -> Option<(u8, ControlValu
 
 #[cfg(test)]
 mod tests {
-    use super::{write_image, write_placement, Format, Image, Placement};
+    use super::{write_image, write_placement, Format, Image, Parent, Placement};
     use crate::protocols::display::graphics::protocol::from_apc;
     use crate::vt::parser::{read_each, Sequence};
     use crate::vt::sequence::bytes;
@@ -228,6 +254,7 @@ mod tests {
             cells: [2, 2],
             z: -1,
             virtual_placement: false,
+            parent: None,
         };
         let b = bytes(|o| write_placement(o, &p));
         assert_eq!(
@@ -250,6 +277,7 @@ mod tests {
             cells: [0, 0],
             z: 0,
             virtual_placement: false,
+            parent: None,
         };
         assert_eq!(
             bytes(|o| write_placement(o, &bare)),
@@ -264,6 +292,19 @@ mod tests {
         assert_eq!(
             bytes(|o| write_placement(o, &virtual_placement)),
             b"\x1b_Ga=p,i=5,c=2,r=1,z=4,U=1,C=1,q=2\x1b\\"
+        );
+        let relative = Placement {
+            parent: Some(Parent {
+                image_id: 7,
+                placement_id: 1,
+                columns: -2,
+                rows: 0,
+            }),
+            ..bare
+        };
+        assert_eq!(
+            bytes(|o| write_placement(o, &relative)),
+            b"\x1b_Ga=p,i=5,P=7,Q=1,H=-2,C=1,q=2\x1b\\"
         );
     }
 }

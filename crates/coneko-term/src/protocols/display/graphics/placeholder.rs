@@ -10,7 +10,8 @@
 
 use super::PlacedImage;
 use crate::terminal::images::Images;
-use crate::terminal::screen::{Cell, Color, Content, Placement};
+use crate::terminal::screen::{Cell, Color, Content, Placement, PlacementName};
+use std::collections::{HashMap, HashSet};
 
 /// placeholder の字。値は外部規格の定義（kitty graphics）のものを再公開する。
 pub use terminal_specs::spec::kitty::graphics::PLACEHOLDER;
@@ -53,6 +54,53 @@ struct Run {
     len: u32,
 }
 
+/// 行のセルの列と、placeholder ならその値。
+fn read_row(cells: &[Cell]) -> impl Iterator<Item = (usize, Option<Placeholder>)> + '_ {
+    let mut left: Option<Placeholder> = None;
+    cells.iter().enumerate().map(move |(x, cell)| {
+        // 左のセルから決まらない値は 0 にする
+        left = read_cell(cell).map(|c| c.resolve(left, || 0, || 0, || 0));
+        (x, left)
+    })
+}
+
+/// placeholder が表す画像の ID。
+fn image_id(holder: Placeholder) -> u32 {
+    holder.image_id_high << 24 | holder.foreground
+}
+
+/// 仮の配置 `wanted` の位置（行, 列）。それを引く placeholder のうち、いちばん上の行といちばん左の列。
+/// 引く字が無い配置は入れない。
+pub(super) fn positions<'a>(
+    graphics: &Images,
+    rows: impl Iterator<Item = (i64, &'a [Cell])>,
+    wanted: &HashSet<PlacementName>,
+) -> HashMap<PlacementName, (i64, i64)> {
+    let mut out: HashMap<PlacementName, (i64, i64)> = HashMap::new();
+    // 字の画像の ID と配置の番号（0 のこともある）から引いた、仮の配置
+    let mut referred: HashMap<(u32, u32), Option<PlacementName>> = HashMap::new();
+    for (row, cells) in rows {
+        for (x, holder) in read_row(cells) {
+            let Some(holder) = holder else { continue };
+            let key = (image_id(holder), holder.underline);
+            let name = *referred.entry(key).or_insert_with(|| {
+                let v = graphics.virtual_placement(key.0, key.1)?;
+                let name = PlacementName {
+                    image_id: v.image_id,
+                    placement_id: v.placement_id,
+                };
+                wanted.contains(&name).then_some(name)
+            });
+            if let Some(name) = name {
+                let (top, left) = out.entry(name).or_insert((row, x as i64));
+                *top = row.min(*top);
+                *left = (x as i64).min(*left);
+            }
+        }
+    }
+    out
+}
+
 /// 見えている行と、スクロールバックの行を読み、placeholder が表す画像を配置にして返す。
 pub(crate) fn derive<'a>(
     graphics: &Images,
@@ -63,16 +111,9 @@ pub(crate) fn derive<'a>(
         return out;
     }
     for (row, cells) in rows {
-        let mut left: Option<Placeholder> = None;
         let mut run: Option<Run> = None;
-        for (x, cell) in cells.iter().enumerate() {
-            // 左のセルから決まらない値は 0 にする
-            let holder = read_cell(cell).map(|c| c.resolve(left, || 0, || 0, || 0));
-            left = holder;
-            let next = holder.map(|h| {
-                let image_id = h.image_id_high << 24 | h.foreground;
-                (image_id, h.underline, h.row, h.column)
-            });
+        for (x, holder) in read_row(cells) {
+            let next = holder.map(|h| (image_id(h), h.underline, h.row, h.column));
             if let (Some(r), Some((image_id, placement_id, hr, hc))) = (&mut run, next) {
                 if r.image_id == image_id
                     && r.placement_id == placement_id
@@ -173,5 +214,9 @@ fn finish(graphics: &Images, row: i64, run: &Run, out: &mut Vec<PlacedImage>) {
         dest_size: Some((dest_w as u32, dest_h as u32)),
         auto_side: None,
     };
-    out.push(PlacedImage { row, placement });
+    out.push(PlacedImage {
+        row,
+        col: placement.col as i64,
+        placement,
+    });
 }

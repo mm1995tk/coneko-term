@@ -484,3 +484,117 @@ fn unknown_combining_marks_are_ignored_and_the_cell_stays_text() {
     // 字として持つ。
     assert!(t.screen().row(0).cells()[0].text().starts_with(P));
 }
+
+// ---- ほかの配置を基準に置く（`P=`・`Q=`） ----
+
+/// 画面の配置の、行・列・画像の ID・配置の番号。
+fn positions(t: &Terminal) -> Vec<(i64, i64, u32, u32)> {
+    t.placements()
+        .iter()
+        .map(|p| (p.row, p.col, p.placement.image_id, p.placement.placement_id))
+        .collect()
+}
+
+/// 画像 1 の配置 1 を 3 行目の 5 列目に置き、画像 2 を送っておく。
+fn with_parent() -> Terminal {
+    let mut t = Terminal::new(8, 20);
+    send(&mut t, 1, 10, 20);
+    send(&mut t, 2, 10, 20);
+    t.write(b"\x1b[3;5H");
+    apc(&mut t, "a=p,i=1,p=1,C=1,q=2");
+    t
+}
+
+/// 親の左上のセルから `H` 列・`V` 行ずらした所に置く。負なら左と上で、画面の外にもなる。カーソルは動かない。
+#[test]
+fn relative_placement_is_offset_from_its_parent() {
+    let mut t = with_parent();
+    apc(&mut t, "a=p,i=2,p=1,P=1,Q=1,H=3,V=2");
+    assert_eq!(reply(&mut t), ok("i=2,p=1"));
+    assert_eq!(cursor(&t), (4, 2));
+    assert_eq!(positions(&t), [(2, 4, 1, 1), (4, 7, 2, 1)]);
+    apc(&mut t, "a=p,i=2,p=1,P=1,Q=1,H=-6,V=-1,q=2");
+    assert_eq!(positions(&t), [(2, 4, 1, 1), (1, -2, 2, 1)]);
+    // `a=T` でも同じ
+    send_big(&mut t, "a=T,i=3,P=1,Q=1,H=1");
+    assert_eq!(reply(&mut t), ok("i=3"));
+    assert_eq!(cursor(&t), (4, 2));
+    assert_eq!(positions(&t)[2], (2, 5, 3, 0));
+}
+
+/// 親が動けば、親の親からたどって、一緒に動く。
+#[test]
+fn relative_placements_follow_the_parent() {
+    let mut t = with_parent();
+    apc(&mut t, "a=p,i=2,p=1,P=1,Q=1,H=1,q=2");
+    apc(&mut t, "a=p,i=2,p=2,P=2,Q=1,V=1,q=2");
+    t.write(b"\x1b[8;1H\n");
+    assert_eq!(positions(&t), [(1, 4, 1, 1), (1, 5, 2, 1), (2, 5, 2, 2)]);
+    t.write(b"\x1b[1;1H");
+    apc(&mut t, "a=p,i=1,p=1,C=1,q=2");
+    assert_eq!(positions(&t), [(0, 0, 1, 1), (0, 1, 2, 1), (1, 1, 2, 2)]);
+}
+
+/// 仮の配置が親なら、それを引く字のうち、いちばん左の列といちばん上の行が基準になる。
+#[test]
+fn relative_to_a_virtual_placement() {
+    let mut t = Terminal::new(8, 20);
+    send(&mut t, 1, 20, 40);
+    send(&mut t, 2, 10, 20);
+    apc(&mut t, "a=p,U=1,i=1,p=7,c=2,r=2,q=2");
+    apc(&mut t, "a=p,i=2,p=1,P=1,Q=7,H=1,V=1");
+    assert_eq!(reply(&mut t), ok("i=2,p=1"));
+    // 字が無い間は出ない
+    assert_eq!(positions(&t), []);
+    t.write(
+        format!("\x1b[2;6H\x1b[38;5;1m\x1b[58;5;7m{P}{D0}{D1}\x1b[3;4H{P}{D1}{D0}\x1b[m")
+            .as_bytes(),
+    );
+    assert!(positions(&t).contains(&(2, 4, 2, 1)));
+    // 表示の範囲だけを読むときも、同じ位置になる
+    assert_eq!(t.visible_placements(0), t.placements());
+}
+
+/// 置けない親には、仕様の誤りの符号を返す。
+#[test]
+fn relative_placement_errors() {
+    let mut t = with_parent();
+    let mut code = |keys: &str| {
+        apc(&mut t, &format!("a=p,{keys}"));
+        let r = reply(&mut t);
+        r[r.find(';').expect("返事") + 1..r.find(':').expect("誤り")].to_string()
+    };
+    assert_eq!(code("i=2,P=9,Q=1"), "ENOPARENT");
+    assert_eq!(code("i=2,P=1,Q=9"), "ENOPARENT");
+    // 親は、画像の ID と配置の番号の両方で指す
+    assert_eq!(code("i=2,P=1"), "ENOPARENT");
+    assert_eq!(code("i=2,Q=1"), "ENOPARENT");
+    assert_eq!(code("i=2,U=1,P=1,Q=1"), "EINVAL");
+    assert_eq!(code("i=2,P=1,Q=1,H=x"), "EINVAL");
+    assert_eq!(code("i=1,p=1,P=1,Q=1"), "ECYCLE");
+    assert_eq!(positions(&t), [(2, 4, 1, 1)]);
+    // 子と孫を作り、いちばん上を孫の下に置こうとする
+    apc(&mut t, "a=p,i=2,p=1,P=1,Q=1,q=2");
+    apc(&mut t, "a=p,i=2,p=2,P=2,Q=1,q=2");
+    apc(&mut t, "a=p,i=1,p=1,P=2,Q=2");
+    assert!(reply(&mut t).contains("ECYCLE:"));
+    assert_eq!(positions(&t).len(), 3);
+}
+
+/// 相対の配置は 8 段まで連なる。すでに下に連なっているものも数える。
+#[test]
+fn relative_chain_has_a_maximum_depth() {
+    let mut t = with_parent();
+    apc(&mut t, "a=p,i=2,p=1,P=1,Q=1,q=2");
+    for p in 2..=8 {
+        apc(&mut t, &format!("a=p,i=2,p={p},P=2,Q={},H=1", p - 1));
+        assert_eq!(reply(&mut t), ok(&format!("i=2,p={p}")));
+    }
+    assert_eq!(positions(&t)[8], (2, 11, 2, 8));
+    apc(&mut t, "a=p,i=2,p=9,P=2,Q=8");
+    assert!(reply(&mut t).contains("ETOODEEP:"));
+    // 8 段の上に、もう 1 段はさむ
+    apc(&mut t, "a=p,i=1,p=2,C=1,q=2");
+    apc(&mut t, "a=p,i=1,p=1,P=1,Q=2");
+    assert!(reply(&mut t).contains("ETOODEEP:"));
+}

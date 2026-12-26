@@ -143,11 +143,13 @@ impl Terminal {
 
         // 主画面。
         out.buffer(primary, max_scrollback, true);
+        out.place_relatives(primary);
         out.keyboard_stack(st.keyboard_flags.main.entries());
         if alt_active {
             // 1047 は保存のカーソルを動かさず、主画面のカーソルを代替画面へ引き継ぐだけ。
             out.mode(PrivateMode::AlternateScreenClear, true);
             out.buffer(alt, 0, false);
+            out.place_relatives(alt);
             out.keyboard_stack(st.keyboard_flags.alt.entries());
         }
 
