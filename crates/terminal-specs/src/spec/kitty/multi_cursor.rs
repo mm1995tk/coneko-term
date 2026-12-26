@@ -111,6 +111,90 @@ pub enum Colour {
     Indexed(u8),
 }
 
+impl Colour {
+    /// 色を決める命令（[`Command::TextColour`]・[`Command::CursorColour`]）の欄 `色の種類 : 値…` を読む。
+    ///
+    /// 種類が [`ColourSpace`] に無い、値の数が種類に合わない、値が 255 を超えるときは `None`。
+    pub fn from_field(field: &[u32]) -> Option<Self> {
+        let byte = |value: u32| u8::try_from(value).ok();
+        let (&space, values) = field.split_first()?;
+        match (ColourSpace::try_from(space).ok()?, values) {
+            (ColourSpace::Unset, []) => Some(Self::Unset),
+            (ColourSpace::Special, []) => Some(Self::Special),
+            (ColourSpace::Rgb, &[red, green, blue]) => {
+                Some(Self::Rgb(byte(red)?, byte(green)?, byte(blue)?))
+            }
+            (ColourSpace::Indexed, &[index]) => Some(Self::Indexed(byte(index)?)),
+            (
+                ColourSpace::Unset | ColourSpace::Special | ColourSpace::Rgb | ColourSpace::Indexed,
+                _,
+            ) => None,
+        }
+    }
+}
+
+/// 形を当てる命令が指す所。行と列は 1 始まりで、書かれたままの値。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// 主のカーソルの位置。
+    MainCursor,
+
+    /// セル 1 つ。
+    Point {
+        /// 行。
+        row: u32,
+
+        /// 列。
+        column: u32,
+    },
+
+    /// 四角の中のすべてのセル。端を含む。
+    Rectangle {
+        /// 上の行。
+        top: u32,
+
+        /// 左の列。
+        left: u32,
+
+        /// 下の行。
+        bottom: u32,
+
+        /// 右の列。
+        right: u32,
+    },
+
+    /// 画面全体。
+    Screen,
+}
+
+/// 形を当てる命令の欄 `座標の種類 : 座標…` が指す所を、書かれた順に返す。組や四角に足りない数は無視する。
+pub fn targets(
+    coordinate_type: CoordinateType,
+    coordinates: &[u32],
+) -> impl Iterator<Item = Target> + '_ {
+    let (whole, coordinates, size) = match coordinate_type {
+        CoordinateType::MainCursor => (Some(Target::MainCursor), &[][..], 1),
+        CoordinateType::Points => (None, coordinates, 2),
+        CoordinateType::Rectangles => {
+            let screen = coordinates.is_empty().then_some(Target::Screen);
+            (screen, coordinates, 4)
+        }
+    };
+    let cells = coordinates
+        .chunks_exact(size)
+        .filter_map(|chunk| match *chunk {
+            [row, column] => Some(Target::Point { row, column }),
+            [top, left, bottom, right] => Some(Target::Rectangle {
+                top,
+                left,
+                bottom,
+                right,
+            }),
+            _ => None,
+        });
+    whole.into_iter().chain(cells)
+}
+
 /// 追加のカーソルを置いてある所。行と列は 1 始まり。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
@@ -273,6 +357,60 @@ mod tests {
         check_numbers::<Command>(&[0, 1, 2, 3, 29, 30, 40, 100, 101]);
         check_numbers::<CoordinateType>(&[0, 2, 4]);
         check_numbers::<ColourSpace>(&[0, 1, 2, 5]);
+    }
+
+    #[test]
+    fn colours_are_read() {
+        for (field, expected) in [
+            (&[0][..], Some(Colour::Unset)),
+            (&[1], Some(Colour::Special)),
+            (&[2, 1, 2, 255], Some(Colour::Rgb(1, 2, 255))),
+            (&[5, 9], Some(Colour::Indexed(9))),
+            (&[], None),
+            (&[0, 1], None),
+            (&[2, 1, 2], None),
+            (&[2, 1, 2, 256], None),
+            (&[5], None),
+            (&[3, 1], None),
+        ] {
+            assert_eq!(Colour::from_field(field), expected, "{field:?}");
+        }
+    }
+
+    #[test]
+    fn incomplete_coordinates_are_ignored() {
+        let point = |row, column| Target::Point { row, column };
+        let rectangle = Target::Rectangle {
+            top: 1,
+            left: 2,
+            bottom: 3,
+            right: 4,
+        };
+        for (kind, coordinates, expected) in [
+            (
+                CoordinateType::MainCursor,
+                &[][..],
+                &[Target::MainCursor][..],
+            ),
+            (
+                CoordinateType::Points,
+                &[1, 2, 3, 4, 5],
+                &[point(1, 2), point(3, 4)],
+            ),
+            (CoordinateType::Points, &[], &[]),
+            (CoordinateType::Rectangles, &[], &[Target::Screen]),
+            (
+                CoordinateType::Rectangles,
+                &[1, 2, 3, 4, 5, 6, 7],
+                &[rectangle],
+            ),
+            (CoordinateType::Rectangles, &[1, 2, 3], &[]),
+        ] {
+            assert!(
+                targets(kind, coordinates).eq(expected.iter().copied()),
+                "{coordinates:?}"
+            );
+        }
     }
 
     #[test]

@@ -13,8 +13,8 @@
 //!
 //! 知らない値は捨てて、何も変えない。
 //!
-//! 値の定義と返答の書き出しは `terminal-specs` の `kitty::multi_cursor` を使う。読み取り（[`from_csi`]）は、
-//! 書かれたままの値を扱う。実行（[`apply`]）は、カーソルを画面のどこに置くか
+//! 値の定義、座標と色の読み取り、返答の書き出しは `terminal-specs` の `kitty::multi_cursor` を使う。読み取り
+//! （[`from_csi`]）は、書かれたままの値を扱う。実行（[`apply`]）は、カーソルを画面のどこに置くか
 //! （画面の外の座標を捨てる・四角を画面に収める）を決め、置いたカーソルと色を画面に持たせる。追加のカーソルの
 //! 状態は画面（[`crate::screen::ExtraCursors`]）が持つ。問い合わせには返答（[`Reply`]）を値で返し、返答の残り枠に
 //! 通して PTY へ書くのは入出力の係（`crate::driver`）。
@@ -23,12 +23,12 @@
 use terminal_specs::spec::kitty::multi_cursor::Command as Capability;
 
 use crate::terminal::screen::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, Screen};
-use crate::vt::parser::{Params, ParamsIter};
+use crate::vt::parser::Params;
 use crate::vt::sequence::single_intermediate;
 use terminal_specs::spec::ecma48::CsiKey;
 use terminal_specs::spec::kitty::multi_cursor::{
-    write_cursors_report, Colour, ColourSpace, ColoursReport, CoordinateType, PlacedCursors,
-    Placement, Shape, SupportReport,
+    self, write_cursors_report, Colour, ColoursReport, CoordinateType, PlacedCursors, Placement,
+    Shape, SupportReport, Target,
 };
 use terminal_specs::spec::kitty::ControlSequence;
 use terminal_specs::WriteSequence;
@@ -71,117 +71,21 @@ pub enum ColourTarget {
     Cursor,
 }
 
-/// 形を当てる座標 1 つ。値は 1 から数えた、書かれたままのもの（画面に収めるのは [`apply`]）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Target {
-    /// 種類 0。主のカーソルの位置。
-    MainCursor,
-    /// 種類 2 の `y:x` の組 1 つ。
-    Point {
-        /// 行。
-        row: u32,
-        /// 列。
-        column: u32,
-    },
-    /// 種類 4 の `上:左:下:右` の四角 1 つ（端を含む）。
-    Rectangle {
-        /// 上の行。
-        top: u32,
-        /// 左の列。
-        left: u32,
-        /// 下の行。
-        bottom: u32,
-        /// 右の列。
-        right: u32,
-    },
-    /// 種類 4 で、数が無い。画面全体。
-    Screen,
-}
-
 impl<'a> Command<'a> {
     /// [`Function::Place`] の座標を、書かれた順に読む（確保しない）。ほかの操作では空。
     ///
     /// 種類が定義に無い欄と、組や四角に足りない数は飛ばす。
-    pub(crate) fn targets(self) -> Targets<'a> {
-        let mut groups = self.params.iter();
-        // 最初の欄は形。`Place` でなければ、欄を全部読み終えた形にする
-        groups.next();
-        if !matches!(self.function, Function::Place(_)) {
-            groups.by_ref().for_each(drop);
-        }
-        Targets {
-            groups,
-            current: None,
-        }
-    }
-}
-
-/// [`Command::targets`] のイテレーター。
-#[derive(Clone)]
-pub(crate) struct Targets<'a> {
-    groups: ParamsIter<'a>,
-    /// 読んでいる途中の欄（種類と、残りの座標）。
-    current: Option<(CoordinateType, &'a [u32])>,
-}
-
-impl Iterator for Targets<'_> {
-    type Item = Target;
-
-    fn next(&mut self) -> Option<Target> {
-        loop {
-            if let Some((kind, coords)) = self.current {
-                match kind {
-                    CoordinateType::Points => {
-                        if let [row, column, rest @ ..] = coords {
-                            self.current = Some((kind, rest));
-                            return Some(Target::Point {
-                                row: *row,
-                                column: *column,
-                            });
-                        }
-                    }
-                    CoordinateType::Rectangles => {
-                        if let [top, left, bottom, right, rest @ ..] = coords {
-                            self.current = Some((kind, rest));
-                            return Some(Target::Rectangle {
-                                top: *top,
-                                left: *left,
-                                bottom: *bottom,
-                                right: *right,
-                            });
-                        }
-                    }
-                    CoordinateType::MainCursor => {}
-                }
-                self.current = None;
-            }
-            let group = self.groups.next()?;
-            let coords = &group[1..];
-            match CoordinateType::try_from(group[0]) {
-                Ok(CoordinateType::MainCursor) => return Some(Target::MainCursor),
-                Ok(CoordinateType::Rectangles) if coords.is_empty() => return Some(Target::Screen),
-                Ok(kind @ (CoordinateType::Points | CoordinateType::Rectangles)) => {
-                    self.current = Some((kind, coords));
-                }
-                Err(_) => {}
-            }
-        }
-    }
-}
-
-/// 色の欄（`色の種類 : 値…`）を読む。ちょうどの形でなければ `None`。
-fn colour(spec: &[u32]) -> Option<ExtraCursorColor> {
-    let byte = |v: u32| u8::try_from(v).ok();
-    let (&space, values) = spec.split_first()?;
-    match (ColourSpace::try_from(space).ok()?, values) {
-        (ColourSpace::Unset, []) => Some(ExtraCursorColor::Unset),
-        (ColourSpace::Special, []) => Some(ExtraCursorColor::Special),
-        (ColourSpace::Rgb, &[r, g, b]) => Some(ExtraCursorColor::Rgb(byte(r)?, byte(g)?, byte(b)?)),
-        (ColourSpace::Indexed, &[i]) => Some(ExtraCursorColor::Indexed(byte(i)?)),
-        (
-            ColourSpace::Unset | ColourSpace::Special | ColourSpace::Rgb | ColourSpace::Indexed,
-            _,
-        ) => None,
+    pub(crate) fn targets(self) -> impl Iterator<Item = Target> + 'a {
+        let places = matches!(self.function, Function::Place(_));
+        // 最初の欄は形
+        let fields = self.params.iter().skip(1).filter(move |_| places);
+        fields
+            .filter_map(|field| {
+                let (&kind, coordinates) = field.split_first()?;
+                let kind = CoordinateType::try_from(kind).ok()?;
+                Some(multi_cursor::targets(kind, coordinates))
+            })
+            .flatten()
     }
 }
 
@@ -208,7 +112,7 @@ pub(crate) fn from_csi<'a>(
     let set_colour = |target| {
         Some(Function::SetColour {
             target,
-            colour: params.get(1).and_then(colour)?,
+            colour: params.get(1).and_then(Colour::from_field)?.into(),
         })
     };
     let function = match Capability::try_from(first[0]).ok()? {
@@ -243,6 +147,17 @@ impl From<ExtraCursorColor> for Colour {
             ExtraCursorColor::Special => Colour::Special,
             ExtraCursorColor::Rgb(r, g, b) => Colour::Rgb(r, g, b),
             ExtraCursorColor::Indexed(i) => Colour::Indexed(i),
+        }
+    }
+}
+
+impl From<Colour> for ExtraCursorColor {
+    fn from(colour: Colour) -> ExtraCursorColor {
+        match colour {
+            Colour::Unset => ExtraCursorColor::Unset,
+            Colour::Special => ExtraCursorColor::Special,
+            Colour::Rgb(r, g, b) => ExtraCursorColor::Rgb(r, g, b),
+            Colour::Indexed(i) => ExtraCursorColor::Indexed(i),
         }
     }
 }
