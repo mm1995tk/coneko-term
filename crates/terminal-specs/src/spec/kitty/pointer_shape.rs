@@ -25,6 +25,18 @@ byte_enum! {
     }
 }
 
+impl Operation {
+    /// OSC 22 の Pt を受け取り、操作と、その後ろの名前の並びを返す。操作の字が省かれていれば、操作は [`Self::Set`]、
+    /// 名前の並びは全体になる。
+    pub fn split(text: &str) -> (Self, &str) {
+        let operation = text.bytes().next().and_then(|b| Self::try_from(b).ok());
+        match operation {
+            Some(operation) => (operation, &text[1..]),
+            None => (Self::Set, text),
+        }
+    }
+}
+
 name_enum! {
     /// 形の名前（CSS の `cursor` の値）。
     pub enum Shape {
@@ -105,6 +117,26 @@ name_enum! {
     "名前"
 }
 
+/// 問い合わせの名前 1 つ。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryItem {
+    /// `__current__`・`__default__`・`__grabbed__`。形の名前を答える。
+    Name(QueryName),
+
+    /// 形の名前。[`Shape`] に無い名前なら `None`。対応するか（[`Support`]）を答える。
+    Shape(Option<Shape>),
+}
+
+impl QueryItem {
+    /// 問い合わせに書かれた名前 1 つを読む。
+    pub fn parse(name: &str) -> Self {
+        match QueryName::try_from(name.as_bytes()) {
+            Ok(name) => Self::Name(name),
+            Err(name) => Self::Shape(Shape::try_from(name).ok()),
+        }
+    }
+}
+
 byte_enum! {
     /// 問い合わせへの返答で、形の名前に対応するか。
     pub enum Support {
@@ -176,6 +208,34 @@ mod tests {
             &["current", "__Current__", "__active__"],
             |b| QueryName::try_from(b).map(QueryName::name),
         );
+    }
+
+    #[test]
+    fn omitted_operation_is_set() {
+        for (text, expected) in [
+            ("=wait", (Operation::Set, "wait")),
+            (">wait,text", (Operation::Push, "wait,text")),
+            ("<", (Operation::Pop, "")),
+            ("?__current__", (Operation::Query, "__current__")),
+            ("wait", (Operation::Set, "wait")),
+            ("", (Operation::Set, "")),
+            ("形", (Operation::Set, "形")),
+        ] {
+            assert_eq!(Operation::split(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn query_names_and_shapes() {
+        for (name, expected) in [
+            ("__current__", QueryItem::Name(QueryName::Current)),
+            ("text", QueryItem::Shape(Some(Shape::Text))),
+            ("default", QueryItem::Shape(Some(Shape::Default))),
+            ("no-such-name", QueryItem::Shape(None)),
+            ("", QueryItem::Shape(None)),
+        ] {
+            assert_eq!(QueryItem::parse(name), expected, "{name}");
+        }
     }
 
     #[test]

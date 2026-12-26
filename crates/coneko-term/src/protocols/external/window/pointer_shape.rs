@@ -13,7 +13,7 @@ use crate::terminal::pointer_shapes::PointerShapeStack;
 use crate::vt::osc;
 use crate::vt::osc::Terminator;
 /// 形の名前・問い合わせの名前・対応の有無（[`Names`]・[`QueryItem`]・[`Answer`]）。
-use terminal_specs::spec::kitty::pointer_shape::{QueryName, Shape, Support};
+use terminal_specs::spec::kitty::pointer_shape::{QueryItem, QueryName, Shape, Support};
 
 /// ポインターの形の OSC の命令 1 つ。パーサーの領域を借りるだけで、確保しない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,14 +53,7 @@ impl<'a> Command<'a> {
     /// - 問い合わせ（`?`）で、名前が 1 つも無い（本文が `?` だけ）。
     pub fn request(self) -> Option<Request<'a>> {
         let text = std::str::from_utf8(osc::split(self.data).1?).ok()?;
-        let (op, rest) = match text
-            .as_bytes()
-            .first()
-            .and_then(|&b| Operation::try_from(b).ok())
-        {
-            Some(op) => (op, &text[1..]),
-            None => (Operation::Set, text),
-        };
+        let (op, rest) = Operation::split(text);
         Some(match op {
             Operation::Set => Request::Set(Names { rest }),
             Operation::Push => Request::Push(Names { rest }),
@@ -148,21 +141,8 @@ impl Iterator for QueryIter<'_> {
     type Item = QueryItem;
 
     fn next(&mut self) -> Option<QueryItem> {
-        let n = self.0.next()?.as_bytes();
-        Some(match QueryName::try_from(n) {
-            Ok(q) => QueryItem::Name(q),
-            Err(n) => QueryItem::Shape(Shape::try_from(n).ok()),
-        })
+        self.0.next().map(QueryItem::parse)
     }
-}
-
-/// 問い合わせの名前 1 つ。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QueryItem {
-    /// `__current__`・`__default__`・`__grabbed__`。形の名前を答える。
-    Name(QueryName),
-    /// 形の名前。知らない名前なら `None`。対応するかを答える。
-    Shape(Option<Shape>),
 }
 
 /// 問い合わせの名前 1 つへの答え。
