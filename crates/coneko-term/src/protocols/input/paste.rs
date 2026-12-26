@@ -1,6 +1,6 @@
 //! 貼り付け（ctlseqs の「Bracketed Paste Mode」、DECSET 2004）。貼り付ける文字列 1 つを、PTY へ送るバイト列にする。
 //!
-//! 値の定義は `terminal-specs` の `xterm::PasteMarker`・`xterm::TILDE_KEY_FINAL` を使う。
+//! 印で囲む形は `terminal-specs` の `xterm::write_bracketed_paste` が書く。ここでは中身を決める。
 //! 囲むかどうかは、モード（[`crate::Modes`] の `bracketed_paste`）を入出力の係が読んで渡す。状態は持たない。
 //!
 //! 改行（LF と CR LF）は CR にそろえる（xterm.js と同じ。単独の CR はそのまま）。囲むときは、中身にある囲みの印
@@ -9,10 +9,10 @@
 //!
 //! キー入力などのバイト列には、この変換をしない（[`crate::Terminal::queue_output`]）。
 
-use terminal_specs::spec::ecma48::{CsiKey, C0, C1};
-use terminal_specs::spec::xterm::{PasteMarker, TILDE_KEY_FINAL};
+use std::borrow::Cow;
 
-use crate::vt::sequence::write_csi;
+use terminal_specs::spec::xterm::write_bracketed_paste;
+use terminal_specs::WriteSequence;
 
 /// PTY へ送る貼り付け 1 つ。書き方を持つ値で、入出力の係が [`Paste::write`] で出口に書く。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,10 +21,13 @@ pub(crate) struct Paste<'a> {
     bracketed: bool,
 }
 
-impl Paste<'_> {
-    /// 出口（`out`）の末尾に書く。
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
-        write_paste(out, self.text, self.bracketed);
+impl WriteSequence for Paste<'_> {
+    fn write(&self, out: &mut impl Extend<u8>) {
+        if self.bracketed {
+            write_bracketed_paste(out, |out| write_text(out, &without_markers(self.text)));
+        } else {
+            write_text(out, self.text);
+        }
     }
 }
 
@@ -37,84 +40,43 @@ pub(crate) fn apply(bracketed: bool, text: &str) -> Option<Paste<'_>> {
     Some(Paste { text, bracketed })
 }
 
-/// 印 `CSI n ~` の、CSI の後ろ（n の 3 桁と終端）。
-const fn marker_tail(marker: PasteMarker) -> [u8; 4] {
-    let n = marker as u32;
-    [
-        b'0' + (n / 100) as u8,
-        b'0' + (n / 10 % 10) as u8,
-        b'0' + (n % 10) as u8,
-        TILDE_KEY_FINAL,
-    ]
-}
-
-const START_TAIL: [u8; 4] = marker_tail(PasteMarker::Start);
-const END_TAIL: [u8; 4] = marker_tail(PasteMarker::End);
-/// 7 ビットの CSI（`ESC [`）。
-const CSI_7BIT: [u8; 2] = [C0::Esc as u8, C1::Csi.esc_final()];
-/// 8 ビットの CSI（U+009B）の UTF-8。
-const CSI_8BIT_UTF8: [u8; 2] = [0xC2, C1::Csi as u8];
-
-/// 貼り付ける `text` を `out` の末尾に書く。
-///
-/// 改行（LF と CR LF）は CR にそろえる（xterm.js と同じ。単独の CR はそのまま）。`bracketed` なら
-/// `ESC [ 200 ~` と `ESC [ 201 ~` で囲み、中身からは囲みの印を除く。印を除いたことで新しくできた印も
-/// 除く。前から順に写し、`~` を写すたびに末尾が印になっていれば取り除くので、1 回の走査で終わる。
-/// `bracketed` でなければ印は残す。
-fn write_paste(out: &mut Vec<u8>, text: &str, bracketed: bool) {
-    out.reserve(text.len() + if bracketed { 12 } else { 0 });
-    if bracketed {
-        write_marker(out, PasteMarker::Start);
-    }
-    // 中身の始まり。印を探すのはここから後ろだけ。
-    let body = out.len();
-    // 変える字（LF と、囲むときは印の終端）の間は、まとめて写す。
-    let mut rest = text.as_bytes();
-    while let Some(i) = rest
-        .iter()
-        .position(|&b| b == b'\n' || (bracketed && b == TILDE_KEY_FINAL))
-    {
-        out.extend_from_slice(&rest[..i]);
-        if rest[i] == b'\n' {
-            // CR LF の LF は捨てる。区切りの直前の字は LF か `~` なので、CR は同じ区切りの中にしか無い。
-            if i == 0 || rest[i - 1] != b'\r' {
-                out.push(b'\r');
+/// `text` を、改行（LF と CR LF）を CR にそろえて書く。単独の CR はそのまま書く。
+fn write_text(out: &mut impl Extend<u8>, text: &str) {
+    for line in text.split_inclusive('\n') {
+        match line.strip_suffix('\n') {
+            Some(line) => {
+                out.extend(line.strip_suffix('\r').unwrap_or(line).bytes());
+                out.extend(*b"\r");
             }
-        } else {
-            out.push(TILDE_KEY_FINAL);
-            remove_trailing_marker(out, body);
+            None => out.extend(line.bytes()),
         }
-        rest = &rest[i + 1..];
-    }
-    out.extend_from_slice(rest);
-    if bracketed {
-        write_marker(out, PasteMarker::End);
     }
 }
 
-/// 囲みの印 `ESC [ n ~` を書く。
-fn write_marker(out: &mut Vec<u8>, marker: PasteMarker) {
-    write_csi(
-        out,
-        CsiKey::new(None, None, TILDE_KEY_FINAL),
-        [u64::from(u32::from(marker))],
-    );
+/// `text` から囲みの印を除く。印を除いたことで新しくできた印も除く。印が無ければ `text` をそのまま返す。
+fn without_markers(text: &str) -> Cow<'_, str> {
+    // 印は `~` で終わり、途中に `~` は無いので、`~` ごとに末尾だけを見れば足りる
+    let pieces = || text.split_inclusive('~');
+    if !pieces().any(|piece| strip_trailing_marker(piece).is_some()) {
+        return Cow::Borrowed(text);
+    }
+    let mut kept = String::with_capacity(text.len());
+    for piece in pieces() {
+        kept.push_str(piece);
+        if let Some(len) = strip_trailing_marker(&kept).map(str::len) {
+            kept.truncate(len);
+        }
+    }
+    Cow::Owned(kept)
 }
 
-/// `out[body..]` の末尾が囲みの印なら、それを取り除く。
-fn remove_trailing_marker(out: &mut Vec<u8>, body: usize) {
-    let content = &out[body..];
-    let Some(head) = content.len().checked_sub(START_TAIL.len() + 2) else {
-        return;
-    };
-    let tail = &content[head + 2..];
-    if tail != START_TAIL && tail != END_TAIL {
-        return;
-    }
-    let csi = &content[head..head + 2];
-    if csi == CSI_8BIT_UTF8 || csi == CSI_7BIT {
-        out.truncate(body + head);
-    }
+/// `text` の末尾が囲みの印なら、印の前までを返す。CSI は 7 ビット（`ESC [`）と 8 ビット（U+009B）の両方を見る。
+fn strip_trailing_marker(text: &str) -> Option<&str> {
+    let head = text
+        .strip_suffix("200~")
+        .or_else(|| text.strip_suffix("201~"))?;
+    head.strip_suffix("\x1b[")
+        .or_else(|| head.strip_suffix('\u{9b}'))
 }
 
 #[cfg(test)]
@@ -123,7 +85,7 @@ mod tests {
 
     fn paste(text: &str, bracketed: bool) -> String {
         let mut out = Vec::new();
-        write_paste(&mut out, text, bracketed);
+        Paste { text, bracketed }.write(&mut out);
         String::from_utf8(out).unwrap()
     }
 
@@ -175,6 +137,11 @@ mod tests {
         assert_eq!(paste("a\x1b[20\x1b[201~1~b", true), "\x1b[200~ab\x1b[201~");
         assert_eq!(paste("\x1b\x1b[200~[201~", true), "\x1b[200~\x1b[201~");
         assert_eq!(paste("\u{9b}2\u{9b}200~01~", true), "\x1b[200~\x1b[201~");
+    }
+
+    #[test]
+    fn newline_joined_by_removal_becomes_one_cr() {
+        assert_eq!(paste("a\r\x1b[201~\nb", true), "\x1b[200~a\rb\x1b[201~");
     }
 
     #[test]

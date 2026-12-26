@@ -6,7 +6,7 @@
 //! OSC の終わりには、ECMA-48 の ST（[`crate::spec::ecma48::C1::St`]）のほか、xterm の慣習で BEL
 //! （[`crate::spec::ecma48::C0::Bel`]）も使う。
 
-use crate::spec::ecma48::{Colour, CsiKey, C0, C1};
+use crate::spec::ecma48::{write_csi, Colour, CsiKey, C0, C1};
 use crate::spec::t416::{ColourSpecification, SpecifiedColour};
 
 /// xterm の制御シーケンス。
@@ -649,6 +649,20 @@ number_enum! {
         /// 201。貼り付けの終わり。
         End = 201,
     }
+}
+
+/// bracketed paste の貼り付けを書く。`content` が書いた中身を、`CSI 200 ~` と `CSI 201 ~` で囲む。
+///
+/// 中身に含まれる印の扱いは仕様に無いので、`content` が決める。
+pub fn write_bracketed_paste<O: Extend<u8>>(out: &mut O, content: impl FnOnce(&mut O)) {
+    let write_marker = |out: &mut O, marker: PasteMarker| {
+        let key = CsiKey::new(None, None, TILDE_KEY_FINAL);
+        write_csi(out, key, [u32::from(marker).into()]);
+    };
+
+    write_marker(out, PasteMarker::Start);
+    content(out);
+    write_marker(out, PasteMarker::End);
 }
 
 /// Shift+Tab の終端（`CSI Z`）。
