@@ -1,9 +1,9 @@
-//! 画面の復元（[`crate::Terminal::serialize`]）に使う、画像（[`write_image`]）と配置（[`write_placement`]）の
-//! 書き出し。どちらも返事を抑え（`q=2`）、配置ではカーソルを動かさない（`C=1`）。
+//! 画面の復元（[`crate::Terminal::serialize`]）に使う、画像（[`write_image`]）と配置（[`write_placement`]）、配置の削除
+//! （[`write_delete_placement`]）の書き出し。どれも返事を抑え（`q=2`）、配置ではカーソルを動かさない（`C=1`）。
 
 use terminal_specs::spec::kitty::graphics::{
-    write_command, Action, Compression, ControlValue, CursorMovement, DisplayKey, Format,
-    GeneralKey, ImageKey, More, PlacementKind, Quiet, TransmissionKey,
+    write_command, Action, Compression, ControlValue, CursorMovement, DeleteKey, DeleteTarget,
+    DisplayKey, Format, GeneralKey, ImageKey, More, PlacementKind, Quiet, TransmissionKey,
 };
 
 /// 画像のデータを送るときの、1 つの APC に入れるデータの大きさ（base64 にすると 4096 字。kitty の推奨と同じ）。
@@ -138,6 +138,18 @@ pub(crate) fn write_placement(out: &mut Vec<u8>, p: &Placement) {
         Some(number(GeneralKey::Quiet, u32::from(Quiet::ReportNothing))),
     ];
     write_command(out, control.into_iter().flatten(), b"");
+}
+
+/// 画像 `image_id` の、番号 `placement_id`（0 でないこと）の配置を消す（`a=d`）。画像のデータは残す。
+pub(crate) fn write_delete_placement(out: &mut Vec<u8>, image_id: u32, placement_id: u32) {
+    let control = [
+        letter(GeneralKey::Action, Action::Delete),
+        letter(DeleteKey::Target, DeleteTarget::Image),
+        number(ImageKey::ImageId, image_id),
+        number(ImageKey::PlacementId, placement_id),
+        number(GeneralKey::Quiet, u32::from(Quiet::ReportNothing)),
+    ];
+    write_command(out, control, b"");
 }
 
 fn letter(key: impl Into<u8>, value: impl Into<u8>) -> (u8, ControlValue) {
