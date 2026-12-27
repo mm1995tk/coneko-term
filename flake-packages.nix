@@ -21,14 +21,23 @@ let
     inherit version;
     src = rustSrc;
     cargoLock.lockFile = ./Cargo.lock;
-    nativeBuildInputs = [ pkgs.wasm-bindgen-cli ];
+    nativeBuildInputs = [
+      pkgs.wasm-bindgen-cli
+      pkgs.binaryen
+    ];
     doCheck = false;
     buildPhase = ''
       runHook preBuild
-      # WASM のサイズを抑える。配布用ではデバッグ用の関数名も取り除く。
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo build --frozen --release --target wasm32-unknown-unknown -p coneko-term-wasm
+      # scripts/build-wasm.sh と同じ設定で作る。配布用ではデバッグ用の関数名も取り除き、wasm-opt で縮める。
+      CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-Cllvm-args=-inline-threshold=150" \
+        cargo build --frozen --profile wasm --target wasm32-unknown-unknown -p coneko-term-wasm
       wasm-bindgen --target web --remove-name-section --out-dir out \
-        target/wasm32-unknown-unknown/release/coneko_term_wasm.wasm
+        target/wasm32-unknown-unknown/wasm/coneko_term_wasm.wasm
+      # rustc が wasm32 で既定で使う機能だけを許す
+      wasm-opt -O3 \
+        --enable-bulk-memory --enable-multivalue --enable-mutable-globals \
+        --enable-nontrapping-float-to-int --enable-reference-types --enable-sign-ext \
+        out/coneko_term_wasm_bg.wasm -o out/coneko_term_wasm_bg.wasm
       runHook postBuild
     '';
     installPhase = ''

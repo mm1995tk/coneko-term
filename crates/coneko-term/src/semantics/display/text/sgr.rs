@@ -124,10 +124,11 @@ impl<'a> IntoIterator for Attributes<'a> {
     type IntoIter = AttributeIter<'a>;
 
     fn into_iter(self) -> AttributeIter<'a> {
+        let rest = self.params.iter_from(self.skip);
         AttributeIter {
-            rest: self.params.iter_from(self.skip),
+            reset: rest.clone().next().is_none(),
+            rest,
             rule: self.rule,
-            reset: self.param_count() == 0,
         }
     }
 }

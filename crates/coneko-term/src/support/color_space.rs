@@ -5,19 +5,23 @@ const ACHROMATIC: f64 = 0.00001;
 
 /// OKLCH の色を、1 つの値が 8 ビットの RGB にする。`lightness` は 0〜1、`hue` は度。RGB で表せない色は、いちばん近い端の値に切り詰める。
 pub(crate) fn oklch_to_rgb(lightness: f64, chroma: f64, hue: f64) -> [u8; 3] {
-    let lightness = unit(lightness);
     let chroma = chroma.max(0.0);
-    if !chroma.is_finite() || !hue.is_finite() || lightness <= 0.0 {
+    let (sin, cos) = (hue % 360.0).to_radians().sin_cos();
+    oklab_to_rgb(lightness, chroma * cos, chroma * sin)
+}
+
+/// OKLab の色を RGB にする。`lightness` は 0〜1。
+fn oklab_to_rgb(lightness: f64, a: f64, b: f64) -> [u8; 3] {
+    let lightness = unit(lightness);
+    if !a.is_finite() || !b.is_finite() || lightness <= 0.0 {
         return [0; 3];
     }
     if lightness >= 1.0 {
         return [255; 3];
     }
-    if chroma < ACHROMATIC {
+    if a * a + b * b < ACHROMATIC * ACHROMATIC {
         return [lightness.powi(3); 3].map(encode);
     }
-    let (sin, cos) = (hue % 360.0).to_radians().sin_cos();
-    let (a, b) = (chroma * cos, chroma * sin);
     let l = (lightness + 0.3963377774 * a + 0.2158037573 * b).powi(3);
     let m = (lightness - 0.1055613458 * a - 0.0638541728 * b).powi(3);
     let s = (lightness - 0.0894841775 * a - 1.2914855480 * b).powi(3);
@@ -57,7 +61,7 @@ pub(crate) fn lab_to_rgb(lightness: f64, a: f64, b: f64) -> [u8; 3] {
     let lightness = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
     let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
     let b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
-    oklch_to_rgb(lightness, a.hypot(b), b.atan2(a).to_degrees())
+    oklab_to_rgb(lightness, a, b)
 }
 
 /// 0〜1 に切り詰める。NaN は、kitty と同じく 1 にする（`clamp` は NaN のまま返す）。

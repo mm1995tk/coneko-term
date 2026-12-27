@@ -171,6 +171,7 @@ impl Keys<'_, DeleteKey> {
 }
 
 /// キー `key` の最後の値。`key=value` の形でない欄は飛ばす。
+#[inline]
 pub(super) fn last(control: &[u8], key: u8) -> Option<&[u8]> {
     control_items(control)
         .rev()
@@ -179,6 +180,7 @@ pub(super) fn last(control: &[u8], key: u8) -> Option<&[u8]> {
 }
 
 /// キー `key` の数。無いか読めなければ 0（返事の宛先を決めるために、ゆるく読む）。
+#[inline]
 pub(super) fn lenient(control: &[u8], key: u8) -> u32 {
     last(control, key).and_then(number).unwrap_or(0)
 }

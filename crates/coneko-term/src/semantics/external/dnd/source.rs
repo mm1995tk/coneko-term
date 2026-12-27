@@ -11,7 +11,7 @@
 //! プログラムからのパケットは、返事とイベントを [`Output`] で返す。GUI からの答えは、PTY へ出すパケット
 //! （[`Outgoing`]）を返す（何もしないときは `None`）。イベントは出さない。どちらも、出口には書かない。
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use terminal_specs::spec::kitty::dnd::{
     DropOperation, FinishOutcome, OfferNotice, MIN_PRESENT_CAPACITY,
@@ -208,9 +208,9 @@ struct ActiveDrag {
     mimes: usize,
     images: usize,
     /// 溜めている途中の `t=e` のデータ（MIME の番号ごと）。
-    data: BTreeMap<u32, Vec<u8>>,
+    data: HashMap<u32, Vec<u8>>,
     /// 溜めている途中の `t=k` の項目（`x`・`y`・`Y` ごと）。[`MAX_PENDING_ENTRIES`] 個まで。
-    entries: BTreeMap<(u32, u32, i64), (DragEntryForm, Vec<u8>)>,
+    entries: HashMap<(u32, u32, i64), (DragEntryForm, Vec<u8>)>,
     /// 溜めているバイト数の合計。
     buffered: usize,
 }

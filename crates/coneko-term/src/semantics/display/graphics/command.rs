@@ -16,7 +16,6 @@
 //! 命令 1 つの実行の入口は [`apply`]。画像の表と画面を書き、出力（PTY への返事と、残った行送り）を
 //! 返す。出力を出口に書くのは呼ぶ側（ターミナル）。
 
-use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
 use super::animation::{self, FrameKeys};
@@ -407,11 +406,11 @@ fn answer_feature_query(command: Command<'_>, action: Option<Action>, out: &mut 
             let quiet = Quiet::try_from(target.quiet).unwrap_or(Quiet::ReportNothing);
             if !quiet.suppresses(&Ok::<(), ()>(())) {
                 // 同じキーは最後のものを使う
-                let mut seen = BTreeSet::new();
+                let mut seen = [false; 256];
                 let items = control_items(command.control)
                     .rev()
                     .flatten()
-                    .filter(|&(key, _)| seen.insert(key));
+                    .filter(|&(key, _)| !std::mem::replace(&mut seen[usize::from(key)], true));
                 write_feature_reply(out, id, action, items, |key, value| {
                     supported_value(action?, key, value)
                 });

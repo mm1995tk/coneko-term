@@ -131,6 +131,7 @@ impl Params {
         self.sub.clear();
     }
 
+    #[inline]
     fn push(&mut self, value: u32, is_sub: bool) {
         if self.values.len() < MAX_PARAMS {
             self.values.push(value);
@@ -159,6 +160,7 @@ pub struct ParamsIter<'a> {
 impl<'a> Iterator for ParamsIter<'a> {
     type Item = &'a [u32];
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if self.pos >= self.values.len() {
             return None;
@@ -415,6 +417,7 @@ impl Parser {
         self.pending_sub = b == SUB_SEPARATOR;
     }
 
+    #[inline]
     fn param_finish(&mut self) {
         if self.param_started {
             self.params.push(self.cur, self.pending_sub);
