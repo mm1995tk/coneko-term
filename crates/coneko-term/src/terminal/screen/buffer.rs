@@ -306,10 +306,12 @@ impl Buffer {
         self.lines.len() - self.rows + y
     }
 
+    #[inline]
     pub fn line(&self, y: usize) -> &Line {
         &self.lines[self.idx(y)]
     }
 
+    #[inline]
     pub fn line_mut(&mut self, y: usize) -> &mut Line {
         let i = self.idx(y);
         let line = &mut self.lines[i];

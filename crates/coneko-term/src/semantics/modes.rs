@@ -451,7 +451,7 @@ fn modes_to_restore(
         Selection::All => saved.numbers().collect(),
         Selection::Listed(modes) => modes.into_iter().map(Mode::number).collect(),
     };
-    let mut wanted: Vec<(PrivateMode, bool)> = list
+    let (mut wanted, set): (Vec<_>, Vec<_>) = list
         .into_iter()
         .filter_map(|n| saved.get(n).map(|on| (PrivateMode::from_number(n), on)))
         .filter(|&(m, on)| {
@@ -462,9 +462,8 @@ fn modes_to_restore(
                     ModeStatus::Reset
                 }
         })
-        .collect();
-    // 並べ替えは安定なので、下ろすもの・立てるものの中の順は変わらない
-    wanted.sort_by_key(|&(_, on)| on);
+        .partition(|&(_, on)| !on);
+    wanted.extend(set);
     wanted
 }
 

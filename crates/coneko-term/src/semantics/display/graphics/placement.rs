@@ -667,11 +667,9 @@ fn relatives_to_delete(
 }
 
 /// 画像 `ids` のうち、配置（仮の配置も数える）の無いものを捨てる。
-fn free_unplaced(images: &mut Images, screen: &mut Screen, mut ids: Vec<u32>) {
+fn free_unplaced(images: &mut Images, screen: &mut Screen, ids: Vec<u32>) {
     images.charge_freed(ids.len());
-    ids.sort_unstable();
-    ids.dedup();
-    for id in ids {
+    for id in ids.into_iter().collect::<HashSet<u32>>() {
         if !screen.image_is_placed(id) && !images.has_virtual_of(id) {
             images.remove(id);
         }

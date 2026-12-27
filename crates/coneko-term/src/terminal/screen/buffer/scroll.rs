@@ -34,6 +34,7 @@ impl Buffer {
     }
 
     /// `lines` の `lo..=hi` の順を逆にする。
+    #[inline]
     fn reverse(&mut self, mut lo: usize, mut hi: usize) {
         while lo < hi {
             self.lines.swap(lo, hi);

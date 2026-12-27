@@ -121,6 +121,7 @@ impl Outbox {
     }
 
     /// 溜まっているイベントのうち、古いほうの `n` 個より後ろ。
+    #[inline]
     pub(super) fn events_after(&self, n: usize) -> &[Event] {
         &self.events[n..]
     }

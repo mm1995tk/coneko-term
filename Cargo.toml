@@ -17,6 +17,13 @@ repository = "https://github.com/mm1995tk/coneko-term"
 [workspace.lints.rust]
 missing_docs = "warn"
 
+# 配る WASM のビルド（scripts/build-wasm.sh と flake-packages.nix）。速さを変えずにサイズを抑える。`s`・`z` は、もっと縮むが
+# 書き込みと行の読み出しが遅くなる
+[profile.wasm]
+inherits = "release"
+opt-level = 2
+codegen-units = 1
+
 # ワークスペースの crate どうしの依存は、ここにまとめて書く（各 crate は `<名前>.workspace = true` で参照する）。
 # 公開する crate は path の依存にも版の指定が要る。全部の crate を同じ版で出すので、[workspace.package] の版に完全一致で固定する。
 # 版は scripts/set-version.sh が [workspace.package] の version と一緒に書き換える（path = を持つ行だけ）。

@@ -47,6 +47,7 @@ pub(crate) enum ColorWord {
 }
 
 impl ColorWord {
+    #[inline]
     pub(crate) fn encode(self) -> u32 {
         let (kind, value) = match self {
             ColorWord::Default => (WasmColorKind::Default, 0),
