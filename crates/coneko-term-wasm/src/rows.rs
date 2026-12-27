@@ -110,7 +110,6 @@ impl WasmTerminal {
     /// 変わった行（見えている画面の行番号）を返し、「変わった」の印を消す。
     pub fn take_dirty_rows(&mut self) -> Vec<u32> {
         self.term
-            .screen_mut()
             .take_dirty_rows()
             .into_iter()
             .map(|y| y as u32)

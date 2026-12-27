@@ -221,7 +221,7 @@ fn reset_returns_to_stream() {
 #[test]
 fn rows_are_marked_dirty() {
     let mut t = term(3, 3);
-    t.screen_mut().take_dirty_rows();
+    t.take_dirty_rows();
     w(&mut t, "\x1b[2;1;2;3;41$r");
     assert_eq!(t.screen().dirty_rows(), vec![1]);
 }

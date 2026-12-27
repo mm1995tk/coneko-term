@@ -34,6 +34,7 @@
 //! | PTY へ送るバイト列を取り出す | [`Terminal::take_output`] |
 //! | プログラムからの頼みを受け取り、答える | [`Terminal::take_events`]、[`Event`]。扱わないものは [`Terminal::decline`] |
 //! | モードと色を読む | [`Terminal::modes`]、[`Terminal::colors`]、[`Terminal::take_color_changes`] |
+//! | 描き直す行を知る、カーソルの点滅の既定を決める | [`Terminal::take_dirty_rows`]、[`Terminal::set_default_cursor_blinking`] |
 //! | 選択の範囲を持つ・文字を取り出す | [`screen::selection`] |
 //! | 画面の URL を探す | [`screen::urls`] |
 //! | 画像を描く | [`Terminal::placements`]、[`Terminal::image`]（[`graphics`]） |

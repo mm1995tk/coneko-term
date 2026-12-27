@@ -76,6 +76,8 @@ pub(super) enum Input<'a> {
     UnregisterOsc(u32),
     /// 色の既定になるテーマ（`set_theme`）。
     Theme(Theme),
+    /// カーソルが点滅するかの既定（`set_default_cursor_blinking`）。
+    CursorBlinking(bool),
     /// プロセスが終わった（`program_status_drop_running`）。
     ProgramExited,
     /// キーを押した（`program_status_key_pressed`）。

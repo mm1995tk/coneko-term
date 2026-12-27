@@ -307,7 +307,7 @@ fn decscusr() {
 fn cursor_returns_to_the_blinking_chosen_by_the_host() {
     for blinking in [true, false] {
         let mut t = term(2, 5);
-        t.screen_mut().set_default_cursor_blinking(blinking);
+        t.set_default_cursor_blinking(blinking);
         assert_eq!(t.screen().cursor().blinking, blinking);
         let style = |t: &Terminal| (t.screen().cursor().shape, t.screen().cursor().blinking);
         let other = if blinking { "\x1b[6 q" } else { "\x1b[5 q" };
@@ -318,7 +318,7 @@ fn cursor_returns_to_the_blinking_chosen_by_the_host() {
             assert_eq!(style(&t), (CursorShape::Block, blinking), "{back:?}");
         }
         let mut restored = term(2, 5);
-        restored.screen_mut().set_default_cursor_blinking(!blinking);
+        restored.set_default_cursor_blinking(!blinking);
         restored.write(&t.serialize(0));
         assert_eq!(style(&restored), style(&t));
         w(&mut t, other);
