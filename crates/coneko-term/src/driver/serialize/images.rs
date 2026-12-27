@@ -1,11 +1,11 @@
 //! 画像の選び方と置き方: 書き出す画像を、容量の上限の中で選び、画像のデータと行に付いた配置を書く。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{Out, Target};
 use crate::semantics::display::graphics::{restore, virtual_name};
 use crate::semantics::display::graphics::{Image, ImageFormat};
-use crate::terminal::images::{Images, VirtualPlacement};
+use crate::terminal::images::{Images, VirtualPlacement, MAX_VIRTUALS};
 use crate::terminal::screen::{
     AutoSide, Buffer, Line, PerScreen, Placement, PlacementName, Screen,
 };
@@ -75,18 +75,88 @@ pub(super) fn select(
     chosen
 }
 
-/// 番号の無い配置のうち、ほかの配置の親になっているものに付ける番号。書き戻すときに親を名指しするために、使われていない
-/// 番号を大きい方から付ける。
-pub(super) fn parent_numbers(screen: &Screen, graphics: &Images) -> HashMap<PlacementName, u32> {
+/// 配置を書き戻したときに、置いた順番と親を元と同じにするための決め事。
+#[derive(Default)]
+pub(super) struct Plan {
+    /// 置いた順番を先に取っておく配置。古い順。
+    reserved: Vec<PlacementName>,
+    /// 番号の無い配置のうち、名指しするものに付ける番号。
+    numbers: HashMap<PlacementName, u32>,
+}
+
+/// 画像 `images` の配置の書き方を決める。
+///
+/// 配置は行と一緒に上から書くので、下の配置のほうが古ければ、書き戻すと置いた順番が入れ替わる。そういう画像の配置は、
+/// 順番を先に取っておく。
+pub(super) fn plan(
+    screen: &Screen,
+    graphics: &Images,
+    max_scrollback: usize,
+    images: &HashSet<u32>,
+) -> Plan {
+    let written = write_order(screen, graphics, max_scrollback, images);
+    let mut last = HashMap::new();
+    let swapped: HashSet<u32> = written
+        .iter()
+        .filter(|(order, name)| {
+            let before = last.insert(name.image_id, *order);
+            before.is_some_and(|before| before > *order)
+        })
+        .map(|(_, name)| name.image_id)
+        .collect();
+    let by_age: BTreeSet<(u64, PlacementName)> = written
+        .into_iter()
+        .filter(|(_, name)| swapped.contains(&name.image_id))
+        .collect();
+    // 仮の配置として取っておくので、本物の仮の配置を押し出さない数までにする
+    let room = MAX_VIRTUALS.saturating_sub(graphics.virtuals().len());
+    let reserved: Vec<PlacementName> = by_age.into_iter().map(|(_, n)| n).take(room).collect();
+    let numbers = numbers(screen, graphics, &reserved);
+    Plan { reserved, numbers }
+}
+
+/// 画像 `images` の配置の、置いた順番と名前。書き出す順。
+fn write_order(
+    screen: &Screen,
+    graphics: &Images,
+    max_scrollback: usize,
+    images: &HashSet<u32>,
+) -> Vec<(u64, PlacementName)> {
+    let PerScreen { main, alt } = screen.buffers();
+    let virtuals = graphics.virtuals().iter();
+    let alt = screen.is_alt_screen().then_some((alt, 0));
+    let placed = [(main, max_scrollback)]
+        .into_iter()
+        .chain(alt)
+        .flat_map(|(b, max)| {
+            let lines = b.all_lines().skip(b.scrollback_len().saturating_sub(max));
+            let relatives = b.relatives_parents_first().into_iter();
+            lines
+                .flat_map(|l| &l.placements)
+                .chain(relatives.map(|r| &r.placement))
+        });
+    virtuals
+        .map(|v| (v.order, virtual_name(v)))
+        .chain(placed.map(|p| (p.order, p.name())))
+        .filter(|(_, name)| images.contains(&name.image_id))
+        .collect()
+}
+
+/// 番号の無い配置のうち、`reserved` にあるものと、ほかの配置の親になっているものに付ける番号。使われていない番号を、
+/// 名前の順に、大きい方から付ける。
+fn numbers(
+    screen: &Screen,
+    graphics: &Images,
+    reserved: &[PlacementName],
+) -> HashMap<PlacementName, u32> {
     let buffers = screen.buffers();
     let buffers = [&buffers.main, &buffers.alt];
-    let parents: HashSet<PlacementName> = buffers
-        .iter()
-        .flat_map(|b| &b.relatives)
-        .map(|r| r.parent)
-        .filter(|parent| parent.placement_id == 0)
+    let parents = buffers.iter().flat_map(|b| &b.relatives).map(|r| r.parent);
+    let unnumbered: BTreeSet<PlacementName> = parents
+        .chain(reserved.iter().copied())
+        .filter(|name| name.placement_id == 0)
         .collect();
-    if parents.is_empty() {
+    if unnumbered.is_empty() {
         return HashMap::new();
     }
     let used: HashSet<u32> = buffers
@@ -99,14 +169,42 @@ pub(super) fn parent_numbers(screen: &Screen, graphics: &Images) -> HashMap<Plac
         .chain(graphics.virtuals().iter().map(|v| v.placement_id))
         .collect();
     let free = (1..=u32::MAX).rev().filter(|n| !used.contains(n));
-    parents.into_iter().zip(free).collect()
+    unnumbered.into_iter().zip(free).collect()
 }
 
 impl Out {
     /// 書き出す配置の番号。
     fn placement_id(&self, name: PlacementName) -> u32 {
-        let number = self.parent_numbers.get(&name);
+        let number = self.plan.numbers.get(&name);
         number.copied().unwrap_or(name.placement_id)
+    }
+
+    /// 置いた順番を取っておく配置を、古い順に、仮の配置として置く。同じ番号で置き直した配置は順番を引き継ぐので、本物を
+    /// どの順に置いても、置いた順番が元と同じになる。
+    pub(super) fn reserve_order(&mut self) {
+        for name in &self.plan.reserved {
+            let placement = restore::Placement {
+                image_id: name.image_id,
+                placement_id: self.placement_id(*name),
+                source: [0; 4],
+                offset: [0; 2],
+                cells: [1, 1],
+                z: 0,
+                virtual_placement: true,
+                parent: None,
+            };
+            restore::write_placement(&mut self.buf, &placement);
+        }
+    }
+
+    /// 順番を取っておいたのに置けなかった配置（カーソルが届かない行に付いたもの）を消す。
+    pub(super) fn drop_unplaced(&mut self) {
+        for name in &self.plan.reserved {
+            if !self.placed.contains(name) {
+                let placement_id = self.placement_id(*name);
+                restore::write_delete_placement(&mut self.buf, name.image_id, placement_id);
+            }
+        }
     }
 
     /// 画像のデータを送る（`a=t`。返事はさせない）。
@@ -135,10 +233,11 @@ impl Out {
         self.place_with_parent(p, None);
     }
 
-    /// 画面 `buf` の、ほかの配置を基準にした配置を置く。親になる配置を書いた後に呼ぶ。
+    /// 画面 `buf` の、ほかの配置を基準にした配置を置く。親になる配置を書いた後に呼ぶ。親を書いていない配置は、置けないので
+    /// 書かない。
     pub(super) fn place_relatives(&mut self, buf: &Buffer) {
         for r in buf.relatives_parents_first() {
-            if !self.images.contains(&r.placement.image_id) {
+            if !self.images.contains(&r.placement.image_id) || !self.placed.contains(&r.parent) {
                 continue;
             }
             let parent = restore::Parent {
@@ -160,6 +259,7 @@ impl Out {
             None => [p.cols, p.rows],
         };
         let placement_id = self.placement_id(p.name());
+        self.placed.insert(p.name());
         restore::write_placement(
             &mut self.buf,
             &restore::Placement {
@@ -178,6 +278,7 @@ impl Out {
     /// 仮の配置（`U=1`）を書く（`a=p`。返事はさせない）。セルの数は、いつも書く。
     pub(super) fn place_virtual(&mut self, v: &VirtualPlacement) {
         let placement_id = self.placement_id(virtual_name(v));
+        self.placed.insert(virtual_name(v));
         restore::write_placement(
             &mut self.buf,
             &restore::Placement {
@@ -237,16 +338,34 @@ mod tests {
     use super::super::tests::*;
     use crate::driver::*;
 
-    /// 両方の画面の配置（画面の別、行、配置）。置いた順番は、書き戻すと変わるので 0 にする。
+    /// 両方の画面の配置（画面の別、行、配置）。置いた順番は、書き戻すと変わるので、同じ画像の配置の中での何番目かにする。
     fn all_placements(t: &Terminal) -> Vec<(bool, i64, crate::terminal::screen::Placement)> {
         let buffers = t.screen().buffers();
+        let anchored = [&buffers.main, &buffers.alt]
+            .into_iter()
+            .flat_map(|b| b.all_lines())
+            .flat_map(|l| &l.placements);
+        let relatives = [&buffers.main, &buffers.alt]
+            .into_iter()
+            .flat_map(|b| &b.relatives)
+            .map(|r| &r.placement);
+        let virtuals = t.state.terminal.images.virtuals().iter();
+        let orders: Vec<(u32, u64)> = anchored
+            .chain(relatives)
+            .map(|p| (p.image_id, p.order))
+            .chain(virtuals.map(|v| (v.image_id, v.order)))
+            .collect();
+        let rank = |image: u32, order: u64| {
+            let older = orders.iter().filter(|&&(i, o)| i == image && o < order);
+            older.count() as u64
+        };
         let mut out = Vec::new();
         for (alt, buf) in [(false, &buffers.main), (true, &buffers.alt)] {
             let base = buf.scrollback_len() as i64;
             for (i, line) in buf.lines.iter().enumerate() {
                 for pl in &line.placements {
                     let pl = crate::terminal::screen::Placement {
-                        order: 0,
+                        order: rank(pl.image_id, pl.order),
                         ..pl.clone()
                     };
                     out.push((alt, i as i64 - base, pl));
@@ -392,6 +511,86 @@ mod tests {
         };
         assert_eq!(positions(&t), [(1, 0, 1), (3, 2, 1), (3, 4, 2)]);
         assert_eq!(positions(&replay(&t, 100)), positions(&t));
+    }
+
+    /// 置いた順が画面の上からの順と違っても、書き戻したあとに `Q` を書かずに親を指すと、元と同じ配置が選ばれる。
+    #[test]
+    fn a_later_relative_placement_picks_the_same_parent() {
+        let put = |row: u32, keys: &str| format!("\x1b[{row};3H\x1b_Ga=p,i=1{keys},C=1,q=2\x1b\\");
+        let lines = "\r\n".repeat(ROWS);
+        for (scene, output) in [
+            ("numbered", put(4, ",p=1") + &put(2, ",p=2")),
+            ("unnumbered", put(4, "") + &put(3, ",p=2") + &put(2, "")),
+            ("moved", put(2, ",p=1") + &put(3, ",p=2") + &put(5, ",p=1")),
+            ("virtual", put(4, ",p=1") + &put(1, ",p=2,U=1")),
+            (
+                "in the scrollback",
+                put(4, ",p=1") + &put(2, ",p=2") + "\x1b[6;1H" + &lines,
+            ),
+            (
+                "on the alternate screen",
+                "\x1b[?1049h".to_string() + &put(4, ",p=1") + &put(2, ",p=2"),
+            ),
+        ] {
+            let mut t = term();
+            rgb(&mut t, "a=t,i=1", 2, 2, 1);
+            rgb(&mut t, "a=t,i=2", 2, 2, 2);
+            w(&mut t, &output);
+            let mut b = replay(&t, 100);
+            for x in [&mut t, &mut b] {
+                rgb(x, "a=t,i=2", 2, 2, 2);
+                w(x, "\x1b_Ga=p,i=2,p=1,P=1,H=2,q=2\x1b\\");
+            }
+            let positions = |t: &Terminal| -> Vec<_> {
+                let placed = t.placements();
+                let position =
+                    |p: &crate::graphics::PlacedImage| (p.placement.image_id, p.row, p.col);
+                placed.iter().map(position).collect()
+            };
+            assert_eq!(positions(&t), positions(&b), "{scene}");
+        }
+    }
+
+    /// 画面より長く折り返した行の、カーソルが戻れない所の配置は書けない。順番を取っておいた仮の配置も残さない。
+    #[test]
+    fn a_placement_out_of_reach_leaves_no_virtual_placement() {
+        let mut t = term();
+        rgb(&mut t, "a=t,i=1", 2, 2, 1);
+        w(&mut t, "\x1b_Ga=p,i=1,p=1,C=1,q=2\x1b\\");
+        w(&mut t, &"a".repeat(COLS * (ROWS + 3)));
+        for (row, p) in [(5, 3), (4, 2)] {
+            w(
+                &mut t,
+                &format!("\x1b[{row};1H\x1b_Ga=p,i=1,p={p},C=1,q=2\x1b\\"),
+            );
+        }
+        w(&mut t, "\x1b[6;1H");
+        w(&mut t, &"\r\n".repeat(ROWS));
+        let mut b = term();
+        b.write(&t.serialize(100));
+        let numbers: Vec<u32> = b
+            .placements()
+            .iter()
+            .map(|p| p.placement.placement_id)
+            .collect();
+        assert_eq!(numbers, [2, 3]);
+        assert!(!b.state.terminal.images.has_virtuals());
+    }
+
+    /// 同じ画面は、いつも同じバイト列に書き出す。
+    #[test]
+    fn the_same_screen_gives_the_same_bytes() {
+        let mut t = term();
+        rgb(&mut t, "a=t,i=9", 2, 2, 9);
+        for i in 1..=5 {
+            rgb(&mut t, &format!("a=t,i={i}"), 2, 2, 1);
+            w(
+                &mut t,
+                &format!("\x1b_Ga=p,i={i},C=1,q=2\x1b\\\x1b_Ga=p,i=9,p={i},P={i},H=2,q=2\x1b\\"),
+            );
+        }
+        let bytes = t.serialize(100);
+        assert!((0..8).all(|_| t.serialize(100) == bytes));
     }
 
     #[test]

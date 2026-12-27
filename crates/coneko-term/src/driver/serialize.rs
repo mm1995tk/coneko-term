@@ -52,6 +52,9 @@
 //! - 配置は、その配置を持つ行を書いたあとに置く（折り返しでつながる行は、つながりを書き終えてから、
 //!   カーソルを上に戻して置く）。行と一緒に scrollback へ押し出されるので、scrollback の中の配置も
 //!   同じ行に戻る。カーソルは、そのあといつもどおり置き直す。
+//! - 同じ画像の配置どうしの、置いた順番（`Q` を書かずに親を指すと、いちばん古い配置が選ばれる）も保つ。書き出す順と
+//!   違うときは、先に古い順に仮の配置として置いてから、本物で置き換える。番号の無い配置には、使われていない番号を付ける。
+//!   主画面と代替画面に同じ画像の同じ番号の配置があるときは、代替画面のほうの順番は戻せない。
 //! - `c`・`r` を決めずに（画素のまま）置いた配置は、`c`・`r` を書かない。書かれる側のセルの大きさで
 //!   セルの数を決め直す。
 //! - アニメーションは送らない。根のコマ（1 コマ目）だけの止まった画像になる。コマの操作は数も
@@ -82,7 +85,7 @@ mod images;
 mod lines;
 mod repeat;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::Terminal;
 use crate::semantics::device;
@@ -109,9 +112,10 @@ impl Terminal {
         let screen = &st.screen;
         let PerScreen { main: primary, alt } = screen.buffers();
         let alt_active = screen.is_alt_screen();
+        let chosen = images::select(screen, &st.images, max_scrollback, image_base64_limit);
         let mut out = Out {
-            images: images::select(screen, &st.images, max_scrollback, image_base64_limit),
-            parent_numbers: images::parent_numbers(screen, &st.images),
+            plan: images::plan(screen, &st.images, max_scrollback, &chosen),
+            images: chosen,
             ..Out::default()
         };
 
@@ -129,6 +133,7 @@ impl Terminal {
                 out.transmit(image);
             }
         }
+        out.reserve_order();
         for v in st.images.virtuals() {
             if out.images.contains(&v.image_id) {
                 out.place_virtual(v);
@@ -153,6 +158,7 @@ impl Terminal {
             out.place_relatives(alt);
             out.keyboard_stack(st.keyboard_flags.alt.entries());
         }
+        out.drop_unplaced();
 
         out.colors(st.colours.colors(), st.colours.theme());
 
@@ -216,8 +222,10 @@ struct Out {
     last_char: LastChar,
     /// 書き出す画像の ID。この画像の配置だけを置く。
     images: HashSet<u32>,
-    /// 番号の無い配置のうち、親として名指しするものに付ける番号。
-    parent_numbers: HashMap<PlacementName, u32>,
+    /// 配置の順番と番号の決め事。
+    plan: images::Plan,
+    /// 置いた配置。
+    placed: HashSet<PlacementName>,
 }
 
 /// 行を書く先。

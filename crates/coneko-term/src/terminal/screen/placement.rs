@@ -72,7 +72,7 @@ impl Placement {
 }
 
 /// 配置 1 つを指す名前。番号のある配置は画像の ID と番号で、番号の無い配置は画像の ID と置いた順番で見分ける。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PlacementName {
     /// 画像の ID。
     pub(crate) image_id: u32,
