@@ -623,6 +623,10 @@ impl Terminal {
                 state.terminal.colours.set_theme(theme);
                 Outcome::Nothing
             }
+            Input::CursorBlinking(blinking) => {
+                state.terminal.screen.set_default_cursor_blinking(blinking);
+                Outcome::Nothing
+            }
             Input::ProgramExited => {
                 state.drop_running_program_status();
                 Outcome::Nothing

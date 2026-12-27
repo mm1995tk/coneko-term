@@ -2,7 +2,7 @@
 
 [README](../README.md) · [日本語](migration.ja.md)
 
-Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) near the end of this page. Upgrading from v0.4? See [Migrating from v0.4 to v0.5](#migrating-from-v04-to-v05). Upgrading from v0.5? See [Migrating from v0.5 to v0.6](#migrating-from-v05-to-v06). Upgrading from v0.6? See [Migrating from v0.6 to v0.7](#migrating-from-v06-to-v07). Upgrading from v0.7? See [Migrating from v0.7 to v0.8](#migrating-from-v07-to-v08) at the end.
+Upgrading from v0.3? See [Migrating from v0.3 to v0.4](#migrating-from-v03-to-v04) near the end of this page. Upgrading from v0.4? See [Migrating from v0.4 to v0.5](#migrating-from-v04-to-v05). Upgrading from v0.5? See [Migrating from v0.5 to v0.6](#migrating-from-v05-to-v06). Upgrading from v0.6? See [Migrating from v0.6 to v0.7](#migrating-from-v06-to-v07). Upgrading from v0.7? See [Migrating from v0.7 to v0.8](#migrating-from-v07-to-v08). Upgrading from v0.8? See [Migrating from v0.8 to the next version](#migrating-from-v08-to-the-next-version) at the end.
 
 Upgrading from v0.2.5? Read this page in order to the end. In the sections before “Migrating from v0.3 to v0.4”, “now” means v0.3, and the `new Terminal()` in their npm examples became `createTerminal()` in v0.5.
 
@@ -429,3 +429,20 @@ These changes bring what programs see in line with the specifications and with k
 - The values of OSC 5522, 5113, 72 and 99 are accepted in the same range as kitty (for example an unknown clipboard location means the main clipboard, and characters that are not allowed in an `id` are removed).
 - When a program names a number outside the types it offered in an OSC 72 drag, the drag ends with `DragCanceled`. Data requests before the drop are refused with `EPERM`, and unknown directory numbers with `EINVAL`.
 - An item of a program status report (OSC 7501) that is not UTF-8 drops only that item.
+
+## Migrating from v0.8 to the next version
+
+There is nothing to change in the npm package. In Rust, there is something to change only if you use `Terminal::screen_mut()`.
+
+### The Rust crate
+
+`Terminal::screen_mut()` is removed. Changing only the screen left it out of step with what the terminal remembers besides the screen, such as the last character that REP repeats. `Terminal::screen()`, which reads the screen, and the methods of a `Screen` you use on its own stay the same.
+
+| v0.8 | Next version |
+| --- | --- |
+| `term.screen_mut().take_dirty_rows()` | `term.take_dirty_rows()` |
+| `term.screen_mut().set_default_cursor_blinking(blinking)` | `term.set_default_cursor_blinking(blinking)` |
+| `term.screen_mut().resize(rows, cols)` | `term.resize(rows, cols)` |
+| Other methods of `term.screen_mut()` that write, move the cursor or erase | Pass the sequence that does the same to `term.write()` (`term.write(b"text")` for text, `CSI row ; column H` to move the cursor) |
+
+kisui-terminal does not use `screen_mut()`.

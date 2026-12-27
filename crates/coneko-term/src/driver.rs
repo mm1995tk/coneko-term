@@ -322,9 +322,15 @@ impl Terminal {
         &self.state.terminal.screen
     }
 
-    /// 画面を変える。描いたあとに `take_dirty_rows` を呼ぶときなど。
-    pub fn screen_mut(&mut self) -> &mut Screen {
-        &mut self.state.terminal.screen
+    /// 見えている画面の、前に呼んでから変わった行（一番上が 0）。呼ぶと「変わった」の印を消す（スクロールバックの行の印も）。
+    pub fn take_dirty_rows(&mut self) -> Vec<usize> {
+        self.state.terminal.screen.take_dirty_rows()
+    }
+
+    /// カーソルが点滅するかの既定を決め、今のカーソルにも当てる。RIS・DECSTR と、既定の形を選ぶ DECSCUSR（`CSI 0 SP q`）は、
+    /// この既定に戻す。決めなければ点滅しない。
+    pub fn set_default_cursor_blinking(&mut self, blinking: bool) {
+        self.input(Input::CursorBlinking(blinking));
     }
 
     /// 画面の状態を、新しい `Terminal`（同じ大きさ）に書けば同じ画面になるバイト列にして返す。

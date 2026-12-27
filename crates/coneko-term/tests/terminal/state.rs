@@ -19,9 +19,9 @@ fn split_writes_continue() {
 #[test]
 fn dirty_rows_after_write() {
     let mut t = term(3, 5);
-    t.screen_mut().take_dirty_rows();
+    t.take_dirty_rows();
     w(&mut t, "\x1b[2;1Hx");
-    assert_eq!(t.screen_mut().take_dirty_rows(), vec![1]);
+    assert_eq!(t.take_dirty_rows(), vec![1]);
 }
 
 /// RIS（`ESC c`）は、画面・カーソル・ペン・スクロール範囲・文字集合・代替画面・カーソルの形・タブストップを初期に戻す。
@@ -47,7 +47,7 @@ fn ris_resets_everything() {
 #[test]
 fn decstr_resets_the_settings_and_keeps_the_screen() {
     let mut t = term(3, 10);
-    t.screen_mut().set_default_cursor_blinking(true);
+    t.set_default_cursor_blinking(true);
     w(&mut t, "1\r\n2\r\n3\r\n4\x1b[?1049h\x1b[3g\x1b[1;4H\x1bH");
     w(&mut t, "\x1b[2;3r\x1b[2;2Habc\x1b(0\x1b[31;1m\x1b7");
     w(

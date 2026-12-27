@@ -88,8 +88,8 @@ const DRIVER_MAY_CHANGE = {
   // 今の画面の分を semantics に貸す
   keyboard_flags: ["get_mut"],
   pointer_shapes: ["get_mut"],
-  // 大きさの変更（アプリの操作）と、使った仕事量の回収
-  screen: ["resize", "take_work"],
+  // 大きさとカーソルの点滅の既定の変更（アプリの操作）、変わった行の印の取り出し、使った仕事量の回収
+  screen: ["resize", "set_default_cursor_blinking", "take_dirty_rows", "take_work"],
   // テーマの変更（アプリの操作）と、「色が変わった」印の取り出し
   colours: ["set_theme", "take_changed"],
   // セルの画素の大きさの変更と、アニメーションを進めること（アプリの操作）
