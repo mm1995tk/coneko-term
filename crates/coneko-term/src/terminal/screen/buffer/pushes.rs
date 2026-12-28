@@ -34,17 +34,24 @@ impl Pushes {
 
     /// 合計が `seen` だったときの通し番号 `serial` の、今の通し番号。もう分からなければ `None`。
     pub(crate) fn follow(&self, seen: u64, serial: u64) -> Option<u64> {
-        if seen == self.total {
+        self.follow_to(seen, self.total, serial)
+    }
+
+    /// 合計が `seen` だったときの通し番号 `serial` の、合計が `to`（`seen` 以上）だったときの通し番号。
+    /// もう分からなければ `None`。
+    pub(crate) fn follow_to(&self, seen: u64, to: u64, serial: u64) -> Option<u64> {
+        if seen == to {
             return Some(serial);
         }
         let first = self.list.partition_point(|p| p.before + p.count <= seen);
         if self.list.get(first).is_none_or(|p| p.before > seen) {
             return None;
         }
-        Some(self.list.range(first..).fold(serial, |serial, p| {
+        let last = self.list.partition_point(|p| p.before < to);
+        Some(self.list.range(first..last).fold(serial, |serial, p| {
             let done = seen.saturating_sub(p.before);
             if serial >= p.fixed + done {
-                serial + p.count - done
+                serial + p.count.min(to - p.before) - done
             } else {
                 serial
             }

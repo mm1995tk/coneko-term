@@ -789,3 +789,14 @@ fn erasing_a_part_of_the_screen_keeps_the_selection() {
     sel.sync(t.screen());
     assert!(sel.is_active(t.screen()));
 }
+
+/// 消した後に、スクロールバックから戻した行が下に残ったまま上の行が送られても、消されていない字の選択は残る。
+#[test]
+fn a_later_scroll_above_the_selection_does_not_count_as_erasing_it() {
+    let mut t = term(3, 10, 100, &lines("line", 6));
+    let mut sel = Selection::new();
+    drag(&mut sel, t.screen(), p(2, 0), p(2, 4));
+    t.write(b"\x1b[2J\x1b[3+T\x1b[1;2r\x1b[2;1H\r\n");
+    sel.sync(t.screen());
+    assert_eq!(sel.text(t.screen()), "line2");
+}

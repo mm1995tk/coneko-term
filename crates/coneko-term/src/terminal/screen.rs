@@ -280,7 +280,8 @@ impl Screen {
     /// 画面全体を消したことを記録する。
     fn record_wipe(&mut self) {
         let top = self.scrollback_trimmed() + self.scrollback_len() as u64;
-        self.buf_mut().wipes.add(top);
+        let pushed = self.pushes().total();
+        self.buf_mut().wipes.add(top, pushed);
     }
 
     /// スクロールバックの `i` 行目。0 が一番古い行。

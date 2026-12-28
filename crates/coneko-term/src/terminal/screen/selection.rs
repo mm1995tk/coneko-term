@@ -358,31 +358,31 @@ impl Selection {
     /// 覚えている選択を、今の通し番号に直したもの。行の並びが変わっていたら `None`。
     fn current(&self, screen: &Screen) -> Option<Held> {
         let held = self.held.filter(|h| h.layout == Layout::of(screen))?;
+        let (pushes, wipes) = (screen.pushes(), screen.wipes());
+        // 選んだ後に画面全体が消され、選んだ字が（一部でも）そこにあった
+        let end = held.anchor_end.max(held.head_end);
+        let last_at = |pushed| {
+            let row = pushes.follow_to(held.pushed, pushed, end.row)?;
+            // 字の切れ目で選んだ範囲が行の頭で終わるなら、その行の字は含まない
+            Some(if held.edges && end.col == 0 {
+                row.saturating_sub(1)
+            } else {
+                row
+            })
+        };
+        if wipes.erased(held.wiped, last_at) {
+            return None;
+        }
         let follow = |p: Stable| {
-            let row = screen.pushes().follow(held.pushed, p.row)?;
+            let row = pushes.follow(held.pushed, p.row)?;
             Some(Stable { row, ..p })
         };
-        let held = Held {
+        Some(Held {
             anchor: follow(held.anchor)?,
             anchor_end: follow(held.anchor_end)?,
             head: follow(held.head)?,
             head_end: follow(held.head_end)?,
-            pushed: screen.pushes().total(),
-            ..held
-        };
-        let wipes = screen.wipes();
-        // 選んだ後に画面全体が消され、選んだ字が（一部でも）そこにあった
-        let end = held.anchor_end.max(held.head_end);
-        // 字の切れ目で選んだ範囲が行の頭で終わるなら、その行の字は含まない
-        let last = if held.edges && end.col == 0 {
-            end.row.saturating_sub(1)
-        } else {
-            end.row
-        };
-        if wipes.erased(held.wiped, last) {
-            return None;
-        }
-        Some(Held {
+            pushed: pushes.total(),
             wiped: wipes.count(),
             ..held
         })
