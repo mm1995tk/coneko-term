@@ -758,6 +758,17 @@ fn an_earlier_erase_in_the_same_write_clears_the_selection() {
     assert_eq!(sel.range(t.screen()), None);
 }
 
+/// スクロールバックの行を画面に戻してから消したら、戻した行の選択も消える。
+#[test]
+fn erasing_text_brought_back_from_the_scrollback_clears_the_selection() {
+    let mut t = term(3, 10, 100, &lines("line", 6));
+    let mut sel = Selection::new();
+    drag(&mut sel, t.screen(), p(2, 0), p(2, 4));
+    t.write(b"\x1b[2J\x1b[1+T\x1b[H\x1b[2Jnext");
+    sel.sync(t.screen());
+    assert_eq!(sel.range(t.screen()), None);
+}
+
 /// 画面の字を履歴へ移してから消す形（ED 22）では、選択は字に付いて履歴へ移る。
 #[test]
 fn a_selection_follows_the_text_moved_to_the_scrollback_before_erasing() {

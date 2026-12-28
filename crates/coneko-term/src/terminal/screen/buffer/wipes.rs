@@ -32,13 +32,13 @@ impl Wipes {
 
     /// 回数が `seen` だった後に、通し番号 `row` の行が消されたか。もう分からなければ真。
     ///
-    /// 画面の一番上の行の通し番号は減らないので、`seen` の次に消したときの分だけを見ればよい。
+    /// 画面の一番上の行の通し番号は、スクロールバックの行を画面に戻すと減るので、`seen` の後の記録を全部見る。
     pub(crate) fn erased(&self, seen: u64, row: u64) -> bool {
         if seen < self.forgotten {
             return true;
         }
         let first = self.list.partition_point(|w| w.until <= seen);
-        self.list.get(first).is_some_and(|w| row >= w.top)
+        self.list.range(first..).any(|w| row >= w.top)
     }
 
     pub(crate) fn add(&mut self, top: u64) {
@@ -78,6 +78,11 @@ mod tests {
         assert!(!w.erased(seen + 2, 8));
         assert!(w.erased(seen + 2, 9));
         assert!(!w.erased(w.count(), 9));
+        let seen = w.count();
+        w.add(12);
+        w.add(11);
+        assert!(w.erased(seen, 11));
+        assert!(!w.erased(seen, 10));
     }
 
     #[test]
