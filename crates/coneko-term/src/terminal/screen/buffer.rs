@@ -192,6 +192,15 @@ pub struct SavedCursor {
     pub attrs: Attrs,
 }
 
+/// 画面全体を消した記録。前に覚えた行（選択の端）の字が、その後に消されたかを知るのに使う。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Wipes {
+    /// 消した回数。
+    pub count: u64,
+    /// 最後に消したときの、画面の一番上の行の通し番号。
+    pub from: u64,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Buffer {
     /// 先頭がスクロールバックの一番古い行。末尾の `rows` 行が見えている画面。
@@ -211,6 +220,8 @@ pub(crate) struct Buffer {
     pub trimmed: u64,
     /// 下に動かない行を残した行送りの記録。その行送りでは、動かない行の通し番号が増える。
     pub pushes: Pushes,
+    /// 画面全体を消した記録。
+    pub wipes: Wipes,
     /// ほかの配置を親にして、親からのずれで位置が決まる配置。足した順。
     pub relatives: Vec<RelativePlacement>,
     /// 画像の配置の数の見積もり。足すたびに増やし、数え直すまで減らさないので、本当の数以上。
@@ -258,6 +269,7 @@ impl Buffer {
             reflow_enabled: true,
             trimmed: 0,
             pushes: Pushes::default(),
+            wipes: Wipes::default(),
             relatives: Vec::new(),
             placements_bound: 0,
             placements_added: 0,

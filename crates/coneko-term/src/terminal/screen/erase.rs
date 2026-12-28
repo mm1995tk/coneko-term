@@ -149,6 +149,17 @@ fn plan(erase: Erase, at: Cursor, size: Size) -> Plan {
     }
 }
 
+impl Plan {
+    /// 画面の全部のセルを消すか。
+    fn covers_page(&self) -> bool {
+        let first = match self.span {
+            Some(s) if s.x0 == 0 && s.x1 >= self.cols && s.y == self.rows_before => s.y + 1,
+            _ => self.rows_before,
+        };
+        first >= self.rows_after || first >= self.rows
+    }
+}
+
 impl Screen {
     /// 消す。背景色は `pen` のものを使う。追加のカーソルを消すときは、消す数を仕事量に数える。
     /// スクロールバックを消す（ED 3）ときは、外した行を返す（解放は [`Screen::release_step`] で少しずつ）。
@@ -190,6 +201,9 @@ impl Screen {
         } else {
             None
         };
+        if !selective && plan.covers_page() {
+            self.record_wipe();
+        }
         for y in 0..plan.rows_before {
             erase_cells(self, y, 0, plan.cols);
         }
@@ -279,6 +293,29 @@ mod tests {
             (p.rows_before, p.span, p.rows_after),
             (2, span(2, 0, 4), SIZE.rows)
         );
+    }
+
+    #[test]
+    fn only_a_plan_that_erases_every_cell_covers_the_page() {
+        let home = Cursor { x: 0, y: 0, ..AT };
+        let end = Cursor { x: 9, y: 4, ..AT };
+        for (erase, at, covers) in [
+            (Erase::Page, AT, true),
+            (Erase::PageToScrollback, AT, true),
+            (Erase::Below, home, true),
+            (Erase::Below, Cursor { x: 1, ..home }, false),
+            (Erase::Below, Cursor { y: 1, ..home }, false),
+            (Erase::Above, end, true),
+            (Erase::Above, Cursor { x: 8, ..end }, false),
+            (Erase::Line, home, false),
+            (Erase::Scrollback, AT, false),
+        ] {
+            assert_eq!(
+                plan(erase, at, SIZE).covers_page(),
+                covers,
+                "{erase:?} {at:?}"
+            );
+        }
     }
 
     #[test]

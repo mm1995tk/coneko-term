@@ -26,6 +26,9 @@
 //!   変わっていたら（主画面と代替画面の切り替え、列や行の数の変更、初期状態に戻した、スクロールバックの行を
 //!   動かない行の間に戻した）、選択を消す。消した選択は、大きさや画面を元に戻しても戻らない。
 //!
+//! 画面全体が消されたとき（`clear` や Ctrl+L）は、選んだ字の一部でも画面にあれば、選択を消す。スクロールバックに
+//! 残っている字だけの選択と、画面の一部だけを消したときの選択は、消さない。
+//!
 //! 画面かスクロールバックの上から行が捨てられたときは、何も呼ばなくてよい。位置を
 //! `Screen::scrollback_trimmed` を足した通し番号で覚えているので、範囲を読むときに今の行の
 //! 番号に直り、捨てられた行にかかった分は切り詰められる。スクロール範囲の下に動かない行を残して行が送られた
@@ -302,6 +305,8 @@ struct Held {
     layout: Layout,
     /// 上の 4 つの通し番号を決めたときの、下に動かない行を残した行送りで押し出した行の数の合計。
     pushed: u64,
+    /// 上の 4 つの通し番号を決めたときまでに、画面全体を消した回数。
+    wiped: u64,
 }
 
 /// 選択の状態。使い方と、ホストが守る決まりは、このモジュールの説明にある。
@@ -342,7 +347,8 @@ impl Selection {
     }
 
     /// 行の並びが、選び始めたときから変わっていたら（主画面と代替画面の切り替え、列や行の
-    /// 数の変更、初期状態に戻したなど）、選択を消す。端末に書き込んだあとと、大きさを変えたあとに呼ぶ。
+    /// 数の変更、初期状態に戻したなど）、または選んだ字のある画面が全部消されていたら、選択を消す。端末に書き込んだ
+    /// あとと、大きさを変えたあとに呼ぶ。
     ///
     /// 同じ大きさへの変更では消さない（行の並びが変わらない）。
     pub fn sync(&mut self, screen: &Screen) {
@@ -356,12 +362,22 @@ impl Selection {
             let row = screen.pushes().follow(held.pushed, p.row)?;
             Some(Stable { row, ..p })
         };
-        Some(Held {
+        let held = Held {
             anchor: follow(held.anchor)?,
             anchor_end: follow(held.anchor_end)?,
             head: follow(held.head)?,
             head_end: follow(held.head_end)?,
             pushed: screen.pushes().total(),
+            ..held
+        };
+        let wipes = screen.wipes();
+        // 選んだ後に画面全体が消され、選んだ字が（一部でも）そこにあった
+        let last = held.anchor_end.max(held.head_end).row;
+        if wipes.count != held.wiped && last >= wipes.from {
+            return None;
+        }
+        Some(Held {
+            wiped: wipes.count,
             ..held
         })
     }
@@ -372,6 +388,7 @@ impl Selection {
         let p = clamp(screen, at);
         let layout = Layout::of(screen);
         let pushed = screen.pushes().total();
+        let wiped = screen.wipes().count;
         self.held = Some(match kind {
             SelectionKind::Cell => {
                 let a = stable(
@@ -390,6 +407,7 @@ impl Selection {
                     head_end: a,
                     layout,
                     pushed,
+                    wiped,
                 }
             }
             SelectionKind::Word | SelectionKind::Line => {
@@ -404,6 +422,7 @@ impl Selection {
                     head_end: e,
                     layout,
                     pushed,
+                    wiped,
                 }
             }
         });
@@ -475,6 +494,7 @@ impl Selection {
             head_end: head,
             layout: Layout::of(screen),
             pushed: screen.pushes().total(),
+            wiped: screen.wipes().count,
         });
     }
 
@@ -494,6 +514,7 @@ impl Selection {
             head_end: head,
             layout: Layout::of(screen),
             pushed: screen.pushes().total(),
+            wiped: screen.wipes().count,
         });
     }
 
