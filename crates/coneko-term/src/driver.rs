@@ -252,8 +252,8 @@ impl Terminal {
     }
 
     /// [`Terminal::write_budgeted`] が、シーケンスの途中で戻って、書きかけの字か送りかけの行を
-    /// 残しているか（scrollback の片付けと、OSC 5522 の書き込みの組み立ての残りも含む）。書きかけは [`Terminal::reset`] で捨てる
-    /// （組み立ての途中の書き込みは知らせない）。[`Terminal::resize`] では残り、続きは
+    /// 残しているか（scrollback の片付けと、OSC 5522 の書き込みの組み立てと、分けて届いた画像のデータをまとめる処理の残りも含む）。書きかけは [`Terminal::reset`] で捨てる
+    /// （組み立ての途中の書き込みは知らせず、画像は入らない）。[`Terminal::resize`] では残り、続きは
     /// 新しい大きさの画面に書く（送りかけの行は、新しい大きさの画面で IND を残りの回数する）。[`Terminal::serialize`] には入らない。
     pub fn write_pending(&self) -> bool {
         self.state.pending.is_some()
