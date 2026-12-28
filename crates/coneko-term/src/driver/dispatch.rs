@@ -350,15 +350,25 @@ impl State {
         }
     }
 
-    /// kitty graphics の命令（APC `G`）。画像の側に実行させ、仕事量を計器に足し、返事を出口に入れ、
-    /// 残った行送りを持ち越す。
+    /// kitty graphics の命令（APC `G`）。画像の側に実行させ、出力を [`State::graphics_output`] で出す。
     fn graphics_command(&mut self, command: command::Command<'_>) {
-        let graphics::Output { reply, feed, work } = graphics::apply(
+        let output = graphics::apply(
             &mut self.terminal.images,
             &mut self.graphics_upload,
             &mut self.terminal.screen,
             command,
         );
+        self.graphics_output(output);
+    }
+
+    /// 画像の側の出力。仕事量を計器に足し、返事を出口に入れ、残った処理を持ち越す。
+    pub(super) fn graphics_output(&mut self, output: graphics::Output) {
+        let graphics::Output {
+            reply,
+            feed,
+            finishing,
+            work,
+        } = output;
         self.work.add(work);
         if !reply.is_empty() {
             sink!(self).reply_bytes(&reply);
@@ -366,6 +376,10 @@ impl State {
         if let Some(feed) = feed {
             debug_assert!(self.pending.is_none());
             self.pending = Some(Pending::Feed(feed));
+        }
+        if let Some(rest) = finishing {
+            debug_assert!(self.pending.is_none());
+            self.pending = Some(Pending::Image(rest));
         }
     }
 

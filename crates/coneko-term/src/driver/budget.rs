@@ -798,6 +798,154 @@ fn clipboard_write_is_finished_little_by_little() {
     }
 }
 
+/// 分けて送る画像の入力。`head` は最初の塊のキー。データは `packet` バイトずつの塊にし、終わりの塊は `tail` を持つ。
+fn image_upload(head: &str, data: &[u8], packet: usize, tail: &str) -> Vec<u8> {
+    let b64 = base64::encode(data);
+    let mut v = format!("\x1b_G{head},m=1;\x1b\\").into_bytes();
+    for chunk in b64.as_bytes().chunks(packet) {
+        v.extend_from_slice(b"\x1b_Gm=1;");
+        v.extend_from_slice(chunk);
+        v.extend_from_slice(b"\x1b\\");
+    }
+    v.extend(format!("\x1b_Gm=0;{tail}\x1b\\").into_bytes());
+    v
+}
+
+/// 塊 3 つに分かれて溜まる、256x256 の RGB の画素。
+fn upload_pixels() -> Vec<u8> {
+    (0..256 * 256 * 3u32).map(|i| (i * 7 % 251) as u8).collect()
+}
+
+/// ST で終わる `input` を、命令を実行する所まで書き、まだ読まれていないバイトを返す（実行のあとに処理が
+/// 残っていれば、ST の残りの 1 バイト）。
+fn write_to_st<'a>(term: &mut Terminal, input: &'a [u8]) -> &'a [u8] {
+    let (head, st) = input.split_at(input.len() - 2);
+    term.write(head);
+    &st[drive_once(term, st, 0)..]
+}
+
+/// `input` を書き、残っている処理を 1 歩ずつ進めた回数を返す。
+fn steps_left(term: &mut Terminal, input: &[u8]) -> usize {
+    let rest = write_to_st(term, input);
+    let mut steps = 0;
+    while term.write_pending() {
+        term.write_budgeted(b"", 0);
+        steps += 1;
+    }
+    term.write(rest);
+    steps
+}
+
+/// 分けて送る画像（送るだけ・送って置く・コマ・問い合わせ）は、どの予算で書いても、1 回で書いたのと同じ結果に
+/// なる。溜めたデータをまとめるのは、塊 1 つずつ進む。
+#[test]
+fn image_upload_is_finished_little_by_little() {
+    let d = DIMS[0];
+    let data = upload_pixels();
+    let blocks = data.len().div_ceil(BLOCK);
+    assert!(blocks >= 3);
+    // 画像 1（256x256）を先に置き、コマの宛先にする
+    let mut base = Vec::new();
+    base.extend_from_slice(b"\x1b_Ga=t,f=24,s=256,v=256,i=1,q=2;");
+    base.extend_from_slice(base64::encode(&data).as_bytes());
+    base.extend_from_slice(b"\x1b\\");
+    for head in [
+        "a=t,f=24,s=256,v=256,i=2",
+        "a=t,f=24,s=256,v=256,I=9",
+        "a=T,f=24,s=256,v=256,i=2,c=3,r=40",
+        "a=f,f=24,s=256,v=256,i=1",
+        "a=q,f=24,s=256,v=256,i=2",
+        // まとめたあとの検査の誤り
+        "a=t,f=24,s=255,v=256,i=2",
+        "a=t,f=100,i=2",
+    ] {
+        let mut input = image_upload(head, &data, 4096, "");
+        // まとめている間は、続きのバイトを読まない
+        input.extend_from_slice(b"Z\x1b[6n\x1b_Ga=d,d=I,i=77\x1b\\");
+        let mut whole = d.terminal();
+        whole.write(&base);
+        whole.write(&input);
+        let expected = outcome(&mut whole);
+        for budget in [0, 5, 4096, 16384] {
+            let mut term = d.terminal();
+            term.write(&base);
+            let (_, max_work) = drive(&mut term, &input, budget);
+            assert_eq!(outcome(&mut term), expected, "{head}, budget {budget}");
+            for id in [1, 2] {
+                assert_eq!(term.image(id), whole.image(id), "{head}, budget {budget}");
+            }
+            assert_eq!(term.placements(), whole.placements(), "{head}");
+            assert!(
+                max_work <= budget + string_step_max(d, BLOCK),
+                "{head} with budget {budget}: one write did {max_work} of work"
+            );
+        }
+        let mut term = d.terminal();
+        term.write(&base);
+        let steps = steps_left(&mut term, &image_upload(head, &data, 4096, ""));
+        assert!(steps >= blocks, "{head}: finished in {steps} steps");
+    }
+}
+
+/// 塊 1 つに収まる画像と、届いたデータの誤りは、終わりの塊のところで済む。
+#[test]
+fn small_or_broken_image_upload_leaves_nothing_to_write() {
+    let pixels = upload_pixels();
+    let small = &pixels[..128 * 128 * 3];
+    for (head, data, tail, reply) in [
+        ("a=t,f=24,s=128,v=128,i=2", small, "", "OK"),
+        ("a=t,f=24,s=256,v=256,i=2", &pixels, "!", "EINVAL"),
+        ("a=t,f=24,s=256,v=256,i=2", &[], "", "ENODATA"),
+    ] {
+        let mut term = DIMS[0].terminal();
+        assert_eq!(
+            steps_left(&mut term, &image_upload(head, data, 4096, tail)),
+            0,
+            "{reply}"
+        );
+        let output = String::from_utf8(term.take_output()).expect("ASCII");
+        assert!(
+            output.starts_with(&format!("\x1b_Gi=2;{reply}")),
+            "{output:?}"
+        );
+    }
+}
+
+/// 画像のデータをまとめている間に、呼ぶ側が端末を変えたとき。
+#[test]
+fn host_calls_while_an_image_upload_is_finishing() {
+    let d = DIMS[0];
+    let data = upload_pixels();
+    let input = image_upload("a=T,f=24,s=256,v=256,i=2,c=3,r=2", &data, 4096, "");
+    let start = || {
+        let mut term = d.terminal();
+        assert_eq!(write_to_st(&mut term, &input), b"\\");
+        assert!(term.write_pending());
+        assert!(term.image(2).is_none());
+        term
+    };
+    // リセットは途中のものを捨てる
+    let mut term = start();
+    term.reset();
+    assert!(!term.write_pending());
+    term.write(b"Z");
+    assert!(term.image(2).is_none());
+    assert!(term.take_output().is_empty());
+    // 小さくした割り当て量に入らなければ断る
+    let mut term = start();
+    term.set_image_quota(1000);
+    term.write(b"\\");
+    assert!(term.image(2).is_none());
+    assert!(term.take_output().starts_with(b"\x1b_Gi=2;EFBIG"));
+    // 大きさを変えても、続きができる
+    let mut term = start();
+    term.resize(10, 40);
+    term.write(b"\\");
+    assert_eq!(term.image(2).map(|i| i.data.len()), Some(data.len()));
+    assert_eq!(term.placements().len(), 1);
+    assert_eq!(term.take_output(), b"\x1b_Gi=2;OK\x1b\\");
+}
+
 /// drag and drop（OSC 72）の、ドラッグを始める側のパケット 1 つ。
 fn dnd_packet(meta: &str, payload: &[u8]) -> Vec<u8> {
     format!("\x1b]72;{meta};{}\x1b\\", base64::encode(payload)).into_bytes()

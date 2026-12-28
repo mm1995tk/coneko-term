@@ -10,7 +10,8 @@ use crate::semantics::external::clipboard;
 use crate::terminal::screen::{Feed, Released};
 
 /// 1 つのシーケンスがする仕事のうち、まだしていない分。字をたくさん書くシーケンス（REP・OSC 66）と、
-/// 行をたくさん送る画像の配置と、画面から行を外すシーケンス（ED 3・RIS）は、その場ではせずに残りを返す。それをここへ置き、
+/// 行をたくさん送る画像の配置と、画面から行を外すシーケンス（ED 3・RIS）と、分けて届いたデータを 1 つにまとめる
+/// シーケンス（OSC 5522・画像の分割送信）は、その場ではせずに残りを返す。それをここへ置き、
 /// 書き込みの繰り返しが 1 歩ずつ進める。
 /// 残りがある間は、新しいバイトを読まない（だから、どこで区切っても最後の画面は同じになる）。
 #[derive(Debug)]
@@ -25,12 +26,14 @@ pub(super) enum Pending {
     Release(Released),
     /// OSC 5522 の終わりのパケットのあとの、書き込みの組み立ての残り。
     Clipboard(Box<clipboard::Finishing>),
+    /// 画像の分割送信の終わりの塊のあとの、画像にする処理の残り。
+    Image(Box<graphics::Finishing>),
 }
 
 impl State {
     /// 持ち越しがあれば 1 歩ぶん進めて真を返す（REP とふつうの字は 1 字、大きさを変えた字は四角 1 つ、
     /// 行送りはカーソルを下げるか範囲の高さまで送る、外した行は画面のセルの数ほど解放する、クリップボードの組み立ては
-    /// 塊 1 つか名前 1 つ）。無ければ偽。
+    /// 塊 1 つか名前 1 つ、画像のデータは塊 1 つ）。無ければ偽。
     #[inline]
     pub(super) fn resume_step(&mut self) -> bool {
         let Some(pending) = &mut self.pending else {
@@ -54,6 +57,23 @@ impl State {
                     let output = clipboard::finish(&mut self.clipboard, *rest, result);
                     // 組み立ての残りから、また残りが出ることは無い
                     let _ = clipboard_output(sink!(self), output);
+                }
+                return true;
+            }
+            Pending::Image(rest) => {
+                let (work, done) = rest.step();
+                self.work.charge(work);
+                if done {
+                    let Some(Pending::Image(rest)) = self.pending.take() else {
+                        unreachable!("the image upload is left");
+                    };
+                    let output = graphics::finish_upload(
+                        &mut t.images,
+                        &mut self.graphics_upload,
+                        &mut t.screen,
+                        *rest,
+                    );
+                    self.graphics_output(output);
                 }
                 return true;
             }

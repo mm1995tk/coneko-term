@@ -106,8 +106,7 @@ pub fn decode_chunked(src: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// 戻したバイト列の受け皿（[`Base64Decoder`]）。ふつうは `Vec<u8>`。伸ばさずに溜めるときは
-/// [`crate::support::blocks::Blocks`]。
+/// 戻したバイト列の受け皿（[`Base64Decoder`]）。
 pub trait ByteSink: Default {
     /// `n` バイトを足す前に、場所を取っておく（取らなくてもよい）。
     fn reserve(&mut self, n: usize);
@@ -143,8 +142,11 @@ pub enum Padding {
 /// base64 を、届いた順に少しずつ戻す。塊を分けて渡しても、全部をつなげて 1 度に戻したのと同じ結果に
 /// なる（4 文字に満たない端数は、次の塊に持ち越す）。詰め物の読み方は [`Padding`] で選ぶ（既定は
 /// [`Padding::Ignored`]）。
+///
+/// 受け皿 `O` は、使う所が必ず選ぶ。いくつものシーケンスにまたがって溜めるときは
+/// [`crate::support::blocks::Blocks`]、1 つの命令で届き終えるデータは `Vec<u8>` にする。
 #[derive(Debug, Default)]
-pub struct Base64Decoder<O: ByteSink = Vec<u8>> {
+pub struct Base64Decoder<O: ByteSink> {
     out: O,
     acc: u32,
     bits: u32,
@@ -392,7 +394,7 @@ mod tests {
 
     #[test]
     fn base64_fixed_values() {
-        let mut d = Base64Decoder::default();
+        let mut d = Base64Decoder::<Vec<u8>>::default();
         assert!(d.is_empty());
         d.push(b"QUJD");
         d.push(b"RA==");
@@ -407,7 +409,7 @@ mod tests {
             for byte in 0..=255 {
                 let mut input = *b"QUJDabcd+/09";
                 input[pos] = byte;
-                let mut decoder = Base64Decoder::default();
+                let mut decoder = Base64Decoder::<Vec<u8>>::default();
                 decoder.push(&input[..1]);
                 decoder.push(&input[1..]);
                 assert_eq!(decoder.finish(), decode_whole(&input), "{pos} {byte}");
@@ -419,7 +421,7 @@ mod tests {
     fn multiple_groups_between_partial_groups() {
         let input = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/QQ==";
         for size in 1..=input.len() {
-            let mut decoder = Base64Decoder::default();
+            let mut decoder = Base64Decoder::<Vec<u8>>::default();
             for chunk in input.chunks(size) {
                 decoder.push(chunk);
             }
@@ -453,7 +455,7 @@ mod tests {
             let expected = decode_whole(input);
             for a in 0..=input.len() {
                 for b in a..=input.len() {
-                    let mut d = Base64Decoder::default();
+                    let mut d = Base64Decoder::<Vec<u8>>::default();
                     d.push(&input[..a]);
                     d.push(&input[a..b]);
                     d.push(&input[b..]);

@@ -1,7 +1,7 @@
 //! kitty graphics protocol。APC で送られた画像を受け取って持ち、画面に置く。
 //! 命令（APC `G`）の読み取りと実行と返事は `command`、キーの値の読み方は `keys`、置き方と消し方の読み取りと
 //! 画面への当て方と配置の一覧は `placement`、アニメーションは `animation`、placeholder の字の読み取りは `placeholder`、画面の復元に使う画像と配置の書き出しは `restore` に置く。実行
-//! （`apply`）は画像の表と画面だけを書き、返事と残った行送りを返す。それを出口に書くのは
+//! （`apply`）は画像の表と画面だけを書き、返事と、残った処理（行送りか、分割送信のデータをまとめる残り）を返す。それを出口に書くのは
 //! ターミナルの側。
 //!
 //! 仕様: <https://sw.kovidgoyal.net/kitty/graphics-protocol/>
@@ -108,7 +108,7 @@ pub use crate::terminal::images::{
     Animation, FrameBase, FrameOp, Image, ImageFormat, PlayState, AUTO_ID_BASE, DEFAULT_CELL_SIZE,
     DEFAULT_GAP, DEFAULT_QUOTA, MAX_FRAMES, MAX_IMAGES, MAX_OPS, MAX_VIRTUALS,
 };
-pub(crate) use command::{apply, Output, Upload};
+pub(crate) use command::{apply, finish_upload, Finishing, Output, Upload};
 pub use placeholder::PLACEHOLDER;
 pub(crate) use placement::{feed_step, placements, set_quota, virtual_name, visible_placements};
 

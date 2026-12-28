@@ -21,7 +21,9 @@ use std::num::NonZeroU32;
 use super::animation::{self, FrameKeys};
 use super::keys::{last, lenient, number, signed, Keys, Numbered};
 use super::placement::{self, Effect, PlaceKeys};
-use crate::support::base64::Base64Decoder;
+use crate::support::base64::{Base64Decoder, ByteSink};
+use crate::support::blocks::{Blocks, Joining};
+use crate::support::work;
 use crate::terminal::images::{Image, ImageFormat, Images, AUTO_ID_BASE};
 use crate::terminal::screen::{Feed, Screen};
 use terminal_specs::spec::kitty::graphics::{
@@ -211,6 +213,8 @@ pub(super) struct Exec<'a> {
     pub(super) screen: &'a mut Screen,
     upload: &'a mut Upload,
     pub(super) effects: Vec<Effect>,
+    /// 1 つにまとめている途中の画像のデータ（[`Output::finishing`]）。
+    finishing: Option<Box<Finishing>>,
 }
 
 /// 分割送信の途中の状態。
@@ -219,7 +223,26 @@ struct Pending {
     /// 最初の塊の命令。`None` は、読み捨てている（最初の塊でもう返事をした）。
     cmd: Option<ParsedTransmission>,
     /// 届いた塊を、届くたびに base64 から戻して溜める。
-    data: Base64Decoder,
+    data: Base64Decoder<Blocks>,
+}
+
+/// 分割送信の終わりの塊のあとの、画像にする処理の残り。溜めたデータを 1 つにまとめ（[`Finishing::step`]）、
+/// 終わったら [`finish_upload`] に渡す。
+#[derive(Debug)]
+pub(crate) struct Finishing {
+    /// 最初の塊の命令。
+    cmd: ParsedTransmission,
+    /// 画像の ID（[`Exec::check_transmission`] が決めたもの）。
+    id: u32,
+    data: Joining,
+}
+
+impl Finishing {
+    /// データの塊を 1 つまとめる。使った仕事量と、終わったかを返す。
+    pub(crate) fn step(&mut self) -> (usize, bool) {
+        let n = self.data.step();
+        (work::cells(n), self.data.is_done())
+    }
 }
 
 /// 送る命令（最初の塊）を読んだもの。
@@ -394,6 +417,9 @@ pub(crate) struct Output {
     /// 配置のあとのカーソルの行送りのうち、その場で終わらなかった分。呼ぶ側が 1 歩ずつ送る
     /// （[`Screen::feed_step`]）。
     pub(crate) feed: Option<Feed>,
+    /// 分割送信のデータを 1 つにまとめる残り。呼ぶ側が 1 歩ずつ進める（[`Finishing::step`]）。`feed` と両方が
+    /// 入ることは無い（置くのは、まとめ終わってから）。
+    pub(crate) finishing: Option<Box<Finishing>>,
     /// 画像の側で使った仕事量（[`crate::support::work`]）。画面の分は画面が溜める。
     pub(crate) work: u64,
 }
@@ -570,7 +596,15 @@ impl Exec<'_> {
         if more {
             self.upload.pending = Some(p);
         } else if let Some(cmd) = p.cmd {
-            self.finish(cmd, p.data, out);
+            let Some((cmd, id, blocks)) = self.check_transmission(cmd, p.data, out) else {
+                return;
+            };
+            let data = blocks.join();
+            if data.is_done() {
+                self.complete(cmd, id, data.finish(), out);
+            } else {
+                self.finishing = Some(Box::new(Finishing { cmd, id, data }));
+            }
         }
     }
 
@@ -600,9 +634,12 @@ impl Exec<'_> {
             self.push_chunk(&mut p, payload, out);
             self.upload.pending = Some(p);
         } else {
-            let mut data = Base64Decoder::default();
+            // 1 つの命令で届くデータは、長さが決まっているので、まとめ直さない
+            let mut data = Base64Decoder::<Vec<u8>>::default();
             data.push(payload);
-            self.finish(cmd, data, out);
+            if let Some((cmd, id, data)) = self.check_transmission(cmd, data, out) {
+                self.complete(cmd, id, data, out);
+            }
         }
     }
 
@@ -627,11 +664,55 @@ impl Exec<'_> {
         }
     }
 
-    fn finish(&mut self, cmd: ParsedTransmission, b64: Base64Decoder, out: &mut Vec<u8>) {
+    /// 届き終えたデータを確かめ、画像の ID を決める。誤りなら返事をして `None`。確かめたものは
+    /// [`Exec::complete`] に渡す。
+    fn check_transmission<O: ByteSink>(
+        &mut self,
+        cmd: ParsedTransmission,
+        b64: Base64Decoder<O>,
+        out: &mut Vec<u8>,
+    ) -> Option<(ParsedTransmission, u32, O)> {
+        // `i=` が無ければ、送るだけの a=t も、送って置く a=T も、新しい名前の無い画像にする。
+        let id = match cmd.action {
+            TransmitAction::Frame => 0,
+            TransmitAction::Transmit | TransmitAction::TransmitPlace if cmd.target.id == 0 => {
+                self.images.fresh_id()
+            }
+            _ => cmd.target.id,
+        };
+        match self.check_data(b64) {
+            Ok(data) => Some((cmd, id, data)),
+            Err(f) => {
+                send(&cmd.reply(), id, Err(f), out);
+                None
+            }
+        }
+    }
+
+    /// 届いた base64 の長さと形を確かめ、戻したデータを返す。
+    fn check_data<O: ByteSink>(&self, b64: Base64Decoder<O>) -> Result<O, Fail> {
+        if b64.is_empty() {
+            return Err(("ENODATA", "no image data"));
+        }
+        if b64.len() / 4 * 3 > self.images.quota() {
+            return Err(too_big());
+        }
+        b64.finish().ok_or((EINVAL, "invalid base64 data"))
+    }
+
+    /// 戻したデータを画像かコマにして表に入れ、`a=T` なら置き、返事をする。`assigned` は [`Exec::check_transmission`] が
+    /// 決めた ID。
+    fn complete(
+        &mut self,
+        cmd: ParsedTransmission,
+        assigned: u32,
+        data: Vec<u8>,
+        out: &mut Vec<u8>,
+    ) {
         let reply = cmd.reply();
         if cmd.action == TransmitAction::Frame {
             let frame = cmd.frame;
-            let result = match self.build(cmd, 0, b64) {
+            let result = match build(cmd, assigned, data) {
                 Ok(Some(data)) => self.add_frame(&reply, frame, data),
                 Ok(None) => return,
                 Err(f) => Err((0, f)),
@@ -644,17 +725,7 @@ impl Exec<'_> {
         }
         let place = cmd.action == TransmitAction::TransmitPlace;
         let place_keys = cmd.place;
-        // `i=` が無ければ、送るだけの a=t も、送って置く a=T も、新しい名前の無い画像にする。
-        let assigned = if cmd.target.id == 0
-            && matches!(
-                cmd.action,
-                TransmitAction::Transmit | TransmitAction::TransmitPlace
-            ) {
-            self.images.fresh_id()
-        } else {
-            cmd.target.id
-        };
-        match self.build(cmd, assigned, b64) {
+        match build(cmd, assigned, data) {
             Ok(image) => {
                 if let Some(image) = image {
                     if !self.images.insert(image) {
@@ -678,66 +749,54 @@ impl Exec<'_> {
             Err(f) => send(&reply, assigned, Err(f), out),
         }
     }
+}
 
-    /// 検査して画像にする。問い合わせなら `Ok(None)`。
-    fn build(
-        &self,
-        cmd: ParsedTransmission,
-        id: u32,
-        b64: Base64Decoder,
-    ) -> Result<Option<Image>, Fail> {
-        if b64.is_empty() {
-            return Err(("ENODATA", "no image data"));
-        }
-        if b64.len() / 4 * 3 > self.images.quota() {
-            return Err(too_big());
-        }
-        let data = b64.finish().ok_or((EINVAL, "invalid base64 data"))?;
-        let (mut width, mut height) = (cmd.width, cmd.height);
-        match cmd.format {
-            ImageFormat::Png => {
-                if !cmd.compressed {
-                    let (w, h) = png::image_size(&data).ok_or((EINVAL, "invalid PNG data"))?;
-                    (width, height) = (w, h);
-                }
+/// 検査して画像にする。問い合わせなら `Ok(None)`。
+fn build(cmd: ParsedTransmission, id: u32, data: Vec<u8>) -> Result<Option<Image>, Fail> {
+    let (mut width, mut height) = (cmd.width, cmd.height);
+    match cmd.format {
+        ImageFormat::Png => {
+            if !cmd.compressed {
+                let (w, h) = png::image_size(&data).ok_or((EINVAL, "invalid PNG data"))?;
+                (width, height) = (w, h);
             }
-            ImageFormat::Rgb | ImageFormat::Rgba => {
-                if width == 0 || height == 0 {
-                    return Err((EINVAL, "width and height (s and v) are required"));
-                }
-                if !cmd.compressed {
-                    let bpp: usize = if cmd.format == ImageFormat::Rgb { 3 } else { 4 };
-                    let expected = (width as usize)
-                        .checked_mul(height as usize)
-                        .and_then(|n| n.checked_mul(bpp));
-                    if expected != Some(data.len()) {
-                        return Err((
-                            EINVAL,
-                            "data length does not match width, height and format",
-                        ));
-                    }
+        }
+        ImageFormat::Rgb | ImageFormat::Rgba => {
+            if width == 0 || height == 0 {
+                return Err((EINVAL, "width and height (s and v) are required"));
+            }
+            if !cmd.compressed {
+                let bpp: usize = if cmd.format == ImageFormat::Rgb { 3 } else { 4 };
+                let expected = (width as usize)
+                    .checked_mul(height as usize)
+                    .and_then(|n| n.checked_mul(bpp));
+                if expected != Some(data.len()) {
+                    return Err((
+                        EINVAL,
+                        "data length does not match width, height and format",
+                    ));
                 }
             }
         }
-        if width > MAX_DIMENSION || height > MAX_DIMENSION {
-            return Err((EINVAL, "image dimensions too large"));
-        }
-        if cmd.action == TransmitAction::Query {
-            return Ok(None);
-        }
-        Ok(Some(Image {
-            id,
-            number: (cmd.target.number != 0).then_some(cmd.target.number),
-            format: cmd.format,
-            compressed: cmd.compressed,
-            width,
-            height,
-            data,
-            serial: 0,
-            first_serial: 0,
-            animation: Default::default(),
-        }))
     }
+    if width > MAX_DIMENSION || height > MAX_DIMENSION {
+        return Err((EINVAL, "image dimensions too large"));
+    }
+    if cmd.action == TransmitAction::Query {
+        return Ok(None);
+    }
+    Ok(Some(Image {
+        id,
+        number: (cmd.target.number != 0).then_some(cmd.target.number),
+        format: cmd.format,
+        compressed: cmd.compressed,
+        width,
+        height,
+        data,
+        serial: 0,
+        first_serial: 0,
+        animation: Default::default(),
+    }))
 }
 
 /// APC `G` の命令 1 つを実行する。画像の表を書き、命令が頼んだ仕事（置く・消す）を画面に当て、
@@ -748,6 +807,31 @@ pub(crate) fn apply(
     screen: &mut Screen,
     command: Command<'_>,
 ) -> Output {
+    execute(images, upload, screen, |exec, reply| {
+        exec.command(command, reply)
+    })
+}
+
+/// まとめ終わった分割送信（[`Finishing`]）を画像にする。出力は [`apply`] と同じで、残りは行送りだけ。
+pub(crate) fn finish_upload(
+    images: &mut Images,
+    upload: &mut Upload,
+    screen: &mut Screen,
+    rest: Finishing,
+) -> Output {
+    let Finishing { cmd, id, data } = rest;
+    execute(images, upload, screen, |exec, reply| {
+        exec.complete(cmd, id, data.finish(), reply)
+    })
+}
+
+/// `run` を実行し、頼まれた仕事を画面に当てて、出力にする。
+fn execute(
+    images: &mut Images,
+    upload: &mut Upload,
+    screen: &mut Screen,
+    run: impl FnOnce(&mut Exec<'_>, &mut Vec<u8>),
+) -> Output {
     placement::settle(images, screen);
     let mut reply = Vec::new();
     let mut exec = Exec {
@@ -755,18 +839,21 @@ pub(crate) fn apply(
         screen,
         upload,
         effects: Vec::new(),
+        finishing: None,
     };
-    exec.command(command, &mut reply);
+    run(&mut exec, &mut reply);
     let Exec {
         images,
         screen,
         effects,
+        finishing,
         ..
     } = exec;
     let feed = placement::apply_effects(images, screen, effects);
     Output {
         reply,
         feed,
+        finishing,
         work: images.take_work(),
     }
 }
