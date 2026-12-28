@@ -9,6 +9,7 @@
 //! - `scroll`: 範囲を上下へ送る処理と、スクロールバック（履歴）の更新（押し出した行を残す・上限を
 //!   超えた分を捨てる・kitty の unscrolling で戻す・全部捨てる）。
 //! - `pushes`: 下に動かない行を残した行送りの記録。覚えておいた行の通し番号（選択の端）を、今の番号に直す。
+//! - `wipes`: 画面全体を消した記録。覚えておいた行（選択の端）の字が、その後に消されたかを知るのに使う。
 //! - `released`: 画面から外した行（捨てたスクロールバックなど）を、少しずつ解放する。
 //! - `feed`: 行送りを何回もする手続きを、仕事量が画面の大きさまでの歩みに区切って進める（[`Feed`]）。
 //! - `gaps`: スクロールバックの中の同じ空の行の並びを、行を作らずに数として持つ。
@@ -28,10 +29,12 @@ mod reflow;
 mod released;
 mod scroll;
 mod sized;
+mod wipes;
 
 pub(crate) use feed::Feed;
 pub(super) use pushes::Pushes;
 pub(crate) use released::Released;
+pub(super) use wipes::Wipes;
 
 /// 行。
 #[derive(Clone, Debug)]
@@ -211,6 +214,8 @@ pub(crate) struct Buffer {
     pub trimmed: u64,
     /// 下に動かない行を残した行送りの記録。その行送りでは、動かない行の通し番号が増える。
     pub pushes: Pushes,
+    /// 画面全体を消した記録。
+    pub wipes: Wipes,
     /// ほかの配置を親にして、親からのずれで位置が決まる配置。足した順。
     pub relatives: Vec<RelativePlacement>,
     /// 画像の配置の数の見積もり。足すたびに増やし、数え直すまで減らさないので、本当の数以上。
@@ -258,6 +263,7 @@ impl Buffer {
             reflow_enabled: true,
             trimmed: 0,
             pushes: Pushes::default(),
+            wipes: Wipes::default(),
             relatives: Vec::new(),
             placements_bound: 0,
             placements_added: 0,

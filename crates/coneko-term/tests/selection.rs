@@ -698,3 +698,105 @@ fn two_views_of_one_terminal_keep_separate_selections() {
     let r = second.range(t.screen()).unwrap();
     assert_eq!((r.start, r.end), (p(1, 1), p(1, 2)));
 }
+
+/// 画面全体を消したら（`clear` や Ctrl+L）、消した字にかかっていた選択は消え、同じ所に書いた字も選ばない。
+#[test]
+fn erasing_the_whole_screen_clears_the_selection_on_it() {
+    for erase in [
+        "\x1b[H\x1b[2J\x1b[3J", // clear（xterm-256color）
+        "\x1b[3J\x1b[H\x1b[2J", // macOS の clear
+        "\x1b[H\x1b[2J",        // Ctrl+L
+        "\x1b[H\x1b[J",         // Ctrl+L（カーソルから下を消す形）
+    ] {
+        for scrolled in [0, 5] {
+            let mut t = term(3, 10, 100, &lines("line", 3 + scrolled));
+            let mut sel = Selection::new();
+            drag(&mut sel, t.screen(), p(scrolled + 1, 0), p(scrolled + 2, 3));
+            t.write(erase.as_bytes());
+            assert_eq!(sel.range(t.screen()), None, "{erase:?}, {scrolled}");
+            t.write(b"$ next\r\n$ next\r\n$ next");
+            sel.sync(t.screen());
+            assert_eq!(sel.range(t.screen()), None, "{erase:?}, {scrolled}");
+        }
+    }
+}
+
+/// 画面を消しても、履歴に残っている字の選択は残る。消した所にかかる選択は、全部消える。
+#[test]
+fn erasing_the_whole_screen_keeps_a_selection_in_the_scrollback() {
+    let mut t = term(3, 10, 100, &lines("line", 6));
+    let (mut above, mut across) = (Selection::new(), Selection::new());
+    drag(&mut above, t.screen(), p(1, 0), p(2, 4));
+    drag(&mut across, t.screen(), p(1, 0), p(3, 4));
+    t.write(b"\x1b[H\x1b[2J");
+    assert_eq!(above.text(t.screen()), "line1\nline2");
+    assert_eq!(across.range(t.screen()), None);
+}
+
+/// 字の切れ目で選び、画面の一番上の行の頭で終わる選択は、画面の字を含まないので残る。
+#[test]
+fn erasing_the_whole_screen_keeps_a_selection_that_ends_at_its_top_left() {
+    let mut t = term(3, 10, 100, &lines("line", 6));
+    let mut sel = Selection::new();
+    let left = Some(CellSide::Left);
+    sel.start(t.screen(), SelectionKind::Cell, p(1, 0), left);
+    sel.extend(t.screen(), p(3, 0), left);
+    let before = sel.text(t.screen());
+    t.write(b"\x1b[H\x1b[2J");
+    assert_eq!(sel.text(t.screen()), before);
+    assert!(before.starts_with("line1\nline2"));
+}
+
+/// 1 回の書き込みで、消す・送る・もう一度消すが続いても、最初に消された字の選択は残らない。
+#[test]
+fn an_earlier_erase_in_the_same_write_clears_the_selection() {
+    let mut t = term(3, 10, 100, "gone");
+    let mut sel = Selection::new();
+    drag(&mut sel, t.screen(), p(0, 0), p(0, 3));
+    t.write(b"\x1b[H\x1b[2Jnext\x1b[3;1H\r\n\x1b[2J");
+    sel.sync(t.screen());
+    assert_eq!(sel.range(t.screen()), None);
+}
+
+/// スクロールバックの行を画面に戻してから消したら、戻した行の選択も消える。
+#[test]
+fn erasing_text_brought_back_from_the_scrollback_clears_the_selection() {
+    let mut t = term(3, 10, 100, &lines("line", 6));
+    let mut sel = Selection::new();
+    drag(&mut sel, t.screen(), p(2, 0), p(2, 4));
+    t.write(b"\x1b[2J\x1b[1+T\x1b[H\x1b[2Jnext");
+    sel.sync(t.screen());
+    assert_eq!(sel.range(t.screen()), None);
+}
+
+/// 画面の字を履歴へ移してから消す形（ED 22）では、選択は字に付いて履歴へ移る。
+#[test]
+fn a_selection_follows_the_text_moved_to_the_scrollback_before_erasing() {
+    let mut t = term(3, 10, 100, &lines("line", 3));
+    let mut sel = Selection::new();
+    drag(&mut sel, t.screen(), p(0, 0), p(1, 4));
+    t.write(b"\x1b[22J");
+    assert_eq!(sel.text(t.screen()), "line0\nline1");
+}
+
+/// 画面の一部だけを消したときと、消した後に選んだものは、消えない。
+#[test]
+fn erasing_a_part_of_the_screen_keeps_the_selection() {
+    let mut t = term(3, 10, 100, "\x1b[2Jhead\r\nbody");
+    let mut sel = Selection::new();
+    drag(&mut sel, t.screen(), p(0, 0), p(0, 3));
+    t.write(b"\x1b[2;1H\x1b[J\x1b[K\x1b[1;1H\x1b[1J");
+    sel.sync(t.screen());
+    assert!(sel.is_active(t.screen()));
+}
+
+/// 消した後に、スクロールバックから戻した行が下に残ったまま上の行が送られても、消されていない字の選択は残る。
+#[test]
+fn a_later_scroll_above_the_selection_does_not_count_as_erasing_it() {
+    let mut t = term(3, 10, 100, &lines("line", 6));
+    let mut sel = Selection::new();
+    drag(&mut sel, t.screen(), p(2, 0), p(2, 4));
+    t.write(b"\x1b[2J\x1b[3+T\x1b[1;2r\x1b[2;1H\r\n");
+    sel.sync(t.screen());
+    assert_eq!(sel.text(t.screen()), "line2");
+}

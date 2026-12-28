@@ -704,6 +704,18 @@ test("selection: cleared by resize, reset and a switch of screens", async () => 
   t.dispose();
 });
 
+test("selection: cleared when the program erases the whole screen", async () => {
+  const t = createTerminal({ cols: 10, rows: 3 });
+  await write(t, "hello");
+  drag(t, 0, 0, 3, 0);
+  let changes = 0;
+  t.onSelectionChange(() => changes++);
+  await write(t, "\x1b[H\x1b[2J\x1b[3J$ next");
+  assert.equal(t.hasSelection(), false);
+  assert.equal(changes, 1);
+  t.dispose();
+});
+
 test("selection: resizing back to the old size does not bring the selection back", async () => {
   const t = createTerminal({ cols: 10, rows: 3 });
   await write(t, "hello world, this wraps");
