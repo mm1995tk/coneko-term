@@ -372,12 +372,18 @@ impl Selection {
         };
         let wipes = screen.wipes();
         // 選んだ後に画面全体が消され、選んだ字が（一部でも）そこにあった
-        let last = held.anchor_end.max(held.head_end).row;
-        if wipes.count != held.wiped && last >= wipes.from {
+        let end = held.anchor_end.max(held.head_end);
+        // 字の切れ目で選んだ範囲が行の頭で終わるなら、その行の字は含まない
+        let last = if held.edges && end.col == 0 {
+            end.row.saturating_sub(1)
+        } else {
+            end.row
+        };
+        if wipes.erased(held.wiped, last) {
             return None;
         }
         Some(Held {
-            wiped: wipes.count,
+            wiped: wipes.count(),
             ..held
         })
     }
@@ -388,7 +394,7 @@ impl Selection {
         let p = clamp(screen, at);
         let layout = Layout::of(screen);
         let pushed = screen.pushes().total();
-        let wiped = screen.wipes().count;
+        let wiped = screen.wipes().count();
         self.held = Some(match kind {
             SelectionKind::Cell => {
                 let a = stable(
@@ -494,7 +500,7 @@ impl Selection {
             head_end: head,
             layout: Layout::of(screen),
             pushed: screen.pushes().total(),
-            wiped: screen.wipes().count,
+            wiped: screen.wipes().count(),
         });
     }
 
@@ -514,7 +520,7 @@ impl Selection {
             head_end: head,
             layout: Layout::of(screen),
             pushed: screen.pushes().total(),
-            wiped: screen.wipes().count,
+            wiped: screen.wipes().count(),
         });
     }
 

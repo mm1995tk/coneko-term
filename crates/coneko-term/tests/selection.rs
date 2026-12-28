@@ -733,6 +733,31 @@ fn erasing_the_whole_screen_keeps_a_selection_in_the_scrollback() {
     assert_eq!(across.range(t.screen()), None);
 }
 
+/// 字の切れ目で選び、画面の一番上の行の頭で終わる選択は、画面の字を含まないので残る。
+#[test]
+fn erasing_the_whole_screen_keeps_a_selection_that_ends_at_its_top_left() {
+    let mut t = term(3, 10, 100, &lines("line", 6));
+    let mut sel = Selection::new();
+    let left = Some(CellSide::Left);
+    sel.start(t.screen(), SelectionKind::Cell, p(1, 0), left);
+    sel.extend(t.screen(), p(3, 0), left);
+    let before = sel.text(t.screen());
+    t.write(b"\x1b[H\x1b[2J");
+    assert_eq!(sel.text(t.screen()), before);
+    assert!(before.starts_with("line1\nline2"));
+}
+
+/// 1 回の書き込みで、消す・送る・もう一度消すが続いても、最初に消された字の選択は残らない。
+#[test]
+fn an_earlier_erase_in_the_same_write_clears_the_selection() {
+    let mut t = term(3, 10, 100, "gone");
+    let mut sel = Selection::new();
+    drag(&mut sel, t.screen(), p(0, 0), p(0, 3));
+    t.write(b"\x1b[H\x1b[2Jnext\x1b[3;1H\r\n\x1b[2J");
+    sel.sync(t.screen());
+    assert_eq!(sel.range(t.screen()), None);
+}
+
 /// 画面の字を履歴へ移してから消す形（ED 22）では、選択は字に付いて履歴へ移る。
 #[test]
 fn a_selection_follows_the_text_moved_to_the_scrollback_before_erasing() {

@@ -9,6 +9,7 @@
 //! - `scroll`: 範囲を上下へ送る処理と、スクロールバック（履歴）の更新（押し出した行を残す・上限を
 //!   超えた分を捨てる・kitty の unscrolling で戻す・全部捨てる）。
 //! - `pushes`: 下に動かない行を残した行送りの記録。覚えておいた行の通し番号（選択の端）を、今の番号に直す。
+//! - `wipes`: 画面全体を消した記録。覚えておいた行（選択の端）の字が、その後に消されたかを知るのに使う。
 //! - `released`: 画面から外した行（捨てたスクロールバックなど）を、少しずつ解放する。
 //! - `feed`: 行送りを何回もする手続きを、仕事量が画面の大きさまでの歩みに区切って進める（[`Feed`]）。
 //! - `gaps`: スクロールバックの中の同じ空の行の並びを、行を作らずに数として持つ。
@@ -28,10 +29,12 @@ mod reflow;
 mod released;
 mod scroll;
 mod sized;
+mod wipes;
 
 pub(crate) use feed::Feed;
 pub(super) use pushes::Pushes;
 pub(crate) use released::Released;
+pub(super) use wipes::Wipes;
 
 /// 行。
 #[derive(Clone, Debug)]
@@ -190,15 +193,6 @@ pub struct SavedCursor {
     pub pending_wrap: bool,
     /// そのときの字の属性。
     pub attrs: Attrs,
-}
-
-/// 画面全体を消した記録。前に覚えた行（選択の端）の字が、その後に消されたかを知るのに使う。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Wipes {
-    /// 消した回数。
-    pub count: u64,
-    /// 最後に消したときの、画面の一番上の行の通し番号。
-    pub from: u64,
 }
 
 #[derive(Clone, Debug)]

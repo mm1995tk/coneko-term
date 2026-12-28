@@ -273,16 +273,14 @@ impl Screen {
     }
 
     /// 画面全体を消した記録（[`selection::Selection`] が、選んだ字が消されたかを知るのに使う）。
-    fn wipes(&self) -> Wipes {
-        self.buf().wipes
+    fn wipes(&self) -> &Wipes {
+        &self.buf().wipes
     }
 
     /// 画面全体を消したことを記録する。
     fn record_wipe(&mut self) {
-        let from = self.scrollback_trimmed() + self.scrollback_len() as u64;
-        let wipes = &mut self.buf_mut().wipes;
-        wipes.count += 1;
-        wipes.from = from;
+        let top = self.scrollback_trimmed() + self.scrollback_len() as u64;
+        self.buf_mut().wipes.add(top);
     }
 
     /// スクロールバックの `i` 行目。0 が一番古い行。
