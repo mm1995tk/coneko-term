@@ -811,7 +811,7 @@ fn image_upload(head: &str, data: &[u8], packet: usize, tail: &str) -> Vec<u8> {
     v
 }
 
-/// 塊 4 つに分かれて溜まる、256x256 の RGB の画素。
+/// 塊 3 つに分かれて溜まる、256x256 の RGB の画素。
 fn upload_pixels() -> Vec<u8> {
     (0..256 * 256 * 3u32).map(|i| (i * 7 % 251) as u8).collect()
 }

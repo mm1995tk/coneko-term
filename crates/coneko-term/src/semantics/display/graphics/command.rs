@@ -232,7 +232,7 @@ struct Pending {
 pub(crate) struct Finishing {
     /// 最初の塊の命令。
     cmd: ParsedTransmission,
-    /// 画像の ID（[`Exec::finish`] が決めたもの）。
+    /// 画像の ID（[`Exec::check_transmission`] が決めたもの）。
     id: u32,
     data: Joining,
 }
@@ -596,7 +596,7 @@ impl Exec<'_> {
         if more {
             self.upload.pending = Some(p);
         } else if let Some(cmd) = p.cmd {
-            let Some((cmd, id, blocks)) = self.finish(cmd, p.data, out) else {
+            let Some((cmd, id, blocks)) = self.check_transmission(cmd, p.data, out) else {
                 return;
             };
             let data = blocks.join();
@@ -637,7 +637,7 @@ impl Exec<'_> {
             // 1 つの命令で届くデータは、長さが決まっているので、まとめ直さない
             let mut data = Base64Decoder::<Vec<u8>>::default();
             data.push(payload);
-            if let Some((cmd, id, data)) = self.finish(cmd, data, out) {
+            if let Some((cmd, id, data)) = self.check_transmission(cmd, data, out) {
                 self.complete(cmd, id, data, out);
             }
         }
@@ -666,7 +666,7 @@ impl Exec<'_> {
 
     /// 届き終えたデータを確かめ、画像の ID を決める。誤りなら返事をして `None`。確かめたものは
     /// [`Exec::complete`] に渡す。
-    fn finish<O: ByteSink>(
+    fn check_transmission<O: ByteSink>(
         &mut self,
         cmd: ParsedTransmission,
         b64: Base64Decoder<O>,
@@ -700,7 +700,7 @@ impl Exec<'_> {
         b64.finish().ok_or((EINVAL, "invalid base64 data"))
     }
 
-    /// 戻したデータを画像かコマにして表に入れ、`a=T` なら置き、返事をする。`assigned` は [`Exec::finish`] が
+    /// 戻したデータを画像かコマにして表に入れ、`a=T` なら置き、返事をする。`assigned` は [`Exec::check_transmission`] が
     /// 決めた ID。
     fn complete(
         &mut self,
