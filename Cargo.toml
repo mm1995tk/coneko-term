@@ -9,6 +9,8 @@ members = [
 [workspace.package]
 version = "0.8.0"
 edition = "2021"
+# ビルドに要る Rust の最低の版（`slice::as_chunks` が 1.88 から）。もっと新しい版の API を使うときは上げる
+rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/mm1995tk/coneko-term"
 

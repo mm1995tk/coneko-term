@@ -3,6 +3,7 @@ name = "terminal-specs"
 description = "Identifiers, values and wire formats of the external terminal standards (ECMA-48, DEC, xterm, kitty) used by coneko-term."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

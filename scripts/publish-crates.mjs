@@ -72,11 +72,17 @@ export function publishPlan(crates, published, { dryRun }) {
   return { pending, args };
 }
 
-// 今の版が crates.io にあるか。200 ならある、404 なら無い。それ以外（ネットワークの失敗・429・5xx など）は例外を投げる。
+// crates.io の応答を待つ時間の上限（ミリ秒）。応答の無い接続で、ジョブの時間切れまで止まらないようにする
+const REQUEST_TIMEOUT_MS = 30_000;
+
+// 今の版が crates.io にあるか。200 ならある、404 なら無い。それ以外（ネットワークの失敗・時間切れ・429・5xx など）は例外を投げる。
 // 失敗を「ある」と読むと、何も公開せずに成功で終わってしまうため
 async function isPublished({ name, version }) {
   const url = `https://crates.io/api/v1/crates/${encodeURIComponent(name)}/${encodeURIComponent(version)}`;
-  const res = await fetch(url, { headers: { "User-Agent": USER_AGENT } });
+  const res = await fetch(url, {
+    headers: { "User-Agent": USER_AGENT },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
   if (res.status === 200) return true;
   if (res.status === 404) return false;
   throw new Error(`${name}@${version}: crates.io の応答が ${res.status}（${url}）`);
