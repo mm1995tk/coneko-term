@@ -607,6 +607,35 @@ fn ris_clears_the_selection() {
     assert_eq!(sel.range(t.screen()), None);
 }
 
+/// 1 回の書き込みで代替画面を出て入り直したら、中身は新しいので、代替画面の選択は消える。
+#[test]
+fn reopening_the_alternate_screen_in_one_write_clears_the_selection() {
+    let mut t = term(4, 10, 100, "\x1b[?1049habc");
+    let mut sel = Selection::new();
+    drag(&mut sel, t.screen(), p(0, 0), p(0, 2));
+    t.write(b"\x1b[?1049l\x1b[?1049hxyz");
+    sel.sync(t.screen());
+    assert_eq!(sel.range(t.screen()), None);
+    // 入り直す前と後に、下に動かない行を残した行送りがあり、入り直した後に画面全体を消しても同じ
+    let mut t = term(4, 10, 100, "\x1b[?1049h\x1b[1;2r\x1b[2;1Habc\n");
+    drag(&mut sel, t.screen(), p(0, 0), p(0, 2));
+    sel.sync(t.screen());
+    t.write(b"\x1b[?1049l\x1b[?1049h\x1b[H\x1b[2J\x1b[1;2r\x1b[2;1H\n\x1b[1;3r\x1b[3;1H\n\n");
+    sel.sync(t.screen());
+    assert_eq!(sel.range(t.screen()), None);
+}
+
+/// 代替画面に入って主画面に戻るだけなら、主画面の字は変わらないので、選択は残る。
+#[test]
+fn visiting_the_alternate_screen_in_one_write_keeps_the_main_selection() {
+    let mut t = term(3, 10, 100, "hello");
+    let mut sel = Selection::new();
+    drag(&mut sel, t.screen(), p(0, 0), p(0, 3));
+    t.write(b"\x1b[?1049halt\x1b[?1049l");
+    sel.sync(t.screen());
+    assert_eq!(sel.text(t.screen()), "hell");
+}
+
 #[test]
 fn resize_clears_the_selection_and_resizing_back_does_not_restore_it() {
     let mut t = term(3, 10, 100, "hello");

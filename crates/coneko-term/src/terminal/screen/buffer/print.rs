@@ -215,7 +215,7 @@ mod tests {
             "\u{1F468}\u{200D}\u{1F469}",
             "\u{2764}\u{FE0F}",
         ] {
-            let mut b = Buffer::new(3, 10, 0);
+            let mut b = Buffer::new(3, 10, 0, 0);
             b.cursor.y = 1;
             b.clear_dirty();
             b.work = 0;
@@ -230,7 +230,7 @@ mod tests {
     /// 右端の列にある字は広げられないので 1 セルのまま。
     #[test]
     fn a_char_widened_at_the_right_edge() {
-        let mut b = Buffer::new(2, 4, 0);
+        let mut b = Buffer::new(2, 4, 0, 0);
         print_str(&mut b, "ab\u{2764}\u{FE0F}", true);
         let cells = &b.line(0).cells;
         assert_eq!(cells[2].width, 2);
@@ -240,7 +240,7 @@ mod tests {
         assert!(b.line(0).wrapped);
         assert_eq!(row_text(&b, 1), "c");
 
-        let mut b = Buffer::new(2, 4, 0);
+        let mut b = Buffer::new(2, 4, 0, 0);
         print_str(&mut b, "abc\u{2764}\u{FE0F}", true);
         let cells = &b.line(0).cells;
         assert_eq!(cells[3].text(), "\u{2764}\u{FE0F}");
@@ -251,7 +251,7 @@ mod tests {
     /// 全角の字の右半分に結合文字の付いた字を上書きすると、左半分も消える。結合文字は、上書きした字に付く。
     #[test]
     fn overwriting_a_wide_char_with_a_combining_mark() {
-        let mut b = Buffer::new(2, 6, 0);
+        let mut b = Buffer::new(2, 6, 0, 0);
         print_str(&mut b, "あ\u{3099}い", true);
         b.cursor.x = 1;
         print_str(&mut b, "e\u{301}", true);
@@ -270,9 +270,9 @@ mod tests {
         for alt in [false, true] {
             for cols in [3, 5, 8] {
                 let mut b = if alt {
-                    Buffer::new_alt(3, 6)
+                    Buffer::new_alt(3, 6, 0)
                 } else {
-                    Buffer::new(3, 6, 10)
+                    Buffer::new(3, 6, 10, 0)
                 };
                 print_str(&mut b, "aあ\u{3099}e\u{301}", true);
                 b.resize(3, cols);

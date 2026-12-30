@@ -135,8 +135,8 @@ pub struct Screen {
     pub extra_cursors: ExtraCursors,
     /// まだ回収していない仕事量のうち、どちらのバッファのものでもない分（[`crate::support::work`]）。
     work: u64,
-    /// 初期の状態に戻した回数（[`Screen::reset`]）。覚えている行の位置が、戻す前のものかを知るのに使う。
-    resets: u64,
+    /// 次に作るバッファの世代の番号（[`Buffer::generation`]）。作るたびに増やし、初期の状態に戻しても 0 に戻さない。
+    next_generation: u64,
 }
 
 impl Screen {
@@ -147,11 +147,16 @@ impl Screen {
 
     /// スクロールバックの行数を指定する。行数と列数は 1 以上。
     pub fn with_scrollback(rows: usize, cols: usize, scrollback: usize) -> Screen {
+        Screen::with_generation(rows, cols, scrollback, 0)
+    }
+
+    /// 新しい画面。バッファの世代の番号は `generation` から付ける。
+    fn with_generation(rows: usize, cols: usize, scrollback: usize, generation: u64) -> Screen {
         assert!(rows >= 1 && cols >= 1, "rows and cols must be at least 1");
         Screen {
             buffers: PerScreen {
-                main: Buffer::new(rows, cols, scrollback),
-                alt: Buffer::new_alt(rows, cols),
+                main: Buffer::new(rows, cols, scrollback, generation),
+                alt: Buffer::new_alt(rows, cols, generation + 1),
             },
             alt_active: false,
             pen: Attrs::default(),
@@ -163,7 +168,7 @@ impl Screen {
             insert_mode: false,
             extra_cursors: ExtraCursors::default(),
             work: 0,
-            resets: 0,
+            next_generation: generation + 2,
         }
     }
 
@@ -180,9 +185,9 @@ impl Screen {
         self.cursor_blinking = self.default_cursor_blinking;
     }
 
-    /// 初期の状態に戻した回数。
-    pub(crate) fn resets(&self) -> u64 {
-        self.resets
+    /// 今の画面のバッファの世代の番号（[`Buffer::generation`]）。
+    pub(crate) fn generation(&self) -> u64 {
+        self.buf().generation
     }
 
     /// まだ回収していない仕事量を取り出して 0 に戻す。主画面と代替画面の両方のバッファの分を含む
@@ -217,7 +222,8 @@ impl Screen {
     fn renew_alt(&mut self) {
         let (rows, cols) = (self.buffers.main.rows, self.buffers.main.cols);
         let carried = self.buffers.alt.work;
-        self.buffers.alt = Buffer::new_alt(rows, cols);
+        self.buffers.alt = Buffer::new_alt(rows, cols, self.next_generation);
+        self.next_generation += 1;
         self.buffers.alt.work = carried;
         // 古いバッファを捨て、新しいバッファを作る
         self.charge(work::cells(rows.saturating_mul(cols).saturating_mul(2)));
@@ -698,11 +704,12 @@ impl Screen {
         let carried = self.take_work();
         let made = rows.saturating_mul(cols).saturating_mul(2);
         let cursors = self.extra_cursors.len();
-        let resets = self.resets + 1;
         let blinking = self.default_cursor_blinking;
-        let old = std::mem::replace(self, Screen::with_scrollback(rows, cols, max));
+        let old = std::mem::replace(
+            self,
+            Screen::with_generation(rows, cols, max, self.next_generation),
+        );
         self.set_default_cursor_blinking(blinking);
-        self.resets = resets;
         self.work = carried;
         self.charge(work::cells(made) + cursors);
         let PerScreen { main, alt } = old.buffers;

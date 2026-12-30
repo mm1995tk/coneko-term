@@ -273,8 +273,8 @@ type Current = (i128, usize);
 /// 行の並びの素性。これが変わると、覚えている位置は別の行を指す。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Layout {
-    resets: u64,
-    alt: bool,
+    /// 画面のバッファの世代の番号。主画面と代替画面でも、作り直す前と後でも違う。
+    generation: u64,
     rows: usize,
     cols: usize,
 }
@@ -282,8 +282,7 @@ struct Layout {
 impl Layout {
     fn of(screen: &Screen) -> Layout {
         Layout {
-            resets: screen.resets(),
-            alt: screen.is_alt_screen(),
+            generation: screen.generation(),
             rows: screen.rows(),
             cols: screen.cols(),
         }

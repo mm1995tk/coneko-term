@@ -37,11 +37,14 @@ impl Pushes {
         self.follow_to(seen, self.total, serial)
     }
 
-    /// 合計が `seen` だったときの通し番号 `serial` の、合計が `to`（`seen` 以上）だったときの通し番号。
-    /// もう分からなければ `None`。
+    /// 合計が `seen` だったときの通し番号 `serial` の、合計が `to` だったときの通し番号。
+    /// もう分からないか、`to` が `seen` より前なら `None`。
     pub(crate) fn follow_to(&self, seen: u64, to: u64, serial: u64) -> Option<u64> {
         if seen == to {
             return Some(serial);
+        }
+        if to < seen {
+            return None;
         }
         let first = self.list.partition_point(|p| p.before + p.count <= seen);
         if self.list.get(first).is_none_or(|p| p.before > seen) {
@@ -79,5 +82,21 @@ impl Pushes {
     pub(super) fn forget(&mut self) {
         self.list.clear();
         self.total += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 覚えた合計より前には戻せない。
+    #[test]
+    fn a_total_before_the_seen_one_is_unknown() {
+        let mut pushes = Pushes::default();
+        pushes.add(2, 1);
+        pushes.add(3, 2);
+        pushes.add(9, 1);
+        assert_eq!(pushes.follow_to(3, 1, 5), None);
+        assert_eq!(pushes.follow_to(1, 3, 5), Some(7));
     }
 }
