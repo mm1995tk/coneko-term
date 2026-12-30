@@ -321,7 +321,7 @@ mod tests {
     /// 行 1・2、列 2・3 に、縦 2 行・横 2 列の字を置き、印を消した画面。
     fn placed() -> Buffer {
         let pen = Attrs::default();
-        let mut b = Buffer::new(4, 6, 0);
+        let mut b = Buffer::new(4, 6, 0, 0);
         b.cursor.x = 2;
         b.cursor.y = 1;
         b.print_sized(block("A", 2, 2), &pen, true);

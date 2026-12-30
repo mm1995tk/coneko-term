@@ -197,6 +197,9 @@ pub struct SavedCursor {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Buffer {
+    /// 世代の番号。[`super::Screen`] がバッファを作るたびに新しい番号を渡すので、番号が違えば別のバッファ。覚えている
+    /// 行の位置や記録の数が、このバッファのものかを知るのに使う。
+    pub generation: u64,
     /// 先頭がスクロールバックの一番古い行。末尾の `rows` 行が見えている画面。
     pub lines: VecDeque<Line>,
     pub rows: usize,
@@ -247,8 +250,9 @@ fn default_tabs(cols: usize) -> Vec<bool> {
 }
 
 impl Buffer {
-    pub fn new(rows: usize, cols: usize, max_scrollback: usize) -> Buffer {
+    pub fn new(rows: usize, cols: usize, max_scrollback: usize, generation: u64) -> Buffer {
         Buffer {
+            generation,
             lines: (0..rows)
                 .map(|_| Line::blank(cols, Attrs::default()))
                 .collect(),
@@ -282,10 +286,10 @@ impl Buffer {
     }
 
     /// 代替画面のバッファ。スクロールバックを持たず、組み直しもしない。
-    pub fn new_alt(rows: usize, cols: usize) -> Buffer {
+    pub fn new_alt(rows: usize, cols: usize, generation: u64) -> Buffer {
         Buffer {
             reflow_enabled: false,
-            ..Buffer::new(rows, cols, 0)
+            ..Buffer::new(rows, cols, 0, generation)
         }
     }
 
