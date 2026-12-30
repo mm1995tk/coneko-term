@@ -9,8 +9,9 @@ on:
   schedule:
     - cron: "0 21 * * *"
 
+# 道具を動かす job には書き込みの権限を渡さない。書き込めるのは push の job だけ
 permissions:
-  contents: write
+  contents: read
 
 # main への push を奪い合わないよう直列化する。
 concurrency:
@@ -20,8 +21,12 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: cachix/install-nix-action@v31.11.3
 
@@ -39,6 +44,42 @@ jobs:
           nix build --print-build-logs
           nix flake check --print-build-logs
 
+      # 書き込みの権限がある job に、直したものを patch で渡す
+      - name: 差分を patch にする
+        id: diff
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes"
+            exit 0
+          fi
+          git diff --cached --binary > "$RUNNER_TEMP/changes.patch"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: steps.diff.outputs.changed == 'true'
+        with:
+          name: changes
+          path: ${{ runner.temp }}/changes.patch
+          if-no-files-found: error
+          retention-days: 7
+
+  # patch を当てて push するだけの job。書き込めるトークンがあるので、Nix の道具もリポジトリのスクリプトも動かさない。
+  # 始めたときのコミットに当てるので、その間に main が進んでいたら push が拒否されて落ちる（次の日にやり直す）。
+  push:
+    needs: update
+    if: needs.update.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: changes
+          path: ${{ runner.temp }}
+
       - name: commit して push する
         env:
           GIT_AUTHOR_NAME: github-actions[bot]
@@ -46,10 +87,6 @@ jobs:
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
-          git add -A
-          if git diff --cached --quiet; then
-            echo "no changes"
-            exit 0
-          fi
+          git apply --index --binary "$RUNNER_TEMP/changes.patch"
           git commit -m "Update flake.lock"
           git push
