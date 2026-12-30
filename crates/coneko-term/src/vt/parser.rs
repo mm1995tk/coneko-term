@@ -767,6 +767,20 @@ pub(crate) fn read_one<T>(bytes: &[u8], f: impl FnMut(Sequence<'_>) -> T) -> T {
     all.pop().unwrap()
 }
 
+/// 単体テスト用。決まった列を出す乱数（種が同じなら、いつも同じ列）。種に 0 を渡すと 0 しか出ないので、0 以外を渡す。
+#[cfg(test)]
+pub(crate) struct XorShift(pub(crate) u64);
+
+#[cfg(test)]
+impl XorShift {
+    pub(crate) fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1423,16 +1437,6 @@ mod tests {
     }
 
     // ---- ランダム入力 ----
-
-    struct XorShift(u64);
-    impl XorShift {
-        fn next(&mut self) -> u64 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            self.0
-        }
-    }
 
     /// 何も panic しない。書き込みの区切り方で結果が変わらない。
     #[test]

@@ -3,6 +3,7 @@ name = "coneko-term"
 description = "Terminal building blocks: VT parser and screen model. Independent of the browser."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

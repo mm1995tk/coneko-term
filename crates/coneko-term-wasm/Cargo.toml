@@ -3,6 +3,7 @@ name = "coneko-term-wasm"
 description = "WebAssembly bindings of coneko-term (wasm-bindgen)."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 # WASM バインディングは crate として公開しない（npm のパッケージに入れて配る）。scripts/publish-crates.mjs が、公開できる形になっていたら止める

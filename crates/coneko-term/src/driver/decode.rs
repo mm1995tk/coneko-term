@@ -471,6 +471,7 @@ mod tests {
     use super::*;
     use crate::semantics::display::text::charsets::{Designation, GraphicSet, LockingShift};
     use crate::semantics::modes::{Keypad, Kind, Selection};
+    use crate::vt::parser::XorShift;
     use terminal_specs::spec::dec::{self, EscFinal};
     use terminal_specs::spec::ecma35::Designator94;
     use terminal_specs::spec::ecma48::{ControlSequence, CsiKey, IndependentControl, C0, C1};
@@ -551,6 +552,8 @@ mod tests {
 
     /// 書き込みの区切り方で結果が変わらないことを確かめるテストで共有する入力。
     mod inputs {
+        use super::XorShift;
+
         /// 固定のバイト列。字・壊れた UTF-8・C0・ESC・CSI・OSC・DCS・APC・SOS と PM・CAN と SUB での取り消し・それらを混ぜた列。
         pub(super) fn fixed() -> Vec<&'static [u8]> {
             vec![
@@ -647,18 +650,6 @@ mod tests {
         b"\x1b]7501;?\x07\x1b]07501;?\x07\x1b]72;t=q\x07\x1b]72\x1b\\\x1b]072;t=q\x07\x1b]5113;ac=finish;id=a\x07\x1b]5113\x1b\\",
         b"\x1b_Ga=q\x1b\\\x1b_Ga=T,f=100;iVBO;Rw==\x1b\\\x1b_G\x1b\\",
     ]
-        }
-
-        /// 決まった列を出す乱数（種が同じなら、いつも同じ列）。種に 0 を渡すと 0 しか出ないので、0 以外を渡す。
-        pub(super) struct XorShift(pub(super) u64);
-
-        impl XorShift {
-            pub(super) fn next(&mut self) -> u64 {
-                self.0 ^= self.0 << 13;
-                self.0 ^= self.0 >> 7;
-                self.0 ^= self.0 << 17;
-                self.0
-            }
         }
 
         /// 制御のバイトに寄せたランダムな入力。半分のバイトを `SPECIAL` から選ぶ。
@@ -1374,7 +1365,7 @@ mod tests {
     /// 次の入力に未完成の命令を持ち越す場合も比べる。
     #[test]
     fn random_inputs_match_parser_and_are_split_invariant() {
-        let mut rng = inputs::XorShift(0x9E37_79B9_7F4A_7C15);
+        let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
         let mut decoder = Decoder::new();
         let mut parser = Parser::new();
         let mut rec = SyntaxRec::default();

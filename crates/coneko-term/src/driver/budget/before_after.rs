@@ -14,6 +14,7 @@
 
 use super::{Case, Dims};
 use crate::driver::Terminal;
+use crate::vt::parser::XorShift;
 
 /// 予算つきで書くときの予算。小さくして、シーケンスや書きかけの途中で区切れるようにする。
 const BUDGET: u64 = 64;
@@ -70,17 +71,6 @@ fn run(dims: Dims, setup: &[u8], input: &[u8]) -> (u64, u64) {
     }
     let split = digest(&mut split, &[calls, work]);
     (whole, split)
-}
-
-struct XorShift(u64);
-
-impl XorShift {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
 }
 
 /// 制御のバイトに寄せたランダムな入力。
