@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
 /// 1 つのセルに入れる字（符号位置）の数の上限。結合文字や異体字選択子は直前の字に
 /// 足していくので、上限が無いとセルが際限なく大きくなる。
 pub(crate) const MAX_CLUSTER_CHARS: usize = 32;
@@ -193,6 +195,30 @@ impl Default for Cell {
     fn default() -> Self {
         Cell::blank(Attrs::default())
     }
+}
+
+/// 幅のある字 `c` が、前のセルの字 `previous` とつながって 1 つの絵文字になるか（ZWJ でつなぐ字のほか）。
+///
+/// - 肌の色（U+1F3FB〜U+1F3FF）は、肌の色を変えられる絵文字の直後でだけつながる。ほかの字の後では、色の四角の絵文字。
+/// - 国旗は地域の字（U+1F1E6〜U+1F1FF）2 つで 1 つ。3 つ目は、次の国旗の 1 つ目になる。
+pub(crate) fn joins_emoji(previous: &str, c: char) -> bool {
+    match c {
+        '\u{1F3FB}'..='\u{1F3FF}' => previous.chars().next_back().is_some_and(|base| {
+            // 肌の色を変えられる字とだけ、合わせた幅が 2 になる。幅 0 の字（結合文字など）は、肌の色の幅だけで 2 になる
+            let pair: String = [base, c].iter().collect();
+            base.width().is_some_and(|w| w > 0) && pair.width() == 2
+        }),
+        _ if is_regional_indicator(c) => {
+            let mut chars = previous.chars();
+            chars.next().is_some_and(is_regional_indicator) && chars.next().is_none()
+        }
+        _ => false,
+    }
+}
+
+/// 国旗を作る地域の字か。
+fn is_regional_indicator(c: char) -> bool {
+    matches!(c, '\u{1F1E6}'..='\u{1F1FF}')
 }
 
 impl Cell {

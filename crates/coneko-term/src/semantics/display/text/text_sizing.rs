@@ -19,7 +19,7 @@ use terminal_specs::spec::kitty::{
 use super::print::put;
 use crate::support::decimal;
 use crate::terminal::last_char::LastChar;
-use crate::terminal::screen::{Align, Screen, SizedBlock};
+use crate::terminal::screen::{joins_emoji, Align, Screen, SizedBlock};
 use crate::terminal::shell_input::ShellInput;
 use std::collections::VecDeque;
 use unicode_width::UnicodeWidthStr;
@@ -238,7 +238,8 @@ fn layout(sized: SizedText<'_>) -> Rest {
     let mut clusters: Vec<String> = Vec::new();
     for c in text.chars() {
         let join = clusters.last().is_some_and(|l| l.ends_with('\u{200D}'))
-            || unicode_width::UnicodeWidthChar::width(c) == Some(0);
+            || unicode_width::UnicodeWidthChar::width(c) == Some(0)
+            || clusters.last().is_some_and(|l| joins_emoji(l, c));
         match clusters.last_mut() {
             Some(last) if join => last.push(c),
             _ if join => {}
@@ -577,6 +578,23 @@ mod tests {
         let b = blocks("s=2;e\u{301}x");
         assert_eq!(b.len(), 2);
         assert_eq!(&*b[0].text, "e\u{301}");
+    }
+
+    /// 肌の色つきの絵文字と国旗は、1 つの四角になる。
+    #[test]
+    fn skin_tones_and_flags_are_one_block() {
+        let b = blocks("s=2;\u{1F44D}\u{1F3FD}\u{1F1EF}\u{1F1F5}\u{1F1FA}\u{1F1F8}x");
+        let texts: Vec<&str> = b.iter().map(|b| &*b.text).collect();
+        assert_eq!(
+            texts,
+            [
+                "\u{1F44D}\u{1F3FD}",
+                "\u{1F1EF}\u{1F1F5}",
+                "\u{1F1FA}\u{1F1F8}",
+                "x"
+            ]
+        );
+        assert_eq!(b.iter().map(|b| b.cols).collect::<Vec<_>>(), [4, 4, 4, 2]);
     }
 
     #[test]

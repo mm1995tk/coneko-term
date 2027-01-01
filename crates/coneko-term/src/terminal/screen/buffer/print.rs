@@ -1,12 +1,13 @@
-//! 字を 1 つ書く処理（ふつうの字・全角の字・結合文字・ZWJ でつなぐ字）。
+//! 字を 1 つ書く処理（ふつうの字・全角の字・結合文字・つながる絵文字）。
 //!
-//! 結合文字と ZWJ のあとの字は直前のセルに足し、絵文字の異体字選択子などで 2 セルぶんになったら右へ
+//! 結合文字・ZWJ のあとの字・絵文字の肌の色・国旗の 2 字目は直前のセルに足し、絵文字の異体字選択子などで 2 セルぶんになったら右へ
 //! 広げる。行末での折り返しと、DECAWM が切れているときの上書きもここで決める。上書きする前の後始末
 //! （全角の字の相方や、複数のセルにまたがる字の全体を消す）は [`super::sized`] の
 //! [`Buffer::prepare_overwrite`] を使う。
 
 use unicode_width::UnicodeWidthStr;
 
+use super::super::cell::joins_emoji;
 use super::{Attrs, Buffer, Cell, Content};
 
 impl Buffer {
@@ -64,6 +65,14 @@ impl Buffer {
         true
     }
 
+    /// 幅のある字 `c` が、肌の色か国旗の 2 字目として、直前のセルの字につながるか。
+    fn joins_previous_emoji(&self, c: char) -> bool {
+        self.combine_target().is_some_and(|tx| {
+            let cell = &self.line(self.cursor.y).cells[tx];
+            !cell.is_sized() && joins_emoji(&cell.text(), c)
+        })
+    }
+
     #[inline(always)]
     fn previous_ends_with_zwj(&self) -> bool {
         let Some(tx) = self.combine_target() else {
@@ -100,8 +109,11 @@ impl Buffer {
             self.append_to_previous(c, insert);
             return;
         }
-        // ZWJ のあとの幅のある字は前の字につなぐ。つなげないときは、普通の字として書く。
-        if self.previous_ends_with_zwj() && self.append_to_previous(c, insert) {
+        // ZWJ のあとの幅のある字・絵文字の肌の色・国旗の 2 字目は前の字につなぐ。つなげないときは、普通の字として書く。
+        // 絵文字より前の字（ほとんどの字）では、絵文字がつながるかを調べない。
+        let joins =
+            self.previous_ends_with_zwj() || c >= '\u{1F1E6}' && self.joins_previous_emoji(c);
+        if joins && self.append_to_previous(c, insert) {
             return;
         }
         if self.cursor.pending_wrap {

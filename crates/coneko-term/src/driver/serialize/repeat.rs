@@ -2,7 +2,7 @@
 
 use super::cells::{block, ZWJ};
 use super::Out;
-use crate::terminal::screen::{Buffer, Cell, Content, Line};
+use crate::terminal::screen::{joins_emoji, Buffer, Cell, Content, Line};
 use unicode_width::UnicodeWidthChar;
 
 impl Out {
@@ -24,7 +24,7 @@ impl Out {
             let blank = |cell: &Cell| cell.is_empty() && cell.attrs.bg == cells[x].attrs.bg;
             let left = cells[..x].iter().rfind(|c| !c.is_wide_tail());
             (same || x + width < cells.len() && cells[x..x + width].iter().all(blank))
-                && !left.is_some_and(|c| c.text().ends_with(ZWJ))
+                && !left.is_some_and(|l| l.text().ends_with(ZWJ) || joins_emoji(&l.text(), c))
         };
         let place = (0..alt.rows)
             .flat_map(|y| (0..alt.cols).map(move |x| (x, y)))

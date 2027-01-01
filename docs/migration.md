@@ -446,3 +446,7 @@ There is nothing to change in the npm package. In Rust, there is something to ch
 | Other methods of `term.screen_mut()` that write, move the cursor or erase | Pass the sequence that does the same to `term.write()` (`term.write(b"text")` for text, `CSI row ; column H` to move the cursor) |
 
 kisui-terminal does not use `screen_mut()`.
+
+### Changes in behavior
+
+- An emoji with a skin tone (👍🏽) and a flag (🇯🇵) are placed as one character in two cells. The skin tone used to be a separate square emoji (two cells), and a flag used to be split into two one-cell characters. An emoji with a skin tone now takes two cells instead of four (three when the emoji itself takes one cell).

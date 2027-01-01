@@ -4,12 +4,12 @@
 //! （[`first_character_wraps`]）のほかは、折り返すためだけの字（[`Filler`]）を書いて消す。
 
 use super::cells::{
-    background, block, ends_with_joiner, is_block_below, is_plain_blank, prints_as_one_cell,
-    starts_wide, widens,
+    background, block, ends_with_joiner, is_block_below, is_plain_blank, joins_left,
+    prints_as_one_cell, prints_in_place, starts_wide, widens,
 };
 use super::{Out, Target};
 use crate::semantics::display::editing::{erase, lines};
-use crate::terminal::screen::{Attrs, Cell, Color, Content, Line};
+use crate::terminal::screen::{joins_emoji, Attrs, Color, Content, Line};
 
 impl Out {
     /// 行を上から順に書く。[`Target::Scrollback`] の最初の行は、カーソルがいるところから書く。行に付いた画像の配置も
@@ -151,20 +151,22 @@ impl Out {
         let edge = head(cells.len() - 1);
         // 左の字の末尾が ZWJ なら、書いた字（OSC 66 の字のほか）がつながってしまうので、左の字から ZWJ を除いて書き直す。
         let mut at = edge;
-        while at > 0 && !cells[edge].is_sized() && ends_with_joiner(&cells[head(at - 1)], false) {
+        while at > 0 && !cells[edge].is_sized() && ends_with_joiner(cells, head(at - 1)) {
             at = head(at - 1);
         }
         go(self, at);
         while at < edge {
-            self.text(&cells[at], false);
+            self.text(&cells[at], prints_in_place(cells, at));
             at += usize::from(cells[at].width);
         }
-        let (cell, at_edge) = (&cells[edge], edge + 1 == cells.len());
+        let cell = &cells[edge];
         match &cell.content {
-            Content::Char(_) | Content::Cluster(_) if ends_with_joiner(cell, at_edge) => {
+            Content::Char(_) | Content::Cluster(_) if ends_with_joiner(cells, edge) => {
                 self.joiner_text(cell);
             }
-            Content::Char(_) | Content::Cluster(_) => self.text(cell, at_edge),
+            Content::Char(_) | Content::Cluster(_) => {
+                self.text(cell, prints_in_place(cells, edge));
+            }
             Content::Sized { block, .. } => {
                 self.set_pen(cell.attrs);
                 self.sized(block);
@@ -172,7 +174,9 @@ impl Out {
             _ => {
                 // ECH は折り返し待ちを動かさない。1 列の行では、行の印も消すので、呼ぶ側があとで消す
                 self.set_pen(background(cell));
-                self.char(filler);
+                // 左の字とつながる字（国旗の 2 字目）は、空白にする
+                let joins = edge > 0 && joins_emoji(&cells[head(edge - 1)].text(), filler);
+                self.char(if joins { ' ' } else { filler });
                 if cells.len() > 1 {
                     erase::write_erase_characters(&mut self.buf, 1);
                 }
@@ -215,6 +219,12 @@ fn filler(above: &Line, line: &Line, target: Target) -> Filler {
 /// 右端で折り返しを待っているか。
 fn first_character_wraps(above: &Line, line: &Line, waiting: bool, target: Target) -> bool {
     let first = &line.cells()[0];
+    // 右端の字（余りのときは、その左の字）とつながって 1 つの絵文字になる字は、折り返さない
+    let last = above
+        .cells()
+        .iter()
+        .rfind(|c| !c.is_wide_tail() && !c.is_empty());
+    let joins = last.is_some_and(|last| joins_left(last, first));
     let wraps = match &first.content {
         Content::Char(_) | Content::Cluster(_) if above.ends_with_leftover() => {
             first.is_wide() && starts_wide(first) && prints_as_one_cell(first, false)
@@ -227,7 +237,12 @@ fn first_character_wraps(above: &Line, line: &Line, waiting: bool, target: Targe
     };
     // 画面の外へ送りながら書くときは、折り返した先の行が、そのときの背景色で作られる
     let colourless = target == Target::Screen || first.attrs.bg == Color::Default;
-    wraps && colourless && line.prompt != Some(0) && !needs_input_mark(line) && !needs_finish(above)
+    wraps
+        && !joins
+        && colourless
+        && line.prompt != Some(0)
+        && !needs_input_mark(line)
+        && !needs_finish(above)
 }
 
 /// 行 `line` が、次の行 `next` へ折り返しているか（`next` に、折り返した字が入る所があること）。
@@ -246,11 +261,11 @@ fn landing(line: &Line, target: Target) -> Option<usize> {
 /// 入力の行の印が、行のセルを書くだけでは付かないか。印は、ふつうの字を書いた行に付く（OSC 66 の字では付かない）。
 fn needs_input_mark(line: &Line) -> bool {
     let cells = line.cells();
-    let plain = |(x, c): (usize, &Cell)| {
-        matches!(c.content, Content::Char(_) | Content::Cluster(_))
-            && prints_as_one_cell(c, x + 1 == cells.len())
+    let plain = |x: usize| {
+        matches!(cells[x].content, Content::Char(_) | Content::Cluster(_))
+            && prints_in_place(cells, x)
     };
-    line.is_input() && !cells.iter().enumerate().any(plain)
+    line.is_input() && !(0..cells.len()).any(plain)
 }
 
 /// 次の行へ折り返したあとで、書き終えるものがある行か。1 列の行の空のセル（空のままでは折り返せない）と、全角の字が
@@ -265,14 +280,13 @@ fn needs_finish(line: &Line) -> bool {
 
 /// 全角の字が入りきらなかった余りの、左の字の末尾が ZWJ か。余りへ書いて折り返す字が、つながってしまう。
 fn joins_wrapped(line: &Line) -> bool {
-    let left = line
-        .cells()
+    let cells = line.cells();
+    let left = cells[..cells.len() - 1]
         .iter()
-        .rev()
-        .skip(1)
-        .find(|c| !c.is_wide_tail());
-    line.ends_with_leftover() && left.is_some_and(|c| ends_with_joiner(c, false))
+        .rposition(|c| !c.is_wide_tail());
+    line.ends_with_leftover() && left.is_some_and(|x| ends_with_joiner(cells, x))
 }
+
 #[cfg(test)]
 mod tests {
     //! 折り返しのつながりと、行に付く印の書き出し。

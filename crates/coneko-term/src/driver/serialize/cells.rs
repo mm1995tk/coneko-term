@@ -9,7 +9,7 @@ use crate::semantics::display::text::text_sizing::{
     self, HorizontalAlignment, SizedText, VerticalAlignment,
 };
 use crate::terminal::screen::{
-    Align, Attrs, Cell, Color, Content, Line, SizedBlock, MAX_CLUSTER_CHARS,
+    joins_emoji, Align, Attrs, Cell, Color, Content, Line, SizedBlock, MAX_CLUSTER_CHARS,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -64,7 +64,7 @@ impl Out {
                 }
                 Content::Char(_) | Content::Cluster(_) => {
                     self.go_to(x, &mut cx);
-                    self.text(cell, x + 1 == cols);
+                    self.text(cell, prints_in_place(cells, x));
                     cx = (x + usize::from(cell.width.max(1))).min(cols);
                 }
             }
@@ -99,7 +99,8 @@ impl Out {
     /// 空のままの列を DCH で詰めて動かす。列 `x` から右は、まだ何も書いていないこと。
     fn narrow_text(&mut self, cell: &Cell, x: usize, cols: usize) {
         self.cha(cols - 1);
-        self.text(cell, true);
+        // 左のセルはまだ空なので、左の字とはつながらない
+        self.text(cell, prints_as_one_cell(cell, true));
         self.cha(x);
         self.set_pen(Attrs::default());
         lines::write_delete_characters(&mut self.buf, num(cols - 1 - x));
@@ -118,7 +119,7 @@ impl Out {
         let cells = line.cells();
         let mut any = false;
         for x in (0..cells.len()).rev() {
-            if ends_with_joiner(&cells[x], x + 1 == cells.len()) {
+            if ends_with_joiner(cells, x) {
                 self.cha(x);
                 self.joiner_text(&cells[x]);
                 any = true;
@@ -135,10 +136,10 @@ impl Out {
 
     /// 字のセルを、その属性で書く。ふつうに書くと 1 つのセルに戻らない字（OSC 66 の字を、列の数を変えたときに
     /// ふつうのセルへ入れたもの）は、幅を決めて OSC 66 で書く。末尾の ZWJ は、次に書く字をつなげてしまうので、
-    /// ここでは書かない（[`Out::joiner_text`] で書く）。`at_edge` は、セルが行の右端か。
-    pub(super) fn text(&mut self, cell: &Cell, at_edge: bool) {
+    /// ここでは書かない（[`Out::joiner_text`] で書く）。`plain` は、ふつうに書くと元のセルに戻るか（[`prints_in_place`]）。
+    pub(super) fn text(&mut self, cell: &Cell, plain: bool) {
         self.set_pen(cell.attrs);
-        if prints_as_one_cell(cell, at_edge) {
+        if plain {
             for c in cell.text().trim_end_matches(ZWJ).chars() {
                 self.char(c);
             }
@@ -243,7 +244,8 @@ pub(super) fn prints_as_one_cell(cell: &Cell, at_edge: bool) -> bool {
     };
     let mut width = 0;
     for (i, (at, c)) in cluster.char_indices().enumerate() {
-        let joins = c.width() == Some(0) || cluster[..at].ends_with(ZWJ);
+        let before = &cluster[..at];
+        let joins = c.width() == Some(0) || before.ends_with(ZWJ) || joins_emoji(before, c);
         if i >= MAX_CLUSTER_CHARS || c.is_control() || (i == 0) == joins {
             return false;
         }
@@ -256,6 +258,27 @@ pub(super) fn prints_as_one_cell(cell: &Cell, at_edge: bool) -> bool {
     width == usize::from(cell.width)
 }
 
+/// 行 `cells` の列 `x` の字をふつうに書くと、同じ 1 つのセルに戻るか。左の字とつながって 1 つの絵文字になる字
+/// （別々に書いて隣り合った、国旗の 2 字など）は戻らない。
+pub(super) fn prints_in_place(cells: &[Cell], x: usize) -> bool {
+    let left = cells[..x].iter().rfind(|c| !c.is_wide_tail());
+    prints_as_one_cell(&cells[x], x + 1 == cells.len())
+        && !left.is_some_and(|left| joins_left(left, &cells[x]))
+}
+
+/// セル `cell` の字を、セル `left` の字に続けてふつうに書くと、つながって 1 つの絵文字になるか。`left` の末尾の ZWJ は、
+/// 続けて書くときには無い（[`Out::text`]）。
+pub(super) fn joins_left(left: &Cell, cell: &Cell) -> bool {
+    let first = match &cell.content {
+        Content::Char(c) => Some(*c),
+        Content::Cluster(s) => s.chars().next(),
+        _ => None,
+    };
+    first.is_some_and(|c| {
+        !c.is_ascii() && !left.is_sized() && joins_emoji(left.text().trim_end_matches(ZWJ), c)
+    })
+}
+
 /// ふつうの字として書くと、行の右端でなければ 2 列に広がる字か（右端に書いた字を、列の数を変えて右端でない所へ
 /// 動かしたもの）。
 pub(super) fn widens(cell: &Cell) -> bool {
@@ -264,10 +287,10 @@ pub(super) fn widens(cell: &Cell) -> bool {
         && !cell.text().ends_with(ZWJ)
 }
 
-/// ふつうの字として書くセルで、末尾が ZWJ か。
-pub(super) fn ends_with_joiner(cell: &Cell, at_edge: bool) -> bool {
-    matches!(&cell.content, Content::Cluster(s) if s.ends_with(ZWJ))
-        && prints_as_one_cell(cell, at_edge)
+/// 行 `cells` の列 `x` が、ふつうの字として書くセルで、末尾が ZWJ か。
+pub(super) fn ends_with_joiner(cells: &[Cell], x: usize) -> bool {
+    matches!(&cells[x].content, Content::Cluster(s) if s.ends_with(ZWJ))
+        && prints_in_place(cells, x)
 }
 
 #[cfg(test)]
@@ -288,6 +311,62 @@ mod tests {
             w(&mut t, "x\u{200D}motvjz");
             t.resize(to.0, to.1);
             replay(&t, 5000);
+        }
+    }
+
+    /// 肌の色つきの絵文字と国旗は、行の途中でも、右端や折り返しの境目でも、1 つのセルのまま戻る。
+    #[test]
+    fn skin_tones_and_flags_come_back_as_they_were() {
+        for emoji in [
+            "\u{1F44D}\u{1F3FD}",
+            "\u{261D}\u{1F3FD}",
+            "\u{1F1EF}\u{1F1F5}\u{1F1FA}\u{1F1F8}",
+            "\u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}",
+        ] {
+            for before in 0..=COLS {
+                let mut t = term();
+                w(&mut t, &format!("{}{emoji}x", "a".repeat(before)));
+                replay(&t, 5000);
+            }
+        }
+    }
+
+    /// 別々に書いて隣り合った 2 字は、続けて書くとつながる字でも、書き戻したあとも別のセルのまま。どこで折り返しても、
+    /// 幅を変えたあとでも、各セルの字と幅とカーソルが同じになる。
+    #[test]
+    fn neighbours_that_would_join_stay_apart() {
+        let look = |t: &Terminal| {
+            let s = t.screen();
+            let rows = (0..s.rows()).map(|y| {
+                let cells = s.row(y).cells().iter().map(|c| (c.text(), c.width));
+                (cells.collect::<Vec<_>>(), s.row(y).is_wrapped())
+            });
+            (rows.collect::<Vec<_>>(), s.cursor())
+        };
+        // 右の字を先に書き、左の字をあとから書く
+        for (left, right) in [
+            ("\u{1F44D}", "\u{1F3FD}"),
+            ("\u{1F1EF}", "\u{1F1F5}"),
+            ("\u{1F44D}\u{200D}", "\u{1F3FD}"),
+            ("\u{1F1EF}", "\u{1F1F5}\u{200D}"),
+        ] {
+            for x in 1..=COLS - 4 {
+                let mut t = term();
+                w(&mut t, &"a".repeat(COLS + 3));
+                let at = x + if left.starts_with('\u{1F44D}') { 2 } else { 1 };
+                w(&mut t, &format!("\x1b[1;{at}H{right}\x1b[1;{x}H{left}"));
+                let cells = t.screen().row(0).cells();
+                assert_eq!(
+                    (cells[x - 1].text(), cells[at - 1].text()),
+                    (left.into(), right.into())
+                );
+                for cols in 2..=COLS {
+                    t.resize(ROWS, cols);
+                    let mut b = Terminal::new(ROWS, cols);
+                    b.write(&t.serialize(5000));
+                    assert_eq!(look(&b), look(&t), "{left:?} {right:?} x {x} cols {cols}");
+                }
+            }
         }
     }
 
