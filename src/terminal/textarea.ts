@@ -175,6 +175,9 @@ function createCompositionView(
     zIndex: "1",
     background,
     color,
+    // 変換中だと分かるように、字と同じ色の下線を引く。`text-decoration` の線は漢字の下の端に重なることがあり、`border` は
+    // 要素を 1 セルより高くするので、セルの内側の一番下に影で引く（画面の一番下の行でも切れない）
+    boxShadow: "inset 0 -1px currentColor",
   });
   const view: CompositionViewLike = {
     get textContent() {
