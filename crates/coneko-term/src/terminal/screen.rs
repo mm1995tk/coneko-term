@@ -39,6 +39,8 @@ pub use cell::{
 };
 // 1 つのセルに入る字の数の上限は、画面の書き出しも使う
 pub(crate) use cell::MAX_CLUSTER_CHARS;
+// 絵文字がつながる条件は、OSC 66 の字の分け方と、画面の書き出しも使う
+pub(crate) use cell::joins_emoji;
 pub(crate) use erase::Erase;
 pub use extra_cursors::{ExtraCursorColor, ExtraCursorShape, ExtraCursors, MAX_EXTRA_CURSORS};
 pub(crate) use motion::Motion;
